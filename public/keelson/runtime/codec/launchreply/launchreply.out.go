@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -362,7 +362,7 @@ func LaunchReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- u64Array. ---
 		var u64ArrayWindowKeyVal uint64
 		var u64ArrayWindowKeyCount int
@@ -441,6 +441,7 @@ func LaunchReplyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row LaunchReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- u64Array. ---
 	var u64ArrayWindowKeyVal uint64
 	var u64ArrayWindowKeyCount int
@@ -470,6 +471,8 @@ func LaunchReplyReadRow[
 	if u64ArrayWindowKeyCount == 1 {
 		row.WindowKey = u64ArrayWindowKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -500,6 +503,11 @@ func LaunchReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return LaunchReply{}, false, nil
 	}
 	return
 }

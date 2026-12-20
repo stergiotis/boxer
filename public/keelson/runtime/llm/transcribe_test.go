@@ -247,12 +247,12 @@ type recordingJournal struct {
 	seen    []string
 }
 
-func (j *recordingJournal) CheckRequest(_ context.Context, _ string, _ uint64, _ string, digest string, _ string) (uint64, error) {
+func (j *recordingJournal) CheckRequest(_ context.Context, _ string, _ uint64, _ string, digest string, _ string) (JournalProof, error) {
 	j.seen = append(j.seen, digest)
 	if !j.allowed[digest] {
-		return 0, errors.New("the call is not the request the entry recorded")
+		return JournalProof{}, errors.New("the call is not the request the entry recorded")
 	}
-	return 42, nil
+	return JournalProof{EntryId: 42}, nil
 }
 
 // The journal entry a transcription names records the request's content

@@ -219,7 +219,15 @@ func writeSelect(b *strings.Builder, sel Select) {
 	}
 	if sel.GroupBy != nil {
 		b.WriteString(" GROUP BY ")
-		if sel.GroupBy.Modifier == GroupByModCube {
+		if sel.GroupBy.All {
+			b.WriteString("ALL")
+			switch sel.GroupBy.Modifier {
+			case GroupByModRollup:
+				b.WriteString(" WITH ROLLUP")
+			case GroupByModCube:
+				b.WriteString(" WITH CUBE")
+			}
+		} else if sel.GroupBy.Modifier == GroupByModCube {
 			b.WriteString("CUBE(")
 			writeExprList(b, sel.GroupBy.Exprs)
 			b.WriteByte(')')
@@ -240,11 +248,27 @@ func writeSelect(b *strings.Builder, sel Select) {
 	}
 	if sel.OrderBy != nil {
 		b.WriteString(" ORDER BY ")
-		for i, item := range sel.OrderBy.Items {
-			if i > 0 {
-				b.WriteString(", ")
+		if sel.OrderBy.All {
+			b.WriteString("ALL")
+			switch sel.OrderBy.AllDir {
+			case OrderDirAsc:
+				b.WriteString(" ASC")
+			case OrderDirDesc:
+				b.WriteString(" DESC")
 			}
-			writeOrderItem(b, item)
+			switch sel.OrderBy.AllNulls {
+			case OrderNullsFirst:
+				b.WriteString(" NULLS FIRST")
+			case OrderNullsLast:
+				b.WriteString(" NULLS LAST")
+			}
+		} else {
+			for i, item := range sel.OrderBy.Items {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				writeOrderItem(b, item)
+			}
 		}
 	}
 	if sel.LimitBy != nil {

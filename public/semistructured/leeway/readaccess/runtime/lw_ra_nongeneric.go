@@ -1,10 +1,10 @@
-//go:build !leeway_generic
-
 package runtime
 
 import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl/clickhouse/arrowbridge"
 )
 
 type RecordI interface {
@@ -37,6 +37,7 @@ func LoadAccelFieldFromRecord[F, B IndexConstraintI](idx uint32, rec RecordI, de
 	d := array.NewListData(c.Data())
 	if d.ListValues().DataType().ID() != arrow.UINT64 {
 		err = unexpectedDataType(rec.Schema(), idx, d.ListValues().DataType(), arrow.UINT64)
+		d.Release()
 		return
 	}
 	e := array.NewUint64Data(d.ListValues().Data())
@@ -83,11 +84,13 @@ func LoadScalarValueFieldFromRecord[S any](idx uint32, expectedDatatype arrow.Ty
 		return
 	}
 	c := rec.Column(int(idx))
-	if c.DataType().ID() != expectedDatatype {
-		if expectedDatatype == arrow.BINARY && c.DataType().ID() == arrow.STRING {
-		} else {
-			err = unexpectedDataType(rec.Schema(), idx, c.DataType(), expectedDatatype)
-			return
+	if !arrowbridge.IsCompatibleWireType(expectedDatatype, c.DataType().ID()) {
+		err = unexpectedDataType(rec.Schema(), idx, c.DataType(), expectedDatatype)
+		return
+	}
+	if *dest != nil {
+		if r, ok := any(*dest).(interface{ Release() }); ok {
+			r.Release()
 		}
 	}
 	*dest = ctor(c.Data())
@@ -104,14 +107,56 @@ func LoadNonScalarValueFieldFromRecord[S any](idx uint32, expectedDatatype arrow
 		return
 	}
 	d := array.NewListData(c.Data())
-	if d.ListValues().DataType().ID() != expectedDatatype {
-		if expectedDatatype == arrow.BINARY && d.ListValues().DataType().ID() == arrow.STRING {
-		} else {
-			err = unexpectedDataType(rec.Schema(), idx, d.ListValues().DataType(), expectedDatatype)
-			return
+	if !arrowbridge.IsCompatibleWireType(expectedDatatype, d.ListValues().DataType().ID()) {
+		err = unexpectedDataType(rec.Schema(), idx, d.ListValues().DataType(), expectedDatatype)
+		d.Release()
+		return
+	}
+	ReleaseIfNotNil(*dest)
+	if *destElementAccess != nil {
+		if r, ok := any(*destElementAccess).(interface{ Release() }); ok {
+			r.Release()
 		}
 	}
 	*dest = d
 	*destElementAccess = ctorElementAccess(d.ListValues().Data())
+	return
+}
+
+// ColumnIndexBinderI is satisfied by every generated readaccess entity and
+// section reader.
+type ColumnIndexBinderI interface {
+	GetColumnIndices() []uint32
+	SetColumnIndices([]uint32) []uint32
+}
+
+// BindBySchema remaps r's column indices from positions in want (its
+// compile-time Arrow schema) to their positions in got (a runtime Arrow
+// record schema), returning an error naming any missing columns.
+func BindBySchema(r ColumnIndexBinderI, want, got *arrow.Schema) (err error) {
+	wantFields := want.Fields()
+	idx := r.GetColumnIndices()
+	remapped := make([]uint32, len(idx))
+	var missing []string
+	seen := make(map[string]bool)
+	for i, w := range idx {
+		if int(w) >= len(wantFields) {
+			return eb.Build().Uint32("index", w).Int("columns", len(wantFields)).Errorf("reader index outside expected schema")
+		}
+		name := wantFields[w].Name
+		pos := got.FieldIndices(name)
+		if len(pos) == 0 {
+			if !seen[name] {
+				seen[name] = true
+				missing = append(missing, name)
+			}
+			continue
+		}
+		remapped[i] = uint32(pos[0])
+	}
+	if len(missing) > 0 {
+		return eb.Build().Strs("columns", missing).Errorf("record schema is missing required columns")
+	}
+	_ = r.SetColumnIndices(remapped)
 	return
 }

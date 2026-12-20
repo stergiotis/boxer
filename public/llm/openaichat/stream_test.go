@@ -200,3 +200,22 @@ func TestAStreamedCallKeepsItsExtraContent(t *testing.T) {
 		`{"index":0,"id":"a","function":{"name":"read","arguments":"{"}}`, `{"index":0,"function":{"arguments":"}"},"extra_content":{"x":1}}`)
 	assert.Equal(t, []ToolCall{{Id: "a", Name: "read", Arguments: "{}", ExtraContent: `{"x":1}`}}, calls)
 }
+
+func TestCompleteStreamRejectsOutOfRangeToolCallIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		index string
+	}{
+		{name: "negative", index: "-1"},
+		{name: "huge", index: "99999999"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newServerClient(t, func(w http.ResponseWriter, r *http.Request) {
+				sse(w, `{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":`+tc.index+`,"id":"t1","function":{"name":"f","arguments":"{}"}}]}}]}`)
+			})
+			_, err := c.CompleteStream(context.Background(), userReq("m"), nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "out of range")
+		})
+	}
+}

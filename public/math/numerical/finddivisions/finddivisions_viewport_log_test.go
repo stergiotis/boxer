@@ -142,6 +142,32 @@ func TestPowersOfTenAreWrittenAsSuch(t *testing.T) {
 	}
 }
 
+func TestViewportLog10LooseAndWideLabels(t *testing.T) {
+	// Loose must never widen a sub-decade log view down to 0.
+	opts := logOpts(400, 90)
+	opts.Loose = true
+	layout := ViewportLog10(0.5, 4.5, opts, LogAxisLayout{})
+	require.Greater(t, layout.ViewMin, 0.0)
+	for _, v := range layout.TickValues {
+		require.Greater(t, v, 0.0)
+	}
+	require.NotPanics(t, func() { _ = layout.MinorTicks(400, 14, 2, nil) })
+
+	// Wide labels exceeding spacing must not trigger Within:true with overlap.
+	wideOpts := logOpts(350, 40)
+	wideOpts.Measurer = logMonoMeasurer(20) // 4-char labels = 80 px > spacing 40
+	wide := ViewportLog10(1, 100, wideOpts, LogAxisLayout{})
+	require.False(t, wide.LogStep.Within)
+
+	// MinorTicks for Decades=200 must pick round strides (never 4, 8, 40).
+	huge := ViewportLog10(1e-200, 1e200, logOpts(150, 90), LogAxisLayout{})
+	require.Equal(t, 200, huge.LogStep.Decades)
+	minors := huge.MinorTicks(150, 6, 2, nil)
+	require.NotEmpty(t, minors)
+	stride := int(math.Round(math.Log10(minors[1]) - math.Log10(minors[0])))
+	require.Contains(t, []int{1, 2, 5, 10, 20, 50, 100}, stride)
+}
+
 func BenchmarkViewportLog10(b *testing.B) {
 	opts := logOpts(400, 90)
 	var layout LogAxisLayout

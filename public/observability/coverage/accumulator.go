@@ -22,13 +22,13 @@ type AccumulatorOptions struct {
 }
 
 // Accumulator folds successive counter snapshots of one build into the
-// cumulative covered set and pre-aggregated updates (ADR-0169 §SD3). It is
-// pure state — no runtime/coverage, no clock — so it is fully testable with
-// synthetic snapshots; Sampler wires it to the live runtime.
+// cumulative covered set and pre-aggregated updates. It is pure state — no
+// runtime/coverage, no clock — so it is fully testable with synthetic
+// snapshots; Sampler wires it to the live runtime.
 //
 // Coverage is treated as monotone: units only ever enter the covered set.
-// A snapshot with fewer or zeroed counters (only possible after
-// ClearCounters, which nothing in this design calls) folds as "no change".
+// Multi-segment snapshots (where the same function appears more than once) and
+// post-clear snapshots are folded by unioning non-zero units into the bitmap.
 //
 // Fold has a single-writer contract (one sampler goroutine); the read
 // accessors are safe to call concurrently from provider goroutines.
@@ -73,18 +73,16 @@ func NewAccumulator(meta *covsnap.MetaProfile, opts AccumulatorOptions) (inst *A
 
 // Fold absorbs one counter snapshot and returns the tick's update. The
 // sampledAtUnixMs stamp is the caller's so the engine stays clock-free.
+// All entries in snap are validated before any accumulator state is mutated.
 func (inst *Accumulator) Fold(snap *covsnap.CounterSnapshot, sampledAtUnixMs int64) (upd *covsnap.Update, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	if snap.MetaHash != inst.meta.Hash {
 		return nil, eb.Build().Hex("snapshotMetaHash", snap.MetaHash[:]).Hex("buildMetaHash", inst.meta.Hash[:]).Errorf("counter snapshot meta hash does not match the accumulator's build")
 	}
-	inst.seq++
-	full := inst.seq == 1 || inst.seq%inst.restateEvery == 0
 
-	delta := roaring.New()
-	touchedPkg := make(map[uint32]struct{})
-	var touchedFuncs []covsnap.FuncSample
+	// Validate every entry up front so an invalid entry never leaves partial
+	// mutations or an incremented sequence number behind.
 	for _, fc := range snap.Funcs {
 		_, fn, ok := inst.meta.LookupFunc(fc.PkgIdx, fc.FuncIdx)
 		if !ok {
@@ -93,20 +91,24 @@ func (inst *Accumulator) Fold(snap *covsnap.CounterSnapshot, sampledAtUnixMs int
 		if len(fc.Counters) != len(fn.Units) {
 			return nil, eb.Build().Int("counters", len(fc.Counters)).Uint32("pkgIdx", fc.PkgIdx).Uint32("funcIdx", fc.FuncIdx).Int("units", len(fn.Units)).Errorf("counter snapshot has a different number of counters than the function has units")
 		}
-		nonzero := uint32(0)
-		for _, c := range fc.Counters {
-			if c > 0 {
-				nonzero++
-			}
-		}
+	}
+
+	inst.seq++
+	full := inst.seq == 1 || inst.seq%inst.restateEvery == 0
+
+	delta := roaring.New()
+	touchedPkg := make(map[uint32]struct{})
+	touchedFuncPos := make(map[[2]uint32]int)
+	var touchedFuncs []covsnap.FuncSample
+	for _, fc := range snap.Funcs {
+		_, fn, _ := inst.meta.LookupFunc(fc.PkgIdx, fc.FuncIdx)
 		flat := inst.funcFlatBase[fc.PkgIdx] + int(fc.FuncIdx)
 		before := inst.funcCovered[flat]
-		// Monotone counters mean the nonzero set only grows; an equal (or
-		// regressed) count proves no new units without a per-unit walk.
-		if nonzero <= before {
+		if before == uint32(len(fn.Units)) {
 			continue
 		}
 		agg := &inst.pkgAgg[fc.PkgIdx]
+		added := uint32(0)
 		for i, c := range fc.Counters {
 			if c == 0 {
 				continue
@@ -122,14 +124,28 @@ func (inst *Accumulator) Fold(snap *covsnap.CounterSnapshot, sampledAtUnixMs int
 			agg.CoveredStmts += stmts
 			inst.status.CoveredUnits++
 			inst.status.CoveredStmts += stmts
+			added++
+		}
+		if added == 0 {
+			continue
 		}
 		if before == 0 {
 			agg.CoveredFuncs++
 			inst.status.CoveredFuncs++
 		}
-		inst.funcCovered[flat] = nonzero
+		inst.funcCovered[flat] = before + added
 		touchedPkg[fc.PkgIdx] = struct{}{}
-		touchedFuncs = append(touchedFuncs, covsnap.FuncSample{PkgIdx: fc.PkgIdx, FuncIdx: fc.FuncIdx, CoveredUnits: nonzero})
+		key := [2]uint32{fc.PkgIdx, fc.FuncIdx}
+		if pos, exists := touchedFuncPos[key]; exists {
+			touchedFuncs[pos].CoveredUnits = inst.funcCovered[flat]
+		} else {
+			touchedFuncPos[key] = len(touchedFuncs)
+			touchedFuncs = append(touchedFuncs, covsnap.FuncSample{
+				PkgIdx:       fc.PkgIdx,
+				FuncIdx:      fc.FuncIdx,
+				CoveredUnits: inst.funcCovered[flat],
+			})
+		}
 	}
 
 	upd = &covsnap.Update{

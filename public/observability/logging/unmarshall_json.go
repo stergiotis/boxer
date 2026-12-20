@@ -12,6 +12,8 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
+const hasBinaryLog = false
+
 func UnmarshallZerologMsg(msg []byte) (v any, err error) {
 	err = json.UnmarshalDecode(jsontext.NewDecoder(bytes.NewReader(msg)),
 		&v,

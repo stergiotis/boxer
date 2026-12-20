@@ -36,7 +36,7 @@ generator: go test, TestDqlAnalysisGeneration
 - tables: `anchor.facts`
 - passthrough tables (ADR-0117): (none)
 - columns (6 refs): `id:id:u64:47::0:`, `tv:symbol:value:val:s:124::I:0::data`, `tv:text:text:val:s::::0::`, `tv:text:wordBag:val:sh::::0::`, `w`
-- functions: `array`, `arrayElement`, `arrayFilter`, `arrayStringConcat`, `hasAny`
+- functions: `array`, `arrayElement`, `arrayFilter`, `arrayStringConcat`, `hasAny`, `tuple`
 
 ## card_anchor_dql_query4.sql
 

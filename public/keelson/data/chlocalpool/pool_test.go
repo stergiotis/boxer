@@ -459,3 +459,21 @@ func TestPool_ConcurrentAcquireRoundTripSafely(t *testing.T) {
 type assertionErr string
 
 func (e assertionErr) Error() string { return string(e) }
+
+func TestValidFormat(t *testing.T) {
+	for _, ok := range []string{"TabSeparated", "ArrowStream", "JSONEachRow", "TSV", "Native", "CSV_With_Names"} {
+		assert.True(t, ValidFormat(ok), "expected valid format: %q", ok)
+	}
+	for _, bad := range []string{
+		"",
+		"123Bad",
+		"TSV; SELECT * FROM file('/etc/passwd', RawBLOB) FORMAT TSV",
+		"TSV INTO OUTFILE '/tmp/x'",
+		"Tab Separated",
+		"TSV\nSELECT 1",
+		"TSV--comment",
+		"'TSV'",
+	} {
+		assert.False(t, ValidFormat(bad), "expected rejected format: %q", bad)
+	}
+}

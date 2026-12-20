@@ -260,55 +260,91 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackChannelTableHparam)(nil)
 func (inst *MembershipPackChannelTableHref) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 }
 
 func (inst *MembershipPackChannelTableHverb) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardVerbatimElements)
+	if inst.AccelHighCardVerbatim != nil {
+		inst.AccelHighCardVerbatim.Release()
+	}
 }
 
 func (inst *MembershipPackChannelTableHparam) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefParametrized)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefParametrizedElements)
+	if inst.AccelHighCardRefParametrized != nil {
+		inst.AccelHighCardRefParametrized.Release()
+	}
 }
 
 func (inst *MembershipPackChannelTableMref) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackChannelTableLparam) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefParametrized)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefParametrizedElements)
+	if inst.AccelLowCardRefParametrized != nil {
+		inst.AccelLowCardRefParametrized.Release()
+	}
 }
 
 func (inst *MembershipPackChannelTableHref) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 }
 
 func (inst *MembershipPackChannelTableHverb) Reset() {
 	inst.ValueHighCardVerbatim = nil
 	inst.ValueHighCardVerbatimElements = nil
+	if inst.AccelHighCardVerbatim != nil {
+		inst.AccelHighCardVerbatim.Reset()
+	}
 }
 
 func (inst *MembershipPackChannelTableHparam) Reset() {
 	inst.ValueHighCardRefParametrized = nil
 	inst.ValueHighCardRefParametrizedElements = nil
+	if inst.AccelHighCardRefParametrized != nil {
+		inst.AccelHighCardRefParametrized.Reset()
+	}
 }
 
 func (inst *MembershipPackChannelTableMref) Reset() {
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackChannelTableLparam) Reset() {
 	inst.ValueLowCardRefParametrized = nil
 	inst.ValueLowCardRefParametrizedElements = nil
+	if inst.AccelLowCardRefParametrized != nil {
+		inst.AccelLowCardRefParametrized.Reset()
+	}
 }
 
 func (inst *MembershipPackChannelTableHref) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -1050,26 +1086,41 @@ func (inst *ReadAccessChannelTablePlainEntityIdAttributes) GetAttrValueId(entity
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessChannelTableTaggedMrefAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueA == nil {
+		return
+	}
 	b, e := inst.ValueA.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessChannelTableTaggedHrefAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueB == nil {
+		return
+	}
 	b, e := inst.ValueB.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessChannelTableTaggedHverbAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueC == nil {
+		return
+	}
 	b, e := inst.ValueC.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessChannelTableTaggedLparamAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueD == nil {
+		return
+	}
 	b, e := inst.ValueD.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessChannelTableTaggedHparamAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueE == nil {
+		return
+	}
 	b, e := inst.ValueE.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1666,7 +1717,34 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessChannelTable)(nil)
 
 func (inst *ReadAccessChannelTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Mref != nil {
+		if n := inst.Mref.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Href != nil {
+		if n := inst.Href.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Hverb != nil {
+		if n := inst.Hverb.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Lparam != nil {
+		if n := inst.Lparam.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Hparam != nil {
+		if n := inst.Hparam.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

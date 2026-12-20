@@ -104,7 +104,15 @@ func (inst *App) openInMdedit() {
 		inst.report(sourceAction, "nothing_to_open", "Nothing to open in mdedit yet: the conversation has no message.", nil)
 		return
 	}
-	l := mdeditlaunch.MdeditLaunch{Text: transcriptMarkdown(conv, transcriptMeta{model: inst.model, loc: time.Local}), Name: conv.title}
+	if inst.coord != nil && inst.coord.labelFacts().confined {
+		inst.report(sourceAction, "confined_handover", "Cannot open in mdedit: this conversation holds confined data that cannot leave unlabelled.", nil)
+		return
+	}
+	md := transcriptMarkdown(conv, transcriptMeta{model: inst.activeModel(), loc: time.Local})
+	if inst.heldByCitations("open the conversation in mdedit", md) {
+		return
+	}
+	l := mdeditlaunch.MdeditLaunch{Text: md, Name: conv.title}
 	bus := inst.bus
 	inst.runAction("chat-open-mdedit", "open the conversation in mdedit", func(ctx context.Context) (note string, err error) {
 		cfg, err := buscodec.Encode(l)

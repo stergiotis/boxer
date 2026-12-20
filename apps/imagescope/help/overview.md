@@ -102,8 +102,8 @@ its bands are a colour model — a grey or a red, green and blue image —
 otherwise on its first band. A row per selector axis — a time, a depth, a
 page, a cube's third axis — has a stepper, **‹** and **›**, around a slider, and
 says which position is shown: its label, its coordinate with the axis's
-unit, and which of how many it is. The **Bands** row chooses *as stored*,
-*one band* — shown by itself through a colour map — or *three bands*, shown
+unit, and which of how many it is. The **Bands** row chooses *As stored*,
+*One band* — shown by itself through a colour map — or *Three bands*, shown
 as red, green and blue under one shared recipe, with a picker for each.
 Three bands of signed 32-bit or float samples are refused, with the reason
 on the status row: their colour mapping is not drawn; show one at a time.
@@ -149,12 +149,12 @@ right ascension and declination in decimal degrees.
 **Show** chooses between the image *as stored* — a colour image as colour,
 over a checkerboard where it is transparent or invalid — and one plane of it
 by itself. A single plane has a colour bar beside it and its histogram
-beneath it. **composite** — on the **Show** row for an image, on the
+beneath it. **Composite** — on the **Show** row for an image, on the
 **Bands** row for a stack — shows several planes or bands together, each a
 layer with a colour and, unlinked, limits of its own, the colours added.
 The **Layers** row then gives each layer's number (the layer in hand, which
 the limits and the histogram act on), its band, its colour, a *shown* box
-and **×** to remove it, **+ layer** to add one, and **Linked**: on, every
+and **×** to remove it, **+ Layer** to add one, and **Linked**: on, every
 layer shares one recipe; off, each keeps its own, and the window says
 beside the image that the colours are not comparable with another view's.
 A legend under the image names each shown layer's colour, band and limits.
@@ -167,11 +167,11 @@ status row says so.
 The two limits decide which values span the colour map; values outside them
 are drawn at its ends.
 
-- **data** puts them at the smallest and largest value of the plane shown.
+- **Data** puts them at the smallest and largest value of the plane shown.
   One extreme sample is enough to set them.
-- **nominal** puts them at the range the sample kind can hold; a float
+- **Nominal** puts them at the range the sample kind can hold; a float
   plane has none.
-- **zscale** finds them around the bulk of the values from a sample of
+- **ZScale** finds them around the bulk of the values from a sample of
   about a thousand of them, the way astronomy's display tools do; a few
   bright sources do not pull them wide.
 - **1–99 %** and **0.1–99.9 %** put them at two percentiles of the plane,

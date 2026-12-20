@@ -299,9 +299,8 @@ pub fn init_common_with_fonts<'a, R: std::io::BufRead, W: std::io::Write>(
     // registry (imzero2env.RenderCadence) documents the values and the Go
     // decorator mirrors the choice. "reactive" drops to an idle heartbeat
     // after warmup; anything else (incl. unset) is continuous, the default.
-    let reactive = std::env::var("IMZERO2_RENDER_CADENCE")
-        .map(|v| v.eq_ignore_ascii_case("reactive"))
-        .unwrap_or(false);
+    let reactive =
+        std::env::var("IMZERO2_RENDER_CADENCE").map(|v| v == "reactive").unwrap_or(false);
     // Schedule an initial repaint so logic() (and then ui()) actually fires
     // without waiting for a user event. See the desktop logic() impl for why
     // this matters — tl;dr: reactive eframe + hidden startup window + Go

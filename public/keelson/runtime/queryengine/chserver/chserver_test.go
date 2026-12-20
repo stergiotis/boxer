@@ -250,6 +250,20 @@ func TestKillAddressesTheRunById(t *testing.T) {
 	assert.Contains(t, body, "query_id='play-main-box-7-1'")
 }
 
+// A server of 26.11 answers a KILL QUERY that matches no run with an error of
+// its own; an older one answers it with no rows.
+func TestKillOfNothingIsNotAnError(t *testing.T) {
+	t.Parallel()
+	for code, wantErr := range map[string]bool{"785": false, "497": true, "": true} {
+		endpoint, _ := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-ClickHouse-Exception-Code", code)
+			w.WriteHeader(http.StatusInternalServerError)
+		})
+		err := newEngine(t, endpoint).Kill(context.Background(), "play-main-box-7-1")
+		assert.Equal(t, wantErr, err != nil, "code %q: %v", code, err)
+	}
+}
+
 func TestKillRefusesAnUnsafeId(t *testing.T) {
 	t.Parallel()
 	endpoint, cap := newServer(t, func(w http.ResponseWriter, r *http.Request) {})

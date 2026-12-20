@@ -145,8 +145,53 @@ func AppendDDLTail(stmt string, tail string) string {
 	if tail == "" {
 		return stmt
 	}
+	// If tail begins or contains additional SQL statements separated by ';',
+	// only the portion before the first ';' belongs to the CREATE TABLE
+	// statement itself (ahead of its trailing COMMENT clause); the ';' and any
+	// following statements (e.g. CREATE VIEW) must follow COMMENT so the table
+	// keeps its stamp and no trailing orphan COMMENT statement is produced.
+	if semi := statementEnd(tail); semi >= 0 {
+		before := strings.TrimSpace(tail[:semi])
+		after := tail[semi:]
+		if before != "" {
+			stmt = AppendDDLTail(stmt, before)
+		}
+		return stmt + after
+	}
 	if i := strings.LastIndex(stmt, commentClausePrefix); i >= 0 {
 		return stmt[:i] + " " + tail + stmt[i:]
 	}
 	return stmt + " " + tail
+}
+
+// statementEnd is the index of the first ';' of sql that ends a statement —
+// one inside a string literal, a quoted identifier or a comment does not —
+// or -1 when there is none.
+func statementEnd(sql string) (i int) {
+	for i = 0; i < len(sql); i++ {
+		switch c := sql[i]; {
+		case c == ';':
+			return i
+		case c == '\'' || c == '"' || c == '`':
+			// A doubled quote closes and opens again, which comes to the same.
+			for i++; i < len(sql) && sql[i] != c; i++ {
+				if sql[i] == '\\' {
+					i++
+				}
+			}
+		case strings.HasPrefix(sql[i:], "--"):
+			n := strings.IndexByte(sql[i:], '\n')
+			if n < 0 {
+				return -1
+			}
+			i += n
+		case strings.HasPrefix(sql[i:], "/*"):
+			n := strings.Index(sql[i+2:], "*/")
+			if n < 0 {
+				return -1
+			}
+			i += n + 3
+		}
+	}
+	return -1
 }

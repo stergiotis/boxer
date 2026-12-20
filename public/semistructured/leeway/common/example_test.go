@@ -31,7 +31,7 @@ func ExampleTableManipulator() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(tbl.DictionaryEntry.Name, len(tbl.PlainValuesNames), len(tbl.TaggedValuesSections))
+	fmt.Println(tbl.DictionaryEntry.Name, len(tbl.PlainColumns), len(tbl.TaggedValuesSections))
 	// Output:
 	// events 2 2
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
+	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
@@ -160,10 +161,15 @@ func (inst *Service) resolve(spec DestinationSpec) (r *resolved) {
 	}
 	r.dest = d
 	r.local = localPrefixes(r.prefixes)
+	tr, terr := d.newTransport(inst.log.With().Str("destination", spec.Name).Logger())
+	if terr != nil {
+		r.err = terr
+		return
+	}
 	// No redirect across the destination's edge: a redirect is a second
 	// request, and it must lie under the same prefixes as the first.
 	r.client = &http.Client{
-		Transport: d.newTransport(inst.log.With().Str("destination", spec.Name).Logger()),
+		Transport: tr,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return eh.Errorf("too many redirects")
@@ -279,15 +285,27 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	decl := inst.cellOf()
 	tier := decl.TierOf(agentrun.TierE(req.Tier), rec.Sensitivity == queryengine.SensitivityConfined)
 	rec.Tier = tier
-	if clearance := decl.EgressClearance(r.local); tier > clearance {
+	clearance := decl.EgressClearance(r.local)
+	sink := cell.Sink{Kind: cell.SinkKindEgress, Edge: name, Clearance: clearance}
+	if d, _, _ := cell.Decide(agentrun.Label{Tier: tier}, sink, decl.Approvals); d != harness.DecisionAllow {
+		// Not Decide's own reason: it offers the recorded justification of a
+		// tool call, and a fetch has no such way round the wall.
 		inst.refuse(msg, "the request is "+tier.String()+", above the clearance ("+clearance.String()+") of destination "+name+", a sink of the cell", rec)
+		return
+	}
+	if scopes := decl.Leaks(u.String(), clearance); len(scopes) > 0 {
+		inst.refuse(msg, "the request URL carries content planted under "+strings.Join(scopes, ", ")+", above the clearance ("+clearance.String()+") of destination "+name, rec)
 		return
 	}
 	if refuse := inst.cfg.Trail.Admit(); refuse != nil {
 		inst.refuse(msg, refuse.Error(), rec)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), r.dest.Timeout)
+	baseCtx := msg.Context()
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, r.dest.Timeout)
 	defer cancel()
 	if req.DeadlineUnixNanos > 0 {
 		if d := time.Unix(0, req.DeadlineUnixNanos); d.Before(time.Now().Add(r.dest.Timeout)) {
@@ -304,7 +322,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	if !rep.Ok {
 		rec.Error = rep.Reason
 	}
-	inst.record(ctx, rec)
+	inst.record(context.WithoutCancel(ctx), rec)
 	lg := inst.log.Debug()
 	if !rep.Ok {
 		lg = inst.log.Warn()

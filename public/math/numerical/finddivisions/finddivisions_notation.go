@@ -93,19 +93,18 @@ func (inst Notation) TextMore(v float64, extra int) (text string) {
 		}
 	case NotationKindEach:
 		return inst.units.standalone(v, max(inst.sig+extra, 1))
-	case NotationKindUnit:
-		if v == 0 {
-			return "0" + inst.ZeroSuffix
-		}
-		return fixedDecimals(scale10(v, -inst.Exp), decimals) + inst.Suffix
-	case NotationKindExponent:
-		if v == 0 {
-			return "0" + inst.ZeroSuffix
-		}
-		return fixedDecimals(scale10(v, -inst.Exp), decimals) + "e" + strconv.Itoa(inst.Exp) + inst.Suffix
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v, 'g', -1, 64) + inst.Suffix
 	}
 	if v == 0 {
 		return "0" + inst.ZeroSuffix
+	}
+	switch inst.Kind {
+	case NotationKindUnit:
+		return fixedDecimals(scale10(v, -inst.Exp), decimals) + inst.Suffix
+	case NotationKindExponent:
+		return fixedDecimals(scale10(v, -inst.Exp), decimals) + "e" + strconv.Itoa(inst.Exp) + inst.Suffix
 	}
 	return fixedDecimals(v, decimals) + inst.Suffix
 }
@@ -170,7 +169,8 @@ func fixedDecimals(v float64, decimals int) (text string) {
 // operation on an exactly representable factor wherever there is one
 // (10^0 … 10^22). 0.2 × 10^-3 computed as a product with the inexact 10^-3
 // carries its error into the digits; computed as a quotient by 10^3 it does
-// not.
+// not. Exponents beyond ±308 are applied in two steps so subnormals do not
+// overflow math.Pow(10, e) to +Inf.
 func scale10(v float64, e int) (scaled float64) {
 	switch {
 	case e == 0:
@@ -179,6 +179,10 @@ func scale10(v float64, e int) (scaled float64) {
 		return v * math.Pow10(e)
 	case e < 0 && e >= -22:
 		return v / math.Pow10(-e)
+	case e > 308:
+		return (v * 1e200) * math.Pow(10, float64(e-200))
+	case e < -308:
+		return (v * 1e-200) * math.Pow(10, float64(e+200))
 	}
 	return v * math.Pow(10, float64(e))
 }
@@ -189,11 +193,27 @@ func scale10(v float64, e int) (scaled float64) {
 // the powers themselves. Far from one math.Pow10 is itself rounded, and a
 // value that close to a power counts as the power.
 func exponentOf(av float64) (e int) {
+	if !(av > 0) || math.IsInf(av, 0) {
+		return 0
+	}
+	if av < 0x1p-1022 {
+		var buf [32]byte
+		b := strconv.AppendFloat(buf[:0], av, 'e', -1, 64)
+		for i := len(b) - 1; i >= 0; i-- {
+			if b[i] == 'e' {
+				if parsed, err := strconv.Atoi(string(b[i+1:])); err == nil {
+					return parsed
+				}
+				break
+			}
+		}
+		return exponentOf(av*1e200) - 200
+	}
 	e = int(math.Floor(math.Log10(av)))
-	if e < -22 || e > 22 {
+	if (e < -22 || e > 22) && av <= math.MaxFloat64/(1+1e-15) {
 		av *= 1 + 1e-15
 	}
-	if math.Pow10(e+1) <= av {
+	if e < 308 && math.Pow10(e+1) <= av {
 		e++
 	} else if math.Pow10(e) > av {
 		e--
@@ -429,7 +449,7 @@ func (inst Units) standalone(v float64, sig int) (text string) {
 		plain, scale := inst.inPrefix(math.Abs(v))
 		x := v / scale
 		// Rounding may carry into the next prefix: 1023.99 KiB is 1 MiB.
-		if unit := math.Pow10(max(exponentOf(max(math.Abs(x), 1e-300))-sig+1, 0)); math.Round(math.Abs(x)/unit)*unit >= 1024 && sig >= 4 {
+		if unit := math.Pow10(exponentOf(max(math.Abs(x), 1e-300)) - sig + 1); unit > 0 && math.Round(math.Abs(x)/unit)*unit >= 1024 && sig >= 4 {
 			plain, scale = inst.inPrefix(scale * 1024)
 			x = v / scale
 		}

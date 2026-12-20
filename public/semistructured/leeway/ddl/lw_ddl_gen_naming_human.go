@@ -247,6 +247,10 @@ func (inst *HumanReadableNamingConvention) ExtractSectionName(column common.Phys
 	// NameComponents for plain columns; the inverted condition was
 	// causing tagged columns to silently return empty here.
 	if plainItemType == common.PlainItemTypeNone {
+		if p.sectionNameIndex < 0 {
+			err = eb.Build().Strs("physicalColumn", column.NameComponents).Errorf("tagged prefix column is missing section name component")
+			return
+		}
 		sectionName = naming.StylableName(column.NameComponents[p.sectionNameIndex])
 		if !sectionName.IsValid() {
 			err = eb.Build().Str("sectionName", string(sectionName)).Strs("physicalColumn", column.NameComponents).Strs("explanation", column.NameComponentsExplanation).Errorf("extracted section name is not a valid stylable name")
@@ -468,7 +472,7 @@ func (inst *HumanReadableNamingConvention) MapIntermediateToPhysicalColumns(cc c
 		}
 	} else if cc.IsTaggedColumn() {
 		secName := cc.SectionName
-		secAsp := cc.UseAspects
+		secAsp := common.MergeStructuralUseAspects(cc.UseAspects, cc.SingleMembership, cc.ParamsCodec)
 		for i, name := range cp.Names {
 			var p common.PhysicalColumnDesc
 			p, err = inst.composeTaggedValuesColumn(secName.String(), secAsp, name.String(), cp.CanonicalType[i], cp.EncodingHints[i], cp.ValueSemantics[i], cp.Roles[i], tableRowConfig, cc.CoSectionGroup, cc.StreamingGroup)

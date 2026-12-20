@@ -147,11 +147,11 @@ type LaneDescription struct {
 	SessionHeader string
 	// Reason says why the lane is not configured.
 	Reason string
-	// Health is how the lane has been answering (ADR-0428 (proposed)
+	// Health is how the lane has been answering (ADR-0428
 	// §SD1); unknown for a lane that is not configured.
 	Health LaneHealth
 	// Admits says what the lane's walls do with content of each tier
-	// (ADR-0428 (proposed) §SD3); empty for a lane that is not configured.
+	// (ADR-0428 §SD3); empty for a lane that is not configured.
 	Admits LaneAdmissions
 }
 
@@ -194,7 +194,7 @@ type lane struct {
 	// model list, 0 when it said none or was not asked: the deployment's
 	// own number comes first (ADR-0420 (proposed) §SD1).
 	states atomic.Int32
-	// health counts how the lane's calls end (ADR-0428 (proposed) §SD1),
+	// health counts how the lane's calls end (ADR-0428 §SD1),
 	// and relist asks its endpoint's model list while it is down; nil for
 	// a scripted client, which has no endpoint to ask.
 	health healthTrack
@@ -326,7 +326,11 @@ func (inst *Service) startContext(l *lane) {
 	// did not set; a scripted client has no endpoint to ask.
 	wantStates := l.cfg.States <= 0 && l.sendsNames()
 	if l.cfg.Client == nil && (wantContext || wantStates) {
-		go inst.probeLane(l, wantContext, wantStates)
+		inst.inflight.Add(1)
+		go func() {
+			defer inst.inflight.Done()
+			inst.probeLane(l, wantContext, wantStates)
+		}()
 	}
 }
 

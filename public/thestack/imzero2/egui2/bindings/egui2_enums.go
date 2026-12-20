@@ -246,6 +246,12 @@ func (inst ResponseFlagsE) ClearShouldClose() ResponseFlagsE {
 func (inst ResponseFlagsE) ClearIsTooltipOpen() ResponseFlagsE {
 	return inst.Clear(IsTooltipOpenResponseFlags)
 }
+func (inst ResponseFlagsE) ClearWindowTopmost() ResponseFlagsE {
+	return inst.Clear(WindowTopmostResponseFlags)
+}
+func (inst ResponseFlagsE) ClearTitleDoubleClicked() ResponseFlagsE {
+	return inst.Clear(TitleDoubleClickedResponseFlags)
+}
 func (inst ResponseFlagsE) ClearBlockSkipped() ResponseFlagsE {
 	return inst.Clear(BlockSkippedFlags)
 }
@@ -311,6 +317,12 @@ func (inst ResponseFlagsE) SetShouldClose() ResponseFlagsE {
 }
 func (inst ResponseFlagsE) SetIsTooltipOpen() ResponseFlagsE {
 	return inst.Set(IsTooltipOpenResponseFlags)
+}
+func (inst ResponseFlagsE) SetWindowTopmost() ResponseFlagsE {
+	return inst.Set(WindowTopmostResponseFlags)
+}
+func (inst ResponseFlagsE) SetTitleDoubleClicked() ResponseFlagsE {
+	return inst.Set(TitleDoubleClickedResponseFlags)
 }
 func (inst ResponseFlagsE) SetBlockSkipped() ResponseFlagsE {
 	return inst.Set(BlockSkippedFlags)

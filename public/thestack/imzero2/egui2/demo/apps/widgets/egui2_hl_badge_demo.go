@@ -285,7 +285,7 @@ func demoBadgeInteractive(ids *c.WidgetIdStack, st *badgesInteractiveState) {
 			SendResp().HasPrimaryClicked() {
 			st.notifyUnread++
 		}
-		if c.Button(ids.PrepareStr("clear-unread"), c.Atoms().Text("clear unread").Keep()).
+		if c.Button(ids.PrepareStr("clear-unread"), c.Atoms().Text("Clear unread").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.notifyUnread = 0
 		}
@@ -319,7 +319,7 @@ func demoBadgeInteractive(ids *c.WidgetIdStack, st *badgesInteractiveState) {
 			}
 		}
 	}
-	if c.Button(ids.PrepareStr("reset-tags"), c.Atoms().Text("reset tags").Keep()).
+	if c.Button(ids.PrepareStr("reset-tags"), c.Atoms().Text("Reset tags").Keep()).
 		SendResp().HasPrimaryClicked() {
 		st.tags = []string{"go", "rust", "ui", "egui", "imzero2"}
 	}

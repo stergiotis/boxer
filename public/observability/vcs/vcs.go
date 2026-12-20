@@ -49,12 +49,26 @@ func BuildVersionInfo() string {
 	}
 	return strings.Join(strs, ";")
 }
+
+// ModuleInfo returns the running binary's main package import path (debug.BuildInfo.Path),
+// or NoBuildInfo when build information is unavailable. Use MainModulePath for the
+// main Go module path (debug.BuildInfo.Main.Path).
 func ModuleInfo() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return NoBuildInfo
 	}
 	return info.Path
+}
+
+// MainModulePath returns the running binary's main Go module path
+// (debug.BuildInfo.Main.Path), or NoBuildInfo when build information is unavailable.
+func MainModulePath() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return NoBuildInfo
+	}
+	return info.Main.Path
 }
 
 const author = "Panos Stergiotis"
@@ -105,18 +119,20 @@ func BoxerModuleVersion() (s string) {
 	return BoxerModulePath + "@" + version
 }
 
-// mainModuleVersion keeps a clean release tag and maps a pseudo-version, a
-// "+dirty" build or no version to "(devel)".
+// mainModuleVersion keeps a clean release tag (including +incompatible tags)
+// and maps a pseudo-version, a "+dirty" build or no version to "(devel)".
 func mainModuleVersion(v string) (out string) {
-	if v == "" || strings.Contains(v, "+") || isPseudoVersion(v) {
+	if v == "" || strings.HasSuffix(v, "+dirty") || isPseudoVersion(v) {
 		return "(devel)"
 	}
 	return v
 }
 
 // isPseudoVersion reports whether v ends in the "yyyymmddhhmmss-abcdefabcdef"
-// suffix the go command gives an untagged commit.
+// suffix the go command gives an untagged commit (optionally followed by
+// "+incompatible").
 func isPseudoVersion(v string) (b bool) {
+	v = strings.TrimSuffix(v, "+incompatible")
 	i := strings.LastIndexByte(v, '-')
 	if i < 15 || len(v)-i-1 != 12 {
 		return false
@@ -127,6 +143,11 @@ func isPseudoVersion(v string) (b bool) {
 	}
 	for _, c := range ts {
 		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	for _, c := range v[i+1:] {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
 			return false
 		}
 	}

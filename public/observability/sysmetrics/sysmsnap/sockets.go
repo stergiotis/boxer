@@ -12,7 +12,7 @@ const (
 	SocketProtoUnix SocketProto = "unix"
 )
 
-// SocketInfo is one listening socket (ADR-0126 observed topology).
+// SocketInfo is one listening socket.
 type SocketInfo struct {
 	Proto SocketProto
 
@@ -33,16 +33,16 @@ type SocketInfo struct {
 	// PID is the process holding the socket, 0 when unattributed (the
 	// owning process's fd table was unreadable — a privilege boundary —
 	// or the socket changed hands mid-walk). Partial over absent:
-	// unattributed rows are still published (ADR-0126 §SD3).
+	// unattributed rows are still published.
 	PID uint32
 }
 
 // SocketsSnapshot is the listening-socket table of one collection pass.
 type SocketsSnapshot struct {
-	// CollectedAtUnixMs dates the pass. The sockets collector samples on
-	// its own slower cadence (ADR-0126 §SD4), so consecutive bundles may
-	// repeat one snapshot; this stamp tells consumers how old it is.
-	CollectedAtUnixMs int64
+	// SampledAtUnixMs dates the pass. The sockets collector samples on its own
+	// slower cadence, so consecutive bundles may repeat one snapshot; this
+	// stamp tells consumers how old it is.
+	SampledAtUnixMs int64
 
 	Sockets []SocketInfo
 }

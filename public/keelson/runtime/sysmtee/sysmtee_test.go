@@ -239,8 +239,8 @@ func TestTee_WritesEveryWiredDomain(t *testing.T) {
 		GPU:     &sysmsnap.GPUSnapshot{Devices: []sysmsnap.GPUDevice{{Vendor: "amd"}}},
 		Procs:   []sysmsnap.ProcInfo{{PID: 1, Name: "systemd"}},
 		Sockets: &sysmsnap.SocketsSnapshot{
-			CollectedAtUnixMs: time.Now().UnixMilli(),
-			Sockets:           []sysmsnap.SocketInfo{{Proto: sysmsnap.SocketProtoTCP, Port: 8123}},
+			SampledAtUnixMs: time.Now().UnixMilli(),
+			Sockets:         []sysmsnap.SocketInfo{{Proto: sysmsnap.SocketProtoTCP, Port: 8123}},
 		},
 		Topology: &sysmsnap.Topology{
 			LogicalCount: 1,
@@ -303,8 +303,8 @@ func TestTee_SocketsAreWrittenOncePerObservation(t *testing.T) {
 	tee, exec, publish := startTee(t, sysmtee.Options{FlushInterval: 20 * time.Millisecond})
 
 	sockets := &sysmsnap.SocketsSnapshot{
-		CollectedAtUnixMs: time.Now().UnixMilli(),
-		Sockets:           []sysmsnap.SocketInfo{{Proto: sysmsnap.SocketProtoTCP, Port: 8123}},
+		SampledAtUnixMs: time.Now().UnixMilli(),
+		Sockets:         []sysmsnap.SocketInfo{{Proto: sysmsnap.SocketProtoTCP, Port: 8123}},
 	}
 	// Three bundles carrying the same snapshot, as the plane actually behaves.
 	for range 3 {
@@ -316,8 +316,8 @@ func TestTee_SocketsAreWrittenOncePerObservation(t *testing.T) {
 	publish(&sysmsnap.BundleSnapshot{
 		SampledAtUnixMs: time.Now().UnixMilli(),
 		Sockets: &sysmsnap.SocketsSnapshot{
-			CollectedAtUnixMs: sockets.CollectedAtUnixMs + 5000,
-			Sockets:           []sysmsnap.SocketInfo{{Proto: sysmsnap.SocketProtoTCP, Port: 9000}},
+			SampledAtUnixMs: sockets.SampledAtUnixMs + 5000,
+			Sockets:         []sysmsnap.SocketInfo{{Proto: sysmsnap.SocketProtoTCP, Port: 9000}},
 		},
 	})
 	require.Eventually(t, func() bool { return tee.Stats().Rows >= 2 }, 5*time.Second, 10*time.Millisecond)

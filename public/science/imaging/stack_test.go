@@ -328,4 +328,6 @@ func TestAStacksHashFollowsItsSamplesAndShape(t *testing.T) {
 	img, _, err := one.AsStored(nil)
 	require.NoError(t, err)
 	assert.NotEqual(t, img.Hash(), one.Hash(), "a stack's digest is not an image's")
+	assert.Equal(t, int64(0), Stack{}.Bytes())
+	assert.Equal(t, int64(1<<63-1), mulInt64Sat(1<<60, 16))
 }

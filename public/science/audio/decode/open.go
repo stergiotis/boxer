@@ -30,10 +30,12 @@ func Open(ctx context.Context, path string) (src pcm.SourceI, kind KindE, err er
 	if kind == KindWAV {
 		var file *wavfile.File
 		file, err = wavfile.Open(path)
-		if err != nil {
+		if err == nil {
+			return file, KindWAV, nil
+		}
+		if !errors.Is(err, wavfile.ErrUnsupportedFormatTag) {
 			return nil, KindWAV, err
 		}
-		return file, KindWAV, nil
 	}
 	kind = KindFfmpeg
 	var ff *FfmpegSource

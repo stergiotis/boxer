@@ -437,6 +437,7 @@ func mdHeadingReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row MdHeading, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -462,6 +463,8 @@ func mdHeadingReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -488,6 +491,8 @@ func mdHeadingReadRow[
 	if foreignKeyDocCount == 1 {
 		row.Doc = foreignKeyDocVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -520,6 +525,8 @@ func mdHeadingReadRow[
 	if blobArrayDocHashCount == 1 {
 		row.DocHash = blobArrayDocHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -578,6 +585,8 @@ func mdHeadingReadRow[
 	if u64ArrayOrdinalCount == 1 {
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdHeadingLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdHeadingLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -586,6 +595,8 @@ func mdHeadingReadRow[
 	if u64ArrayLineCount == 1 {
 		row.Line = u64ArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayParentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdHeadingParent").Int("got", u64ArrayParentCount).Errorf("slot u64Array@mdHeadingParent (field Parent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayParentCount)
@@ -625,6 +636,8 @@ func mdHeadingReadRow[
 	if u8ArrayLevelCount == 1 {
 		row.Level = u8ArrayLevelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayTextVal string
@@ -694,6 +707,8 @@ func mdHeadingReadRow[
 	if stringArrayTextCount == 1 {
 		row.Text = stringArrayTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArraySlugCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdHeadingSlug").Int("got", stringArraySlugCount).Errorf("slot stringArray@mdHeadingSlug (field Slug) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArraySlugCount)
@@ -702,6 +717,8 @@ func mdHeadingReadRow[
 	if stringArraySlugCount == 1 {
 		row.Slug = stringArraySlugVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayAnchorCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdHeadingAnchor").Int("got", stringArrayAnchorCount).Errorf("slot stringArray@mdHeadingAnchor (field Anchor) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayAnchorCount)
@@ -719,6 +736,9 @@ func mdHeadingReadRow[
 	if stringArrayPathSlice != nil {
 		row.Path = stringArrayPathSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return MdHeading{}, false, nil
 	}
 	return
 }

@@ -1,10 +1,10 @@
 package carrierclient
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -12,6 +12,11 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"google.golang.org/protobuf/proto"
 )
+
+// ErrPassiveSession is returned when an active-only operation (input, tree,
+// capture, cadence, resize) is attempted on a connection the carrier admitted
+// as ROLE_PASSIVE because another viewer already holds the session.
+var ErrPassiveSession = errors.New("carrier session is passive (another viewer is active)")
 
 // One-byte WebSocket message-type prefixes (ADR-0024 SD6). Mirrors
 // `rust/imzero2/src/imzero2/inputproto.rs`; the prefixes are framing, not part
@@ -21,6 +26,7 @@ const (
 	prefixInput   byte = 0x02
 	prefixSession byte = 0x03
 	prefixMesh    byte = 0x04
+	prefixAudio   byte = 0x05
 )
 
 // AccessKit action codes (ADR-0154 SD3), pinned by the wire rather than by
@@ -52,16 +58,13 @@ const (
 // write a PNG and tells us where it landed, so a caller chooses the moment
 // rather than sifting a periodic frame dump.
 //
-// One goroutine may call the request methods; they serialize internally.
+// One goroutine may call the request methods; frame writes serialize internally.
 type Client struct {
 	ws  *wsConn
 	log zerolog.Logger
 
-	// sendMu serializes frame writes. Reads happen on the caller's goroutine
-	// inside the request methods, so no read lock is needed.
-	sendMu sync.Mutex
-
 	hello      *SessionHello
+	roster     *Roster
 	framesSeen uint64
 }
 
@@ -83,18 +86,24 @@ type Config struct {
 // geometry before it computes anything in logical points.
 //
 // The first connection to a carrier is admitted ACTIVE (ADR-0086), and only the
-// active connection's input, tree requests and captures are honoured — so a
-// driver run against a host someone is already watching will be passive and
-// silently ineffective. [Client.Hello] plus the host's roster log are how that
-// shows up; taking the session from a human is deliberately not automatic.
+// active connection's input, tree requests and captures are honoured. If the
+// carrier announces a roster placing this client in ROLE_PASSIVE, [Client.Role]
+// and [Client.Roster] reflect it and active-only operations fail fast with
+// [ErrPassiveSession]; taking the session from a human is deliberately not
+// automatic.
 func Connect(cfg Config) (inst *Client, err error) {
+	return ConnectContext(context.Background(), cfg) //boxer:lint disable=CS020 reason="the form without a ctx; DialTimeout bounds it, and ConnectContext takes one"
+}
+
+// ConnectContext is [Connect] bounded by ctx.
+func ConnectContext(ctx context.Context, cfg Config) (inst *Client, err error) {
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 5 * time.Second
 	}
 	if cfg.Label == "" {
 		cfg.Label = "carrierclient"
 	}
-	ws, err := wsDial(cfg.URL, cfg.DialTimeout)
+	ws, err := wsDialContext(ctx, cfg.URL, cfg.DialTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -114,9 +123,22 @@ func Connect(cfg Config) (inst *Client, err error) {
 	// The hello is the host's first control message; wait for it so callers can
 	// rely on Hello() being populated.
 	deadline := time.Now().Add(cfg.DialTimeout)
+	if d, has := ctx.Deadline(); has && d.Before(deadline) {
+		deadline = d
+	}
+	// Closing, not a read deadline: the next read sets its own over that.
+	stopCancel := context.AfterFunc(ctx, func() { _ = ws.conn.Close() })
+	defer stopCancel()
 	for inst.hello == nil {
+		if err = ctx.Err(); err != nil {
+			_ = ws.close()
+			return nil, err
+		}
 		if _, err = inst.pump(deadline); err != nil {
 			_ = ws.close()
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			return nil, eh.Errorf("unable to read session hello: %w", err)
 		}
 	}
@@ -126,6 +148,49 @@ func Connect(cfg Config) (inst *Client, err error) {
 // Hello returns the stream geometry the host announced, refreshed whenever it
 // re-announces (a resize or a codec switch).
 func (inst *Client) Hello() *SessionHello { return inst.hello }
+
+// Roster returns the latest roster announcement from the carrier, or nil if
+// none has been received yet.
+func (inst *Client) Roster() *Roster { return inst.roster }
+
+// Role returns this connection's role from the latest roster announcement, or
+// Role_ROLE_ACTIVE when no roster has been received yet.
+func (inst *Client) Role() Role {
+	if inst.roster == nil {
+		return Role_ROLE_ACTIVE
+	}
+	return inst.roster.GetYouRole()
+}
+
+func (inst *Client) requireActive() error {
+	if inst.Role() == Role_ROLE_PASSIVE {
+		return ErrPassiveSession
+	}
+	return nil
+}
+
+// passiveCatchUp is how long a passive client reads what the host has sent
+// before it refuses an active-only operation.
+const passiveCatchUp = 50 * time.Millisecond
+
+// refreshActive is requireActive for the start of an operation: a roster that
+// made this client active may have arrived and not been read yet, since
+// nothing reads the connection between two calls.
+func (inst *Client) refreshActive() (err error) {
+	deadline := time.Now().Add(passiveCatchUp)
+	for inst.requireActive() != nil {
+		if time.Now().After(deadline) {
+			return ErrPassiveSession
+		}
+		if _, err = inst.pump(deadline); err != nil {
+			if errors.Is(err, errIdleTimeout) {
+				return ErrPassiveSession
+			}
+			return err
+		}
+	}
+	return nil
+}
 
 // Close tears the connection down.
 func (inst *Client) Close() (err error) { return inst.ws.close() }
@@ -137,6 +202,9 @@ func (inst *Client) sendControl(msg *SessionControl) (err error) {
 
 // SendInput sends one input event.
 func (inst *Client) SendInput(ev *InputEvent) (err error) {
+	if err = inst.refreshActive(); err != nil {
+		return err
+	}
 	return inst.send(prefixInput, ev)
 }
 
@@ -148,14 +216,12 @@ func (inst *Client) send(prefix byte, msg proto.Message) (err error) {
 	framed := make([]byte, 0, 1+len(body))
 	framed = append(framed, prefix)
 	framed = append(framed, body...)
-	inst.sendMu.Lock()
-	defer inst.sendMu.Unlock()
 	return inst.ws.writeBinary(framed)
 }
 
 // pump reads one message and folds it into the client's state, returning the
-// session control it carried (nil for video and mesh frames, which are counted
-// and dropped).
+// session control it carried (nil for video, mesh, and audio frames, which are
+// discarded).
 func (inst *Client) pump(deadline time.Time) (ctl *SessionControl, err error) {
 	payload, err := inst.ws.readBinary(deadline)
 	if err != nil {
@@ -171,18 +237,28 @@ func (inst *Client) pump(deadline time.Time) (ctl *SessionControl, err error) {
 		// producing, and otherwise discarded.
 		inst.framesSeen++
 		return nil, nil
+	case prefixAudio:
+		// Audio lane frames are ignored by the headless driver.
+		return nil, nil
 	case prefixSession:
 		ctl = &SessionControl{}
 		if err = proto.Unmarshal(body, ctl); err != nil {
 			return nil, eh.Errorf("unable to decode session control: %w", err)
 		}
-		if h, ok := ctl.GetControl().(*SessionControl_Hello); ok {
-			inst.hello = h.Hello
+		switch c := ctl.GetControl().(type) {
+		case *SessionControl_Hello:
+			inst.hello = c.Hello
 			inst.log.Debug().
-				Uint32("widthPx", h.Hello.GetWidthPx()).
-				Uint32("heightPx", h.Hello.GetHeightPx()).
-				Float32("pixelsPerPoint", h.Hello.GetPixelsPerPoint()).
+				Uint32("widthPx", c.Hello.GetWidthPx()).
+				Uint32("heightPx", c.Hello.GetHeightPx()).
+				Float32("pixelsPerPoint", c.Hello.GetPixelsPerPoint()).
 				Msg("carrier session hello")
+		case *SessionControl_Roster:
+			inst.roster = c.Roster
+			inst.log.Debug().
+				Str("role", c.Roster.GetYouRole().String()).
+				Uint32("count", c.Roster.GetCount()).
+				Msg("carrier session roster")
 		}
 		return ctl, nil
 	default:
@@ -217,9 +293,12 @@ func (inst *Client) Idle(d time.Duration) (err error) {
 }
 
 // awaitControl pumps until a control message satisfies want, or the deadline
-// passes. Everything else seen on the way is folded in as usual.
+// passes. Everything else seen on the way is folded in as usual. When
+// activeOnly is true, a Roster announcing ROLE_PASSIVE fails immediately with
+// ErrPassiveSession instead of waiting for a reply that will not arrive.
 func (inst *Client) awaitControl(
 	deadline time.Time,
+	activeOnly bool,
 	want func(*SessionControl) bool,
 ) (ctl *SessionControl, err error) {
 	for {
@@ -236,6 +315,11 @@ func (inst *Client) awaitControl(
 		if ctl != nil && want(ctl) {
 			return ctl, nil
 		}
+		if activeOnly {
+			if err = inst.requireActive(); err != nil {
+				return nil, err
+			}
+		}
 	}
 }
 
@@ -245,13 +329,16 @@ func (inst *Client) awaitControl(
 // The request also switches AccessKit generation on host-side for as long as
 // something is asking, so the first call costs a pass more than later ones.
 func (inst *Client) Tree(timeout time.Duration) (snap *TreeSnapshot, err error) {
+	if err = inst.refreshActive(); err != nil {
+		return nil, err
+	}
 	err = inst.sendControl(&SessionControl{
 		Control: &SessionControl_TreeRequest{TreeRequest: &TreeRequest{}},
 	})
 	if err != nil {
 		return nil, err
 	}
-	ctl, err := inst.awaitControl(time.Now().Add(timeout), func(c *SessionControl) bool {
+	ctl, err := inst.awaitControl(time.Now().Add(timeout), true, func(c *SessionControl) bool {
 		_, ok := c.GetControl().(*SessionControl_TreeSnapshot)
 		return ok
 	})
@@ -275,13 +362,16 @@ func (inst *Client) Tree(timeout time.Duration) (snap *TreeSnapshot, err error) 
 // A host with no IMZERO2_HEADLESS_DUMP_DIR ignores the request, which surfaces
 // here as a timeout.
 func (inst *Client) Capture(name string, svg bool, svgFonts bool, timeout time.Duration) (done *CaptureDone, err error) {
+	if err = inst.refreshActive(); err != nil {
+		return nil, err
+	}
 	err = inst.sendControl(&SessionControl{
 		Control: &SessionControl_CaptureRequest{CaptureRequest: &CaptureRequest{Name: name, Svg: svg, SvgFonts: svg && svgFonts}},
 	})
 	if err != nil {
 		return nil, err
 	}
-	ctl, err := inst.awaitControl(time.Now().Add(timeout), func(c *SessionControl) bool {
+	ctl, err := inst.awaitControl(time.Now().Add(timeout), true, func(c *SessionControl) bool {
 		_, ok := c.GetControl().(*SessionControl_CaptureDone)
 		return ok
 	})
@@ -418,10 +508,8 @@ func (inst *Client) Scroll(dx, dy float32) (err error) {
 
 // Drag presses the primary button at (x0, y0), moves the pointer to (x1, y1)
 // in `steps` evenly spaced moves spread over `dur`, and releases there. The
-// press goes out on its own and every move waits its share of `dur`, so the
-// host sees a drag-started frame, dragged frames and a drag-stopped frame —
-// the shape a pan, a slider or a drag-to-select needs, and the one thing
-// [Client.ClickAt]'s back-to-back press/release cannot produce. steps < 1
+// press goes out on its own and every move waits its share of `dur` via
+// [Client.Idle] so keepalive pings are answered during long drags. steps < 1
 // becomes one move; dur <= 0 sends the moves without pausing.
 func (inst *Client) Drag(x0, y0, x1, y1 float32, steps int, dur time.Duration) (err error) {
 	if err = inst.MoveMouse(x0, y0); err != nil {
@@ -437,7 +525,9 @@ func (inst *Client) Drag(x0, y0, x1, y1 float32, steps int, dur time.Duration) (
 	}
 	for _, p := range path {
 		if pause > 0 {
-			time.Sleep(pause)
+			if err = inst.Idle(pause); err != nil {
+				return err
+			}
 		}
 		if err = inst.MoveMouse(p[0], p[1]); err != nil {
 			return err
@@ -475,6 +565,9 @@ func dragPath(x0, y0, x1, y1 float32, steps int) (path [][2]float32) {
 // driver waiting on an animation or a debounced fetch may want the host
 // producing steadily.
 func (inst *Client) SetCadence(cadence uint32) (err error) {
+	if err = inst.requireActive(); err != nil {
+		return err
+	}
 	return inst.sendControl(&SessionControl{
 		Control: &SessionControl_SetCadence{SetCadence: &SetCadence{Cadence: cadence}},
 	})
@@ -483,6 +576,9 @@ func (inst *Client) SetCadence(cadence uint32) (err error) {
 // Resize asks the host for a different logical viewport. The host clamps and
 // re-announces its hello, which [Client.Hello] then reflects.
 func (inst *Client) Resize(width, height, scale float32) (err error) {
+	if err = inst.requireActive(); err != nil {
+		return err
+	}
 	return inst.sendControl(&SessionControl{
 		Control: &SessionControl_ViewportResize{ViewportResize: &ViewportResize{
 			LogicalWidth: width, LogicalHeight: height, PixelScale: scale,

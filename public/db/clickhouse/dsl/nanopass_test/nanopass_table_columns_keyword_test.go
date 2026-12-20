@@ -76,7 +76,7 @@ func TestScopes_ColumnsTableNamed(t *testing.T) {
 func TestQualifyTables_ColumnsTable(t *testing.T) {
 	out, err := passes.QualifyTables("system").Run("SELECT 1 FROM columns")
 	require.NoError(t, err)
-	assert.Contains(t, out, "system.columns")
+	assert.Contains(t, out, "\"system\".columns")
 }
 
 // A buffer reading system.columns classifies as a plain read, as a buffer

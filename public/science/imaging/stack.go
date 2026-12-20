@@ -2,6 +2,7 @@ package imaging
 
 import (
 	"encoding/binary"
+	"math"
 	"slices"
 	"strconv"
 
@@ -227,9 +228,24 @@ func (inst Stack) Placement() Placement { return inst.placement.clone() }
 // [Stack.Hash]. Its Notes are a copy.
 func (inst Stack) Provenance() Provenance { return inst.provenance.clone() }
 
-// Bytes is what the stack's samples occupy.
+// Bytes is what the stack's samples occupy, saturated at [math.MaxInt64] on overflow.
 func (inst Stack) Bytes() int64 {
-	return int64(len(inst.planes)) * int64(inst.Width()) * int64(inst.Height()) * int64(inst.Kind().Bytes())
+	if inst.IsZero() {
+		return 0
+	}
+	n := int64(inst.Width()) * int64(inst.Height())
+	n = mulInt64Sat(n, int64(inst.Kind().Bytes()))
+	return mulInt64Sat(n, int64(len(inst.planes)))
+}
+
+func mulInt64Sat(a, b int64) int64 {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt64/b {
+		return math.MaxInt64
+	}
+	return a * b
 }
 
 // BandAxis is the index of the band axis, and ok false when the stack has

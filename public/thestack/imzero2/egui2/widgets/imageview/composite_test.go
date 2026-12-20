@@ -101,7 +101,7 @@ func TestACompositesTilesAreTheCompositeMapping(t *testing.T) {
 		v := New(c.NewWidgetIdStack(), "", Options{})
 		v.SetImage(img)
 		_, single := v.Plane()
-		assert.Equal(t, kind == imaging.SampleKindF32, single, "%s: a float colour image opens on its first plane", kind)
+		assert.False(t, single, "%s: a colour image opens as stored", kind)
 		layers := layersOf([]int{2, 0, 1, 0},
 			[]display.Recipe{manual(0, 30000), manual(0, 100), manual(10, 900), {Limits: display.Limits{Lo: 5, Hi: 50}, Transfer: display.TransferLog}},
 			[]display.LayerColorE{display.LayerColorRed, display.LayerColorGreen, display.LayerColorBlue, display.LayerColorWhite})

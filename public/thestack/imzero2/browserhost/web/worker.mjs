@@ -22,7 +22,6 @@
 //   module=<file>       the Go module (default imzero2tab.wasm); host=<file> the
 //                       Rust host (default imzero2_browser.wasm); both in the
 //                       bundle, or refused
-//   arg=<flag>          extra module arguments, repeatable
 //   env=NAME=value      the module's environment, repeatable; the module keeps
 //                       only what a link may set (ADR-0391, tabhost's
 //                       admitLinkEnv). CLICKHOUSE_URL defaults to <origin>/ch/,
@@ -33,7 +32,7 @@
 //   stage=WxH           the initial viewport in points (the page's resize
 //                       takes over)
 //   fps=, idle=, cadence=continuous   the cadence, see below
-//   <slot>Font=<url>    a font slot (main, mono, phosphor, fallback); default
+//   <slot>Font=<url>    a font slot (main, mono, phosphor, fallback, bold); default
 //                       ./fonts/<slot>.ttf, a missing file leaves egui's face;
 //                       a URL outside the bundle is refused and the default used
 //   log=1               forward the module's stderr to the server (POST ./log);
@@ -157,7 +156,12 @@ const keepFiles = async (tree, onStored) => {
     const [paths, values] = await Promise.all([settled(from.getAllKeys()), settled(from.getAll())]);
     paths.forEach((path, i) => apply(path, values[i]));
     // Filling a directory dated it now; it is as old as its record says.
-    paths.forEach((path, i) => { if (values[i].dir && values[i].mtime) tree.find(path).mtime = values[i].mtime; });
+    paths.forEach((path, i) => {
+      if (values[i] && values[i].dir && values[i].mtime) {
+        const node = tree.find(path);
+        if (node) node.mtime = values[i].mtime;
+      }
+    });
   }
   state.kept = true;
   let others = null;
@@ -292,7 +296,7 @@ try {
     wake();
   };
   sendHello();
-  const argv = [...q.getAll('arg')];
+  const argv = [];
   if (q.get('app')) argv.push('-app', q.get('app'));
   // The module's environment: every `env=NAME=value` parameter, plus the
   // page's origin as the ClickHouse endpoint unless one is given — the

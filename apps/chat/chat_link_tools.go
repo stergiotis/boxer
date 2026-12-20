@@ -27,15 +27,13 @@ func (inst *coordinator) makeLink(ctx context.Context, o toolOrigin, toolCall st
 	}
 	var js []byte
 	if a, ok := args["args"]; ok && a != nil {
-		js, _ = json.Marshal(a)
+		js, _ = json.Marshal(a, json.Deterministic(true))
 	}
-	inst.mu.Lock()
-	tier := inst.curTier
-	inst.mu.Unlock()
+	tier := inst.labelFacts().tier
 	target := argString(args, "target")
 	link, err := inst.cli.MakeLink(ctx, agent.MakeLinkRequest{
 		CallRequest: agent.CallRequest{Handle: h, Key: o.key(), Turn: o.turn, ModelCall: o.modelCall, ToolCall: toolCall,
-			ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Operation: argString(args, "operation"), Args: string(js)},
+			ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Journal: o.journal, Operation: argString(args, "operation"), Args: string(js)},
 		Target: target, App: argString(args, "app"), Window: uint64(argFloat(args, "window"))})
 	if err != nil {
 		o.call.refuse(err.Error())
@@ -63,7 +61,7 @@ func escapeLinkLabel(s string) string {
 }
 
 // readLink runs read_link.
-func (inst *coordinator) readLink(ctx context.Context, args map[string]any) (content string, activity string) {
+func (inst *coordinator) readLink(ctx context.Context, call *callFrame, args map[string]any) (content string, activity string) {
 	if inst.describeLink == nil {
 		return "error: this window cannot read links", "read_link: no bus"
 	}
@@ -85,7 +83,8 @@ func (inst *coordinator) readLink(ctx context.Context, args map[string]any) (con
 		Author: rep.Author, Refused: rep.Refused,
 		Next: "a link grants nothing: to do what it names, open or find the window and call the operation yourself, under your own grant"}
 	b, _ := json.Marshal(out)
-	return string(b), "read a link"
+	inst.markTainted(call)
+	return wrapUntrusted("link", string(b)), "read a link"
 }
 
 func argFloat(args map[string]any, name string) (f float64) {

@@ -51,7 +51,7 @@ options {
 }
 
 // Top-level statements
-queryStmt: query (FORMAT IDENTIFIER)? (SEMICOLON)? EOF
+queryStmt: query (FORMAT (IDENTIFIER | NULL_SQL))? (SEMICOLON)? EOF
          | insertStmt;
 query: setStmt* selectUnionStmt;
 
@@ -135,9 +135,9 @@ windowClause: WINDOW IDENTIFIER AS LPAREN windowExpr RPAREN;
 qualifyClause: QUALIFY columnExpr;
 prewhereClause: PREWHERE columnExpr;
 whereClause: WHERE columnExpr;
-groupByClause: GROUP BY ((CUBE | ROLLUP) LPAREN columnExprList RPAREN | columnExprList) (WITH (CUBE | ROLLUP))? (WITH TOTALS)?;
+groupByClause: GROUP BY (ALL | (CUBE | ROLLUP) LPAREN columnExprList RPAREN | columnExprList) (WITH (CUBE | ROLLUP))? (WITH TOTALS)?;
 havingClause: HAVING columnExpr;
-orderByClause: ORDER BY orderExprList;
+orderByClause: ORDER BY (ALL (ASCENDING | DESCENDING | DESC)? (NULLS (FIRST | LAST))? | orderExprList);
 limitByClause: LIMIT limitExpr BY columnExprList;
 limitClause: LIMIT limitExpr (WITH TIES)?;
 settingsClause: SETTINGS settingExprList;
@@ -207,11 +207,11 @@ setStmt: SET settingExprList SEMICOLON;
 // Columns
 
 columnTypeExpr
-    : typeName                                                                                 # ColumnTypeExprSimple   // UInt64
-    | typeName LPAREN typeName columnTypeExpr (COMMA typeName columnTypeExpr)* RPAREN          # ColumnTypeExprNested   // Nested
-    | typeName LPAREN enumValue (COMMA enumValue)* RPAREN                                      # ColumnTypeExprEnum     // Enum
-    | typeName LPAREN columnTypeExpr (COMMA columnTypeExpr)* RPAREN                            # ColumnTypeExprComplex  // Array, Tuple
-    | typeName LPAREN columnExprList? RPAREN                                                   # ColumnTypeExprParam    // FixedString(N)
+    : typeName                                                                                       # ColumnTypeExprSimple   // UInt64
+    | typeName LPAREN paramSlotName columnTypeExpr (COMMA paramSlotName columnTypeExpr)* RPAREN      # ColumnTypeExprNested   // Nested, named Tuple
+    | typeName LPAREN enumValue (COMMA enumValue)* RPAREN                                            # ColumnTypeExprEnum     // Enum
+    | typeName LPAREN columnTypeExpr (COMMA columnTypeExpr)* RPAREN                                  # ColumnTypeExprComplex  // Array, Tuple
+    | typeName LPAREN columnExprList? RPAREN                                                         # ColumnTypeExprParam    // FixedString(N)
     ;
 
 // typeName admits the lexer keywords that double as ClickHouse type names
@@ -309,10 +309,11 @@ tableArgList: tableArgExpr (COMMA tableArgExpr)*;
 // A bare query as the argument — `view(SELECT …)` — mirrors grammar1; the
 // canonical form keeps it as written.
 tableArgExpr
-    : nestedIdentifier
+    : selectUnionStmt
+    | nestedIdentifier
     | tableFunctionExpr
     | literal
-    | selectUnionStmt
+    | columnExpr
     ;
 
 // Databases
@@ -320,7 +321,8 @@ tableArgExpr
 databaseIdentifier: IDENTIFIER | paramSlot;
 
 // Basics
-paramSlot: (LBRACE IDENTIFIER COLON columnTypeExpr RBRACE);
+paramSlot: (LBRACE paramSlotName COLON columnTypeExpr RBRACE);
+paramSlotName: IDENTIFIER | interval | keyword;
 floatingLiteral
     : FLOATING_LITERAL
     | DOT (DECIMAL_LITERAL | OCTAL_LITERAL)
@@ -335,6 +337,21 @@ literal
     | JSON_FALSE
     ;
 interval: SECOND | MINUTE | HOUR | DAY | WEEK | MONTH | QUARTER | YEAR;
+keyword
+    : AFTER | ALIAS | ALL | ALTER | AND | ANTI | ANY | ARRAY | AS | ASCENDING | ASOF | AST | ASYNC | ATTACH | BETWEEN | BOTH | BY | CASE
+    | CAST | CHECK | CLEAR | CLUSTER | CODEC | COLLATE | COLUMN | COLUMNS | COMMENT | CONSTRAINT | CREATE | CROSS | CUBE | CURRENT | DATABASE
+    | DATABASES | DATE | DEDUPLICATE | DEFAULT | DELAY | DELETE | DESCRIBE | DESC | DESCENDING | DETACH | DICTIONARIES | DICTIONARY | DISK
+    | DISTINCT | DISTRIBUTED | DROP | ELSE | END | ENGINE | EVENTS | EXISTS | EXPLAIN | EXPRESSION | EXTRACT | FETCHES | FILTER | FINAL | FIRST
+    | FLUSH | FOR | FOLLOWING | FORMAT | FREEZE | FROM | FULL | FUNCTION | GLOBAL | GRANULARITY | GROUP | HAVING | HIERARCHICAL | ID
+    | IF | ILIKE | IN | INDEX | INJECTIVE | INNER | INSERT | INTERVAL | INTO | IS | IS_OBJECT_ID | JOIN | JSON_FALSE | JSON_TRUE | KEY
+    | KILL | LAST | LAYOUT | LEADING | LEFT | LIFETIME | LIKE | LIMIT | LIVE | LOCAL | LOGS | MATERIALIZE | MATERIALIZED | MAX | MERGES
+    | MIN | MODIFY | MOVE | MUTATION | NO | NOT | NULLS | OFFSET | ON | OPTIMIZE | OR | ORDER | OUTER | OUTFILE | OVER | PARTITION
+    | POPULATE | PRECEDING | PREWHERE | PRIMARY | RANGE | RECURSIVE | RELOAD | REMOVE | RENAME | REPLACE | REPLICA | REPLICATED | RIGHT | ROLLUP | ROW
+    | ROWS | SAMPLE | SELECT | SEMI | SENDS | SET | SETTINGS | SHOW | SOURCE | START | STOP | SUBSTRING | SYNC | SYNTAX | SYSTEM | TABLE
+    | TABLES | TEMPORARY | TEST | THEN | TIES | TIMEOUT | TIMESTAMP | TOTALS | TRAILING | TRIM | TRUNCATE | TO | TOP | TTL | TYPE
+    | UNBOUNDED | UNION | UPDATE | USE | USING | UUID | VALUES | VIEW | VOLUME | WATCH | WHEN | WHERE | WINDOW | WITH | FILL | STEP
+    | STALENESS | INTERPOLATE | INTERSECT | EXCEPT
+    ;
 
 alias: IDENTIFIER;
 enumValue: STRING_LITERAL EQ_SINGLE numberLiteral;

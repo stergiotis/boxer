@@ -453,17 +453,19 @@ func (inst *Service) approveAs(r *request, decidedBy string, reason string) (rou
 			if !open {
 				continue
 			}
-			e = &entry{instance: k, app: info.App, alias: info.Alias, mode: m}
+			e = &entry{instance: k, app: info.App, alias: info.Alias, mode: m, ops: slices.Clone(r.wantedOps[k])}
 			t.entries[k] = e
 			inst.startTurnAt(t, k)
 			inst.attach(k)
-		} else if m > e.mode {
-			e.mode = m
-		}
-		if ops := r.wantedOps[k]; len(ops) > 0 && len(e.ops) > 0 {
-			for _, op := range ops {
-				if !slices.Contains(e.ops, op) {
-					e.ops = append(e.ops, op)
+		} else {
+			if m > e.mode {
+				e.mode = m
+			}
+			if ops := r.wantedOps[k]; len(ops) > 0 && len(e.ops) > 0 {
+				for _, op := range ops {
+					if !slices.Contains(e.ops, op) {
+						e.ops = append(e.ops, op)
+					}
 				}
 			}
 		}

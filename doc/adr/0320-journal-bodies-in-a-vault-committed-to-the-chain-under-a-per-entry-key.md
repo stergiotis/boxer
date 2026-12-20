@@ -323,6 +323,14 @@ possible without a runtime import — the audit event is
 `storage/recordstore/evidence/audit`'s (§SD8) — and remain a consumer's
 to turn on.
 
+### 2026-12-17 — Erasable trail message bodies and L34 seals
+
+Consistent with the vault/commitment separation here, erasable
+`LlmMessageBody` values on the audit trail are excluded from L34 sealed
+canonical items (`trail/binding.go`), while `LlmMessage.Digest` and
+`LlmMessage.Bytes` remain sealed. Dropping bodies via `DitchBodies` preserves
+L34 seal verification.
+
 ## References
 
 - [ADR-0025](./0025-pushout-forget-architecture.md) — the legal context and the vault shape.

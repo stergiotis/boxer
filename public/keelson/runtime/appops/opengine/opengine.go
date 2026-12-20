@@ -83,6 +83,11 @@ type call struct {
 	// after their revisions after it: what undo checks and puts back.
 	before map[string]any
 	after  map[string]uint64
+	// applying is set as ApplyQueued starts the call, so a concurrent
+	// withdraw cannot cancel a command that is already running.
+	applying bool
+	// undoQueued prevents duplicate Undo() calls before the next frame.
+	undoQueued bool
 	// undone says how an undo of the call ended; empty until one ran.
 	undone string
 }
@@ -177,9 +182,10 @@ type Engine struct {
 	bracket ApplyBracketI
 	// waiting counts queries waiting for a view; viewed is closed, and
 	// replaced, when a snapshot with one is taken.
-	waiting   int
-	viewed    chan struct{}
-	queryWait time.Duration
+	waiting      int
+	runningCount int
+	viewed       chan struct{}
+	queryWait    time.Duration
 
 	snap atomic.Pointer[snapshot]
 	// drawnAt is when the last frame began, in Unix nanoseconds; zero
@@ -320,7 +326,7 @@ func (inst commandContext) Value(key any) (v any) {
 func (inst *Engine) query(ctx context.Context, spec app.OperationSpec, req opwire.CallRequest) (out opwire.Outcome) {
 	s := inst.snap.Load()
 	if s == nil || s.view == nil {
-		s = inst.awaitView(inst.queryWait)
+		s = inst.awaitView(ctx, inst.queryWait)
 	}
 	if s == nil || s.view == nil {
 		out = opwire.Outcome{Phase: opwire.PhaseRefused, Reason: inst.notDrawn()}
@@ -383,9 +389,9 @@ func stallNote(d time.Duration) (note string) {
 		"; the desktop may have stopped drawing the host, and calls wait for its next frame"
 }
 
-// awaitView waits up to wait for a snapshot that carries a view, and
-// returns the latest snapshot.
-func (inst *Engine) awaitView(wait time.Duration) (s *snapshot) {
+// awaitView waits up to wait (or until ctx is cancelled) for a snapshot that
+// carries a view, and returns the latest snapshot.
+func (inst *Engine) awaitView(ctx context.Context, wait time.Duration) (s *snapshot) {
 	inst.mu.Lock()
 	if s = inst.snap.Load(); s != nil && s.view != nil {
 		inst.mu.Unlock()
@@ -394,16 +400,18 @@ func (inst *Engine) awaitView(wait time.Duration) (s *snapshot) {
 	inst.waiting++
 	viewed := inst.viewed
 	inst.mu.Unlock()
+	hostwake.Wake()
 	timer := time.NewTimer(wait)
 	select {
 	case <-viewed:
+	case <-ctx.Done():
 	case <-timer.C:
 	}
 	timer.Stop()
 	inst.mu.Lock()
+	s = inst.snap.Load()
 	inst.waiting--
 	inst.mu.Unlock()
-	s = inst.snap.Load()
 	return
 }
 
@@ -505,7 +513,7 @@ func (inst *Engine) withdraw(id string, phase opwire.PhaseE, reason string) (out
 	if !ok {
 		return
 	}
-	if c.outcome.Phase == opwire.PhaseAccepted {
+	if c.outcome.Phase == opwire.PhaseAccepted && !c.applying {
 		c.outcome = opwire.Outcome{Phase: phase, Reason: reason}
 		inst.queue = slices.DeleteFunc(inst.queue, func(q *call) bool { return q.id == id })
 	}
@@ -543,11 +551,12 @@ func (inst *Engine) SetAttached(attached bool) {
 }
 
 // Busy reports whether the instance needs frames soon: a task is attached,
-// a command or an undo is queued, or a query waits for a view.
+// a command or an undo is queued, an async command is settling, or a query
+// waits for a view.
 func (inst *Engine) Busy() (busy bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	busy = inst.attached > 0 || len(inst.queue) > 0 || len(inst.undos) > 0 || inst.waiting > 0
+	busy = inst.attached > 0 || len(inst.queue) > 0 || len(inst.undos) > 0 || inst.waiting > 0 || inst.runningCount > 0
 	return
 }
 
@@ -601,6 +610,14 @@ func (inst *Engine) ApplyQueued() {
 		inst.undo(id)
 	}
 	for _, c := range queue {
+		inst.mu.Lock()
+		withdrawn := c.outcome.Phase != opwire.PhaseAccepted
+		c.applying = !withdrawn
+		inst.mu.Unlock()
+		if withdrawn {
+			// Cancelled or expired while the calls ahead of it applied.
+			continue
+		}
 		out := inst.apply(c)
 		held := out
 		async := out.Phase == opwire.PhaseApplied && c.spec.Async
@@ -610,8 +627,10 @@ func (inst *Engine) ApplyQueued() {
 			held.Phase, held.Result = opwire.PhaseRunning, nil
 		}
 		inst.mu.Lock()
-		if c.outcome.Phase == opwire.PhaseAccepted {
-			c.outcome = held
+		c.applying = false
+		c.outcome = held
+		if async {
+			inst.runningCount++
 		}
 		inst.mu.Unlock()
 		switch {
@@ -667,27 +686,35 @@ func (inst *Engine) apply(c *call) (out opwire.Outcome) {
 	for _, r := range c.spec.Writes {
 		before[r] = inst.values[r]
 	}
-	br := inst.bracket
-	if br != nil {
-		br.Begin(inst.frame)
-	}
-	// The handler runs under the entry frame its writer earns (ADR-0344
-	// §SD1): a task's command is agentic, anything else is not. The
-	// bracket stays outside the frame so the two reads see the same code.
 	var result []byte
 	var err error
-	entrypoint.For(agentCaused(c.call))(func() {
-		result, err = inst.h.ApplyCommand(c.call, c.spec.Name, c.args)
-	})
-	out = outcomeOfError(err)
-	if br != nil {
-		phase := out.Phase
-		if phase == opwire.PhaseUnspecified {
-			phase = opwire.PhaseApplied
+	func() {
+		returned := false
+		br := inst.bracket
+		if br != nil {
+			br.Begin(inst.frame)
+			defer func() {
+				phase := outcomeOfError(err).Phase
+				switch {
+				case !returned:
+					// The handler panicked; the panic goes on.
+					phase = opwire.PhaseFailed
+				case phase == opwire.PhaseUnspecified:
+					phase = opwire.PhaseApplied
+				}
+				br.End(Applied{Frame: inst.frame, CallId: c.id, Writer: c.call.Writer, Operation: c.spec.Name,
+					Phase: phase, OnBehalfOf: c.call.OnBehalfOf})
+			}()
 		}
-		br.End(Applied{Frame: inst.frame, CallId: c.id, Writer: c.call.Writer, Operation: c.spec.Name,
-			Phase: phase, OnBehalfOf: c.call.OnBehalfOf})
-	}
+		// The handler runs under the entry frame its writer earns (ADR-0344
+		// §SD1): a task's command is agentic, anything else is not. The
+		// bracket stays outside the frame so the two reads see the same code.
+		entrypoint.For(agentCaused(c.call))(func() {
+			result, err = inst.h.ApplyCommand(c.call, c.spec.Name, c.args)
+		})
+		returned = true
+	}()
+	out = outcomeOfError(err)
 	if out.Phase != opwire.PhaseUnspecified {
 		if out.Phase == opwire.PhaseConflict {
 			out.Revisions = pick(inst.revs, c.spec.Writes)
@@ -695,7 +722,10 @@ func (inst *Engine) apply(c *call) (out opwire.Outcome) {
 		return
 	}
 	inst.observe(c.call.Writer, c.spec.Writes)
-	c.before, c.after = before, pick(inst.revs, c.spec.Writes)
+	after := pick(inst.revs, c.spec.Writes)
+	inst.mu.Lock()
+	c.before, c.after = before, after
+	inst.mu.Unlock()
 	out = opwire.Outcome{Phase: opwire.PhaseApplied, AsOf: inst.frame, Revisions: pick(inst.revs, c.spec.Writes), Result: result,
 		Confined: labelOf(inst.h).forCall(c.call)}
 	return
@@ -707,9 +737,10 @@ func (inst *Engine) Undo(id string) (ok bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	c, found := inst.calls[id]
-	if !found || c.after == nil || c.undone != "" {
+	if !found || c.after == nil || c.undone != "" || c.undoQueued {
 		return
 	}
+	c.undoQueued = true
 	inst.undos = append(inst.undos, id)
 	ok = true
 	return
@@ -875,6 +906,9 @@ func (inst *Engine) settleRunning() {
 	}
 	clear(inst.running[len(still):])
 	inst.running = still
+	inst.mu.Lock()
+	inst.runningCount = len(inst.running)
+	inst.mu.Unlock()
 }
 
 // observeSettle takes what c's settlement handler changed of the resources
@@ -884,12 +918,24 @@ func (inst *Engine) settleRunning() {
 // change it made, such as a run it started for the call, for the person's
 // edit. A resource c does not declare is left to the next frame's start:
 // a goroutine may move it at any time, and c is not its writer.
+//
+// An undo of c covers what the handler changed, unless someone else moved
+// the resource between the command and the handler: then the value before c
+// is not the one to put back, and the resource stays moved for undo.
 func (inst *Engine) observeSettle(c *call) {
 	writer := c.call.Writer
 	if writer == "" {
 		writer = opwire.WriterApp
 	}
+	before := pick(inst.revs, c.spec.Writes)
 	if changed := inst.observe(writer, c.spec.Writes); len(changed) > 0 {
+		inst.mu.Lock()
+		for _, r := range changed {
+			if c.after != nil && c.after[r] == before[r] {
+				c.after[r] = inst.revs[r]
+			}
+		}
+		inst.mu.Unlock()
 		inst.appendLog(LogEntry{Frame: inst.frame, Writer: writer, Op: c.spec.Name, CallId: c.id, Phase: opwire.PhaseApplied,
 			Resources: changed, Revisions: pick(inst.revs, changed)})
 	}

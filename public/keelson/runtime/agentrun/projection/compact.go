@@ -557,7 +557,7 @@ func roundCutPin(es []agentrun.Entry, cut uint32) (pin uint32) {
 	}
 	turn := es[i].Turn
 	for _, e := range es[:i] {
-		if e.Kind == agentrun.KindUser && e.Turn == turn {
+		if (e.Kind == agentrun.KindUser || e.Kind == agentrun.KindBrief) && e.Turn == turn {
 			return e.Ordinal
 		}
 	}
@@ -601,7 +601,11 @@ func elidePiece(m Message, minBytes int) string {
 	var sb strings.Builder
 	switch m.Role {
 	case RoleUser:
-		sb.WriteString("The person said:\n")
+		if m.Kind == agentrun.KindBrief {
+			sb.WriteString("The parent conversation briefed:\n")
+		} else {
+			sb.WriteString("The person said:\n")
+		}
 		sb.WriteString(m.Content)
 	case RoleAssistant:
 		sb.WriteString("You said:\n")
@@ -663,7 +667,11 @@ func PersonVerbatim(person []Message, pinBytes int) string {
 			sb.WriteString(PersonSummarisedMark)
 			return sb.String()
 		}
-		sb.WriteString("\n\nThe person said:\n")
+		if m.Kind == agentrun.KindBrief {
+			sb.WriteString("\n\nThe parent conversation briefed:\n")
+		} else {
+			sb.WriteString("\n\nThe person said:\n")
+		}
 		sb.WriteString(m.Content)
 		used += len(m.Content)
 	}

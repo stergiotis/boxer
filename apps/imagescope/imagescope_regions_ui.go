@@ -757,24 +757,24 @@ const (
 func (inst *App) renderFrameAnchorRow(r regions.Region) {
 	for range c.Horizontal().KeepIter() {
 		c.Label("Frame").Selectable(false).Send()
-		if inst.button("frame-pixel", "pixel", tipFramePixel, r.Frame.Kind == regions.FrameKindPixel) && r.Frame.Kind != regions.FrameKindPixel {
+		if inst.button("frame-pixel", "Pixel", tipFramePixel, r.Frame.Kind == regions.FrameKindPixel) && r.Frame.Kind != regions.FrameKindPixel {
 			inst.frameGesture(r, FrameArgs{Kind: "pixel"})
 		}
 		if inst.pic != nil {
 			if f, ok := regions.FrameOf(inst.pic.Placement()); ok {
-				if inst.button("frame-image", "image: "+f.String(), tipFrameImage, r.Frame == f) && r.Frame != f {
+				if inst.button("frame-image", "Image: "+f.String(), tipFrameImage, r.Frame == f) && r.Frame != f {
 					inst.frameGesture(r, FrameArgs{Kind: frameImage})
 				}
 			}
 		}
 		if inst.stackShown() != nil || !r.Anchor.IsEmpty() {
 			c.Label("Anchor").Selectable(false).Send()
-			if inst.button("anchor-all", "every position", tipAnchorAll, r.Anchor.IsEmpty()) && !r.Anchor.IsEmpty() {
+			if inst.button("anchor-all", "Every position", tipAnchorAll, r.Anchor.IsEmpty()) && !r.Anchor.IsEmpty() {
 				spec := specOf(r)
 				spec.Anchor = nil
 				inst.updateGesture(r.Id, spec)
 			}
-			if inst.stackShown() != nil && inst.button("anchor-here", "position shown", tipAnchorHere, false) {
+			if inst.stackShown() != nil && inst.button("anchor-here", "Position shown", tipAnchorHere, false) {
 				spec := specOf(r)
 				spec.Anchor, spec.AnchorShown = nil, true
 				inst.updateGesture(r.Id, spec)

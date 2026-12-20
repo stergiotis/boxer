@@ -122,7 +122,7 @@ func buildPlan(rt reflect.Type) (plan *mappingplan.Plan, err error) {
 			elem := f.Type.Elem()
 			switch goplan.ClassifySliceSection(lwTag, elemHasLwMembershipMarker(elem), elemHasAtMembership(elem)) {
 			case goplan.SliceSectionKindNested:
-				err = addNestedSectionField(b, rt, f.Name, lwTag, elem, mappingplan.AttrCardinalityMany)
+				err = addNestedSectionField(b, rt, f.Name, lwTag, elem, mappingplan.AttrCardinalityMany, false)
 			default:
 				err = addReflectTupleField(b, rt, f.Name, lwTag, elem)
 			}
@@ -136,15 +136,15 @@ func buildPlan(rt reflect.Type) (plan *mappingplan.Plan, err error) {
 		// are the section's sub-columns (Slice A). Recognised before the scalar
 		// classifier, which would otherwise reject a DTO-package struct as an
 		// unsupported scalar type.
-		if elemType, card, ok := nestedSectionCardinality(f.Type); ok {
-			if err = addNestedSectionField(b, rt, f.Name, lwTag, elemType, card); err != nil {
+		if elemType, card, optionalPtr, ok := nestedSectionCardinality(f.Type); ok {
+			if err = addNestedSectionField(b, rt, f.Name, lwTag, elemType, card, optionalPtr); err != nil {
 				return
 			}
 			continue
 		}
 
 		var shape goplan.FieldShape
-		shape, err = classifyReflectType(f.Type)
+		shape, err = classifyReflectTypeInPkg(f.Type, rt.PkgPath())
 		if err != nil {
 			err = eb.Build().Str("field", f.Name).Errorf("classify field type: %w", err)
 			return
@@ -260,35 +260,35 @@ func elemHasAtMembership(elemType reflect.Type) bool {
 // `option.Option[S]` → Optional (zero-or-one). The static-Many shape (`[]S`) is
 // recognised separately in buildPlan (it shares the `isTupleSliceType` slice
 // check with the dynamic tuple, disambiguated by the tag).
-func nestedSectionCardinality(ft reflect.Type) (elemType reflect.Type, card mappingplan.AttrCardinalityE, ok bool) {
+func nestedSectionCardinality(ft reflect.Type) (elemType reflect.Type, card mappingplan.AttrCardinalityE, optionalPtr bool, ok bool) {
 	switch ft.Kind() {
 	case reflect.Struct:
 		if ft.PkgPath() == optionPkgPath {
 			// option.Option[S]: the payload S is the attribute struct.
 			if vf, has := ft.FieldByName("Val"); has && isAttrStructType(vf.Type) {
-				return vf.Type, mappingplan.AttrCardinalityOptional, true
+				return vf.Type, mappingplan.AttrCardinalityOptional, false, true
 			}
-			return nil, 0, false
+			return nil, 0, false, false
 		}
 		if isAttrStructType(ft) {
-			return ft, mappingplan.AttrCardinalityOne, true
+			return ft, mappingplan.AttrCardinalityOne, false, true
 		}
 	case reflect.Pointer:
 		if isAttrStructType(ft.Elem()) {
-			return ft.Elem(), mappingplan.AttrCardinalityOptional, true
+			return ft.Elem(), mappingplan.AttrCardinalityOptional, true, true
 		}
 	}
-	return nil, 0, false
+	return nil, 0, false, false
 }
 
 // addNestedSectionField walks a nested section struct's fields, classifies each
 // with the shared reflect classifier, and hands them to
-// goplan.PlanBuilder.AddNestedSliceField — the static-membership sibling of
+// goplan.PlanBuilder.AddNestedSliceFieldWithPtr — the static-membership sibling of
 // addReflectTupleField. Unlike a tuple element, a nested sub-column field need
 // not carry an `lw:` tag (its column defaults to "value", the flat
 // single-sub-column default); the tag, when present, names the column and may
 // carry a `,ct=` override.
-func addNestedSectionField(b *goplan.PlanBuilder, dto reflect.Type, goFieldName, lwTag string, elemType reflect.Type, card mappingplan.AttrCardinalityE) (err error) {
+func addNestedSectionField(b *goplan.PlanBuilder, dto reflect.Type, goFieldName, lwTag string, elemType reflect.Type, card mappingplan.AttrCardinalityE, optionalPtr bool) (err error) {
 	if elemType.PkgPath() != dto.PkgPath() {
 		// Front-end parity with the go/ast path, which resolves the struct from
 		// the DTO's own file.
@@ -306,14 +306,14 @@ func addNestedSectionField(b *goplan.PlanBuilder, dto reflect.Type, goFieldName,
 			return
 		}
 		var shape goplan.FieldShape
-		shape, err = classifyReflectType(ef.Type)
+		shape, err = classifyReflectTypeInPkg(ef.Type, dto.PkgPath())
 		if err != nil {
 			err = eb.Build().Str("field", goFieldName).Str("elemField", ef.Name).Errorf("classify nested sub-column field type: %w", err)
 			return
 		}
 		elems = append(elems, goplan.TupleElem{GoFieldName: ef.Name, LWTag: ef.Tag.Get("lw"), Shape: shape})
 	}
-	return b.AddNestedSliceField(goFieldName, lwTag, elemType.Name(), elems, card)
+	return b.AddNestedSliceFieldWithPtr(goFieldName, lwTag, elemType.Name(), elems, card, optionalPtr)
 }
 
 func pkgLastSegment(pkg string) string {

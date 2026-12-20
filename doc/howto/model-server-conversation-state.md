@@ -19,7 +19,7 @@ finished, and so that the host starts no sub-run that would cost a
 conversation its state. It also shows where to read what happened.
 
 The decisions are
-[ADR-0420](../adr/0420-lane-states-and-session-names.md) (proposed). It
+[ADR-0420](../adr/0420-lane-states-and-session-names.md). It
 does not cover a hosted provider that caches by content, and nothing
 here was measured as a trial.
 
@@ -182,9 +182,9 @@ that is cheapest to read again.
 
 ## See also
 
-- [ADR-0420](../adr/0420-lane-states-and-session-names.md) (proposed) —
+- [ADR-0420](../adr/0420-lane-states-and-session-names.md) —
   the decisions and their reasons.
-- [ADR-0421](../adr/0421-engine-log-ingestion.md) (proposed) — a
+- [ADR-0421](../adr/0421-engine-log-ingestion.md) — a
   server's own logs as facts on the server's machine, for what an
   answer does not carry.
 - [Sub-runs how-to](./subruns.md) — lanes, streams and the sub-run

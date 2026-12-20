@@ -164,7 +164,6 @@ status: draft
 | RequestRepaintAfter | Procedural | No | 1 | 0 | - | - |
 | RequestScreenshot | Procedural | No | 1 | 0 | - | - |
 | RequestScreenshotRect | Procedural | No | 5 | 0 | - | - |
-| ScalarSize | BuilderFactory | No | 0 | 0 | 2 | Retained |
 | Scope | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | ScrollArea | BuilderFactory | No | 0 | 0 | 6 | Immediate, BlockIterator |
 | ScrollToCursor | Procedural | No | 1 | 0 | - | - |
@@ -204,7 +203,6 @@ status: draft
 | UiSetMinWidthAvailable | Procedural | No | 0 | 0 | - | - |
 | UiSetWidth | Procedural | No | 1 | 0 | - | - |
 | UiWithLayout | BuilderFactory | No | 0 | 0 | 10 | BlockIterator |
-| VectorSize | BuilderFactory | No | 0 | 0 | 1 | Retained |
 | Vertical | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | VerticalCentered | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | VerticalCenteredJustified | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
@@ -2196,23 +2194,6 @@ Checkbox
 
 ---
 
-### ScalarSize
-
-- **Type:** BuilderFactory
-- **Identity:** No
-- **Features:** Retained
-
-#### Builder Methods
-
-- **AvailableWidth**()
-- **AvailableHeight**()
-
-#### Return Type
-
-ScalarSize
-
----
-
 ### Scope
 
 - **Type:** BuilderFactory
@@ -2711,22 +2692,6 @@ Block
 #### Return Type
 
 Block
-
----
-
-### VectorSize
-
-- **Type:** BuilderFactory
-- **Identity:** No
-- **Features:** Retained
-
-#### Builder Methods
-
-- **AvailableSize**()
-
-#### Return Type
-
-ScalarSize
 
 ---
 

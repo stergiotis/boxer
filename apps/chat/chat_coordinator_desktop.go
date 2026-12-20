@@ -2,7 +2,7 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"strconv"
 	"strings"
 
@@ -32,7 +32,7 @@ func (inst *coordinator) queryWindows(ctx context.Context, call *callFrame, tabl
 	}
 	body := string(res.Body)
 	if len(body) > limit {
-		body = body[:limit] + "\n… cut at " + strconv.Itoa(limit) + " bytes; select fewer columns or rows"
+		body = cutRunes(body, limit) + "\n… cut at " + strconv.Itoa(limit) + " runes; select fewer columns or rows"
 	}
 	rows := strings.Count(strings.TrimSpace(body), "\n") + 1
 	if strings.TrimSpace(body) == "" {
@@ -102,7 +102,7 @@ func (inst *coordinator) windowVerb(ctx context.Context, call *callFrame, asked 
 		call.refuse(out.Reason)
 		if (name == "arrange_windows" || name == "set_layout" || name == "float_window") && strings.Contains(out.Reason, "desktop") {
 			n, _ := json.Marshal(nextStep{Tool: "request_access", Args: map[string]any{"plan": "arrange the windows", "desktop": true},
-				Then: "call " + name + " again once the person granted the desktop"})
+				Then: "call " + name + " again once the person granted the desktop"}, json.Deterministic(true))
 			content += "\nnext: " + string(n)
 		}
 		return content, activity + ": " + out.Phase

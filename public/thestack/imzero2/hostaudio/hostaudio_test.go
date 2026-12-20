@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 func TestMessagesGoNowhereUntilBothEndsAreThere(t *testing.T) {
@@ -110,4 +110,60 @@ func TestNewLaneDeviceIsWiredBothWays(t *testing.T) {
 	closeDev()
 	Deliver([]byte{0x7f})
 	assert.Len(t, refused, 1)
+}
+
+func TestNilGuardsAndDetachWakesAwait(t *testing.T) {
+	l := Attach(nil)
+	assert.False(t, l.Detach())
+	assert.False(t, Await(time.Second))
+
+	rel := SetReceiver(nil)
+	rel()
+	Deliver([]byte{1, 2, 3})
+
+	active := Attach(func([]byte) {})
+	start := time.Now()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		assert.True(t, active.Detach())
+		assert.False(t, active.Detach())
+	}()
+	assert.False(t, Await(5*time.Second), "Detach should wake Await immediately")
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+func TestEarlyKindDeviceReplayedOnSetReceiver(t *testing.T) {
+	l := Attach(func([]byte) {})
+	defer l.Detach()
+
+	SetReceiver(nil)
+	want := lanesink.AppendDevice(nil, lanesink.DeviceRunning, 48000)
+	Deliver(want)
+
+	var got [][]byte
+	rel := SetReceiver(func(msg []byte) { got = append(got, append([]byte(nil), msg...)) })
+	defer rel()
+	assert.Equal(t, [][]byte{want}, got, "early KindDevice should replay once receiver is installed")
+}
+
+// An announcement that arrives while an earlier one is being replayed comes
+// after it, so the receiver ends with the newer state.
+func TestAnAnnouncementDuringTheReplayComesAfterIt(t *testing.T) {
+	l := Attach(func([]byte) {})
+	defer l.Detach()
+	SetReceiver(nil)
+	older := lanesink.AppendDevice(nil, lanesink.DeviceSuspended, 0)
+	newer := lanesink.AppendDevice(nil, lanesink.DeviceRunning, 48000)
+	Deliver(older)
+	var got [][]byte
+	first := true
+	rel := SetReceiver(func(msg []byte) {
+		if first {
+			first = false
+			Deliver(newer)
+		}
+		got = append(got, append([]byte(nil), msg...))
+	})
+	defer rel()
+	assert.Equal(t, [][]byte{older, newer}, got)
 }

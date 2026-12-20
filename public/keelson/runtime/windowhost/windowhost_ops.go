@@ -168,9 +168,11 @@ type AgentChromeI interface {
 func (inst *Inst) SetAgentChrome(ch AgentChromeI) { inst.agentChrome = ch }
 
 // CardsChromeI draws the cards of the person's queue at top level, non-modal
-// and above every app window (ADR-0324), on the render goroutine.
+// and above every app window (ADR-0324), on the render goroutine. open is true
+// when any host decision card is open this frame, which hides the mark overlay
+// (ADR-0297 §SD8).
 type CardsChromeI interface {
-	RenderCards(ids *c.WidgetIdStack)
+	RenderCards(ids *c.WidgetIdStack) (open bool)
 }
 
 // SetCardsChrome installs the queue's cards; call it before the first Frame.
@@ -342,8 +344,9 @@ func (inst *Inst) SourceStatus(job string) (r capture.SourceResult, ok bool) {
 	} else {
 		r = capture.SourceResult{Phase: j.status.Phase, Reason: j.status.Reason}
 	}
-	if j.stage && j.status.Phase != opwire.PhaseRunning {
-		// The service asks once more of nothing it was told the end of.
+	if j.status.Phase != opwire.PhaseRunning {
+		// The capture service settles the job once SourceStatus reports a
+		// non-running phase and never polls it again.
 		delete(inst.caps.jobs, job)
 	}
 	return

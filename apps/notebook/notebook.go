@@ -565,10 +565,13 @@ const (
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.landCollect()
 	inst.landHandOver()
+	// Asked before the outcome is taken, so that a door that ends between the
+	// two gets the frame that takes it.
+	door := inst.doorBusy() != ""
 	inst.landDoors()
 	inst.landPage(ctx)
 	inst.mirrorPhase()
-	if inst.poll() || inst.collect.job.Running() || inst.doorBusy() != "" || inst.page.busy() {
+	if inst.poll() || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() {
 		c.RequestRepaint()
 	}
 	inst.renderStatus(ctx)

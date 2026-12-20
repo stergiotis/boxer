@@ -7,7 +7,6 @@ package sqlapplet
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -16,8 +15,8 @@ import (
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appletstore"
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/browserhost"
 )
 
 // TabDoc names the applet document a tab fetches from its page's origin and
@@ -56,7 +55,7 @@ func loadOriginApplet(ctx context.Context, reg *app.Registry, client *http.Clien
 	if err != nil {
 		return
 	}
-	src, err := fetchOriginDoc(ctx, client, target)
+	src, err := fetchOriginDoc(ctx, client, target, docPath)
 	if err != nil {
 		return
 	}
@@ -101,31 +100,9 @@ func loadOriginApplet(ctx context.Context, reg *app.Registry, client *http.Clien
 // relative to the page or absolute on its origin — never a URL or a
 // scheme-relative reference; it carries no query or fragment, and ends in .md.
 func originDocURL(pageBase string, docPath string) (target *url.URL, err error) {
-	base, err := url.Parse(pageBase)
-	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
-		err = eb.Build().Str("base", pageBase).Errorf("sqlapplet: the page base is not an http(s) URL")
-		return
-	}
-	if docPath == "" || strings.HasPrefix(docPath, "//") || strings.Contains(docPath, `\`) {
-		err = eb.Build().Str("path", docPath).Errorf("sqlapplet: the document must be named by a path on the page's origin")
-		return
-	}
-	ref, err := url.Parse(docPath)
+	target, err = browserhost.PageFileURL(pageBase, docPath)
 	if err != nil {
-		err = eb.Build().Str("path", docPath).Errorf("sqlapplet: the document path does not parse: %w", err)
-		return
-	}
-	if ref.Scheme != "" || ref.Host != "" || ref.Opaque != "" {
-		err = eb.Build().Str("path", docPath).Errorf("sqlapplet: the document must be named by a path, not a URL")
-		return
-	}
-	if ref.RawQuery != "" || ref.Fragment != "" {
-		err = eb.Build().Str("path", docPath).Errorf("sqlapplet: the document path carries a query or a fragment")
-		return
-	}
-	target = base.ResolveReference(ref)
-	if target.Scheme != base.Scheme || target.Host != base.Host {
-		err = eb.Build().Str("path", docPath).Errorf("sqlapplet: the document path leaves the page's origin")
+		err = eb.Build().Str("path", docPath).Errorf("sqlapplet: %w", err)
 		return
 	}
 	if !strings.HasSuffix(target.Path, ".md") {
@@ -135,29 +112,10 @@ func originDocURL(pageBase string, docPath string) (target *url.URL, err error) 
 	return
 }
 
-func fetchOriginDoc(ctx context.Context, client *http.Client, target *url.URL) (src []byte, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+func fetchOriginDoc(ctx context.Context, client *http.Client, target *url.URL, docPath string) (src []byte, err error) {
+	src, err = browserhost.FetchSameOriginURL(ctx, client, target, docPath, maxOriginDocBytes)
 	if err != nil {
-		err = eh.Errorf("sqlapplet: origin document request: %w", err)
-		return
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		err = eb.Build().Str("url", env.RedactURL(target.String())).Errorf("sqlapplet: fetch the origin document: %w", err)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		err = eb.Build().Str("url", env.RedactURL(target.String())).Int("status", resp.StatusCode).Errorf("sqlapplet: the origin document was not served")
-		return
-	}
-	src, err = io.ReadAll(io.LimitReader(resp.Body, maxOriginDocBytes+1))
-	if err != nil {
-		err = eb.Build().Str("url", env.RedactURL(target.String())).Errorf("sqlapplet: read the origin document: %w", err)
-		return
-	}
-	if len(src) > maxOriginDocBytes {
-		err = eb.Build().Str("url", env.RedactURL(target.String())).Int("limit", maxOriginDocBytes).Errorf("sqlapplet: the origin document exceeds the size limit")
+		err = eb.Build().Str("url", env.RedactURL(target.String())).Errorf("sqlapplet: %w", err)
 		src = nil
 	}
 	return

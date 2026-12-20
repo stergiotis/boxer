@@ -74,14 +74,13 @@ func prepare(req Request) (pr prepared, err error) {
 		return pr, eb.Build().Str("operator", d.Id).Int("inputs", n).Int("min", d.MinInputs).Int("max", d.MaxInputs).
 			Errorf("the operator takes another number of inputs: %w", ErrRefused)
 	}
-	functions := ExpressionFunctions()
 	pr.descs = make([]InputDesc, len(req.Inputs))
 	pr.records = make([]*Record, len(req.Inputs))
 	for i, in := range req.Inputs {
 		switch {
-		case !inputNamePattern.MatchString(in.Name) || slices.Contains(functions, in.Name):
+		case !IsInputName(in.Name):
 			return pr, eb.Build().Str("input", in.Name).
-				Errorf("an input's name is an identifier of at most 64 characters that is no function name: %w", ErrRefused)
+				Errorf("an input's name is an identifier of at most 64 characters that is no function or constant name: %w", ErrRefused)
 		case slices.ContainsFunc(req.Inputs[:i], func(o Input) bool { return o.Name == in.Name }):
 			return pr, eb.Build().Str("input", in.Name).Errorf("two inputs have one name: %w", ErrRefused)
 		case in.Source == nil || in.Source.Model().PlaneCount() == 0:
@@ -119,7 +118,7 @@ func prepare(req Request) (pr prepared, err error) {
 	p.Placement = imaging.Placement{}
 	shared := true
 	for _, in := range pr.descs[1:] {
-		shared = shared && samePlacement(in.Placement, first.Placement)
+		shared = shared && in.Placement.Equal(first.Placement)
 	}
 	if shared {
 		p.Placement = first.Placement
@@ -139,10 +138,6 @@ func prepare(req Request) (pr prepared, err error) {
 			Errorf("the operator planned a halo without a border rule")
 	}
 	return pr, nil
-}
-
-func samePlacement(a, b imaging.Placement) bool {
-	return a.Affine == b.Affine && a.Frame == b.Frame && a.Source == b.Source && slices.Equal(a.Unapplied, b.Unapplied)
 }
 
 // PlanOf states what a request would make, reading no sample (ADR-0400
@@ -245,9 +240,11 @@ func Run(ctx context.Context, req Request, opts Options) (res Result, err error)
 			quantities[i].Value = 0
 		}
 	}
-	params := req.Params.Clone()
-	if params == nil {
-		params = Params{}
+	params := make(Params, len(req.Params))
+	for k, v := range req.Params {
+		if !v.IsZero() {
+			params[k] = v
+		}
 	}
 	rec := Record{Schema: RecordSchema, Operator: pr.decl.Id, Version: pr.decl.Version, Request: id,
 		Params: params, Canonical: pr.canonical, Inputs: make([]RecordInput, len(pr.descs)),
@@ -264,20 +261,26 @@ func Run(ctx context.Context, req Request, opts Options) (res Result, err error)
 	if err != nil {
 		return res, err
 	}
+	s := b.Store()
 	if opts.OnStore != nil {
-		opts.OnStore(b.Store())
+		opts.OnStore(s)
 	}
 	if err = produce(ctx, &pr, srcs, counts, bandRows, opts.Workers, b); err != nil {
 		b.Fail(err)
 		return res, err
 	}
+	// Populate output metadata and remember the record before Finish() wakes
+	// waiters on s.Wait(ctx); on Finish error forget the record and mark failed.
+	rec.Output = recordOutput(plan, Digest{})
+	remember(s, &rec)
 	if err = b.Finish(); err != nil {
+		forget(s)
+		b.Fail(err)
 		return res, err
 	}
-	s := b.Store()
-	rec.Output = recordOutput(plan, Digest(s.Provenance().SampleHash))
-	remember(s, &rec)
-	return Result{Store: s, Record: rec}, nil
+	updateRecordDigest(s, Digest(s.Provenance().SampleHash))
+	rec.Output.Digest = Digest(s.Provenance().SampleHash)
+	return Result{Store: s, Record: rec.clone()}, nil
 }
 
 // produce computes the output band by band into b.
@@ -411,6 +414,9 @@ func Replay(ctx context.Context, rec Record, inputs []Input, opts Options) (res 
 	if err != nil {
 		return res, false, err
 	}
+	// Not the request digests: a parameter the operator gained since the
+	// record was written is in the new request with its default and not in the
+	// recorded one, and the samples are the same.
 	return res, res.Record.Output.Digest == rec.Output.Digest, nil
 }
 

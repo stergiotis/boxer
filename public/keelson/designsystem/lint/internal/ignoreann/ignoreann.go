@@ -29,11 +29,30 @@ type Index struct {
 }
 
 // Build scans the file's comments and produces a queryable Index.
+// A trailing comment on a code line suppresses only that line; a standalone
+// comment line suppresses the following line.
 func Build(fset *token.FileSet, file *ast.File) (idx *Index) {
 	idx = &Index{fset: fset, ignored: make(map[int]map[string]struct{})}
 	if file == nil {
 		return
 	}
+	codeLines := make(map[int]bool)
+	ast.Inspect(file, func(n ast.Node) bool {
+		if n == nil {
+			return false
+		}
+		switch n.(type) {
+		case *ast.File, *ast.CommentGroup, *ast.Comment:
+			return true
+		}
+		if pos := n.Pos(); pos.IsValid() {
+			codeLines[fset.PositionFor(pos, false).Line] = true
+		}
+		if end := n.End(); end.IsValid() {
+			codeLines[fset.PositionFor(end, false).Line] = true
+		}
+		return true
+	})
 	for _, cg := range file.Comments {
 		for _, c := range cg.List {
 			if !strings.HasPrefix(c.Text, "//") {
@@ -44,13 +63,16 @@ func Build(fset *token.FileSet, file *ast.File) (idx *Index) {
 				continue
 			}
 			line := fset.PositionFor(c.Slash, false).Line
+			standalone := !codeLines[line]
 			for raw := range strings.SplitSeq(m[1], ",") {
 				id := strings.TrimSpace(raw)
 				if id == "" {
 					continue
 				}
 				idx.add(line, id)
-				idx.add(line+1, id)
+				if standalone {
+					idx.add(line+1, id)
+				}
 			}
 		}
 	}

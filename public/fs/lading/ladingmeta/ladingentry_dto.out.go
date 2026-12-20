@@ -485,6 +485,7 @@ func ladingEntryReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row LadingEntry, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -530,6 +531,8 @@ func ladingEntryReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolNodeKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingNodeKind").Int("got", symbolNodeKindCount).Errorf("slot symbol@ladingNodeKind (field NodeKind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolNodeKindCount)
@@ -538,6 +541,8 @@ func ladingEntryReadRow[
 	if symbolNodeKindCount == 1 {
 		row.NodeKind = symbolNodeKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolContentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingContent").Int("got", symbolContentCount).Errorf("slot symbol@ladingContent (field Content) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolContentCount)
@@ -546,6 +551,8 @@ func ladingEntryReadRow[
 	if symbolContentCount == 1 {
 		row.Content = symbolContentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayModeVal uint32
@@ -604,6 +611,8 @@ func ladingEntryReadRow[
 	if u32ArrayModeCount == 1 {
 		row.Mode = u32ArrayModeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayBlockSizeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "ladingBlockSize").Int("got", u32ArrayBlockSizeCount).Errorf("slot u32Array@ladingBlockSize (field BlockSize) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayBlockSizeCount)
@@ -612,6 +621,8 @@ func ladingEntryReadRow[
 	if u32ArrayBlockSizeCount == 1 {
 		row.BlockSize = u32ArrayBlockSizeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayBlocksCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "ladingBlocks").Int("got", u32ArrayBlocksCount).Errorf("slot u32Array@ladingBlocks (field Blocks) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayBlocksCount)
@@ -620,6 +631,8 @@ func ladingEntryReadRow[
 	if u32ArrayBlocksCount == 1 {
 		row.Blocks = u32ArrayBlocksVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArraySizeVal uint64
@@ -650,6 +663,8 @@ func ladingEntryReadRow[
 	if u64ArraySizeCount == 1 {
 		row.Size = u64ArraySizeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- timeArray. ---
 	var timeArrayMtimeVal time.Time
@@ -680,6 +695,8 @@ func ladingEntryReadRow[
 	if timeArrayMtimeCount == 1 {
 		row.Mtime = timeArrayMtimeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayLinkTargetVal string
@@ -724,6 +741,8 @@ func ladingEntryReadRow[
 	if stringArrayLinkTargetCount == 1 {
 		row.LinkTarget = stringArrayLinkTargetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayErrCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "ladingErr").Int("got", stringArrayErrCount).Errorf("slot stringArray@ladingErr (field Err) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayErrCount)
@@ -732,6 +751,8 @@ func ladingEntryReadRow[
 	if stringArrayErrCount == 1 {
 		row.Err = stringArrayErrVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayContentHashVal []byte
@@ -764,6 +785,8 @@ func ladingEntryReadRow[
 	if blobArrayContentHashCount == 1 {
 		row.ContentHash = blobArrayContentHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolTextVal bool
@@ -790,6 +813,11 @@ func ladingEntryReadRow[
 	if boolTextCount == 1 {
 		row.Text = boolTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return LadingEntry{}, false, nil
 	}
 	return
 }

@@ -1,10 +1,13 @@
 package decode
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -80,4 +83,97 @@ func TestStderrTailKeepsTheLastBytes(t *testing.T) {
 	_, err = tail.Write(bytes.Repeat([]byte("z"), 40))
 	require.NoError(t, err)
 	require.Equal(t, strings.Repeat("z", 16), tail.String())
+}
+
+func TestOpenFfmpegNilCtxDoesNotPanic(t *testing.T) {
+	require.NotPanics(t, func() {
+		//lint:ignore SA1012 the nil ctx is the case under test
+		_, err := OpenFfmpeg(nil, "/nonexistent-audio-file-for-nil-ctx-test.flac")
+		require.Error(t, err)
+	})
+	require.NotPanics(t, func() {
+		//lint:ignore SA1012 the nil ctx is the case under test
+		_, err := OpenFfmpegFd(nil, nil)
+		require.Error(t, err)
+	})
+}
+
+func TestFfmpegCancelInLoopClearsEos(t *testing.T) {
+	// Stage a source at eos with pending assembler bytes so the read loop runs
+	// once and hits ctx.Err() after entering the loop; eos must be cleared so
+	// a subsequent read restarts instead of returning silence.
+	src := &FfmpegSource{
+		path:   "/tmp/a.flac",
+		name:   "/tmp/a.flac",
+		format: testFormat,
+		frames: 100,
+		pos:    0,
+		eos:    true,
+	}
+	src.asm.Decode([]byte{1, 2}, nil) // 2 pending bytes (< bytesPerSample)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	// Read with a live context on the first check, then verify eos stays false
+	// when cancelled inside the loop via a custom cancelling context.
+	cancel()
+	_, err := src.ReadFramesAt(ctx, 0, make([]float32, 8))
+	require.ErrorIs(t, err, context.Canceled)
+
+	// Simulate hitting ctx.Err() inside the loop after eos was set.
+	src.eos = true
+	src.asm.Decode([]byte{1, 2, 3, 4}, nil) // 4 pending bytes
+	var calls int
+	cancelOnSecondErr := &countdownCtx{Context: context.Background(), cancelAt: 2, calls: &calls}
+	_, err = src.ReadFramesAt(cancelOnSecondErr, 0, make([]float32, 8))
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, src.eos, "cancellation must clear eos so the next read does not pad with silence")
+	require.Zero(t, src.asm.Pending(), "cancellation must clear partial assembler bytes")
+}
+
+type countdownCtx struct {
+	context.Context
+	cancelAt int
+	calls    *int
+}
+
+func (inst *countdownCtx) Err() error {
+	*inst.calls++
+	if *inst.calls >= inst.cancelAt {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestFfmpegArgsEscapeSuspiciousPaths(t *testing.T) {
+	src := &FfmpegSource{format: testFormat}
+	dash := src.appendArgs(nil, 0, "-flag.mp3")
+	require.Equal(t, "file:-flag.mp3", dash[indexOf(dash, "-i")+1])
+
+	colon := src.appendArgs(nil, 0, "http://example.com/a.mp3")
+	require.Equal(t, "file:http://example.com/a.mp3", colon[indexOf(colon, "-i")+1])
+}
+
+func TestFfmpegReadUnblocksWhenPerCallContextCancels(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+
+	src := &FfmpegSource{
+		name:   "blocked",
+		format: pcm.Format{SampleRate: 8000, Channels: 1},
+		frames: 100,
+		stdout: pr,
+		reader: bufio.NewReader(pr),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	n, err := src.ReadFramesAt(ctx, 0, make([]float32, 16))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, n)
+	require.Less(t, time.Since(start), 2*time.Second)
 }

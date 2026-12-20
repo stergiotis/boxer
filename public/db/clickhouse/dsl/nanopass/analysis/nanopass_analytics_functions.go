@@ -17,8 +17,11 @@ type FunctionRef struct {
 // `EXISTS (query)` is the call `exists`, which is what the server holds it
 // as and what canonicalisation writes.
 func ExtractFunctions(pr *nanopass.ParseResult) (refs []FunctionRef) {
+	if !isGrammar1Tree(pr) {
+		return
+	}
 	nodes := nanopass.FindAll(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		switch ctx.(type) {
+		switch c := ctx.(type) {
 		case *grammar1.ColumnExprFunctionContext:
 			return true
 		case *grammar1.ColumnExprWinFunctionContext:
@@ -27,6 +30,12 @@ func ExtractFunctions(pr *nanopass.ParseResult) (refs []FunctionRef) {
 			return true
 		case *grammar1.ColumnExprExistsContext:
 			return true
+		case *grammar1.TableFunctionExprContext:
+			// Direct call arguments to table functions (e.g. values('a DateTime', now()),
+			// numbers(toUInt64(10))) parse as TableFunctionExprContext rather than
+			// ColumnExprFunctionContext; include them when ClickHouse evaluates them
+			// as scalar expressions.
+			return !readAsTable(c)
 		}
 		return false
 	})
@@ -59,6 +68,12 @@ func ExtractFunctions(pr *nanopass.ParseResult) (refs []FunctionRef) {
 			}
 		case *grammar1.ColumnExprExistsContext:
 			refs = append(refs, FunctionRef{Name: "exists"})
+		case *grammar1.TableFunctionExprContext:
+			if id := ctx.Identifier(); id != nil {
+				refs = append(refs, FunctionRef{
+					Name: nanopass.DecodeIdentifier(id.GetText()),
+				})
+			}
 		}
 	}
 	return

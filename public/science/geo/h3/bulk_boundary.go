@@ -28,6 +28,9 @@ func (inst *Handle) CellsToBoundaries(
 	offsetsDst []int32,
 	statusDst []StatusE,
 ) (latsDeg []float64, lngsDeg []float64, offsets []int32, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	n := len(cells)
 	offsets = slices.Grow(offsetsDst[:0], n+1)[:n+1]
 	status = slices.Grow(statusDst[:0], n)[:n]
@@ -38,17 +41,21 @@ func (inst *Handle) CellsToBoundaries(
 		return
 	}
 
-	vertexCap := max(max(cap(latsDegDst), cap(lngsDegDst)), n*6)
+	vertexCap := heuristicCap(max(cap(latsDegDst), cap(lngsDegDst)), n, 6, 0, 16, inst.testInitCap)
 
 	for attempt := range 2 {
-		n32 := uint32(n)
-		cellsRel := uint32(0)
-		latsRel := cellsRel + n32*8
-		lngsRel := latsRel + uint32(vertexCap)*8
-		offsetsRel := lngsRel + uint32(vertexCap)*8
-		neededRel := alignUp8(offsetsRel + (n32+1)*4)
-		statusRel := alignUp8(neededRel + 4)
-		total := int(statusRel) + n
+		var layout scratchLayout
+		cellsRel := layout.alloc(n, 8)
+		latsRel := layout.alloc(vertexCap, 8)
+		lngsRel := layout.alloc(vertexCap, 8)
+		offsetsRel := layout.alloc(n+1, 4)
+		neededRel := layout.alloc(1, 4)
+		statusRel := layout.alloc(n, 1)
+		var total int
+		total, err = layout.total()
+		if err != nil {
+			return
+		}
 
 		var base uint32
 		base, err = inst.ensureScratch(ctx, total)
@@ -69,7 +76,7 @@ func (inst *Handle) CellsToBoundaries(
 
 		var rc uint32
 		rc, err = inst.call(ctx, inst.fnCellToBoundary,
-			uint64(cellsOff), uint64(n32),
+			uint64(cellsOff), uint64(uint32(n)),
 			uint64(latsOff), uint64(lngsOff), uint64(offsetsOff),
 			uint64(uint32(vertexCap)),
 			uint64(neededOff), uint64(statusOff),
@@ -94,9 +101,9 @@ func (inst *Handle) CellsToBoundaries(
 			if err != nil {
 				return
 			}
-			total := min(int(needed), vertexCap)
-			latsDeg = slices.Grow(latsDegDst[:0], total)[:total]
-			lngsDeg = slices.Grow(lngsDegDst[:0], total)[:total]
+			count := min(int(needed), vertexCap)
+			latsDeg = slices.Grow(latsDegDst[:0], count)[:count]
+			lngsDeg = slices.Grow(lngsDegDst[:0], count)[:count]
 			err = inst.readF64s(latsOff, latsDeg)
 			if err != nil {
 				return
@@ -114,7 +121,11 @@ func (inst *Handle) CellsToBoundaries(
 			if err != nil {
 				return
 			}
-			vertexCap = int(needed)
+			vertexCap, err = checkedCap(needed, 16)
+			if err != nil {
+				return
+			}
+			inst.growRetries++
 
 		default:
 			err = eb.Build().Uint32("rc", rc).Errorf("h3_cell_to_boundary: unknown return code")

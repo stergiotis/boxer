@@ -57,7 +57,7 @@ func demoRtlText(ids *c.WidgetIdStack, st *rtlTextState) {
 	for range c.Horizontal().KeepIter() {
 		c.TextEdit(ids.PrepareStr("rtl-edit"), st.edit, false).
 			DesiredWidth(360).SendRespVal(&st.edit)
-		if c.Button(ids.PrepareStr("rtl-reset"), c.Atoms().Text("reset").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("rtl-reset"), c.Atoms().Text("Reset").Keep()).SendResp().HasPrimaryClicked() {
 			st.edit = rtlEditSeed
 		}
 	}

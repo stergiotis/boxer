@@ -1,6 +1,6 @@
 // Package stashtest is a conformance suite for caching.StashBackendI
 // implementations. Backends in this repository (SliceStash, MapStash,
-// diskbacked.PebbleStash) and external ones run the
+// S3FIFOStash, diskbacked.BadgerStash) and external ones run the
 // same contract checks: update-in-place Add, entry-state round-trips (the
 // stale flag, the monotonic version, and the freshness stamp must survive
 // the tier boundary intact), removing GetAndRemove, idempotent Delete,
@@ -37,6 +37,9 @@ func entry(v int) caching.StashEntry[int] {
 func Run(t *testing.T, mk Factory, opts Opts) {
 	t.Run("RoundTrip", func(t *testing.T) {
 		s := mk(t, 4)
+		if got := s.Cap(); got != 4 {
+			t.Fatalf("Cap = %d, want 4", got)
+		}
 		if evicted := s.Add("a", entry(1)); evicted {
 			t.Fatalf("Add below capacity must not evict")
 		}
@@ -133,6 +136,27 @@ func Run(t *testing.T, mk Factory, opts Opts) {
 		}
 		if survivors != capacity-1 {
 			t.Fatalf("survivors = %d, want %d (exactly one victim)", survivors, capacity-1)
+		}
+	})
+
+	t.Run("DeleteAndReAddChurn", func(t *testing.T) {
+		const capacity = 4
+		s := mk(t, capacity)
+		for round := range 8 {
+			for i := range capacity * 2 {
+				k := fmt.Sprintf("c%d", i)
+				s.Add(k, caching.StashEntry[int]{Value: round*100 + i, Ver: int64(round)})
+				if i%3 == 0 {
+					s.Delete(k)
+				}
+			}
+			if got := s.Len(); got > capacity {
+				t.Fatalf("round %d: Len = %d exceeds capacity %d", round, got, capacity)
+			}
+		}
+		s.Clear()
+		if got := s.Len(); got != 0 {
+			t.Fatalf("Len after Clear = %d, want 0", got)
 		}
 	})
 

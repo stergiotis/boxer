@@ -19,14 +19,16 @@ import (
 // rebuilt. The empirical per-state weight is ~5–11 KB, so the default bounds
 // the cache at roughly 40–90 MB per grammar; the templated-SQL plateau is a few
 // hundred states, so this leaves ~17x headroom before a reset ever triggers.
-// Set it before the first parse to tune the memory/re-warm trade-off; lower it
-// for a tighter memory bound, raise it to tolerate richer legitimate diversity.
+// Use [SetDFALimits] to update this safely at runtime; direct writes race with
+// concurrent parses.
 var MaxDFAStates = antlr4utils.DefaultMaxDFAStates
 
 // DFACheckInterval is how many parses occur between cache-size measurements.
 // Measuring takes a brief exclusive lock that drains in-flight parses, so it is
 // amortised over this many parses; the cost is a worst-case overshoot of about
 // DFACheckInterval parses' worth of growth above MaxDFAStates before a reset.
+// Use [SetDFALimits] to update this safely at runtime; direct writes race with
+// concurrent parses.
 var DFACheckInterval = antlr4utils.DefaultDFACheckInterval
 
 // DFACacheStat reports the state of one grammar's bounded DFA cache.
@@ -44,13 +46,25 @@ type DFACacheStat struct {
 	Resets int64
 }
 
+// SetDFALimits updates [MaxDFAStates] and [DFACheckInterval] atomically and
+// pushes them to both grammars' shared DFA caches. Prefer this over direct
+// writes to the package variables when parses may run concurrently.
+func SetDFALimits(maxStates, checkInterval int64) {
+	atomic.StoreInt64(&MaxDFAStates, maxStates)         //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
+	atomic.StoreInt64(&DFACheckInterval, checkInterval) //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
+	grammar1.SharedDFA.SetLimits(maxStates, checkInterval)
+	grammar2.SharedDFA.SetLimits(maxStates, checkInterval)
+}
+
 // syncDFALimits pushes the package-level tunables into the shared holders. It
 // runs on the parse path rather than in an init so that setting the vars keeps
-// working at any time, as it always has; two atomic stores against a path that
-// allocates kilobytes is not worth a cleverer arrangement.
+// working at any time, as it always has; two atomic loads and stores against a
+// path that allocates kilobytes is not worth a cleverer arrangement.
 func syncDFALimits() {
-	grammar1.SharedDFA.SetLimits(MaxDFAStates, DFACheckInterval)
-	grammar2.SharedDFA.SetLimits(MaxDFAStates, DFACheckInterval)
+	maxStates := atomic.LoadInt64(&MaxDFAStates)         //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
+	checkInterval := atomic.LoadInt64(&DFACheckInterval) //boxer:lint disable=CS004 reason="an exported plain variable callers may set directly"
+	grammar1.SharedDFA.SetLimits(maxStates, checkInterval)
+	grammar2.SharedDFA.SetLimits(maxStates, checkInterval)
 }
 
 // DFACacheStats returns the current bounded-DFA-cache state for Grammar1 (used

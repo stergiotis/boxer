@@ -241,6 +241,7 @@ func approvalDecisionReadRow[
 	timeArrayAttrs TimeArrayAttrs,
 	timeArrayMembs TimeArrayMembs,
 ) (row ApprovalDecision, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolChannelVal string
 	var symbolChannelCount int
@@ -296,6 +297,8 @@ func approvalDecisionReadRow[
 	if symbolChannelCount == 1 {
 		row.Channel = symbolChannelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolEdgeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunApprovalEdge").Int("got", symbolEdgeCount).Errorf("slot symbol@agentrunApprovalEdge (field Edge) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEdgeCount)
@@ -304,6 +307,8 @@ func approvalDecisionReadRow[
 	if symbolEdgeCount == 1 {
 		row.Edge = symbolEdgeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunApprovalTier").Int("got", symbolTierCount).Errorf("slot symbol@agentrunApprovalTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTierCount)
@@ -312,6 +317,8 @@ func approvalDecisionReadRow[
 	if symbolTierCount == 1 {
 		row.Tier = symbolTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPathCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunApprovalPath").Int("got", symbolPathCount).Errorf("slot symbol@agentrunApprovalPath (field Path) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPathCount)
@@ -320,6 +327,8 @@ func approvalDecisionReadRow[
 	if symbolPathCount == 1 {
 		row.Path = symbolPathVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayApproverVal string
@@ -350,6 +359,8 @@ func approvalDecisionReadRow[
 	if stringArrayApproverCount == 1 {
 		row.Approver = stringArrayApproverVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- timeArray. ---
 	var timeArrayAtVal time.Time
@@ -380,6 +391,11 @@ func approvalDecisionReadRow[
 	if timeArrayAtCount == 1 {
 		row.At = timeArrayAtVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return ApprovalDecision{}, false, nil
 	}
 	return
 }

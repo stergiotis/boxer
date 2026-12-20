@@ -169,6 +169,12 @@ type WidgetStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -401,9 +407,15 @@ func (inst *WidgetStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {

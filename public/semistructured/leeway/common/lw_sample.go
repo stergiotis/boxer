@@ -46,6 +46,10 @@ func generateExampleMembershipSpec(rnd *rand.Rand) (r MembershipSpecE) {
 	}
 	return r
 }
+
+// GenerateSampleTableDesc builds a randomised sample TableDesc.
+//
+// Deprecated: use [github.com/stergiotis/boxer/public/semistructured/leeway/common/sample.GenerateSampleTableDesc].
 func GenerateSampleTableDesc(rnd *rand.Rand, acceptCanonicalType func(ct canonicaltypes.PrimitiveAstNodeI) (ok bool, msg string), acceptEncodingAspect func(asp encodingaspects2.AspectE) (ok bool, msg string)) (tbl TableDesc, err error) {
 	var gen *TableManipulator
 	gen, err = NewTableManipulator()

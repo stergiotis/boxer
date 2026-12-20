@@ -23,12 +23,12 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 312 |
-| [Internal](#internal) | 16 |
+| [Experimental](#experimental) | 321 |
+| [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
-| [Tools](#tools) | 91 |
+| [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 214 |
+| [Unclassified](#unclassified) | 231 |
 
 ## Stable
 
@@ -109,7 +109,6 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 - `public/semistructured/leeway/marshall/clickhouse/componentsql` — Package componentsql publishes the ADR-0066 read-back artefacts a component definition generates, and the registry a SQL-authoring surface looks them up in (ADR-0189).
 - `public/semistructured/leeway/membership` — Package membership is the low-level wire identity of a Leeway membership and its string representation, role-agnostic.
 - `public/semistructured/leeway/naming` — Package naming is the vocabulary of names in a leeway schema: a [StylableName] (a table, section or column name that converts between naming styles without losing what it refers to) and a [Key] (an identifier used as is, such as a streaming or co-section group).
-- `public/semistructured/leeway/readaccess/runtime` — Package runtime is the support code leeway-generated read sides import: the interfaces generated readers implement ([ColumnIndexHandlingI], [SectionMethodsI], one InAttributeMembership…I per membership channel), the index types ([EntityIdx], [AttributeIdx]) and the lookup accelerators that map an entity to its attributes in a loaded record.
 - `public/semistructured/markdown/obsidian/ext/blockid` — Package blockid parses Obsidian block identifiers (ADR-0347 §SD4): a trailing ` ^id` on the last line of a block names that block, so a link `[[note#^id]]` can reach it.
 
 ### storage
@@ -152,6 +151,7 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 - `public/thestack/imzero2/egui2/widgets/treemap` — Package treemap is a semi-retained widget (ADR-0267): an interactive Frame-based treemap with zoom-from-rect transitions on drill-in and drill-up.
 - `public/thestack/imzero2/egui2/widgets/videooutput` — Package videooutput is the ADR-0088 "video output" control for the imzero2 remote-stream pipeline, an immediate-mode widget (ADR-0267) in two parts:
 - `public/thestack/imzero2/egui2/widgets/worldmap` — Package worldmap renders a schematic world choropleth: countries from the embedded Natural Earth 110m admin-0 asset, filled by a per-country value through a colormap, drawn Go-side into a content-versioned texture (ADR-0114).
+- `public/thestack/imzero2/videopipeline` — Package videopipeline is the Go-side, first-class model of the imzero2 remote-stream video pipeline (ADR-0088 SD9).
 
 ## Experimental
 
@@ -195,9 +195,11 @@ Public and usable, but may change in any MINOR version without a deprecation win
 ### app
 
 - `public/app/commands/enginelogd` — Package enginelogd is the standalone engine log reader (ADR-0421, proposed): it follows the request log and the expert log of an inference server on the machine it runs on and stores each line as a row of the trail on boxer.facts.
+- `public/app/commands/grib` — Package grib provides the `boxer grib` command group for inventorying, indexing, decoding, and regenerating WMO tables for GRIB files.
 
 ### apps
 
+- `apps/chat/launchcfg` — Package launchcfg is the chat's launch configuration (ADR-0430): the leeway-declared DTO a launch request may carry (ADR-0135) — a question another app hands over, with a text for the artefact and the lane the window keeps to.
 - `apps/fibscope/launchcfg` — Package launchcfg is fibscope's launch configuration (keelson-app S4): the leeway-declared DTO a launch request may carry (ADR-0135) — the id a window opens on, so another app can show how one of its ids splits without importing the app and its registering init().
 - `apps/mdedit/launchcfg` — Package launchcfg is mdedit's launch configuration (ADR-0178, update of 2026-10-03): the leeway-declared DTO a launch request may carry (ADR-0135) — a document another app hands over, opened as a document of its own beside the one mdedit keeps.
 - `apps/mdedit/mdeditlink` — Package mdeditlink is the `mdedit://` link (ADR-0347): the one string that names a document in a lading snapshot, a place in it and the view mode to show it in, and the one way every app follows it — a launch request for a new mdedit window.
@@ -210,6 +212,10 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `apps/watchbill/launchcfg` — Package launchcfg is the watchbill management app's launch configuration (ADR-0236 §SD4): the leeway-declared DTO a launch request may carry (ADR-0135) — one job to show, or a filter to open on.
 - `apps/writingstylescope/launchcfg` — Package launchcfg is writingstylescope's launch configuration (keelson-app S4): the leeway-declared DTO a launch request may carry (ADR-0135) — the two documents a window opens on and the section-length floor, so another app can ask for a comparison without importing the app and its registering init().
 
+### containers
+
+- `public/containers/slidingwindow` — Package slidingwindow provides a fixed-capacity, drop-oldest slice buffer for retaining a bounded chronological history of recent values.
+
 ### db
 
 - `public/db/badger`
@@ -220,11 +226,13 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/db/clickhouse/dsl/grammar2`
 - `public/db/clickhouse/dsl/marshalling` — Package marshalling converts between Go values and ClickHouse SQL literal text: scalars, homogeneous arrays and tuples, as a [TypedLiteral] that keeps the canonical type beside the value so a literal round-trips without losing its type.
 - `public/db/clickhouse/dsl/nanopass` — Package nanopass is the framework for rewriting ClickHouse SQL as a sequence of small passes, each taking SQL text and returning SQL text.
-- `public/db/clickhouse/dsl/nanopass/analysis` — Package analysis answers read-only questions about a parsed ClickHouse statement: which tables, columns and functions it references ([ExtractTables], [ExtractColumns], [ExtractFunctions]), what kind of statement it is ([ClassifyStatementKind], [Classify]), which stratum a query falls in ([ClassifyQueryStratum]) and what it can reach ([ClassifyQuerySecurity]).
+- `public/db/clickhouse/dsl/nanopass/analysis` — Package analysis answers read-only questions about a parsed ClickHouse statement: which tables, columns and functions it references ([ExtractTables], [ExtractColumns], [ExtractFunctions]), which base tables pass rows through 1:1 ([ExtractPassthroughTables]), what kind of statement it is ([ClassifyStatementKind], [Classify]), which stratum a query falls in ([ClassifyQueryStratum]), what it can reach ([ClassifyQuerySecurity]), whether it carries nested block comments ([NestedBlockComment]), and its literal-free template ([StatementShape]).
 - `public/db/clickhouse/dsl/nanopass/nanopasstest` — Package nanopasstest checks a nanopass pass's declared properties from a test.
 - `public/db/clickhouse/dsl/nanopass/passes` — Package passes holds the SQL-to-SQL passes built on github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass: the canonicalize family that brings a statement into the function-call form later passes expect ([CanonicalizeFull] composes them into one pass), and rewrites such as [QualifyTables], [ExtractLiterals] with [InjectParams], [SetFormat], [StripComments], [ValidateColumnNames] and [ResolveColumnNames].
 - `public/db/clickhouse/dsl/sqlcomplete` — Package sqlcomplete answers "what may stand where the caret is" for a ClickHouse buffer (ADR-0190).
 - `public/db/clickhouse/jackstay` — Package jackstay is the engine of the guided ClickHouse-to-ClickHouse sync of ADR-0259.
+- `public/db/clickhouse/sqlfield` — Package sqlfield is a [vectorfield.SourceI] over a field held in ClickHouse (ADR-0250): every window request is one reduction query, so what crosses the wire is bounded by the request and the field may be any size.
+- `public/db/clickhouse/swisstopoudf` — Package swisstopoudf provides ClickHouse SQL user-defined functions for Swiss LV95/LV03 <-> WGS84 coordinate transformations.
 - `public/db/fairlead` — Package fairlead is the one opening every SQL statement passes on its way out of the process (ADR-0367 §SD1).
 - `public/db/fairlead/taskread` — Package taskread is the fairlead pass that lets a statement a task supplied leave the process only as a read (ADR-0403).
 
@@ -260,8 +268,10 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### hmi
 
+- `public/hmi/audiotrack` — Package track composes one open recording out of the layers below it (ADR-0208 §SD1): a github.com/stergiotis/boxer/public/science/audio/pcm.SourceI to read frames from, a github.com/stergiotis/boxer/public/science/audio/peaks.Pyramid to draw, a github.com/stergiotis/boxer/public/science/audio/sink.SinkI to play through, and the [TimeBase] every shown time derives from.
 - `public/hmi/gloss` — Package gloss is the core of ADR-0186: a catalog of glosses — named ways of showing a value — that a host such as play resolves per result column and renders in a table cell (the inline face) or a detail pane (a block face the host binds by media type).
 - `public/hmi/gloss/glosssql` — Package glosssql is the gloss(…) constructor macro of ADR-0186 §SD7: a client-side nanopass expansion pass, in the shape of ADR-0181's LwConstructExpand, that turns
+- `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
 - `public/hmi/progressbar`
 - `public/hmi/progressest` — Package progressest is boxer's one estimator of how fast a job runs and when it will finish: Holt's double exponential smoothing over the job's counter, with a damping layer on the displayed ETA, plus the duration, ETA, byte and rate spellings every progress readout shares.
 
@@ -277,7 +287,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### keelson
 
-- `public/keelson/runtime/agent` — Package agent is the host's side of the app operations contract (ADR-0269): the `runtime.agent.*` services through which a caller — a coordinator running a model's tool loop, or a scene or test holding a test grant — discovers what apps can do and calls their operations on the person's behalf.
+- `public/keelson/runtime/agent` — Package agent is the host's side of the app operations contract (ADR-0269): the `runtime.agent.*` services through which a coordinator running a model's tool loop discovers app operations, requests human-approved task grants, dispatches commands and queries, manages desktop windows and overlays, receives app notifications, and mints grant-carrying `boxer:` links.
 - `public/keelson/runtime/agentrun` — Package agentrun is the run journal (ADR-0308): the append-only record a conversation's coordinator writes before every act and the only source of what its model receives.
 - `public/keelson/runtime/agentrun/agentrunstore` — Package agentrunstore is the store half of the run journal (ADR-0308 §SD1): two generated record stores on store-owned tables in the house layout — one row per run, latest-wins through the state view, and one row per entry, append-only — in the shape watchbill's tables take (ADR-0223 §SD1, ADR-0105 D3a).
 - `public/keelson/runtime/agentrun/agentrunstore/journallaws` — Package journallaws is the journal's laws as SQL over the journal views (journalviews): the queries the integration lane runs against a journal written to a server, where the in-process checks of keelson('evidence_checks') read a store (ADR-0309 §SD6, ADR-0311 §SD8, ADR-0316 §SD4).
@@ -289,9 +299,10 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/applink` — Package applink is the `boxer:` link (ADR-0409): a link that carries an operation call, or a launch config, with the target it names.
 - `public/keelson/runtime/audioout` — Package audioout is the runtime's audio-output capability (ADR-0372 §SD1 and §SD2): an app asks the host for an output over a source and is handed a github.com/stergiotis/boxer/public/science/audio/sink.SinkI; the host binary decides what device is behind it.
 - `public/keelson/runtime/audioout/nowplaying` — Package nowplaying is the one recording a window plays: a WAVE file's bytes, loaded and opened off the frame, played through the output the host gives (ADR-0372), with the state a face reads once per frame.
+- `public/keelson/runtime/audioout/pulsesink` — Package pulsesink is the device sink of ADR-0208 SD6: a [sink.SinkI] that plays a [pcm.SourceI] through the PulseAudio native protocol in pure Go (jfreymuth/pulse), which is what a PipeWire or PulseAudio desktop serves.
 - `public/keelson/runtime/cell` — Package cell is the declared security boundary of a deployment (ADR-0307 §SD1) and the exits across it (ADR-0312): what is inside the cell — this host, its engines, the model hosts the deployment trusts — and, derived from that, every edge boxer mediates that leaves it, a sink with a clearance in TLP terms.
 - `public/keelson/runtime/docstore` — Package docstore is the gate of a store of minted documents (ADR-0415 §SD8): the documents a family takes while the host runs, kept in the runtime's persist facility and minted beside the family's committed ones.
-- `public/keelson/runtime/enginetrail` — Package enginetrail stores an inference server's own logs as rows of the trail (ADR-0421, proposed): it follows the server's request log and its expert log with github.com/stergiotis/boxer/public/observability/enginelog and writes one row per line, of the trail kinds EngineRun, EngineRequest and EngineExperts.
+- `public/keelson/runtime/enginetrail` — Package enginetrail stores an inference server's own logs as rows of the trail (ADR-0421, proposed): it follows the server's request log and its expert log with github.com/stergiotis/boxer/public/llm/enginelog and writes one row per line, of the trail kinds EngineRun, EngineRequest and EngineExperts.
 - `public/keelson/runtime/externaledit/launchcfg` — Package launchcfg is the launch configuration that opens an editor on a handed-over text: the leeway-declared DTO a launch request carries.
 - `public/keelson/runtime/harness` — Package harness holds the composition shapes an agent harness's seams declare (ADR-0310 §SD1, ADR-0310 §SD11 step 5): a chain runs its elements in declared order, never registration order; a first claim stops at the first element that answers; a guard combines its elements' decisions by maximum, so no element can lower another's and an error is the strongest refusal; a slot holds exactly one provider or a declared default; a registry refuses a duplicate id.
 - `public/keelson/runtime/help` — Package help is the runtime's inline-help index.
@@ -301,6 +312,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/introspect/introspectengine` — Package introspectengine runs SQL against the keelson introspection tables in-process (ADR-0094 §SD4).
 - `public/keelson/runtime/introspect/introspecthost` — Package introspecthost is the in-process start hook for the keelson introspection tables (ADR-0094 §SD3/§SD4).
 - `public/keelson/runtime/introspect/introspecthttp` — Package introspecthttp serves keelson introspection tables as Arrow over HTTP, so a clickhouse-local or clickhouse-server can pull them via the url() table function and JOIN them with other data (ADR-0094 §SD3).
+- `public/keelson/runtime/introspect/keelsonfield` — Package keelsonfield serves a gridded vector field held in memory as a family of keelson tables (ADR-0291): the relation itself, its options, and one table per statement purpose of sqlfield, each taking that statement's parameters as named arguments (ADR-0290) and replying in that statement's shape.
 - `public/keelson/runtime/introspect/keelsonquery` — Package keelsonquery is the bus side of the introspection tables (ADR-0253): the `runtime.keelson.query.<table>` request/reply family an app reads a `keelson()` table through, and the service that answers it over the in-process engine (ADR-0094 §SD4).
 - `public/keelson/runtime/introspect/keelsonsql` — Package keelsonsql is a nanopass pass that expands the keelson('<table>') table-function macro into a concrete table source (ADR-0094 §SD4).
 - `public/keelson/runtime/introspect/providers` — Package providers implements the GUI-free introspection table providers — env, apps, build, sbom (ADR-0094 §SD8), sql_passes (ADR-0108 §SD5), extbin (ADR-0118), adr/subtask/coderef/adrcontent (ADR-0122 §SD4), helpsections/adrsections (ADR-0164 §SD5), capability/capsection/caprelation (ADR-0168 §SD8), panel_shapes (ADR-0170 §SD5) — and registers them into an introspect.Registry.
@@ -308,12 +320,12 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/introspect/providersgui` — Package providersgui implements the GUI-coupled v1 introspection providers — demos, windows (ADR-0094 §SD8) and frame times (ADR-0261).
 - `public/keelson/runtime/introspect/trivialsql` — Package trivialsql answers the SQL that needs no engine: a keelson table read whole, with or without named arguments, and inline constants (ADR-0290 §SD3).
 - `public/keelson/runtime/linkhost` — Package linkhost is the host's side of `boxer:` links (ADR-0409): it keeps the records handles name, in memory, and follows and describes links for every surface that renders them.
-- `public/keelson/runtime/llm` — Package llm is model inference as a keelson capability (ADR-0254): the `llm.<verb>` request/reply family an app sends text to a model through, and the host-side service that answers it over the repository's one chat-completion client.
+- `public/keelson/runtime/llm` — Package llm is model inference as a keelson capability (ADR-0254): the `runtime.llm.*` request/reply family an app sends completions and audio transcriptions through, and the host-side service that answers over configured near, far, and transcription lanes (ADR-0410).
 - `public/keelson/runtime/llm/promptbook` — Package promptbook is the transformation book (ADR-0216 §SD2, lifted for ADR-0254 §SD6): a corpus of markdown documents whose body IS the system prompt and whose frontmatter is the descriptor, parsed to zero errors by a gate test, and extensible without a rebuild through Register.
 - `public/keelson/runtime/llm/ration` — Package ration is the metering and admission core of the model service (ADR-0300): the accounts a call is charged to, the usage it is charged with, the rules a moderator writes over them, and the ledger that checks a call against those rules before it reaches the provider.
 - `public/keelson/runtime/llm/tokenmeter` — Package tokenmeter is the one estimate of how many tokens a request takes (ADR-0310 §SD5): anchored on the provider's reported usage where a call reported one, and bytes over four with a flat allowance per image where none did.
-- `public/keelson/runtime/moderator` — Package moderator is the host's built-in moderator (ADR-0302): it reads the model service's call events and the agent dispatcher's action records, raises signals that tell a loop from work, and moves each window up a fixed ladder — note, slow, stop — through the levers ADR-0300 provides.
-- `public/keelson/runtime/natsbus` — Package natsbus is an app.BusI backed by a NATS core connection — the cross-process transport for the metric plane (ADR-0090 P3) and, more broadly, the post-M4 transport of ADR-0026 §SD4: an external NATS server, with boxer as a client (the server is not embedded or supervised here).
+- `public/keelson/runtime/moderator` — Package moderator is the host's built-in moderator (ADR-0302): it subscribes to the model service's call events and the agent dispatcher's action records, raises loop/cost/error signals, and steps each window up an escalation ladder (note, slow, stop) through the rationing and task-stop levers (ADR-0300).
+- `public/keelson/runtime/natsbus` — Package natsbus is an app.BusI backed by a NATS core connection — the cross-process transport for telemetry planes such as sysmetricsbus (ADR-0090 P3) and coveragebus.
 - `public/keelson/runtime/queryengine` — Package queryengine is the engine-adapter contract of [ADR-0144]: the roles an execution engine plays in a query system assembled from the toolbelt, and the types those roles exchange.
 - `public/keelson/runtime/queryengine/chlocal` — Package chlocal delivers query results from the chlocal broker ([ADR-0028]) as a runstream — engine 1 of [ADR-0144]'s three, and the one that has the least.
 - `public/keelson/runtime/queryengine/chserver` — Package chserver delivers query results from a ClickHouse server over the synchronous HTTP interface — engine 2 of [ADR-0144]'s three, and the only one that plays all three roles.
@@ -321,7 +333,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/schemacheck` — Package schemacheck is the one schema check a process runs over the stored tables it uses (ADR-0387): each table's live columns and stamp are judged against the columns the binary was generated for, the verdicts are kept on a board an operator reads as keelson('schema_tables'), and every table whose verdict is not ok gets one log line.
 - `public/keelson/runtime/sealed` — Package sealed holds bytes that must not outlive the process that wrote them (ADR-0240 §SD1).
 - `public/keelson/runtime/servicehost` — Package servicehost mounts headless apps — services — at boot and stops them at shutdown (ADR-0352).
-- `public/keelson/runtime/sessiondata` — Package sessiondata is the session data capability (ADR-0406, proposed): named, task-scoped data sets that SQL statements read.
+- `public/keelson/runtime/sessiondata` — Package sessiondata is the session data capability (ADR-0406): named, task-scoped intermediate SQL results cached in a ClickHouse HTTP session owned by the capability.
 - `public/keelson/runtime/sysmetricsbus` — Package sysmetricsbus carries system-metrics snapshots over a bus as a unidirectional publish/subscribe data plane (ADR-0090).
 - `public/keelson/runtime/sysmfacts` — Package sysmfacts holds the component DTOs that model a system-metrics sample as `boxer.facts` rows, and (from ADR-0184 M3) the record store generated over them.
 - `public/keelson/runtime/sysmreplay` — Package sysmreplay reads stored system-metrics history back out of `boxer.facts` as [sysmsnap.BundleSnapshot] values — the inverse of github.com/stergiotis/boxer/public/keelson/runtime/sysmtee.
@@ -335,27 +347,27 @@ Public and usable, but may change in any MINOR version without a deprecation win
 
 ### llm
 
+- `public/llm/enginelog` — Package enginelog reads two logs an inference server may keep of its own work, and follows them as they grow (ADR-0421, proposed).
 - `public/llm/openaichat` — Package openaichat is an OpenAI-compatible chat-completions client.
 
 ### observability
 
-- `public/observability`
+- `public/observability` — Package observability groups boxer's diagnostic, telemetry, and process identity primitives under one roof.
 - `public/observability/coverage`
 - `public/observability/coverage/covsnap` — Package covsnap holds the pure-data model of Go coverage (ADR-0169 §SD2/§SD3): the decoded meta-data and counter snapshots, and the sampler's pre-aggregated emission model.
-- `public/observability/enginelog` — Package enginelog reads two logs an inference server may keep of its own work, and follows them as they grow (ADR-0421, proposed).
 - `public/observability/goruntime` — Package goruntime reads the running process's own Go runtime metrics (runtime/metrics) into a caller-owned [Snapshot].
-- `public/observability/humanfmt` — Package humanfmt renders metric quantities as compact human-readable strings for the runtime-dashboard apps (imzrt, imztop), which each previously carried a verbatim copy of Bytes (ADR-0061 SD13, same rationale as the SlidingWindow lift).
-- `public/observability/logging`
-- `public/observability/profiling` — Package profiling wires runtime/pprof's file-based capture into a CLI: --pprofCpuOutputFile starts a CPU profile when the flag is parsed, and ProfilingHandleExit stops it — which is where runtime/pprof serialises the profile, so a host that forgets the exit hook writes an unreadable file.
+- `public/observability/logging` — Package logging configures zerolog for boxer CLI hosts and services: format writers (console, JSON, indented JSON, CBOR diagnostic, and raw CBOR under the binary_log build tag), environment-backed CLI flags via envcli, and startup/exit lifecycle hooks ([Apply], [Close]).
+- `public/observability/profiling` — Package profiling wires runtime/pprof's file-based capture into a CLI: --pprofCpuOutputFile starts a CPU profile in Apply, and HandleExit (or ProfilingHandleExit) stops it and closes the output file — which is where runtime/pprof serialises the profile, so a host that forgets the exit hook writes an unreadable file.
 - `public/observability/profiling/pprofarrow` — Package pprofarrow converts pprof profiles (profile.proto, as written by runtime/pprof or served by net/http/pprof) into a flat Arrow table designed for SQL exploration — the O1 shape of doc/adr-background-work/pprof-profiles-as-data.md.
-- `public/observability/profiling/pprofhttp` — Package pprofhttp serves net/http/pprof's handlers on a listener of its own: --pprofHttpListenAddress starts one in the background and the process keeps running.
-- `public/observability/slidingwindow` — Package slidingwindow provides a fixed-capacity, drop-oldest ring buffer used by the runtime-dashboard samplers (imzrt, imztop) to retain a bounded history of per-tick metric values for plotting.
+- `public/observability/profiling/pprofhttp` — Package pprofhttp serves net/http/pprof's handlers on a listener of its own: --pprofHttpListenAddress starts one in Apply and HandleExit (or Shutdown) stops it cleanly.
 - `public/observability/sysmetrics` — Package sysmetrics is the entry point for the Linux system metrics collector tree.
 - `public/observability/sysmetrics/battery` — Package battery samples battery and AC-adapter state from /sys/class/power_supply.
 - `public/observability/sysmetrics/container` — Package container detects which (if any) container runtime hosts the current process, exposing a typed [EngineE] plus an optional Detail string for runtimes that publish a free-form identifier (e.g.
 - `public/observability/sysmetrics/cpu` — Package cpu samples Linux CPU state — totals, per-core utilization, load averages, frequency, RAPL power, and the cgroup-effective cpuset — into a single [Snapshot] per sample.
 - `public/observability/sysmetrics/disk` — Package disk samples filesystem mounts and per-block-device I/O state.
 - `public/observability/sysmetrics/gpu` — Package gpu hosts the vendor-neutral GPU types — [Device], [Snapshot], and the [SamplerI] interface — that [sysmetrics.Bundle] wires for cross-vendor consumers.
+- `public/observability/sysmetrics/gpu/intel` — Package intel samples Intel integrated- and discrete-GPU state via the i915 driver's perf PMU.
+- `public/observability/sysmetrics/gpu/nvml` — Package nvml samples NVIDIA GPU state via the NVIDIA Management Library (NVML).
 - `public/observability/sysmetrics/gpu/rocm` — Package rocm samples AMD GPU state via the kernel's amdgpu sysfs surface.
 - `public/observability/sysmetrics/mem` — Package mem samples Linux memory statistics from /proc/meminfo and, optionally, the ZFS ARC accounting at /proc/spl/kstat/zfs/arcstats.
 - `public/observability/sysmetrics/net` — Package net samples per-interface network statistics — link state, IPv4/IPv6 addresses, MAC, and rx/tx byte counters with derived rates — from /sys/class/net and the standard library's net.Interfaces (a thin wrapper over getifaddrs(3)).
@@ -372,14 +384,12 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/audio/pcm` — Package pcm is the sample-level contract of the audio subtree (ADR-0208 SD5): a [Format], the positioned frame reader [SourceI] that every decoder implements and every consumer reads through, and two in-memory sources for tests, demos and benchmarks.
 - `public/science/audio/peaks` — Package peaks holds the multi-resolution min/max pyramid the waveform player draws (ADR-0208 §SD2) and the sidecar cache file it is written to (§SD4, §SD12).
 - `public/science/audio/sink` — Package sink is the playback-transport contract of the audio subtree (ADR-0208 §SD6) together with its device-less implementation.
-- `public/science/audio/sink/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/science/audio/sink/playout` — Package playout is the part of a device-backed sink that is not the device (ADR-0372 §SD3): the transport state, the cursor into the source, the rate resampler, the gain and the position bookkeeping of ADR-0208 §SD6, over any device that takes interleaved float32 frames.
-- `public/science/audio/sink/pulsesink` — Package pulsesink is the device sink of ADR-0208 SD6: a [sink.SinkI] that plays a [pcm.SourceI] through the PulseAudio native protocol in pure Go (jfreymuth/pulse), which is what a PipeWire or PulseAudio desktop serves.
-- `public/science/audio/track` — Package track composes one open recording out of the layers below it (ADR-0208 §SD1): a github.com/stergiotis/boxer/public/science/audio/pcm.SourceI to read frames from, a github.com/stergiotis/boxer/public/science/audio/peaks.Pyramid to draw, a github.com/stergiotis/boxer/public/science/audio/sink.SinkI to play through, and the [TimeBase] every shown time derives from.
 - `public/science/audio/wavfile` — Package wavfile decodes RIFF/WAVE and RF64/BW64 streams into interleaved float32 frames behind pcm.SourceI, and writes them back out (ADR-0208 §SD1 for the home, §SD5 for the decoder's place among the two decoders).
 - `public/science/geo/geodesy` — Package geodesy is the WGS84 datum, Earth-centred Earth-fixed vectors, geodetic positions with ellipsoidal heights, and local east-north-up tangent frames.
 - `public/science/geo/grib` — Package grib reads GRIB edition 1 and 2 messages — the format every numerical weather model is published in — without cgo, without a C codec, and without descent from any existing GRIB library (ADR-0292).
 - `public/science/geo/grib/aec` — Package aec decodes the CCSDS 121.0-B-3 Adaptive Entropy Coder — the lossless coding GRIB2's data representation template 5.42 wraps (ADR-0292 §R6) — from the standard alone.
+- `public/science/geo/grib/gribtest` — Package gribtest provides synthetic GRIB2 test builders and corpus location configuration for GRIB reader and table tests.
 - `public/science/geo/grib/jpeg2000` — Package jpeg2000 decodes the JPEG 2000 Part 1 profile that GRIB2 template 5.40 producers emit (ADR-0292 §R6), from ITU-T T.800 alone: one tile, one component, the reversible 5/3 wavelet without quantization, one quality layer, any precinct partition under a resolution-major progression, and code-block style without arithmetic-coder bypass or per-pass termination.
 - `public/science/geo/grib/tables` — Package tables carries the WMO's machine-readable GRIB2 code tables, flag tables and template layouts, and the common table of originating centres, as data (ADR-0292 §R8).
 - `public/science/geo/h3` — Package h3 provides bulk, Struct-of-Arrays access to Uber H3 hierarchical geospatial indexing.
@@ -387,9 +397,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/geo/h3/h3cell` — Package h3cell answers what the bits of an H3 index say, without the runtime: whether a uint64 is a cell index, its resolution, and its canonical text.
 - `public/science/geo/swisstopo`
 - `public/science/geo/vectorfield` — Package vectorfield is the data contract through which a renderer reads a gridded two-component vector field — a 10 m wind, an ocean current, the gradient of a scalar — and the first implementation of it, an in-memory pyramid (ADR-0249 SD1, SD2).
-- `public/science/geo/vectorfield/gribfield` — Package gribfield reads GRIB wind into the planes a vector field is made of (ADR-0292 SD4): pairs of eastward and northward components on a regular latitude/longitude grid, one pair per valid time, as a keelsonfield.Field.
-- `public/science/geo/vectorfield/keelsonfield` — Package keelsonfield serves a gridded vector field held in memory as a family of keelson tables (ADR-0291): the relation itself, its options, and one table per statement purpose of sqlfield, each taking that statement's parameters as named arguments (ADR-0290) and replying in that statement's shape.
-- `public/science/geo/vectorfield/sqlfield` — Package sqlfield is a [vectorfield.SourceI] over a field held in ClickHouse (ADR-0250): every window request is one reduction query, so what crosses the wire is bounded by the request and the field may be any size.
+- `public/science/geo/vectorfield/gribfield` — Package gribfield reads GRIB wind into the planes a vector field is made of: pairs of eastward and northward components on a regular latitude/longitude grid, one pair per valid time, as a [vectorfield.Field].
 - `public/science/imaging` — Package imaging holds an image as measured samples, apart from any way of showing it (ADR-0373 §SD1, §SD2): one to four planes of one size and one sample kind, a colour model that says what the planes are, and the provenance of the whole.
 - `public/science/imaging/decode` — Package decode reads image files: a PNG or a JPEG into an [imaging.Image] without passing its samples through 8 bits or through premultiplied alpha (ADR-0373 §SD10), and any format a host registers a reader for into an [imaging.Stack], through the seam of ADR-0398 §SD5–§SD8 (see Readers).
 - `public/science/imaging/display` — Package display turns an image's samples into the colours a screen shows, under a recipe that is a value of its own (ADR-0373 §SD4, §SD5).
@@ -399,7 +407,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/science/imaging/samples` — Package samples makes a few synthetic images, each computed from its coordinates and so the same on every run and every host: something to show in a demo, to seed a scene with, or to try a display recipe on without a file.
 - `public/science/imaging/stats` — Package stats computes numbers about a plane from its samples (ADR-0373 §SD8): a histogram, and from it the range and percentiles of the values.
 - `public/science/imaging/tiles` — Package tiles holds an image as tiles and the reduced levels over it (ADR-0374 §SD7): level 0 cut into 512-pixel tiles, and each level a viewer reduces to — means, minima and maxima, exactly as the levels package defines them — cut the same way.
-- `public/science/units` — Code generated by copy paste; DO NOT EDIT.
+- `public/science/units` — Package units defines a canonical taxonomy of physical and computing measurement aspects (AspectE) and a compact base62 bitset encoding (AspectSet) for tagging columns and quantities with one or more aspects.
 
 ### semistructured
 
@@ -426,7 +434,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/semistructured/leeway/lwread` — Package lwread reads leeway records as a person or a model reads them (ADR-0289 §SD3): each record as its attributes, each attribute named by what it is rather than by where it sits, its values spelled once for every reader, and every value the reading leaves out counted.
 - `public/semistructured/leeway/lwsql` — Package lwsql bridges leeway physical column names to the nanopass SQL pipeline.
 - `public/semistructured/leeway/lwsqlsurface` — Package lwsqlsurface is the entry point to leeway's SQL read surface (ADR-0171): the three server-side function families, declared as one set, installed by one call, and reported by one version marker.
-- `public/semistructured/leeway/mapping`
+- `public/semistructured/leeway/mapping` — Package mapping holds historical canned TableDesc presets for JSON, CBOR, and early information-schema examples.
 - `public/semistructured/leeway/mappingplan` — Package mappingplan is the schema-agnostic data model of a leeway DTO ↔ codec mapping: the parsed Plan (plain columns + tagged-value fields), the membership-channel enum and its carriage axes, and the canonical→Go derived views on Plan / PlainCol / TaggedField (GoType / IsSlice / IsRoaring, backed by DeriveGoShape).
 - `public/semistructured/leeway/marshall/clickhouse/readback`
 - `public/semistructured/leeway/marshall/component` — Package component is a catalogue of leeway component kinds and the archetype question over them (ADR-0146 D5).
@@ -440,6 +448,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/semistructured/leeway/namemint/naturalkey` — Package naturalkey encodes the machine-readable form of a name a mint registers — the deterministic serialization that makes an identity reproducible from its parts rather than assigned by a counter.
 - `public/semistructured/leeway/namemint/registry` — Package registry is the name mint: where a name is struck into the id that stands for it on the wire, and where that mapping is held.
 - `public/semistructured/leeway/readaccess`
+- `public/semistructured/leeway/readaccess/runtime` — Package runtime is the support code leeway-generated read sides import: the interfaces generated readers implement ([ColumnIndexHandlingI], [SectionMethodsI], one InAttributeMembership…I per membership channel), the index types ([EntityIdx], [AttributeIdx]) and the lookup accelerators that map an entity to its attributes in a loaded record.
 - `public/semistructured/leeway/streamreadaccess`
 - `public/semistructured/leeway/useaspects` — Code generated by copy paste; DO NOT EDIT.
 - `public/semistructured/leeway/valueaspects` — Code generated by copy paste; DO NOT EDIT.
@@ -459,6 +468,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/storage/recordstore/ipcexec` — Package ipcexec is the write-only recordstore executor: a generated store pointed at it appends every flushed batch to one Arrow IPC *stream* — the shape `INSERT INTO t FORMAT ArrowStream` loads — instead of a ClickHouse table.
 - `public/storage/recordstore/rowcas` — Package rowcas composes the statements of a compare-and-set on one row of a ClickHouse MergeTree table, and carries the conditions under which that is what they are.
 - `public/storage/recordstore/schemaplan` — Package schemaplan derives the statements that bring a stored table to the columns its store was generated for, when the change is mechanical (ADR-0387): generated columns the table lacks are added, columns present under an aspect-only variant of their name (ADR-0182) are renamed and given the generated codec, a plain MergeTree table without an insert deduplication window gets one, and the table is stamped with the generating schema.
+- `public/storage/swisstopodem` — Package swisstopodem reads swisstopo swissALTI3D GeoTIFF elevation tiles, caches tiles from disk with an LRU cache, and computes terrain line-of-sight profiles, sweeps, and uncertainty ensembles.
 
 ### streaming
 
@@ -516,8 +526,10 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/taskmonitor` — Package taskmonitor is a semi-retained imzero2 widget (ADR-0267), the M4 of ADR-0038: it observes runtime.task.> over the bus and renders an in-flight list (with progress bar + per-row cancel button) and a rolling history of finished tasks.
 - `public/thestack/imzero2/egui2/widgets/trendsmooth` — Package trendsmooth is the shared modified-sinc smoothing overlay for the monitoring apps' trend plots — the app-consumer surface of github.com/stergiotis/boxer/public/analytics/timeseries/mssmooth (ADR-0152).
 - `public/thestack/imzero2/egui2/widgets/waveform` — Package waveform is the audio waveform player of ADR-0208, a semi-retained widget in the sense of ADR-0267: the waveform of a [track.Track] drawn on the painter lane with a playhead, click-to-seek, drag-to-pan, wheel and pinch zoom, a duration ruler and a hover readout.
+- `public/thestack/imzero2/fontresolve` — Package fontresolve finds the font files the imzero2 render head draws with: Noto Sans for text and its bold face, a fixed-width face that covers the box-drawing block, and Noto Sans CJK as the fallback for the glyphs the others lack.
 - `public/thestack/imzero2/hostfonts` — Package hostfonts says which font files the host's client was launched with, and reads them as faces a page can embed (ADR-0417 §SD6).
 - `public/thestack/imzero2/hostmain` — Package hostmain is the imzero2 host binary's body as a library: the command tree of the desktop and headless host — the `imzero2` group with `demo`, `drive` and `scene`, the observability and watchbill commands — with the logging, profiling, tracing, debugger and coverage flags, and the exit hooks that flush them.
+- `public/thestack/imzero2/lanesink` — Package lanesink is the Go end of the audio lane (ADR-0372 §SD4–§SD6 and §SD9): a device whose samples are played somewhere else — by the viewer page of a remote session, or by the page around a browser tab — and reach it as messages.
 - `public/thestack/imzero2/textmetrics/hostshape` — Package hostshape measures text as the host's client draws it, by doing what the client does with the same font files (ADR-0419): it picks a face for each grapheme from the same chain, shapes each run of one face with HarfBuzz's defaults, and scales and rounds the advances the same way.
 
 ## Internal
@@ -529,13 +541,6 @@ Implementation details that Go's import rules happen to expose. Not for use outs
 - `public/db/clickhouse/dsl/genbuildertest`
 - `public/db/clickhouse/dsl/grammar0`
 - `public/db/clickhouse/dsl/grammarenv` — Package grammarenv models the Chez-Scheme-style environment that surrounds a ClickHouse SELECT statement.
-
-### keelson
-
-- `public/keelson/runtime/capbroker` — Package capbroker is the ADR-0026 §SD7 capability broker — a runtime- internal subject handler bound to runtime.cap.request that arbitrates dynamic permission grants.
-- `public/keelson/runtime/codec/capabilitygrant` — Package capabilitygrant is the ADR-0042 M4 retrofit of the rowmarshall.CapabilityGrant hand-coded writer.
-- `public/keelson/runtime/codec/grantreply` — Package grantreply is the leeway-coded wire form of the capability-grant reply payload.
-- `public/keelson/runtime/codec/grantrequest` — Package grantrequest is the leeway-coded wire form of the capability-grant request payload published on `runtime.cap.request`.
 
 ### packageprops
 
@@ -576,6 +581,7 @@ Helpers and conformance suites meant to be imported by tests. Outside the promis
 
 - `public/keelson/runtime/apptest` — Package apptest is the app conformance kit (ADR-0396 §8): the checks this module runs over its own apps, as functions another module's tests call over theirs.
 - `public/keelson/runtime/factsstore/chstore/chstoretest` — Package chstoretest holds a reference deployment for tests of facts kept in a deployment's own table (ADR-0402): a carrier table whose columns are not the facts columns, the insert transform into it, and the view that returns the facts columns again.
+- `public/keelson/runtime/introspect/keelsonfield/keelsonfieldtest` — Package keelsonfieldtest holds a field family to the reduction statements it stands in for (ADR-0291 §SD5): one field read through sqlfield's six statements in clickhouse-local and through its family three ways — through the same engine, through the trivial evaluator, and through it after play's canonicalization — compared purpose by purpose.
 - `public/keelson/runtime/statestore/statestoretest` — Package statestoretest is the contract every statestore.StoreI implementation answers: the in-memory statestore.Memory and the durable persist.StoreBackend run the same cases, so the fallback a host uses with ClickHouse down cannot drift from the backend it uses with it up.
 
 ### observability
@@ -585,7 +591,6 @@ Helpers and conformance suites meant to be imported by tests. Outside the promis
 ### science
 
 - `public/science/audio/pcm/pcmtest` — Package pcmtest checks a [pcm.SourceI] implementation against the read contract.
-- `public/science/geo/vectorfield/keelsonfield/keelsonfieldtest` — Package keelsonfieldtest holds a field family to the reduction statements it stands in for (ADR-0291 §SD5): one field read through sqlfield's six statements in clickhouse-local and through its family three ways — through the same engine, through the trivial evaluator, and through it after play's canonicalization — compared purpose by purpose.
 - `public/science/geo/vectorfield/vectorfieldtest` — Package vectorfieldtest is the conformance suite of the vectorfield contract (ADR-0249 SD1): every SourceI implementation runs it against itself.
 - `public/science/imaging/decode/decodetest` — Package decodetest is the conformance kit of the reader seam (ADR-0398 §SD9): a reader's own tests run [Check] over a few valid files of its format, and it checks what ADR-0398 §SD5–§SD8 and the decode package's doc ask of every reader — that it describes itself completely, recognises its files and no others, lists entries that decode to what they announce, refuses over each limit before reading samples, stops when cancelled, wraps the seam's refusals, survives every truncation of a valid file, and does not call a failing read a malformed file.
 
@@ -623,6 +628,7 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/app/commands/errordemo` — Package errordemo is `boxer error demo`: it returns a nested structured error so a person can see how the logger renders one.
 - `public/app/commands/fairlead` — Package fairlead is the CLI over the statement journal of ADR-0367 §SD4: it reads what [fairlead.Journal] recorded and says, per exit point, how the statements classify.
 - `public/app/commands/findAnchor`
+- `public/app/commands/finddivisions`
 - `public/app/commands/http`
 - `public/app/commands/http/serve`
 - `public/app/commands/iconsgen` — Package iconsgen exposes the keelson phosphor-icon lookup generator as a boxer subcommand, folding the former standalone iconsgen main into public/app per the entry-point standard.
@@ -640,7 +646,6 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/app/commands/schema` — Package schema is `boxer schema`: the stored tables of this build judged against the columns it was generated for, and the mechanical part of bringing them in line (ADR-0387).
 - `public/app/commands/swisstopo`
 - `public/app/commands/sysmetricsd` — Package sysmetricsd is the standalone system-metrics scraper service (ADR-0090 SD2/P3): the sole /proc reader, sampling the host through the sysmetrics collectors and publishing each per-tick BundleSnapshot one-way over NATS for any consumer.
-- `public/app/commands/viewerfixture` — Package viewerfixture prepares and checks the media fixtures scripts/ci/viewer_wine_smoke.sh drives the packaged Windows viewer with (ADR-0243).
 - `public/app/commands/watch`
 - `public/app/commands/watch/fs`
 - `public/app/commands/watchbill` — Package watchbill is the `watchbill` command group (ADR-0223 §SD8): the headless way onto the job table, against the ClickHouse server the CLICKHOUSE_* variables name.
@@ -687,7 +692,6 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/gov/cargolicenses` — Package cargolicenses harvests the license files of a Rust dependency tree into a directory a binary can ship beside itself.
 - `public/gov/changelogindex` — Package changelogindex generates doc/changelog/INDEX.md — a cross-window table of contents over the hand-compiled changelog entries.
 - `public/gov/codelint`
-- `public/gov/commitdigest`
 - `public/gov/contracts` — Package contracts collects what boxer promises across a release — the stored, wire and command-line shapes another build or a deployment depends on — as a snapshot, and compares a tree against a committed one (ADR-0388).
 - `public/gov/datacatalog` — Package datacatalog answers, as data, what a live ClickHouse instance holds: which tables are leeway-mapped, what leeway schema each one carries, which tables contain one another, and which of the remaining opaque tables a play panel could render (ADR-0170).
 - `public/gov/datacatalog/panelshapes` — Package panelshapes is the vocabulary of result contracts a play panel can render, written as RE2 patterns over the data catalog's normalized schema string (ADR-0170 §SD4, §SD5).
@@ -713,7 +717,7 @@ Command and governance packages of this repository's tooling. Their Go API is ou
 - `public/keelson/designsystem/lint/l11motion` — Package l11motion implements IDS Tier 1 rule L11 — flag literal numeric duration values in motion-aware (animate-*) API calls outside the styletokens allowlist.
 - `public/keelson/designsystem/lint/l12manifestid` — Package l12manifestid implements lint rule L12 — flag `app.AppIdT` string literals (in `app.Manifest{Id: …}` composites and in typed const / var declarations) whose value does not match the enclosing package's import path, does not have it as a `/`-terminated prefix, and is not on the AllowedSpecialIds allowlist.
 - `public/keelson/designsystem/lint/l16hexcolor` — Package l16hexcolor implements IDS Tier 1 rule L16 — flag the colour literals rule L2 does not see: a `color.Hex(0x…)` call with a numeric literal argument, and a `const` / `var` declaration whose name says it is a colour, whose type is uint32 (or a type with that underlying) or absent, and whose initialiser is a numeric literal.
-- `public/keelson/designsystem/lint/l1labelcasing` — Package l1labelcasing implements IDS Tier 1 rule L1 (v1 partial) — flag the obvious lowercase-first-letter typos in c.Label(...) call sites.
+- `public/keelson/designsystem/lint/l1labelcasing` — Package l1labelcasing implements IDS Tier 1 rule L1 — sentence case on labels (ADR-0029 §SD8 and its 2026-12-19 update): the first word takes a capital, later words do not unless they are names or acronyms.
 - `public/keelson/designsystem/lint/l2color` — Package l2color implements IDS Tier 1 rule L2 — flag raw color constructor calls outside the token-module allowlist.
 - `public/keelson/designsystem/lint/l3spacing` — Package l3spacing implements IDS Tier 1 rule L3 — flag literal floats in spacing-aware API calls outside the styletokens allowlist.
 - `public/keelson/designsystem/lint/l4rounding` — Package l4rounding implements IDS Tier 1 rule L4 — flag literal numeric values in rounding-aware API calls outside the styletokens allowlist.
@@ -759,10 +763,6 @@ Illustrative and demonstration code. Outside the promise.
 - `apps/taskdemo` — Package taskdemo is the ADR-0038 M2 + M4 showcase app.
 - `apps/watchbilldemo` — Package watchbilldemo is the first in-tree client of the watchbill protocol (ADR-0234 §M5): one window that enqueues jobs of its own kind through [watchbill.Client], lists the queue with a cancel and a retry on every row, and embeds the task monitor so a running job's progress and its cancel button are the task's.
 
-### science
-
-- `public/science/geo/vectorfield/gribfield/gfsdemo` — Package gfsdemo is one real wind forecast for demos and tests (ADR-0292 SD5): NOAA GFS 10 m wind at 1.0°, 17 steps over 48 hours, committed so that a build that shows it stays offline.
-
 ### semistructured
 
 - `public/semistructured/leeway/anchor`
@@ -799,6 +799,7 @@ Illustrative and demonstration code. Outside the promise.
 - `public/thestack/imzero2/egui2/demo/apps/sccmap` — Package sccmap is the "Repo code exploration" app — visualises `go tool scc` output over a chosen repository as a frame-based treemap with one or two distsummary widgets reporting the statistical distribution of the currently-selected size / color metrics.
 - `public/thestack/imzero2/egui2/demo/apps/widgets`
 - `public/thestack/imzero2/egui2/demo/carousel` — Package demo is the imzero2 demo carousel — the registry shell that resolves demo subcommands to their renderer functions and orchestrates switching between built-in apps under cmd/imzero2's `imzero2 demo` subcommand.
+- `public/thestack/imzero2/egui2/demo/gfsdemo` — Package gfsdemo is one real wind forecast for demos and tests: NOAA GFS 10 m wind at 1.0°, 17 steps over 48 hours, committed so that a build that shows it stays offline.
 
 ## Unclassified
 
@@ -829,7 +830,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/db/clickhouse/chversion` — Package chversion holds the oldest ClickHouse release boxer runs against and the checks that refuse an older one.
 - `public/db/clickhouse/dsl/ast`
 - `public/db/clickhouse/dsl/astbuilder` — Package astbuilder provides a fluent builder for constructing ClickHouse DQL queries as ast.Query values.
-- `public/db/clickhouse/dsl/nanopass/highlight`
+- `public/db/clickhouse/dsl/nanopass/highlight` — Package highlight provides lexical and CST-refined syntax highlighting, ANSI/HTML rendering, and lex-tier caret/site inspection for ClickHouse SQL.
 - `public/db/clickhouse/dsl/nanopass/testdata`
 
 ### ea
@@ -857,6 +858,8 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 - `public/keelson/data/chlocalbroker` — Package chlocalbroker is the runtime's broker for ADR-0028's `runtime.ch.local.exec.<pool>` capability surface.
 - `public/keelson/data/chlocalpool` — Package chlocalpool implements ADR-0028's pool of pre-spawned `clickhouse-local` worker processes.
+- `public/keelson/data/passreg` — Package passreg is a process-level registry of nanopass SQL passes (ADR-0108).
+- `public/keelson/data/passreg/defaults` — Package defaults aggregates the standard passreg entries (ADR-0108 §SD4).
 - `public/keelson/data/storeexec` — Package storeexec adapts github.com/stergiotis/boxer/public/db/clickhouse/chclient to github.com/stergiotis/boxer/public/storage/recordstore.ExecutorI, the seam a generated record store (ADR-0100) uses to reach ClickHouse.
 - `public/keelson/designsystem/colors/apca` — Package apca implements the Accessible Perceptual Contrast Algorithm (APCA) per Andrew Somers' Myndex SAPC-APCA Beta 0.1.9 reference.
 - `public/keelson/designsystem/colors/contrast` — Package contrast implements WCAG 2.1 contrast ratios for IDS palette pair verification (ADR-0031 §SD5).
@@ -872,9 +875,11 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/designsystem/review/tour` — Package tour implements the Tier 2 SSIM pre-filter for the screenshot tour (ADR-0029 §SD9).
 - `public/keelson/designsystem/styletokens/data_encoding`
 - `public/keelson/designsystem/web` — Package web serves the IDS lean classless CSS assets (ADR-0076): the hand-authored base + obsidian coverage (ids.css) and the generated colour tokens of each theme (ids-palette.css for the dark IDS palette, ids-palette-fresh.css for the light fresh theme).
+- `public/keelson/runtime/adhocdata` — Package adhocdata is the ad-hoc dataset capability (ADR-0240, ADR-0407): running apps publish tabular Arrow results as sealed ephemeral files (`sealed.File`) exposed under `keelson('<alias>')` handles for cross-window SQL queries and optional loopback token-authenticated exposure, without creating durable public tables or plaintext files at rest.
 - `public/keelson/runtime/agentschema` — Package agentschema is the agent schema (ADR-0313): the relations an agent may read in full, declared once and compiled to SQL twice — to a server principal whose scope is a settings-profile constraint the query cannot override (§SD2), with a restrictive row policy as the backstop that must never fire (§SD3), and to the local worker with the scope as a constant the single writer ships (§SD6).
 - `public/keelson/runtime/agentscore` — Package agentscore holds the scorecard of one chat conversation: a single ClickHouse query over the trail views (trailviews) and the run journal's views (journalviews) that answers one row of what the conversation cost, how its tool calls and operations ended, what the person decided, how far its labels rose and whether its artefact was exported, endorsed or refused.
 - `public/keelson/runtime/appcenter` — Package appcenter is the app center window (ADR-0260): the registered apps on the left, and one page per app on the right, assembled from the introspection tables that name it — what its windows hold, what it keeps, what it did this run, which jobs, datasets and model calls are its, how much of its code ran, and which ADRs its code cites.
+- `public/keelson/runtime/appletstore` — Package appletstore is the runtime applet store (ADR-0132 Update "O4"): the bus subject and request/reply shapes through which an authoring app (apps/sqlappletcreator) submits a SQL-applet document, [ComposeAppletDoc] — the canonical document shape the authoring side produces and the gate parses back — and the [Service] that validates, persists and mints it.
 - `public/keelson/runtime/appops/fsmops` — Package fsmops mounts a state machine into an app's operations catalog, so every app that holds one offers an agent the same operations for it.
 - `public/keelson/runtime/appops/opengine` — Package opengine is one instance's side of the app operations contract (ADR-0269 §SD4): the queue a command waits in, the per-resource revisions, the snapshot queries read, and the command log.
 - `public/keelson/runtime/appops/opfsm` — Package opfsm is the vocabulary a state machine speaks in an app's operations catalog: plain values a machine reports and the operations that [fsmops.Mount] declares return.
@@ -916,6 +921,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/codec/watchreply` — Package watchreply is the leeway-coded wire form of the watch-reply payload on `runtime.fs.handle.{uuid}.watch`.
 - `public/keelson/runtime/codec/watchrequest` — Package watchrequest is the leeway-coded wire form of the watch-request payload on `runtime.fs.handle.{uuid}.watch`.
 - `public/keelson/runtime/configview` — Package configview renders the boxer/public/config/env registry as a read-only inspector.
+- `public/keelson/runtime/coveragebus` — Package coveragebus is the bus plane of the continuous-coverage stream (ADR-0169 §SD4): subjects, the codec seam, producer and consumer.
+- `public/keelson/runtime/covscrape` — Package covscrape wires the concrete coverage sampler to the bus plane (ADR-0169 §SD4) — the sysmscrape analog.
+- `public/keelson/runtime/covtrail` — Package covtrail puts coverage on the audit trail (ADR-0343): the build row that anchors a coverage meta hash to the binary and its commit (§SD2), the function table once per hash (§SD3), the run's covered-set growth from the sampler's ticks (§SD4), and, per agent command, the set of units the command's handler executed, read around the handler call on the render goroutine (§SD5).
+- `public/keelson/runtime/entrypoint` — Package entrypoint names, in the call stack itself, whether the code below it runs because an agent asked or because a person (or the app on its own) did (ADR-0344 §SD1).
 - `public/keelson/runtime/externaledit` — Package externaledit is the contract by which a window hands a text to an editor in another window and gets every saved revision back.
 - `public/keelson/runtime/factsschema/factsread` — Package factsread is how Go code reads the facts table in SQL: a statement is authored against leeway's read surface — column handles and the LW_GET family — and [Prepare] turns it into the statement that executes.
 - `public/keelson/runtime/factsschema/storegen` — Package storegen generates a record store bound to the `boxer.facts` table: it hands github.com/stergiotis/boxer/public/storage/recordstore/gen the facts schema and a registry-resolved membership-id snapshot, so the store's baked ids agree with the vocabulary its writers use.
@@ -928,22 +937,27 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/help/docref` — Package docref is the canonical string form of a documentation reference (ADR-0164 §SD5): the one identifier a search hit carries so any surface — a results row, a query result cell, a launch request — can navigate to the section it names.
 - `public/keelson/runtime/help/search` — gen_chaliases.go regenerates chaliases.gen.go from the local clickhouse binary's own system.functions — run it via `go generate ./public/keelson/runtime/help/search` after bumping the engine pin.
 - `public/keelson/runtime/helphost` — Package helphost is the keelson runtime's inline help reader app.
+- `public/keelson/runtime/hostchrome` — Package hostchrome provides the shared keelson desktop chrome wrapped around an inner host renderer (DecorateRenderer / ChromeConfig) and the per-app windowed renderer adapter (AdaptToRenderer / WindowDefaultSize).
 - `public/keelson/runtime/httpegress` — Package httpegress is HTTP egress as a keelson capability (ADR-0262): the `runtime.net.http.fetch.<destination>` request/reply family a hosted app fetches a URL through, the host-wide registry of destinations those subjects name, and the host-side service that holds the transports.
 - `public/keelson/runtime/inprocbus` — Package inprocbus is the in-process subject-pattern router that ADR-0026 §SD5 ships in M2 as the pre-NATS transport for app.BusI. NATS-shaped semantics: subjects are dotted token sequences; pattern wildcards match either one token ('*') or all remaining tokens ('>').
 - `public/keelson/runtime/inscribe` — Package inscribe is the overlay agents point things out to the person on (ADR-0297): a component of the window host that paints highlights, notes, arrows, numbered steps and spotlights above every window, in one visual language whichever agent asked.
 - `public/keelson/runtime/ladingpublish` — Package ladingpublish is the host's write path into the lading store (ADR-0341): an app sends a tree on a bus request under its own mount tag, and the service checks the tree's label against what the store may hold before it writes a snapshot.
+- `public/keelson/runtime/launcher` — Package launcher is the surface a person uses to find and start an app (ADR-0214).
 - `public/keelson/runtime/launchlimit` — Package launchlimit limits which apps may be opened to those a SQL predicate over keelson.apps selects (ADR-0272).
 - `public/keelson/runtime/logbridge` — Package logbridge routes zerolog events into boxer.facts.
 - `public/keelson/runtime/loghost` — Package loghost is the in-process start hook that wires boxer's facts-based logging stack into a running CLI host.
 - `public/keelson/runtime/logviewer` — Package logviewer is the imzero2 AppI that shows the host's log rows as boxer.facts holds them: counters and the cache's freshness at the top, a filter row below (level / app id substring / message substring / this run or every run), a virtualised table below that, and a collapsible detail pane that opens when the operator clicks a row.
-- `public/keelson/runtime/loopback` — Package loopback answers whether a host names this machine's loopback interface — the one predicate behind the loopback-contained surfaces: the listeners marked loopback-only ([Gate], ADR-0082), the llm service's local endpoint, and httpegress's local destinations (ADR-0262 §SD4).
+- `public/keelson/runtime/loopback` — Package loopback forwards to github.com/stergiotis/boxer/public/net/loopback so downstream callers continue to share the single process-wide listener gate and registry.
 - `public/keelson/runtime/persist/persiststore` — Package persiststore is the generated record store behind every kind of durable app state (ADR-0105 D3a, and its Update of 2026-08-15 extending D3a to every state-shaped kind).
+- `public/keelson/runtime/planebus` — Package planebus holds the payload-independent half of a one-way publish/subscribe data plane: the wire codec seam, a Consumer that decodes each message and hands it on, a Bridge that relays a subject between two buses, and a LatestHolder that keeps the newest value per subject key.
 - `public/keelson/runtime/playground` — Package playground is the runtime's contract for "the playground" — the window another window hands its data to for composition (ADR-0361).
 - `public/keelson/runtime/problems` — Package problems is the app problem board of ADR-0413: an app instance publishes what is wrong inside it as records, from any goroutine, and the runtime lists every instance's records as keelson('app_problems').
 - `public/keelson/runtime/procpool` — Package procpool keeps warm, pre-spawned worker processes for callers that cannot afford a process start per request (ADR-0285).
 - `public/keelson/runtime/queryendpoint` — Package queryendpoint lists the SQL query endpoints this OS process serves to its own apps: loopback HTTP interfaces in ClickHouse's dialect, each under the name a document or a menu names it by.
+- `public/keelson/runtime/queryprogress` — Package queryprogress observes inflight query runs and publishes what it sees on the bus — the E7 extension point of doc/explanation/query-system-requirements.md.
 - `public/keelson/runtime/queryrunfacts` — Package queryrunfacts is the pure library of the queryrunsd capture pipeline (ADR-0115 S1): it turns terminal system.query_log events into boxer.facts entities of kind QueryRun.
 - `public/keelson/runtime/queryrunsvc` — Package queryrunsvc is the query-run capture service (ADR-0115 S1): a stateless, idempotent, loopback-only HTTP endpoint that a ClickHouse-owned refreshable materialized view pulls.
+- `public/keelson/runtime/runid` — Package runid mints and validates the identity of a query run — the E4 extension point of doc/explanation/query-system-requirements.md.
 - `public/keelson/runtime/statestore` — Package statestore is the typed surface of the two state kinds that are not persist values: saved workingsets (ADR-0148) and table column-width overrides (ADR-0151).
 - `public/keelson/runtime/task/estimator` — Package estimator is the throughput + humanized-form computation that gates emission inside a task.Handle.
 - `public/keelson/runtime/task/supervisor` — Package supervisor is the ADR-0038 M3 audit + heartbeat layer for the task primitive.
@@ -954,9 +968,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/trailviewer/verdict` — Package verdict is the vocabulary of a writer run's evidence verdict as the trail viewer shows it (ADR-0350 §SD6, proposed): the state, the line of text that names it, the tone it is drawn in and the law it comes from.
 - `public/keelson/runtime/vocab` — Package vocab is the runtime's leeway natural-key vocabulary per ADR-0026 §SD6.
 - `public/keelson/runtime/watchbill` — Package watchbill is durable work as facts (ADR-0223): a job is a row on a store-owned table, a worker claims it by one conditional update and reads its own mark back (§SD3), every transition is a guarded update followed by an event row (§SD2), a lease is the runtime heartbeat of the run that holds the job (§SD4), and the bus carries an id as a doorbell and nothing else (§SD5).
+- `public/keelson/runtime/watchbill/lane` — Package lane runs agent-caused watchbill jobs in a process of their own (ADR-0344 §SD4).
 - `public/keelson/runtime/watchbill/watchbillpresence` — Package watchbillpresence is the facts-bound record store for the watchbill worker's presence (ADR-0237): one `boxer.facts` row per worker run when it starts and one when it stops cleanly, carrying what the run drains — its kinds, its queues, its concurrency — and nothing that changes while it runs.
 - `public/keelson/runtime/watchbill/watchbillstore` — Package watchbillstore is the store half of watchbill (ADR-0223 §SD1): two generated record stores on store-owned tables in the house layout — one row per job, updated in place, and one row per transition, appended — plus the claim and sweep statements the worker issues against the job table.
-- `public/keelson/runtime/widgethandle` — Package widgethandle provides an opaque, runtime-scoped handle for widget IDs.
+- `public/keelson/runtime/widgethandle` — Package widgethandle provides a run-scoped handle for widget IDs.
 - `public/keelson/security/capslock` — Package capslock cross-references google/capslock capability findings against runtime/app manifests per ADR-0026 §SD10.
 - `public/keelson/vdd` — Package vdd is the registry of the memberships keelson's fact kinds use: every leeway membership a keelson DTO references is declared here once, with a stable tagged id, a place in a parent hierarchy and a restriction that fixes its cardinality, sub-type and wire encoding.
 
@@ -966,9 +981,12 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 ### math
 
-- `public/math/math32`
 - `public/math/numerical/entropy` — Package entropy provides numerically stable Shannon entropy computation.
-- `public/math/numerical/finddivisions`
+- `public/math/numerical/finddivisions` — Package finddivisions computes numeric axis tick positions and unified label notations for linear and logarithmic scales.
+
+### net
+
+- `public/net/loopback` — Package loopback answers whether a host names this machine's loopback interface — the one predicate behind the loopback-contained surfaces: the listeners marked loopback-only ([Gate], ADR-0082), the llm service's local endpoint, and httpegress's local destinations (ADR-0262 §SD4).
 
 ### observability
 
@@ -984,6 +1002,9 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/semistructured/cbor`
 - `public/semistructured/cbor/builder`
 - `public/semistructured/leeway/canonicaltypes/ctabb` — Package ctabb holds every primitive canonical type as a ready-made Go value, named by its abbreviation: U64 is `u64`, Sh is `sh` (an array of strings), Z64 is `z64`.
+- `public/semistructured/leeway/canonwire/runtime/arrowval` — Package arrowval encodes Arrow scalar elements into leeway's canonical CBOR representation, shared between canonform (ADR-0201 quotient, with float and IPv4-mapped reductions) and canonwire/streamenc (ADR-0210 lossless wire, without reductions).
+- `public/semistructured/leeway/common/sample` — Package sample generates randomised leeway TableDesc / TableDescDto schemas and aspect sets for property tests and CLI sampling, extracted out of leeway/common to keep the core metadata package minimal.
+- `public/semistructured/leeway/ddl/clickhouse/arrowbridge` — Package arrowbridge centralises the ClickHouse-over-Arrow wire representation quirks shared by leeway's streaming encoders and readers:
 - `public/semistructured/leeway/factsschema` — Package factsschema defines the boxer.facts leeway table per ADR-0026 §SD6.
 - `public/semistructured/leeway/factsschema/arrowrowcbor` — Package arrowrowcbor is the Phase-0' sparse-CBOR sibling of arrowrowbinary.
 - `public/semistructured/leeway/factsschema/cborarrow` — Package cborarrow converts boxer.facts rows from sparse-CBOR (per arrowrowcbor's wire shape) into an ArrowStream IPC payload using the typed Arrow builder generated under factsschema/dml.
@@ -992,7 +1013,8 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/semistructured/leeway/factsschema/dml`
 - `public/semistructured/leeway/factsschema/dml_cbor` — Package dml_cbor is the generated write side of the boxer.facts table targeting the arrowrowcbor backend: the same builders as the factsschema dml package, emitting the sparse, self-describing CBOR rows the bus codec carries instead of Arrow records.
 - `public/semistructured/leeway/factsschema/ra` — Package ra is the generated read side of the boxer.facts table: typed readers over the table's plain columns and tagged-value sections (runtime_facts_ra.out.go), and the canonical wire encoder bound to them (runtime_facts_canonwire.out.go).
-- `public/semistructured/leeway/readaccess/fatruntime`
+- `public/semistructured/leeway/readaccess/fatruntime` — Package fatruntime holds the section introspection contract of generated read-access classes.
+- `public/semistructured/leeway/schemacatalog` — Package schemacatalog defines leeway's self-describing schema catalog (`systemTableColumns`) and its generated Arrow DML writer, extracted out of leeway/common so leeway/common stays free of Apache Arrow dependencies.
 - `public/semistructured/markdown/mdgraph` — Package mdgraph turns a corpus of extracted Markdown documents into a document graph: a node per note, per tag and per unresolved link target, an edge per note-to-note link or embed and per note-to-tag use (ADR-0353).
 - `public/semistructured/markdown/obsidian`
 - `public/semistructured/markdown/obsidian/ext/callout`
@@ -1031,10 +1053,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/fffi2/runtime` — Package runtime is the FFFI2 wire-protocol runtime — binary marshalling, channel I/O, deferred-block capture, and procedure dispatch.
 - `public/thestack/fffi2/typed` — Package typed provides Go-side typed wrappers over the raw FFFI2 wire runtime.
 - `public/thestack/imzero2/application` — Package application owns the imzero2 process lifecycle: configuration parsing, observability bootstrap, render-loop driver wiring, profiling hooks, and graceful shutdown.
+- `public/thestack/imzero2/egui2/codegen` — Package codegen orchestrates FFFI2 code and API-reference generation from the egui2 IDL in definition/ into Go bindings, Rust interpreter dispatch, and markdown documentation.
 - `public/thestack/imzero2/egui2/colwidth` — Package colwidth resolves table column widths from user-set overrides, per ADR-0151.
 - `public/thestack/imzero2/egui2/definition` — Package definition holds the FFFI2 IDL definitions for egui2 widgets, blocks, plots, and helper scaffolding.
 - `public/thestack/imzero2/egui2/demo/wasmspike` — Command wasmspike is the Go frame producer of the keelson-wasm-frame-cost trial (ADR-0077 SD2, the Phase-0 spike).
-- `public/thestack/imzero2/egui2/driver` — Package driver wires the Rust child-process side of imzero2: spawns the `main_rust` viewport, manages the FFFI2 byte channel, and orchestrates the egui2 codegen build via the embedded compiletime plugins.
 - `public/thestack/imzero2/egui2/keycodes` — Package keycodes is the key vocabulary imzero2 widgets capture over the FFI (ADR-0177 SD4, extended by ADR-0279 §SD2).
 - `public/thestack/imzero2/egui2/widgets/axisruler` — Package axisruler paints a linear tick axis — a baseline, tick marks, and text labels — along one side of a rectangular plot area.
 - `public/thestack/imzero2/egui2/widgets/basemap` — Package basemap resolves the shared slippy-map basemap tile server from the BOXER_MAP_TILE_* environment variables: as a TileSource for the portolan map widget, and as the "basemap" destination of the host's HTTP egress service (ADR-0262), which the widget's tiles are fetched through.
@@ -1069,7 +1091,6 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/timerangepicker/presets` — Package presets provides the time range picker's quick-range sidebar entries.
 - `public/thestack/imzero2/egui2/widgets/timerangepicker/validator` — Package validator wraps boxer's nanopass.Parse (ClickHouse Grammar1) to provide sub-millisecond in-process syntax validation for the time range picker's expression fields.
 - `public/thestack/imzero2/egui2/widgets/treemap/layout` — Package layout provides a squarified treemap layout algorithm and immediate-mode rendering helpers for the ImZero2 egui2 framework.
-- `public/thestack/imzero2/host` — Package imzhost provides reusable imzero2 host-side helpers shared by the carousel demo and elle's cmd host: the shared window chrome (DecorateRenderer / ChromeConfig), the per-app windowed renderer adapter (AdaptToRenderer / WindowDefaultSize), and the screenshot-tour renderers (AdaptBodyOnly / DecorateScreenshotRenderer / ScreenshotStageSize).
 - `public/thestack/imzero2/hostaudio` — Package hostaudio joins the two ends of the audio lane inside the Go host (ADR-0372 §SD4): the device that plays an app's sound through a remote viewer, and the application that launched the imzero2 client and holds the pipes to its carrier.
 - `public/thestack/imzero2/hostwake` — Package hostwake lets code off the render goroutine ask the imzero2 client for a pass now (ADR-0363 §M4, proposed).
 - `public/thestack/imzero2/imzero2env` — Package imzero2env centralises the IMZERO2_* environment variables consumed across the imzero2 demo carousel, tours, and embedded applications.

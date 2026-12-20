@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwextract"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwsql"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/membership"
 )
 
 // extractsql.go is the leeway extraction family of ADR-0181 §SD3: LW_GET,
@@ -111,7 +112,7 @@ type LaneSourceI interface {
 // took before §SD4 — the pass degrades to the older, wordier form rather
 // than refusing to run.
 type MembershipIdsI interface {
-	LookupMembership(name string) (id uint64, err error)
+	membership.LookupI
 }
 
 // ExtractExpandPass is LwExtractExpand bound to a schema. Idempotent by

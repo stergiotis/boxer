@@ -2,13 +2,16 @@ package scene
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/db/fairlead"
 	"github.com/stergiotis/boxer/public/extbin"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -26,6 +29,12 @@ const (
 	// RequireExistsPrefix + a table name holds when that table exists, rows
 	// or not: a store a scene writes into, provisioned but maybe empty.
 	RequireExistsPrefix = "exists:"
+	// RequireDurableHost names what a scene's host cannot have: the runtime's
+	// store on ClickHouse. A host a scene launched keeps app state in memory
+	// (ADR-0396 §7), and the audit trail and the watchbill worker open on the
+	// same backend, so it never holds. It skips a scene about those two with
+	// that reason, where it would otherwise wait for rows that cannot come.
+	RequireDurableHost = "durable-host"
 	// RequireExePrefix + the name of a program declared in the extbin registry
 	// holds when that program resolves. Declared ones only: which programs a
 	// scene may depend on is the same auditable list as everything else boxer
@@ -34,8 +43,27 @@ const (
 )
 
 func clickhouseQuery(sql string) (out string, err error) {
+	ctx := context.Background()
+	sql, err = fairlead.Lead(ctx, fairlead.ExitServer, "scene.requires", sql)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, clickhouseenv.URL.Get(), bytes.NewBufferString(sql))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	if user := clickhouseenv.User.Get(); user != "" {
+		req.Header.Set("X-ClickHouse-User", user)
+	}
+	if pass := clickhouseenv.Password.Get(); pass != "" {
+		req.Header.Set("X-ClickHouse-Key", pass)
+	}
+	if db := clickhouseenv.Database.Get(); db != "" {
+		req.Header.Set("X-ClickHouse-Database", db)
+	}
 	client := http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Post(clickhouseenv.URL.Get(), "text/plain", bytes.NewBufferString(sql))
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -48,6 +76,15 @@ func clickhouseQuery(sql string) (out string, err error) {
 		return "", eb.Build().Int("status", resp.StatusCode).Str("body", strings.TrimSpace(string(b))).Errorf("ClickHouse refused the query")
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// CheckFallbackFont returns the reason why family is unavailable, or "" when
+// empty or installed on this machine.
+func CheckFallbackFont(family string) string {
+	if family == "" || resolveFont(family, family) != "" {
+		return ""
+	}
+	return "font family " + strconv.Quote(family) + " is not installed"
 }
 
 // CheckRequire reports why a named precondition does not hold, or "" when it
@@ -65,11 +102,11 @@ func CheckRequire(name string) (unmet string, err error) {
 		if table == "" || strings.ContainsAny(table, " ;'\"`()\n") {
 			return "", eb.Build().Str("require", name).Errorf("not a table name")
 		}
-		out, e := clickhouseQuery("SELECT count() FROM " + table)
+		out, e := clickhouseQuery("SELECT 1 FROM " + table + " LIMIT 1")
 		if e != nil {
 			return "table " + table + " is not readable", nil
 		}
-		if out == "0" {
+		if out == "" {
 			return "table " + table + " is empty", nil
 		}
 		return "", nil
@@ -86,6 +123,8 @@ func CheckRequire(name string) (unmet string, err error) {
 			return "table " + table + " does not exist", nil
 		}
 		return "", nil
+	case name == RequireDurableHost:
+		return "a scene's host keeps the runtime's store in memory (ADR-0396 §7), so it has no durable trail and no watchbill worker", nil
 	case strings.HasPrefix(name, RequireExePrefix):
 		exe := strings.TrimPrefix(name, RequireExePrefix)
 		for _, p := range extbin.Registry() {
@@ -99,6 +138,6 @@ func CheckRequire(name string) (unmet string, err error) {
 		return "", eb.Build().Str("require", name).Errorf("not a program the extbin registry declares")
 	default:
 		return "", eb.Build().Str("require", name).
-			Errorf("unknown scene precondition (known: " + RequireClickHouse + ", " + RequireTablePrefix + "<name>, " + RequireExistsPrefix + "<name>, " + RequireExePrefix + "<name>)")
+			Errorf("unknown scene precondition (known: " + RequireClickHouse + ", " + RequireTablePrefix + "<name>, " + RequireExistsPrefix + "<name>, " + RequireDurableHost + ", " + RequireExePrefix + "<name>)")
 	}
 }

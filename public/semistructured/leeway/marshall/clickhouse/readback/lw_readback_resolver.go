@@ -7,14 +7,13 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/mappingplan"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/membership"
 )
 
 // IdLookup resolves a leeway membership name to the uint64 id carried on the
 // wire for the ref channels — the value matched against the hr/lr/lmr columns.
-// It mirrors marshallreflect.LookupI, so any registry implementing that
-// interface satisfies this one.
 type IdLookup interface {
-	LookupMembership(name string) (id uint64, err error)
+	membership.LookupI
 }
 
 // ColumnMatch is one physical predicate that identifies a membership: the

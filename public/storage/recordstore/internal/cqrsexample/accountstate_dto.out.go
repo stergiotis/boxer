@@ -287,6 +287,7 @@ func accountStateReadRow[
 	snapAsOfAttrs SnapAsOfAttrs,
 	snapAsOfMembs SnapAsOfMembs,
 ) (row AccountState, present bool, err error) {
+	mandatoryAbsent := false
 	// --- snapOwner. ---
 	var snapOwnerOwnerVal string
 	var snapOwnerOwnerCount int
@@ -312,6 +313,8 @@ func accountStateReadRow[
 	if snapOwnerOwnerCount == 1 {
 		row.Owner = snapOwnerOwnerVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- snapBalance. ---
 	var snapBalanceBalanceVal uint64
@@ -342,6 +345,8 @@ func accountStateReadRow[
 	if snapBalanceBalanceCount == 1 {
 		row.Balance = snapBalanceBalanceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- snapClosed. ---
 	var snapClosedClosedVal bool
@@ -368,6 +373,8 @@ func accountStateReadRow[
 	if snapClosedClosedCount == 1 {
 		row.Closed = snapClosedClosedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- snapAsOf. ---
 	var snapAsOfAsOfVal uint64
@@ -398,6 +405,11 @@ func accountStateReadRow[
 	if snapAsOfAsOfCount == 1 {
 		row.AsOf = snapAsOfAsOfVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AccountState{}, false, nil
 	}
 	return
 }

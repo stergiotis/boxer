@@ -303,3 +303,47 @@ func TestParseFormat(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(string(composed.Source), "---\nworkstatelet: 1\n"), string(composed.Source))
 }
+
+func TestCatalogReplaceUpdatesOpenedCard(t *testing.T) {
+	reg, cat := app.NewRegistry(), NewCatalog()
+	id, err := cat.Mint(reg, deskDoc("live-desk", "Original title", "play"), OriginStored, "")
+	require.NoError(t, err)
+
+	a1, err := reg.Open(id)
+	require.NoError(t, err)
+	assert.Equal(t, "Original title", a1.Manifest().Display)
+
+	updated := deskDoc("live-desk", "Updated title", "play", "trailviewer")
+	require.NoError(t, cat.Replace(updated))
+
+	a2, err := reg.Open(id)
+	require.NoError(t, err)
+	assert.Equal(t, "Updated title", a2.Manifest().Display, "subsequent opens must construct a card from the replaced Doc")
+}
+
+func TestStoreDelete(t *testing.T) {
+	ctx := t.Context()
+	storage := docstore.NewMemoryStorage()
+	reg, cat := app.NewRegistry(), NewCatalog()
+	store := testStore(t, reg, cat, storage)
+
+	_, _, err := store.Save(ctx, deskDoc("ephemeral", "Ephemeral", "play"))
+	require.NoError(t, err)
+	_, _, err = store.Save(ctx, deskDoc("keeper", "Keeper", "play"))
+	require.NoError(t, err)
+
+	deleted, err := store.Delete(ctx, "ephemeral")
+	require.NoError(t, err)
+	assert.True(t, deleted)
+
+	deleted, err = store.Delete(ctx, "ephemeral")
+	require.NoError(t, err)
+	assert.False(t, deleted)
+
+	reg2, cat2 := app.NewRegistry(), NewCatalog()
+	testStore(t, reg2, cat2, storage).Load(ctx)
+	_, ok := cat2.Lookup(AppIdOf("ephemeral"))
+	assert.False(t, ok, "deleted workstatelet must not load on next boot")
+	_, ok = cat2.Lookup(AppIdOf("keeper"))
+	assert.True(t, ok)
+}

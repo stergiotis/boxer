@@ -2,8 +2,10 @@ package colwidth
 
 import (
 	"context"
+	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -86,14 +88,16 @@ const reseedSettleFrames = 2
 type tableState struct {
 	epoch uint32
 	cols  map[string]colState
-	// order is the column keys as Resolve last returned them. The wire is
-	// positional — the EtColumn sequence, the seed, and the read-back all
-	// go by slot — so a reordering changes what every slot means even when
+	// order is the disambiguated slot keys as Resolve last returned them. The
+	// wire is positional — the EtColumn sequence, the seed, and the read-back
+	// all go by slot — so a reordering changes what every slot means even when
 	// the set and the widths are identical, and has to bump the epoch like
 	// any other change.
 	order []string
 	// settle counts the reports still owed to the last re-seed.
 	settle int
+	// lastUsed tracks LRU order for bounding Resolver.tables.
+	lastUsed uint64
 }
 
 // colState separates the two widths a column carries between frames. They
@@ -125,11 +129,14 @@ type Resolver struct {
 	// ctx is New's: the resolver's lifetime, which its reads and writes of
 	// the store run under — it is driven from a render loop, which has no
 	// ctx of its own to hand each call.
-	ctx    context.Context
-	store  StoreI
-	opts   Opts
-	byKey  map[statestore.ColumnWidthKey]*entry
-	tables map[string]*tableState
+	ctx       context.Context
+	store     StoreI
+	opts      Opts
+	byKey     map[statestore.ColumnWidthKey]*entry
+	tables    map[string]*tableState
+	tableTick uint64
+	// droppedEpoch is the highest epoch of a table dropped so far.
+	droppedEpoch uint32
 }
 
 // New constructs a Resolver. It does not read the store — call Load once
@@ -155,6 +162,14 @@ func New(ctx context.Context, store StoreI, opts Opts) (inst *Resolver, err erro
 	if opts.MaxEntries <= 0 {
 		opts.MaxEntries = DefaultMaxEntries
 	}
+	if math.IsNaN(opts.MinPoints) || math.IsInf(opts.MinPoints, 0) || opts.MinPoints < 0 {
+		err = eb.Build().Float64("minPoints", opts.MinPoints).Errorf("colwidth: New: invalid MinPoints")
+		return
+	}
+	if math.IsNaN(opts.MaxPoints) || math.IsInf(opts.MaxPoints, 0) || opts.MaxPoints < 0 {
+		err = eb.Build().Float64("maxPoints", opts.MaxPoints).Errorf("colwidth: New: invalid MaxPoints")
+		return
+	}
 	if opts.MaxPoints != 0 && opts.MaxPoints < opts.MinPoints {
 		err = eb.Build().Float64("maxPoints", opts.MaxPoints).Float64("minPoints", opts.MinPoints).Errorf("colwidth: New: MaxPoints below MinPoints")
 		return
@@ -178,6 +193,9 @@ func (inst *Resolver) Load() (err error) {
 		return
 	}
 	for _, row := range rows {
+		if !isValidPositiveWidth(row.Points) {
+			continue
+		}
 		k := row.Key()
 		if inst.opts.InstanceOnly && k.Tier != statestore.ColWidthTierInstance {
 			continue
@@ -195,6 +213,24 @@ func (inst *Resolver) Load() (err error) {
 	return
 }
 
+// slotKeys disambiguates duplicate (Name, Type) columns within one table by
+// occurrence index so st.cols tracks each slot independently.
+func slotKeys(cols []Column) []string {
+	keys := make([]string, len(cols))
+	seen := make(map[string]int, len(cols))
+	for i, c := range cols {
+		k := c.Key()
+		occ := seen[k]
+		seen[k] = occ + 1
+		if occ == 0 {
+			keys[i] = k
+		} else {
+			keys[i] = k + "\x00" + strconv.Itoa(occ)
+		}
+	}
+	return keys
+}
+
 // Resolve returns one width per column: the most specific override that
 // matches, else the caller's default. defaults may be nil or shorter than
 // cols, in which case the missing entries resolve to 0 — the call site's
@@ -208,6 +244,7 @@ func (inst *Resolver) Resolve(tableTag string, cols []Column, fontSize float64, 
 	widths = make([]float64, len(cols))
 	shape := ShapeHash(cols)
 	st := inst.tableFor(tableTag)
+	skeys := slotKeys(cols)
 	changed := false
 	for i, c := range cols {
 		key := c.Key()
@@ -217,9 +254,14 @@ func (inst *Resolver) Resolve(tableTag string, cols []Column, fontSize float64, 
 				w = defaults[i]
 			}
 		}
-		w = inst.clamp(w)
+		if isValidPositiveWidth(w) {
+			w = inst.clamp(w)
+		} else {
+			// Preserve 0 (autofit sentinel) and sanitize NaN/Inf/negative to 0.
+			w = 0
+		}
 		widths[i] = w
-		if prev, seen := st.cols[key]; !seen || prev.sent != w {
+		if prev, seen := st.cols[skeys[i]]; !seen || prev.sent != w {
 			changed = true
 		}
 	}
@@ -232,24 +274,18 @@ func (inst *Resolver) Resolve(tableTag string, cols []Column, fontSize float64, 
 	// value, because the epoch bump below is about to seed the crate with
 	// exactly that and anything it settled on before is gone.
 	next := make(map[string]colState, len(cols))
-	order := make([]string, len(cols))
-	for i, c := range cols {
-		key := c.Key()
-		order[i] = key
+	for i, sk := range skeys {
 		cs := colState{sent: widths[i], settled: widths[i]}
-		if prev, seen := st.cols[key]; seen && prev.sent == widths[i] {
+		if prev, seen := st.cols[sk]; seen && prev.sent == widths[i] {
 			cs.settled = prev.settled
 		}
-		next[key] = cs
+		next[sk] = cs
 	}
-	// The order comparison also covers a column added or removed, and one
-	// case a map-size comparison would miss: a table showing the same
-	// column twice has fewer map entries than slots.
-	if !slices.Equal(order, st.order) {
+	if !slices.Equal(skeys, st.order) {
 		changed = true
 	}
 	st.cols = next
-	st.order = order
+	st.order = skeys
 	if changed {
 		st.epoch++
 		// A re-seed is on its way to the crate; the next reports describe
@@ -287,7 +323,7 @@ func (inst *Resolver) lookup(tableTag, shape, columnKey string, fontSize float64
 // A zero captured size means "no font reference"; nothing is scaled then.
 func rescale(points, capturedAt, current float64) (out float64) {
 	out = points
-	if capturedAt <= 0 || current <= 0 || capturedAt == current {
+	if !isValidPositiveWidth(capturedAt) || !isValidPositiveWidth(current) || capturedAt == current {
 		return
 	}
 	out = points * current / capturedAt
@@ -320,6 +356,17 @@ func (inst *Resolver) MarkReseed(tableTag string) {
 func (inst *Resolver) Epoch(tableTag string) (epoch uint32) {
 	epoch = inst.tableFor(tableTag).epoch
 	return
+}
+
+// DeleteTable drops the per-table bookkeeping for tableTag when a dynamic
+// table is permanently closed. The client keeps the last epoch it applied per
+// widget, so a table that comes back must not repeat one: later tables start
+// counting where the dropped one stopped.
+func (inst *Resolver) DeleteTable(tableTag string) {
+	if st, ok := inst.tables[tableTag]; ok {
+		inst.droppedEpoch = max(inst.droppedEpoch, st.epoch)
+	}
+	delete(inst.tables, tableTag)
 }
 
 // Observe reports the widths the binding read back after a frame.
@@ -361,24 +408,28 @@ func (inst *Resolver) Observe(tableTag string, cols []Column, fetched []float64,
 	if st.settle > 0 {
 		st.settle--
 	}
+	skeys := slotKeys(cols)
 	for i := range cols {
-		key := cols[i].Key()
-		cs, seen := st.cols[key]
+		sk := skeys[i]
+		cs, seen := st.cols[sk]
 		if !seen {
+			continue
+		}
+		if !isValidPositiveWidth(fetched[i]) {
 			continue
 		}
 		w := inst.clamp(fetched[i])
 		if adopt {
 			cs.settled = w
-			st.cols[key] = cs
+			st.cols[sk] = cs
 			continue
 		}
 		if w == cs.settled {
 			continue
 		}
-		inst.capture(tableTag, key, w, fontSize, now)
+		inst.capture(tableTag, cols[i].Key(), w, fontSize, now)
 		cs.sent, cs.settled = w, w
-		st.cols[key] = cs
+		st.cols[sk] = cs
 	}
 }
 
@@ -435,10 +486,10 @@ func (inst *Resolver) Flush(now time.Time) (written int, err error) {
 	return
 }
 
-// Clear removes the overrides a capture writes for one column (writtenKeys) and
-// returns it to defaults (§SD5's "clear override" affordance). The next
-// Resolve for the table sees different widths and bumps its epoch, so the
-// crate is re-seeded without the caller doing anything.
+// Clear removes the overrides for one column (writtenKeys plus any in-memory
+// shape-tier entries for the column) and returns it to defaults. Store deletes
+// run before removing the corresponding in-memory entry so a store error leaves
+// in-memory state consistent.
 //
 // The pending capture is dropped too: clearing an override that a drag has
 // just set, but that has not been flushed yet, must not have the drag
@@ -446,18 +497,27 @@ func (inst *Resolver) Flush(now time.Time) (written int, err error) {
 func (inst *Resolver) Clear(tableTag string, col Column) (err error) {
 	key := col.Key()
 	for _, k := range inst.writtenKeys(tableTag, key) {
-		delete(inst.byKey, k)
 		if derr := inst.store.DeleteColumnWidth(inst.ctx, inst.opts.AppId, k.Tier, k.Scope, k.ColumnKey); derr != nil {
 			err = eb.Build().Str("tier", k.Tier).Str("columnKey", k.ColumnKey).Errorf("colwidth: clear failed: %w", derr)
 			return
 		}
+		delete(inst.byKey, k)
 	}
-	// Drop the table's per-column state so the next Resolve reports a
-	// change and re-seeds the crate. The recorded order goes with it:
-	// leaving it behind would describe a set of widths that no longer
-	// exists, and the next Resolve would compare against a shape it never
-	// actually sent.
+	if !inst.opts.InstanceOnly {
+		for k := range inst.byKey {
+			if k.Tier == statestore.ColWidthTierShape && k.ColumnKey == key {
+				if derr := inst.store.DeleteColumnWidth(inst.ctx, inst.opts.AppId, k.Tier, k.Scope, k.ColumnKey); derr != nil {
+					err = eb.Build().Str("tier", k.Tier).Str("columnKey", k.ColumnKey).Errorf("colwidth: clear failed: %w", derr)
+					return
+				}
+				delete(inst.byKey, k)
+			}
+		}
+	}
 	if st, ok := inst.tables[tableTag]; ok {
+		// The next Resolve then reports a change and re-seeds the crate. The
+		// recorded order goes with it: left behind, it would describe a set of
+		// widths that no longer exists.
 		st.cols = map[string]colState{}
 		st.order = nil
 	}
@@ -513,15 +573,53 @@ func (inst *Resolver) writtenKeys(tableTag, columnKey string) (keys []statestore
 }
 
 func (inst *Resolver) tableFor(tableTag string) (st *tableState) {
+	inst.tableTick++
 	st, ok := inst.tables[tableTag]
 	if !ok {
-		st = &tableState{cols: map[string]colState{}}
+		st = &tableState{cols: map[string]colState{}, epoch: inst.droppedEpoch}
 		inst.tables[tableTag] = st
+	}
+	st.lastUsed = inst.tableTick
+	if !ok {
+		inst.evictTables()
 	}
 	return
 }
 
+func (inst *Resolver) evictTables() {
+	limit := max(inst.opts.MaxEntries, 64)
+	over := len(inst.tables) - limit
+	if over <= 0 {
+		return
+	}
+	type tc struct {
+		tag  string
+		used uint64
+	}
+	cands := make([]tc, 0, len(inst.tables))
+	for tag, st := range inst.tables {
+		cands = append(cands, tc{tag: tag, used: st.lastUsed})
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].used != cands[j].used {
+			return cands[i].used < cands[j].used
+		}
+		return cands[i].tag < cands[j].tag
+	})
+	for i := 0; i < len(cands) && over > 0; i++ {
+		inst.DeleteTable(cands[i].tag)
+		over--
+	}
+}
+
+func isValidPositiveWidth(w float64) bool {
+	return w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0)
+}
+
 func (inst *Resolver) clamp(w float64) (out float64) {
+	if math.IsNaN(w) || math.IsInf(w, 0) || w <= 0 {
+		return inst.opts.MinPoints
+	}
 	out = w
 	if out < inst.opts.MinPoints {
 		out = inst.opts.MinPoints
@@ -548,13 +646,13 @@ func (inst *Resolver) evict() {
 		}
 		cands = append(cands, evictCand{key: k, at: e.updatedAt})
 	}
-	// Ties break on the key so eviction is deterministic: entries loaded
-	// from one read share a timestamp, and leaving the tiebreak to map
-	// order would evict different entries on different runs.
 	sort.Slice(cands, func(i, j int) bool {
 		if !cands[i].at.Equal(cands[j].at) {
 			return cands[i].at.Before(cands[j].at)
 		}
+		// Ties break on the key so eviction is deterministic: entries loaded
+		// from one read share a timestamp, and leaving the tiebreak to map
+		// order would evict different entries on different runs.
 		a, b := cands[i].key, cands[j].key
 		if a.Tier != b.Tier {
 			return a.Tier < b.Tier

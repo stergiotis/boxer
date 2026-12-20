@@ -111,7 +111,7 @@ func writeSectionInterfaces(sb *strings.Builder, plan *mappingplan.Plan, g gopla
 		// AddToContainerP / AddToCoContainersP arguments (declaration order
 		// within each class, matching the DML generator's per-class rule).
 		for _, sc := range g.ScalarSubColumns() {
-			multiSubColScalars = append(multiSubColScalars, argPair{Name: sc.Name, Type: sc.Fields[0].GoType()})
+			multiSubColScalars = append(multiSubColScalars, argPair{Name: sc.Name, Type: elemType(sc.Fields[0])})
 		}
 		for _, sc := range g.ContainerSubColumns() {
 			multiSubColContainers = append(multiSubColContainers, argPair{Name: sc.Name, Type: elemType(sc.Fields[0])})
@@ -540,7 +540,12 @@ func writeTupleSectionDriver(sb *strings.Builder, g goplan.SectionGroup, ts gopl
 
 	args := make([]string, 0, len(scalars))
 	for _, sc := range scalars {
-		args = append(args, scalarValueExpr(sc.Fields[0], elemSrc))
+		f := sc.Fields[0]
+		expr := scalarValueExpr(f, elemSrc)
+		if f.GoMarkerType != "" {
+			expr = blobSliceMaybe(f, unwrapToPlain(elemSrc.field(f.GoFieldName), f.GoMarkerType, f.GoType()))
+		}
+		args = append(args, expr)
 	}
 	paramsVar := attrVar + "Params"
 	switch {
@@ -649,7 +654,7 @@ func writeMultiSubColumnDriver(sb *strings.Builder, g goplan.SectionGroup, secVa
 	containers := g.ContainerSubColumns()
 	args := make([]string, 0, len(scalars))
 	for _, sc := range scalars {
-		args = append(args, src.field(sc.Fields[0].GoFieldName))
+		args = append(args, blobSliceMaybe(sc.Fields[0], src.field(sc.Fields[0].GoFieldName)))
 	}
 	memb := g.Memberships[0]
 

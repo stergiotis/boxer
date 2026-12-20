@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -455,13 +456,13 @@ func encodePlaceBatch(t require.TestingT, ents []plEntity, sh shuffle) (raw []by
 		for _, a := range sh(len(e.tags)) {
 			x := &e.tags[a]
 			at := secTags.BeginAttribute()
-			// The `h` column keeps its order; the `m` column beside it is a
-			// co-container, so its elements are permuted across the positions
-			// rather than sorted here — which is exactly the freedom the form
-			// says a set has.
-			ids := sh(len(x.ids))
+			// The `h` column keeps its order; the `m` column beside it is an
+			// independent mathematical set, permuted here to test set-order invariance.
 			for j := range x.tags {
-				at.AddToCoContainersP(x.tags[j], x.ids[ids[j]])
+				at.AddToArrayP(x.tags[j])
+			}
+			for _, j := range sh(len(x.ids)) {
+				at.AddToSetP(x.ids[j])
 			}
 			for _, k := range sh(len(x.membs)) {
 				at.AddMembershipLowCardVerbatimP(x.membs[k])
@@ -560,9 +561,18 @@ func TestPropertyPlaceContentSensitivity(t *testing.T) {
 			for j := range ents[i].tags {
 				for k := range ents[i].tags[j].tags {
 					sites = append(sites, func(out []plEntity) { out[i].tags[j].tags[k] += "!" })
-					// The set element: a change here has to move the bytes, or
-					// the `m` column would be carrying no information at all.
-					sites = append(sites, func(out []plEntity) { out[i].tags[j].ids[k] ^= 1 })
+					// The set element: adding one the set does not hold has to
+					// move the bytes, or the `m` column would be carrying no
+					// information at all. A change to one it already holds may
+					// leave the set as it was, since a set has no duplicates.
+					sites = append(sites, func(out []plEntity) {
+						ids := out[i].tags[j].ids
+						id := ids[k]
+						for slices.Contains(ids, id) {
+							id++
+						}
+						ids[k] = id
+					})
 				}
 				for k := range ents[i].tags[j].membs {
 					sites = append(sites, func(out []plEntity) {

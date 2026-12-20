@@ -193,7 +193,7 @@ touches_gen=0
 for f in "${changed[@]}"; do
     case "$f" in
         public/thestack/imzero2/egui2/definition/*|public/thestack/imzero2/egui2/bindings/*|rust/imzero2/*) touches_idl=1 ;;
-        public/thestack/imzero2/egui2/driver/*|public/thestack/fffi2/compiletime/*|scripts/dev/boxer-idl-check.sh) touches_gen=1 ;;
+        public/thestack/imzero2/egui2/codegen/*|public/thestack/fffi2/compiletime/*|scripts/dev/boxer-idl-check.sh) touches_gen=1 ;;
     esac
 done
 

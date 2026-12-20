@@ -18,6 +18,6 @@ func TestGetSchemaInManipulator_BuildTableDescSucceeds(t *testing.T) {
 	require.NoError(t, err)
 	tblDesc, err := manip.BuildTableDesc()
 	require.NoError(t, err)
-	assert.NotEmpty(t, tblDesc.PlainValuesNames, "expect at least one plain value column")
+	assert.NotEmpty(t, tblDesc.PlainColumns, "expect at least one plain value column")
 	assert.NotEmpty(t, tblDesc.TaggedValuesSections, "expect at least one tagged value section")
 }

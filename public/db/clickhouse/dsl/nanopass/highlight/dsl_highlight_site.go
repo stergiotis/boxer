@@ -19,6 +19,8 @@ package highlight
 import (
 	"sort"
 	"strings"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 )
 
 // Range is a half-open byte range into the buffer the spans cover.
@@ -99,7 +101,7 @@ const (
 	// ReceiverCall is a call whose result is being reached into:
 	// `LW_COMPONENT('SysMem').`
 	ReceiverCall
-	// ReceiverParen is a parenthesised expression: `(x + y).`
+	// ReceiverParen is a parenthesised or subscript expression: `(x + y).` or `arr[1].`
 	ReceiverParen
 )
 
@@ -194,13 +196,26 @@ var clauseKeywords = map[string]struct{}{
 	"SELECT": {}, "FROM": {}, "WHERE": {}, "GROUP": {}, "HAVING": {},
 	"ORDER": {}, "LIMIT": {}, "SETTINGS": {}, "JOIN": {}, "ON": {},
 	"USING": {}, "WITH": {}, "PREWHERE": {}, "FORMAT": {}, "INTO": {},
-	"VALUES": {}, "SET": {}, "BY": {},
+	"VALUES": {}, "SET": {},
+}
+
+// keywordSyntaxCallees are the SQL special-syntax calls whose arguments can be
+// separated by keywords (`AS`, `FROM`, `FOR`) instead of commas.
+var keywordSyntaxCallees = map[string]struct{}{
+	"CAST": {}, "EXTRACT": {}, "SUBSTRING": {}, "TRIM": {},
 }
 
 // keywordSyntaxSeparators are the in-call keywords that mean commas are not
-// what separates this call's arguments.
+// what separates a keyword-syntax call's arguments.
 var keywordSyntaxSeparators = map[string]struct{}{
-	"AS": {}, "FROM": {},
+	"AS": {}, "FROM": {}, "FOR": {},
+}
+
+func isUnterminatedQuoteSpan(s Span) bool {
+	if s.Category == CatStringLit {
+		return false
+	}
+	return s.Text == "'" || (s.Category == CatPlain && strings.ContainsRune(s.Text, '\''))
 }
 
 // SiteAt resolves the caret at byte offset off against a lexed buffer.
@@ -214,17 +229,22 @@ var keywordSyntaxSeparators = map[string]struct{}{
 // inside a literal being typed is text, not structure, and the lexer, which
 // gap-fills what it cannot tokenise, hands them over as ordinary tokens.
 func SiteAt(spans []Span, off int) (site CaretSite) {
-	site.Partial = Range{Start: off, Stop: off}
-	if len(spans) == 0 {
+	if len(spans) == 0 || off < 0 {
+		site.Partial = Range{Start: 0, Stop: 0}
 		return
 	}
+	end := spans[len(spans)-1].Stop
+	if off > end {
+		off = end
+	}
+	site.Partial = Range{Start: off, Stop: off}
 	site.Entity, _ = EntityAt(spans, off)
 
 	lit := literalAt(spans, off)
 	site.Literal = lit
 
 	// Structure stops where an unterminated literal starts.
-	limit := spans[len(spans)-1].Stop
+	limit := end
 	if lit != nil && !lit.Terminated() {
 		limit = lit.Start
 	}
@@ -242,10 +262,10 @@ func SiteAt(spans []Span, off int) (site CaretSite) {
 // literalAt finds the string literal covering the caret.
 //
 // A terminated literal is one CatStringLit span, so it is found by coverage. An
-// unterminated one is not a token at all: the lexer errors on the opening quote
-// and gap-fills it as a CatPlain span, then tokenises the rest of the buffer
-// ordinarily (the probes page §P3). Since it never closes, the LAST such quote
-// at or before the caret is the one the caret is inside.
+// unterminated one leaves an unmatched `'` token or gap-filled CatPlain span,
+// after which the lexer tokenises the rest of the buffer ordinarily. Since it
+// never closes, the LAST such quote strictly before the caret is the one the
+// caret is inside.
 func literalAt(spans []Span, off int) (lit *LiteralSite) {
 	for i := range spans {
 		s := spans[i]
@@ -264,7 +284,7 @@ func literalAt(spans []Span, off int) (lit *LiteralSite) {
 			}
 			continue
 		}
-		if s.Category != CatPlain {
+		if !isUnterminatedQuoteSpan(s) {
 			continue
 		}
 		q := strings.LastIndexAny(s.Text, "'")
@@ -321,6 +341,18 @@ type frameBuild struct {
 	caretArg    int
 }
 
+func nextSignificantText(spans []Span, after int, limit int) string {
+	for j := after + 1; j < len(spans); j++ {
+		if spans[j].Start >= limit {
+			return ""
+		}
+		if significant(spans[j]) {
+			return spans[j].Text
+		}
+	}
+	return ""
+}
+
 // scanFrames walks the spans once, maintaining a bracket stack.
 //
 // The frames open at the caret are the stack at the moment the scan reaches it;
@@ -331,7 +363,7 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 	stack := make([]int, 0, 8)
 	var snapshot []int
 	snapped := false
-	lastName := -1
+	lastSig := -1
 
 	closeArg := func(fi int, stop int) {
 		f := &built[fi]
@@ -357,6 +389,12 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 			}
 			snapped = true
 		}
+		// An unterminated string literal occurring after the caret makes all
+		// trailing tokens opaque text rather than brackets/commas.
+		if s.Start >= off && isUnterminatedQuoteSpan(s) {
+			limit = s.Start
+			break
+		}
 		switch s.Text {
 		case "(", "[":
 			f := frameBuild{calleeStart: -1, closedAt: -1, caretArg: -1}
@@ -364,16 +402,10 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 			f.Bracket = s.Text[0]
 			f.argStart = s.Stop
 			f.argOpen = true
-			// A callee is any nameable token butted straight against the `(`.
-			// Wider than enclosingCallees's CatFunctionName test on purpose:
-			// the keyword-syntax calls (CAST, EXTRACT) lex their name as a
-			// keyword, and they are exactly the frames whose ordinal rule
-			// differs, so a site that could not name them could not report
-			// that either. A false positive — `IN(1,2)`, `BY(a)` — costs
-			// nothing: no roster declares those, so no domain resolves.
-			if s.Text == "(" && lastName >= 0 && spans[lastName].Stop == s.Start {
-				f.Callee = unquoteIdent(spans[lastName].Text)
-				f.calleeStart = spans[lastName].Start
+			if s.Text == "(" && lastSig >= 0 && isCalleeBeforeParen(spans[lastSig], s) {
+				prev := spans[lastSig]
+				f.Callee = nanopass.DecodeIdentifier(prev.Text)
+				f.calleeStart = prev.Start
 			}
 			built = append(built, f)
 			stack = append(stack, len(built)-1)
@@ -381,10 +413,28 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 			if len(stack) == 0 {
 				break
 			}
-			fi := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			closeArg(fi, s.Start)
-			built[fi].closedAt = s.Stop
+			want := byte('(')
+			if s.Text == "]" {
+				want = '['
+			}
+			match := -1
+			for k := len(stack) - 1; k >= 0; k-- {
+				if built[stack[k]].Bracket == want {
+					match = k
+					break
+				}
+			}
+			if match < 0 {
+				break
+			}
+			for k := len(stack) - 1; k >= match; k-- {
+				fi := stack[k]
+				closeArg(fi, s.Start)
+				if k == match {
+					built[fi].closedAt = s.Stop
+				}
+			}
+			stack = stack[:match]
 		case ",":
 			if len(stack) == 0 {
 				break
@@ -397,17 +447,26 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 			if s.Category == CatKeyword {
 				up := strings.ToUpper(s.Text)
 				if len(stack) == 0 {
-					if _, ok := clauseKeywords[up]; ok && s.Start < off {
-						clause = up
+					// FORMAT and VALUES are the two clause keywords that also
+					// name function / table-function calls (`format(...)`,
+					// `values(...)`); other clause keywords legitimately precede
+					// grouping parens or subqueries (`SELECT (a+b)`, `FROM (SELECT ...)`).
+					if _, ok := clauseKeywords[up]; ok && s.Stop < off {
+						if (up != "FORMAT" && up != "VALUES") || nextSignificantText(spans, i, limit) != "(" {
+							clause = up
+						}
 					}
-				} else if _, ok := keywordSyntaxSeparators[up]; ok && s.Start < off {
-					built[stack[len(stack)-1]].keywordSyn = true
+				} else {
+					top := &built[stack[len(stack)-1]]
+					if _, isKwCall := keywordSyntaxCallees[strings.ToUpper(top.Callee)]; isKwCall {
+						if _, ok := keywordSyntaxSeparators[up]; ok {
+							top.keywordSyn = true
+						}
+					}
 				}
 			}
 		}
-		if nameable(s) {
-			lastName = i
-		}
+		lastSig = i
 	}
 	if !snapped {
 		snapshot = append([]int(nil), stack...)
@@ -438,7 +497,7 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 		frames = append(frames, cf)
 	}
 	// The closed frames go back to the caller for the member-access walk,
-	// which needs to find the call a `)` before a `.` closes.
+	// which needs to find the call or subscript a `)` / `]` before a `.` closes.
 	closed = make([]frameBuild, 0, len(built))
 	for i := range built {
 		if built[i].closedAt >= 0 {
@@ -454,14 +513,21 @@ func scanFrames(spans []Span, off int, limit int) (frames []CallFrame, open []by
 // scanFrames trims every argument it closes, and a walk over all spans each
 // time costs the square of the buffer's length.
 func trimRange(spans []Span, r Range) (out Range) {
-	out = r
+	if r.Stop <= r.Start {
+		return Range{Start: r.Start, Stop: r.Start}
+	}
 	lo := sort.Search(len(spans), func(i int) bool { return spans[i].Stop > r.Start })
 	hi := sort.Search(len(spans), func(i int) bool { return spans[i].Start >= r.Stop })
+	found := false
 	for i := lo; i < hi; i++ {
 		if s := spans[i]; significant(s) {
 			out.Start = max(s.Start, r.Start)
+			found = true
 			break
 		}
+	}
+	if !found {
+		return Range{Start: r.Start, Stop: r.Start}
 	}
 	for i := hi - 1; i >= lo; i-- {
 		if s := spans[i]; significant(s) {
@@ -503,6 +569,71 @@ func setPartial(site *CaretSite, spans []Span, off int, lit *LiteralSite) {
 	site.PartialText = s.Text[:min(max(off-s.Start, 0), len(s.Text))]
 }
 
+func findClosedFrame(closed []frameBuild, stop int) (f frameBuild, ok bool) {
+	for i := range closed {
+		if closed[i].closedAt == stop {
+			return closed[i], true
+		}
+	}
+	return frameBuild{}, false
+}
+
+// receiverStartBefore walks backwards from a subscript `[` to include the base
+// expression (identifier chain, call, grouping paren, or chained subscript).
+func receiverStartBefore(spans []Span, openOff int, closed []frameBuild) int {
+	prev := -1
+	for i := len(spans) - 1; i >= 0; i-- {
+		if spans[i].Start >= openOff {
+			continue
+		}
+		if significant(spans[i]) {
+			prev = i
+			break
+		}
+	}
+	if prev < 0 {
+		return openOff
+	}
+	switch spans[prev].Text {
+	case ")":
+		if f, ok := findClosedFrame(closed, spans[prev].Stop); ok {
+			if f.Callee != "" {
+				return f.calleeStart
+			}
+			return f.Open
+		}
+		return openOff
+	case "]":
+		if f, ok := findClosedFrame(closed, spans[prev].Stop); ok {
+			return receiverStartBefore(spans, f.Open, closed)
+		}
+		return openOff
+	}
+	if !nameable(spans[prev]) || spans[prev].Category == CatKeyword {
+		return openOff
+	}
+	start := spans[prev].Start
+	i := prev - 1
+	for i >= 0 {
+		for i >= 0 && !significant(spans[i]) {
+			i--
+		}
+		if i < 0 || spans[i].Text != "." {
+			break
+		}
+		j := i - 1
+		for j >= 0 && !significant(spans[j]) {
+			j--
+		}
+		if j < 0 || !nameable(spans[j]) || spans[j].Category == CatKeyword {
+			break
+		}
+		start = spans[j].Start
+		i = j - 1
+	}
+	return start
+}
+
 // memberAt reads the `X.` in front of the partial, when there is one.
 func memberAt(spans []Span, off int, partialStart int, lit *LiteralSite, closed []frameBuild) (m *MemberAccess) {
 	if lit != nil {
@@ -539,18 +670,25 @@ func memberAt(spans []Span, off int, partialStart int, lit *LiteralSite, closed 
 	}
 	m = &MemberAccess{Dot: spans[dot].Start}
 	if spans[prev].Text == ")" {
-		for i := range closed {
-			if closed[i].closedAt == spans[prev].Stop {
-				f := closed[i]
-				m.Receiver = Range{Start: f.Open, Stop: f.closedAt}
-				m.Kind = ReceiverParen
-				if f.Callee != "" {
-					m.Callee = f.Callee
-					m.Kind = ReceiverCall
-					m.Receiver.Start = f.calleeStart
-				}
-				return
+		if f, ok := findClosedFrame(closed, spans[prev].Stop); ok {
+			m.Receiver = Range{Start: f.Open, Stop: f.closedAt}
+			m.Kind = ReceiverParen
+			if f.Callee != "" {
+				m.Callee = f.Callee
+				m.Kind = ReceiverCall
+				m.Receiver.Start = f.calleeStart
 			}
+			return
+		}
+		m = nil
+		return
+	}
+	if spans[prev].Text == "]" {
+		if f, ok := findClosedFrame(closed, spans[prev].Stop); ok {
+			start := receiverStartBefore(spans, f.Open, closed)
+			m.Receiver = Range{Start: start, Stop: f.closedAt}
+			m.Kind = ReceiverParen
+			return
 		}
 		m = nil
 		return
@@ -560,7 +698,7 @@ func memberAt(spans []Span, off int, partialStart int, lit *LiteralSite, closed 
 		return
 	}
 	// Walk the identifier chain backwards: ident (. ident)*.
-	chain := []string{unquoteIdent(spans[prev].Text)}
+	chain := []string{nanopass.DecodeIdentifier(spans[prev].Text)}
 	start := spans[prev].Start
 	i := prev - 1
 	for i >= 0 {
@@ -577,7 +715,7 @@ func memberAt(spans []Span, off int, partialStart int, lit *LiteralSite, closed 
 		if j < 0 || !nameable(spans[j]) {
 			break
 		}
-		chain = append(chain, unquoteIdent(spans[j].Text))
+		chain = append(chain, nanopass.DecodeIdentifier(spans[j].Text))
 		start = spans[j].Start
 		i = j - 1
 	}

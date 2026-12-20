@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -301,7 +301,7 @@ func AppCenterLaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayAppIdVal string
 		var stringArrayAppIdCount int
@@ -368,6 +368,7 @@ func AppCenterLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row AppCenterLaunch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayAppIdVal string
 	var stringArrayAppIdCount int
@@ -411,6 +412,8 @@ func AppCenterLaunchReadRow[
 	if stringArrayAppIdCount == 1 {
 		row.AppId = stringArrayAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayFilterCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "acLaunchFilter").Int("got", stringArrayFilterCount).Errorf("slot stringArray@acLaunchFilter (field Filter) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayFilterCount)
@@ -419,6 +422,11 @@ func AppCenterLaunchReadRow[
 	if stringArrayFilterCount == 1 {
 		row.Filter = stringArrayFilterVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AppCenterLaunch{}, false, nil
 	}
 	return
 }

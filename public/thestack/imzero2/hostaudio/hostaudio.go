@@ -19,31 +19,52 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/rs/zerolog"
-
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 // Lane is one application's audio lane as this package holds it.
 type Lane struct {
-	send      func(msg []byte)
-	started   time.Time
-	connected chan struct{}
-	once      sync.Once
+	send       func(msg []byte)
+	started    time.Time
+	connected  chan struct{}
+	detached   chan struct{}
+	once       sync.Once
+	detachOnce sync.Once
 }
 
 var (
 	lane     atomic.Pointer[Lane]
 	receiver atomic.Pointer[func(msg []byte)]
+
+	earlyMu     sync.Mutex
+	earlyDevice []byte
 )
 
 // Attach makes send the way a lane message leaves toward the client's
 // carrier, replacing an earlier lane. The function must not wait and must
-// not keep msg. The lane is not connected yet: the client has not opened
-// its end.
+// not keep msg. Passing nil clears the lane and returns a detached handle.
+// The lane is not connected yet: the client has not opened its end.
 func Attach(send func(msg []byte)) (l *Lane) {
-	l = &Lane{send: send, started: time.Now(), connected: make(chan struct{})}
-	lane.Store(l)
+	if send == nil {
+		prev := lane.Swap(nil)
+		earlyMu.Lock()
+		earlyDevice = nil
+		earlyMu.Unlock()
+		if prev != nil {
+			prev.detachOnce.Do(func() { close(prev.detached) })
+		}
+		l = &Lane{started: time.Now(), connected: make(chan struct{}), detached: make(chan struct{})}
+		l.detachOnce.Do(func() { close(l.detached) })
+		return l
+	}
+	l = &Lane{send: send, started: time.Now(), connected: make(chan struct{}), detached: make(chan struct{})}
+	prev := lane.Swap(l)
+	earlyMu.Lock()
+	earlyDevice = nil
+	earlyMu.Unlock()
+	if prev != nil {
+		prev.detachOnce.Do(func() { close(prev.detached) })
+	}
 	return l
 }
 
@@ -52,28 +73,44 @@ func (inst *Lane) Connected() {
 	inst.once.Do(func() { close(inst.connected) })
 }
 
-// Detach removes the lane, unless a later one has replaced it. Idempotent.
-func (inst *Lane) Detach() {
-	lane.CompareAndSwap(inst, nil)
+// Detach removes the lane, unless a later one has replaced it, and wakes any
+// caller waiting in [Await]. Reports whether this call removed the active lane.
+func (inst *Lane) Detach() (removed bool) {
+	removed = lane.CompareAndSwap(inst, nil)
+	if removed {
+		earlyMu.Lock()
+		earlyDevice = nil
+		earlyMu.Unlock()
+	}
+	inst.detachOnce.Do(func() { close(inst.detached) })
+	return removed
 }
 
 // Send carries one lane message, without its wire prefix, toward the
 // carrier. Without a lane it is dropped.
 func Send(msg []byte) {
-	if l := lane.Load(); l != nil {
+	if l := lane.Load(); l != nil && l.send != nil {
 		l.send(msg)
 	}
 }
 
 // Await reports whether this process has an audio lane to a carrier. With
 // no lane attached it says no at once, and with a connected one yes. For a
-// lane the client has not opened yet it waits, until the client does or
-// until wait has passed since the lane was attached: a client with a
-// carrier opens its end as it starts, so one that has not by then has none.
+// lane the client has not opened yet it waits, until the client does, until
+// the lane detaches, or until wait has passed since the lane was attached: a
+// client with a carrier opens its end as it starts, so one that has not by
+// then has none.
 func Await(wait time.Duration) (ok bool) {
 	l := lane.Load()
 	if l == nil {
 		return false
+	}
+	select {
+	case <-l.connected:
+		return true
+	case <-l.detached:
+		return false
+	default:
 	}
 	left := wait - time.Since(l.started)
 	if left <= 0 {
@@ -89,43 +126,64 @@ func Await(wait time.Duration) (ok bool) {
 	select {
 	case <-l.connected:
 		return true
+	case <-l.detached:
+		return false
 	case <-timer.C:
 		return false
 	}
 }
 
 // SetReceiver installs where lane messages from the carrier go and returns
-// what removes it again, unless a later receiver has replaced it. The
+// what removes it again, unless a later receiver has replaced it. Passing nil
+// clears the receiver and returns a no-op release. If a device announcement
+// arrived before the receiver was installed, it is replayed immediately. The
 // function is called off the render path.
 func SetReceiver(f func(msg []byte)) (release func()) {
+	if f == nil {
+		receiver.Store(nil)
+		return func() {}
+	}
 	p := &f
-	receiver.Store(p)
+	// The replay comes before the receiver is in force: an announcement that
+	// arrives meanwhile is buffered and replayed after it, so f never sees an
+	// older device state last.
+	for {
+		earlyMu.Lock()
+		pending := earlyDevice
+		earlyDevice = nil
+		if pending == nil {
+			receiver.Store(p)
+			earlyMu.Unlock()
+			break
+		}
+		earlyMu.Unlock()
+		f(pending)
+	}
 	return func() { receiver.CompareAndSwap(p, nil) }
 }
 
 // Deliver hands in one lane message that arrived from the carrier. Without a
-// receiver it is dropped.
+// receiver, device announcements (KindDevice) while a lane is attached are
+// buffered so a receiver installed later observes the current device state;
+// other messages are dropped.
 func Deliver(msg []byte) {
 	if f := receiver.Load(); f != nil {
 		(*f)(msg)
+		return
 	}
-}
-
-// Traced returns opts with every played report logged on logger when the
-// [lanesink.Trace] variable asks for it, and opts unchanged otherwise. The
-// lines are what the audio lane's trial reads.
-func Traced(opts lanesink.Options, logger zerolog.Logger) (out lanesink.Options) {
-	if !lanesink.Trace.Get() {
-		return opts
+	if len(msg) > 0 && lanesink.KindE(msg[0]) == lanesink.KindDevice {
+		cp := append([]byte(nil), msg...)
+		earlyMu.Lock()
+		if f := receiver.Load(); f != nil {
+			earlyMu.Unlock()
+			(*f)(cp)
+			return
+		}
+		if lane.Load() != nil {
+			earlyDevice = cp
+		}
+		earlyMu.Unlock()
 	}
-	opts.OnReport = func(r lanesink.Report) {
-		logger.Info().
-			Uint32("stream", r.Stream).Uint32("epoch", r.Epoch).Uint32("deviceRate", r.DeviceRate).
-			Int64("reported", r.Reported).Int64("estimated", r.Estimated).
-			Int64("sent", r.Sent).Int64("target", r.Target).Bool("playing", r.Playing).
-			Msg("audio lane report")
-	}
-	return opts
 }
 
 // NewLaneDevice returns an audio lane device on this process's lane to its

@@ -175,6 +175,7 @@ func delegationReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row Delegation, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayTaskVal string
 	var stringArrayTaskCount int
@@ -218,6 +219,8 @@ func delegationReadRow[
 	if stringArrayTaskCount == 1 {
 		row.Task = stringArrayTaskVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayCallCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "trailCall").Int("got", stringArrayCallCount).Errorf("slot stringArray@trailCall (field Call) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayCallCount)
@@ -257,6 +260,11 @@ func delegationReadRow[
 	if u64ArrayEpochCount == 1 {
 		row.Epoch = u64ArrayEpochVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Delegation{}, false, nil
 	}
 	return
 }

@@ -15,7 +15,7 @@ import (
 // Bits outside the profile's unit range are ignored. Only covered
 // functions/packages produce entries.
 func AggregateCovered(meta *MetaProfile, covered *roaring.Bitmap) (pkgs []PkgSample, funcs []FuncSample) {
-	if covered == nil || covered.IsEmpty() {
+	if meta == nil || covered == nil || covered.IsEmpty() {
 		return
 	}
 	pkgIdx := 0

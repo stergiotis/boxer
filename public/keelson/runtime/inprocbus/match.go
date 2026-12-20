@@ -48,6 +48,38 @@ func Match(pattern, subject string) (ok bool) {
 	return
 }
 
+// PatternCovers reports whether every concrete subject matching subPattern also
+// matches capPattern under NATS wildcard semantics. Both patterns must be
+// structurally valid; unlike Match, a single-token '*' in capPattern does not
+// cover a multi-token '>' in subPattern, and a literal token in capPattern does
+// not cover '*' or '>' in subPattern.
+func PatternCovers(capPattern, subPattern string) (ok bool) {
+	if ValidatePattern(capPattern) != nil || ValidatePattern(subPattern) != nil {
+		return false
+	}
+	cTokens := strings.Split(capPattern, ".")
+	sTokens := strings.Split(subPattern, ".")
+	for i, ct := range cTokens {
+		if ct == ">" {
+			return i == len(cTokens)-1 && i < len(sTokens)
+		}
+		if i >= len(sTokens) {
+			return false
+		}
+		st := sTokens[i]
+		if st == ">" {
+			return false
+		}
+		if ct == "*" {
+			continue
+		}
+		if st == "*" || ct != st {
+			return false
+		}
+	}
+	return len(cTokens) == len(sTokens)
+}
+
 // ValidatePattern checks structural validity. Returns nil if the pattern is
 // well-formed; otherwise an error describing the first offence. Tokens must
 // be non-empty, '>' must be the last token, and tokens other than '*' / '>'

@@ -164,15 +164,19 @@ func buildSlot(tblDesc *common.TableDesc, sectionIdxs []int) (slot Slot, err err
 	n := len(sectionIdxs)
 	groups := make([]string, n)
 	orders := make([][]int, n)
+	colTypes := make([][]canonicaltypes.PrimitiveAstNodeI, n)
 	for k, idx := range sectionIdxs {
 		sec := &tblDesc.TaggedValuesSections[idx]
-		for j, ct := range sec.ValueColumnTypes {
-			if ct == nil || !ct.IsValid() {
+		cts := make([]canonicaltypes.PrimitiveAstNodeI, len(sec.Columns))
+		for j, col := range sec.Columns {
+			if col.CanonicalType == nil || !col.CanonicalType.IsValid() {
 				err = eb.Build().Stringer("section", sec.Name).Int("column", j).Errorf("invalid canonical type")
 				return
 			}
+			cts[j] = col.CanonicalType
 		}
-		groups[k], orders[k] = runtime.GroupOf(sec.ValueColumnTypes)
+		colTypes[k] = cts
+		groups[k], orders[k] = runtime.GroupOf(cts)
 	}
 	sig, order := runtime.SignatureOf(groups)
 	slot.Signature = sig
@@ -186,7 +190,7 @@ func buildSlot(tblDesc *common.TableDesc, sectionIdxs []int) (slot Slot, err err
 			Group:            groups[k],
 			ColumnOrder:      orders[k],
 			MembershipSpec:   sec.MembershipSpec,
-			ValueColumnTypes: sec.ValueColumnTypes,
+			ValueColumnTypes: colTypes[k],
 		})
 	}
 	return
@@ -203,16 +207,16 @@ func buildPlainSlot(tblDesc *common.TableDesc, itemType common.PlainItemTypeE) (
 	plain.ItemType = itemType
 	plain.Names = make([]naming.StylableName, 0, n)
 	plain.ColumnTypes = make([]canonicaltypes.PrimitiveAstNodeI, 0, n)
-	for i, t := range tblDesc.PlainValuesItemTypes {
-		if t != itemType {
+	for i, c := range tblDesc.PlainColumns {
+		if c.ItemType != itemType {
 			continue
 		}
-		ct := tblDesc.PlainValuesTypes[i]
+		ct := c.CanonicalType
 		if ct == nil || !ct.IsValid() {
 			err = eb.Build().Int("column", i).Errorf("invalid canonical type")
 			return
 		}
-		plain.Names = append(plain.Names, tblDesc.PlainValuesNames[i])
+		plain.Names = append(plain.Names, c.Name)
 		plain.ColumnTypes = append(plain.ColumnTypes, ct)
 	}
 	plain.Group, plain.ColumnOrder = runtime.PlainGroupOf(plain.ColumnTypes)

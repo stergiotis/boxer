@@ -105,13 +105,17 @@ type WindowDefClause struct {
 }
 
 type GroupByClause struct {
-	Exprs      []Expr      `cbor:"exprs"`
+	All        bool        `cbor:"all,omitempty"`
+	Exprs      []Expr      `cbor:"exprs,omitempty"`
 	Modifier   GroupByModE `cbor:"mod,omitempty"`
 	WithTotals bool        `cbor:"with_totals,omitempty"`
 }
 
 type OrderByClause struct {
-	Items []OrderItem `cbor:"items"`
+	All      bool        `cbor:"all,omitempty"`
+	AllDir   OrderDirE   `cbor:"all_dir,omitempty"`
+	AllNulls OrderNullsE `cbor:"all_nulls,omitempty"`
+	Items    []OrderItem `cbor:"items,omitempty"`
 }
 
 type OrderItem struct {

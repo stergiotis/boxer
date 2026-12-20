@@ -5,7 +5,9 @@ import (
 	"math"
 	"testing"
 
+	"github.com/apache/arrow-go/v18/arrow/ipc"
 	cbor "github.com/fxamacker/cbor/v2"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/ra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,4 +58,52 @@ func TestConvert_ScalarWellFormedAccepted(t *testing.T) {
 		"symbol.value":  []string{"a", "b", "c"},
 	})
 	require.NoError(t, err)
+}
+
+func TestConvert_DualFramingCanonWireAndLegacySparseCBOR(t *testing.T) {
+	// Start from a legacy sparse-CBOR row, convert it to Arrow, encode that
+	// Arrow record into canonical wire ([1, ...]), and verify Convert
+	// auto-detects and round-trips it back to the same Arrow row.
+	legacy, err := cbor.Marshal([]map[string]any{{
+		"id":            uint64(42),
+		"naturalKey":    []byte("demo/key"),
+		"symbol.lr":     []uint64{7},
+		"symbol.lrcard": []uint64{1},
+		"symbol.value":  []string{"alpha"},
+	}})
+	require.NoError(t, err)
+	require.False(t, IsCanonWire(legacy))
+
+	var arrow1 bytes.Buffer
+	require.NoError(t, Convert(bytes.NewReader(legacy), &arrow1))
+
+	rd1, err := ipc.NewReader(&arrow1)
+	require.NoError(t, err)
+	defer rd1.Release()
+	require.True(t, rd1.Next())
+	rec1 := rd1.RecordBatch()
+	defer rec1.Release()
+
+	var cwBuf bytes.Buffer
+	require.NoError(t, EncodeCanonWire(rec1, &cwBuf))
+	require.True(t, IsCanonWire(cwBuf.Bytes()), "canonwire framing must start with [1, ...]")
+
+	var arrow2 bytes.Buffer
+	require.NoError(t, Convert(bytes.NewReader(cwBuf.Bytes()), &arrow2))
+
+	rd2, err := ipc.NewReader(&arrow2)
+	require.NoError(t, err)
+	defer rd2.Release()
+	require.True(t, rd2.Next())
+	rec2 := rd2.RecordBatch()
+	defer rec2.Release()
+	require.Equal(t, rec1.NumRows(), rec2.NumRows())
+
+	acc := ra.NewReadAccessFacts()
+	defer acc.Release()
+	require.NoError(t, acc.LoadFromRecord(rec2))
+	require.Equal(t, uint64(42), acc.EntityId.GetAttrValueId(0))
+	require.Equal(t, []byte("demo/key"), acc.EntityId.GetAttrValueNaturalKey(0))
+	require.Equal(t, int64(1), acc.Symbol.Attributes.GetNumberOfAttributes(0))
+	require.Equal(t, "alpha", acc.Symbol.Attributes.GetAttrValueValue(0, 0))
 }

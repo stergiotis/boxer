@@ -284,7 +284,7 @@ func (inst *TechnologySpecificCodeGenerator) generateTemporalType(baseTemporal c
 	case canonicaltypes.BaseTypeTemporalUtcDatetime:
 		switch width {
 		case 32:
-			code = "&arrow.TimestampType{Unit: arrow.Millisecond}"
+			code = "&arrow.TimestampType{Unit: arrow.Second}"
 		case 64:
 			code = "&arrow.TimestampType{Unit: arrow.Nanosecond}"
 		default:
@@ -335,7 +335,7 @@ func (inst *TechnologySpecificCodeGenerator) generateMachineNumericType(baseMach
 			code = "arrow.PrimitiveTypes.Int"
 		}
 		switch width {
-		case 8, 16, 32, 64, 128, 256:
+		case 8, 16, 32, 64:
 			code = fmt.Sprintf("%s%d", code, width)
 		default:
 			err = common.ErrNotImplemented

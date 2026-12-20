@@ -430,7 +430,7 @@ func (inst *coordinator) viewImage(ctx context.Context, o toolOrigin, args toolA
 // is a test's; discloseHook stands in for the host there.
 func (inst *coordinator) disclose(ctx context.Context, o toolOrigin, d agent.Disclosure) (err error) {
 	d.Handle, d.Conversation = inst.handle(), inst.conversation
-	d.Asked = agent.Asked{Turn: o.turn, ModelCall: o.modelCall, ToolIndex: uint32(max(o.index, 0))}
+	d.Asked = agent.Asked{Turn: o.turn, ModelCall: o.modelCall, ToolIndex: uint32(max(o.index, 0)), Journal: o.journal}
 	switch {
 	case inst.discloseHook != nil:
 		err = inst.discloseHook(d)
@@ -456,7 +456,9 @@ func (inst *coordinator) askPixels(ctx context.Context, e artImage, data []byte,
 	inst.pix.ask = a
 	inst.mu.Unlock()
 	done := inst.awaitPerson()
+	stopNotice := inst.watchUnfocused(ctx, "Screenshot pixels", "The model asks to view screenshot "+e.name+". Open the chat window to allow or decline it.")
 	defer func() {
+		stopNotice()
 		done()
 		inst.mu.Lock()
 		if inst.pix.ask == a {

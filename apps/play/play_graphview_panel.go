@@ -107,8 +107,8 @@ const (
 	// indefinitely — and a dock tab that steps forever is a query tool burning
 	// a core on a picture nobody is watching change. The widget leaves the
 	// timing to its caller (it offers Paused and IsSettled, not a timeout), so
-	// this is the caller's answer: freeze, say so, and let `settle` or
-	// `re-lay-out` start it again.
+	// this is the caller's answer: freeze, say so, and let Settle or
+	// Re-lay-out start it again.
 	graphviewFreezeSteps = 3000
 )
 
@@ -1057,15 +1057,15 @@ func (inst *GraphviewDriver) renderControls() {
 		}
 	}
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("gv-fit"), c.Atoms().Text("fit").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-fit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
 			inst.requestOptions(SetGraphviewOptionsArgs{Fit: true})
 		}
-		if c.Button(ids.PrepareStr("gv-reset"), c.Atoms().Text("re-lay-out").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-reset"), c.Atoms().Text("Re-lay-out").Keep()).SendResp().HasPrimaryClicked() {
 			inst.requestOptions(SetGraphviewOptionsArgs{Relayout: true})
 		}
 		// Fast-forward is what a large graph wants instead of watching it
 		// converge: the steps run before the frame paints.
-		if c.Button(ids.PrepareStr("gv-ff"), c.Atoms().Text("settle").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-ff"), c.Atoms().Text("Settle").Keep()).SendResp().HasPrimaryClicked() {
 			inst.requestOptions(SetGraphviewOptionsArgs{Settle: true})
 		}
 		c.Checkbox(ids.PrepareStr("gv-paused"), inst.paused, "paused").SendRespVal(&inst.paused)

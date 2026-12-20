@@ -311,6 +311,7 @@ func auditEventReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row AuditEvent, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -426,6 +427,8 @@ func auditEventReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDomainCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "auditEventDomain").Int("got", symbolDomainCount).Errorf("slot symbol@auditEventDomain (field Domain) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDomainCount)
@@ -434,6 +437,8 @@ func auditEventReadRow[
 	if symbolDomainCount == 1 {
 		row.Domain = symbolDomainVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolActionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "auditEventAction").Int("got", symbolActionCount).Errorf("slot symbol@auditEventAction (field Action) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolActionCount)
@@ -442,6 +447,8 @@ func auditEventReadRow[
 	if symbolActionCount == 1 {
 		row.Action = symbolActionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolOutcomeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "auditEventOutcome").Int("got", symbolOutcomeCount).Errorf("slot symbol@auditEventOutcome (field Outcome) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOutcomeCount)
@@ -450,6 +457,8 @@ func auditEventReadRow[
 	if symbolOutcomeCount == 1 {
 		row.Outcome = symbolOutcomeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPrincipalByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "auditEventPrincipalBy").Int("got", symbolPrincipalByCount).Errorf("slot symbol@auditEventPrincipalBy (field PrincipalBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPrincipalByCount)
@@ -458,6 +467,8 @@ func auditEventReadRow[
 	if symbolPrincipalByCount == 1 {
 		row.PrincipalBy = symbolPrincipalByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPrincipalViaCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "auditEventPrincipalVia").Int("got", symbolPrincipalViaCount).Errorf("slot symbol@auditEventPrincipalVia (field PrincipalVia) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPrincipalViaCount)
@@ -475,6 +486,8 @@ func auditEventReadRow[
 	if symbolOriginByCount == 1 {
 		row.OriginBy = symbolOriginByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "auditEventPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@auditEventPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -501,6 +514,8 @@ func auditEventReadRow[
 	if symbolRetentionCount == 1 {
 		row.Retention = symbolRetentionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayPrincipalVal string
@@ -638,6 +653,11 @@ func auditEventReadRow[
 	if u64ArraySubjectCount == 1 {
 		row.Subject = u64ArraySubjectVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AuditEvent{}, false, nil
 	}
 	return
 }

@@ -1291,6 +1291,7 @@ func jobReadRow[
 	jobCallAttrs JobCallAttrs,
 	jobCallMembs JobCallMembs,
 ) (row Job, present bool, err error) {
+	mandatoryAbsent := false
 	// --- jobKind. ---
 	var jobKindKindVal string
 	var jobKindKindCount int
@@ -1316,6 +1317,8 @@ func jobReadRow[
 	if jobKindKindCount == 1 {
 		row.Kind = jobKindKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobSubject. ---
 	var jobSubjectSubjectVal string
@@ -1342,6 +1345,8 @@ func jobReadRow[
 	if jobSubjectSubjectCount == 1 {
 		row.Subject = jobSubjectSubjectVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobQueue. ---
 	var jobQueueQueueVal string
@@ -1368,6 +1373,8 @@ func jobReadRow[
 	if jobQueueQueueCount == 1 {
 		row.Queue = jobQueueQueueVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobPriority. ---
 	var jobPriorityPriorityVal uint32
@@ -1394,6 +1401,8 @@ func jobReadRow[
 	if jobPriorityPriorityCount == 1 {
 		row.Priority = jobPriorityPriorityVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobMaxAttempts. ---
 	var jobMaxAttemptsMaxAttemptsVal uint32
@@ -1420,6 +1429,8 @@ func jobReadRow[
 	if jobMaxAttemptsMaxAttemptsCount == 1 {
 		row.MaxAttempts = jobMaxAttemptsMaxAttemptsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobBackoff. ---
 	var jobBackoffBackoffVal string
@@ -1446,6 +1457,8 @@ func jobReadRow[
 	if jobBackoffBackoffCount == 1 {
 		row.Backoff = jobBackoffBackoffVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobBackoffBaseMs. ---
 	var jobBackoffBaseMsBackoffBaseMsVal uint64
@@ -1472,6 +1485,8 @@ func jobReadRow[
 	if jobBackoffBaseMsBackoffBaseMsCount == 1 {
 		row.BackoffBaseMs = jobBackoffBaseMsBackoffBaseMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobTimeoutMs. ---
 	var jobTimeoutMsTimeoutMsVal uint64
@@ -1498,6 +1513,8 @@ func jobReadRow[
 	if jobTimeoutMsTimeoutMsCount == 1 {
 		row.TimeoutMs = jobTimeoutMsTimeoutMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobOwnerApp. ---
 	var jobOwnerAppOwnerAppIdVal string
@@ -1524,6 +1541,8 @@ func jobReadRow[
 	if jobOwnerAppOwnerAppIdCount == 1 {
 		row.OwnerAppId = jobOwnerAppOwnerAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobRequesterRun. ---
 	var jobRequesterRunRequesterRunVal string
@@ -1550,6 +1569,8 @@ func jobReadRow[
 	if jobRequesterRunRequesterRunCount == 1 {
 		row.RequesterRun = jobRequesterRunRequesterRunVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobArgsKind. ---
 	var jobArgsKindArgsKindVal string
@@ -1576,6 +1597,8 @@ func jobReadRow[
 	if jobArgsKindArgsKindCount == 1 {
 		row.ArgsKind = jobArgsKindArgsKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobArgs. ---
 	var jobArgsArgsVal []byte
@@ -1604,6 +1627,8 @@ func jobReadRow[
 	if jobArgsArgsCount == 1 {
 		row.Args = jobArgsArgsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobState. ---
 	var jobStateStateVal string
@@ -1630,6 +1655,8 @@ func jobReadRow[
 	if jobStateStateCount == 1 {
 		row.State = jobStateStateVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobAttempt. ---
 	var jobAttemptAttemptVal uint32
@@ -1656,6 +1683,8 @@ func jobReadRow[
 	if jobAttemptAttemptCount == 1 {
 		row.Attempt = jobAttemptAttemptVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobRunAfter. ---
 	var jobRunAfterRunAfterVal time.Time
@@ -1682,6 +1711,8 @@ func jobReadRow[
 	if jobRunAfterRunAfterCount == 1 {
 		row.RunAfter = jobRunAfterRunAfterVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobWorkerRun. ---
 	var jobWorkerRunWorkerRunVal string
@@ -1708,6 +1739,8 @@ func jobReadRow[
 	if jobWorkerRunWorkerRunCount == 1 {
 		row.WorkerRun = jobWorkerRunWorkerRunVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobFinishedAt. ---
 	var jobFinishedAtFinishedAtVal time.Time
@@ -1734,6 +1767,8 @@ func jobReadRow[
 	if jobFinishedAtFinishedAtCount == 1 {
 		row.FinishedAt = jobFinishedAtFinishedAtVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobLastError. ---
 	var jobLastErrorLastErrorVal string
@@ -1760,6 +1795,8 @@ func jobReadRow[
 	if jobLastErrorLastErrorCount == 1 {
 		row.LastError = jobLastErrorLastErrorVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobTask. ---
 	var jobTaskTaskVal string
@@ -1786,6 +1823,8 @@ func jobReadRow[
 	if jobTaskTaskCount == 1 {
 		row.Task = jobTaskTaskVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobTaskEpoch. ---
 	var jobTaskEpochTaskEpochVal uint64
@@ -1812,6 +1851,8 @@ func jobReadRow[
 	if jobTaskEpochTaskEpochCount == 1 {
 		row.TaskEpoch = jobTaskEpochTaskEpochVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- jobCall. ---
 	var jobCallCallVal string
@@ -1838,6 +1879,11 @@ func jobReadRow[
 	if jobCallCallCount == 1 {
 		row.Call = jobCallCallVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Job{}, false, nil
 	}
 	return
 }

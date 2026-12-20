@@ -277,18 +277,18 @@ func (inst *App) renderConversationFacts() {
 			parts[0] += " (" + conv.notKept + ")"
 		}
 		if inst.coord != nil {
-			parts = append(parts, onOff("apps", conv.apps), onOff("questions", conv.questions), onOff("artefact", conv.artefact))
+			parts = append(parts, onOff("apps", conv.apps), onOff("questions", conv.questions), onOff("artefact", conv.artefact), onOff("sub-runs", conv.subruns))
 		}
 		for range c.HoverText(tipKeep).KeepIter() {
 			c.Label("Fixed at its first message: " + strings.Join(parts, " · ")).Wrap().Send()
 		}
 	} else {
-		c.Label("Not started: its first message fixes Keep, Apps, Questions and Artefact.").Wrap().Send()
+		c.Label("Not started: its first message fixes Keep, Apps, Questions, Artefact and Sub-runs.").Wrap().Send()
 	}
 	sectionhead.New("Model").Send()
 	switch {
 	case !inst.answered:
-		c.Label("asking the host for a model…").Send()
+		c.Label("Asking the host for a model…").Send()
 	case !inst.model.Configured:
 		c.Label("The host offers no model: " + inst.model.Reason).Wrap().Send()
 	default:

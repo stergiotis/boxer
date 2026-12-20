@@ -50,28 +50,32 @@ import (
 // Registered nodes (additions to egui2_definition_d_registered.go)
 // ---------------------------------------------------------------------------
 
+func eguiExtrasColumnMethods() *idl.MethodBuilder {
+	return idl.NewMethodBuilder().
+		BeginMethod("auto").
+		CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::auto();\n")).EndMethod().
+		BeginMethod("exact").Arg("width", ctabb.F32).
+		CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::exact(width);\n")).EndMethod().
+		BeginMethod("initial").Arg("width", ctabb.F32).
+		CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::initial(width);\n")).EndMethod().
+		BeginMethod("remainder").
+		CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::remainder();\n")).EndMethod().
+		BeginMethod("atLeast").Arg("minWidth", ctabb.F32).
+		CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.at_least(min_width);\n")).EndMethod().
+		BeginMethod("atMost").Arg("maxWidth", ctabb.F32).
+		CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.at_most(max_width);\n")).EndMethod().
+		BeginMethod("resizable").Arg("val", ctabb.B).
+		CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.resizable(val);\n")).EndMethod().
+		BeginMethod("clipContents").Arg("val", ctabb.B).
+		CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.clip(val);\n")).EndMethod()
+}
+
 func definitionsTableRegistered() []*ir.BuilderFactoryNode {
 	registered := make([]*ir.BuilderFactoryNode, 0, 8)
 
 	// tableColumn — accumulated column definition
 	registered = append(registered, idl.NewBuilderFactoryNode("tableColumn").
-		AddMethods(idl.NewMethodBuilder().
-			BeginMethod("auto").
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::auto();\n")).EndMethod().
-			BeginMethod("exact").Arg("width", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::exact(width);\n")).EndMethod().
-			BeginMethod("initial").Arg("width", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::initial(width);\n")).EndMethod().
-			BeginMethod("remainder").
-			CodeClientRust(rustClientCode("{{Instance}} = egui_extras::Column::remainder();\n")).EndMethod().
-			BeginMethod("atLeast").Arg("minWidth", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.at_least(min_width);\n")).EndMethod().
-			BeginMethod("atMost").Arg("maxWidth", ctabb.F32).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.at_most(max_width);\n")).EndMethod().
-			BeginMethod("resizable").Arg("val", ctabb.B).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.resizable(val);\n")).EndMethod().
-			BeginMethod("clipContents").Arg("val", ctabb.B).
-			CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.clip(val);\n")).EndMethod().
+		AddMethods(eguiExtrasColumnMethods().
 			// The column's text alignment, for its header and its cells:
 			// left unless said otherwise. egui_extras::Column carries no
 			// alignment, so it rides a register of its own beside the
@@ -226,9 +230,9 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	// the same id load() reads, so the push_id above covers both.
 	if let Some(epoch) = apply_widths_epoch {
 		let gid = {{Id}}.value();
-		if self.width_epochs.get(&gid).copied() != Some(epoch) {
+		if !self.width_epoch_matches(gid, epoch) {
 			builder.reset();
-			self.width_epochs.insert(gid, epoch);
+			self.set_width_epoch(gid, epoch);
 		}
 	}
 

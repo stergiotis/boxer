@@ -10,10 +10,12 @@ const (
 	FaceProportional FaceE = iota
 	// FaceMonospace is what PaintText draws in after Monospace().
 	FaceMonospace
+	// FaceBold is the bold proportional face.
+	FaceBold
 )
 
 // numFaces is the count of faces: a FaceE at or past it names none.
-const numFaces = 2
+const numFaces = 3
 
 // Font is a face at a size, the size in the points PaintText takes.
 type Font struct {
@@ -26,6 +28,9 @@ func Proportional(size float32) Font { return Font{Face: FaceProportional, Size:
 
 // Monospace is the monospace face at size.
 func Monospace(size float32) Font { return Font{Face: FaceMonospace, Size: size} }
+
+// Bold is the bold proportional face at size.
+func Bold(size float32) Font { return Font{Face: FaceBold, Size: size} }
 
 // FontMetrics are the measures of a face at a size that do not depend on
 // the text, in points. Ascent and Descent are distances from the alphabetic

@@ -51,11 +51,21 @@ func NewBoard(appId app.AppIdT, instance uint64, logger zerolog.Logger) (inst *B
 }
 
 // AppId is the app the board belongs to.
-func (inst *Board) AppId() (id app.AppIdT) { return inst.appId }
+func (inst *Board) AppId() (id app.AppIdT) {
+	if inst == nil {
+		return
+	}
+	return inst.appId
+}
 
 // Instance is the instance key the board belongs to; zero where the host
 // allocated none.
-func (inst *Board) Instance() (key uint64) { return inst.instance }
+func (inst *Board) Instance() (key uint64) {
+	if inst == nil {
+		return
+	}
+	return inst.instance
+}
 
 // Set replaces everything source published before with ps (ADR-0413 §SD2).
 // A call with no problems clears the source. Publishing the same view again

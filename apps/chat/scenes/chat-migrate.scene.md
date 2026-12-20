@@ -18,7 +18,7 @@ scene:
 
 # chat — migrating a conversation to the near lane
 
-ADR-0428 (proposed) §SD3, §SD4 and §SD7 on the headless host. The near lane
+ADR-0428 §SD3, §SD4 and §SD7 on the headless host. The near lane
 is the scripted model in
 [chat-migrate.script.jsonl](./chat-migrate.script.jsonl); the far lane is a
 host name that does not resolve, so a turn there fails as it does in an

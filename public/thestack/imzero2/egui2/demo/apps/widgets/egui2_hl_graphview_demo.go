@@ -52,10 +52,10 @@ func demoGraphviewWidth(ids *c.WidgetIdStack, key string) float32 {
 // the view's options.
 func (cm *gvCommon) controls(ids *c.WidgetIdStack, v *graphview.View) {
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("gv-fit-now"), c.Atoms().Text("fit now").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-fit-now"), c.Atoms().Text("Fit now").Keep()).SendResp().HasPrimaryClicked() {
 			v.FitNow()
 		}
-		if c.Button(ids.PrepareStr("gv-fit-sel"), c.Atoms().Text("fit to selection").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-fit-sel"), c.Atoms().Text("Fit to selection").Keep()).SendResp().HasPrimaryClicked() {
 			v.FitNodes(slices.Collect(v.SelectedNodes()))
 		}
 		c.Checkbox(ids.PrepareStr("gv-fit-always"), cm.fitAlways, "continuous fit").SendRespVal(&cm.fitAlways)
@@ -313,22 +313,22 @@ func demoGraphviewForce(ids *c.WidgetIdStack, st *graphviewForceState) {
 		st.nodeSet[0].Pinned, st.nodeSet[0].PinX, st.nodeSet[0].PinY = true, width/2, 200
 	}
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("gv-force-reset"), c.Atoms().Text("reset layout").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-force-reset"), c.Atoms().Text("Reset layout").Keep()).SendResp().HasPrimaryClicked() {
 			st.v.ResetLayout()
 		}
-		if c.Button(ids.PrepareStr("gv-force-ff"), c.Atoms().Text("fast-forward 200 steps").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-force-ff"), c.Atoms().Text("Fast-forward 200 steps").Keep()).SendResp().HasPrimaryClicked() {
 			st.v.FastForward(200)
 		}
 		// Save and restore: Positions is the bulk read, SetNodePosition and
 		// the programmatic selection the restore (ADR-0224 §SD12).
-		if c.Button(ids.PrepareStr("gv-force-save"), c.Atoms().Text("save layout + selection").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-force-save"), c.Atoms().Text("Save layout + selection").Keep()).SendResp().HasPrimaryClicked() {
 			st.savedPos = make(map[uint64][2]float32, st.v.Metrics().NodeCount)
 			for id, p := range st.v.Positions() {
 				st.savedPos[id] = p
 			}
 			st.savedSel = slices.Collect(st.v.SelectedNodes())
 		}
-		if st.savedPos != nil && c.Button(ids.PrepareStr("gv-force-restore"), c.Atoms().Text(fmt.Sprintf("restore (%d nodes, %d selected)", len(st.savedPos), len(st.savedSel))).Keep()).SendResp().HasPrimaryClicked() {
+		if st.savedPos != nil && c.Button(ids.PrepareStr("gv-force-restore"), c.Atoms().Text(fmt.Sprintf("Restore (%d nodes, %d selected)", len(st.savedPos), len(st.savedSel))).Keep()).SendResp().HasPrimaryClicked() {
 			for id, p := range st.savedPos {
 				st.v.SetNodePosition(id, p[0], p[1])
 			}
@@ -583,19 +583,19 @@ func demoGraphviewExplore(ids *c.WidgetIdStack, st *graphviewExploreState) {
 	c.SliderF64(ids.PrepareStr("gv-x-tail"), st.tail, 1, 4).Text("tail radius (older focus nodes)").SendRespVal(&st.tail)
 	for range c.Horizontal().KeepIter() {
 		c.Checkbox(ids.PrepareStr("gv-x-radial"), st.radial, "radial layout around the focus nodes (else force-directed)").SendRespVal(&st.radial)
-		if c.Button(ids.PrepareStr("gv-x-reset"), c.Atoms().Text("reset exploration").Keep()).SendResp().HasPrimaryClicked() || wasMode != st.mode {
+		if c.Button(ids.PrepareStr("gv-x-reset"), c.Atoms().Text("Reset exploration").Keep()).SendResp().HasPrimaryClicked() || wasMode != st.mode {
 			st.applyMode()
 			st.nv.Reset()
 			st.v.ResetLayout()
 		}
 		if hidden := st.nv.HiddenNodes(); len(hidden) > 0 {
-			if c.Button(ids.PrepareStr("gv-x-unhide"), c.Atoms().Text(fmt.Sprintf("show %d hidden", len(hidden))).Keep()).SendResp().HasPrimaryClicked() {
+			if c.Button(ids.PrepareStr("gv-x-unhide"), c.Atoms().Text(fmt.Sprintf("Show %d hidden", len(hidden))).Keep()).SendResp().HasPrimaryClicked() {
 				for _, id := range slices.Clone(hidden) {
 					st.nv.Show(id)
 				}
 			}
 		}
-		if c.Button(ids.PrepareStr("gv-x-second"), c.Atoms().Text("show #151 (second component)").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("gv-x-second"), c.Atoms().Text("Show #151 (second component)").Keep()).SendResp().HasPrimaryClicked() {
 			st.nv.Show(demoExploreNodes + 1)
 			if st.mode == nav.ModeFocus {
 				st.nv.Focus(demoExploreNodes+1, 1)

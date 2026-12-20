@@ -141,16 +141,27 @@ func (inst *Chrome) renderTaskItems(key uint64, wt windowTask, ids *c.WidgetIdSt
 		c.Label("Mode").Send()
 		for _, m := range AllModes {
 			id := ids.PrepareStr("agent-mode-" + t.id + "-" + strconv.FormatUint(key, 10) + "-" + m.String())
-			if c.SelectableLabel(id, wt.mode == m, m.String()).SendResp().HasPrimaryClicked() && m != wt.mode {
-				if m >= ModeSuggest && busy {
-					continue
+			disabled := m >= ModeSuggest && busy
+			draw := func() {
+				for range c.EnabledUi(!disabled).KeepIter() {
+					if c.SelectableLabel(id, wt.mode == m, m.String()).SendResp().HasPrimaryClicked() && m != wt.mode && !disabled {
+						svc.setMode(t, key, m)
+					}
 				}
-				svc.setMode(t, key, m)
+			}
+			if disabled {
+				for range c.HoverText("Another task suggests or acts here; this one may only observe.").KeepIter() {
+					draw()
+				}
+			} else {
+				draw()
 			}
 		}
 	}
 	if busy {
-		c.Label("Another task suggests or acts here; this one may only observe").Send()
+		for rt := range c.RichTextLabel("Another task suggests or acts here; this one may only observe.") {
+			rt.Small().Weak()
+		}
 	}
 	inst.renderProposals(key, t, ids)
 	inst.renderUndo(key, t, ids)
@@ -174,8 +185,8 @@ func (inst *Chrome) renderTaskItems(key uint64, wt windowTask, ids *c.WidgetIdSt
 	}
 }
 
-// renderProposals lists the task's suggestions in window key with their
-// Accept and Reject.
+// renderProposals lists the task's suggestions in window key through the
+// shared decision widget (Decision D3).
 func (inst *Chrome) renderProposals(key uint64, t *task, ids *c.WidgetIdStack) {
 	svc := inst.svc
 	svc.mu.Lock()
@@ -187,14 +198,12 @@ func (inst *Chrome) renderProposals(key uint64, t *task, ids *c.WidgetIdStack) {
 	}
 	svc.mu.Unlock()
 	for _, p := range mine {
-		for range c.HorizontalTop().KeepIter() {
-			c.Label("proposed: " + p.rec.spec.Summary + " (" + p.rec.spec.Name + ")").Send()
-			if c.Button(ids.PrepareStr("agent-accept-"+t.id+"-"+p.rec.key), c.Atoms().Text("Accept").Keep()).SendResp().HasPrimaryClicked() {
-				svc.accept(p)
-			}
-			if c.Button(ids.PrepareStr("agent-reject-"+t.id+"-"+p.rec.key), c.Atoms().Text("Reject").Keep()).SendResp().HasPrimaryClicked() {
-				svc.rejectProposal(p)
-			}
+		confirm, decline := inst.renderConfirmationBody(p, 1, ids)
+		switch {
+		case confirm:
+			svc.accept(p)
+		case decline:
+			svc.rejectProposal(p)
 		}
 	}
 }
@@ -430,15 +439,25 @@ func (inst *Chrome) renderConfirmation(p proposalRef, waiting int, ids *c.Widget
 func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, ids *c.WidgetIdStack) (confirm bool, decline bool) {
 	svc := inst.svc
 	rec := p.rec
+	consequential := rec.proposal != nil && rec.proposal.confirm
 	who := svc.display(p.t.actor) + " (window " + strconv.FormatUint(p.t.actorInstance, 10) + ")"
+	title := who + " proposes to " + rec.spec.Summary + " (" + rec.spec.Name + ") in window " +
+		strconv.FormatUint(rec.instance, 10) + "."
+	follows := []string{"Accepting runs this command in the window."}
+	affirmLabel, declineLabel := "Accept", "Reject"
+	if consequential {
+		title = who + " asks to " + rec.spec.Summary + " (" + rec.spec.Name + ") in window " +
+			strconv.FormatUint(rec.instance, 10) + "."
+		follows = []string{"This writes outside the app and cannot be undone from here."}
+		affirmLabel, declineLabel = "Confirm", "Decline"
+	}
 	in := decision.Input{
 		Ids:      ids,
 		ScopeKey: "agent-confirm-decision-" + rec.key,
 		Origin:   decision.OriginRequest,
 		Unframed: true,
-		Title: who + " asks to " + rec.spec.Summary + " (" + rec.spec.Name + ") in window " +
-			strconv.FormatUint(rec.instance, 10) + ".",
-		Follows: []string{"This writes outside the app and cannot be undone from here."},
+		Title:    title,
+		Follows:  follows,
 		// The person confirms what the call carries, so the arguments come
 		// before the options.
 		Form: func() {
@@ -450,12 +469,12 @@ func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, ids *c.Wi
 			})
 		},
 		Options: []decision.Option{
-			{Key: "confirm", Label: "Confirm", Role: decision.RoleAffirm, Destroys: true},
-			{Key: "decline", Label: "Decline", Role: decision.RoleDecline},
+			{Key: "confirm", Label: affirmLabel, Role: decision.RoleAffirm, Destroys: consequential},
+			{Key: "decline", Label: declineLabel, Role: decision.RoleDecline},
 		},
 	}
-	if svc.Unattended() {
-		in.Follows = append(in.Follows, "The host runs unattended, and still asks a person to confirm every change outside the app (ADR-0298).")
+	if consequential && svc.Unattended() {
+		in.Follows = append(in.Follows, "The host runs unattended, and still asks a person to confirm every change outside the app.")
 	}
 	if waiting > 1 {
 		in.Notes = append(in.Notes, decision.Note{Text: strconv.Itoa(waiting-1) + " more waiting", Tone: styletokens.ToneNeutral})
@@ -516,7 +535,7 @@ func (inst *Chrome) renderRequest(r *request, windows []windowRow, waiting int, 
 	left := svc.leftToPerson(r)
 	svc.mu.Unlock()
 	if left != "" {
-		in.Notes = append(in.Notes, decision.Note{Text: "The host runs unattended and left this to you: " + left + " (ADR-0298).", Tone: styletokens.ToneInfo})
+		in.Notes = append(in.Notes, decision.Note{Text: "The host runs unattended and left this to you: " + left + ".", Tone: styletokens.ToneInfo})
 	}
 	if taintedConv {
 		in.Notes = append(in.Notes, decision.Note{Text: "This conversation has read untrusted content: what the model writes may have been steered by it.", Tone: styletokens.ToneWarning})
@@ -773,6 +792,8 @@ func destinationText(d string) string {
 		return "fetch over HTTP from " + rest
 	case "llm":
 		return "call a model service"
+	case "notify":
+		return "let " + rest + " notify this conversation"
 	}
 	return d
 }

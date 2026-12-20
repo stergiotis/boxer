@@ -216,19 +216,19 @@ LIMIT 10
 ### after CanonicalizeFull
 
 ```sql
-SELECT "id:id" AS "id", "arrayElement"("symbol:value", 1) AS "event_type", "arrayStringConcat"("text:text", ' | ') AS "text_payload", "arrayFilter"("w" -> "w" IN "array"('quietly', 'union'), "text:wordBag") AS "matched_tokens" FROM "facts" WHERE "hasAny"("text:wordBag", "array"('quietly', 'union')) LIMIT 10
+SELECT "id:id" AS "id", "arrayElement"("symbol:value", 1) AS "event_type", "arrayStringConcat"("text:text", ' | ') AS "text_payload", "arrayFilter"("w" -> "w" IN "tuple"('quietly', 'union'), "text:wordBag") AS "matched_tokens" FROM "facts" WHERE "hasAny"("text:wordBag", "array"('quietly', 'union')) LIMIT 10
 ```
 
 ### after QualifyTables
 
 ```sql
-SELECT "id:id" AS "id", "arrayElement"("symbol:value", 1) AS "event_type", "arrayStringConcat"("text:text", ' | ') AS "text_payload", "arrayFilter"("w" -> "w" IN "array"('quietly', 'union'), "text:wordBag") AS "matched_tokens" FROM "anchor"."facts" WHERE "hasAny"("text:wordBag", "array"('quietly', 'union')) LIMIT 10
+SELECT "id:id" AS "id", "arrayElement"("symbol:value", 1) AS "event_type", "arrayStringConcat"("text:text", ' | ') AS "text_payload", "arrayFilter"("w" -> "w" IN "tuple"('quietly', 'union'), "text:wordBag") AS "matched_tokens" FROM "anchor"."facts" WHERE "hasAny"("text:wordBag", "array"('quietly', 'union')) LIMIT 10
 ```
 
 ### after ResolveColumnNames
 
 ```sql
-SELECT "id:id:u64:47::0:" AS "id", "arrayElement"("tv:symbol:value:val:s:124::I:0::data", 1) AS "event_type", "arrayStringConcat"("tv:text:text:val:s::::0::", ' | ') AS "text_payload", "arrayFilter"("w" -> "w" IN "array"('quietly', 'union'), "tv:text:wordBag:val:sh::::0::") AS "matched_tokens" FROM "anchor"."facts" WHERE "hasAny"("tv:text:wordBag:val:sh::::0::", "array"('quietly', 'union')) LIMIT 10
+SELECT "id:id:u64:47::0:" AS "id", "arrayElement"("tv:symbol:value:val:s:124::I:0::data", 1) AS "event_type", "arrayStringConcat"("tv:text:text:val:s::::0::", ' | ') AS "text_payload", "arrayFilter"("w" -> "w" IN "tuple"('quietly', 'union'), "tv:text:wordBag:val:sh::::0::") AS "matched_tokens" FROM "anchor"."facts" WHERE "hasAny"("tv:text:wordBag:val:sh::::0::", "array"('quietly', 'union')) LIMIT 10
 ```
 
 ## card_anchor_dql_query4.sql

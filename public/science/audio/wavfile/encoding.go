@@ -3,10 +3,16 @@ package wavfile
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
+
+// ErrUnsupportedFormatTag is wrapped when a WAVE container names a format tag
+// or extensible sub-format GUID outside the uncompressed PCM and IEEE-float
+// subset this package decodes directly.
+var ErrUnsupportedFormatTag = errors.New("unsupported wave format tag")
 
 // EncodingE is how one sample is laid out inside the data chunk.
 type EncodingE uint8
@@ -98,13 +104,13 @@ func subFormatTag(guid []byte) (tag uint16, err error) {
 	if [12]byte(guid[4:16]) != ksDataFormatSubtypeSuffix {
 		return 0, eb.Build().
 			Str("subFormat", guidString(guid)).
-			Errorf("sub-format guid is not a ksdataformat subtype")
+			Errorf("sub-format guid is not a ksdataformat subtype: %w", ErrUnsupportedFormatTag)
 	}
 	v := binary.LittleEndian.Uint32(guid[0:4])
 	if v > uint32(^uint16(0)) {
 		return 0, eb.Build().
 			Str("subFormat", guidString(guid)).
-			Errorf("sub-format guid does not name a 16-bit format tag")
+			Errorf("sub-format guid does not name a 16-bit format tag: %w", ErrUnsupportedFormatTag)
 	}
 	return uint16(v), nil
 }
@@ -137,5 +143,6 @@ func validateSampleFormat(enc EncodingE, bits uint16) (err error) {
 	}
 	return eb.Build().
 		Str("encoding", enc.String()).
-		Uint16("bitsPerSample", bits).Stringer("enc", enc).Errorf("unsupported sample width for this encoding")
+		Uint16("bitsPerSample", bits).
+		Errorf("unsupported sample width for this encoding")
 }

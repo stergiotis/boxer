@@ -138,6 +138,9 @@ func AssembleNodes(in Input) (nodes []Node) {
 	// Observed: hosts, processes, their marks, listeners.
 	for _, obs := range in.Observations {
 		add(Node{Kind: NodeKindHost, Key: HostKey(obs.Host), Host: obs.Host, Origin: OriginObserved, Source: SourceProc})
+		if obs.Snap == nil {
+			continue
+		}
 		for i := range obs.Snap.Procs {
 			p := &obs.Snap.Procs[i]
 			add(Node{Kind: NodeKindProc, Key: ProcKey(p.PID), Host: obs.Host, Origin: OriginObserved, Source: SourceProc})
@@ -167,7 +170,10 @@ func nodeLess(a, b Node) bool {
 	if a.Host != b.Host {
 		return a.Host < b.Host
 	}
-	return a.Origin < b.Origin
+	if a.Origin != b.Origin {
+		return a.Origin < b.Origin
+	}
+	return a.Source < b.Source
 }
 
 // AssembleEdges builds the deduplicated, deterministically-ordered edge
@@ -209,6 +215,9 @@ func AssembleEdges(in Input) (edges []Edge) {
 
 	// Observed: process containment, ancestry, and listeners.
 	for _, obs := range in.Observations {
+		if obs.Snap == nil {
+			continue
+		}
 		for i := range obs.Snap.Procs {
 			p := &obs.Snap.Procs[i]
 			if p.Component != "" {
@@ -242,5 +251,11 @@ func edgeLess(a, b Edge) bool {
 	if a.DstKey != b.DstKey {
 		return a.DstKey < b.DstKey
 	}
-	return a.Host < b.Host
+	if a.Host != b.Host {
+		return a.Host < b.Host
+	}
+	if a.Origin != b.Origin {
+		return a.Origin < b.Origin
+	}
+	return a.Source < b.Source
 }

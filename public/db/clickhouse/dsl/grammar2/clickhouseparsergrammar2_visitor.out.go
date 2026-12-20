@@ -331,6 +331,9 @@ type ClickHouseParserGrammar2Visitor interface {
 	// Visit a parse tree produced by ClickHouseParserGrammar2#paramSlot.
 	VisitParamSlot(ctx *ParamSlotContext) interface{}
 
+	// Visit a parse tree produced by ClickHouseParserGrammar2#paramSlotName.
+	VisitParamSlotName(ctx *ParamSlotNameContext) interface{}
+
 	// Visit a parse tree produced by ClickHouseParserGrammar2#floatingLiteral.
 	VisitFloatingLiteral(ctx *FloatingLiteralContext) interface{}
 
@@ -342,6 +345,9 @@ type ClickHouseParserGrammar2Visitor interface {
 
 	// Visit a parse tree produced by ClickHouseParserGrammar2#interval.
 	VisitInterval(ctx *IntervalContext) interface{}
+
+	// Visit a parse tree produced by ClickHouseParserGrammar2#keyword.
+	VisitKeyword(ctx *KeywordContext) interface{}
 
 	// Visit a parse tree produced by ClickHouseParserGrammar2#alias.
 	VisitAlias(ctx *AliasContext) interface{}

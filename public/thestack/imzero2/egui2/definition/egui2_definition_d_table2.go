@@ -478,8 +478,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		let state_id = egui_table::TableState::id(child_ui, egui::IdSalt::new({{Id}}));
 
 		if let Some(epoch) = apply_widths_epoch {
-			let seen = delegate.inner.interpreter.width_epochs.get(&table_gid).copied();
-			if seen != Some(epoch) {
+			if !delegate.inner.interpreter.width_epoch_matches(table_gid, epoch) {
 				// Seeding TableState does two things at once, and both are
 				// wanted. egui_table copies col_widths over each column's
 				// current width before laying out (table.rs:390), so ours
@@ -495,10 +494,14 @@ if {{EguiUiOptionalOuter}}.is_some() {
 						// crate rather than from whatever integer is in hand;
 						// see etable_widths.rs, which asserts the match.
 						st.col_widths.insert(egui::Id::new(idx), *wpt);
+					} else {
+						// 0.0 means autofit: clear any stale dragged width so
+						// egui_table re-derives the column's width.
+						st.col_widths.remove(&egui::Id::new(idx));
 					}
 				}
 				st.store(child_ui.ctx(), state_id);
-				delegate.inner.interpreter.width_epochs.insert(table_gid, epoch);
+				delegate.inner.interpreter.set_width_epoch(table_gid, epoch);
 			}
 		}
 

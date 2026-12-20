@@ -95,3 +95,24 @@ func TestAssemblerIsChunkingInvariant(t *testing.T) {
 		require.Equal(t, append([]float32{}, samples...), dst)
 	})
 }
+
+func TestAssemblerSplitCarryDoesNotCopyLargeChunk(t *testing.T) {
+	const count = 1 << 16
+	want := make([]float32, count)
+	for i := range want {
+		want[i] = float32(i%97) / 97
+	}
+	raw := appendF32LE(nil, want)
+
+	var asm f32Assembler
+	dst := make([]float32, count)
+	n := asm.Decode(raw[:3], dst)
+	require.Equal(t, 0, n)
+	require.Equal(t, 3, asm.Pending())
+
+	n += asm.Decode(raw[3:], dst[n:])
+	require.Equal(t, count, n)
+	require.Equal(t, want, dst)
+	require.Zero(t, asm.Pending())
+	require.LessOrEqual(t, cap(asm.carry), 16, "split carry must not grow to absorb the incoming chunk")
+}

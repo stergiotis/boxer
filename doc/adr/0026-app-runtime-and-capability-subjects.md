@@ -359,6 +359,58 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 
 ## Updates
 
+### 2026-12-19 — §SD7: `fs.appdata.delete`, and a quota per data area
+
+The data areas of the 2026-09-28 entry have a sixth operation, `delete`,
+which removes one file and answers "no such file" for a missing one. Each
+area also has a byte quota (`DefaultMaxAppDataBytes`, or
+`Service.SetMaxAppDataBytes`): a write or append that would take the area
+past it is refused, and one that does not make the area larger never is.
+
+### 2026-12-18 — retire unwired `capbroker`, legacy grant codecs, and `natsbus.Provider`
+
+Four zero-importer prototype packages (`public/keelson/runtime/capbroker`,
+`public/keelson/runtime/codec/grantrequest`,
+`public/keelson/runtime/codec/grantreply`, and
+`public/keelson/runtime/codec/capabilitygrant`) and the unwired
+`natsbus.Provider` (`public/keelson/runtime/natsbus/provider.go`) were removed.
+In-process capability enforcement and host brokers live on `inprocbus` and
+`runtime/agent`; `natsbus` remains the cross-process client for telemetry
+planes (`sysmetricsbus`, `coveragebus`, and downstream plane publishers).
+The append-only `vdd` membership declarations remain untouched.
+
+### 2026-12-19 — §SD10: `capslock` Powerbox-strict default, subpackage attribution, and custom baselines
+
+Powerbox-strict evaluation is now the default in `public/keelson/security/capslock`:
+direct stdlib `CAPABILITY_FILES` and `CAPABILITY_NETWORK` calls in app code
+evaluate as `StatusHardFail` even when the app declares broker subject caps
+(`runtime.fs.*`, `runtime.net.*`, `runtime.ch.*`), since broker-mediated calls
+are already transitive. The four existing call sites across `apps/*`
+(`mdedit`/`FILES`, `notebook`/`NETWORK`, `play`/`FILES`, `play`/`NETWORK`) are
+audited in `baseline.go` with call-site reasons; `Options.AllowLegacyBrokerExcuse`
+(or `--powerbox-strict=false`) preserves the legacy mapping where needed.
+
+`capslock` also attributes direct stdlib capabilities from an app's internal
+helper subpackages (`<appPkg>/...` not owned by a more specific registered app)
+to the owning app, closing the 1-hop helper-package blind spot, and exports
+`CompareToBaselineWith` so downstream hosts can run the gate against their own
+baselines.
+
+### 2026-12-18 — §SD10: `capslock` decoupled from `apps/*`; opt-in `PowerboxStrict` mode
+
+The 33 side-effect imports of boxer's own `apps/*` moved out of the library
+package `public/keelson/security/capslock/check.go` into `apps_boxer_test.go`
+(for `scripts/ci/lint/capslock.sh`) and `public/app/commands/capslock/apps_boxer.go`
+(for `./boxer.sh capslock`). Downstream repositories can now import
+`public/keelson/security/capslock` without pulling in boxer's app tree.
+
+`capslock.Options.PowerboxStrict` was also added: when enabled, direct stdlib
+`CAPABILITY_FILES` and `CAPABILITY_NETWORK` calls from app packages evaluate as
+`StatusHardFail` rather than being excused by broker subject caps (`runtime.fs.*`,
+`runtime.net.*`, `runtime.ch.*`), since broker-mediated calls are already
+transitive. The default stays off for boxer's own baseline until existing direct
+`os`/`net/http` call sites in `apps/*` are audited against `baseline.go`.
+
 ### 2026-11-09 — the run id travels as `BOXER_RUN_ID`
 
 `runinfo.EnvVar` and the Rust `runinfo::ENV_VAR` are renamed from

@@ -647,3 +647,71 @@ func TestMemStoreLaneReadOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, polled, 1, "the poll sees the default queue only")
 }
+
+func TestBackoffOfZeroAttemptDoesNotUnderflow(t *testing.T) {
+	j := watchbillstore.Job{
+		Attempt:       0,
+		Backoff:       watchbillstore.BackoffExponential,
+		BackoffBaseMs: 1000,
+	}
+	assert.Equal(t, time.Second, backoffOf(j), "Attempt==0 must not uint32-underflow into maxBackoff")
+}
+
+func TestFillHonoursPerKindMaxWorkers(t *testing.T) {
+	f := newFixture(t, "run-a", func(c *Config) { c.MaxWorkers = 1 })
+	f.blocking.Store(true)
+	// Register a second kind so total free across kinds is 2 while each kind has MaxWorkers == 1.
+	require.NoError(t, f.reg.Register(HandlerFunc{
+		KindName: "test.other",
+		RunFunc:  func(context.Context, watchbillstore.Job, task.HandleI) error { return nil },
+	}))
+
+	id1 := f.enqueue(t, Request{})
+	id2 := f.enqueue(t, Request{})
+
+	var wg sync.WaitGroup
+	require.NoError(t, f.w.Tick(context.Background(), &wg))
+	require.Eventually(t, func() bool { return f.running.Load() == 1 }, time.Second, time.Millisecond)
+
+	// Only one test.kind job may be running even though test.other also has 1 free slot.
+	j1, j2 := f.job(t, id1), f.job(t, id2)
+	running := 0
+	queued := 0
+	for _, j := range []watchbillstore.Job{j1, j2} {
+		if j.State == watchbillstore.StateRunning {
+			running++
+		} else if j.State == watchbillstore.StateQueued {
+			queued++
+		}
+	}
+	assert.Equal(t, 1, running, "per-kind MaxWorkers=1 must not be bypassed by another kind's free slots")
+	assert.Equal(t, 1, queued)
+
+	f.blocking.Store(false)
+	close(f.release)
+	wg.Wait()
+}
+
+func TestDoubleClaimAndDuplicateCancelIdempotency(t *testing.T) {
+	s := NewMemStore()
+	id, err := Enqueue(context.Background(), s, Request{Kind: "test.kind", RunAfter: t0})
+	require.NoError(t, err)
+
+	_, won1, err := s.Claim(context.Background(), id, "run-a", t0)
+	require.NoError(t, err)
+	assert.True(t, won1)
+
+	// Calling Claim a second time for the same workerRun on an already-running job must not report won.
+	_, won2, err := s.Claim(context.Background(), id, "run-a", t0)
+	require.NoError(t, err)
+	assert.False(t, won2)
+
+	// Two RequestCancel calls on a running job must yield exactly one ok=true winner.
+	ok1, err := RequestCancel(context.Background(), s, id, "someone", "", t0)
+	require.NoError(t, err)
+	assert.True(t, ok1)
+
+	ok2, err := RequestCancel(context.Background(), s, id, "someone-else", "", t0)
+	require.NoError(t, err)
+	assert.False(t, ok2)
+}

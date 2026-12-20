@@ -12,7 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 )
 
-// The window's side of a migration (ADR-0428 (proposed) §SD3, §SD4): the
+// The window's side of a migration (ADR-0428 §SD3, §SD4): the
 // badge that always says the content's tier and which lane may receive it,
 // the act in the Conversation menu and beside the lane's name in the
 // inspector, and the panel under the bar that says what it involves before
@@ -32,6 +32,7 @@ type migrateAsk struct {
 const (
 	tipMigrate       = "Let the other model go on with this conversation. A panel says first what that involves."
 	tipMigrateFixed  = "This window's author set its lane, so its conversations do not migrate."
+	tipMigrateBound  = "The app that started this conversation set its lane, so it does not migrate."
 	tipMigrateNot    = "Available once the conversation has had a turn and while it takes messages."
 	tipMigrateDo     = "Your next message goes to the other lane."
 	tipMigrateResend = "Migrate, and send the message that was not answered again"
@@ -42,8 +43,8 @@ const (
 // laneAhead is the lane the next message goes to as far as the window
 // knows: a pin, or the lane the conversation is on.
 func (inst *App) laneAhead() string {
-	if inst.preset != nil && inst.preset.Lane != "" {
-		return inst.preset.Lane
+	if pin := inst.fixedLane(); pin != "" {
+		return pin
 	}
 	if inst.lanePin != "" {
 		return inst.lanePin
@@ -69,6 +70,8 @@ func (inst *App) migrationOffer() (to string, why string, offered bool) {
 	switch {
 	case inst.preset != nil && inst.preset.Lane != "":
 		why = tipMigrateFixed
+	case inst.conv.boundLane != "":
+		why = tipMigrateBound
 	case !inst.conv.started || inst.coord.laneNow() == "" || inst.conv.stranded || inst.conv.ended != "" || (inst.deleting != "" && inst.deleting == inst.conv.id):
 		why = tipMigrateNot
 	}
@@ -171,16 +174,22 @@ func tierTip(f labelFacts, lanes []laneRow) string {
 }
 
 // renderTier is the conversation's sensitivity, from its first message on.
+// On single-lane ordinary chats (TLP:CLEAR and not confined), it stays in the
+// state chip's inspector rather than cluttering the top bar.
 func (inst *App) renderTier() {
 	if !inst.conv.started {
 		return
 	}
 	f := inst.coord.labelFacts()
+	lanes := inst.coord.lanesNow()
+	if !f.confined && f.tier <= agentrun.TierClear && len(lanes) < 2 {
+		return
+	}
 	text, tone := "TLP:"+f.tier.String(), badge.ToneNeutral
 	if f.confined {
 		text, tone = text+" · confined", badge.ToneWarning
 	}
-	badge.New(inst.ids.PrepareStr("tier"), text).Tone(tone).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tierTip(f, inst.coord.lanesNow())).Send()
+	badge.New(inst.ids.PrepareStr("tier"), text).Tone(tone).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip(tierTip(f, lanes)).Send()
 }
 
 // renderMigration is the open panel, or the line that says the next
@@ -194,7 +203,7 @@ func (inst *App) renderMigration() (drawn bool) {
 		inst.migrating = nil
 	}
 	from, to, ok := inst.pendingMigration()
-	if !ok || (inst.preset != nil && inst.preset.Lane != "") {
+	if !ok || inst.fixedLane() != "" {
 		return false
 	}
 	for range c.HorizontalWrapped().KeepIter() {

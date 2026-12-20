@@ -257,8 +257,17 @@ func runFingerprint(profile string, confined agentrun.TierE, preset string) stri
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Fingerprint is the digest of the profile's values and of the prompt
-// book and tools it names (promptFingerprint); the id is not in it.
+// ProseDigest is the digest of the host's prompt book prose and tool
+// descriptions. It is recorded for audit and informational resume notices
+// without stranding existing runs when wording is refined (ADR-0308/ADR-0310 Update).
+func (inst ProfileT) ProseDigest() string {
+	return promptFingerprint()
+}
+
+// Fingerprint is the structural resume-compatibility digest of the profile's
+// values, seam topology, and tool parameter schemas; the id and prompt/tool
+// prose are outside it so wording improvements never strand saved runs
+// (ADR-0308/ADR-0310 Update).
 func (inst ProfileT) Fingerprint() string {
 	h := blake3.New(32, nil)
 	w := func(parts ...string) {
@@ -267,26 +276,28 @@ func (inst ProfileT) Fingerprint() string {
 			_, _ = h.Write([]byte{0})
 		}
 	}
-	w("prompts", promptFingerprint(), inst.PromptBook)
-	// The subrun tool is outside the profile's fingerprint (ADR-0412
-	// §SD5): a run with sub-runs on folds it in (subrunFingerprint). The
-	// clock's tool is written below, by a profile that offers it. The
-	// texts' tools are folded in for a run whose artefact takes texts
-	// (textsFingerprint, ADR-0422 §SD3).
-	tools := make([]string, 0, len(inst.Tools))
+	w("prompt_book", inst.PromptBook)
+	// Per-run opt-in tools (subrun, clock, textRead) are folded in only
+	// when enabled for the profile or run; each tool contributes its name
+	// and parameter JSON schema, never its prose description.
+	toolParts := make([]string, 0, 1+2*len(inst.Tools))
+	toolParts = append(toolParts, "tools")
 	for _, name := range inst.Tools {
-		if spec := lookupTool(name); name != "subrun" && name != clockToolName && (spec == nil || spec.group != toolGroupTextRead) {
-			tools = append(tools, name)
+		spec := lookupTool(name)
+		if name == "subrun" || name == clockToolName || (spec != nil && spec.group == toolGroupTextRead) {
+			continue
+		}
+		toolParts = append(toolParts, name)
+		if spec != nil {
+			toolParts = append(toolParts, string(spec.params))
 		}
 	}
-	w(append([]string{"tools"}, tools...)...)
+	w(toolParts...)
 	w(append([]string{"inject"}, inst.Inject...)...)
 	w(append([]string{"configure"}, inst.Configure...)...)
 	w(append([]string{"recover"}, inst.Recover...)...)
 	w("toolmode", inst.ToolMode)
 	w(append([]string{"stop"}, inst.Stop...)...)
-	// The slot the retired route field wrote, kept empty so the
-	// fingerprints written under it hold.
 	w("route", "")
 	w("rounds", strconv.Itoa(inst.RoundsMin), strconv.Itoa(inst.RoundsMax))
 	w("pixels", inst.PixelsMax, strconv.FormatBool(inst.PixelsLocalRequired))
@@ -295,50 +306,32 @@ func (inst ProfileT) Fingerprint() string {
 	c := inst.Compact
 	w("compact", strconv.Itoa(inst.CompactTriggerPercent), strconv.FormatInt(inst.CompactContextFloor, 10), strconv.Itoa(c.KeepTurns), strconv.Itoa(c.PinBytes), strconv.Itoa(c.ElideMinBytes),
 		strconv.FormatInt(c.SummaryTokens, 10), strconv.FormatInt(c.TailTokens, 10), strconv.FormatInt(c.RoundMarginTokens, 10), strconv.Itoa(c.KeepRounds))
-	// The target is written only where it is not the built-in one, so the
-	// runs written before a profile had a target resume under the default
-	// profile: their compact entries stand as written, and the cuts made
-	// from here on go down to the target.
 	if inst.CompactTargetPercent != defaultCompactTargetPercent {
 		w("compact_target", strconv.Itoa(inst.CompactTargetPercent))
 	}
-	// Likewise the reserve the trigger's raise stops short of: the runs
-	// written when the trigger was a share of the whole context resume
-	// under the default profile and compact later from here on.
 	if inst.CompactReserveTokens != defaultCompactReserveTokens {
 		w("compact_reserve", strconv.FormatInt(inst.CompactReserveTokens, 10))
 	}
 	w(append([]string{"supersede", strconv.Itoa(inst.SupersedeBatchBytes)}, inst.SupersededReads...)...)
-	// A capability that is off leaves the fingerprint unchanged (ADR-0410
-	// §SD11): the lane rules are written only when one is not near.
 	if inst.LaneRule != harness.LaneRuleNear || inst.ChatletLaneRule != harness.LaneRuleNear {
 		w("lanes", inst.LaneRule, inst.ChatletLaneRule)
 	}
-	// Likewise the note of a turn's duration: its step and its wording,
-	// only when it is told.
 	if inst.ElapsedStep > 0 {
-		w("elapsed", inst.ElapsedStep.String(), elapsedNote(inst.ElapsedStep, inst.ElapsedStep))
+		w("elapsed", inst.ElapsedStep.String())
 	}
-	// And the clock: its tool as the model sees it and the wording of the
-	// note a turn starts with, only when offered.
 	if inst.Clock {
 		if spec := lookupTool(clockToolName); spec != nil {
-			w("clock", spec.description, string(spec.params), turnTimeNote(time.Unix(0, 0).UTC(), time.Hour, tellTerms{clock: true}, 0))
+			w("clock", string(spec.params))
 		}
 	}
-	// And the turn's budget: its length and the wording it is told in.
 	if b := inst.TurnBudget; b > 0 {
-		w("turn_budget", b.String(), turnTimeNote(time.Unix(0, 0).UTC(), 0, tellTerms{step: inst.ElapsedStep, budget: b, clock: inst.Clock}, 0),
-			usageNote(b/2, inst.ElapsedStep, b, false), usageNote(b, inst.ElapsedStep, b, true), usageNote(b-b/dueShare, inst.ElapsedStep, b, true))
+		w("turn_budget", b.String())
 	}
-	// And the rounds told as the turn works: the step and the wording.
 	if n := inst.RoundsStep; n > 0 {
-		t := tellTerms{step: inst.ElapsedStep, budget: inst.TurnBudget, roundsStep: n, clock: inst.Clock}
-		w("rounds_step", strconv.Itoa(n), turnTimeNote(time.Unix(0, 0).UTC(), 0, t, 100), budgetsNote(0, tellTerms{roundsStep: n}, 50, 100), budgetsNote(0, tellTerms{roundsStep: n}, 95, 100))
+		w("rounds_step", strconv.Itoa(n))
 	}
-	// And the calls asked again after a cut: how many and the wording.
 	if n := inst.CutRetries; n > 0 {
-		w("cut_retries", strconv.Itoa(n), cutNote(4096, false), cutNote(0, false), cutNote(4096, true))
+		w("cut_retries", strconv.Itoa(n))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -483,7 +476,7 @@ func (inst *coordinator) profileRef() (profile string, route string) {
 func (inst ProfileT) fields() map[string]string {
 	c := inst.Compact
 	return map[string]string{
-		"prompt_book": inst.PromptBook, "tools": strings.Join(inst.Tools, ","),
+		"prompt_book": inst.PromptBook, "prose_digest": inst.ProseDigest(), "tools": strings.Join(inst.Tools, ","),
 		"inject": strings.Join(inst.Inject, ","), "configure": strings.Join(inst.Configure, ","), "recover": strings.Join(inst.Recover, ","),
 		"tool_mode": inst.ToolMode, "stop": strings.Join(inst.Stop, ","), "lane_rule": inst.LaneRule, "chatlet_lane_rule": inst.ChatletLaneRule,
 		"rounds_min": strconv.Itoa(inst.RoundsMin), "rounds_max": strconv.Itoa(inst.RoundsMax),

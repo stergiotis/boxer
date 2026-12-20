@@ -12,7 +12,7 @@ func AppendError(errsIn []error, err error) (errsOut []error) {
 		errsOut = append(errsIn, err)
 		return
 	}
-	if errsIn[l-1] != err {
+	if !sameError(errsIn[l-1], err) {
 		errsOut = append(errsIn, err)
 	}
 	return

@@ -662,21 +662,31 @@ func emitSlotWrite(b *strings.Builder, indent string, c *sigCase, s *slotPlan) (
 			return
 		}
 		in := indent + "\t"
-		if len(sec.containerArgs) > 1 {
-			first := c.columns[sec.containerArgs[0]].decScratch
-			if _, err = fmt.Fprintf(b, "%snElem := len(inst.%s)\n", in, first); err != nil {
+		emitContainerLenCheck := func(args []int, nVar string) (err error) {
+			if len(args) <= 1 {
 				return
 			}
-			for _, k := range sec.containerArgs[1:] {
-				_, err = fmt.Fprintf(b, `%sif l := len(inst.%s); l != nElem {
-%s	err = eb.Build().Str("section", %q).Int("length", l).Int("want", nElem).Errorf("the section's container columns differ in length: %%w", cwruntime.ErrCoContainerLength)
+			first := c.columns[args[0]].decScratch
+			if _, err = fmt.Fprintf(b, "%s%s := len(inst.%s)\n", in, nVar, first); err != nil {
+				return
+			}
+			for _, k := range args[1:] {
+				_, err = fmt.Fprintf(b, `%sif l := len(inst.%s); l != %s {
+%s	err = eb.Build().Str("section", %q).Int("length", l).Int("want", %s).Errorf("the section's container columns differ in length: %%w", cwruntime.ErrCoContainerLength)
 %s	return
 %s}
-`, in, c.columns[k].decScratch, in, string(sec.name), in, in)
+`, in, c.columns[k].decScratch, nVar, in, string(sec.name), nVar, in, in)
 				if err != nil {
 					return
 				}
 			}
+			return
+		}
+		if err = emitContainerLenCheck(sec.haContainerArgs, "nHaElem"); err != nil {
+			return
+		}
+		if err = emitContainerLenCheck(sec.setContainerArgs, "nSetElem"); err != nil {
+			return
 		}
 		args := make([]string, 0, len(sec.scalarArgs))
 		for _, k := range sec.scalarArgs {
@@ -685,28 +695,31 @@ func emitSlotWrite(b *strings.Builder, indent string, c *sigCase, s *slotPlan) (
 		if _, err = fmt.Fprintf(b, "%sat := inst.dml.%s().BeginAttribute(%s)\n", in, sec.dmlGetter, strings.Join(args, ", ")); err != nil {
 			return
 		}
-		switch len(sec.containerArgs) {
-		case 0:
-		case 1:
-			_, err = fmt.Fprintf(b, `%sfor _, v := range inst.%s {
+		emitContainerLoop := func(cArgs []int, addMethod string, nVar string) (err error) {
+			switch len(cArgs) {
+			case 0:
+			case 1:
+				_, err = fmt.Fprintf(b, `%sfor _, v := range inst.%s {
 %s	at.%s(v)
 %s}
-`, in, c.columns[sec.containerArgs[0]].decScratch, in, sec.containerAdd, in)
-			if err != nil {
-				return
-			}
-		default:
-			elems := make([]string, 0, len(sec.containerArgs))
-			for _, k := range sec.containerArgs {
-				elems = append(elems, "inst."+c.columns[k].decScratch+"[i]")
-			}
-			_, err = fmt.Fprintf(b, `%sfor i := 0; i < nElem; i++ {
+`, in, c.columns[cArgs[0]].decScratch, in, addMethod, in)
+			default:
+				elems := make([]string, 0, len(cArgs))
+				for _, k := range cArgs {
+					elems = append(elems, "inst."+c.columns[k].decScratch+"[i]")
+				}
+				_, err = fmt.Fprintf(b, `%sfor i := 0; i < %s; i++ {
 %s	at.%s(%s)
 %s}
-`, in, in, sec.containerAdd, strings.Join(elems, ", "), in)
-			if err != nil {
-				return
+`, in, nVar, in, addMethod, strings.Join(elems, ", "), in)
 			}
+			return
+		}
+		if err = emitContainerLoop(sec.haContainerArgs, sec.haContainerAdd, "nHaElem"); err != nil {
+			return
+		}
+		if err = emitContainerLoop(sec.setContainerArgs, sec.setContainerAdd, "nSetElem"); err != nil {
+			return
 		}
 		if _, err = fmt.Fprintf(b, "%sfor _, m := range inst.view.Groups[%d] {\n", in, g); err != nil {
 			return

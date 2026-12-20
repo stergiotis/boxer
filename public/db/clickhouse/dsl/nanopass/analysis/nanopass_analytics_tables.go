@@ -14,16 +14,31 @@ type TableRef struct {
 
 // ExtractTables walks the CST and returns all table references found in
 // TableIdentifier nodes, with names decoded (quoting removed). Column
-// qualifiers are ColumnQualifier nodes and are not reported. The walk is
-// purely syntactic: CTE references look like table references and ARE
-// included — resolve against nanopass.BuildScopes (TableSource.IsCTE) when
-// real tables must be distinguished.
+// qualifiers (ColumnQualifier) and qualified-star prefixes (`m.*`) are not
+// reported. The walk is purely syntactic: CTE references and INSERT targets
+// look like table references and ARE included — resolve against
+// nanopass.BuildScopes (TableSource.IsCTE) when real read tables must be
+// distinguished.
+//
+// A name on the right of an IN is not among them, though the server may read
+// it as a table: see [InOperandTables].
 func ExtractTables(pr *nanopass.ParseResult) (refs []TableRef) {
+	if !isGrammar1Tree(pr) {
+		return
+	}
 	nodes := nanopass.FindAll(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		// Column qualifiers ("t1" in "t1.id") are a columnQualifier node, not a
-		// tableIdentifier, so they never match here.
-		_, ok := ctx.(*grammar1.TableIdentifierContext)
-		return ok
+		// Column qualifiers ("t1" in "t1.id") are ColumnQualifier nodes.
+		// Qualified-star prefixes ("m" in "m.*") reuse TableIdentifier in the
+		// grammar, so exclude TableIdentifier nodes under asterisk contexts.
+		tid, ok := ctx.(*grammar1.TableIdentifierContext)
+		if !ok {
+			return false
+		}
+		switch tid.GetParent().(type) {
+		case *grammar1.ColumnsExprAsteriskContext, *grammar1.ColumnExprAsteriskContext:
+			return false
+		}
+		return true
 	})
 	refs = make([]TableRef, 0, len(nodes))
 	for _, n := range nodes {

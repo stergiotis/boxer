@@ -14,13 +14,14 @@ import (
 // Builder fills a [Store] from an image's rows, top to bottom. It is used
 // from one goroutine; the store it fills may be read from any.
 type Builder struct {
-	s      *Store
-	band   []rows   // level 0: the rows of the band being gathered
-	acc    [][]rows // acc[k][3*i+j]: level k's rows of plane i, j = mean, min, max
-	accRow []int    // the tile row of each level being gathered
-	added  int      // rows added so far
-	digest *imaging.Digest
-	opts   Options
+	s          *Store
+	band       []rows   // level 0: the rows of the band being gathered
+	acc        [][]rows // acc[k][3*i+j]: level k's rows of plane i, j = mean, min, max
+	accRow     []int    // the tile row of each level being gathered
+	added      int      // rows added so far
+	digest     *imaging.Digest
+	presetHash *[32]byte // set by FromImage to reuse the source image's already-computed digest
+	opts       Options
 }
 
 // Options adjust a build.
@@ -86,7 +87,7 @@ func NewBuilder(width, height int, model imaging.ColorModelE, kind imaging.Sampl
 	if opts.HasInvalid {
 		// The kind must hold the value exactly, as a plane's declaration
 		// requires; a one-sample plane checks it.
-		r := rows{kind: kind, w: 1, inv: opts.Invalid, hasInv: true}
+		r := newRows(kind, 1, opts.Invalid, true)
 		r.alloc(1)
 		if _, err = r.take(); err != nil {
 			return nil, err
@@ -101,8 +102,13 @@ func NewBuilder(width, height int, model imaging.ColorModelE, kind imaging.Sampl
 	tr := make([]imaging.ValueTransform, n)
 	for i := range tr {
 		tr[i] = imaging.IdentityTransform
-		if i < len(transforms) && transforms[i].Scale != 0 {
-			tr[i] = transforms[i]
+		if i < len(transforms) {
+			t := transforms[i]
+			if t.Scale == 0 || math.IsNaN(t.Scale) || math.IsInf(t.Scale, 0) || math.IsNaN(t.Offset) || math.IsInf(t.Offset, 0) {
+				return nil, eb.Build().Int("plane", i).Float64("scale", t.Scale).Float64("offset", t.Offset).
+					Errorf("value transform needs a finite, non-zero scale and a finite offset")
+			}
+			tr[i] = t
 		}
 	}
 	s := &Store{width: width, height: height, model: model, kind: kind, transforms: tr, reduced: reduced,
@@ -123,13 +129,13 @@ func NewBuilder(width, height int, model imaging.ColorModelE, kind imaging.Sampl
 	b = &Builder{s: s, band: make([]rows, n), acc: make([][]rows, reduced+1), accRow: make([]int, reduced+1),
 		digest: imaging.NewDigest(model, kind, width, height), opts: opts}
 	for i := range b.band {
-		b.band[i] = rows{kind: kind, w: width, inv: opts.Invalid, hasInv: s.declares(i)}
+		b.band[i] = newRows(kind, width, opts.Invalid, s.declares(i))
 	}
 	for k := 1; k <= reduced; k++ {
 		w, _ := levels.Size(width, height, k)
 		b.acc[k] = make([]rows, 3*n)
 		for j := range b.acc[k] {
-			b.acc[k][j] = rows{kind: kind, w: w, inv: opts.Invalid, hasInv: s.declares(j / 3)}
+			b.acc[k][j] = newRows(kind, w, opts.Invalid, s.declares(j/3))
 		}
 	}
 	return b, nil
@@ -157,6 +163,15 @@ func (inst *Builder) Add(r imaging.Image) error {
 // produces, without assembling an image around it.
 func (inst *Builder) AddPlanes(planes []imaging.Plane) error {
 	s := inst.s
+	s.mu.Lock()
+	failed, finished := s.err, s.finished
+	s.mu.Unlock()
+	if failed != nil {
+		return failed
+	}
+	if finished {
+		return eb.Build().Errorf("store is already finished")
+	}
 	if len(planes) != s.model.PlaneCount() {
 		return eb.Build().Int("planes", len(planes)).Stringer("model", s.model).Errorf("rows do not match the image being built")
 	}
@@ -184,7 +199,9 @@ func (inst *Builder) AddPlanes(planes []imaging.Plane) error {
 	}
 	for i := range s.model.PlaneCount() {
 		p := planes[i]
-		inst.digest.WritePlane(i, p)
+		if inst.presetHash == nil {
+			inst.digest.WritePlane(i, p)
+		}
 		if lo, hi, ok := p.StoredRange(); ok {
 			s.mu.Lock()
 			s.lo[i], s.hi[i], s.ok[i] = min(s.lo[i], lo), max(s.hi[i], hi), true
@@ -214,6 +231,15 @@ func (inst *Builder) AddPlanes(planes []imaging.Plane) error {
 // finished with the digest of its samples.
 func (inst *Builder) Finish() error {
 	s := inst.s
+	s.mu.Lock()
+	failed, finished := s.err, s.finished
+	s.mu.Unlock()
+	if failed != nil {
+		return failed
+	}
+	if finished {
+		return nil
+	}
 	if inst.added != s.height {
 		err := eb.Build().Int("rows", inst.added).Int("height", s.height).Errorf("image ended before its last row")
 		inst.Fail(err)
@@ -221,12 +247,24 @@ func (inst *Builder) Finish() error {
 	}
 	if inst.band[0].count() > 0 {
 		if err := inst.flushBand(); err != nil {
+			inst.Fail(err)
 			return err
 		}
 	}
+	var sum [32]byte
+	if inst.presetHash != nil {
+		sum = *inst.presetHash
+	} else {
+		sum = inst.digest.Sum()
+	}
 	s.mu.Lock()
+	if s.err != nil {
+		err := s.err
+		s.mu.Unlock()
+		return err
+	}
 	s.finished = true
-	s.prov.SampleHash = inst.digest.Sum()
+	s.prov.SampleHash = sum
 	inst.wakeLocked()
 	s.mu.Unlock()
 	return nil
@@ -237,7 +275,7 @@ func (inst *Builder) Finish() error {
 func (inst *Builder) Fail(err error) {
 	s := inst.s
 	s.mu.Lock()
-	if s.err == nil {
+	if s.err == nil && !s.finished {
 		s.err = err
 	}
 	inst.wakeLocked()
@@ -264,7 +302,7 @@ func (inst *Builder) flushBand() (err error) {
 			return err
 		}
 	}
-	band, err := imaging.NewImage(s.model, planes, imaging.Provenance{})
+	band, err := imaging.NewImageWithoutHash(s.model, planes, imaging.Provenance{})
 	if err != nil {
 		return err
 	}
@@ -277,9 +315,11 @@ func (inst *Builder) flushBand() (err error) {
 			if ps[i], err = cut(planes[i], x0, x1); err != nil {
 				return err
 			}
-			ps[i], _ = ps[i].WithTransform(s.transforms[i])
+			if ps[i], err = ps[i].WithTransform(s.transforms[i]); err != nil {
+				return err
+			}
 		}
-		if tiles0[col].Mean, err = imaging.NewImage(s.model, ps, imaging.Provenance{}); err != nil {
+		if tiles0[col].Mean, err = imaging.NewImageWithoutHash(s.model, ps, imaging.Provenance{}); err != nil {
 			return err
 		}
 	}
@@ -330,17 +370,23 @@ func (inst *Builder) flushLevel(k int) (err error) {
 			if means[i], err = cut(whole[i][0], x0, x1); err != nil {
 				return err
 			}
-			means[i], _ = means[i].WithTransform(s.transforms[i])
+			if means[i], err = means[i].WithTransform(s.transforms[i]); err != nil {
+				return err
+			}
 			if t.Min[i], err = cut(whole[i][1], x0, x1); err != nil {
 				return err
 			}
 			if t.Max[i], err = cut(whole[i][2], x0, x1); err != nil {
 				return err
 			}
-			t.Min[i], _ = t.Min[i].WithTransform(s.transforms[i])
-			t.Max[i], _ = t.Max[i].WithTransform(s.transforms[i])
+			if t.Min[i], err = t.Min[i].WithTransform(s.transforms[i]); err != nil {
+				return err
+			}
+			if t.Max[i], err = t.Max[i].WithTransform(s.transforms[i]); err != nil {
+				return err
+			}
 		}
-		if t.Mean, err = imaging.NewImage(s.model, means, imaging.Provenance{}); err != nil {
+		if t.Mean, err = imaging.NewImageWithoutHash(s.model, means, imaging.Provenance{}); err != nil {
 			return err
 		}
 		tiles[col] = t
@@ -393,7 +439,7 @@ func reduceBand(band imaging.Image, count int) (out []levels.Level, err error) {
 				return nil, err
 			}
 		}
-		if lv.Mean, err = imaging.NewImage(band.Model(), means, imaging.Provenance{}); err != nil {
+		if lv.Mean, err = imaging.NewImageWithoutHash(band.Model(), means, imaging.Provenance{}); err != nil {
 			return nil, err
 		}
 		out[k-1] = lv
@@ -426,27 +472,30 @@ func FromImage(ctx context.Context, img imaging.Image, opts Options) (s *Store, 
 	if err != nil {
 		return nil, err
 	}
+	h := img.Hash()
+	b.presetHash = &h
+	planes := make([]imaging.Plane, img.PlaneCount())
 	for y := 0; y < img.Height(); y += Size {
 		if err = ctx.Err(); err != nil {
 			b.Fail(err)
 			return nil, err
 		}
 		y1 := min(y+Size, img.Height())
-		planes := make([]imaging.Plane, img.PlaneCount())
 		for i := range planes {
 			if planes[i], err = rowsOf(img.Plane(i), y, y1); err != nil {
+				b.Fail(err)
 				return nil, err
 			}
 		}
-		band, berr := imaging.NewImage(img.Model(), planes, imaging.Provenance{})
-		if berr != nil {
-			return nil, berr
-		}
-		if err = b.Add(band); err != nil {
+		if err = b.AddPlanes(planes); err != nil {
+			b.Fail(err)
 			return nil, err
 		}
 	}
-	return b.Store(), b.Finish()
+	if err = b.Finish(); err != nil {
+		return nil, err
+	}
+	return b.Store(), nil
 }
 
 // rowsOf is rows [y0, y1) of p as a plane, sharing its samples, declaring

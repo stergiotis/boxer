@@ -204,11 +204,11 @@ func (inst *PlayApp) renderTableGroupPicker(schema *arrow.Schema, visCols []int)
 	}
 	c.AddSpace(gap)
 	all := tableGroupAll
-	if c.Button(ids.PrepareStr("table-group-expand"), c.Atoms().Text("expand all").Keep()).Small().
+	if c.Button(ids.PrepareStr("table-group-expand"), c.Atoms().Text("Expand all").Keep()).Small().
 		SendResp().HasPrimaryClicked() {
 		inst.requestTableOptions(SetTableOptionsArgs{Expand: &all})
 	}
-	if c.Button(ids.PrepareStr("table-group-collapse"), c.Atoms().Text("collapse all").Keep()).Small().
+	if c.Button(ids.PrepareStr("table-group-collapse"), c.Atoms().Text("Collapse all").Keep()).Small().
 		SendResp().HasPrimaryClicked() {
 		inst.requestTableOptions(SetTableOptionsArgs{Collapse: &all})
 	}

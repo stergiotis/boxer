@@ -154,61 +154,59 @@ const (
 	FuncProcIdRequestRepaintAfter                 FuncProcIdE = FuncProcIdOffset + 146
 	FuncProcIdRequestScreenshot                   FuncProcIdE = FuncProcIdOffset + 147
 	FuncProcIdRequestScreenshotRect               FuncProcIdE = FuncProcIdOffset + 148
-	FuncProcIdScalarSize                          FuncProcIdE = FuncProcIdOffset + 149
-	FuncProcIdScope                               FuncProcIdE = FuncProcIdOffset + 150
-	FuncProcIdScrollArea                          FuncProcIdE = FuncProcIdOffset + 151
-	FuncProcIdScrollToCursor                      FuncProcIdE = FuncProcIdOffset + 152
-	FuncProcIdScrollingTexture                    FuncProcIdE = FuncProcIdOffset + 153
-	FuncProcIdScrollingTextureRelease             FuncProcIdE = FuncProcIdOffset + 154
-	FuncProcIdSelectableLabel                     FuncProcIdE = FuncProcIdOffset + 155
-	FuncProcIdSeparator                           FuncProcIdE = FuncProcIdOffset + 156
-	FuncProcIdSetAnimationFreeze                  FuncProcIdE = FuncProcIdOffset + 157
-	FuncProcIdSetIdsDensity                       FuncProcIdE = FuncProcIdOffset + 158
-	FuncProcIdSetVideoPipeline                    FuncProcIdE = FuncProcIdOffset + 159
-	FuncProcIdSetWindowCollapsed                  FuncProcIdE = FuncProcIdOffset + 160
-	FuncProcIdShowDebugTools                      FuncProcIdE = FuncProcIdOffset + 161
-	FuncProcIdSliderF64                           FuncProcIdE = FuncProcIdOffset + 162
-	FuncProcIdSliderI64                           FuncProcIdE = FuncProcIdOffset + 163
-	FuncProcIdSliderU64                           FuncProcIdE = FuncProcIdOffset + 164
-	FuncProcIdSpinner                             FuncProcIdE = FuncProcIdOffset + 165
-	FuncProcIdStyledSections                      FuncProcIdE = FuncProcIdOffset + 166
-	FuncProcIdSurrenderFocus                      FuncProcIdE = FuncProcIdOffset + 167
-	FuncProcIdTable                               FuncProcIdE = FuncProcIdOffset + 168
-	FuncProcIdTableCellRichText                   FuncProcIdE = FuncProcIdOffset + 169
-	FuncProcIdTableCellText                       FuncProcIdE = FuncProcIdOffset + 170
-	FuncProcIdTableColumn                         FuncProcIdE = FuncProcIdOffset + 171
-	FuncProcIdTableHeaderText                     FuncProcIdE = FuncProcIdOffset + 172
-	FuncProcIdTextEdit                            FuncProcIdE = FuncProcIdOffset + 173
-	FuncProcIdTimeRangePicker                     FuncProcIdE = FuncProcIdOffset + 174
-	FuncProcIdTintedScope                         FuncProcIdE = FuncProcIdOffset + 175
-	FuncProcIdUiClipToMaxRect                     FuncProcIdE = FuncProcIdOffset + 176
-	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 177
-	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 178
-	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 179
-	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 180
-	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 181
-	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 182
-	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 183
-	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 184
-	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 185
-	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 186
-	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 187
-	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 188
-	FuncProcIdVectorSize                          FuncProcIdE = FuncProcIdOffset + 189
-	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 190
-	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 191
-	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 192
-	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 193
-	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 194
-	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 195
-	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 196
-	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 197
+	FuncProcIdScope                               FuncProcIdE = FuncProcIdOffset + 149
+	FuncProcIdScrollArea                          FuncProcIdE = FuncProcIdOffset + 150
+	FuncProcIdScrollToCursor                      FuncProcIdE = FuncProcIdOffset + 151
+	FuncProcIdScrollingTexture                    FuncProcIdE = FuncProcIdOffset + 152
+	FuncProcIdScrollingTextureRelease             FuncProcIdE = FuncProcIdOffset + 153
+	FuncProcIdSelectableLabel                     FuncProcIdE = FuncProcIdOffset + 154
+	FuncProcIdSeparator                           FuncProcIdE = FuncProcIdOffset + 155
+	FuncProcIdSetAnimationFreeze                  FuncProcIdE = FuncProcIdOffset + 156
+	FuncProcIdSetIdsDensity                       FuncProcIdE = FuncProcIdOffset + 157
+	FuncProcIdSetVideoPipeline                    FuncProcIdE = FuncProcIdOffset + 158
+	FuncProcIdSetWindowCollapsed                  FuncProcIdE = FuncProcIdOffset + 159
+	FuncProcIdShowDebugTools                      FuncProcIdE = FuncProcIdOffset + 160
+	FuncProcIdSliderF64                           FuncProcIdE = FuncProcIdOffset + 161
+	FuncProcIdSliderI64                           FuncProcIdE = FuncProcIdOffset + 162
+	FuncProcIdSliderU64                           FuncProcIdE = FuncProcIdOffset + 163
+	FuncProcIdSpinner                             FuncProcIdE = FuncProcIdOffset + 164
+	FuncProcIdStyledSections                      FuncProcIdE = FuncProcIdOffset + 165
+	FuncProcIdSurrenderFocus                      FuncProcIdE = FuncProcIdOffset + 166
+	FuncProcIdTable                               FuncProcIdE = FuncProcIdOffset + 167
+	FuncProcIdTableCellRichText                   FuncProcIdE = FuncProcIdOffset + 168
+	FuncProcIdTableCellText                       FuncProcIdE = FuncProcIdOffset + 169
+	FuncProcIdTableColumn                         FuncProcIdE = FuncProcIdOffset + 170
+	FuncProcIdTableHeaderText                     FuncProcIdE = FuncProcIdOffset + 171
+	FuncProcIdTextEdit                            FuncProcIdE = FuncProcIdOffset + 172
+	FuncProcIdTimeRangePicker                     FuncProcIdE = FuncProcIdOffset + 173
+	FuncProcIdTintedScope                         FuncProcIdE = FuncProcIdOffset + 174
+	FuncProcIdUiClipToMaxRect                     FuncProcIdE = FuncProcIdOffset + 175
+	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 176
+	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 177
+	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 178
+	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 179
+	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 180
+	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 181
+	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 182
+	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 183
+	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 184
+	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 185
+	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 186
+	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 187
+	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 188
+	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 189
+	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 190
+	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 191
+	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 192
+	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 193
+	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 194
+	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 195
 )
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0xc1487e62e3ee5eb3
+const IdlFingerprint uint64 = 0x74bfdf0c2c84718f
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -691,13 +689,6 @@ const (
 )
 
 const (
-	ScalarSizeMethodIdBuild ScalarSizeMethodIdE = 0
-
-	ScalarSizeMethodIdAvailableWidth  ScalarSizeMethodIdE = 1
-	ScalarSizeMethodIdAvailableHeight ScalarSizeMethodIdE = 2
-)
-
-const (
 	ScrollAreaMethodIdBuild ScrollAreaMethodIdE = 0
 
 	ScrollAreaMethodIdHscroll           ScrollAreaMethodIdE = 1
@@ -894,12 +885,6 @@ const (
 	UiWithLayoutMethodIdCrossAlignCenter   UiWithLayoutMethodIdE = 8
 	UiWithLayoutMethodIdCrossAlignMax      UiWithLayoutMethodIdE = 9
 	UiWithLayoutMethodIdCrossJustify       UiWithLayoutMethodIdE = 10
-)
-
-const (
-	VectorSizeMethodIdBuild VectorSizeMethodIdE = 0
-
-	VectorSizeMethodIdAvailableSize VectorSizeMethodIdE = 1
 )
 
 const (

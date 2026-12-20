@@ -423,6 +423,7 @@ func mdCodeBlockReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row MdCodeBlock, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -458,6 +459,8 @@ func mdCodeBlockReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolLanguageCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdCodeLanguage").Int("got", symbolLanguageCount).Errorf("slot symbol@mdCodeLanguage (field Language) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolLanguageCount)
@@ -466,6 +469,8 @@ func mdCodeBlockReadRow[
 	if symbolLanguageCount == 1 {
 		row.Language = symbolLanguageVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -492,6 +497,8 @@ func mdCodeBlockReadRow[
 	if foreignKeyDocCount == 1 {
 		row.Doc = foreignKeyDocVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -524,6 +531,8 @@ func mdCodeBlockReadRow[
 	if blobArrayDocHashCount == 1 {
 		row.DocHash = blobArrayDocHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -596,6 +605,8 @@ func mdCodeBlockReadRow[
 	if u64ArrayOrdinalCount == 1 {
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdCodeLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdCodeLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -604,6 +615,8 @@ func mdCodeBlockReadRow[
 	if u64ArrayLineCount == 1 {
 		row.Line = u64ArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdCodeSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdCodeSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -621,6 +634,8 @@ func mdCodeBlockReadRow[
 	if u64ArrayLinesCount == 1 {
 		row.Lines = u64ArrayLinesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayInfoVal string
@@ -651,6 +666,8 @@ func mdCodeBlockReadRow[
 	if stringArrayInfoCount == 1 {
 		row.Info = stringArrayInfoVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayContentVal string
@@ -681,6 +698,11 @@ func mdCodeBlockReadRow[
 	if textArrayContentCount == 1 {
 		row.Content = textArrayContentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return MdCodeBlock{}, false, nil
 	}
 	return
 }

@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-28
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0412: Sub-runs — a fresh-context run the harness starts for the model, inside the conversation's window, under a narrowed grant
 
@@ -56,16 +54,16 @@ We will give the coordinator a tool, `subrun`, that hands a **brief** to a
 **sub-run**: a new journal run in the same window and process. The sub-run
 starts from a fresh context and is linked on its run row to the call that
 started it. It runs on a lane chosen as in
-[ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
-(proposed), under a task derived from the parent's grant that can only narrow
-it, and within limits of its own. Its result returns through ADR-0358: a
-pending outcome, then `completed`, then a note, then a wake. Parent and
-sub-runs share one state, the conversation's artefact, under its
-base-revision rule. A sub-run ends when its window or conversation does. That
-is the answer for this record to the question of authority after the window
-closes: there is no after.
+[ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md),
+under a task derived from the parent's grant that can only narrow it, and
+within limits of its own. Its result returns through ADR-0358: a pending
+outcome, then `completed`, then a note, then a wake. Parent and sub-runs share
+one state, the conversation's artefact, under its base-revision rule. A
+sub-run ends when its window or conversation does. That is the answer for this
+record to the question of authority after the window closes: there is no
+after.
 
-### SD1 — The tool
+### SD1 — The tool ✓
 
 `subrun` is a tool in the coordinator's registry, in a group that is offered
 only when sub-runs are on for the conversation. For the plain chat that is a
@@ -84,22 +82,23 @@ The tool takes:
 
 The schema is written by hand beside the tool, as the coordinator's other
 tools' are. The tool is not an `OperationSpec`, because the coordinator's
-tools are not operation specs yet (ADR-0315 §SD1, deferred there).
+tools are not operation specs (ADR-0315 §SD1, deferred).
 
 The call waits for the call wait of ADR-0358 §SD3. A sub-run that ends within
 it answers directly: its answer is the call's result. One still working is
 `pending`. Either way the sub-run's end is recorded the same (SD6).
 
-### SD2 — A sub-run is a run of its own, linked on its row
+### SD2 — A sub-run is a run of its own, linked on its row ✓
 
 The run row gains `ParentRun` and `ParentKey`: the parent's run and the key of
-the `subrun` call. Both are immutable and enter the run's digest seed beside
-its conversation and owner, so a sub-run cannot be moved to another parent
-later. A run without a parent seeds as it did. The sub-run's conversation id
-is derived from the parent's and the key, so its trail rows sort under the
-parent even where the journal is not joined. Its owner app and coordinator
-window are the parent's. The conversation list does not show it, and it is
-reached from the parent's transcript.
+the `subrun` call. Both are immutable — `agentrun/service.go` preserves them
+across run updates — and enter the run's digest seed beside its conversation
+and owner, so a sub-run cannot be moved to another parent later. A run without
+a parent seeds as it did. The sub-run's conversation id is derived from the
+parent's and the key, so its trail rows sort under the parent even where the
+journal is not joined. Its owner app and coordinator window are the parent's.
+The conversation list does not show it, and it is reached from the parent's
+transcript.
 
 `Entry.Parent` is not used. Each run has one writer
 ([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md)
@@ -108,18 +107,23 @@ the parent's run would interleave several writers in one chain of ordinals,
 and a fresh context would require the projection to exclude most of the run
 it reads.
 
-### SD3 — A fresh context: the sub-run's journal and nothing else
+### SD3 — A fresh context: the sub-run's journal and nothing else ✓
 
 A sub-run's projection reads only its own entries. It begins with:
 
-- the sections of a prompt book the harness keeps for sub-runs;
+- constant prompt sections the chat keeps for each kind (not editable prompt-book
+  documents);
 - the tools entry for its tool set (SD4);
+- the host's snapshot note on the shared artefact (except for `consult`, which
+  holds no artefact);
 - the brief.
 
 The brief is a new entry kind, `brief`, which takes the next ordinal of the
 closed enum. It projects in the user role. It carries the writer metadata of
 ADR-0311 §SD4, naming the parent run, turn and ordinal that wrote it, and the
-parent's label at the moment of the hand-off.
+parent's label at the moment of the hand-off; because it was written in another
+run, the projection marks it as recalled under ADR-0311 §SD4's re-entry rule
+(in both the Go fold and its SQL twin).
 
 A new kind is needed because neither existing kind fits:
 
@@ -132,7 +136,7 @@ A new kind is needed because neither existing kind fits:
 The chatlet's own section is not in the sub-run (Deferred). The brief is what
 the worker knows.
 
-### SD4 — Authority: a derived task that only narrows
+### SD4 — Authority: a derived task that only narrows ✓
 
 The dispatcher gains `runtime.agent.derive`. The coordinator presents the
 parent's handle, and the host makes a child task that the parent's grant
@@ -141,23 +145,22 @@ contains:
 - the same actor instance and conversation;
 - the parent's entries. On them only operations of class query are allowed,
   and only those whose fork class is `read-shared`;
-- no destination at all: a read-shared query answers from the window's
-  snapshot and reaches nothing a destination admits, so the narrowest grant
-  that works holds none; in particular no `notify:<app>` destination, which
-  would make the child a second listener whose copies nobody reads, and the
-  dispatcher skips a derived task when it delivers a notification, as a
-  second guard;
+- no destination at all on shared windows: a read-shared query answers from
+  the window's snapshot and reaches nothing a destination admits, so the
+  narrowest grant that works holds none; in particular no `notify:<app>`
+  destination, which would make the child a second listener whose copies
+  nobody reads, and the dispatcher skips a derived task when it delivers a
+  notification, as a second guard;
 - calls counted against both the child's budget and the parent's;
 - a deadline no later than the parent's;
 - revocation whenever the parent's epoch moves.
 
-**A second step, M2.** A child derived with windows open — the `subrun`
-tool's `windows: open`, which a chatlet must allow (SD12) — may also launch
-the apps the parent may launch. It holds no launch entries of its own: the
-entry, its mode and its count are the parent's, so each launch is counted
-against the parent's launch count, whoever opens. On a window it opened
-itself the child may call queries and external reads, unless one declares
-the fork class `none`, and the commands whose fork class is
+With `windows: open` (which a chatlet must allow, SD12; plain chat allows it),
+the child may also launch the apps the parent may launch. It holds no launch
+entries of its own: the entry, its mode and its count are the parent's, so
+each launch is counted against the parent's launch count, whoever opens. On a
+window it opened itself the child may call queries and external reads (unless
+one declares the fork class `none`) and commands whose fork class is
 `per-instance`, in the mode the parent's grant gave the app and never above
 the parent's ceiling as it stands when the call arrives. Three things stay
 refused:
@@ -175,24 +178,21 @@ a window it opened.
 
 A window the child opens brings it destinations, the one exception to
 "no destination at all" above: those the app declares for a launch
-(`Manifest.LaunchDestinations`), of those the parent holds. A sub-run that
-opens a query window reaches the endpoint its conversation may reach, and
-nothing the app does not declare; a `notify:` destination is never among
-them.
+(`Manifest.LaunchDestinations`), of those the parent holds when the window
+opens. A sub-run that opens a query window reaches the endpoint its
+conversation may reach, and nothing the app does not declare; a `notify:`
+destination is never among them.
 
-When the child ends, the windows it opened pass to the parent's task, in
-the mode they were opened under, while the parent lives; they were opened
-under its count and hold the work it asked for. The parent has not read
-them, so its first write to one is refused until it reads. When the parent
-ends they pass to the person, as any window a task opened (ADR-0269 §SD6).
-The coordinator ends a sub-run's task when the sub-run ends, so the handle
-is spent and the hand-over happens then. A window still opening when the
-child ends goes the same way, and a call the child prepared is not sent
-after its end. A window that closed meanwhile, or that the parent's task
-cannot take because it ended, is not passed, and the record line says so.
-
-The first step, M1, shipped without it: read-only sub-runs and artefact
-reads and writes.
+When the child ends, `endSubrunTask` (`apps/chat/chat_subrun.go`) ends the
+sub-run's task and hands over the windows the child opened (`ownWindows`) to
+the parent's task in the mode they were opened under, while the parent lives;
+they were opened under its count and hold the work it asked for. The parent
+has not read them, so its first write to one is refused until it reads. When
+the parent ends they pass to the person, as any window a task opened
+(ADR-0269 §SD6). A window still opening when the child ends goes the same way,
+and `TaskLive` / `CallContext` refuse calls after the child or parent task
+ends or expires. A window that closed before hand-over, or that the parent's
+task cannot take because it ended, is not passed, and the record line says so.
 
 A child cannot `request`: a widening asked by a sub-run is refused, since a
 sub-run never asks the person. Its tool set has no `ask_user`, no
@@ -214,17 +214,17 @@ becomes a proposal.
 A conversation with no task, Apps off, gives its sub-runs none either. They
 can then work on the artefact alone.
 
-The default is read-only: queries on the parent's windows, and reading the
-artefact. A worker that has to run SQL needs `windows: open`, for the reason
-the Context gives. A consult never has it. A verifying sub-run may: a check
-that runs a query again in a window of its own changes nothing of the work
-it checks, whose windows and artefact stay read-only to it.
+The default is read-only (`windows: off`): queries on the parent's windows,
+and reading the artefact. A worker that has to run SQL needs `windows: open`,
+for the reason the Context gives. A consult never has it. A verifying sub-run
+may: a check that runs a query again in a window of its own changes nothing of
+the work it checks, whose windows and artefact stay read-only to it.
 
 A sub-run's turn is its only one, so a command of its own that is still
 running when its call returns (ADR-0358) is not reported to it later: it is
 told to read the window's state, and no pending outcome is kept for it.
 
-### SD5 — Limits of its own
+### SD5 — Limits of its own ✓
 
 Six limits are added to the profile. The starting values are to be set by
 measurement:
@@ -245,11 +245,12 @@ same, and a sub-run that answers in its last round ended `answered`. A `subrun` 
 refused, with the count running, and one beyond `SubrunsTotalMax` with the
 count started.
 
-A lane's streams bound it further (ADR-0410 §SD12): a `subrun` call is
-refused when the sub-runs of the conversation already running on the lane
-chosen for it are as many as the lane's streams, naming the lane. On a lane
-that carries one call at once, a conversation runs one sub-run at a time
-whatever `SubrunsMax` says. The count is the conversation's own; other
+A lane's streams (ADR-0410 §SD12) and per-lane state cap
+([ADR-0420](./0420-lane-states-and-session-names.md) §SD4) bound it further: a
+`subrun` call is refused when the sub-runs of the conversation already running
+on the lane chosen for it are as many as the lane's streams, naming the lane.
+On a lane that carries one call at once, a conversation runs one sub-run at a
+time whatever `SubrunsMax` says. The count is the conversation's own; other
 windows' calls on the lane are the model service's queue to order.
 
 Depth is one. A sub-run has no `subrun` tool. The profile records
@@ -258,18 +259,21 @@ Depth is one. A sub-run has no `subrun` tool. The profile records
 **A capability that is off leaves the fingerprint, the golden and what the
 model receives unchanged.** The profile's fingerprint covers the registry's
 tools except the sub-run group, and none of the limits above. A run's
-fingerprint (ADR-0308 §SD5) adds the `subrun` tool, the six limits with the
-depth, and the sections a sub-run of each kind is given, only when sub-runs
-are on for that conversation, as it adds a
-preset's digest only for a chatlet's run. A host that never turns sub-runs on
-keeps every fingerprint it has. The cost is one ambiguity, stated here so it
-is not mistaken for a defect: two profiles that differ only in their sub-run
-limits share a profile fingerprint, so the call rows' profile reference and
-`keelson('harness_profiles')`'s join do not tell them apart. A run with
-sub-runs on is told apart by its run fingerprint, which a resume compares, and
-`harness_profiles` lists the limits as fields.
+structural compatibility fingerprint (ADR-0308 §SD5, `subrunFingerprint` in
+`apps/chat/chat_subrun.go`) folds the six limits, `SubrunDepth`, and the
+`subrun` tool's JSON parameter schema (`spec.params`) only when sub-runs are
+on for that conversation, as it folds a preset's digest only for a chatlet's
+run. Tool descriptions and sub-run prompt sections are tracked separately in
+`ProfileT.ProseDigest()` (ADR-0308 / ADR-0310 Updates 2026-12-17) so prose
+wording edits do not force conversations read-only. A host that never turns
+sub-runs on keeps every fingerprint it has. The cost is one ambiguity, stated
+here so it is not mistaken for a defect: two profiles that differ only in
+their sub-run limits share a profile fingerprint, so the call rows' profile
+reference and `keelson('harness_profiles')`'s join do not tell them apart. A
+run with sub-runs on is told apart by its run fingerprint, which a resume
+compares, and `harness_profiles` lists the limits as fields.
 
-### SD6 — The result returns through ADR-0358
+### SD6 — The result returns through ADR-0358 ✓
 
 When the sub-run ends, a `completed` entry is written under the call's key,
 whether the call was still waiting or had answered `pending`:
@@ -283,21 +287,23 @@ whether the call was still waiting or had answered `pending`:
   entry carries none;
 - its label is the sub-run's run label at the end. If the sub-run read
   untrusted content, its answer is wrapped as untrusted, and the parent's
-  taint follows (ADR-0269 §SD7).
+  taint follows (ADR-0269 §SD7). If the sub-run became confined, the
+  `completed` entry's tier is raised to at least the confined tier and the
+  parent coordinator's `confined` flag is set too.
 
 The note and the wake are ADR-0358 §SD4–§SD5's. The inbox and `wakeDue` are
 the path that notifications also use
-([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)
-(proposed)). There is one change to §SD5: a sub-run's completion wakes the
-parent even when the conversation holds no task. A completion of an operation
-needs a task, because the model holds its grant through one. A sub-run's
-completion is the harness's own work and needs none.
+([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)).
+There is one change to §SD5: a sub-run's completion wakes the parent even when
+the conversation holds no task. A completion of an operation needs a task,
+because the model holds its grant through one. A sub-run's completion is the
+harness's own work and needs none.
 
 Several sub-runs may be outstanding at once, up to `SubrunsMax`. Several
 `subrun` calls in one reply each return `pending` in turn, so this needs no
 second tool mode.
 
-### SD7 — Shared state is the artefact
+### SD7 — Shared state is the artefact ✓
 
 A sub-run reads the conversation's artefact with the read tools of
 [ADR-0282](./0282-chat-artefact-one-markdown-document-per-conversation.md)
@@ -309,13 +315,13 @@ Under *Ask first*, a sub-run's write becomes a proposal for the person to
 decide, and the panel names the sub-run that made it. While one proposal
 waits, another is refused.
 
-The artefact gains a label: the join of the labels of the runs whose writes it
-holds. A read raises the reader's label to it. In a conversation without
-sub-runs, the only writer is the parent, whose label already includes its own
-writes, so nothing changes there. The revision list names the run that made
-each revision. There is no second shared store.
+The artefact gains a label: the join of the labels of the sub-runs' revisions
+it holds (the conversation's own writes carry its label already, so in a
+conversation without sub-runs nothing changes). A read raises the reader's
+label to it. The revision list names the run that made each revision. There is
+no second shared store.
 
-### SD8 — The sub-run's lane
+### SD8 — The sub-run's lane ✓
 
 The rule of ADR-0410 is asked about the purpose of the sub-run's kind
 (`chat/subrun`, `chat/verify` or `chat/consult`, SD14) at depth 1, and is
@@ -331,9 +337,11 @@ checks the lane against the brief's label, which is the parent's at the
 hand-off. If the lane would not clear it, the `subrun` call is refused,
 naming the pin or rule and the wall. A confined parent can therefore delegate
 only to a lane its wall allows. That follows from the brief's label, with no
-rule of its own.
+rule of its own. During execution, `chooseLane` re-checks the fixed lane on
+every round and refuses with `LaneRefusedError` if the sub-run reads confined
+content while running on a non-local lane.
 
-### SD9 — Rations, moderator, trail
+### SD9 — Rations, moderator, trail ✓
 
 - **Rations.** A sub-run's model calls carry the purpose of its kind
   (`chat/subrun`, `chat/verify`, `chat/consult`), so they are charged to
@@ -351,14 +359,14 @@ rule of its own.
   task's grant row names its parent. The journal views join a sub-run to its
   parent through the run row.
 
-### SD10 — Stop, stops, closing, restart
+### SD10 — Stop, stops, closing, restart ✓
 
 - **Stop.** The person's Stop ends the running turn and every running sub-run
   of the conversation, each in form `stopped`, and holds wakes back. This
   departs from ADR-0358 §SD6, which leaves an app's work running because the
   person holds that app's window and its cancel. A sub-run is the harness's
-  own model work, and no other window holds a cancel for it. Each sub-run also
-  has a Stop of its own.
+  own model work, and no other window holds a cancel for it. The coordinator
+  also supports cancelling an individual sub-run.
 - **Stops.** The stops in force in the conversation (ADR-0370) are in force in
   its sub-runs, checked by the same worker over each sub-run's own run. Nobody
   can answer a form held in a sub-run's name, so a stop whose action would
@@ -369,27 +377,34 @@ rule of its own.
   conversation, which the window lands as it lands its own turn's. Without
   this, a chatlet's stops could be escaped by delegating.
 - **Closing.** Closing the window, or retiring the conversation, ends its
-  sub-runs.
+  sub-runs, and `closeSubrunJournal` calls `retire()` so each sub-run's
+  journal closes and ships its head cleanly.
 - **Restart.** After a restart, a pending outcome with no `completed` entry is
-  settled `unknown` (ADR-0358 §SD6). The sub-run's run is never continued
+  settled `unknown` (ADR-0358 §SD6), and `restoreSubruns` skips calls whose
+  sub-run was never dispatched. The sub-run's run is never continued
   (ADR-0308 §SD11) and stays readable.
 
-### SD11 — What the person sees
+### SD11 — What the person sees ✓
 
-The `subrun` call's line shows its title, its lane, its state and the rounds
-and tokens it has used. An expander shows the sub-run's transcript live and
-read-only, in the step view the chat draws for its own turns, with the
-sub-run's Stop. The bar counts the sub-runs that are running.
+Before the first send, the composer offers a **Sub-runs** switch; Settings
+shows whether sub-runs are on for the conversation, and the bar-facts readout
+includes `sub-runs` when enabled. In the transcript, the `subrun` call's line
+shows its title, its lane, its state, and how it ended. While sub-runs keep
+running after their turn answered, the background-work line carries an
+aggregate **Stop** button for running sub-runs. (A live read-only transcript
+expander under the call line, a per-sub-run Stop button in the UI, and a
+dedicated running-sub-runs count in the bar are Deferred.)
 
-Analytics draws the flow: who worked when. A section **Flow** holds a
-timeline with one row for the conversation and one per sub-run, in the
-order they started, and on each row a bar per model call, one per round of
-tool calls and one per call that waits for the person. Colour says what the
-run was doing: the near model, the far model, tools, waiting. A count line
-above gives the time taken, the sub-runs by kind, the model calls by lane
-and the tokens; a line per row under the picture gives its time, its model
-calls with their lane and its tokens, and for a sub-run its title, how it
-ended and the windows it opened.
+Analytics (gated behind Settings' **Show Analytics**) draws the flow: who
+worked when. A section **Flow** holds a timeline with one row for the
+conversation and one per sub-run, in the order they started, and on each row a
+bar per model call, one per round of tool calls and one per call that waits
+for the person. Colour says what the run was doing: the near model, the far
+model, tools, waiting. A count line above gives the time taken, the sub-runs
+by kind, the model calls by lane and the tokens; a line per row under the
+picture gives its time, its model calls with their lane and its tokens, and
+for a sub-run its title, how it ended and the windows it opened. Open in play
+publishes the flow as `chat_flow`.
 The scope is what followed the person's last message — the turn, the
 sub-runs it started and the turns their answers woke — or every turn.
 
@@ -407,7 +422,7 @@ started, since the sub-run's first bar starts inside the call's own bar
 and the timeline widget draws no links; and a bar per tool call, since
 calls of one round overlap on a row and the round is what a person reads.
 
-### SD12 — Chatlet reach: three keys, each of which only narrows
+### SD12 — Chatlet reach: three keys, each of which only narrows ✓
 
 - **`lane`** pins the conversation (ADR-0410 §SD8).
 - **`subruns`** turns sub-runs on and bounds them. It is a map with the
@@ -430,7 +445,7 @@ calls of one round overlap on a row and the round is what a person reads.
 `watch` is not reused for any of these. It already means a watched
 conversation.
 
-### SD13 — Guards against the commonest failures of handed-off work
+### SD13 — Guards against the commonest failures of handed-off work ✓
 
 Published analyses of systems of cooperating models find step repetition
 and a mismatch between what an agent says it did and what it did among the
@@ -475,7 +490,7 @@ holds only with sub-runs on.
   is longer than `SubrunResultBytes`, its head is cut, not its tail, so the
   assumptions are the part that survives.
 
-### SD14 — Three kinds: work, verify, consult
+### SD14 — Three kinds: work, verify, consult ✓
 
 The `subrun` tool's `kind` names what the fresh context is for. The kinds
 differ in what the sub-run is given and may do, and in the purpose its calls
@@ -549,8 +564,8 @@ selection).
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| the coordinator's tool registry | `subrun`, in a group offered when sub-runs are on | the run fingerprint, only with sub-runs on; the preservation golden unchanged with sub-runs off |
-| `agentrun.Run` | `ParentRun`, `ParentKey`; both in the seed | the journal store's generated code and DDL (additive); journal views |
+| the coordinator's tool registry | `subrun`, in a group offered when sub-runs are on | the run fingerprint (`subrunFingerprint`), only with sub-runs on; the preservation golden unchanged with sub-runs off |
+| `agentrun.Run` | `ParentRun`, `ParentKey`; both in the seed and preserved across updates | the journal store's generated code and DDL (additive); journal views |
 | `agentrun` kinds | `brief` at the next ordinal, projecting as user | the kind golden; the projection's SQL and its Go twin (law L4) |
 | `runtime.agent.derive`, `agent.Client.Derive` | added; grant event `approved` naming the parent; `agent_grants` gains the parent | the dispatcher's decision table (ADR-0283) |
 | fork classes (ADR-0315 §SD5) | enforced for child tasks | a query that declares no fork class is refused to sub-runs; `apptest.QueriesDeclareFork` fails the tree when a registered app's agent-facing query declares none |
@@ -558,7 +573,7 @@ selection).
 | artefact (ADR-0282) | a label; revisions name their run | the panel |
 | chatlet frontmatter | `subruns`, `tools` | `knownKeys` |
 | lane purposes (ADR-0410 §SD7) | `chat/verify`, `chat/consult` beside `chat/subrun` | lane rules; ration rules that select a purpose |
-| ADR-0009 registry | `BOXER_CHAT_SUBRUNS` | `doc/env-vars.md` |
+| ADR-0009 registry | `BOXER_CHAT_SUBRUNS` | [doc/env-vars.md](../env-vars.md) |
 
 ## Alternatives
 
@@ -643,7 +658,9 @@ selection).
   - The person's Stop ends every sub-run.
   - A preset's stop fires inside a sub-run.
   - Crossed artefact writes conflict.
-  - A confined parent's `subrun` to a lane that does not clear is refused.
+  - A confined parent's `subrun` to a lane that does not clear is refused; a
+    sub-run that becomes confined on a non-local lane is refused on its next
+    round and propagates confinement to its parent.
   - A verifying sub-run gets the verifying section and the framed brief,
     has no write tool, and its `completed` entry is named for the kind. A
     consult's request holds its section and the brief and no tool.
@@ -667,11 +684,10 @@ selection).
 
 ## Milestones
 
-- **M1 — Read-only sub-runs**, with the artefact read and written under its
-  base-revision rule.
-- **M2 — `windows: open`**: launches carved from the parent's and
-  per-instance commands on the sub-run's own windows (SD4). Built
-  2026-12-08.
+- **M1 — Read-only sub-runs ✓**, with the artefact read and written under its
+  base-revision rule. Built 2026-11-28.
+- **M2 — `windows: open` ✓**: launches carved from the parent's and
+  per-instance commands on the sub-run's own windows (SD4). Built 2026-12-08.
 
 ## Deferred
 
@@ -681,185 +697,45 @@ selection).
 - **A worker section from the chatlet's document.**
 - **A lane chosen by the model.**
 - **Fan-out and selection.** See Alternatives for what they would need.
+- **Sub-run UI surfaces (SD11).** A live read-only transcript expander under
+  the `subrun` call line, a per-sub-run Stop button in the UI (the coordinator
+  supports per-sub-run cancellation; the UI offers an aggregate Stop beside
+  the background-work count), and a dedicated running-sub-runs count in the
+  bar.
+- **Known limits kept open.**
+  - Play opens a sub-run's window from the ambient workingset (ADR-0315 §SD8)
+    and saves buffer changes to it on close; closing that isolation gap
+    belongs to play.
+  - In play, `query` with `keep_as` in a sub-run's window creates a session
+    data set scoped to the sub-run's task that drops when the sub-run ends,
+    leaving a buffer that may name a dropped data set.
+  - A derived task's entries and destinations are snapshotted at derivation
+    and window open: windows handed over to the parent later are not readable
+    by siblings, and destinations the parent gains later do not reach an
+    already-open child window.
+  - A chatlet's `subruns` key is omitted from `Preset.digest()`.
+  - A resumed conversation recounts started sub-runs from its run but does
+    not know each pre-resume sub-run's starting artefact revision, so the
+    repeat guard does not refuse repeats of pre-resume briefs.
 
 ## Updates to accepted records
 
-Applied on 2026-11-28 with the stage that built milestone M1, each as a
-dated entry under the record's `## Updates`.
-
-- **ADR-0269 — §SD6: a derived task.** "`runtime.agent.derive` makes a child
-  task that the parent's grant contains: queries on its entries, read-shared
-  only; launches and per-instance commands only as the coordinator allows;
-  never a widening. It is revoked with the parent's epoch (ADR-0412)."
-- **ADR-0308 — §SD2 and §SD11.** "`brief` is added as a kind, projecting in
-  the user role. A sub-run (ADR-0412) is a run in its parent's window, linked
-  on its row. It is not a window-less run, and nothing continues it after a
-  restart."
-- **ADR-0358 — §SD5, §SD6, Deferred.** "A sub-run's completion wakes the
-  parent without a task. The person's Stop ends running sub-runs, unlike app
-  work. Child threads are taken as sub-runs inside the window (ADR-0412)."
-- **ADR-0282 — §SD1 and §SD2.** "The artefact carries the join of its
-  writers' labels, and a sub-run may write under the base-revision rule."
-- **ADR-0315 — §SD5.** "Fork classes are enforced for the child tasks of
-  sub-runs."
-- **ADR-0370 — §SD6.** "The stops in force in a conversation are in force in
-  its sub-runs."
-- **ADR-0364 — frontmatter keys.** "`subruns` and `tools` (ADR-0412 §SD12)."
-- **ADR-0315 — §SD5, 2026-12-08.** The queries of the apps in this tree
-  declare a fork class, checked by a conformance test.
-- **ADR-0318 — §SD1 unchanged.** "Sub-runs are the harness's own model work;
-  no second holder is introduced."
+Dated entries under `## Updates` were recorded on 2026-11-28 (and 2026-12-08
+for fork-class conformance) in ADR-0269 (§SD6 derived tasks), ADR-0282 (§SD1
+and §SD2 artefact label and sub-run writes), ADR-0308 (§SD2 `brief` kind and
+§SD11 in-window sub-runs), ADR-0315 (§SD5 fork classes and conformance check),
+ADR-0318 (§SD1 unchanged), ADR-0358 (§SD5 wake without a task, §SD6 Stop ends
+sub-runs, Deferred child threads), ADR-0364 (`subruns` and `tools`
+frontmatter keys), and ADR-0370 (§SD6 stops in sub-runs).
 
 ## Status
 
-Proposed — awaiting review by the code owner. Milestone M1 is built
-(2026-11-28) and M2 (2026-12-08), both against scripted models only. What
-building it found, which the sections above now say or which differs from
-them:
-
-- The sub-run's prompt is a section the chat keeps as a constant, not a
-  document of the prompt book, since it is not offered for editing.
-- A sub-run's first request carries, beside its section and its brief, the
-  host's snapshot note on the shared artefact (where it stands), which the
-  context injector writes for every run that holds one; nothing of the
-  conversation's history reaches it.
-- The brief, written by the conversation's model in another run, reaches the
-  sub-run marked as recalled from that run, by ADR-0311 §SD4's re-entry rule;
-  the Go fold and the SQL twin agree on it.
-- An untrusted result is held through a real read at the dispatcher (a
-  read-shared query whose spec marks it untrusted comes back so to the
-  derived task); the chat's half — the sub-run tainted, its answer wrapped,
-  the conversation tainted — is tested with the taint set by hand.
-- A stop that would hold a sub-run ends it (SD10), since no view shows a
-  sub-run's form.
-- On that date the window does not draw a sub-run's live transcript in an expander,
-  nor a Stop button per sub-run, nor a count in the bar: the coordinator has
-  each sub-run's Stop, and the call's line names the sub-run, its lane and
-  how it ended. Since 2026-12-08 the line that counts background work
-  carries one Stop for the sub-runs still running after their turn
-  answered; before, only a running turn's Cancel reached them.
-- The artefact's label joins the labels of the sub-runs' revisions only; the
-  conversation's own writes carry its label already.
-
-Added on 2026-12-08, built against scripted models only: SD14's kinds, the
-total limit and the streams bound of SD5, the operations in SD13's line, and
-`BOXER_CHAT_SUBRUNS` as a registered seed. With it:
-
-- The queries of the apps in this tree declare `read-shared`, so a sub-run
-  can read a play, notebook or applet window the conversation holds. Before,
-  most declared no class and were refused. Each was declared by its class
-  (a query answers from the window's snapshot); none was reviewed for
-  whether its content should stay with the conversation, and
-  `OperationForkNone` is the way to keep one back.
-- A run's fingerprint with sub-runs on changed (the tool's schema, the two
-  new sections, the total limit), so a conversation started with sub-runs on
-  before that date resumes read-only.
-- A resumed conversation counts the sub-runs it started from its run, but
-  does not know the artefact's revision at each one's start, so the repeat
-  guard does not refuse a repeat of a brief from before the resume.
-- No window surface was added: the Settings checkbox, the call's line and
-  the note are what the person sees of a kind.
-- Of SD11, the Flow section of Analytics is built (2026-12-08), with the
-  flow published as `chat_flow` by Open in play; the live transcript under
-  the call's line and the count of running sub-runs in the bar are not.
-  The Flow section was checked in a scene with a scripted model, at the
-  panel's default width, and its capture was read cold once by an agent
-  with no context, whose findings on wording were taken; no person of the
-  role has read it, and no conversation with more than two sub-runs, two
-  lanes or a real model has been drawn.
-
-M2 as built on 2026-12-08, where it differs from what one might assume:
-
-- A window a sub-run opens is opened as the conversation's own `open_window`
-  opens one, with no launch configuration. Play starts such a window from
-  the ambient workingset (ADR-0315 §SD8's open item), and it saves a window
-  whose buffer a command changed as that workingset when the window closes,
-  whoever made the command. So in play `per-instance` does not hold for
-  the buffer, a pinned parameter and the raised pane: what a sub-run, or
-  the conversation's own task, set there can be what the next plain play
-  window opens with. Play's declaration predates this record and is left
-  as it is; closing the gap is play's (a command made for a task should
-  not count as the person's intent). The sub-run's section tells it the
-  window may not start empty.
-- Which commands a sub-run can make is what each app declared
-  `per-instance`; in play the pane option and selection commands declare no
-  class and are refused to a sub-run, and `cancel_run`, `set_run_options`
-  and `observe_node` were declared with this step. A sub-run's
-  `describe_app` names the operations it may call in a window it opened
-  and in the conversation's windows.
-- A sub-run's window reaches the destinations its app declares for a
-  launch, where the conversation's grant holds them when the window opens,
-  and nothing else of the grant: in play the endpoint's own tables, and no
-  `keelson('…')` table, bundle or data set the conversation published or
-  kept. A refusal for a destination tells a sub-run to report it, since it
-  cannot ask for more. A play window's
-  `query` can keep a session data set when the conversation's grant holds
-  that destination; the session is the sub-run's task's and is dropped
-  after its end, so a buffer the conversation inherits may name a data set
-  that is gone.
-- A sub-run's windows are not closed when it ends. Nothing bounds how many
-  accumulate but the parent's launch count.
-- The hand-over leaves no grant event of its own: the launch's action row
-  names the window and the child's task, and the child's `ended` event
-  follows.
-- The host counts attachments per window. A derived task makes one per
-  window it holds, as a grant does, and gives each back at its end or
-  detach; a window passed to the parent keeps the one its launch made.
-  M1's child made none and gave one back at its end, which M1 never
-  reached before the parent's own end.
-- The tests in the tree exercise it against a note-taking test app through
-  the real dispatcher, and against play's catalog by declaration. A
-  reviewer's probe on 2026-12-08, not kept in the tree, ran a derived task
-  through play's catalog and handlers against a loopback endpoint: open,
-  `query` or `set_sql` and `run`, read the rows, and the schema reads. No
-  model has driven it.
-
-A review of the whole change on 2026-12-08 found, and the same day's fixes
-closed: a child reading a window its parent had lost; a moderator's
-lowering of a child undone at the child's next call; a window opened as
-the child ended left in no task; `list` reading a task's windows while a
-hand-over wrote them; a claim closing its frame with a doubled mark; a
-sub-run's `rounds` not binding below the conversation's least; a long
-answer cut inside a character, which the journal refused; and three
-effects of a sub-run answering within the call's wait — no `completed`
-entry, its label dropped, and an answer beginning `error:` read as the
-harness's refusal. Left open by that review:
-
-- The record line lists no artefact reads.
-- The wakes limit (ADR-0358 §SD5) counts a sub-run's result as any other,
-  so a conversation that starts more sub-runs than it has wakes waits for
-  the person's next message for the later answers.
-- A chatlet's `subruns` key is not part of its preset digest.
-
-A second review, of M2 alone, on 2026-12-08 found, and the same day's
-fixes closed: a moderator's lowering of a child dropped when it equalled
-the child's ceiling of that moment, and kept together with the parent's
-ceiling of that moment; a detach expiring every task's queued commands in
-the window when the detached task had queued none; a launch that waited
-its turn opening its window after its task ended; a child taking calls
-between its parent's end and its own; an attachment made after the lock
-was released; a refusal's next step naming `request_access` to a sub-run;
-three prompts and the help page placing the harness's line under the
-answer; the record saying "not in your task" of a window it had not
-looked for, and listing a command it saw only queued as made; the
-person's Stop of the task ending sub-runs without holding wakes back; and
-the unchecked stop counting a write that changed nothing. Left open by
-that review:
-
-- A derived task's entries and destinations are taken when it is derived
-  and when it opens a window: a window passed to the parent later is not
-  a sibling's to read, and a destination the parent gains later does not
-  reach a window already open.
-- A command on the bus as its task ends is not expired, and an attachment
-  made for a window whose engine is not up yet is lost; both are older
-  than sub-runs and now reach a window that passes to the parent.
-- In play, `query` with `keep_as` in a sub-run's window leaves a buffer
-  naming a data set that ends with the sub-run; the sub-run's section says
-  so and play does not refuse it.
-- The end of a sub-run's task waits on the dispatcher for up to its
-  timeout while the conversation's window retires.
-- The Stop for sub-runs stands beside a count of all background
-  operations, not of sub-runs.
+Accepted 2026-12-17. Milestones M1 (2026-11-28),
+SD14 kinds and Analytics Flow (2026-12-08), and M2 `windows: open`
+(2026-12-08) are built and covered by unit tests and a Flow scene against
+scripted models only; no real model has driven sub-runs or `windows: open`
+end to end. Unbuilt UI items and open edge limits are listed under
+`## Deferred`.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -876,8 +752,9 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) — pending, completed, note, wake.
 - [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md) — chatlets.
 - [ADR-0370](./0370-stops-declared-conditions-that-hold-or-end-a-conversation-each-a-query-over-its-run.md) — stops.
-- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) — lanes.
-- [ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed) — notifications.
+- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) — lanes.
+- [ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) — notifications.
+- [ADR-0420](./0420-lane-states-and-session-names.md) — per-lane state cap.
 - [agent-harness](../adr-background-work/agent-harness.md) §1.4, §2.7 S13 and S18, §5.4, §6 — the design note.
 - Related work, not drawn on: "zero-shot self-orchestration with ledger-based control", arXiv 2608.26480 — a manager model coordinating fresh-context workers through a shared ledger.
 - Motivation for SD13: "Why Do Multi-Agent LLM Systems Fail?", arXiv 2503.13657 — among its most frequent failure modes, step repetition and a mismatch between reasoning and action.

@@ -58,6 +58,18 @@ func (inst *App) renderAsk(o *openAsk) {
 			if n := len(o.questions); n > 1 {
 				title = "The turn waits for your answers to " + strconv.Itoa(n) + " questions"
 			}
+			_, valid := f.reply(o.questions)
+			needNote := f.missingRequiredNote(o.questions)
+			valid = valid && !needNote
+			why := askIncomplete
+			if needNote {
+				for _, q := range o.questions {
+					if q.RequiredNoteFor != "" {
+						why = "Enter a justification note for " + q.RequiredNoteFor + " before answering."
+						break
+					}
+				}
+			}
 			in := decision.Input{
 				Ids: inst.ids, ScopeKey: "ask-decision", Origin: decision.OriginRequest,
 				Title: title,
@@ -67,12 +79,12 @@ func (inst *App) renderAsk(o *openAsk) {
 				},
 				Form: questions,
 				Options: []decision.Option{
-					{Key: "answer", Label: "Answer", Icon: icons.PhCheck, Role: decision.RoleAffirm},
+					{Key: "answer", Label: "Answer", Icon: icons.PhCheck, Role: decision.RoleAffirm, Disabled: !valid, Why: why},
 					{Key: "skip", Label: "Skip", Role: decision.RoleDecline},
 				},
 			}
 			if f.incomplete {
-				in.Notes = []decision.Note{{Text: askIncomplete, Tone: styletokens.ToneWarning}}
+				in.Notes = []decision.Note{{Text: why, Tone: styletokens.ToneWarning}}
 			}
 			switch decision.Render(in).Chosen {
 			case "answer":
@@ -94,9 +106,8 @@ func askAnswered() {
 
 // renderAskButtons draws a harness question — a stop that fired, asking
 // whether the turn goes on — as a decision answered on the click (ADR-0404
-// §SD3, §SD4: its options are neither affirmative nor decline, so none
-// is filled). Each option's
-// description says what it does, as a sentence of its own.
+// §SD3, §SD4). Only binary choices get affirmative/decline roles; multi-option
+// questions keep neutral roles so options are not mislabelled.
 func (inst *App) renderAskButtons(o *openAsk) {
 	q := &o.questions[0]
 	for range c.IdScope(inst.ids.PrepareStr("ask-buttons-" + strconv.FormatUint(o.seq, 10))) {
@@ -110,14 +121,17 @@ func (inst *App) renderAskButtons(o *openAsk) {
 			return
 		}
 		in := decision.Input{Ids: inst.ids, ScopeKey: "ask-buttons", Origin: decision.OriginRequest, Title: title}
+		binary := len(q.Options) == 2
 		for j := range q.Options {
 			opt := &q.Options[j]
 			role := decision.RoleOther
-			switch j {
-			case 0:
-				role = decision.RoleAffirm
-			case 1:
-				role = decision.RoleDecline
+			if binary {
+				switch j {
+				case 0:
+					role = decision.RoleAffirm
+				case 1:
+					role = decision.RoleDecline
+				}
 			}
 			in.Options = append(in.Options, decision.Option{Key: "option-" + strconv.Itoa(j), Label: opt.Label, Tooltip: opt.Description, Role: role})
 			if opt.Description != "" {
@@ -170,8 +184,12 @@ func (inst *App) renderAskQuestion(f *askForm, i int, q *askQuestion) {
 					}
 				}
 				if f.chosen[i][j] {
+					hint := hintAskNote
+					if q.NoteHint != "" && (q.RequiredNoteFor == "" || opt.Label == q.RequiredNoteFor) {
+						hint = q.NoteHint
+					}
 					c.TextEdit(inst.ids.PrepareStr("note"), f.notes[i][j], false).
-						HintText(hintAskNote).DesiredWidth(askNoteWidth).Interactive(!f.sent).
+						HintText(hint).DesiredWidth(askNoteWidth).Interactive(!f.sent).
 						SendRespVal(&f.notes[i][j])
 				}
 			}

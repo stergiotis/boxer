@@ -209,6 +209,12 @@ type PushoutStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -441,9 +447,15 @@ func (inst *PushoutStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1303,9 +1315,13 @@ func (inst *pushoutFetcher) FetchItemSinglePartition(ctx context.Context, partit
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	pushoutScanEnvelopeFilter  = "has(\"tv:envBlob:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:envBlob:lr:lr:u64:1247:::0::data\", 1) = 1"
+	PushoutScanEnvelopeFilter  = pushoutScanEnvelopeFilter
 	pushoutScanLogEntryFilter  = "has(\"tv:logHash:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:logHash:lr:lr:u64:1247:::0::data\", 1) = 1"
+	PushoutScanLogEntryFilter  = pushoutScanLogEntryFilter
 	pushoutScanSnapshotFilter  = "has(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2) AND countEqual(\"tv:snapApplied:lr:lr:u64:1247:::0::data\", 1) <= 1 AND countEqual(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2) = 1"
+	PushoutScanSnapshotFilter  = pushoutScanSnapshotFilter
 	pushoutScanRetentionFilter = "(has(\"tv:retHash:lr:lr:u64:1247:::0::data\", 1) OR has(\"tv:retIndex:lr:lr:u64:1247:::0::data\", 2) OR has(\"tv:retTime:lr:lr:u64:1247:::0::data\", 3) OR has(\"tv:retOp:lr:lr:u64:1247:::0::data\", 4)) AND countEqual(\"tv:retHash:lr:lr:u64:1247:::0::data\", 1) <= 1 AND countEqual(\"tv:retIndex:lr:lr:u64:1247:::0::data\", 2) <= 1 AND countEqual(\"tv:retTime:lr:lr:u64:1247:::0::data\", 3) <= 1 AND countEqual(\"tv:retOp:lr:lr:u64:1247:::0::data\", 4) <= 1"
+	PushoutScanRetentionFilter = pushoutScanRetentionFilter
 )
 
 // ScanEnvelope iterates the entities whose rows carry a conforming Envelope
@@ -1811,24 +1827,44 @@ var PushoutComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:envBlob:lr:lr:u64:1247:::0::data\", 1) = 1",
 			Filter:     pushoutScanEnvelopeFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:envBlob:value:val:y:4:::0::data\", \"tv:envBlob:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:envBlob:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Framed String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Framed", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:envBlob:value:val:y:4:::0::data\", \"tv:envBlob:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:envBlob:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"LogEntry": {
 			Presence:   "has(\"tv:logHash:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:logHash:lr:lr:u64:1247:::0::data\", 1) = 1",
 			Filter:     pushoutScanLogEntryFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:logHash:value:val:s:4:::0::data\", \"tv:logHash:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:logHash:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Hash String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Hash", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:logHash:value:val:s:4:::0::data\", \"tv:logHash:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:logHash:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"Snapshot": {
 			Presence:   "has(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2)",
 			Validator:  "countEqual(\"tv:snapApplied:lr:lr:u64:1247:::0::data\", 1) <= 1 AND countEqual(\"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2) = 1",
 			Filter:     pushoutScanSnapshotFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:snapApplied:value:val:sh:4:::0::data\", \"tv:snapApplied:len:len:u64:4D:::0::data\", \"tv:snapApplied:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:snapApplied:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:snapPushoutGraph:value:val:y:4:::0::data\", \"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:snapPushoutGraph:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Applied Array(String), PushoutGraph String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Applied", SQLType: "Array(String)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:snapApplied:value:val:sh:4:::0::data\", \"tv:snapApplied:len:len:u64:4D:::0::data\", \"tv:snapApplied:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:snapApplied:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "PushoutGraph", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:snapPushoutGraph:value:val:y:4:::0::data\", \"tv:snapPushoutGraph:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:snapPushoutGraph:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"Retention": {
 			Presence:   "(has(\"tv:retHash:lr:lr:u64:1247:::0::data\", 1) OR has(\"tv:retIndex:lr:lr:u64:1247:::0::data\", 2) OR has(\"tv:retTime:lr:lr:u64:1247:::0::data\", 3) OR has(\"tv:retOp:lr:lr:u64:1247:::0::data\", 4))",
 			Validator:  "countEqual(\"tv:retHash:lr:lr:u64:1247:::0::data\", 1) <= 1 AND countEqual(\"tv:retIndex:lr:lr:u64:1247:::0::data\", 2) <= 1 AND countEqual(\"tv:retTime:lr:lr:u64:1247:::0::data\", 3) <= 1 AND countEqual(\"tv:retOp:lr:lr:u64:1247:::0::data\", 4) <= 1",
 			Filter:     pushoutScanRetentionFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:retHash:value:val:sh:4:::0::data\", \"tv:retHash:len:len:u64:4D:::0::data\", \"tv:retHash:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:retHash:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:retIndex:value:val:u64h:4:::0::data\", \"tv:retIndex:len:len:u64:4D:::0::data\", \"tv:retIndex:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:retIndex:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:retTime:value:val:i64h:4:::0::data\", \"tv:retTime:len:len:u64:4D:::0::data\", \"tv:retTime:lr:lr:u64:1247:::0::data\", 3, LW_RAGGED_PARENT_IDS(\"tv:retTime:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:retOp:value:val:u16h:4:::0::data\", \"tv:retOp:len:len:u64:4D:::0::data\", \"tv:retOp:lr:lr:u64:1247:::0::data\", 4, LW_RAGGED_PARENT_IDS(\"tv:retOp:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Hashes Array(String), Indices Array(UInt64), Times Array(Int64), Ops Array(UInt16))')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Hashes", SQLType: "Array(String)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:retHash:value:val:sh:4:::0::data\", \"tv:retHash:len:len:u64:4D:::0::data\", \"tv:retHash:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:retHash:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Indices", SQLType: "Array(UInt64)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:retIndex:value:val:u64h:4:::0::data\", \"tv:retIndex:len:len:u64:4D:::0::data\", \"tv:retIndex:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:retIndex:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Times", SQLType: "Array(Int64)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:retTime:value:val:i64h:4:::0::data\", \"tv:retTime:len:len:u64:4D:::0::data\", \"tv:retTime:lr:lr:u64:1247:::0::data\", 3, LW_RAGGED_PARENT_IDS(\"tv:retTime:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Ops", SQLType: "Array(UInt16)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:retOp:value:val:u16h:4:::0::data\", \"tv:retOp:len:len:u64:4D:::0::data\", \"tv:retOp:lr:lr:u64:1247:::0::data\", 4, LW_RAGGED_PARENT_IDS(\"tv:retOp:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 	},
 }

@@ -6,8 +6,8 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 // laneWait is how long after the client was launched its end of the audio

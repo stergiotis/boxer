@@ -15,9 +15,7 @@ import (
 
 // --- Package-local membership ids (schema-agnostic target). ---
 
-const (
-	kind uint64 = 1
-)
+const ()
 
 // --- SoA columns + AoS Append adapter. ---
 

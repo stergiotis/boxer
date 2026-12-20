@@ -2,11 +2,9 @@ package leewaywidgets
 
 import (
 	"fmt"
-	imgcolor "image/color"
 	"strconv"
 	"strings"
 
-	"github.com/dim13/colormap"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/lwread"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/membership"
@@ -43,7 +41,7 @@ import (
 type RecordCard struct {
 	ids      *c.WidgetIdStack
 	scopeKey string
-	palette  imgcolor.Palette
+	palette  styletokens.SequentialE
 
 	nEntities int32
 
@@ -123,41 +121,31 @@ func NewRecordCard(ids *c.WidgetIdStack, scopeKey string, palette ColorPaletteE)
 	if scopeKey == "" {
 		scopeKey = "leeway-card"
 	}
-	var pal imgcolor.Palette
+	var pal styletokens.SequentialE
 	switch palette {
 	case ColorPaletteViridis:
-		pal = colormap.Viridis
+		pal = styletokens.SequentialViridis
 	case ColorPaletteMagma:
-		pal = colormap.Magma
+		pal = styletokens.SequentialMagma
 	case ColorPalettePlasma:
-		pal = colormap.Plasma
+		pal = styletokens.SequentialPlasma
 	default:
-		pal = colormap.Inferno
+		pal = styletokens.SequentialInferno
 	}
 	return &RecordCard{ids: ids, scopeKey: scopeKey, palette: pal, collapsedSections: make(map[string]bool, 8)}
 }
 
 func (inst *RecordCard) accentColor(idx int32) (col color.Color) {
-	n := len(inst.palette)
-	if n == 0 {
-		// Empty-palette fallback: the IDS Neutral.Default token (ADR-0031 §SD2)
-		// reads as a calm grey on the dark spine.
-		return color.Hex(styletokens.NeutralDefault.AsHex()).Keep()
-	}
+	const n = 256
 	lo := n / 5
 	hi := n * 4 / 5
 	span := hi - lo
-	if span <= 0 {
-		span = 1
-	}
 	pos := lo + (int(idx)*37)%span
 	if pos >= n {
 		pos = pos % n
 	}
-	// Bridge the runtime-supplied image/color palette into egui2.color via
-	// the FromImage helper — keeps designlint L2 quiet because the
-	// conversion lives in the L2-allowlisted color package.
-	return color.FromImage(inst.palette[pos]).Keep()
+	t := float32(pos) / float32(n-1)
+	return color.Hex(styletokens.Sequential(inst.palette, t).AsHex()).Keep()
 }
 
 // CellGlossFunc rewrites one value cell's text before the card lays it out

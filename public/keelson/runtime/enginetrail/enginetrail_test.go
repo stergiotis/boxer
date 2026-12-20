@@ -49,7 +49,7 @@ func scan(t *testing.T, rec *trail.Recorder, pick func(st *trail.TrailStore) ite
 
 func fixture(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "observability", "enginelog", "testdata", name))
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "llm", "enginelog", "testdata", name))
 	require.NoError(t, err)
 	return string(b)
 }

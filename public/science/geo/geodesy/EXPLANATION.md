@@ -57,12 +57,20 @@ $$ h = \rho\cos\varphi + Z\sin\varphi - \frac{a^2}{N(\varphi)}, \qquad
 until $\varphi$ moves by less than $10^{-14}$ rad. The height form
 $\rho\cos\varphi + Z\sin\varphi - a^2/N$ is the one to use: the textbook
 $\rho/\cos\varphi - N$ divides by zero at the poles, where this one is
-simply $|Z| - b$. Convergence is geometric with ratio about $e^2 h/(N+h)$,
-so a handful of rounds reach sub-millimetre anywhere from the sea floor to
-low Earth orbit; the property test covers $-11$ km to $2\,000$ km. Bowring's
-one-step formula reaches the same accuracy for near-surface points, but
-its error is a remainder term rather than a tolerance, and the iteration
-costs about as much.
+simply $|Z| - b$. Points on the polar axis ($\rho = 0$) are handled
+directly without iterating: the Earth centre $(0, 0, 0)$ maps to
+$(0°, 0°, -a)$, and $Z \ne 0$ maps to $(\pm 90°, 0°, |Z| - b)$. Inside the
+ellipsoid evolute ($r < e^2 a \approx 42.7$ km) the normal projection onto
+the ellipsoid is multi-valued; the loop guards $N + h = 0$ so it returns a
+finite candidate rather than `NaN`. Because $h(\varphi)$ is stationary to
+first order at the solution ($dh/d\varphi = 0$), the fixed-point map has
+contraction ratio $O\!\big(e^4 |h|\,N / (N + h)^2\big)$ — at most
+$e^4/16 \approx 2.8 \times 10^{-6}$ for $h \ge 0$ and exact in one step at
+$h = 0$ — so two or three rounds reach machine precision anywhere from the
+sea floor to low Earth orbit; the property test covers $-11$ km to
+$2\,000$ km. Bowring's one-step formula reaches comparable accuracy for
+near-surface points, but its error is a remainder term rather than a
+tolerance, and the iteration costs about as much.
 
 ### The local tangent frame
 
@@ -94,11 +102,12 @@ vertical rate. `EnuToEcefAt` applies the rotation at the point.
 
 The ellipsoid's radius of curvature lies between $b^2/a$ (the meridian at
 the equator) and $a^2/b$ (at the poles) in every direction. A tangent
-plane departs from the surface by $s^2/2R$ at distance $s$ — 78 m at
-$s = 1$ km with the larger radius, so a lattice laid in a plane is a
-three-dimensional object as soon as it spans kilometres, and the frame
-gives its exact coordinates; the bounds exist so a caller can state how far
-off a flat shortcut is, not so the package can take one.
+plane departs from the surface by $s^2/2R$ at distance $s$ — about 7.8 cm
+at $s = 1$ km with the larger radius (and 7.8 m at $s = 10$ km), so a
+lattice laid in a plane departs noticeably from the surface once it spans
+kilometres, and the frame gives its exact coordinates; the bounds exist so
+a caller can state how far off a flat shortcut is, not so the package can
+take one.
 
 A degree of latitude is shortest at the equator ($110\,574$ m), so
 dividing a distance by `MinMetresPerDegreeLat` gives a degree span that

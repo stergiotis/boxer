@@ -4,8 +4,6 @@ import (
 	"testing"
 
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/encodingaspects"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/valueaspects"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
@@ -36,11 +34,6 @@ func TestRenderHeadless(t *testing.T) {
 	}
 }
 
-// detailFixture is fixture() with the parallel aspect slices the detail pane
-// indexes, which the navigator tests never touch.
 func detailFixture() (t *common.TableDesc) {
-	t = fixture()
-	t.PlainValuesEncodingHints = make([]encodingaspects.AspectSet, len(t.PlainValuesNames))
-	t.PlainValuesValueSemantics = make([]valueaspects.AspectSet, len(t.PlainValuesNames))
-	return
+	return fixture()
 }

@@ -218,27 +218,57 @@ func NewMembershipPackWatchbilleventTableShared1EventNote() (inst *MembershipPac
 func (inst *MembershipPackWatchbilleventTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackWatchbilleventTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackWatchbilleventTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -947,26 +977,41 @@ func (inst *ReadAccessWatchbilleventTablePlainEntityTimestampAttributes) GetAttr
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessWatchbilleventTableTaggedEventStateAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbilleventTableTaggedEventAttemptAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbilleventTableTaggedEventWorkerRunAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbilleventTableTaggedEventErrorAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessWatchbilleventTableTaggedEventNoteAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1582,7 +1627,39 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessWatchbilleventTable)(nil)
 
 func (inst *ReadAccessWatchbilleventTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EventState != nil {
+		if n := inst.EventState.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EventAttempt != nil {
+		if n := inst.EventAttempt.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EventWorkerRun != nil {
+		if n := inst.EventWorkerRun.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EventError != nil {
+		if n := inst.EventError.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EventNote != nil {
+		if n := inst.EventNote.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

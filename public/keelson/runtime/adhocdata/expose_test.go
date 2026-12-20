@@ -494,3 +494,28 @@ func TestAManagedHostRefusesAnExposureAboveTheExportClearance(t *testing.T) {
 	_, err = r.svc.Expose(t.Context(), ExposeInput{Alias: "result", By: windowA})
 	assert.NoError(t, err)
 }
+
+func TestOpenExposed_ConcurrentPublishRace(t *testing.T) {
+	r := newExposeRig(t)
+	_, err := r.svc.Publish(PublishInput{Alias: "race", ArrowIPCStream: int64Stream(t, false, 1, 2), By: windowA})
+	require.NoError(t, err)
+	res, err := r.svc.Expose(t.Context(), ExposeInput{Alias: "race", By: windowA})
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 30 {
+			_, _ = r.svc.Publish(PublishInput{Alias: "race", ArrowIPCStream: int64Stream(t, false, int64(i), int64(i+1)), By: windowA})
+		}
+	}()
+	for range 30 {
+		status, body, _ := fetch(t, http.MethodGet, res.URL, res.Token)
+		if status == http.StatusOK {
+			vals := int64Values(t, body)
+			require.Len(t, vals, 2)
+			assert.Equal(t, vals[0]+1, vals[1], "each read must come from one consistent revision")
+		}
+	}
+	<-done
+}

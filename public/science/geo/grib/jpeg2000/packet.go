@@ -1,6 +1,7 @@
 package jpeg2000
 
 import (
+	"encoding/binary"
 	"math/bits"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -30,7 +31,7 @@ func (inst *header) readPackets(res []*resolution) (err error) {
 func (inst *header) readPacket(data []byte, pos int, r int, k int, rs *resolution) (next int, err error) {
 	if inst.cod.sop {
 		// Optional SOP marker segment before the packet.
-		if pos+6 <= len(data) && be16(data[pos:]) == mkSOP {
+		if pos+6 <= len(data) && binary.BigEndian.Uint16(data[pos:]) == mkSOP {
 			pos += 6
 		}
 	}
@@ -78,7 +79,7 @@ func (inst *header) readPacket(data []byte, pos int, r int, k int, rs *resolutio
 	}
 	pos = br.finish()
 	if inst.cod.eph {
-		if pos+2 <= len(data) && be16(data[pos:]) == mkEPH {
+		if pos+2 <= len(data) && binary.BigEndian.Uint16(data[pos:]) == mkEPH {
 			pos += 2
 		}
 	}

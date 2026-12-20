@@ -403,6 +403,10 @@ func literalConstant(lit grammar1.ILiteralContext) (c Constant, err error) {
 			return c, uErr
 		}
 		return Constant{Type: ScalarTypeString, Str: str}, nil
+	case lit.JSON_TRUE() != nil:
+		return Constant{Type: ScalarTypeBool, Bool: true}, nil
+	case lit.JSON_FALSE() != nil:
+		return Constant{Type: ScalarTypeBool}, nil
 	}
 	return Constant{Null: true}, nil
 }

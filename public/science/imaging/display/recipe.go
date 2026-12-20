@@ -73,11 +73,20 @@ func (inst TransferE) Apply(x, param float64) float64 {
 	}
 	switch inst {
 	case TransferLog:
-		return math.Log(param*x+1) / math.Log(param+1)
+		return math.Log1p(param*x) / math.Log1p(param)
 	case TransferSqrt:
 		return math.Sqrt(x)
 	case TransferAsinh:
-		return math.Asinh(x/param) / math.Asinh(1/param)
+		inv := 1 / param
+		if math.IsInf(inv, 0) {
+			if !(x > 0) {
+				return 0
+			}
+			// Asymptotic limit of asinh(x/p)/asinh(1/p) as 1/p overflows float64.
+			denom := math.Ln2 - math.Log(param)
+			return max(0, (math.Ln2+math.Log(x)-math.Log(param))/denom)
+		}
+		return math.Asinh(x*inv) / math.Asinh(inv)
 	case TransferGamma:
 		return math.Pow(x, param)
 	}
@@ -98,9 +107,8 @@ const (
 	// recorded in [Limits.PercentLo] and [Limits.PercentHi].
 	LimitsSourcePercentile
 	// LimitsSourceZScale: the range zscale finds around the bulk of the
-	// values from a sample of them (ADR-0401 §SD7, [ZScaleLimits]), its
-	// contrast and sample count recorded in [Limits.ZScaleContrast] and
-	// [Limits.ZScaleSamples].
+	// values from a sample of them ([ZScaleLimits]), its contrast and sample
+	// count recorded in [Limits.ZScaleContrast] and [Limits.ZScaleSamples].
 	LimitsSourceZScale
 )
 
@@ -137,7 +145,7 @@ func (inst *LimitsSourceE) UnmarshalText(text []byte) error {
 
 // Limits is the range of values a recipe shows, in the image's values — the
 // stored samples through their value transform — with a record of where the
-// two numbers came from (ADR-0373 §SD4).
+// two numbers came from.
 //
 // Lo and Hi are what a mapper compiles with, whatever the source. For
 // [LimitsSourcePercentile] they are the two percentiles' values, found from a
@@ -201,6 +209,12 @@ func (inst Recipe) Validate() error {
 	if int(l.Source) >= len(limitsSourceNames) {
 		return eb.Build().Uint8("source", uint8(l.Source)).Errorf("recipe names no known limits source")
 	}
+	if l.Source == LimitsSourcePercentile {
+		if !(l.PercentLo >= 0 && l.PercentLo < l.PercentHi && l.PercentHi <= 100) {
+			return eb.Build().Float64("percentLo", l.PercentLo).Float64("percentHi", l.PercentHi).
+				Errorf("percentile limits need an ascending pair in [0, 100]")
+		}
+	}
 	if l.Source == LimitsSourceZScale && (!(l.ZScaleContrast >= 0) || math.IsInf(l.ZScaleContrast, 0) || l.ZScaleSamples < 0) {
 		return eb.Build().Float64("contrast", l.ZScaleContrast).Int32("samples", l.ZScaleSamples).
 			Errorf("zscale needs a positive contrast and sample count, or 0 for the defaults")
@@ -211,7 +225,18 @@ func (inst Recipe) Validate() error {
 // position returns where value sits between the limits, clamped to [0, 1],
 // and whether it lay below or above them.
 func (inst Recipe) position(value float64) (x float64, under, over bool) {
-	x = (value - inst.Limits.Lo) / (inst.Limits.Hi - inst.Limits.Lo)
+	if value < inst.Limits.Lo {
+		return 0, true, false
+	}
+	if value > inst.Limits.Hi {
+		return 1, false, true
+	}
+	span := inst.Limits.Hi - inst.Limits.Lo
+	if math.IsInf(span, 0) {
+		x = (value*0.5 - inst.Limits.Lo*0.5) / (inst.Limits.Hi*0.5 - inst.Limits.Lo*0.5)
+	} else {
+		x = (value - inst.Limits.Lo) / span
+	}
 	if x < 0 {
 		return 0, true, false
 	}
@@ -252,10 +277,9 @@ func NominalLimits(kind imaging.SampleKindE, transform imaging.ValueTransform) (
 	return Limits{Lo: min(a, b), Hi: max(a, b), Source: LimitsSourceNominal}, true
 }
 
-// DataLimits is the range of a plane's valid values, NaN and a declared
-// invalid value left out (ADR-0398 §SD2). A plane whose valid
-// samples are all equal, or which has none, has no range to show and reports
-// ok false.
+// DataLimits is the range of a plane's valid values, non-finite floats and a
+// declared invalid value left out. A plane whose valid samples are all equal,
+// or which has none, has no range to show and reports ok false.
 func DataLimits(plane imaging.Plane) (limits Limits, ok bool) {
 	lo, hi, ok := plane.StoredRange()
 	if !ok || lo == hi {
@@ -274,14 +298,9 @@ func PercentileLimits(h stats.Histogram, percentLo, percentHi float64) (limits L
 	if !(percentLo < percentHi) {
 		return limits, false
 	}
-	a, okA := h.PercentileStored(percentLo)
-	b, okB := h.PercentileStored(percentHi)
-	if !okA || !okB {
-		return limits, false
-	}
-	lo, hi := h.Value(a), h.Value(b)
-	lo, hi = min(lo, hi), max(lo, hi)
-	if !(hi > lo) {
+	lo, okA := h.Percentile(percentLo)
+	hi, okB := h.Percentile(percentHi)
+	if !okA || !okB || !(hi > lo) {
 		return limits, false
 	}
 	return Limits{Lo: lo, Hi: hi, Source: LimitsSourcePercentile, PercentLo: percentLo, PercentHi: percentHi}, true
@@ -290,12 +309,13 @@ func PercentileLimits(h stats.Histogram, percentLo, percentHi float64) (limits L
 // DefaultRecipe is the view an image opens in (ADR-0373 §SD4): a colour image
 // over the nominal range of its sample kind, a single plane over the range of
 // its data, both linear. Where that range does not exist — a constant plane,
-// a colour image of a float kind — it falls back to the other, and to [0, 1] when
-// neither does; [Limits.Source] says which was used.
+// a colour image of a float kind — it falls back to the other (for a colour
+// image, spanning all colour planes), and to [0, 1] when neither does;
+// [Limits.Source] says which was used.
 func DefaultRecipe(img imaging.Image) Recipe {
 	first := img.Plane(0)
 	nominal, hasNominal := NominalLimits(img.Kind(), first.Transform())
-	data, hasData := DataLimits(first)
+	data, hasData := colorDataLimits(img)
 	var limits Limits
 	switch {
 	case img.Model().IsColor() && hasNominal:
@@ -310,6 +330,29 @@ func DefaultRecipe(img imaging.Image) Recipe {
 		limits = Limits{Lo: 0, Hi: 1, Source: LimitsSourceManual}
 	}
 	return Recipe{Limits: limits}
+}
+
+func colorDataLimits(img imaging.Image) (limits Limits, ok bool) {
+	n := 1
+	if img.Model().IsColor() {
+		n = 3
+	}
+	lo, hi := math.Inf(1), math.Inf(-1)
+	found := false
+	for i := range min(n, img.PlaneCount()) {
+		p := img.Plane(i)
+		slo, shi, pok := p.StoredRange()
+		if !pok {
+			continue
+		}
+		a, b := p.Transform().Apply(slo), p.Transform().Apply(shi)
+		lo, hi = min(lo, min(a, b)), max(hi, max(a, b))
+		found = true
+	}
+	if !found || !(hi > lo) {
+		return limits, false
+	}
+	return Limits{Lo: lo, Hi: hi, Source: LimitsSourceData}, true
 }
 
 // DefaultPlaneRecipe is the view one plane opens in when it is shown by

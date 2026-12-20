@@ -32,6 +32,16 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
+// FieldExpr describes one projected field of a component kind: its Go field
+// name, ClickHouse SQL type, extraction expression over the physical columns,
+// and whether the projected type is Nullable.
+type FieldExpr struct {
+	GoField  string
+	SQLType  string
+	Expr     string
+	Nullable bool
+}
+
 // Artefacts are the ClickHouse read-back fragments generated for one component
 // kind. Each is a SQL expression over the bound table's physical columns, with
 // membership ids baked as literals at generation time.
@@ -54,6 +64,28 @@ type Artefacts struct {
 	// references the leeway read-back helper UDFs, so it needs them installed.
 	// See the package doc for why it must not travel without Filter.
 	Projection string
+	// Fields carries the structured per-field expressions and ClickHouse types
+	// behind Projection so flat view builders and Elements() do not have to
+	// re-parse the CAST string literal. Optional for legacy callers.
+	Fields []FieldExpr
+}
+
+// Equal reports whether two Artefacts describe the exact same component read
+// surface.
+func (inst Artefacts) Equal(other Artefacts) bool {
+	if inst.Presence != other.Presence ||
+		inst.Validator != other.Validator ||
+		inst.Filter != other.Filter ||
+		inst.Projection != other.Projection ||
+		len(inst.Fields) != len(other.Fields) {
+		return false
+	}
+	for i := range inst.Fields {
+		if inst.Fields[i] != other.Fields[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // Set is one generated store's published artefacts: every component kind it
@@ -136,6 +168,11 @@ func (inst *Registry) Register(set Set) (err error) {
 		prev, dup := inst.kinds[kind]
 		inst.mu.RUnlock()
 		if dup && sameBinding(prev, set.Table, a) {
+			if len(prev.Artefacts.Fields) == 0 && len(a.Fields) > 0 {
+				upgraded := prev
+				upgraded.Artefacts.Fields = a.Fields
+				staged[kind] = upgraded
+			}
 			continue
 		}
 		if dup {
@@ -165,8 +202,21 @@ func (inst *Registry) Register(set Set) (err error) {
 
 // sameBinding reports whether prev reads table with artefacts a: the same
 // component published twice rather than two components under one name.
+// When one registration carries structured Fields and the other does not (e.g.
+// across staggered store regeneration), matching SQL fragments still count as
+// the same binding.
 func sameBinding(prev Binding, table string, a Artefacts) bool {
-	return prev.Table == table && prev.Artefacts == a
+	if prev.Table != table ||
+		prev.Artefacts.Presence != a.Presence ||
+		prev.Artefacts.Validator != a.Validator ||
+		prev.Artefacts.Filter != a.Filter ||
+		prev.Artefacts.Projection != a.Projection {
+		return false
+	}
+	if len(prev.Artefacts.Fields) == 0 || len(a.Fields) == 0 {
+		return true
+	}
+	return prev.Artefacts.Equal(a)
 }
 
 // MustRegister is Register for a wiring site that cannot proceed without it.
@@ -223,22 +273,24 @@ func sortedKeys(m map[string]Artefacts) (keys []string) {
 	return
 }
 
-// ProjectionType parses the named Tuple [Artefacts.Projection] casts to.
-//
-// The slot list exists nowhere else: the generator bakes the component's field
-// names and types into the CAST's type literal and emits them a second time
-// nowhere (ADR-0190 §SD6). So this reads the last string literal of the
-// Projection — the CAST's second argument — undoes the quoting it arrived
-// under, and parses it.
-//
-// That "last string literal" rule is tied to the generator's emit shape, which
-// is why [Registry] holds the artefacts a generated store publishes rather than
-// anything hand-written: a change to how ADR-0066's read-back generator spells
-// the Projection fails the test that pins this, not a user's query.
-//
-// It parses on every call. A caller reading it per keystroke should memoise by
-// kind.
+// ProjectionType returns the named Tuple type [Artefacts.Projection] casts to.
+// When [Artefacts.Fields] is populated, it constructs the Tuple directly from
+// structured field metadata; otherwise it falls back to parsing the CAST's
+// trailing string literal.
 func (inst Artefacts) ProjectionType() (t chtype.Type, err error) {
+	if len(inst.Fields) > 0 {
+		args := make([]chtype.Arg, len(inst.Fields))
+		for i, f := range inst.Fields {
+			ft, perr := chtype.Parse(f.SQLType)
+			if perr != nil {
+				err = eb.Build().Str("field", f.GoField).Str("sqlType", f.SQLType).Errorf("field SQLType does not parse: %w", perr)
+				return
+			}
+			args[i] = chtype.Arg{Name: f.GoField, Type: &ft}
+		}
+		t = chtype.Type{Name: "Tuple", Args: args}
+		return
+	}
 	body, ok := lastStringLiteral(inst.Projection)
 	if !ok {
 		err = eb.Build().Errorf("projection carries no string literal to read the slot list from")
@@ -255,9 +307,8 @@ func (inst Artefacts) ProjectionType() (t chtype.Type, err error) {
 // Elements are the component's slots — Go field name and ClickHouse type, in
 // the order the Projection's tuple builds them.
 //
-// An error means the Projection is not the shape ADR-0066's generator emits:
-// either its last literal is not a type, or the type is not a Tuple naming its
-// elements. Both are a generator change, not a caller mistake.
+// When [Artefacts.Fields] is populated, each element is built directly from it
+// without scraping the CAST string literal.
 func (inst Artefacts) Elements() (elems []chtype.Arg, err error) {
 	t, err := inst.ProjectionType()
 	if err != nil {

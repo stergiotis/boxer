@@ -59,6 +59,9 @@ type FieldFrame struct {
 	// embedder's, for the reason the tones are exported at all: a second
 	// definition would compile, look right, and drift.
 	Mark nanopass.SourceRange
+	// CaptureKeys is an optional keycodes bitmask captured while the field's
+	// TextEdit holds focus (e.g. Enter and Escape in a single-line filter).
+	CaptureKeys uint64
 }
 
 // Field is a SQL editing surface for a FRAGMENT — a predicate, a scalar
@@ -103,6 +106,11 @@ func NewField(ids *c.WidgetIdStack, scopeKey string) (inst *Field) {
 type FieldResult struct {
 	// Changed is true on the frame the bound fragment was edited.
 	Changed bool
+	// Id is the underlying TextEdit's widget id, for focus requests and
+	// captured-key queries.
+	Id uint64
+	// Flags is the underlying TextEdit's response flags for this frame.
+	Flags c.ResponseFlagsE
 }
 
 // Render draws the field. A nil [FieldFrame.Value] makes it a no-op.
@@ -160,6 +168,9 @@ func (inst *Field) render(f FieldFrame) (res FieldResult) {
 		LockFocus(false).
 		DesiredRows(rows).
 		HintText(f.Hint)
+	if f.CaptureKeys != 0 {
+		b = b.CaptureKeys(f.CaptureKeys)
+	}
 	if !multiline {
 		b = b.NoWrapLayout()
 	}
@@ -175,7 +186,9 @@ func (inst *Field) render(f FieldFrame) (res FieldResult) {
 			b = b.SectionStyled(styled)
 		}
 	}
-	res.Changed = b.SendRespVal(f.Value).HasChanged()
+	res.Id = b.Id()
+	res.Flags = b.SendRespVal(f.Value)
+	res.Changed = res.Flags.HasChanged()
 	return
 }
 

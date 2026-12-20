@@ -27,7 +27,7 @@ const _ = runtime.GeneratedABI1
 func CreateSchemaTesttable() (schema *arrow.Schema) {
 	schema = arrow.NewSchema([]arrow.Field{
 		/* 000 */ arrow.Field{Name: "id:id:u64:47::0:", Nullable: false, Type: arrow.PrimitiveTypes.Uint64},
-		/* 001 */ arrow.Field{Name: "ts:ts:z32:47::0:", Nullable: false, Type: &arrow.TimestampType{Unit: arrow.Millisecond}},
+		/* 001 */ arrow.Field{Name: "ts:ts:z32:47::0:", Nullable: false, Type: &arrow.TimestampType{Unit: arrow.Second}},
 		/* 002 */ arrow.Field{Name: "tv:bool:value:val:b::::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BooleanType{})},
 		/* 003 */ arrow.Field{Name: "tv:bool:lmv:lmv:y:124:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
 		/* 004 */ arrow.Field{Name: "tv:bool:mvhp:mvhp:y:4:::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.BinaryType{})},
@@ -206,7 +206,7 @@ func (inst *InEntityTesttable) ClearMembershipsHighCardRef() {
 func (inst *InEntityTesttable) appendPlainValues() {
 	inst.scalarFieldBuilder000.Append(inst.plainId0)
 
-	inst.scalarFieldBuilder001.Append(arrow.Timestamp(inst.plainTs1.UnixMilli()))
+	inst.scalarFieldBuilder001.Append(arrow.Timestamp(inst.plainTs1.Unix()))
 }
 func (inst *InEntityTesttable) resetPlainValues() {
 	inst.plainId0 = uint64(0)
@@ -333,8 +333,14 @@ func (inst *InEntityTesttable) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntityTesttable) RollbackEntity() (err error) {
@@ -347,8 +353,8 @@ func (inst *InEntityTesttable) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()
@@ -896,13 +902,12 @@ type InEntityTesttableSectionMultiAttr struct {
 }
 
 func (inst *InEntityTesttableSectionMulti) Add(attr InEntityTesttableSectionMultiAttr) *InEntityTesttableSectionMultiInAttr {
-	if len(attr.Tags) != len(attr.Vals) {
-		inst.AppendError(eh.Errorf("InEntityTesttableSectionMultiAttr.Add: co-container fields have unequal length"))
-		return inst.inAttr
-	}
 	a := inst.BeginAttribute(attr.Name)
 	for i := range attr.Vals {
-		a.AddToCoContainersP(attr.Vals[i], attr.Tags[i])
+		a.AddToArrayP(attr.Vals[i])
+	}
+	for i := range attr.Tags {
+		a.AddToSetP(attr.Tags[i])
 	}
 	return a
 }
@@ -1027,6 +1032,30 @@ func (inst *InEntityTesttableSectionMultiInAttr) AddToCoContainers(vals22 uint32
 }
 func (inst *InEntityTesttableSectionMultiInAttr) AddToCoContainersP(vals22 uint32, tags23 uint64) {
 	inst.AddToCoContainers(vals22, tags23)
+}
+func (inst *InEntityTesttableSectionMultiInAttr) AddToArray(vals22 uint32) *InEntityTesttableSectionMultiInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.homogenousArrayFieldBuilder022.Append(vals22)
+	inst.homogenousArrayContainerLength022++
+	return inst
+}
+func (inst *InEntityTesttableSectionMultiInAttr) AddToArrayP(vals22 uint32) {
+	inst.AddToArray(vals22)
+}
+func (inst *InEntityTesttableSectionMultiInAttr) AddToSet(tags23 uint64) *InEntityTesttableSectionMultiInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.setFieldBuilder023.Append(tags23)
+	inst.setContainerLength023++
+	return inst
+}
+func (inst *InEntityTesttableSectionMultiInAttr) AddToSetP(tags23 uint64) {
+	inst.AddToSet(tags23)
 }
 func (inst *InEntityTesttableSectionMultiInAttr) AddMembershipMixedLowCardRef(lmr24 uint64, mrhp25 []byte) *InEntityTesttableSectionMultiInAttr {
 	if inst.state != runtime.EntityStateInAttribute {

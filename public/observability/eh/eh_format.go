@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -16,33 +15,15 @@ import (
 // FormatError produces a human-readable, terminal-friendly representation of
 // an error tree. It walks the error's Unwrap chain, deduplicates messages that
 // are embedded by fmt.Errorf's %w wrapping, merges overlapping stack traces
-// into a single annotated stack, and adapts its output complexity to the error.
+// into annotated stacks, and adapts its output complexity to the error.
 //
-//   - A simple error with no wrapping prints as a one-liner with a location.
+//   - A simple error with no wrapping prints as a one-liner with a location and stack.
 //   - A linear wrap chain prints as a causal chain with a single merged stack.
 //   - A tree (errors.Join) prints branches with per-branch stacks.
 //
 // The output is written to w. If w is nil, os.Stderr is used.
 func FormatError(w io.Writer, err error) {
-	if w == nil {
-		w = os.Stderr
-	}
-	if err == nil {
-		fmt.Fprintln(w, "<nil error>")
-		return
-	}
-
-	tree := buildErrorTree(err)
-	tree.deduplicateMessages()
-
-	switch {
-	case tree.isSimple():
-		formatSimple(w, tree)
-	case tree.isLinearChain():
-		formatLinearChain(w, tree)
-	default:
-		formatTree(w, tree, 0)
-	}
+	FormatErrorWithStack(w, err)
 }
 
 // FormatErrorS is a convenience wrapper that returns the formatted string.
@@ -56,24 +37,15 @@ func FormatErrorS(err error) string {
 // Internal error tree representation
 // ---------------------------------------------------------------------------
 
-// errNode is one node in the unwrapped error tree. Unlike the gatherFactsAndStacks
-// approach, this works directly with the tree structure which is more natural for
-// human-readable output.
+// errNode is one node in the unwrapped error tree.
 type errNode struct {
-	// ownMessage is the message fragment contributed by THIS wrapping layer,
-	// with the inner error's text stripped out. For a leaf error, this is the
-	// full message.
-	ownMessage string
-	// fullMessage is err.Error() verbatim.
+	ownMessage  string
 	fullMessage string
-	// location is file:line if a stack trace is available, empty otherwise.
-	location string
-	// function is the short function name at the error's creation site.
-	function string
-	// data is decoded CBOR structured data, if present.
-	data string
-	// children are the unwrapped child errors (len=1 for single wrap, >1 for Join).
-	children []*errNode
+	location    string
+	function    string
+	data        string
+	trace       StackTrace
+	children    []*errNode
 }
 
 func (n *errNode) isSimple() bool {
@@ -100,7 +72,7 @@ func (n *errNode) linearChain() []*errNode {
 
 // isJoinNode returns true if this node is a Join-produced error whose own message
 // is just the concatenation of its children (no additional context). These nodes
-// should be transparent in the tree display.
+// are transparent in the tree display.
 func (n *errNode) isJoinNode() bool {
 	if len(n.children) < 2 {
 		return false
@@ -108,16 +80,20 @@ func (n *errNode) isJoinNode() bool {
 	if n.location != "" || n.data != "" {
 		return false
 	}
-	// Check if the message is just children joined by \n
-	var childTexts []string
-	for _, c := range n.children {
-		childTexts = append(childTexts, c.fullMessage)
+	childTexts := make([]string, len(n.children))
+	for i, c := range n.children {
+		childTexts[i] = c.fullMessage
 	}
 	return n.fullMessage == strings.Join(childTexts, "\n")
 }
 
 func buildErrorTree(err error) *errNode {
-	if err == nil {
+	var seen errorSet
+	return buildErrorTreeSeen(err, &seen)
+}
+
+func buildErrorTreeSeen(err error, seen *errorSet) *errNode {
+	if err == nil || !seen.add(err) {
 		return nil
 	}
 
@@ -125,16 +101,15 @@ func buildErrorTree(err error) *errNode {
 		fullMessage: err.Error(),
 	}
 
-	// Extract location from stack trace
 	if st, ok := err.(stackTracer); ok {
 		trace := st.StackTrace()
 		if len(trace) > 0 {
+			node.trace = trace
 			node.location = shortenPath(trace[0].File) + ":" + strconv.Itoa(trace[0].Line)
 			node.function = trace[0].ShortFunction()
 		}
 	}
 
-	// Extract structured data
 	if esd, ok := err.(ErrorWithStructuredDataI); ok {
 		data := esd.GetCBORStructuredData()
 		if len(data) > 0 {
@@ -145,19 +120,9 @@ func buildErrorTree(err error) *errNode {
 		}
 	}
 
-	// Recurse into children
-	switch et := err.(type) {
-	case unwrapableMulti:
-		children := et.Unwrap()
-		for _, child := range children {
-			if child != nil && child != err {
-				node.children = append(node.children, buildErrorTree(child))
-			}
-		}
-	case unwrapableSingle:
-		child := et.Unwrap()
-		if child != nil && child != err {
-			node.children = append(node.children, buildErrorTree(child))
+	for _, child := range unwrapChildren(err) {
+		if cn := buildErrorTreeSeen(child, seen); cn != nil {
+			node.children = append(node.children, cn)
 		}
 	}
 
@@ -175,24 +140,38 @@ func (n *errNode) deduplicateMessages() {
 
 	if len(n.children) == 1 {
 		childFull := n.children[0].fullMessage
-		if idx := strings.Index(n.ownMessage, childFull); idx > 0 {
-			prefix := strings.TrimRight(n.ownMessage[:idx], ": ")
-			if prefix != "" {
-				n.ownMessage = prefix
+		if childFull != "" {
+			if idx := strings.LastIndex(n.ownMessage, childFull); idx > 0 {
+				prefix := strings.TrimRight(n.ownMessage[:idx], ": ")
+				suffix := strings.TrimLeft(n.ownMessage[idx+len(childFull):], ": ")
+				switch {
+				case prefix != "" && suffix != "":
+					n.ownMessage = prefix + " " + suffix
+				case prefix != "":
+					n.ownMessage = prefix
+				case suffix != "":
+					n.ownMessage = suffix
+				}
 			}
 		}
 	} else if len(n.children) > 1 {
-		// For joined errors, the parent message is typically all children
-		// concatenated with \n. Strip that if the parent has its own prefix.
-		var childTexts []string
-		for _, c := range n.children {
-			childTexts = append(childTexts, c.fullMessage)
+		childTexts := make([]string, len(n.children))
+		for i, c := range n.children {
+			childTexts[i] = c.fullMessage
 		}
 		joinedText := strings.Join(childTexts, "\n")
-		if idx := strings.Index(n.ownMessage, joinedText); idx > 0 {
-			prefix := strings.TrimRight(n.ownMessage[:idx], ": ")
-			if prefix != "" {
-				n.ownMessage = prefix
+		if joinedText != "" {
+			if idx := strings.LastIndex(n.ownMessage, joinedText); idx > 0 {
+				prefix := strings.TrimRight(n.ownMessage[:idx], ": ")
+				suffix := strings.TrimLeft(n.ownMessage[idx+len(joinedText):], ": ")
+				switch {
+				case prefix != "" && suffix != "":
+					n.ownMessage = prefix + " " + suffix
+				case prefix != "":
+					n.ownMessage = prefix
+				case suffix != "":
+					n.ownMessage = suffix
+				}
 			}
 		}
 	}
@@ -203,13 +182,10 @@ func (n *errNode) deduplicateMessages() {
 // ---------------------------------------------------------------------------
 
 func shortenPath(path string) string {
-	// Strip GOROOT
-	goroot := runtime.GOROOT()
-	if goroot != "" && strings.HasPrefix(path, goroot) {
+	if goroot := detectedGoRoot(); goroot != "" && strings.HasPrefix(path, goroot) {
 		return "$GOROOT" + path[len(goroot):]
 	}
 
-	// Strip GOPATH
 	gopath := env.GoPath.Get()
 	if gopath == "" {
 		gopath = filepath.Join(env.Home.Get(), "go")
@@ -219,7 +195,6 @@ func shortenPath(path string) string {
 		return path[len(gopathSrc):]
 	}
 
-	// Strip common working directory prefix
 	if wd, err := os.Getwd(); err == nil && strings.HasPrefix(path, wd+"/") {
 		return "./" + path[len(wd)+1:]
 	}
@@ -231,8 +206,6 @@ func shortenPath(path string) string {
 // Output formatters
 // ---------------------------------------------------------------------------
 
-// dim returns ANSI dim text (gray). We don't use color libraries to avoid
-// dependencies; the caller can pipe through a strip-ansi filter if needed.
 const (
 	ansiDim    = "\033[2m"
 	ansiBold   = "\033[1m"
@@ -242,43 +215,25 @@ const (
 	ansiReset  = "\033[0m"
 )
 
-// formatSimple handles a single error with no wrapping:
-//
-//	Error: connection refused
-//	    at Server.Listen (server.go:42)
 func formatSimple(w io.Writer, n *errNode) {
-	fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, n.ownMessage)
+	_, _ = fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, n.ownMessage)
 	if n.location != "" {
-		fmt.Fprintf(w, "    %sat %s%s (%s)%s\n", ansiDim, ansiReset, n.function, n.location, ansiReset)
+		_, _ = fmt.Fprintf(w, "    %sat %s%s (%s)\n", ansiDim, ansiReset, n.function, n.location)
 	}
 	if n.data != "" {
-		fmt.Fprintf(w, "    %sdata:%s %s\n", ansiCyan, ansiReset, n.data)
+		_, _ = fmt.Fprintf(w, "    %sdata:%s %s\n", ansiCyan, ansiReset, n.data)
 	}
 }
 
-// formatLinearChain handles a single-wrap chain (the most common case):
-//
-//	Error: startup failed
-//	├── config load failed
-//	│       at LoadConfig (config.go:15)
-//	└── cause: file not found
-//	        at ReadFile (io.go:88)
-//	        data: {"path": "/etc/app.conf"}
-//
-//	Stack trace:
-//	    TestExplore_MixedOrigins  explore_test.go:79
-//	    LoadConfig                config.go:15
-//	    ReadFile                  io.go:88
 func formatLinearChain(w io.Writer, root *errNode) {
 	chain := root.linearChain()
 
-	// Part 1: Causal chain (messages only, top-down)
-	fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, chain[0].ownMessage)
+	_, _ = fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, chain[0].ownMessage)
 	if chain[0].location != "" {
-		fmt.Fprintf(w, "│   %sat %s%s (%s)%s\n", ansiDim, ansiReset, chain[0].function, chain[0].location, ansiReset)
+		_, _ = fmt.Fprintf(w, "│   %sat %s%s (%s)\n", ansiDim, ansiReset, chain[0].function, chain[0].location)
 	}
 	if chain[0].data != "" {
-		fmt.Fprintf(w, "│   %sdata:%s %s\n", ansiCyan, ansiReset, chain[0].data)
+		_, _ = fmt.Fprintf(w, "│   %sdata:%s %s\n", ansiCyan, ansiReset, chain[0].data)
 	}
 
 	for i, node := range chain[1:] {
@@ -290,111 +245,90 @@ func formatLinearChain(w io.Writer, root *errNode) {
 			prefix = "    "
 		}
 
-		label := "cause"
-		if isLast {
-			label = "cause"
-		}
-
-		fmt.Fprintf(w, "%s%s%s:%s %s\n", connector, ansiYellow, label, ansiReset, node.ownMessage)
+		_, _ = fmt.Fprintf(w, "%s%scause:%s %s\n", connector, ansiYellow, ansiReset, node.ownMessage)
 		if node.location != "" {
-			fmt.Fprintf(w, "%s%sat %s%s (%s)%s\n", prefix, ansiDim, ansiReset, node.function, node.location, ansiReset)
+			_, _ = fmt.Fprintf(w, "%s%sat %s%s (%s)\n", prefix, ansiDim, ansiReset, node.function, node.location)
 		}
 		if node.data != "" {
-			fmt.Fprintf(w, "%s%sdata:%s %s\n", prefix, ansiCyan, ansiReset, node.data)
+			_, _ = fmt.Fprintf(w, "%s%sdata:%s %s\n", prefix, ansiCyan, ansiReset, node.data)
 		}
 	}
 
-	// Part 2: Merged stack trace (deduplicated, bottom-up)
-	// Collect all unique locations from the chain, use the longest (deepest) stack
 	var deepestTrace StackTrace
-	// Walk the chain to find the error with the longest stack
-	walkLinearChainForStacks(root, func(st StackTrace) {
-		if len(st) > len(deepestTrace) {
-			deepestTrace = st
+	for _, node := range chain {
+		if len(node.trace) > len(deepestTrace) {
+			deepestTrace = node.trace
 		}
-	})
+	}
 
 	if len(deepestTrace) > 0 {
-		fmt.Fprintln(w)
+		_, _ = fmt.Fprintln(w)
 		printMergedStack(w, deepestTrace, chain)
 	}
 }
 
-func walkLinearChainForStacks(n *errNode, fn func(StackTrace)) {
-	// We need to walk the original errors, not the nodes.
-	// But we only have nodes. We stored location per node, so let's
-	// reconstruct from the tree — actually we need the raw errors.
-	// Let's just walk the nodes and use a separate approach for the stack.
-}
-
-// formatTree handles branching errors (errors.Join):
-//
-//	Error: batch write failed
-//	├─[1] disk full
-//	│     at NewWriter (writer.go:12)
-//	├─[2] permission denied
-//	│     at OpenFile (fs.go:44)
-//	└─[3] context canceled
-func formatTree(w io.Writer, n *errNode, depth int) {
-	if depth == 0 {
-		fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, n.ownMessage)
-		if n.location != "" {
-			fmt.Fprintf(w, "│   %sat %s%s (%s)%s\n", ansiDim, ansiReset, n.function, n.location, ansiReset)
-		}
-		if n.data != "" {
-			fmt.Fprintf(w, "│   %sdata:%s %s\n", ansiCyan, ansiReset, n.data)
-		}
-		// Render children at depth 0
-		formatTreeChildren(w, n, depth)
+func formatTree(w io.Writer, n *errNode) {
+	if n.isJoinNode() {
+		_, _ = fmt.Fprintf(w, "%s%sError:%s multiple errors\n", ansiBold, ansiRed, ansiReset)
+		formatTreeChildren(w, n, "")
 		return
 	}
-	formatTreeChildren(w, n, depth)
+	_, _ = fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, n.ownMessage)
+	if n.location != "" {
+		_, _ = fmt.Fprintf(w, "│   %sat %s%s (%s)\n", ansiDim, ansiReset, n.function, n.location)
+	}
+	if n.data != "" {
+		_, _ = fmt.Fprintf(w, "│   %sdata:%s %s\n", ansiCyan, ansiReset, n.data)
+	}
+	formatTreeChildren(w, n, "")
 }
 
-func formatTreeChildren(w io.Writer, n *errNode, depth int) {
-	for i, child := range n.children {
-		isLast := i == len(n.children)-1
+func formatTreeChildren(w io.Writer, n *errNode, rail string) {
+	// Flatten transparent join children while preserving order.
+	flat := make([]*errNode, 0, len(n.children))
+	var flatten func(children []*errNode)
+	flatten = func(children []*errNode) {
+		for _, child := range children {
+			if child.isJoinNode() {
+				flatten(child.children)
+			} else {
+				flat = append(flat, child)
+			}
+		}
+	}
+	flatten(n.children)
+
+	for i, child := range flat {
+		isLast := i == len(flat)-1
 		connector := "├─"
-		childPrefix := "│ "
+		childRail := rail + "│ "
 		if isLast {
 			connector = "└─"
-			childPrefix = "  "
+			childRail = rail + "  "
 		}
 
-		indent := strings.Repeat("  ", depth)
-
-		// If this child is itself a join node (has multiple children and its own
-		// message is just the concatenation), expand its children directly.
-		if child.isJoinNode() {
-			// Expand the join node's children inline
-			formatTreeChildren(w, child, depth)
-			continue
-		}
-
-		if len(n.children) > 1 {
-			fmt.Fprintf(w, "%s%s[%d] %s\n", indent, connector, i+1, child.ownMessage)
+		if len(flat) > 1 {
+			_, _ = fmt.Fprintf(w, "%s%s[%d] %s\n", rail, connector, i+1, child.ownMessage)
 		} else {
-			fmt.Fprintf(w, "%s%s %s%scause:%s %s\n", indent, connector, ansiYellow, "", ansiReset, child.ownMessage)
+			_, _ = fmt.Fprintf(w, "%s%s %scause:%s %s\n", rail, connector, ansiYellow, ansiReset, child.ownMessage)
 		}
 
 		if child.location != "" {
-			fmt.Fprintf(w, "%s%s  %sat %s%s (%s)%s\n", indent, childPrefix, ansiDim, ansiReset, child.function, child.location, ansiReset)
+			_, _ = fmt.Fprintf(w, "%s  %sat %s%s (%s)\n", childRail, ansiDim, ansiReset, child.function, child.location)
 		}
 		if child.data != "" {
-			fmt.Fprintf(w, "%s%s  %sdata:%s %s\n", indent, childPrefix, ansiCyan, ansiReset, child.data)
+			_, _ = fmt.Fprintf(w, "%s  %sdata:%s %s\n", childRail, ansiCyan, ansiReset, child.data)
 		}
 
 		if len(child.children) > 0 {
-			formatTree(w, child, depth+1)
+			formatTreeChildren(w, child, childRail)
 		}
 	}
 }
 
 // printMergedStack prints a single merged stack trace, annotating frames where
-// errors in the chain were created. This is the key insight: instead of printing
-// N nearly-identical stacks, we print one stack with annotations.
+// errors in the chain were created.
 func printMergedStack(w io.Writer, trace StackTrace, chain []*errNode) {
-	// Build a lookup: location -> messages created there
 	locationMsgs := make(map[string][]string)
 	for _, node := range chain {
 		if node.location != "" {
@@ -402,51 +336,47 @@ func printMergedStack(w io.Writer, trace StackTrace, chain []*errNode) {
 		}
 	}
 
-	fmt.Fprintf(w, "%sStack trace (most recent call last):%s\n", ansiDim, ansiReset)
+	_, _ = fmt.Fprintf(w, "%sStack trace (most recent call last):%s\n", ansiDim, ansiReset)
 
-	// Print frames bottom-up (deepest/oldest first), skipping runtime noise
 	for i := len(trace) - 1; i >= 0; i-- {
 		frame := trace[i]
 		loc := shortenPath(frame.File) + ":" + strconv.Itoa(frame.Line)
 		fn := frame.ShortFunction()
 
-		// Skip runtime internals unless they're annotated
-		if isRuntimeFrame(fn) && len(locationMsgs[loc]) == 0 {
+		if isRuntimeFrame(frame.Function) && len(locationMsgs[loc]) == 0 {
 			continue
 		}
 
 		msgs := locationMsgs[loc]
 		if len(msgs) > 0 {
-			// This frame has error annotations
-			fmt.Fprintf(w, "  %s%-30s%s %s %s◄ %s%s\n",
+			_, _ = fmt.Fprintf(w, "  %s%-30s%s %s %s◄ %s%s\n",
 				ansiBold, fn, ansiReset, loc,
 				ansiYellow, strings.Join(msgs, "; "), ansiReset)
 		} else {
-			fmt.Fprintf(w, "  %s%-30s%s %s\n", ansiDim, fn, ansiReset, loc)
+			_, _ = fmt.Fprintf(w, "  %s%-30s%s %s\n", ansiDim, fn, ansiReset, loc)
 		}
 	}
 }
 
-func isRuntimeFrame(fn string) bool {
-	return fn == "goexit" || fn == "goexit1" ||
-		fn == "tRunner" || fn == "(*T).Run" ||
-		strings.HasPrefix(fn, "runtime.") ||
-		fn == ""
+func isRuntimeFrame(fullFn string) bool {
+	if fullFn == "" {
+		return true
+	}
+	if strings.HasPrefix(fullFn, "runtime.") || fullFn == "testing.tRunner" || fullFn == "testing.(*T).Run" {
+		return true
+	}
+	short := Frame{Function: fullFn}.ShortFunction()
+	return short == "goexit" || short == "goexit1" || short == "tRunner" || short == "(*T).Run"
 }
 
-// ---------------------------------------------------------------------------
-// FormatError variant that works on the original error (with stack access)
-// ---------------------------------------------------------------------------
-
-// FormatErrorWithStack is like FormatError but extracts and prints a merged
-// stack trace from the actual error objects rather than from the tree nodes.
-// This gives more complete stack information.
+// FormatErrorWithStack renders err as a human-readable causal chain or tree
+// followed by merged stack trace(s). If w is nil, os.Stderr is used.
 func FormatErrorWithStack(w io.Writer, err error) {
 	if w == nil {
 		w = os.Stderr
 	}
 	if err == nil {
-		fmt.Fprintln(w, "<nil error>")
+		_, _ = fmt.Fprintln(w, "<nil error>")
 		return
 	}
 
@@ -456,133 +386,65 @@ func FormatErrorWithStack(w io.Writer, err error) {
 	switch {
 	case tree.isSimple():
 		formatSimple(w, tree)
-		printErrorStack(w, err, tree)
+		if len(tree.trace) > 0 {
+			_, _ = fmt.Fprintln(w)
+			printMergedStack(w, tree.trace, []*errNode{tree})
+		}
 	case tree.isLinearChain():
-		formatLinearChain2(w, tree, err)
+		formatLinearChain(w, tree)
 	default:
-		formatTree(w, tree, 0)
-		fmt.Fprintln(w)
-		printAllStacks(w, err, tree)
+		formatTree(w, tree)
+		printAllStacks(w, tree)
 	}
 }
 
-// FormatErrorWithStackS is a convenience wrapper.
+// FormatErrorWithStackS is a convenience wrapper returning a string.
 func FormatErrorWithStackS(err error) string {
 	var b strings.Builder
 	FormatErrorWithStack(&b, err)
 	return b.String()
 }
 
-func printErrorStack(w io.Writer, err error, tree *errNode) {
-	st, ok := err.(stackTracer)
-	if !ok {
-		return
-	}
-	trace := st.StackTrace()
-	if len(trace) == 0 {
-		return
-	}
-	fmt.Fprintln(w)
-	printMergedStack(w, trace, []*errNode{tree})
-}
-
-// formatLinearChain2 is like formatLinearChain but extracts the actual deepest
-// stack trace from the error chain for the merged stack output.
-func formatLinearChain2(w io.Writer, root *errNode, err error) {
-	chain := root.linearChain()
-
-	// Part 1: Causal chain (same as formatLinearChain)
-	fmt.Fprintf(w, "%s%sError:%s %s\n", ansiBold, ansiRed, ansiReset, chain[0].ownMessage)
-	if chain[0].location != "" {
-		fmt.Fprintf(w, "│   %sat %s%s (%s)%s\n", ansiDim, ansiReset, chain[0].function, chain[0].location, ansiReset)
-	}
-	if chain[0].data != "" {
-		fmt.Fprintf(w, "│   %sdata:%s %s\n", ansiCyan, ansiReset, chain[0].data)
-	}
-
-	for i, node := range chain[1:] {
-		isLast := i == len(chain)-2
-		connector := "├── "
-		prefix := "│   "
-		if isLast {
-			connector = "└── "
-			prefix = "    "
-		}
-
-		fmt.Fprintf(w, "%s%scause:%s %s\n", connector, ansiYellow, ansiReset, node.ownMessage)
-		if node.location != "" {
-			fmt.Fprintf(w, "%s%sat %s%s (%s)%s\n", prefix, ansiDim, ansiReset, node.function, node.location, ansiReset)
-		}
-		if node.data != "" {
-			fmt.Fprintf(w, "%s%sdata:%s %s\n", prefix, ansiCyan, ansiReset, node.data)
-		}
-	}
-
-	// Part 2: Find the deepest stack in the chain
-	var deepestTrace StackTrace
-	walkErrors(err, func(e error) {
-		if st, ok := e.(stackTracer); ok {
-			trace := st.StackTrace()
-			if len(trace) > len(deepestTrace) {
-				deepestTrace = trace
-			}
-		}
-	})
-
-	if len(deepestTrace) > 0 {
-		fmt.Fprintln(w)
-		printMergedStack(w, deepestTrace, chain)
-	}
-}
-
-// walkErrors visits err and all its unwrapped children (depth-first).
-func walkErrors(err error, fn func(error)) {
-	if err == nil {
-		return
-	}
-	fn(err)
-	switch et := err.(type) {
-	case unwrapableMulti:
-		for _, child := range et.Unwrap() {
-			if child != nil && child != err {
-				walkErrors(child, fn)
-			}
-		}
-	case unwrapableSingle:
-		child := et.Unwrap()
-		if child != nil && child != err {
-			walkErrors(child, fn)
-		}
-	}
-}
-
-// printAllStacks collects all stacks from the error tree and prints them
-// with annotations showing which errors were created at which frames.
-func printAllStacks(w io.Writer, err error, tree *errNode) {
-	// Collect all nodes in a flat list
+// printAllStacks prints one merged stack per distinct call-chain stack in tree.
+func printAllStacks(w io.Writer, tree *errNode) {
 	var allNodes []*errNode
-	var collectNodes func(n *errNode)
-	collectNodes = func(n *errNode) {
+	var collect func(n *errNode)
+	collect = func(n *errNode) {
 		allNodes = append(allNodes, n)
 		for _, c := range n.children {
-			collectNodes(c)
+			collect(c)
 		}
 	}
-	collectNodes(tree)
+	collect(tree)
 
-	// Find the deepest stack
-	var deepestTrace StackTrace
-	walkErrors(err, func(e error) {
-		if st, ok := e.(stackTracer); ok {
-			trace := st.StackTrace()
-			if len(trace) > len(deepestTrace) {
-				deepestTrace = trace
+	var stacks []StackTrace
+	var reps [][]byte
+	for _, node := range allNodes {
+		if len(node.trace) == 0 {
+			continue
+		}
+		rep := toBinaryRepresentation(node.trace)
+		merged := false
+		for i := range stacks {
+			if isChainSubStack(node.trace, rep, stacks[i], reps[i]) {
+				merged = true
+				break
+			}
+			if isChainSubStack(stacks[i], reps[i], node.trace, rep) {
+				stacks[i] = node.trace
+				reps[i] = rep
+				merged = true
+				break
 			}
 		}
-	})
-
-	if len(deepestTrace) > 0 {
-		printMergedStack(w, deepestTrace, allNodes)
+		if !merged {
+			stacks = append(stacks, node.trace)
+			reps = append(reps, rep)
+		}
+	}
+	for _, st := range stacks {
+		_, _ = fmt.Fprintln(w)
+		printMergedStack(w, st, allNodes)
 	}
 }
 
@@ -590,15 +452,15 @@ func printAllStacks(w io.Writer, err error, tree *errNode) {
 // Plain text variant (no ANSI codes)
 // ---------------------------------------------------------------------------
 
-// FormatErrorPlain produces the same output as FormatErrorWithStack but without
-// ANSI color codes, suitable for log files or piping.
+// FormatErrorPlain produces the same output as FormatErrorWithStack without
+// ANSI color codes, suitable for log files or piping. If w is nil, os.Stderr is used.
 func FormatErrorPlain(w io.Writer, err error) {
+	if w == nil {
+		w = os.Stderr
+	}
 	var b strings.Builder
 	FormatErrorWithStack(&b, err)
-	s := b.String()
-	// Strip all ANSI escape sequences
-	s = stripAnsi(s)
-	fmt.Fprint(w, s)
+	_, _ = fmt.Fprint(w, stripAnsi(b.String()))
 }
 
 func FormatErrorPlainS(err error) string {
@@ -613,7 +475,6 @@ func stripAnsi(s string) string {
 	i := 0
 	for i < len(s) {
 		if s[i] == '\033' && i+1 < len(s) && s[i+1] == '[' {
-			// Skip until 'm'
 			j := i + 2
 			for j < len(s) && s[j] != 'm' {
 				j++

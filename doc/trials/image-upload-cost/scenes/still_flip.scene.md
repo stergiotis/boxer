@@ -33,11 +33,11 @@ and after the nudge, show the second pattern is read off them by
 {"do":"click","name":"still","role":"button"}
 {"do":"click","name":"s1024","role":"button"}
 {"do":"sleep","settleMs":2000}
-{"do":"click","name":"flip","role":"button"}
+{"do":"click","name":"Flip","role":"button"}
 {"do":"sleep","settleMs":12000}
 {"do":"capture","text":"after-flip"}
 {"do":"sleep","settleMs":1500}
-{"do":"click","name":"nudge","role":"button"}
+{"do":"click","name":"Nudge","role":"button"}
 {"do":"sleep","settleMs":3000}
 {"do":"capture","text":"after-nudge"}
 {"do":"sleep","settleMs":2000}

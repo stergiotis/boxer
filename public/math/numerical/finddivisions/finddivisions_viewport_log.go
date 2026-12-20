@@ -97,6 +97,7 @@ func ViewportLog10(viewMin, viewMax float64, opts LogViewportOptions, dst LogAxi
 	}
 	if span < narrow {
 		in := opts.ViewportOptions
+		in.Loose = false
 		in.PrevStep = opts.Prev.Linear
 		in.pitchShare = logPitchShare(viewMin, viewMax)
 		layout.AxisLayout = Viewport(viewMin, viewMax, in, layout.AxisLayout)
@@ -176,8 +177,9 @@ func logSearch(lo, hi float64, opts LogViewportOptions) (best LogStep) {
 	within := LogStep{Decades: 1, Within: true}
 	keep := relax(within)
 	closest := math.Log10(2) * decadePx
-	if closest >= spacing*keep ||
-		(span*keep < 2 && closest >= spacing/2*keep && closest-logExtent(lo, hi, within, opts) >= opts.LabelGapPx) {
+	withinFit := (opts.Measurer == nil && !(opts.LabelExtentPx > 0)) ||
+		closest-logExtent(lo, hi, within, opts) >= opts.LabelGapPx
+	if withinFit && (closest >= spacing*keep || (span*keep < 2 && closest >= spacing/2*keep)) {
 		return within
 	}
 
@@ -218,16 +220,20 @@ func logExtent(lo, hi float64, step LogStep, opts LogViewportOptions) (extent fl
 		return 0
 	}
 	first := int(math.Floor(lo/float64(step.Decades))) * step.Decades
+	marks := logLabelled(step)
 	for k := first; k <= int(math.Floor(hi+logEps)); k += step.Decades {
-		// 1, 2 and 5 of a decade are one digit each.
-		if !step.Within && !logInside(1, k, lo, hi) {
-			continue
+		for _, m := range marks {
+			if !logInside(m, k, lo, hi) {
+				continue
+			}
+			text := logText(opts.Notator, scale10(float64(m), k), k)
+			extent = math.Max(extent, opts.Measurer.MeasureSingleLine(text, opts.FontSizePt, opts.Dpi))
 		}
-		text := logText(opts.Notator, scale10(1, k), k)
-		extent = math.Max(extent, opts.Measurer.MeasureSingleLine(text, opts.FontSizePt, opts.Dpi))
 	}
 	return
 }
+
+var logMinorDecadeSteps = []int{1, 2, 3, 5, 6, 10, 20, 50, 100}
 
 // MinorTicks appends to dst the unlabelled marks between the ticks of the
 // layout, on an axis axisPx long:
@@ -242,6 +248,9 @@ func logExtent(lo, hi float64, step LogStep, opts LogViewportOptions) (extent fl
 //     upper end of the view.
 func (inst LogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx float64, dst []float64) (minors []float64) {
 	minors = dst
+	if !(axisPx > 0) || !(inst.ViewMin > 0) || !(inst.ViewMax > inst.ViewMin) || math.IsInf(inst.ViewMax, 0) {
+		return
+	}
 	if len(inst.TickValues) == 0 && inst.LogStep.Decades == 0 {
 		return
 	}
@@ -250,6 +259,9 @@ func (inst LogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx flo
 	step := inst.LogStep
 	switch {
 	case step.Linear > 0:
+		if len(inst.TickValues) == 0 {
+			return
+		}
 		stepPx := axisPx * step.Linear / (inst.ViewMax - inst.ViewMin) * logPitchShare(inst.ViewMin, inst.ViewMax)
 		n := inst.MinorParts(stepPx, minPx)
 		// The interval the view cuts at its lower end has marks too.
@@ -278,7 +290,10 @@ func (inst LogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx flo
 			}
 		}
 	case step.Decades > 1:
-		for d := 1; d < step.Decades; d++ {
+		for _, d := range logMinorDecadeSteps {
+			if d >= step.Decades {
+				break
+			}
 			if step.Decades%d != 0 || float64(d)*decadePx < minPx {
 				continue
 			}

@@ -351,6 +351,7 @@ func headRecordReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row HeadRecord, present bool, err error) {
+	mandatoryAbsent := false
 	// --- u32Array. ---
 	var u32ArrayOrdinalVal uint32
 	var u32ArrayOrdinalCount int
@@ -380,6 +381,8 @@ func headRecordReadRow[
 	if u32ArrayOrdinalCount == 1 {
 		row.Ordinal = u32ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayDigestVal string
@@ -424,6 +427,8 @@ func headRecordReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayReceiptIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunHeadReceiptId").Int("got", stringArrayReceiptIdCount).Errorf("slot stringArray@agentrunHeadReceiptId (field ReceiptId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayReceiptIdCount)
@@ -432,6 +437,8 @@ func headRecordReadRow[
 	if stringArrayReceiptIdCount == 1 {
 		row.ReceiptId = stringArrayReceiptIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- timeArray. ---
 	var timeArrayReceiptAtVal time.Time
@@ -462,6 +469,8 @@ func headRecordReadRow[
 	if timeArrayReceiptAtCount == 1 {
 		row.ReceiptAt = timeArrayReceiptAtVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolCadenceVal string
@@ -488,6 +497,8 @@ func headRecordReadRow[
 	if symbolCadenceCount == 1 {
 		row.Cadence = symbolCadenceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolDurableVal bool
@@ -514,6 +525,11 @@ func headRecordReadRow[
 	if boolDurableCount == 1 {
 		row.Durable = boolDurableVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return HeadRecord{}, false, nil
 	}
 	return
 }

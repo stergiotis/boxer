@@ -255,6 +255,7 @@ func workerPresenceReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row WorkerPresence, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -310,6 +311,8 @@ func workerPresenceReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolRunIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "watchbillWorkerRunId").Int("got", symbolRunIdCount).Errorf("slot symbol@watchbillWorkerRunId (field RunId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRunIdCount)
@@ -318,6 +321,8 @@ func workerPresenceReadRow[
 	if symbolRunIdCount == 1 {
 		row.RunId = symbolRunIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "watchbillWorkerHost").Int("got", symbolHostCount).Errorf("slot symbol@watchbillWorkerHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -326,6 +331,8 @@ func workerPresenceReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPhaseCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "watchbillWorkerPhase").Int("got", symbolPhaseCount).Errorf("slot symbol@watchbillWorkerPhase (field Phase) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPhaseCount)
@@ -334,6 +341,8 @@ func workerPresenceReadRow[
 	if symbolPhaseCount == 1 {
 		row.Phase = symbolPhaseVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayKindsSlice []string
@@ -410,6 +419,11 @@ func workerPresenceReadRow[
 	if u32ArrayMaxWorkersCount == 1 {
 		row.MaxWorkers = u32ArrayMaxWorkersVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return WorkerPresence{}, false, nil
 	}
 	return
 }

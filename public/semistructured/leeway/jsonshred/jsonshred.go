@@ -567,6 +567,9 @@ func leafOf(a Attr, numberText bool) (leaf []byte, err error) {
 		if !ok {
 			return bad()
 		}
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, eh.Errorf("non-finite float64 cannot be represented in JSON")
+		}
 		return []byte(FormatFloat(f)), nil
 	case SectionBool:
 		b, ok := a.Value.(bool)

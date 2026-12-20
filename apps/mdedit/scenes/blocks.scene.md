@@ -51,7 +51,7 @@ overview.
 {"do":"wait","role":"multiline_text_input","value":"First para. More**bold**","settleMs":300}
 {"do":"click","contains":"Source","role":"button","settleMs":500}
 {"do":"wait","role":"multiline_text_input","value":"# Title\n\nFirst para. More**bold**\n\nNew block\n\n- one\n- two\n","settleMs":400,"comment":"the source pane shows the bytes: the heading and the list untouched, the paragraph edited in place, the new block padded by blank lines"}
-{"do":"read","id":17431849017068828092,"role":"label","pattern":"^(?P<phase>[a-z ]+)$","comment":"the document phase chip in the summary row"}
+{"do":"read","id":1342325915191503627,"role":"label","pattern":"^(?P<phase>[a-z ]+)$","comment":"the document phase chip in the summary row"}
 {"do":"expect","of":"phase","is":"modified"}
 {"do":"capture","text":"mdedit-blocks-source"}
 {"do":"key","text":"F1","settleMs":1200}

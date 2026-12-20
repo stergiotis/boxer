@@ -1,6 +1,7 @@
 package chlocalbroker
 
 import (
+	"encoding/binary"
 	"sort"
 	"strings"
 	"sync"
@@ -164,11 +165,15 @@ func foldInputTables(base cacheKey, inputTables map[string][]byte) (key cacheKey
 	sort.Strings(names)
 	h := blake3.New(32, nil)
 	_, _ = h.Write(base[:])
+	var lenBuf [8]byte
 	for _, name := range names {
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(name)))
+		_, _ = h.Write(lenBuf[:])
 		_, _ = h.Write([]byte(name))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(inputTables[name])
-		_, _ = h.Write([]byte{0})
+		data := inputTables[name]
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(data)))
+		_, _ = h.Write(lenBuf[:])
+		_, _ = h.Write(data)
 	}
 	sum := h.Sum(nil)
 	copy(key[:], sum)

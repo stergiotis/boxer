@@ -1,9 +1,12 @@
 package passes_test
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +21,15 @@ func extractedFixture(t *testing.T, sql string) (sets []string, body string) {
 	cfg.SetMinINListSize(0)
 	out, err := passes.ExtractLiterals(cfg).Run(sql)
 	require.NoError(t, err)
-	sets, _, body = passes.ParseExtractedQuery(out, "")
+	env, body, err := grammarenv.Extract(out)
+	require.NoError(t, err)
+	for _, k := range slices.Sorted(maps.Keys(env.Params)) {
+		p := env.Params[k]
+		if p.Raw == "" {
+			continue
+		}
+		sets = append(sets, "SET "+p.Name+" = "+p.Raw)
+	}
 	return
 }
 
@@ -47,7 +58,6 @@ func TestPruneUnreferencedParams_AllReferenced(t *testing.T) {
 
 	got, err := passes.PruneUnreferencedParams("").Run(input)
 	require.NoError(t, err)
-	// Both slots still in body → both SETs kept; output equals input.
 	assert.Equal(t, input, got)
 }
 
@@ -56,7 +66,6 @@ func TestPruneUnreferencedParams_AllReferenced(t *testing.T) {
 func TestPruneUnreferencedParams_DropsAllWhenBodyHasNoSlots(t *testing.T) {
 	sets, _ := extractedFixture(t, "SELECT 12345, 67890 FROM t")
 	require.Len(t, sets, 2)
-	// Simulate a downstream pass that folded both slots away.
 	input := joinSets(sets, "SELECT 99 FROM t")
 
 	got, err := passes.PruneUnreferencedParams("").Run(input)
@@ -69,30 +78,29 @@ func TestPruneUnreferencedParams_DropsOnlyUnreferenced(t *testing.T) {
 	sets, body := extractedFixture(t, "SELECT a FROM t WHERE id = 42 AND name = 'longvalue'")
 	require.Len(t, sets, 2)
 
-	// Find the param name corresponding to the integer literal (context "eq", value 42)
-	// and remove its slot from the body, leaving the string slot intact.
-	var keptName, droppedName string
+	var keptSet, droppedSet string
 	for _, set := range sets {
 		if strings.Contains(set, "= 42") {
-			droppedName = setName(set)
+			droppedSet = setName(set)
 		} else {
-			keptName = setName(set)
+			keptSet = setName(set)
 		}
 	}
-	require.NotEmpty(t, keptName)
-	require.NotEmpty(t, droppedName)
+	require.NotEmpty(t, keptSet)
+	require.NotEmpty(t, droppedSet)
+	keptSlot := strings.TrimPrefix(keptSet, grammarenv.ParamPrefix)
+	droppedSlot := strings.TrimPrefix(droppedSet, grammarenv.ParamPrefix)
 
-	// Replace the dropped slot with a real literal (simulate eval folding it in).
-	prunedBody := replaceSlot(body, droppedName, "42")
-	require.NotContains(t, prunedBody, "{"+droppedName+":")
-	require.Contains(t, prunedBody, "{"+keptName+":")
+	prunedBody := replaceSlot(body, droppedSlot, "42")
+	require.NotContains(t, prunedBody, "{"+droppedSlot+":")
+	require.Contains(t, prunedBody, "{"+keptSlot+":")
 
 	input := joinSets(sets, prunedBody)
 	got, err := passes.PruneUnreferencedParams("").Run(input)
 	require.NoError(t, err)
 
-	assert.NotContains(t, got, droppedName)
-	assert.Contains(t, got, keptName)
+	assert.NotContains(t, got, droppedSet)
+	assert.Contains(t, got, keptSet)
 	assert.Contains(t, got, prunedBody)
 }
 
@@ -102,8 +110,6 @@ func TestPruneUnreferencedParams_PreservesRegularSets(t *testing.T) {
 	sets, _ := extractedFixture(t, "SELECT a FROM t WHERE name = 'longvalue'")
 	require.Len(t, sets, 1)
 
-	// Body has no slot → extracted SET should be pruned, but a session-level
-	// SET on a non-matching name must survive.
 	input := sets[0] + ";\nSET max_threads = 4;\nSELECT a FROM t"
 	got, err := passes.PruneUnreferencedParams("").Run(input)
 	require.NoError(t, err)
@@ -113,15 +119,15 @@ func TestPruneUnreferencedParams_PreservesRegularSets(t *testing.T) {
 	assert.Contains(t, got, "SELECT a FROM t")
 }
 
-// --- CST-aware scan: only ParamSlotContext counts as a reference ---
+// --- CST-aware scan ---
 
-// Bare-name occurrences in comments must not count as references.
 func TestPruneUnreferencedParams_BareNameInCommentIsNotReference(t *testing.T) {
 	sets, _ := extractedFixture(t, "SELECT 12345 FROM t")
 	require.Len(t, sets, 1)
 	name := setName(sets[0])
+	slot := strings.TrimPrefix(name, grammarenv.ParamPrefix)
 
-	body := "SELECT 99 /* mentions " + name + " in a comment */ FROM t"
+	body := "SELECT 99 /* mentions " + slot + " in a comment */ FROM t"
 	input := joinSets(sets, body)
 
 	got, err := passes.PruneUnreferencedParams("").Run(input)
@@ -130,16 +136,13 @@ func TestPruneUnreferencedParams_BareNameInCommentIsNotReference(t *testing.T) {
 	assert.Contains(t, got, body)
 }
 
-// The textual scan was vulnerable to this; the CST scan must reject it.
 func TestPruneUnreferencedParams_BareNameInStringLiteralIsNotReference(t *testing.T) {
 	sets, _ := extractedFixture(t, "SELECT 12345 FROM t")
 	require.Len(t, sets, 1)
 	name := setName(sets[0])
+	slot := strings.TrimPrefix(name, grammarenv.ParamPrefix)
 
-	// The param name appears inside a string literal, formatted exactly like
-	// a slot would be: `{name: Int64}`. A textual scan would falsely keep
-	// the SET; a CST scan must drop it.
-	body := "SELECT 'pseudo-slot {" + name + ": Int64}' FROM t"
+	body := "SELECT 'pseudo-slot {" + slot + ": Int64}' FROM t"
 	input := joinSets(sets, body)
 
 	got, err := passes.PruneUnreferencedParams("").Run(input)
@@ -150,16 +153,13 @@ func TestPruneUnreferencedParams_BareNameInStringLiteralIsNotReference(t *testin
 
 // --- Bare-name references (CTE-injected style) ---
 
-// After InjectParamsAsCTE rewrites a slot into a bare identifier (`{name:T}` →
-// `name` with a `WITH value AS name` clause), prune must still recognise the
-// name as referenced.
 func TestPruneUnreferencedParams_BareIdentifierCountsAsReference(t *testing.T) {
 	sets, _ := extractedFixture(t, "SELECT a FROM t WHERE id = 42")
 	require.Len(t, sets, 1)
 	name := setName(sets[0])
+	slot := strings.TrimPrefix(name, grammarenv.ParamPrefix)
 
-	// Hand-crafted CTE-style body: WITH … AS name … name as bare ref.
-	body := "WITH 42 AS " + name + " SELECT a FROM t WHERE id = " + name
+	body := "WITH 42 AS " + slot + " SELECT a FROM t WHERE id = " + slot
 	input := joinSets(sets, body)
 
 	got, err := passes.PruneUnreferencedParams("").Run(input)
@@ -168,55 +168,61 @@ func TestPruneUnreferencedParams_BareIdentifierCountsAsReference(t *testing.T) {
 	assert.Contains(t, got, body)
 }
 
-// CTE-injected with one slot remaining and one folded: the folded one (whose
-// name appears nowhere in the body) must still be pruned.
+func TestPruneUnreferencedParams_WithDefTargetAloneIsNotReference(t *testing.T) {
+	sets, _ := extractedFixture(t, "SELECT a FROM t WHERE id = 42")
+	require.Len(t, sets, 1)
+	name := setName(sets[0])
+	slot := strings.TrimPrefix(name, grammarenv.ParamPrefix)
+
+	body := "WITH 42 AS " + slot + " SELECT a FROM t"
+	input := joinSets(sets, body)
+
+	got, err := passes.PruneUnreferencedParams("").Run(input)
+	require.NoError(t, err)
+	assert.NotContains(t, got, "SET "+name+" = ")
+}
+
 func TestPruneUnreferencedParams_PrunesAfterPartialCTEInjection(t *testing.T) {
 	sets, body := extractedFixture(t, "SELECT a FROM t WHERE id = 42 AND name = 'longvalue'")
 	require.Len(t, sets, 2)
 
-	var injectedName, droppedName string
+	var injectedSet, droppedSet string
 	for _, set := range sets {
 		if strings.Contains(set, "= 42") {
-			injectedName = setName(set)
+			injectedSet = setName(set)
 		} else {
-			droppedName = setName(set)
+			droppedSet = setName(set)
 		}
 	}
-	require.NotEmpty(t, injectedName)
-	require.NotEmpty(t, droppedName)
+	require.NotEmpty(t, injectedSet)
+	require.NotEmpty(t, droppedSet)
+	injectedSlot := strings.TrimPrefix(injectedSet, grammarenv.ParamPrefix)
+	droppedSlot := strings.TrimPrefix(droppedSet, grammarenv.ParamPrefix)
 
-	// Replace one slot with a bare ref (CTE-injected) and fold the other away.
-	cteBody := strings.ReplaceAll(body, "{"+injectedName+": Int64}", injectedName)
-	cteBody = "WITH 42 AS " + injectedName + " " + replaceSlot(cteBody, droppedName, "'inlined'")
+	cteBody := replaceSlot(body, injectedSlot, injectedSlot)
+	cteBody = "WITH 42 AS " + injectedSlot + " " + replaceSlot(cteBody, droppedSlot, "'inlined'")
 
 	input := joinSets(sets, cteBody)
 	got, err := passes.PruneUnreferencedParams("").Run(input)
 	require.NoError(t, err)
-	assert.Contains(t, got, "SET "+injectedName+" = ")
-	assert.NotContains(t, got, "SET "+droppedName+" = ")
+	assert.Contains(t, got, "SET "+injectedSet+" = ")
+	assert.NotContains(t, got, "SET "+droppedSet+" = ")
 }
 
 // --- Strict metadata validation ---
 
-// An identifier whose text starts with the prefix but does not carry valid
-// CBOR-encoded metadata (a hand-crafted column or a typo) must NOT enter the
-// referenced set — the body-scan predicate is symmetric with the SET-admit
-// predicate used by ParseExtractedQuery.
 func TestPruneUnreferencedParams_RejectsInvalidMetadataIdentifiers(t *testing.T) {
 	sets, _ := extractedFixture(t, "SELECT 12345 FROM t")
 	require.Len(t, sets, 1)
 	realName := setName(sets[0])
 
-	// Body has no slot or valid bare ref for realName, but does have an
-	// identifier with the prefix and invalid metadata suffix.
-	bogus := passes.ParamPrefixExtracted + "_eq_zz" // "zz" is not valid hex
+	bogus := passes.ParamPrefixExtracted + "_eq_zz"
 	body := "SELECT a FROM t WHERE a = " + bogus
 	input := joinSets(sets, body)
 
 	got, err := passes.PruneUnreferencedParams("").Run(input)
 	require.NoError(t, err)
 	assert.NotContains(t, got, "SET "+realName+" = ")
-	// Bogus identifier survives in the body untouched (we don't rewrite it).
 	assert.Contains(t, got, bogus)
 }
 
@@ -245,20 +251,17 @@ func setName(setLine string) string {
 	return strings.TrimSpace(before)
 }
 
-// replaceSlot rewrites every `{name: Type}` slot occurrence in body with the
-// given SQL literal text — simulating a downstream pass folding the slot.
 func replaceSlot(body string, name string, replacement string) string {
-	out := body
 	prefix := "{" + name + ":"
 	for {
-		idx := strings.Index(out, prefix)
-		if idx < 0 {
-			return out
+		start := strings.Index(body, prefix)
+		if start < 0 {
+			return body
 		}
-		end := strings.Index(out[idx:], "}")
+		end := strings.IndexByte(body[start:], '}')
 		if end < 0 {
-			return out
+			return body
 		}
-		out = out[:idx] + replacement + out[idx+end+1:]
+		body = body[:start] + replacement + body[start+end+1:]
 	}
 }

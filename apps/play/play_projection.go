@@ -1048,15 +1048,15 @@ func (inst *Projector) renderGraph(snap projectorSnapshot, selectedRow int64, co
 	for range c.Horizontal().KeepIter() {
 		c.SliderF64(ids.PrepareStr("projectionExag"), inst.exaggeration, 1, 30).
 			Text("exaggeration (1 t-SNE · 4 UMAP · 30 ForceAtlas2)").SendRespVal(&inst.exaggeration)
-		if c.Button(ids.PrepareStr("projectionFit"), c.Atoms().Text("fit").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("projectionFit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
 			inst.view.FitNow()
 		}
-		if c.Button(ids.PrepareStr("projectionReset"), c.Atoms().Text("re-lay-out").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("projectionReset"), c.Atoms().Text("Re-lay-out").Keep()).SendResp().HasPrimaryClicked() {
 			inst.view.ResetLayout()
 			inst.view.FastForward(projectionFastForward)
 			inst.frozen = false
 		}
-		if c.Button(ids.PrepareStr("projectionSettle"), c.Atoms().Text("settle").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("projectionSettle"), c.Atoms().Text("Settle").Keep()).SendResp().HasPrimaryClicked() {
 			inst.view.FastForward(projectionExaggerationSteps)
 			inst.frozen = false
 		}
@@ -1285,7 +1285,7 @@ func (inst *Projector) renderFeatureSetCombo() {
 func (inst *PlayApp) renderColorByCombo() {
 	ids := inst.ids
 	names := card.FeatureNames()
-	curLabel := "monochrome"
+	curLabel := "Monochrome"
 	if inst.colorByFeature >= 0 && int(inst.colorByFeature) < len(names) {
 		curLabel = names[inst.colorByFeature]
 	}
@@ -1294,7 +1294,7 @@ func (inst *PlayApp) renderColorByCombo() {
 		c.WidgetText().Text(curLabel).Keep()).
 		KeepIter() {
 		if c.Button(ids.PrepareSeq(0x3000),
-			c.Atoms().Text("monochrome").Keep()).
+			c.Atoms().Text("Monochrome").Keep()).
 			Frame(false).
 			Selected(inst.colorByFeature == -1).
 			SendResp().HasPrimaryClicked() {

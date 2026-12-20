@@ -70,16 +70,17 @@ func atOrRightOfEdge(x0, y0, x1, y1, x, y float64) bool {
 	return signDiffProd(x, x0, y1, y0, x1, x0, y, y0) >= 0
 }
 
-// ellipseGeom is an ellipse as a quadratic form, for the computations that
-// do not decide a tie: Q(x, y) = A·dx² + B·dx·dy + C·dy² ≤ 1 with
-// (dx, dy) the offset from the centre.
+// ellipseGeom is an ellipse's geometry for the computations that do not
+// decide a tie. It avoids squaring rx and ry so radii down to 1e-300 neither
+// underflow nor produce NaN chords.
 type ellipseGeom struct {
 	cx, cy, rx, ry float64
 	s, c           float64
-	a, b, cc       float64
 	// hx and hy are the half extents along x and y; dyR is the row offset
 	// from the centre of the rightmost point, −dyR that of the leftmost.
 	hx, hy, dyR float64
+	// midScale is dx_mid when dy == hy; halfScale is rx*ry/hy.
+	midScale, halfScale float64
 	// exact holds the parameters as rational numbers once a tie needs them.
 	exact *ellipseExact
 }
@@ -87,16 +88,34 @@ type ellipseGeom struct {
 func newEllipseGeom(sh Shape) (e ellipseGeom) {
 	e.cx, e.cy, e.rx, e.ry = sh.a.X, sh.a.Y, sh.b.X, sh.b.Y
 	e.s, e.c = sincosDeg(sh.angle)
-	irx2, iry2 := 1/(e.rx*e.rx), 1/(e.ry*e.ry)
-	e.a = e.c*e.c*irx2 + e.s*e.s*iry2
-	e.b = 2 * e.c * e.s * (irx2 - iry2)
-	e.cc = e.s*e.s*irx2 + e.c*e.c*iry2
 	e.hx = math.Hypot(e.rx*e.c, e.ry*e.s)
 	e.hy = math.Hypot(e.rx*e.s, e.ry*e.c)
 	if e.hx > 0 {
-		e.dyR = e.s * e.c * (e.rx*e.rx - e.ry*e.ry) / e.hx
+		// dyR = s*c*(rx^2 - ry^2)/hx computed without squaring rx or ry.
+		px := (e.rx / e.hx) * e.c
+		qy := (e.ry / e.hx) * e.s
+		e.dyR = e.s*e.rx*px - e.c*e.ry*qy
+	}
+	if e.hy > 0 {
+		p := (e.rx / e.hy) * e.s
+		q := (e.ry / e.hy) * e.c
+		e.midScale = e.c*e.rx*p - e.s*e.ry*q
+		if e.rx >= e.ry {
+			e.halfScale = e.rx * (e.ry / e.hy)
+		} else {
+			e.halfScale = e.ry * (e.rx / e.hy)
+		}
 	}
 	return e
+}
+
+// midX is the x coordinate of the chord's midpoint at y, used as a starting
+// estimate when y lies just outside the floating-point vertical extent.
+func (inst *ellipseGeom) midX(y float64) float64 {
+	if !(inst.hy > 0) {
+		return inst.cx
+	}
+	return inst.cx + inst.midScale*((y-inst.cy)/inst.hy)
 }
 
 // chord is where the ellipse meets the row line y, clamped so that a line
@@ -104,15 +123,13 @@ func newEllipseGeom(sh Shape) (e ellipseGeom) {
 // line that misses it.
 func (inst *ellipseGeom) chord(y float64) (xl, xr float64, ok bool) {
 	dy := y - inst.cy
-	if math.Abs(dy) > inst.hy {
+	if !(inst.hy > 0) || math.Abs(dy) > inst.hy {
 		return 0, 0, false
 	}
-	// The discriminant is 4A − 4dy²/(rx²·ry²), since 4AC − B² = 4/(rx²·ry²).
-	q := dy / (inst.rx * inst.ry)
-	disc := max(4*(inst.a-q*q), 0)
-	sq := math.Sqrt(disc)
-	mid := -inst.b * dy
-	return inst.cx + (mid-sq)/(2*inst.a), inst.cx + (mid+sq)/(2*inst.a), true
+	t := dy / inst.hy
+	mid := inst.midScale * t
+	half := inst.halfScale * math.Sqrt(max(1-t*t, 0))
+	return inst.cx + mid - half, inst.cx + mid + half, true
 }
 
 // ellipseExact is an ellipse's parameters as rational numbers: the centre,

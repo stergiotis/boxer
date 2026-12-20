@@ -439,6 +439,10 @@ func (v *BaseClickHouseParserGrammar2Visitor) VisitParamSlot(ctx *ParamSlotConte
 	return v.VisitChildren(ctx)
 }
 
+func (v *BaseClickHouseParserGrammar2Visitor) VisitParamSlotName(ctx *ParamSlotNameContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
 func (v *BaseClickHouseParserGrammar2Visitor) VisitFloatingLiteral(ctx *FloatingLiteralContext) interface{} {
 	return v.VisitChildren(ctx)
 }
@@ -452,6 +456,10 @@ func (v *BaseClickHouseParserGrammar2Visitor) VisitLiteral(ctx *LiteralContext) 
 }
 
 func (v *BaseClickHouseParserGrammar2Visitor) VisitInterval(ctx *IntervalContext) interface{} {
+	return v.VisitChildren(ctx)
+}
+
+func (v *BaseClickHouseParserGrammar2Visitor) VisitKeyword(ctx *KeywordContext) interface{} {
 	return v.VisitChildren(ctx)
 }
 

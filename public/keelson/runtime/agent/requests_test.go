@@ -80,6 +80,28 @@ func TestThePersonApprovesAGrant(t *testing.T) {
 	assert.Equal(t, "completed", r.call(g, "q", "get_text", "{}").Phase)
 }
 
+func TestThePersonApprovesANarrowOperationSubset(t *testing.T) {
+	r := coordinatorRig(t)
+	ctx := context.Background()
+	got := make(chan Grant, 1)
+	go func() {
+		g, err := r.cli.Request(ctx, GrantRequest{
+			Plan:    "read only one op",
+			Entries: []GrantEntry{{Instance: 7, Mode: ModeAct, Operations: []string{"get_text"}}},
+		})
+		assert.NoError(t, err)
+		got <- g
+	}()
+	r.person(true, nil)
+	g := <-got
+	require.NotEmpty(t, g.Handle)
+	assert.Equal(t, "completed", r.call(g, "q", "get_text", "{}").Phase)
+	// set_text was not in Operations, so it must NOT be covered automatically.
+	out := r.call(g, "w", "set_text", `{"text":"x"}`)
+	assert.Equal(t, "input_required", out.Phase)
+	assert.True(t, out.Held, "operations outside the approved subset must require widening")
+}
+
 func TestThePersonSharesInTheModeTheyPick(t *testing.T) {
 	r := coordinatorRig(t)
 	got := make(chan Grant, 1)

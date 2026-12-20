@@ -6,9 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 )
 
@@ -51,141 +49,39 @@ func AuditQueries(tableName string, columnNames []string) (queries []AuditQuery,
 		err = eb.Build().Errorf("empty column set")
 		return
 	}
-	conv, err := ddl.NewHumanReadableNamingConvention(detectSeparator(columnNames))
+	sections, err := BucketTaggedSections(columnNames)
 	if err != nil {
 		return
-	}
-	phys, err := conv.ParseColumns(columnNames)
-	if err != nil {
-		err = eb.Build().Errorf("column name does not parse under the leeway naming convention: %w", err)
-		return
-	}
-
-	type rawSection struct {
-		display    string
-		coGroup    naming.Key
-		scalarVals []string
-		arrayVals  []string
-		setVals    []string
-		lenLane    string
-		cardLane   string
-		membLanes  map[common.ColumnRoleE]string
-		membCards  map[common.ColumnRoleE]string // keyed by base lane role
-	}
-	sections := make(map[string]*rawSection, 8)
-	order := make([]string, 0, 8)
-	for i, phy := range phys {
-		var secName naming.StylableName
-		secName, err = conv.ExtractSectionName(phy)
-		if err != nil {
-			err = eb.Build().Str("column", columnNames[i]).Errorf("unable to classify: %w", err)
-			return
-		}
-		if secName == "" {
-			continue
-		}
-		key := string(secName)
-		sec := sections[key]
-		if sec == nil {
-			sec = &rawSection{
-				display:   key,
-				membLanes: make(map[common.ColumnRoleE]string, 2),
-				membCards: make(map[common.ColumnRoleE]string, 2),
-			}
-			sec.coGroup, err = conv.ExtractCoSectionGroup(phy)
-			if err != nil {
-				return
-			}
-			sections[key] = sec
-			order = append(order, key)
-		} else {
-			// Section-level segments must agree across the section's lanes;
-			// a first-seen latch would make the verdict depend on column
-			// order (adversarial review).
-			var coGroup naming.Key
-			coGroup, err = conv.ExtractCoSectionGroup(phy)
-			if err != nil {
-				return
-			}
-			if coGroup != sec.coGroup {
-				err = eb.Build().Str("section", sec.display).Str("column", columnNames[i]).Str("got", coGroup.String()).Str("want", sec.coGroup.String()).Errorf("lanes of one section disagree on the co-section group")
-				return
-			}
-		}
-		var role common.ColumnRoleE
-		role, err = conv.ExtractColumnRole(phy)
-		if err != nil {
-			err = eb.Build().Str("column", columnNames[i]).Errorf("unable to classify: %w", err)
-			return
-		}
-		name := columnNames[i]
-		kind, base := ClassifyLaneRole(role)
-		switch kind {
-		case LaneKindValue:
-			var ct canonicaltypes.PrimitiveAstNodeI
-			ct, err = conv.ExtractCanonicalType(phy)
-			if err != nil {
-				err = eb.Build().Str("column", name).Errorf("unable to classify: %w", err)
-				return
-			}
-			var mod canonicaltypes.ScalarModifierE
-			mod, err = common.ExtractScalarModifier(ct)
-			if err != nil {
-				return
-			}
-			switch mod {
-			case canonicaltypes.ScalarModifierHomogenousArray:
-				sec.arrayVals = append(sec.arrayVals, name)
-			case canonicaltypes.ScalarModifierSet:
-				sec.setVals = append(sec.setVals, name)
-			default:
-				sec.scalarVals = append(sec.scalarVals, name)
-			}
-		case LaneKindLength:
-			sec.lenLane = name
-		case LaneKindSetCardinality:
-			sec.cardLane = name
-		case LaneKindCusum:
-			// materialized cumulative companions; not audited
-		case LaneKindMembership:
-			sec.membLanes[role] = name
-		case LaneKindMembershipCardinality:
-			sec.membCards[base] = name
-		default:
-			err = eb.Build().Str("column", name).Stringer("role", role).Errorf("unclassified column role — extend the lane classifier before auditing it")
-			return
-		}
 	}
 
 	coGroups := make(map[naming.Key][]*auditLanes, 4)
 	coGroupOrder := make([]naming.Key, 0, 4)
-	queries = make([]AuditQuery, 0, len(order)*3)
-	for _, key := range order {
-		sec := sections[key]
-		lanes := auditLanes{display: sec.display, coGroup: sec.coGroup}
+	queries = make([]AuditQuery, 0, len(sections)*3)
+	for _, sec := range sections {
+		lanes := auditLanes{display: sec.Display, coGroup: sec.CoGroup}
 
-		lanes.iLanes = append(lanes.iLanes, sec.scalarVals...)
-		if sec.lenLane != "" {
-			lanes.iLanes = append(lanes.iLanes, sec.lenLane)
-			lanes.positive = append(lanes.positive, sec.lenLane)
-			for _, v := range sec.arrayVals {
-				lanes.raggedSums = append(lanes.raggedSums, [2]string{sec.lenLane, v})
+		lanes.iLanes = append(lanes.iLanes, sec.ScalarVals...)
+		if sec.LenLane != "" {
+			lanes.iLanes = append(lanes.iLanes, sec.LenLane)
+			lanes.positive = append(lanes.positive, sec.LenLane)
+			for _, v := range sec.ArrayVals {
+				lanes.raggedSums = append(lanes.raggedSums, [2]string{sec.LenLane, v})
 			}
 		}
-		if sec.cardLane != "" {
-			lanes.iLanes = append(lanes.iLanes, sec.cardLane)
-			lanes.positive = append(lanes.positive, sec.cardLane)
-			for _, v := range sec.setVals {
-				lanes.raggedSums = append(lanes.raggedSums, [2]string{sec.cardLane, v})
+		if sec.CardLane != "" {
+			lanes.iLanes = append(lanes.iLanes, sec.CardLane)
+			lanes.positive = append(lanes.positive, sec.CardLane)
+			for _, v := range sec.SetVals {
+				lanes.raggedSums = append(lanes.raggedSums, [2]string{sec.CardLane, v})
 			}
 		}
-		for _, role := range sortedRoles(sec.membLanes) {
-			lane := sec.membLanes[role]
+		for _, role := range sortedRoles(sec.MembLanes) {
+			lane := sec.MembLanes[role]
 			base := role
 			if partner, isParam := MembershipParamPartner(role); isParam {
 				base = partner
 			}
-			if cardLane, repeating := sec.membCards[base]; repeating {
+			if cardLane, repeating := sec.MembCards[base]; repeating {
 				lanes.raggedSums = append(lanes.raggedSums, [2]string{cardLane, lane})
 			} else {
 				// no cardinality lane: membership cardinality ≡ 1, the lane
@@ -193,8 +89,8 @@ func AuditQueries(tableName string, columnNames []string) (queries []AuditQuery,
 				lanes.iLanes = append(lanes.iLanes, lane)
 			}
 		}
-		for _, base := range sortedRoles(sec.membCards) {
-			cardLane := sec.membCards[base]
+		for _, base := range sortedRoles(sec.MembCards) {
+			cardLane := sec.MembCards[base]
 			lanes.iLanes = append(lanes.iLanes, cardLane)
 			lanes.positive = append(lanes.positive, cardLane)
 		}
@@ -205,21 +101,21 @@ func AuditQueries(tableName string, columnNames []string) (queries []AuditQuery,
 			for _, l := range lanes.iLanes[1:] {
 				terms = append(terms, "length("+first+") = length("+quoteAudit(l)+")")
 			}
-			queries = append(queries, violationQuery(sec.display+": co-length", tableName, terms))
+			queries = append(queries, violationQuery(sec.Display+": co-length", tableName, terms))
 		}
 		if len(lanes.raggedSums) > 0 {
 			terms := make([]string, 0, len(lanes.raggedSums))
 			for _, p := range lanes.raggedSums {
 				terms = append(terms, "arraySum("+quoteAudit(p[0])+") = length("+quoteAudit(p[1])+")")
 			}
-			queries = append(queries, violationQuery(sec.display+": ragged-sum", tableName, terms))
+			queries = append(queries, violationQuery(sec.Display+": ragged-sum", tableName, terms))
 		}
 		if len(lanes.positive) > 0 {
 			terms := make([]string, 0, len(lanes.positive))
 			for _, l := range lanes.positive {
 				terms = append(terms, "arrayAll(c -> c >= 1, "+quoteAudit(l)+")")
 			}
-			queries = append(queries, violationQuery(sec.display+": positivity", tableName, terms))
+			queries = append(queries, violationQuery(sec.Display+": positivity", tableName, terms))
 		}
 		if lanes.coGroup != "" && len(lanes.iLanes) > 0 {
 			if _, seen := coGroups[lanes.coGroup]; !seen {

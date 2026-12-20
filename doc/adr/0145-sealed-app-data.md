@@ -480,6 +480,22 @@ help while `/query` reads the same datasets. `url()` can carry
 text a clickhouse-local child is handed, which needs checking on each
 transport before it is relied on.
 
+### 2026-12-18 — per-process bearer token on `/table/<sealed>`
+
+`introspecthttp.Server` now mints a 256-bit per-process bearer token and
+requires `Authorization: Bearer <token>` on `GET /table/<handle>` whenever
+the target implements `EncryptedDatasetI` (answering `401 Unauthorized`
+otherwise). `keelsonsql.URLPassWithToken` and `ExpandWithArgsToken` attach
+`headers('Authorization' = 'Bearer <token>')` to the generated `url()` calls
+for sealed datasets, wired through `introspectengine.Engine.SetSealedBaseURLToken`
+and `introspecthost`.
+
+This closes direct unauthenticated `GET /table/<handle>` fetches even if a
+sealed handle leaks. Caveat: `/query` remains open on loopback until
+`LocalQueryEndpoint` and `chclient` carry a per-process credential, and the
+bearer token travels inside the rewritten `url()` statement fed over stdin
+to the co-resident `clickhouse-local` worker.
+
 ## References
 
 - [ADR-0134](./0134-adhoc-datasets.md) — ad-hoc datasets; §SD1–SD3 and the 2026-07-20 query-path revision this ADR completes.

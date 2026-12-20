@@ -27,8 +27,8 @@ const _ = runtime.GeneratedABI1
 func CreateSchemaTestTableRenamed() (schema *arrow.Schema) {
 	schema = arrow.NewSchema([]arrow.Field{
 		/* 000 */ arrow.Field{Name: "id:ident:u64:58:BR:0:", Nullable: false, Type: arrow.PrimitiveTypes.Uint64},
-		/* 001 */ arrow.Field{Name: "ts:seen_at:z32:3::0:", Nullable: false, Type: &arrow.TimestampType{Unit: arrow.Millisecond}},
-		/* 002 */ arrow.Field{Name: "ts:stamped_at:z32h:5F::0:", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.TimestampType{Unit: arrow.Millisecond})},
+		/* 001 */ arrow.Field{Name: "ts:seen_at:z32:3::0:", Nullable: false, Type: &arrow.TimestampType{Unit: arrow.Second}},
+		/* 002 */ arrow.Field{Name: "ts:stamped_at:z32h:5F::0:", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.TimestampType{Unit: arrow.Second})},
 		/* 003 */ arrow.Field{Name: "tv:phrases:phrase:val:s::8P:7:0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.StringType{})},
 		/* 004 */ arrow.Field{Name: "tv:phrases:tokens:val:sh:5:8P::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.StringType{})},
 		/* 005 */ arrow.Field{Name: "tv:phrases:token_lengths:val:u32h:D:8P::0::", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint32)},
@@ -230,11 +230,11 @@ func (inst *InEntityTestTableRenamed) ClearMembershipsHighCardRef() {
 func (inst *InEntityTestTableRenamed) appendPlainValues() {
 	inst.scalarFieldBuilder000.Append(inst.plainIdent0)
 
-	inst.scalarFieldBuilder001.Append(arrow.Timestamp(inst.plainSeenAt1.UnixMilli()))
+	inst.scalarFieldBuilder001.Append(arrow.Timestamp(inst.plainSeenAt1.Unix()))
 
 	inst.homogenousArrayListBuilder002.Append(true)
 	for _, v := range inst.plainStampedAt2 {
-		inst.homogenousArrayFieldBuilder002.Append(arrow.Timestamp(v.UnixMilli()))
+		inst.homogenousArrayFieldBuilder002.Append(arrow.Timestamp(v.Unix()))
 	}
 }
 func (inst *InEntityTestTableRenamed) resetPlainValues() {
@@ -319,8 +319,14 @@ func (inst *InEntityTestTableRenamed) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntityTestTableRenamed) RollbackEntity() (err error) {
@@ -333,8 +339,8 @@ func (inst *InEntityTestTableRenamed) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()

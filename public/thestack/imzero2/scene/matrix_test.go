@@ -128,3 +128,11 @@ func TestCheckLayout(t *testing.T) {
 	assert.Contains(t, PlainError(rep.Err()), `narrow: outside  button "Export"`)
 	assert.Equal(t, "layout: 2 checked, 2 excused", rep.Summary())
 }
+
+func TestMatrixRejectsCaseInsensitiveDuplicateSizes(t *testing.T) {
+	spec := Spec{
+		Launch: "play",
+		Matrix: Matrix{Sizes: []string{"1280x800", "1280X800"}},
+	}
+	require.Error(t, spec.validateLayout())
+}

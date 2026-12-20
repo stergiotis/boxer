@@ -173,6 +173,7 @@ func routeChoiceReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row RouteChoice, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolRouteVal string
 	var symbolRouteCount int
@@ -208,6 +209,8 @@ func routeChoiceReadRow[
 	if symbolRouteCount == 1 {
 		row.Route = symbolRouteVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "agentrunRouteBy").Int("got", symbolByCount).Errorf("slot symbol@agentrunRouteBy (field By) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolByCount)
@@ -216,6 +219,8 @@ func routeChoiceReadRow[
 	if symbolByCount == 1 {
 		row.By = symbolByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayReasonVal string
@@ -246,6 +251,11 @@ func routeChoiceReadRow[
 	if stringArrayReasonCount == 1 {
 		row.Reason = stringArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return RouteChoice{}, false, nil
 	}
 	return
 }

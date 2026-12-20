@@ -175,6 +175,7 @@ func provenanceReadRow[
 	symbolArrayAttrs SymbolArrayAttrs,
 	symbolArrayMembs SymbolArrayMembs,
 ) (row Provenance, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolHostVal string
 	var symbolHostCount int
@@ -200,6 +201,8 @@ func provenanceReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayStackSlice []string
@@ -227,6 +230,9 @@ func provenanceReadRow[
 	if symbolArrayStackSlice != nil {
 		row.Stack = symbolArrayStackSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return Provenance{}, false, nil
 	}
 	return
 }

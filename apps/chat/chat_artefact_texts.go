@@ -115,15 +115,14 @@ func (inst *artefact) setTakesTexts(on bool) {
 // errNoTexts is a text added to a conversation that takes none.
 const errNoTexts = "this conversation was started before texts could be added, and its model has no tool to read one; a new conversation takes them"
 
-// textsFingerprint folds the texts' tools into a run's fingerprint, only
-// for a run whose artefact takes texts: a run written before them keeps
-// the fingerprint it has, and resumes without them (ADR-0422 §SD3).
+// textsFingerprint folds the texts' tool schemas and structural limits into
+// a run's compatibility fingerprint, only for a run whose artefact takes texts.
 func textsFingerprint(run string) string {
 	h := blake3.New(32, nil)
 	parts := []string{"run", run, "texts", strconv.Itoa(maxTexts), strconv.Itoa(maxTextBytes), strconv.Itoa(maxTextResult), strconv.Itoa(maxTextLine)}
 	for i := range coordinatorTools {
 		if spec := &coordinatorTools[i]; spec.group == toolGroupTextRead {
-			parts = append(parts, spec.name, string(spec.params), spec.description)
+			parts = append(parts, spec.name, string(spec.params))
 		}
 	}
 	for _, s := range parts {

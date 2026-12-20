@@ -21,7 +21,7 @@ Leeway represents semi-structured tables with:
 ## Core Table Descriptor Types
 
 ### TableDesc (In-Memory Representation)
-**Location**: `public/semistructured/leeway/common/lw_types.go:111-122`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct TableDesc {
@@ -41,7 +41,7 @@ struct TableDesc {
 ```
 
 ### TableDescDto (CBOR Serialization)
-**Location**: `public/semistructured/leeway/common/lw_types.go:124-157`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 Flattens PlainItemTypeE into separate arrays:
 - EntityId{Names,Types,EncodingHints,ValueSemantics}
@@ -53,7 +53,7 @@ Flattens PlainItemTypeE into separate arrays:
 - TaggedValuesSections: []TaggedValuesSectionDto
 
 ### TableDictionaryEntryDescDto
-**Location**: `public/semistructured/leeway/common/lw_types.go:107-110`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct TableDictionaryEntryDescDto {
@@ -67,7 +67,7 @@ struct TableDictionaryEntryDescDto {
 ## Tagged Value Section Types
 
 ### TaggedValuesSection (In-Memory)
-**Location**: `public/semistructured/leeway/common/lw_types.go:171-182`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct TaggedValuesSection {
@@ -91,7 +91,7 @@ struct TaggedValuesSection {
 - Each column has valid type and non-empty name
 
 ### TaggedValuesSectionDto (CBOR)
-**Location**: `public/semistructured/leeway/common/lw_types.go:159-169`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct TaggedValuesSectionDto {
@@ -110,7 +110,7 @@ struct TaggedValuesSectionDto {
 ---
 
 ## Plain Item Types Enum
-**Location**: `public/semistructured/leeway/common/lw_enums.go:379-419`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 ```
 PlainItemTypeE (uint8):
@@ -129,7 +129,7 @@ MaxPlainItemTypeExcl = 7 (count of AllMembershipSpecs)
 ---
 
 ## Membership Specification Enum
-**Location**: `public/semistructured/leeway/common/lw_enums.go:171-330`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 Bitfield (uint8) for composable membership types:
 
@@ -163,7 +163,7 @@ AllMembershipSpecs = [all above]
 ---
 
 ## Column Role Enum
-**Location**: `public/semistructured/leeway/common/lw_enums.go:17-74`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 String enum (ColumnRoleE = string):
 
@@ -209,7 +209,7 @@ Special:
 ---
 
 ## Table Row Configuration Enum
-**Location**: `public/semistructured/leeway/common/lw_enums.go:355-377`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 ```
 TableRowConfigE (uint8):
@@ -225,7 +225,7 @@ AllTableRowConfigs = [TableRowConfigMultiAttributesPerRow]
 ---
 
 ## Implementation Status Enum
-**Location**: `public/semistructured/leeway/common/lw_enums.go:331-353`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 ```
 ImplementationStatusE (uint8):
@@ -244,7 +244,7 @@ AllImplementationStatus = [all above]
 ## Intermediate Representation Types
 
 ### IntermediateTableRepresentation (CBOR)
-**Location**: `public/semistructured/leeway/common/lw_types.go:70-73`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct IntermediateTableRepresentation {
@@ -254,7 +254,7 @@ struct IntermediateTableRepresentation {
 ```
 
 ### IntermediatePlainValuesDesc
-**Location**: `public/semistructured/leeway/common/lw_types.go:60-68`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct IntermediatePlainValuesDesc {
@@ -270,7 +270,7 @@ struct IntermediatePlainValuesDesc {
 ```
 
 ### IntermediateTaggedValuesDesc
-**Location**: `public/semistructured/leeway/common/lw_types.go:47-59`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct IntermediateTaggedValuesDesc {
@@ -291,7 +291,7 @@ struct IntermediateTaggedValuesDesc {
 ```
 
 ### IntermediateColumnProps
-**Location**: `public/semistructured/leeway/common/lw_types.go:39-46`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct IntermediateColumnProps {
@@ -306,7 +306,7 @@ struct IntermediateColumnProps {
 **Co-array invariant**: all slices must have equal length
 
 ### IntermediateColumnContext
-**Location**: `public/semistructured/leeway/common/lw_types.go:22-37`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct IntermediateColumnContext {
@@ -328,7 +328,7 @@ struct IntermediateColumnContext {
 ## Intermediate Column Scopes & Subtypes
 
 ### IntermediateColumnScopeE (String enum)
-**Location**: `public/semistructured/leeway/common/lw_enums.go:421-452`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 ```
 IntermediateColumnScopeE (string):
@@ -341,7 +341,7 @@ AllIntermediateColumnScopes = [all above]
 ```
 
 ### IntermediateColumnSubTypeE (String enum)
-**Location**: `public/semistructured/leeway/common/lw_enums.go:454-494`
+**Location**: `public/semistructured/leeway/common/lw_enums.go`
 
 ```
 IntermediateColumnSubTypeE (string):
@@ -367,7 +367,7 @@ AllIntermediateColumnsSubTypes = [all above]
 ## Supporting Types
 
 ### StylableName
-**Location**: `public/semistructured/leeway/naming/lw_naming_types.go:6`
+**Location**: `public/semistructured/leeway/naming/lw_naming_types.go`
 
 ```
 type StylableName string
@@ -376,7 +376,7 @@ type StylableName string
 A name that can be transformed to different naming styles without losing descriptive/referencing/uniqueness properties.
 
 ### Key
-**Location**: `public/semistructured/leeway/naming/lw_naming_types.go:10`
+**Location**: `public/semistructured/leeway/naming/lw_naming_types.go`
 
 ```
 type Key string
@@ -387,7 +387,7 @@ For CoSectionGroup and StreamingGroup identifiers. Must be valid per `Key.Valida
 ### Aspect Sets (String-based encoding)
 
 #### encodingaspects.AspectSet
-**Location**: `public/semistructured/leeway/encodingaspects/lw_encodinghints_types.go:5`
+**Location**: `public/semistructured/leeway/encodingaspects/lw_encodinghints_types.go`
 
 ```
 type AspectSet string
@@ -399,7 +399,7 @@ Encodes encoding hints (compression strategies, optimization hints). Has methods
 - `IterateAspects()`
 
 #### useaspects.AspectSet
-**Location**: `public/semistructured/leeway/useaspects/lw_useaspects_types.go:5`
+**Location**: `public/semistructured/leeway/useaspects/lw_useaspects_types.go`
 
 ```
 type AspectSet string
@@ -408,7 +408,7 @@ type AspectSet string
 Encodes use context/semantics.
 
 #### valueaspects.AspectSet
-**Location**: `public/semistructured/leeway/valueaspects/lw_valueaspects_types.go:5`
+**Location**: `public/semistructured/leeway/valueaspects/lw_valueaspects_types.go`
 
 ```
 type AspectSet string
@@ -417,7 +417,7 @@ type AspectSet string
 Encodes value semantics.
 
 ### PrimitiveAstNodeI
-**Location**: `public/semistructured/leeway/canonicaltypes/canonicaltypes_types.go:42-50`
+**Location**: `public/semistructured/leeway/canonicaltypes/canonicaltypes_types.go`
 
 ```
 interface PrimitiveAstNodeI {
@@ -438,7 +438,7 @@ Represents canonical types as AST nodes (String, Temporal, MachineNumeric, Netwo
 ## Physical Column Descriptor (Bridge to Physical Schema)
 
 ### PhysicalColumnDesc
-**Location**: `public/semistructured/leeway/common/lw_types.go:183-188`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct PhysicalColumnDesc {
@@ -449,7 +449,7 @@ struct PhysicalColumnDesc {
 }
 ```
 
-**Methods** (lw_column.go:23-61):
+**Methods** (lw_column.go):
 - `GetCanonicalType()`: Extract from naming convention
 - `GetEncodingHints()`
 - `GetTableRowConfig()`
@@ -464,7 +464,7 @@ struct PhysicalColumnDesc {
 ## Naming Convention Interfaces
 
 ### NamingConventionI
-**Location**: `public/semistructured/leeway/common/lw_types.go:238-241`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 Combines forward and backward mapping:
 
@@ -498,7 +498,7 @@ interface NamingConventionI {
 ## Table Manipulation (Fluent API)
 
 ### TableManipulator
-**Location**: `public/semistructured/leeway/common/lw_types.go:253-262`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct TableManipulator {
@@ -534,7 +534,7 @@ struct TableManipulator {
 ## Validation (Constraints)
 
 ### TableValidator
-**Location**: `public/semistructured/leeway/common/lw_types.go:242-247`
+**Location**: `public/semistructured/leeway/common/lw_types.go`
 
 ```
 struct TableValidator {
@@ -545,7 +545,7 @@ struct TableValidator {
 }
 ```
 
-**Validation Rules** (lw_table_validator.go:21-171):
+**Validation Rules** (lw_table_validator.go):
 
 1. **Names** (validateNames):
    - StylableName.Validate() passes

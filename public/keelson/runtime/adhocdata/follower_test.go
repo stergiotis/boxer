@@ -110,8 +110,9 @@ func (f *fakeResolver) resolveVerify(alias string, boundHandle string) (handle s
 	return
 }
 
-// settle drives Sync until the worker has nothing in flight and no verdict
-// or event is pending — the caller's loop at test speed.
+// settle drives Sync until the worker has nothing in flight and no verdict,
+// event or changed reason is pending — the caller's loop at test speed. A
+// round that failed parks no verdict, only the reason.
 func settle(t *testing.T, f *Follower, target TargetI) (bound bool, changed bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -120,7 +121,7 @@ func settle(t *testing.T, f *Follower, target TargetI) (bound bool, changed bool
 		bound = bound || bd
 		changed = changed || ch
 		f.mu.Lock()
-		idle := !f.inFlight && len(f.verdicts) == 0 && len(f.events) == 0
+		idle := !f.inFlight && len(f.verdicts) == 0 && len(f.events) == 0 && !f.pendingDirty
 		f.mu.Unlock()
 		if idle {
 			return

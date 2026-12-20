@@ -235,7 +235,7 @@ egress.
 
 ## Status
 
-Accepted — 2026-06-08 (reviewed by p@stergiotis). The no-reflection-on-hot-path rule and the shredded parallel-array error layout are in force. The original hand-coded `rowmarshall` package was retired by ADR-0042's codegen retrofit; the encoding survives unchanged in [`codec/errkind`](../../public/keelson/runtime/codec/errkind/) and [`codec/capabilitygrant`](../../public/keelson/runtime/codec/capabilitygrant/).
+Accepted — 2026-06-08 (reviewed by p@stergiotis). The no-reflection-on-hot-path rule and the shredded parallel-array error layout are in force. The original hand-coded `rowmarshall` package was retired by ADR-0042's codegen retrofit; the encoding survives unchanged in [`codec/errkind`](../../public/keelson/runtime/codec/errkind/) and `codec/capabilitygrant` (removed 2026-12-18).
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [`DOCUMENTATION_STANDARD.md`](../DOCUMENTATION_STANDARD.md) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).

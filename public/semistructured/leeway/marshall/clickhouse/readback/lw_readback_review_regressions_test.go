@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/anchor"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/mappingplan"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/clickhouse/componentsql"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/go/marshallreflect"
 )
 
@@ -176,8 +177,14 @@ func TestRegressionTupleAndNestedRenderPerSlot(t *testing.T) {
 					t.Errorf("Filter %q contains %q", a.Filter, bad)
 				}
 			}
-			if a.Projection != "" {
-				t.Errorf("Projection %q, want empty for a tuple kind", a.Projection)
+			if !strings.Contains(a.Projection, "Array(Tuple(") {
+				t.Errorf("Projection %q, want Array(Tuple(...)) for a tuple/nested kind", a.Projection)
+			}
+			if len(a.Fields) == 0 {
+				t.Errorf("Fields empty, want structured field metadata for tuple/nested kind")
+			}
+			if _, perr := (componentsql.Artefacts{Projection: a.Projection}).Elements(); perr != nil {
+				t.Errorf("tuple Projection Elements() failed: %v\n%s", perr, a.Projection)
 			}
 			if err = ValidatePlanAgainstIR(plan, ir); err != nil {
 				t.Fatalf("ValidatePlanAgainstIR: %v", err)

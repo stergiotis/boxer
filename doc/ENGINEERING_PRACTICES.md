@@ -8,650 +8,370 @@ reviewed-date: 2026-09-23
 
 # Engineering Practices
 
-This document catalogues the software-engineering practices wired into the
-boxer repository: continuous integration, static analysis, tests, supply-chain
-gates, custom in-tree governance, documentation enforcement, and the
-project-specific coding standard. It is descriptive — a reference for
-contributors orienting themselves to the toolchain — and cross-references the
-norms common to comparable Go projects where the comparison helps frame the
-choice.
+This reference covers the engineering toolchain wired into boxer: local gates,
+GitHub Actions workflows, static analysis, build tags, test suites, in-tree
+governance, supply-chain and license checks, reproducible builds, documentation
+linting, and coding standards.
 
-For the documentation rules themselves, see
-[doc/DOCUMENTATION_STANDARD.md](./DOCUMENTATION_STANDARD.md). For coding
-conventions, see [CODINGSTANDARDS.md](../CODINGSTANDARDS.md).
+For documentation rules, see
+[doc/DOCUMENTATION_STANDARD.md](./DOCUMENTATION_STANDARD.md). For Go style
+rules, see [CODINGSTANDARDS.md](../CODINGSTANDARDS.md).
 
 ## 1. CI surface
 
-GitHub Actions workflows live under
-[.github/workflows](../.github/workflows). Each workflow handles one concern;
-none combine multiple gates.
+Verification runs **workstation-first**. No GitHub Actions workflow fires on
+ordinary pushes or pull requests, and no new recurring jobs run on hosted
+runners. That matches the direct-to-`main`, single-architect workflow (§10) and
+keeps runner spend low. It is the first thing to revisit if the repo ever opens
+to external PRs.
 
-**Nothing runs on an ordinary push or a pull request, and no new recurring work
-runs on a hosted runner.** Every workflow runs on manual dispatch; most also run
-on a `v*` tag, and the Trigger column records what each adds to dispatch. The
-recurring checks are scripts on the workstation instead
-([ADR-0390](./adr/0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md)):
-the local gate before a push, a nightly run of `main` and a weekly fuzz run,
-scheduled by user timer units, plus
-[scripts/ci/release.sh](../scripts/ci/release.sh) beside the tag-triggered
-workflows at a release. That follows from the AI-assisted, direct-to-`main`
-workflow §10 records and from keeping runner cost low; it is the assumption to
-revisit first if the repo ever takes external contributions.
+### Local verification tiers
 
-**The local gate tests a commit, not the working tree**
-([ADR-0390](./adr/0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md)).
-The working tree is often shared by concurrent sessions and rarely clean, so a
-test run in it tests whatever is lying there.
-[scripts/ci/gate.sh](../scripts/ci/gate.sh) `[<rev>]` checks the revision out
-into a detached worktree under `$TMPDIR` and runs, there: `go mod tidy --diff`,
-`go mod verify`, the build, gofmt over the changed Go files, `go vet` and
-`go test -race -short` over the packages changed since the merge-base with
-`origin/main` plus their direct importers (test imports count), and the drift
-check; when the range touches the egui2 IDL, its bindings or `rust/imzero2`,
-also the IDL check, the Rust crate check and the browser host digest. It drops
-`-race` above a package cap and says so. The worktree has a stable path per
-repository and user, so the Go build cache, which keys on the package
-directory, carries over between runs. A committed hook runs the gate before a
-push, once a clone opts in:
+Because concurrent human or agent sessions often share one checkout, local
+gates never test dirty working-tree files. Every runner checks out the target
+commit into a detached worktree under `$TMPDIR`, reusing a stable path so the
+Go build cache stays warm
+([ADR-0390](./adr/0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md),
+proposed).
 
-```sh
-git config core.hooksPath scripts/dev/hooks   # git push --no-verify skips it once
-```
+| Tier | Entry point | Scope | Notes |
+| --- | --- | --- | --- |
+| **Pre-push gate** | [scripts/ci/gate.sh](../scripts/ci/gate.sh) `[<rev>]` | `go mod tidy --diff`, `go mod verify`, build, `gofmt`, `go vet`, `go test -race -short` on changed packages + direct importers, drift check; adds IDL, Rust, and browser-host digest checks when touched | Drops `-race` above a package cap and prints a note. Enable as a pre-push hook with `git config core.hooksPath scripts/dev/hooks` (`--no-verify` skips once). |
+| **Nightly full run** | [scripts/ci/nightly.sh](../scripts/ci/nightly.sh) | Module checks, full test + drift + cross-package coverage table, `binary_log` lane, full Go/IDL lint, integration lane against a private throwaway ClickHouse server, `gobench.sh smoke`, viewer & watermark crates | On a full green run, fast-forwards local `refs/heads/last-green` (pushing stays manual). Any failure or unbaselined skip fails the run. Logs land under `${XDG_STATE_HOME:-~/.local/state}/boxer/nightly/`. |
+| **Weekly fuzzing** | [scripts/ci/fuzz_weekly.sh](../scripts/ci/fuzz_weekly.sh) | Every fuzz target for a bounded duration in a commit worktree | Copies failing inputs to the state directory. |
+| **Release check** | [scripts/ci/release.sh](../scripts/ci/release.sh) | Full nightly matrix + `govulncheck`, Cargo/npm advisories, license gate, host digest, fuzz pass, `apidiff.sh`, clean-tree check | Treats any skipped check as failure; prints signed-tag commands without running them. |
 
-**The nightly run is a local script, and so is `last-green`.**
-[scripts/ci/nightly.sh](../scripts/ci/nightly.sh) fetches and tests
-`origin/main` (or a given ref with `--no-fetch`) in a worktree of the commit:
-the module checks, the default lane with the drift check and a cross-package
-coverage profile and table, the `binary_log` lane, the Go lint steps with
-`idl-check`, the integration lane against a ClickHouse server, `gobench.sh
-smoke`, and the viewer and watermark crates. `--only` runs a subset. A step that
-fails, reports a skipped part, or cannot start fails the run, and so does a
-skipped integration test. The integration lane runs against a ClickHouse server
-the run starts itself, on non-default ports (see §4); a server already
-answering on `127.0.0.1:8123` is used only under `--use-running-clickhouse`.
-On a full green run the script fast-forwards the local
-`refs/heads/last-green` to the tested commit — never forced, never backwards —
-and prints `git push origin last-green`; publishing it is a person's step. Each
-run writes its summary, logs and coverage table under
-`${XDG_STATE_HOME:-~/.local/state}/boxer/nightly/` and exits non-zero on
-failure. [scripts/ci/fuzz_weekly.sh](../scripts/ci/fuzz_weekly.sh) runs every
-fuzz target for a bounded time in the same way and copies failing inputs there.
+Example systemd user timers (`nice -n 19`, `ionice -c 3`, bounded `GOMAXPROCS`)
+live in [scripts/dev/systemd/](../scripts/dev/systemd/) for `boxer-nightly`,
+`boxer-fuzz`, and Rust target GC.
 
-[scripts/dev/systemd/](../scripts/dev/systemd/) holds example user units for
-both, at the lowest CPU and I/O priority with `GOMAXPROCS` bounded, so a
-workstation in use stays usable. After setting the checkout path in the two
-`.service` files and copying the four files to `~/.config/systemd/user/`:
+### GitHub Actions workflows
 
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now boxer-nightly.timer boxer-fuzz.timer
-loginctl enable-linger   # only if the timers should fire while logged out
-```
+Each workflow in [.github/workflows](../.github/workflows) handles one concern.
+All of them support manual dispatch, and most also run on `v*` release tags.
 
-The crontab equivalent, from the checkout:
-
-```cron
-17 2 * * *  cd "$HOME/src/boxer" && nice -n 19 ionice -c 3 bash -lc ./scripts/ci/nightly.sh
-23 4 * * 6  cd "$HOME/src/boxer" && nice -n 19 ionice -c 3 bash -lc ./scripts/ci/fuzz_weekly.sh
-```
-
-| Workflow | Trigger adds | Entry point | Purpose |
-|---|---|---|---|
-| [lint.yaml](../.github/workflows/lint.yaml) | `v*` tag | [scripts/ci/lint.sh](../scripts/ci/lint.sh) | `gofmt`, `go vet`, staticcheck, errcheck, doclint, the IDL check, h3 wasm parity |
-| [test.yaml](../.github/workflows/test.yaml) | `v*` tag | [scripts/ci/gotest.sh](../scripts/ci/gotest.sh) `--check-drift` | race + cover + JSON tests, tparse-formatted; post-test drift gate (generator tests rewrite in place, so the tree must end clean) |
-| [vuln.yaml](../.github/workflows/vuln.yaml) | `v*` tag | [scripts/ci/govuln.sh](../scripts/ci/govuln.sh) | `govulncheck -show verbose ./...`; OSV check of the Rust lockfiles |
-| [licenses.yaml](../.github/workflows/licenses.yaml) | `v*` tag | [scripts/ci/license_gate.sh](../scripts/ci/license_gate.sh) | CycloneDX SBOM → in-tree policy gate |
-| [codestat.yaml](../.github/workflows/codestat.yaml) | `v*` tag, weekly cron (Mon 06:00 UTC) | inline | `scc` line counts split human vs. LLM, dependency inventory, authorship attribution |
-| [codeql.yaml](../.github/workflows/codeql.yaml) | `v*` tag, weekly cron (Tue 05:37 UTC) | GitHub CodeQL action | CodeQL security scan of the Go tree, built with the repo's build tags |
-| [scorecard.yaml](../.github/workflows/scorecard.yaml) | `v*` tag, weekly cron (Tue 07:20 UTC), branch-protection changes | OSSF `scorecard-action` | supply-chain posture score, uploaded as SARIF to code scanning |
-| [formal-pushout.yaml](../.github/workflows/formal-pushout.yaml) | `v*` tag | `npm run check` + `npm run findings` in [verification/formal/algebraicarch/pushout](../verification/formal/algebraicarch/pushout/README.md) | Quint typecheck + witness runs, Apalache bounded verifies, TLC liveness and the expected-violation counterexamples for the pushout protocol specs; ~15 min |
-
-Splitting CI per concern is the convention in larger Go projects
-(Kubernetes, etcd, Cockroach). Smaller Go projects more often consolidate
-into a single workflow.
+| Workflow | Trigger (besides manual dispatch) | Entry point | Purpose |
+| --- | --- | --- | --- |
+| [lint.yaml](../.github/workflows/lint.yaml) | `v*` tag | [scripts/ci/lint.sh](../scripts/ci/lint.sh) | Full lint, governance, IDL, Rust, and WASM parity suite |
+| [test.yaml](../.github/workflows/test.yaml) | `v*` tag | [scripts/ci/gotest.sh](../scripts/ci/gotest.sh) `--check-drift`, `gotest_binary_log.sh` | Go race/cover/drift tests and `binary_log` CBOR tests |
+| [vuln.yaml](../.github/workflows/vuln.yaml) | `v*` tag | [scripts/ci/govuln.sh](../scripts/ci/govuln.sh), `cargo_advisories.sh`, `npm_advisories.sh` | `govulncheck` plus OSV checks on Rust and npm lockfiles |
+| [licenses.yaml](../.github/workflows/licenses.yaml) | `v*` tag | [scripts/ci/license_gate.sh](../scripts/ci/license_gate.sh) | CycloneDX SBOM → in-tree license policy gate (Go + Rust) |
+| [formal-pushout.yaml](../.github/workflows/formal-pushout.yaml) | `v*` tag | `npm run check` & `findings` in [verification/formal/algebraicarch/pushout](../verification/formal/algebraicarch/pushout/README.md) | Quint typecheck/witnesses, Apalache bounded checks, TLC liveness & expected counterexamples |
+| [watermark.yaml](../.github/workflows/watermark.yaml) | `v*` tag | [scripts/ci/watermark_test.sh](../scripts/ci/watermark_test.sh) | Rust watermark codec round-trip tests with `ffmpeg` |
+| [tab-host.yaml](../.github/workflows/tab-host.yaml) | Manual dispatch only | [ADR-0278](./adr/0278-tab-mode-for-downstream-apps.md) SD5 | Rebuilds Rust browser-tab WASM host, checks `browserhost.sum`, and publishes host & optional demo to GitHub Pages |
+| [codestat.yaml](../.github/workflows/codestat.yaml) | `v*` tag, weekly Mon 06:00 UTC | Inline | `scc` line counts, dependency count, and human vs. LLM authorship summary |
+| [codeql.yaml](../.github/workflows/codeql.yaml) | `v*` tag, weekly Tue 05:37 UTC | GitHub CodeQL action | CodeQL security analysis over Go sources with repo build tags |
+| [scorecard.yaml](../.github/workflows/scorecard.yaml) | `v*` tag, weekly Tue 07:20 UTC, branch-protection changes | OSSF `scorecard-action` | Supply-chain score uploaded as SARIF |
 
 ## 2. Static analysis
 
-Analyzers are declared as `go tool` directives in
-[go.mod](../go.mod) (the mechanism standardised in Go 1.24); no separate
-`tools.go` build hack and no per-tool `go install` in CI. The orchestrating
-script [scripts/ci/lint.sh](../scripts/ci/lint.sh) runs them sequentially and
-emits a pass/warn/fail summary trailer.
+Go analyzers are pinned as `go tool` directives in [go.mod](../go.mod), avoiding
+`tools.go` hacks and CI `go install` steps.
+[scripts/ci/lint.sh](../scripts/ci/lint.sh) runs each lint step as a standalone
+script in sequence and prints a pass/warn/fail summary. Pass `--list` to see
+every step, or pass step names (`scripts/ci/lint.sh gofmt staticcheck`) to run
+a subset.
 
-**One step, one script.** `lint.sh` holds the step list, the banners, the
-timing and the trailer; each step lives under
-[scripts/ci/lint/](../scripts/ci/lint/), or beside the driver for those that
-predate the split or are also run by themselves (`--list` shows which). A step takes no argument,
-prints its own findings, and reports its verdict through its exit status: `0`
-pass, non-zero fail. A warn-only step exits `2` *and* carries the `warn` marker
-on its line in `lint.sh` — both, because under `set -e` the status is whatever
-tool died last (`tar` exits 2 on a write error), and because whether a check
-blocks is the gate's decision rather than the checker's. So a step runs on its
-own, `scripts/ci/lint.sh <step> ...` runs a subset, and the gate stays one list
-in one file; `--list` names the steps and the scripts behind them.
+**Exit-status contract:** each step takes no arguments and exits `0` (pass, or
+skipped if an optional local tool is missing) or non-zero (fail). A step counts
+as a non-blocking warning only when it exits `2` *and* carries a `warn` marker
+in `lint.sh`. Requiring both keeps unexpected errors (like `tar` exiting `2` on
+a write error) from masquerading as warnings.
 
-| Tool | Invocation | Status |
-|---|---|---|
-| `gofmt` | `-l` over the tree, generated files skipped by their header | error on drift |
-| `go vet` | `./...`, with build tags | error on findings |
-| [honnef.co/go/tools/cmd/staticcheck](https://pkg.go.dev/honnef.co/go/tools/cmd/staticcheck) | `./...`, `-checks "all,-ST1000,-ST1003,..."` (style checks suppressed), one package withheld | error on a finding outside the baseline; warn on stale baseline entries and while the skip list is non-empty — see below |
-| [github.com/kisielk/errcheck](https://pkg.go.dev/github.com/kisielk/errcheck) | `./...`, exclusions for `fmt.Fprintf` / `strings.Builder` writers | error on a finding outside the baseline; warn on stale baseline entries |
-| `boxer-idl-check.sh --force` | the egui2 IDL regenerated into a scratch copy and compared with both sides' committed code; skips without rust/imzero2's toolchain | error on drift |
-| [go.uber.org/nilaway](https://pkg.go.dev/go.uber.org/nilaway) | available, currently disabled in CI; runnable via [scripts/dev/nilaway.sh](../scripts/dev/nilaway.sh) | (disabled) |
-| [github.com/dkorunic/betteralign](https://pkg.go.dev/github.com/dkorunic/betteralign) | dev-only via [scripts/dev/betteralign.sh](../scripts/dev/betteralign.sh) | dev |
-| [github.com/incu6us/goimports-reviser/v3](https://pkg.go.dev/github.com/incu6us/goimports-reviser/v3) | dev-only via [scripts/dev/goimports.sh](../scripts/dev/goimports.sh) | dev |
+### Steps in `scripts/ci/lint.sh`
 
-**staticcheck and errcheck are held to a baseline, not to zero**
-([ADR-0390](./adr/0390-a-gate-that-tests-the-commit-and-a-ref-that-names-the-last-green-main.md)).
-Each step compares its findings with a committed file —
-[staticcheck-baseline.txt](../scripts/ci/staticcheck-baseline.txt),
-[errcheck-baseline.txt](../scripts/ci/errcheck-baseline.txt) — keyed by file and
-message without line numbers, so an edit elsewhere in a file does not move an
-entry. A finding outside the baseline fails the step; an entry that no longer
-occurs is reported as a warning, to be deleted, so the files only shrink.
-`--update-baseline` on either step rewrites its file; a new entry is a decision
-for review, not a way past the gate. The baselines were generated with the
-pinned `go tool` versions when the steps widened from `./public/...` to the
-whole module, which is where most entries come from.
+| Category | Step | What it checks | Mode |
+| --- | --- | --- | --- |
+| **Go analysis & formatting** | `go-vet` | `go vet ./...` with repo tags (generated files filtered out) | error |
+| | `staticcheck` | `staticcheck` (`all`, style rules off) against [staticcheck-baseline.txt](../scripts/ci/staticcheck-baseline.txt) | error on new; warn on stale/skip |
+| | `errcheck` | `errcheck` (buffer writers excluded) against [errcheck-baseline.txt](../scripts/ci/errcheck-baseline.txt) | error on new; warn on stale |
+| | `gofmt` | `gofmt -l`, skipping files with `// Code generated ... DO NOT EDIT.` | error |
+| **Governance & contracts** | `gov-gate` | Composite `boxer gov gate` (see §5) | error / warn |
+| | `packageprops` | Reconciles [doc/SURFACE.md](./SURFACE.md) and `package_props.go` against static analysis ([ADR-0080](./adr/0080-packageprops-per-package-declarations.md)) | error |
+| | `contracts` | Compares DDL, memberships, SQL surface, env vars, IDL, wire versions, and CLI tree against `contracts/BASELINE` ([ADR-0388](./adr/0388-contract-snapshots-what-is-compared-against-the-last-release.md), proposed) | error |
+| | `capslock` | Checks capability drift via `google/capslock` | error |
+| **UI, fonts & IDL** | `designlint` | IDS Tier 1 mechanical design-system rules over `egui2` and `keelson` | error |
+| | `idl-check` | Regenerates egui2 IDL into scratch space and diffs Go + Rust bindings | error |
+| | `fetcher-discipline` | Ensures `Fetcher.Fetch*` is called only from `StateManager.Sync` | error |
+| | `egui-persistence` | Forbids `eframe`'s `persistence` feature in `rust/imzero2/Cargo.toml` | error |
+| | `ids-fonts` | Verifies SHA-256 checksums of committed IDS font binaries | error |
+| | `glyph-coverage` | Rasterises every non-ASCII glyph in Go string literals against client fonts | error |
+| **Rust, WASM & reproducibility** | `rust_imzero2_check` | Builds and tests `rust/imzero2` across native/headless feature profiles ([ADR-0205](./adr/0205-imzero2-cpu-rasterized-pixel-host.md)) | error |
+| | `rustfmt` | `rustfmt` across all crates in [`rust/`](../rust) using each crate's pinned toolchain | error |
+| | `rust-dep-sources` | Verifies Rust dependencies come only from `crates.io` or in-tree vendored copies ([ADR-0363](./adr/0363-porting-from-an-end-user-egui-application.md), proposed) | error |
+| | `tab_build` | Compiles both browser-tab WASM modules (Go `wasip1` + Rust `wasm32`, [ADR-0263](./adr/0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md)) | error |
+| | `h3_wasm_parity` | Rebuilds `rust/h3bridge` and byte-compares against committed `h3.wasm` | error |
+| | `repro_build_parity` | Builds Go host and lean Rust head from two paths of different lengths and byte-compares (§7) | error |
 
-**staticcheck withholds one package under Go 1.27 (2026-08-21).** The pin is
-`v0.8.0`; `v0.7.0` cannot read 1.27 export data at all, failing every package
-with `export data version 4 is greater than maximum supported version 2` before
-an analyzer sees it. `v0.8.0` analyses 538 of the 539 packages under
-`./public/...`. The exception is `egui2/widgets/componentview`, where Go 1.27
-generic methods meet an upstream bug: staticcheck keys cross-package facts by
-ordinal method paths, source order and export-data order number a type's methods
-differently once generic and non-generic ones mix, and `SA4023` then indexes
-past the end of a fact belonging to another method — taking the process, and
-every other package's analysis, with it. `-checks` cannot dodge it, since
-staticcheck runs every analyzer and filters diagnostics afterwards.
-The [staticcheck step](../scripts/ci/lint/staticcheck.sh) therefore carries a
-named skip list, prints what it withheld, and stays `warn` while the list is non-empty; the `DID NOT RUN`
-branch remains as the backstop for a package the list does not name yet, and
-fails the step. The
-mis-attribution is silent elsewhere, so treat a fact-carrying finding (`U1000`)
-naming a method of `marshallreflect.SectionReaders` or `ecsdemo/stage2.FatRow`
-with suspicion. The measurements are in
-[ADR-0199](./adr/0199-adopt-go-1-27.md) §Updates. Re-check on the next
-staticcheck release.
+**Dev-only analyzers (not in `lint.sh`):** [nilaway](../scripts/dev/nilaway.sh)
+(wired at [scripts/ci/lint/nilaway.sh](../scripts/ci/lint/nilaway.sh), disabled
+pending triage), [betteralign](../scripts/dev/betteralign.sh), and
+[goimports-reviser](../scripts/dev/goimports.sh).
 
-Generated files (`*.gen.go`, `*.out.go`) are filtered post-hoc by grep since
-`go vet` has no native exclude flag. The `gofmt` step filters on the
-`// Code generated ... DO NOT EDIT.` header instead: two generated files match
-neither path pattern, and a generator owns the layout of what it emits.
+**Ratchet baselines:** `staticcheck` and `errcheck` compare findings (stripped
+of line numbers so unrelated edits do not move entries) against committed
+baselines via [scripts/ci/lint/ratchet.sh](../scripts/ci/lint/ratchet.sh). New
+findings fail the step; resolved entries warn so baselines only shrink
+(`--update-baseline` rewrites the file for review).
 
-**When the `gofmt` step fails, read `gofmt -d` before running `gofmt -w`.**
-gofmt reformats doc comments, and its parser takes two kinds of ordinary prose
-punctuation for markup: `` `` `` and two single quotes become Unicode quotes,
-and a line-leading `+` becomes a `-` bullet. Both have falsified comments in
-this repo — one documenting SQL's doubled-quote escape, one where the `+`
-continued a sum and would have become a minus. Where the diff changes what a
-comment *says* rather than how it is spaced, fix the prose first: name the thing
-instead of spelling it, or rewrap so a `+` ends a line rather than starting one.
+**Go 1.27 `staticcheck` skip list (2026-08-21):** an upstream bug in
+`staticcheck v0.8.0` makes `SA4023` panic on Go 1.27 types that mix generic and
+non-generic methods. To keep checking the rest of the repo,
+[scripts/ci/lint/staticcheck.sh](../scripts/ci/lint/staticcheck.sh) skips
+`egui2/widgets/componentview` and stays in `warn` status until an upstream fix
+ships (details in the script header and [ADR-0199](./adr/0199-adopt-go-1-27.md)).
 
-Most reference Go repos (Kubernetes, GitLab Runner, Grafana) drive these
-checks through a meta-runner that bundles staticcheck/errcheck/govet and
-others behind a single YAML config. This repo runs each analyzer directly
-and aggregates results in a shell script. The direct-invocation approach
-trades the meta-runner's parallel scheduling and unified config for simpler
-debuggability and individually-versioned tool pins.
+**`gofmt` doc-comment warning:** inspect `gofmt -d` before running `gofmt -w`.
+`gofmt` converts doubled backticks or single quotes into curly Unicode quotes
+and turns a line-leading `+` into a `-` bullet, which has silently broken SQL
+and math comments in this repo. Reword or rewrap the comment instead.
 
 ## 3. Build-tag discipline
 
-The file [./tags](../tags) is a single-line, comma-separated set of build tags
-read by every build, test, and lint script. **It is empty**, and the scripts
-still read it: `-tags ""` and the concatenated `-tags ",binary_log"` both parse,
-so the mechanism survives its last member and a future gate lands back in the
-same place.
+[./tags](../tags) holds a single-line comma-separated tag list read by every
+build, test, and lint script. **It is empty**, so neither required nor optional
+tags are active and downstream consumers need none. Scripts still pass
+`-tags="$(cat ./tags)"` so a future gate can be turned on in one place.
 
-**Nothing is required, and nothing is optional either.** Until 2026-08 the set
-carried `goexperiment.jsonv2`, which gated `encoding/json/v2` across the tree
-and failed the build with misleading "undefined" errors when omitted; it
-graduated in Go 1.27 and the tag was retired
-([ADR-0199](adr/0199-adopt-go-1-27.md)). `boxer_enable_profiling` outlasted it
-by days: it selected a compile-out arm rather than gating compilation, and it
-was retired once the pprof HTTP listener moved into its own package
-([ADR-0212](adr/0212-split-pprof-http-listener.md)) and left the arm with
-nothing to select. `gov buildtags` publishes both sets empty, so a consuming
-repository needs no tags at all — which is what makes `go tool` delivery of
-boxer's CLI work for one.
+One opt-in build tag stays outside `./tags`: `boxer_unattended` compiles in the
+agent dispatcher's unattended execution mode
+([ADR-0298](./adr/0298-an-unattended-mode-the-host-decides-within-preset-bounds.md)).
+Two test-only tags (`integration`, `binary_log`) are passed by their own test
+scripts (§4).
 
-Until 2026-07 the set also carried an `identifier_tag_fixed<N>` tag selecting
-a compile-time identifier tag width; that axis was retired with the switch to
-self-describing fibonacci-coded tags
-([ADR-0106](adr/0106-identity-fibonacci-tags-build-tag-retirement.md)) — do
-not reintroduce scheme-selection tags. Until 2026-06 the set also carried
-per-model `llm_generated_*` author tags
-(`gemini3pro`, `opus46`, `opus47`, `opus48`) that gated every LLM-authored file
-so an AI-free build stayed possible. That scheme was retired
-([ADR-0083](adr/0083-retire-llm-generated-build-tags.md)): authorship provenance
-now lives in git `Co-Authored-By` trailers, surfaced by `gov repo authorship`,
-and the directives were stripped from ~1130 files.
-
-One tag is opt-in and stays out of the file: `boxer_unattended` compiles in
-the agent dispatcher's unattended mode
-([ADR-0298](adr/0298-an-unattended-mode-the-host-decides-within-preset-bounds.md)),
-added by the build that wants it — `-tags="$(cat ./tags),boxer_unattended"`.
-A binary built without it cannot be put in the mode.
-
-Centralising tags in a tracked file is uncommon — most Go projects either
-avoid tags or scatter them across per-package `Makefile` targets. The
-pattern here resembles Cockroach's env-driven `*_GOFLAGS` but more
-explicit.
+| Retired tag | Replaced by | ADR |
+| --- | --- | --- |
+| `goexperiment.jsonv2` | `encoding/json/v2` graduated in Go 1.27 | [ADR-0199](./adr/0199-adopt-go-1-27.md) |
+| `boxer_enable_profiling` | Standalone `pprofhttp` package | [ADR-0212](./adr/0212-split-pprof-http-listener.md) |
+| `identifier_tag_fixed<N>` | Self-describing Fibonacci-coded tags | [ADR-0106](./adr/0106-identity-fibonacci-tags-build-tag-retirement.md) |
+| `llm_generated_*` | Git `Co-Authored-By` trailers + `boxer gov repo authorship` | [ADR-0083](./adr/0083-retire-llm-generated-build-tags.md) |
 
 ## 4. Tests
 
-The CI test runner is [scripts/ci/gotest.sh](../scripts/ci/gotest.sh):
+All test runners pipe output through `go tool tparse`, showing progress and the
+slowest tests.
 
-```sh
-go test -race -json -short -cover -tags "$tags" ./... \
-  | go tool tparse -progress -trimpath auto -slow 20
-```
+| Lane | Script | Flags / tags | Purpose |
+| --- | --- | --- | --- |
+| **Default** | [scripts/ci/gotest.sh](../scripts/ci/gotest.sh) | `-race -short -cover` (`--check-drift`, `--coverprofile`) | Unit tests, fuzz seed replay, generated-code drift checks |
+| **Binary log** | [scripts/ci/gotest_binary_log.sh](../scripts/ci/gotest_binary_log.sh) | `-tags "$tags,binary_log"` | Exercises CBOR zerolog encoding and keelson logbridge decoding |
+| **Integration** | [scripts/ci/gotest-integration.sh](../scripts/ci/gotest-integration.sh) | `-race -count=1 -p 1 -tags "$tags,integration"` | Live ClickHouse server tests and Redpanda container tests (`--strict-skips` in nightly/release) |
+| **Fuzzing** | [scripts/ci/gofuzz.sh](../scripts/ci/gofuzz.sh) | `go test -fuzz` per target (`BOXER_FUZZ_TIME`) | Generates new fuzz inputs; failing inputs stay in `testdata/fuzz/` as regression seeds |
+| **Benchmarks** | [scripts/ci/gobench.sh](../scripts/ci/gobench.sh) | `smoke` (`-benchtime 1x -short`) or `compare` (`benchstat`) | Compiles/smokes all benchmarks; A/B compares against a base ref with `GOWORK=off` |
+| **Examples** | `example_test.go` | Default lane | Executable Diátaxis How-To recipes with `// Output:` assertions |
 
-`--check-drift` makes it fail when the run left the tree dirty
-([scripts/ci/check_drift.sh](../scripts/ci/check_drift.sh), which the workflows,
-`gate.sh` and `release.sh` share): generator tests rewrite their output in
-place, so a dirty tree is committed generated code that drifted from its
-generator. It is only meaningful on a clean checkout. `--coverprofile FILE`
-swaps `-cover` for `-coverpkg=./... -coverprofile=FILE`, one profile across
-packages; the nightly run keeps it with a per-package table from
-[scripts/ci/cover_table.sh](../scripts/ci/cover_table.sh).
+### Generated-code drift and corpus ceilings
 
-- Generated code is compared with its generator by tests, so the drift shows up
-  in the default lane: every keelsoncodec DTO has a
-  `TestGeneratorMatchesCheckedInOutput`, and the runtime facts-schema outputs
-  and the phosphor icon tables each have a test that regenerates into memory or
-  a temporary directory. The egui2 bindings are compared by the `idl-check`
-  lint step. [scripts/dev/generate.sh](../scripts/dev/generate.sh) is the one
-  script that regenerates everything (the root `generate.sh` execs it); it
-  discovers the keelsoncodec sources from the committed `.out.go` files instead
-  of listing them.
-- A corpus test that counts the entries its pipeline rejects as skips fails
-  above a pinned ceiling, which only goes down: a skip passes, so without the
-  ceiling a regression rejecting every entry would pass too.
-- [github.com/mfridman/tparse](https://pkg.go.dev/github.com/mfridman/tparse)
-  surfaces progress and the 20 slowest tests.
-- Coverage HTML is produced locally via
-  [scripts/dev/coveragehtml.sh](../scripts/dev/coveragehtml.sh), which reads
-  `$GOCOVERDIR` and pipes `go tool covdata textfmt` into `go tool cover -html`.
-- Integration tests are explicitly tagged (`//go:build integration`) and run by
-  their own runner, [scripts/ci/gotest-integration.sh](../scripts/ci/gotest-integration.sh):
+- Generator tests (`TestGeneratorMatchesCheckedInOutput` on `keelsoncodec` DTOs,
+  facts-schema tests, and icon tables) re-run their generators and compare
+  against checked-in `.out.go` files. Passing `--check-drift`
+  ([scripts/ci/check_drift.sh](../scripts/ci/check_drift.sh)) fails if any
+  tracked file changed. Run [scripts/dev/generate.sh](../scripts/dev/generate.sh)
+  to regenerate everything at once.
+- Corpus tests that skip rejected entries enforce a shrinking skip ceiling so a
+  bug rejecting every input cannot pass quietly.
+- Generate local HTML coverage with
+  [scripts/dev/coveragehtml.sh](../scripts/dev/coveragehtml.sh). Nightly runs
+  also write a per-package table via
+  [scripts/ci/cover_table.sh](../scripts/ci/cover_table.sh).
 
-  ```sh
-  go test -race -json -count=1 -p 1 -tags "$tags,integration" ./... \
-    | go tool tparse -progress -trimpath auto -slow 20
-  ```
+### Integration lane and throwaway ClickHouse server
 
-  Every ClickHouse client in the tree, tests included, resolves its server
-  through `chclient.ConfigFromEnv`: `CLICKHOUSE_ENDPOINT`, then
-  `CLICKHOUSE_URL`, then `http://localhost:8123/`. A test that builds its
-  client from `chclient.Defaults()` or a literal address reaches the built-in
-  default whatever the environment names; a live-server test takes
-  `ConfigFromEnv` instead.
+Tests go behind `//go:build integration` for one of two reasons:
 
-  The nightly run and `release.sh` run the lane, and the default lane against
-  the same server, on a server of their own: the pinned throwaway from
-  [scripts/ci/clickhouse_server.sh](../scripts/ci/clickhouse_server.sh) — the
-  26.8 LTS static build, pinned by version and SHA-256, with `query_log` on and
-  a passwordless default user — started on `127.0.0.1` at free ports from
-  18123 (HTTP) and 19000 (native), with its data beside the run's worktree.
-  [scripts/ci/gate_lib.sh](../scripts/ci/gate_lib.sh) (`clickhouse_private`)
-  sets both endpoint variables to it and clears the ones that would name
-  another server, so a workstation's own ClickHouse on the default ports is
-  neither used nor written to; `--use-running-clickhouse` opts back into it.
-  The server is then given what a host's first run leaves on one — the facts
-  table and leeway's SQL read surface, from the commit under test — and the
-  same binary serves `clickhouse local` in those runs. Both scripts pass
-  `--strict-skips`: a skipped member that
-  [scripts/ci/integration-skips-baseline.txt](../scripts/ci/integration-skips-baseline.txt)
-  does not list is printed as a `skipped:` line and fails the step, so a lane
-  whose server was never reached fails rather than passing with its members
-  skipped.
+1. **Heavy dependencies:** for example, the Kafka test
+   ([integration_test.go](../public/streaming/persisted/kafka/integration_test.go))
+   boots Redpanda via `testcontainers-go`. Gating it keeps the
+   testcontainers/Moby/containerd dependency tree out of default `go build` and
+   `go test`.
+2. **Shared live server:** ClickHouse tests share one server and one
+   `system.query_log`, so `-p 1` runs packages sequentially to prevent
+   contention. Live-server tests must resolve their server via
+   `chclient.ConfigFromEnv` (`CLICKHOUSE_ENDPOINT` → `CLICKHOUSE_URL` →
+   `http://localhost:8123/`) and bound any host-history scan (for example,
+   `BackfillFrom: now`).
 
-  The script takes its ports (`CLICKHOUSE_SERVER_HTTP_PORT`,
-  `CLICKHOUSE_SERVER_TCP_PORT`), so a throwaway server can run beside the
-  workstation's own; `CLICKHOUSE_URL` then points the tests that read it at
-  the throwaway one. A server it started carries an empty database,
-  `boxer_throwaway_server`. The few tests that need the runtime's own
-  names — a host booted where `boxer.facts` is a deployment's view — drop
-  and create the `boxer` database, look for that marker first, and skip on
-  a server without it.
+`nightly.sh` and `release.sh` launch a private, SHA-256-pinned ClickHouse
+binary matching the repo floor on free localhost ports via
+[scripts/ci/clickhouse_server.sh](../scripts/ci/clickhouse_server.sh). That
+throwaway server creates an empty marker database (`boxer_throwaway_server`),
+so destructive schema tests refuse to touch a developer's own ClickHouse
+instance unless `--use-running-clickhouse` is passed. Both runners also pass
+`--strict-skips` against
+[integration-skips-baseline.txt](../scripts/ci/integration-skips-baseline.txt)
+so an unreachable server fails the run instead of skipping green.
 
-  The default `go test ./...` neither compiles nor runs them. A test belongs in
-  the lane for either of two reasons:
+### Fuzzing and benchmarks
 
-  - **Heavy dependency.** [The Kafka integration test](../public/streaming/persisted/kafka/integration_test.go)
-    boots a Redpanda container via
-    [testcontainers-go](https://pkg.go.dev/github.com/testcontainers/testcontainers-go).
-    The tag doubles as a dependency-isolation gate: under the default tag set,
-    the testcontainers + Moby + OCI + containerd + gopsutil chain (29
-    transitive modules, ≈41 MB in `$GOMODCACHE`, 59 entries in
-    [go.sum](../go.sum)) is absent from `go list -deps ./...`, so default
-    `go build` and `go test -short` do not compile or download it. Gate any
-    future test that would introduce a comparably heavy dependency the same
-    way, rather than letting it leak into every developer's build.
-  - **Shared live server.** The ClickHouse tests reach one server — the one
-    the endpoint variables name — and share `system.query_log` with each
-    other. They create and drop scratch databases and read back rows they
-    just wrote, bounded by
-    wall-clock polls — so run beside the rest of the suite they fail on
-    contention rather than on behaviour. This is why the runner passes `-p 1`;
-    it is a correctness requirement of the lane, not a preference.
-
-  A member must not inherit an unbounded workload from the host. The
-  queryrunsvc pipeline test used to: a fresh destination makes the capture
-  extract backfill the machine's whole `system.query_log` retention,
-  oldest-first at a batch cap per refresh, and the probe it waits for is the
-  newest row — so its duration was proportional to however much history the
-  machine happened to hold (119k rows here), and it failed under load and under
-  `-race`, which slowed the drain ~20x. It now starts its capture at `now`
-  (`queryrunsvc.Config.BackfillFrom`), which is O(1) in host history. Prefer
-  that shape: a live-server test should bound what it asks the server to do.
-
-  Skipping when the server is unreachable is a *capability* gate, not lane
-  membership: on a developer machine that happens to be running ClickHouse, a
-  probe-and-skip test executes for real. Both gates belong on such a test — the
-  tag decides which lane it is in, the probe decides whether it can run there.
-- Fuzz targets (`func Fuzz…`) run in two lanes. The default runner replays
-  each target's seed corpus — its `f.Add` seeds plus any
-  `testdata/fuzz/<Target>/` files — as ordinary tests. Generating new inputs
-  is the job of [scripts/ci/gofuzz.sh](../scripts/ci/gofuzz.sh), which runs
-  every target under `go test -fuzz` one at a time (the toolchain accepts one
-  package and one target per invocation) for `BOXER_FUZZ_TIME` each, and
-  narrows by package pattern or `BOXER_FUZZ_MATCH`. A failing input is left in
-  the package's `testdata/fuzz/` and listed at the end, so it becomes a
-  permanent regression seed when committed with the fix. The weekly local run,
-  [scripts/ci/fuzz_weekly.sh](../scripts/ci/fuzz_weekly.sh), runs it at 30 s
-  per target in a worktree and copies failing inputs to its state directory.
-
-  A fuzz oracle has to hold on every input the fuzzer can reach, which a
-  tolerance chosen for friendly table data usually does not: state the input
-  domain the property covers and derive the tolerance from it. The comment on
-  `FuzzStreamStats` works one through for floating-point error.
-- Benchmarks are compiled by the default runner and executed only by
-  [scripts/ci/gobench.sh](../scripts/ci/gobench.sh). Its `smoke` mode runs
-  every benchmark once (`-benchtime 1x`, `-short`) and lists the ones that
-  skipped, since a skip passes without running; the nightly run includes it. Its `compare` mode builds each
-  named package's test binary from a base ref (a detached worktree) and from
-  the working tree, runs the two alternately for `BOXER_BENCH_COUNT` rounds,
-  and summarises with
-  [golang.org/x/perf/cmd/benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat),
-  declared as a `go tool`. Alternating spreads drift in machine load over both
-  sides; it does not remove load, so a comparison taken beside other builds or
-  fuzzing on the same host says little. Both sides build with `GOWORK=off`, so
-  a workspace cannot select different dependencies for one of them. A
-  benchmark figure that is meant to be cited belongs in a trial under
-  [doc/trials/](./trials/README.md), which states its conditions; a `compare`
-  table is evidence for one change on one machine.
-- `example_test.go` files are reserved for the *How-To* quadrant of Diátaxis
-  per [§1 of DOCUMENTATION_STANDARD.md](./DOCUMENTATION_STANDARD.md#how-to-guides-problem-oriented);
-  current count is low, representing an under-served convention rather than an
-  absent one.
-
-`tparse` for test progress is uncommon (most Go CIs accept raw `go test -v`).
-The `-race` + `-short` combination matches the Go standard library's own CI
-defaults. Testcontainers is the modern alternative to home-grown Docker
-harnesses, used by, e.g., the Kafka Go clients, Temporal, and the NATS test
-suites.
+Fuzz oracles must hold over every reachable input, not just friendly test
+fixtures. `gobench.sh compare` interleaves base and working-tree benchmark runs
+and summarizes results with `benchstat` for local evidence. Any benchmark
+number meant to be cited publicly belongs in a repeatable trial under
+[doc/trials/](./trials/README.md).
 
 ## 5. Custom in-tree governance (`boxer gov`)
 
-The project-specific checks are subcommands of the project binary and run
-together as one composite gate, `boxer gov gate` — build-tag discipline,
-doclint, entry points, file naming and codelint, with the step list pinned in
-Go so a consuming repository runs the same artifact
-([ADR-0179](adr/0179-downstream-consumption-gate-and-skeleton.md)). The two
-with no off-the-shelf equivalent are described below; `gov codelint` is
-[ADR-0011](adr/0011-codelint.md) and §9.
+Project-specific checks live in the `boxer` binary under
+[`public/gov`](../public/gov) and run together as `boxer gov gate`. The step
+list is defined once in Go (`DefaultSteps` in
+[`public/gov/gate`](../public/gov/gate)) so boxer and downstream repos run the
+same check list
+([ADR-0179](./adr/0179-downstream-consumption-gate-and-skeleton.md)):
 
-### `boxer gov doclint`
+1. **`buildtags`**: checks build-tag hygiene across the tree.
+2. **`doclint`**: validates Markdown front-matter, draft banners, ADR
+   sections/sub-items, link resolution, banned filenames, Go doc-comment form,
+   stale review stamps, and package-qualified identifiers in Go code fences
+   (`DL001`–`DL018`; see
+   [DOCUMENTATION_STANDARD §8](./DOCUMENTATION_STANDARD.md#enforcement)).
+3. **`entry-points`**: guards `main` package sprawl against
+   [entry-points-baseline.txt](../scripts/ci/entry-points-baseline.txt).
+4. **`file-naming`**: checks file-naming rules against
+   [naming-baseline.txt](../scripts/ci/naming-baseline.txt).
+5. **`codelint`**: enforces `CS`-numbered rules from `CODINGSTANDARDS.md`
+   ([ADR-0011](./adr/0011-codelint.md)), with reason-bearing per-line disables.
+6. **`tab`**: checks browser-tab package invariants.
 
-Sources under [github.com/stergiotis/boxer/public/gov/doclint](../public/gov/doclint).
-Implements numbered rules over Markdown front-matter, draft banners, ADR
-section completeness and sub-item declarations, link resolution, banned
-filenames, Go doc-comment hygiene, stale review stamps, and proposed ADRs
-that accepted ones link to, and package-qualified identifiers in Go code
-fences that must resolve in the tree (`DL013`, at error level). The numbering
-has gaps: an id is reserved when a check is planned and assigned when it is
-implemented, so `DL014` names a check that does not exist yet while `DL013`
-and `DL015` through `DL018` ship (the register is DOCUMENTATION_STANDARD §8's
-table). Findings carry one of three severities:
-
-- `error` — sets the script's exit code to 1.
-- `warn` — visible in output but non-blocking.
-- `info` — surfaced for baseline cleanup; non-blocking.
-
-The full invariant-to-rule mapping is in
-[§8 of DOCUMENTATION_STANDARD.md](./DOCUMENTATION_STANDARD.md#enforcement).
-
-### `boxer gov llmtag`
-
-Sources under [github.com/stergiotis/boxer/public/gov/llmtag](../public/gov/llmtag).
-Attributes line authorship via `git blame` plus `Co-Authored-By` trailers and
-can apply or strip `//go:build llm_generated_<model>` directives. This
-per-model build-tag governance was **retired**
-([ADR-0083](adr/0083-retire-llm-generated-build-tags.md)): the directives were
-stripped tree-wide, the CI gate dropped, and human-vs-LLM attribution moved to
-`gov repo authorship` reading the `Co-Authored-By` trailers directly. The tool
-is kept dormant as the reversal path — `gov llmtag --apply` reconstructs the
-tags from history at any time.
-
-Documentation-as-code linting is well-developed in the Python ecosystem
-(`sphinx-build -W`, `interrogate`) but rare in Go — most repos rely on
-`gofmt` / `go vet` for doc comments and human review for Markdown. LLM
-authorship tracking by build tag was idiosyncratic to this project; it has
-since been retired in favour of trailer-based attribution.
+Other `boxer gov` subcommands cover the CycloneDX license policy
+(`license-gate`), release-note generation (`releasenotes`), git trailer
+authorship summaries (`repo authorship`), and the dormant `llmtag` tool (kept
+as the reversal path after `llm_generated_*` tags were retired in
+[ADR-0083](./adr/0083-retire-llm-generated-build-tags.md)).
 
 ## 6. Supply-chain and license gates
 
-- `govulncheck` runs against the whole module on `v*` tags and manual dispatch
-  via the [vuln workflow](../.github/workflows/vuln.yaml), and as a gate of
-  every Go dependency update.
-- [scripts/ci/cargo_advisories.sh](../scripts/ci/cargo_advisories.sh) checks the
-  crates.io packages in the Rust lockfiles against OSV: every lockfile in that
-  workflow, and the updated one as a gate of a Rust dependency update. Advisories
-  fail it; informational entries such as "unmaintained" are listed and pass.
-- [scripts/ci/npm_advisories.sh](../scripts/ci/npm_advisories.sh) does the same
-  for the tracked `package-lock.json` files (the Quint models under
-  `verification/formal/`). An advisory fails it unless
-  [scripts/ci/npm_advisories.accepted](../scripts/ci/npm_advisories.accepted)
-  lists it with a reason; entries that no longer match are reported as stale.
-- Dependency updates are local, gated commits made by
-  [scripts/dev/updatedeps.sh](../scripts/dev/updatedeps.sh), one target per
-  run (`go` or a `rust/<crate>` lockfile), with a publish-age cooldown.
-  Dependabot only raises alerts for Go and Cargo, and opens PRs only for
-  GitHub Actions ([ADR-0362](./adr/0362-dependency-updates-land-as-gated-local-commits.md)).
-- The license gate
-  ([scripts/ci/license_gate.sh](../scripts/ci/license_gate.sh)) generates a
-  CycloneDX 1.6 SBOM via
-  [cyclonedx-gomod](https://pkg.go.dev/github.com/CycloneDX/cyclonedx-gomod)
-  (`mod -licenses -test`), then feeds it to
-  [`boxer gov license-gate`](../public/gov/licensegate) (subcommand registered under boxer's top-level CLI),
-  which applies a forbidden/restricted policy. The driver and rationale are
-  documented in [ADR-0004](./adr/0004-license-gate-cyclonedx.md): boxer is
-  MIT-licensed and cannot accept copyleft inbound dependencies. Unknown
-  classifications surface as advisories, not failures, so detector gaps do
-  not block CI.
-- No vendoring; [go.mod](../go.mod) is authoritative. The
-  [test workflow](../.github/workflows/test.yaml), the nightly run, `gate.sh`
-  and `release.sh` each run `go mod tidy --diff` and `go mod verify`.
-- **Release check.** [scripts/ci/release.sh](../scripts/ci/release.sh) checks a
-  candidate in a worktree of its own: the module checks, both test lanes with
-  the drift check, the integration lane against a ClickHouse server it starts
-  itself (§4), `lint.sh` with the baselines, the viewer and watermark crates,
-  govulncheck, cargo advisories, the license gate, the IDL check, the host
-  digest, one fuzz pass, `scripts/ci/apidiff.sh` and a clean-tree check. As in
-  `updatedeps.sh`, a step that reports a skipped part counts as a failure, and
-  so does a skipped integration test. It prints the signed-tag commands and
-  runs none of them.
-- **Release signing.** The tags cut so far (`v0.0.1` to `v0.0.23`) are
-  lightweight and unsigned. The documented procedure — an SSH-signed annotated
-  tag that whatever builds or deploys from it verifies first (`git verify-tag`)
-  — applies from the next tag. The imzero2 on-box deploy enforces it and refuses
-  to build an unsigned tag
-  ([ADR-0085](./adr/0085-imzero2-demo-pull-build-atomic-deploy.md) SD8), so it
-  cannot deploy any existing tag. Recipe:
-  [How to sign and verify boxer releases](./howto/release-signing.md).
-
-CycloneDX SBOMs are increasingly standard for SLSA / supply-chain conscious
-projects (Kubernetes, OpenTelemetry, GitHub itself). Many repos delegate
-license enforcement to external tools (`fossa-cli`, `licensed`); the in-tree
-policy gate here is less common.
+- **Vulnerability scanning:** `govulncheck` over Go
+  ([vuln.yaml](../.github/workflows/vuln.yaml)), OSV scanning over all Rust
+  lockfiles ([scripts/ci/cargo_advisories.sh](../scripts/ci/cargo_advisories.sh)),
+  and OSV scanning over tracked npm lockfiles under `verification/formal/`
+  ([scripts/ci/npm_advisories.sh](../scripts/ci/npm_advisories.sh), with
+  accepted exceptions in
+  [npm_advisories.accepted](../scripts/ci/npm_advisories.accepted)).
+- **Local gated dependency updates:**
+  [scripts/dev/updatedeps.sh](../scripts/dev/updatedeps.sh) bumps one target
+  (`go` or one `rust/<crate>`) per commit with a publish-age cooldown and full
+  test/advisory checks
+  ([ADR-0362](./adr/0362-dependency-updates-land-as-gated-local-commits.md)).
+  Dependabot raises alerts for Go/Cargo and opens PRs only for GitHub Actions.
+- **License gate:**
+  [scripts/ci/license_gate.sh](../scripts/ci/license_gate.sh) builds a
+  CycloneDX 1.6 SBOM with `cyclonedx-gomod` and evaluates Go and Rust
+  dependencies via [`boxer gov license-gate`](../public/gov/licensegate) to
+  block incompatible copyleft licenses
+  ([ADR-0004](./adr/0004-license-gate-cyclonedx.md)).
+- **No Go vendoring:** [go.mod](../go.mod) is authoritative. `test.yaml`,
+  `gate.sh`, `nightly.sh`, and `release.sh` run `go mod tidy --diff` and
+  `go mod verify`.
+- **Release checks and signing:** `release.sh` runs the full pre-tag gate in a
+  clean worktree. Annotated SSH-signed tags (`git verify-tag`) are required for
+  automated on-box deploys
+  ([ADR-0085](./adr/0085-imzero2-demo-pull-build-atomic-deploy.md) SD8; early
+  lightweight tags predate this rule; recipe in
+  [release-signing](./howto/release-signing.md)).
 
 ## 7. Reproducible builds
 
-Two builds of one commit are meant to be byte-identical regardless of
-machine, checkout path, user or wall clock, given the pinned toolchains
-([ADR-0215](./adr/0215-retire-mimalloc-reproducible-builds.md)). The recipe
-lives in two sourced files rather than in each build script, so no two
-scripts can disagree:
+Two builds of the same commit under the pinned toolchains are expected to be
+byte-identical regardless of machine, checkout path, user, or clock
+([ADR-0215](./adr/0215-retire-mimalloc-reproducible-builds.md)). Two shared
+environment files keep every build script consistent:
 
-- [scripts/dev/go-build-env.sh](../scripts/dev/go-build-env.sh) — the tags,
+- [scripts/dev/go-build-env.sh](../scripts/dev/go-build-env.sh): tags,
   `-trimpath -buildvcs=auto`, `CGO_ENABLED=0`, and `GOTOOLCHAIN` pinned to
-  the go.mod version unless the caller set one. Every Go build site sources
-  it, the airgap unbundler included.
-- [scripts/dev/rust-repro-env.sh](../scripts/dev/rust-repro-env.sh) — the
-  `--remap-path-prefix` pair for the registry and the crate root, beside
-  `--locked` on every cargo invocation and patch-level `rust-toolchain` pins.
+  `go.mod`.
+- [scripts/dev/rust-repro-env.sh](../scripts/dev/rust-repro-env.sh):
+  `--remap-path-prefix` for Cargo registry and crate root, paired with
+  `--locked` and patch-pinned `rust-toolchain.toml` files.
 
-What is enforced and what is only implied by a shared recipe are different
-things, and the difference matters when the property is quoted:
+**Mechanically checked in CI:**
 
-- **Gated in CI:** the committed h3 wasm blob.
+- **Committed `h3.wasm`:**
   [scripts/ci/h3_wasm_parity.sh](../scripts/ci/h3_wasm_parity.sh) rebuilds
-  [rust/h3bridge](../rust/h3bridge) for `wasm32-unknown-unknown` with a
-  pinned `CONST_RANDOM_SEED`, passes it through `wasm-strip` and `wasm-opt`,
-  and byte-compares against the committed
-  [h3.wasm artifact](../public/science/geo/h3/internal/h3o_wasm/h3.wasm).
-  It skips on machines without the toolchain, so local lint stays green for
-  contributors not touching the bridge; the lint workflow installs what it
-  needs and is the enforcer. `wasm-opt`'s output differs between binaryen
-  releases, so the build records the post-processor versions beside the
-  blob (`h3.wasm.tools`) and the step also skips, naming both sets, where
-  other versions are installed; `release.sh` counts either skip as a
-  failure.
-- **Gated in CI:** the Go host and the lean Rust render head.
-  [scripts/ci/repro_build_parity.sh](../scripts/ci/repro_build_parity.sh)
-  builds each twice, from two copies of the tree at paths of different
-  lengths into cold caches, and byte-compares the pair. Two paths rather than
-  one checkout twice, because every drift ADR-0215 found was a leaked path,
-  which a same-path rebuild cannot see. The other render heads share the
-  recipe and are not separately compared.
+  [`rust/h3bridge`](../rust/h3bridge) (`CONST_RANDOM_SEED`, `wasm-strip`,
+  `wasm-opt`) and byte-compares it against
+  [h3.wasm](../public/science/geo/h3/internal/h3o_wasm/h3.wasm). Post-processor
+  versions are pinned in `h3.wasm.tools`. The check skips locally if those
+  tools are missing, while CI and `release.sh` enforce it.
+- **Go host and lean Rust render head:**
+  [scripts/ci/repro_build_parity.sh](../scripts/ci/repro_build_parity.sh) builds
+  each binary twice from two checkout paths of different lengths (with cold
+  caches) and checks byte identity.
+- **Rust browser host:**
+  [tab-host.yaml](../.github/workflows/tab-host.yaml) checks the rebuilt
+  `imzero2_browser.wasm` against `browserhost.sum`.
 
-The scope of the claim has two edges:
-
-- **The C-compiler environment is an input.** `blake3` compiles assembly when
-  a host C compiler is present and falls back to pure Rust when none is, so
-  "same toolchain" includes "same C-compiler presence".
-- **An airgapped build reproduces against another airgapped build**, not
-  against a connected one. The bundle is a `git archive` export with no VCS
-  stamp, `-mod=vendor` omits module hashes from the embedded build info, and
-  vendored crate paths remap differently from registry paths. It also ships
-  whichever Go SDK the packing host had, so the toolchain is pinned by the
-  bundle rather than by go.mod. Details in
-  [How to build air-gapped § Notes and limits](./howto/airgapped-build.md#notes-and-limits).
-
-Byte-equality drift checks on embedded native artifacts are uncommon outside
-reproducible-build communities (Bazel ecosystems, Bitcoin Core); reproducible
-host binaries are a stated goal in Go (`-trimpath`) and Rust
-(`--remap-path-prefix`, the nightly `trim-paths` profile) but few application
-repos pin the recipe in one sourced file. The local-skip / CI-enforce split
-keeps contribution friction low.
+**Scope limits:** C-compiler presence affects output (for example, `blake3`
+compiles C/assembly when a C compiler is installed and falls back to pure Rust
+otherwise). Air-gapped bundles reproduce byte-for-byte against other air-gapped
+bundles, not connected builds; see
+[airgapped-build § Notes and limits](./howto/airgapped-build.md#notes-and-limits).
 
 ## 8. Documentation architecture
 
-- **Diátaxis** (Reference / How-To / Explanation / Tutorial) is the operative
-  taxonomy. Reference lives in Go doc comments and `doc.go`; How-To in
-  `example_test.go`; Explanation in `EXPLANATION.md`; tutorials at module
-  roots.
-- **Architecture Decision Records** under
-  [doc/adr](./adr), monotonically numbered and append-only, with a state
-  machine (`proposed → accepted / deferred / deprecated / superseded`). A
-  Questions–Options–Criteria (QOC) matrix is required when a decision
-  involves ≥3 options × ≥3 criteria. The corpus is itself queryable:
-  [`boxer adr`](./howto/adr-overview.md) loads every ADR's front-matter together
-  with the `ADR-NNNN` markers found in source code into Apache Arrow tables and
-  runs `clickhouse-local` over them, crossing the decision state machine against
-  an implementation-degree signal read from how the code cites each ADR — which
-  the [ADR-reference coding standard](../CODINGSTANDARDS.md#adr-references) keeps
-  trustworthy.
-- **Front-matter** (YAML stanza with `type`, `status`, `reviewed-by`,
-  `reviewed-date`) is mandatory on every Markdown doc except the root
-  [README.md](../README.md) and per-module `README.md` landing pages. The
-  stanza is mechanically checked by `doclint` rule DL001.
-- **Migration guides** under
-  [doc/migration](./migration) (e.g. quarterly
-  `YYYY-MM-qN.md` files) rather than scattered changelog entries.
-
-Diátaxis adoption is well-established in Django, NumPy, and the Cloudflare
-docs site; it is rare in Go server projects, which more often default to
-"godoc plus a top-level README." The ADR convention is widely adopted
-(Thoughtworks-popularised; analogues include the Kubernetes Enhancement
-Proposals); few Go projects formalise the state machine or mechanically
-enforce front-matter.
+- **Diátaxis** ([ADR-0001](./adr/0001-adopt-diataxis.md)): Reference lives in
+  Go doc comments and `doc.go`; How-To in `example_test.go` (and `doc/howto/`
+  for multi-package or environment-bound recipes); Explanation in
+  `EXPLANATION.md` and `doc/explanation/`; and Tutorials in `doc/tutorials/`.
+- **ADRs** in [doc/adr/](./adr): monotonically numbered, append-only, with an
+  explicit status lifecycle (`proposed → accepted / deferred / deprecated /
+  superseded / withdrawn`) and QOC matrices when weighing ≥3 options against ≥3
+  criteria. Queryable in SQL via [`boxer adr`](./howto/adr-overview.md).
+- **Mandatory front-matter:** YAML stanza (`type`, `status`, `reviewed-by`,
+  `reviewed-date`) enforced by `doclint` `DL001` on every Markdown file except
+  the module-root [README.md](../README.md) (package-level READMEs stay in
+  scope).
+- **Migration guides:** breaking changes are collected under
+  [doc/migration/](./migration) alongside contract snapshots.
 
 ## 9. Coding standard
 
-[CODINGSTANDARDS.md](../CODINGSTANDARDS.md) codifies non-idiomatic project
-conventions, including:
+[CODINGSTANDARDS.md](../CODINGSTANDARDS.md) documents house Go conventions,
+including:
 
-- `eh.Errorf` and `eb` error builders in place of `fmt.Errorf`,
-- `I` suffix on interface names, `E` suffix on enum types,
-- struct-of-arrays preferred over array-of-structs,
-- `iter.Seq2` iterators preferred over slice returns,
-- zero-value usability when feasible, otherwise an exported `New` constructor
-  with unexported fields,
-- network listeners bound through the loopback gate rather than `net.Listen`
+- structured errors via `eh.Errorf` / `eb` instead of `fmt.Errorf`,
+- `I` suffix for interfaces and `E` suffix for enums,
+- structure-of-arrays layouts over array-of-structs,
+- `iter.Seq` / `iter.Seq2` iterators over slice returns,
+- zero-value usability or an exported `New` constructor with unexported fields,
+- network listeners bound through `loopback.Gate` instead of bare `net.Listen`
   (`CS018`).
 
-The subset with a `CS`-numbered rule is checked by `boxer gov codelint`
-([ADR-0011](adr/0011-codelint.md)), with per-line disables that carry a
-reason; the rest are human-enforced.
-
-Most Go projects defer to *Effective Go* and `gofmt`. Project-specific style
-guides at this depth are more common in C++ ecosystems (Google, LLVM) than
-in Go; the closest Go analogue is the published Uber Go style guide.
+Rules with a `CS` ID are checked mechanically by `boxer gov codelint`
+([ADR-0011](./adr/0011-codelint.md)); the rest rely on review.
 
 ## 10. Notably absent
 
-The following are widely used in comparable Go projects but are not wired
-into this repository's CI:
+Practices common in comparable Go projects that are absent or not wired here:
 
-- `gofumpt` / `gci` are not adopted. Plain `gofmt` *is* enforced in CI as of
-  2026-08-06 (§ the linter table above); the stricter pair, and import grouping
-  in particular, remain a dev-only convenience via
+- **Stricter formatters (`gofumpt`, `gci`):** plain `gofmt` is gated (§2);
+  import grouping stays dev-only via
   [scripts/dev/goimports.sh](../scripts/dev/goimports.sh).
-- `nilaway` is wired up but absent from
-  [lint.sh](../scripts/ci/lint.sh)'s step list: the step itself,
-  [scripts/ci/lint/nilaway.sh](../scripts/ci/lint/nilaway.sh), runs, and the
-  `dev/` script preserves the wider local runner over `./...`.
-- No CI on push or pull request, and no scheduled workflow added for tests,
-  lint, integration, coverage, benchmarks or fuzzing: those run on the
-  workstation, where runner cost is nil. The nightly run tests `main` once a
-  day only when a workstation runs the timer, and the local gate is opt-in, so
-  a broken commit can sit on `main` until the next nightly run reports it;
-  `last-green`, pushed by hand after a green run, is what a consumer pins to
-  avoid one. Nothing on GitHub checks that it was pushed.
-- No `CODEOWNERS`, PR template, or branch-protection automation. The
-  documentation standard records an explicit "AI-assisted, direct-to-`main`"
-  workflow assumption
-  ([§4 of DOCUMENTATION_STANDARD.md](./DOCUMENTATION_STANDARD.md#front-matter-and-document-state-markdown-only)).
-- No release automation (`goreleaser` or equivalent) and no container build
-  pipeline: `release.sh` checks a candidate, and a person tags it.
-- Fuzzing runs weekly on the workstation at a short budget per target; much of
-  the parser and codec surface has no fuzz target.
-- Coverage is kept in the nightly run's local state directory, not uploaded
-  anywhere (Codecov, Coveralls, or a workflow artifact).
+- **`nilaway`:** wired at
+  [scripts/ci/lint/nilaway.sh](../scripts/ci/lint/nilaway.sh) but left out of
+  `lint.sh` until existing findings are triaged.
+- **Hosted push/PR CI:** verification runs on workstations (`gate.sh`,
+  `nightly.sh`, `fuzz_weekly.sh`). Because `gate.sh` is opt-in and `nightly.sh`
+  depends on a workstation timer, a broken commit can sit on `main` until the
+  next nightly run; `last-green` (pushed manually) is the verified ref.
+- **Branch protection and PR workflow:** no `CODEOWNERS`, PR templates, or
+  merge gates (matching direct-to-`main` development).
+- **Automated release/container publishing:** `release.sh` checks a candidate,
+  and a person signs and pushes the tag.
+- **Broad fuzz coverage and hosted coverage dashboards:** fuzzing runs on a
+  short weekly budget with incomplete parser/codec coverage, and coverage
+  reports stay local.
 
 ## 11. Summary
 
-The combination is internally consistent: a Go-tool-driven, single-binary,
-single-shell-orchestrator pipeline with custom in-tree governance for
-documentation and LLM authorship. The trade-off versus a meta-runner setup
-is broader linter coverage in exchange for tighter control over individual
-tool versions and bespoke checks that no off-the-shelf runner provides.
+Boxer's verification setup pairs `go tool`-pinned analyzers, one shell driver
+(`lint.sh`), one published Go governance gate (`boxer gov gate`), and local
+commit-worktree runners alongside release-tag CI. Compared to a hosted
+meta-runner, it trades automatic per-push checks and broader off-the-shelf
+linter coverage for exact tool pins, low runner cost, and custom in-tree checks
+for documentation, design-system rules, contract snapshots, and reproducible
+builds.
 
-What this pipeline buys and what it costs, graded against ISO/IEC 25010 and
-dated, is in [doc/explanation/iso25010-assessment.md](./explanation/iso25010-assessment.md);
-§10 above is its most-cited source, and the two counteractions it presses
-hardest are the release-only CI gate and the bus factor.
+For a dated ISO/IEC 25010 evaluation of what these practices buy and cost, see
+[iso25010-assessment.md](./explanation/iso25010-assessment.md) and its
+figure-free companion
+[iso25010-temperament.md](./explanation/iso25010-temperament.md).

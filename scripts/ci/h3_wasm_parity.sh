@@ -112,7 +112,7 @@ fi
 # Both are present — the skip above returned otherwise. Feature flags must
 # match scripts/dev/build_h3_wasm.sh.
 wasm-strip "$built"
-wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
     --strip-debug --strip-producers "$built" -o "$built.opt"
 mv "$built.opt" "$built"
 

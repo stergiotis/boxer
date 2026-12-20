@@ -154,3 +154,41 @@ func TestEntityAtIgnoresLiteralContents(t *testing.T) {
 	require.Equal(t, []string{"f"}, e.Enclosing,
 		"the ) inside the literal must not balance the call's own paren")
 }
+
+func TestEntityAtBoundaryAndKeywordCalls(t *testing.T) {
+	// Caret immediately before `(` belongs to the callee name, not inside its args.
+	e, ok := at(t, "SELECT toHour|(x)")
+	require.True(t, ok)
+	require.Equal(t, "toHour", e.Name)
+	require.Empty(t, e.Enclosing)
+
+	// Caret immediately after `)` at EOF is outside the closed call.
+	e, ok = at(t, "SELECT toHour(x)|")
+	require.False(t, ok)
+	require.Empty(t, e.Name)
+	require.Empty(t, e.Enclosing)
+
+	// Negative offset returns ok=false instead of clamping to byte 0.
+	e, ok = EntityAtIn("SELECT 1", -5)
+	require.False(t, ok)
+	require.Empty(t, e.Name)
+
+	// Keyword-named functions appear in Enclosing.
+	for _, tc := range []struct {
+		marked string
+		want   []string
+	}{
+		{"SELECT max(a, |b)", []string{"max"}},
+		{"SELECT min(|x)", []string{"min"}},
+		{"SELECT if(a, |b, c)", []string{"if"}},
+		{"SELECT array(1, |2)", []string{"array"}},
+		{"SELECT CAST(x AS |String)", []string{"CAST"}},
+		{"SELECT any(x|)", []string{"any"}},
+		{"SELECT left(s, |1)", []string{"left"}},
+		{"SELECT format('{}', |x)", []string{"format"}},
+	} {
+		e, ok := at(t, tc.marked)
+		require.True(t, ok, tc.marked)
+		require.Equal(t, tc.want, e.Enclosing, tc.marked)
+	}
+}

@@ -379,6 +379,7 @@ func sysPsiReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row SysPsi, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -414,6 +415,8 @@ func sysPsiReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmPsiHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmPsiHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -422,6 +425,8 @@ func sysPsiReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolAvailableVal bool
@@ -448,6 +453,8 @@ func sysPsiReadRow[
 	if boolAvailableCount == 1 {
 		row.Available = boolAvailableVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- f32Array. ---
 	var f32ArrayCpuSomeAvg10Val float32
@@ -716,6 +723,8 @@ func sysPsiReadRow[
 	if f32ArrayCpuSomeAvg10Count == 1 {
 		row.CpuSomeAvg10 = f32ArrayCpuSomeAvg10Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayCpuSomeAvg60Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiCpuSomeAvg60").Int("got", f32ArrayCpuSomeAvg60Count).Errorf("slot f32Array@sysmPsiCpuSomeAvg60 (field CpuSomeAvg60) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayCpuSomeAvg60Count)
@@ -724,6 +733,8 @@ func sysPsiReadRow[
 	if f32ArrayCpuSomeAvg60Count == 1 {
 		row.CpuSomeAvg60 = f32ArrayCpuSomeAvg60Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayCpuSomeAvg300Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiCpuSomeAvg300").Int("got", f32ArrayCpuSomeAvg300Count).Errorf("slot f32Array@sysmPsiCpuSomeAvg300 (field CpuSomeAvg300) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayCpuSomeAvg300Count)
@@ -732,6 +743,8 @@ func sysPsiReadRow[
 	if f32ArrayCpuSomeAvg300Count == 1 {
 		row.CpuSomeAvg300 = f32ArrayCpuSomeAvg300Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayCpuFullAvg10Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiCpuFullAvg10").Int("got", f32ArrayCpuFullAvg10Count).Errorf("slot f32Array@sysmPsiCpuFullAvg10 (field CpuFullAvg10) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayCpuFullAvg10Count)
@@ -740,6 +753,8 @@ func sysPsiReadRow[
 	if f32ArrayCpuFullAvg10Count == 1 {
 		row.CpuFullAvg10 = f32ArrayCpuFullAvg10Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayCpuFullAvg60Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiCpuFullAvg60").Int("got", f32ArrayCpuFullAvg60Count).Errorf("slot f32Array@sysmPsiCpuFullAvg60 (field CpuFullAvg60) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayCpuFullAvg60Count)
@@ -748,6 +763,8 @@ func sysPsiReadRow[
 	if f32ArrayCpuFullAvg60Count == 1 {
 		row.CpuFullAvg60 = f32ArrayCpuFullAvg60Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayCpuFullAvg300Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiCpuFullAvg300").Int("got", f32ArrayCpuFullAvg300Count).Errorf("slot f32Array@sysmPsiCpuFullAvg300 (field CpuFullAvg300) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayCpuFullAvg300Count)
@@ -756,6 +773,8 @@ func sysPsiReadRow[
 	if f32ArrayCpuFullAvg300Count == 1 {
 		row.CpuFullAvg300 = f32ArrayCpuFullAvg300Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayMemorySomeAvg10Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiMemorySomeAvg10").Int("got", f32ArrayMemorySomeAvg10Count).Errorf("slot f32Array@sysmPsiMemorySomeAvg10 (field MemorySomeAvg10) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayMemorySomeAvg10Count)
@@ -764,6 +783,8 @@ func sysPsiReadRow[
 	if f32ArrayMemorySomeAvg10Count == 1 {
 		row.MemorySomeAvg10 = f32ArrayMemorySomeAvg10Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayMemorySomeAvg60Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiMemorySomeAvg60").Int("got", f32ArrayMemorySomeAvg60Count).Errorf("slot f32Array@sysmPsiMemorySomeAvg60 (field MemorySomeAvg60) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayMemorySomeAvg60Count)
@@ -772,6 +793,8 @@ func sysPsiReadRow[
 	if f32ArrayMemorySomeAvg60Count == 1 {
 		row.MemorySomeAvg60 = f32ArrayMemorySomeAvg60Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayMemorySomeAvg300Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiMemorySomeAvg300").Int("got", f32ArrayMemorySomeAvg300Count).Errorf("slot f32Array@sysmPsiMemorySomeAvg300 (field MemorySomeAvg300) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayMemorySomeAvg300Count)
@@ -780,6 +803,8 @@ func sysPsiReadRow[
 	if f32ArrayMemorySomeAvg300Count == 1 {
 		row.MemorySomeAvg300 = f32ArrayMemorySomeAvg300Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayMemoryFullAvg10Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiMemoryFullAvg10").Int("got", f32ArrayMemoryFullAvg10Count).Errorf("slot f32Array@sysmPsiMemoryFullAvg10 (field MemoryFullAvg10) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayMemoryFullAvg10Count)
@@ -788,6 +813,8 @@ func sysPsiReadRow[
 	if f32ArrayMemoryFullAvg10Count == 1 {
 		row.MemoryFullAvg10 = f32ArrayMemoryFullAvg10Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayMemoryFullAvg60Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiMemoryFullAvg60").Int("got", f32ArrayMemoryFullAvg60Count).Errorf("slot f32Array@sysmPsiMemoryFullAvg60 (field MemoryFullAvg60) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayMemoryFullAvg60Count)
@@ -796,6 +823,8 @@ func sysPsiReadRow[
 	if f32ArrayMemoryFullAvg60Count == 1 {
 		row.MemoryFullAvg60 = f32ArrayMemoryFullAvg60Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayMemoryFullAvg300Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiMemoryFullAvg300").Int("got", f32ArrayMemoryFullAvg300Count).Errorf("slot f32Array@sysmPsiMemoryFullAvg300 (field MemoryFullAvg300) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayMemoryFullAvg300Count)
@@ -804,6 +833,8 @@ func sysPsiReadRow[
 	if f32ArrayMemoryFullAvg300Count == 1 {
 		row.MemoryFullAvg300 = f32ArrayMemoryFullAvg300Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayIoSomeAvg10Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiIoSomeAvg10").Int("got", f32ArrayIoSomeAvg10Count).Errorf("slot f32Array@sysmPsiIoSomeAvg10 (field IoSomeAvg10) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayIoSomeAvg10Count)
@@ -812,6 +843,8 @@ func sysPsiReadRow[
 	if f32ArrayIoSomeAvg10Count == 1 {
 		row.IoSomeAvg10 = f32ArrayIoSomeAvg10Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayIoSomeAvg60Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiIoSomeAvg60").Int("got", f32ArrayIoSomeAvg60Count).Errorf("slot f32Array@sysmPsiIoSomeAvg60 (field IoSomeAvg60) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayIoSomeAvg60Count)
@@ -820,6 +853,8 @@ func sysPsiReadRow[
 	if f32ArrayIoSomeAvg60Count == 1 {
 		row.IoSomeAvg60 = f32ArrayIoSomeAvg60Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayIoSomeAvg300Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiIoSomeAvg300").Int("got", f32ArrayIoSomeAvg300Count).Errorf("slot f32Array@sysmPsiIoSomeAvg300 (field IoSomeAvg300) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayIoSomeAvg300Count)
@@ -828,6 +863,8 @@ func sysPsiReadRow[
 	if f32ArrayIoSomeAvg300Count == 1 {
 		row.IoSomeAvg300 = f32ArrayIoSomeAvg300Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayIoFullAvg10Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiIoFullAvg10").Int("got", f32ArrayIoFullAvg10Count).Errorf("slot f32Array@sysmPsiIoFullAvg10 (field IoFullAvg10) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayIoFullAvg10Count)
@@ -836,6 +873,8 @@ func sysPsiReadRow[
 	if f32ArrayIoFullAvg10Count == 1 {
 		row.IoFullAvg10 = f32ArrayIoFullAvg10Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayIoFullAvg60Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiIoFullAvg60").Int("got", f32ArrayIoFullAvg60Count).Errorf("slot f32Array@sysmPsiIoFullAvg60 (field IoFullAvg60) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayIoFullAvg60Count)
@@ -844,6 +883,8 @@ func sysPsiReadRow[
 	if f32ArrayIoFullAvg60Count == 1 {
 		row.IoFullAvg60 = f32ArrayIoFullAvg60Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if f32ArrayIoFullAvg300Count > 1 {
 		err = eb.Build().Int("row", i).Str("section", "f32Array").Str("membership", "sysmPsiIoFullAvg300").Int("got", f32ArrayIoFullAvg300Count).Errorf("slot f32Array@sysmPsiIoFullAvg300 (field IoFullAvg300) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", f32ArrayIoFullAvg300Count)
@@ -852,6 +893,8 @@ func sysPsiReadRow[
 	if f32ArrayIoFullAvg300Count == 1 {
 		row.IoFullAvg300 = f32ArrayIoFullAvg300Val
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayCpuSomeTotalUsVal uint64
@@ -952,6 +995,8 @@ func sysPsiReadRow[
 	if u64ArrayCpuSomeTotalUsCount == 1 {
 		row.CpuSomeTotalUs = u64ArrayCpuSomeTotalUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCpuFullTotalUsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmPsiCpuFullTotalUs").Int("got", u64ArrayCpuFullTotalUsCount).Errorf("slot u64Array@sysmPsiCpuFullTotalUs (field CpuFullTotalUs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCpuFullTotalUsCount)
@@ -960,6 +1005,8 @@ func sysPsiReadRow[
 	if u64ArrayCpuFullTotalUsCount == 1 {
 		row.CpuFullTotalUs = u64ArrayCpuFullTotalUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayMemorySomeTotalUsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmPsiMemorySomeTotalUs").Int("got", u64ArrayMemorySomeTotalUsCount).Errorf("slot u64Array@sysmPsiMemorySomeTotalUs (field MemorySomeTotalUs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayMemorySomeTotalUsCount)
@@ -968,6 +1015,8 @@ func sysPsiReadRow[
 	if u64ArrayMemorySomeTotalUsCount == 1 {
 		row.MemorySomeTotalUs = u64ArrayMemorySomeTotalUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayMemoryFullTotalUsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmPsiMemoryFullTotalUs").Int("got", u64ArrayMemoryFullTotalUsCount).Errorf("slot u64Array@sysmPsiMemoryFullTotalUs (field MemoryFullTotalUs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayMemoryFullTotalUsCount)
@@ -976,6 +1025,8 @@ func sysPsiReadRow[
 	if u64ArrayMemoryFullTotalUsCount == 1 {
 		row.MemoryFullTotalUs = u64ArrayMemoryFullTotalUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayIoSomeTotalUsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmPsiIoSomeTotalUs").Int("got", u64ArrayIoSomeTotalUsCount).Errorf("slot u64Array@sysmPsiIoSomeTotalUs (field IoSomeTotalUs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayIoSomeTotalUsCount)
@@ -984,6 +1035,8 @@ func sysPsiReadRow[
 	if u64ArrayIoSomeTotalUsCount == 1 {
 		row.IoSomeTotalUs = u64ArrayIoSomeTotalUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayIoFullTotalUsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmPsiIoFullTotalUs").Int("got", u64ArrayIoFullTotalUsCount).Errorf("slot u64Array@sysmPsiIoFullTotalUs (field IoFullTotalUs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayIoFullTotalUsCount)
@@ -992,6 +1045,11 @@ func sysPsiReadRow[
 	if u64ArrayIoFullTotalUsCount == 1 {
 		row.IoFullTotalUs = u64ArrayIoFullTotalUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return SysPsi{}, false, nil
 	}
 	return
 }

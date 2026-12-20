@@ -316,6 +316,14 @@ the grant of `CREATE … IF NOT EXISTS` before it looks, so a host whose user
 may only insert and read fell back to the memory store without saying why
 beyond a log line.
 
+### 2026-12-17 — Law L34 seal compatibility with `DitchBodies`
+
+Erasable `LlmMessageBody` fields are excluded from the L34 sealed
+`CanonicalItem` projection in `trail/binding.go` (relying on the already-sealed
+`LlmMessage.Digest` and `LlmMessage.Bytes` commitments). Calling
+`Recorder.DitchBodies` to drop retained message text therefore leaves L34
+seals verifiable instead of breaking them.
+
 ## References
 
 - [ADR-0201](./0201-leeway-canonical-record-form.md) — the canonical form the digest is over.

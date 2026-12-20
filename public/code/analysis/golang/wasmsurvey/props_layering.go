@@ -28,12 +28,9 @@ var layeringExemptPrefixes = []string{"public/keelson", "public/thestack", "publ
 // each with the deferred fix. An entry is removed when its edge is cut; a new
 // edge is not added here but cut, or the package moved up into the platform.
 var layeringAllowed = map[string]string{
-	"public/code/analysis/sccapplet":                               "an applet over the scc tree widget; deferred: move it under public/thestack",
-	"public/science/geo/vectorfield/keelsonfield":                  "the introspection adapter of the vector field; deferred: move it under public/keelson",
-	"public/science/geo/vectorfield/keelsonfield/keelsonfieldtest": "the adapter's test host; moves with keelsonfield",
-	"public/semistructured/markdown/mdnotebook":                    "runs notebook cells against the introspection engine; deferred: split the engine binding into a keelson adapter",
-	"public/semistructured/markdown/obsidian":                      "renders with the design system's web tokens; deferred: move the token source below the platform",
-	"public/observability/profiling/pprofhttp":                     "binds through keelson's loopback gate; deferred: move the gate below the platform",
+	"public/code/analysis/sccapplet":            "an applet over the scc tree widget; deferred: move it under public/thestack",
+	"public/semistructured/markdown/mdnotebook": "runs notebook cells against the introspection engine; deferred: split the engine binding into a keelson adapter",
+	"public/semistructured/markdown/obsidian":   "renders with the design system's web tokens; deferred: move the token source below the platform",
 }
 
 // LayeringFinding is one library package importing a platform package.

@@ -36,6 +36,13 @@ func (inst *GeneratorDriver) EncoderOnly() *GeneratorDriver {
 	return inst
 }
 
+// DecoderOnly makes the driver emit the decoder without the tagger and
+// encoder (GoClassBuilder.DecoderOnly).
+func (inst *GeneratorDriver) DecoderOnly() *GeneratorDriver {
+	inst.builder.DecoderOnly()
+	return inst
+}
+
 // GenerateGoClasses emits the canonical-wire classes for one table into one Go
 // file: the slot signature constants, the slot enum, the tagger and dispatcher
 // interfaces with their built-in ordinal implementations, the encoder over the
@@ -77,17 +84,21 @@ func (inst *GeneratorDriver) GenerateGoClasses(packageName string, tableName nam
 		err = eh.Errorf("unable to write package name %w", err)
 		return
 	}
+	raImport := "\t\"github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime\"\n"
+	ioImport := "\t\"io\"\n"
+	if builder.decoderOnly {
+		raImport = ""
+		ioImport = ""
+	}
 	_, err = fmt.Fprintf(s, `
 import (
-	"io"
-	"time"
+%s	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	cwruntime "github.com/stergiotis/boxer/public/semistructured/leeway/canonwire/runtime"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/mappingplan"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime"
-)
+%s)
 
 // The imports a table without plain sections, without memberships or without a
 // temporal column would otherwise leave unused. The generated code is one file
@@ -98,7 +109,7 @@ var (
 	_ = mappingplan.MembershipChannelLowCardRef
 	_ = eb.Build
 )
-`)
+`, ioImport, raImport)
 	if err != nil {
 		err = eh.Errorf("unable to write imports %w", err)
 		return

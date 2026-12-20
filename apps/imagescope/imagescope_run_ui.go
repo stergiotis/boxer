@@ -357,11 +357,11 @@ func (inst *App) inputIsStack(in *RunInputArgs) bool {
 func (inst *App) imageCombo(in *RunInputArgs) {
 	current := in.Image
 	if current == "" {
-		current = "shown"
+		current = "Shown"
 	}
 	for range c.ComboBox(inst.ids.PrepareStr("image"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("image-items")) {
-			if c.Button(inst.ids.PrepareStr("shown"), c.Atoms().Text("shown").Keep()).Selected(in.Image == "").SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("shown"), c.Atoms().Text("Shown").Keep()).Selected(in.Image == "").SendResp().HasPrimaryClicked() {
 				in.Image = ""
 			}
 			for _, e := range inst.images {
@@ -381,7 +381,7 @@ func (inst *App) bandPicker(in *RunInputArgs) {
 	}
 	current := in.Band
 	if current == "" {
-		current = "band shown"
+		current = "Band shown"
 	}
 	for range c.ComboBox(inst.ids.PrepareStr("band"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("band-items")) {
@@ -419,12 +419,12 @@ func (inst *App) planePicker(in *RunInputArgs) {
 	}
 	current := in.Band
 	if current == "" {
-		current = "every plane"
+		current = "Every plane"
 	}
 	for range c.HoverText(tipInputPlane).KeepIter() {
 		for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
 			for range c.IdScope(inst.ids.PrepareStr("plane-items")) {
-				if c.Button(inst.ids.PrepareStr("every"), c.Atoms().Text("every plane").Keep()).Selected(in.Band == "").SendResp().HasPrimaryClicked() {
+				if c.Button(inst.ids.PrepareStr("every"), c.Atoms().Text("Every plane").Keep()).Selected(in.Band == "").SendResp().HasPrimaryClicked() {
 					in.Band = ""
 				}
 				for p, l := range labels {

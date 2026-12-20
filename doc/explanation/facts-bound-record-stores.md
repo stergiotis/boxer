@@ -202,12 +202,15 @@ a second copy of all three.
   same package `codec/factswrapper` emits into every keelson wire codec, so a
   store and a codec decoding the same row agree on what its columns are by
   construction rather than by regeneration discipline.
-- **The DML is not shared.** Its entity-frame control surface is walled by the
-  `internal/lowlevel` import barrier (ADR-0100 §SD6): the store owns the frame,
-  and a holder of `Raw()` can touch attributes but cannot open, commit, drain
-  or re-key it. `factsschema/dml` exports that surface, because the
-  hand-written writers drive frames directly. Binding it would drop the wall,
-  which is a decision for ADR-0100 rather than a default.
+- **The DML can be shared too.** `gen.Input.SharedDML` binds `factsschema/dml`
+  (wired by default in `factsschema/storegen`), dropping the per-store copy of
+  `internal/lowlevel/facts_dml.out.go`. Because `factsschema/dml` exports its
+  entity-frame control surface for hand-written writers, `gov/codelint` rule
+  `CS022` enforces the store boundary statically — calling `BeginEntity`,
+  `CommitEntity`, `RollbackEntity`, `SetId`, or `SetTimestamp` on
+  `*factsschema/dml.InEntityFacts` outside generated `*.out.go` files and
+  exempted low-level packages fails lint. Leaving `SharedDML` nil keeps the
+  original `internal/lowlevel` compiler barrier (ADR-0100 §SD6).
 - **The DDL is emitted but never applied.** `chstore.SetupTable` is the sole
   DDL author for this table, so a facts-bound store carries no `EnsureTable`,
   no embedded DDL string and no DDL tail — not a discouraged method, an absent
@@ -220,6 +223,29 @@ a second copy of all three.
   lacking a column this store reads fails naming it. `VerifySchema` (the
   verdict of `JudgeSchema`, as an error) matters more here than elsewhere for
   the same reason — nothing in the store guarantees the live table's shape.
+
+## When to project out of facts — or use a dedicated table
+
+`boxer.facts` keeps its 4-column plain envelope (`id`, `naturalKey`, `ts`,
+`expiresAt`; [ADR-0397](../adr/0397-the-facts-tables-partition-key-row-id-and-engine-clause.md),
+[ADR-0402](../adr/0402-facts-stored-in-a-deployments-own-table-a-write-transform-at-the-insert-seam-and-one-read-table-setting.md),
+[ADR-0405](../adr/0405-every-id-in-the-facts-table-is-minted-and-a-natural-key-resolves-to-one-id-on-the-server.md);
+[ADR-0366](../adr/0366-the-facts-envelope-says-what-a-row-is-where-it-lives-and-how-long.md)
+is superseded). Pick the storage shape by access pattern:
+
+- **Append-only heterogeneous trails** fit `boxer.facts` directly via a
+  facts-bound store (`storegen.Input`).
+- **Mutable entity-state or dense relational domains** that still archive to
+  `facts` can declare `Views []gen.ViewSpec` on `recordstore/gen.Input` to
+  generate flat `*_current` SQL views (`<Store>View<Kind>SQL`) and optional
+  ClickHouse `MATERIALIZED VIEW` → `ReplacingMergeTree(ts)` target tables
+  (`<Store>MatTable<Kind>SQL`, `<Store>MatView<Kind>SQL`, `<Store>ViewsDDL`),
+  giving queries native primary-key pruning without hand-written view pivots.
+  Each kind's scan filter is also exported as `<Store>Scan<Kind>Filter`.
+- **Fixed-schema OLTP / compare-and-swap tables** whose fields are plain
+  scalars belong in a dedicated leeway table rather than `facts`, and can set
+  `CasModePlain: true` in `recordstore/gen.Input` so CAS updates target scalar
+  plain columns directly instead of one tagged section per field.
 
 ## Running a store over a fake or an in-memory executor
 

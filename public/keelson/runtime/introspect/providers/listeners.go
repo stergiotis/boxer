@@ -6,7 +6,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
-	"github.com/stergiotis/boxer/public/keelson/runtime/loopback"
+	"github.com/stergiotis/boxer/public/net/loopback"
 )
 
 // listenersProvider exposes the TCP listeners this process opened through

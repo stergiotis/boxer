@@ -56,7 +56,7 @@ func (inst *PlayApp) renderGraphTab() {
 				for rt := range c.RichTextLabel(summary) {
 					rt.Small().Weak()
 				}
-				if c.Button(ids.PrepareStr("bindClear"), c.Atoms().Text("clear").Keep()).
+				if c.Button(ids.PrepareStr("bindClear"), c.Atoms().Text("Clear").Keep()).
 					SendResp().HasPrimaryClicked() {
 					inst.personClearBindings()
 				}
@@ -99,9 +99,9 @@ func (inst *PlayApp) renderGraphNode(ids *c.WidgetIdStack, n splitNode) {
 			// Observe this node in the result panels (3d): clicking materialises
 			// it on the intermediate lane and the panels render its result.
 			observed := inst.observedNode == n.ID
-			obsLabel := "observe in panels"
+			obsLabel := "Observe in panels"
 			if observed {
-				obsLabel = "● observing in panels"
+				obsLabel = "● Observing in panels"
 			}
 			if c.Button(ids.PrepareStr("graphObs-"+string(n.ID)),
 				c.Atoms().Text(obsLabel).Keep()).
@@ -190,7 +190,7 @@ func (inst *PlayApp) renderSignalsSection() {
 				c.TextEdit(ids.PrepareStr("sigAddValue"), inst.sigAddValue, false).
 					DesiredWidth(160).HintText("value").
 					SendRespVal(&inst.sigAddValue)
-				if c.Button(ids.PrepareStr("sigAdd"), c.Atoms().Text("add signal").Keep()).
+				if c.Button(ids.PrepareStr("sigAdd"), c.Atoms().Text("Add signal").Keep()).
 					SendResp().HasPrimaryClicked() {
 					if name := strings.TrimSpace(inst.sigAddName); name != "" {
 						inst.personSetSignal(SignalID(name), inst.sigAddValue, signalWriterEditor)
@@ -225,7 +225,7 @@ func (inst *PlayApp) renderSignalRow(r signalChromeRow) {
 		c.TextEdit(ids.PrepareStr("sigVal-"+r.Name), *draft, false).
 			DesiredWidth(160).HintText("raw value").
 			SendRespVal(draft)
-		if c.Button(ids.PrepareStr("sigSet-"+r.Name), c.Atoms().Text("set").Keep()).
+		if c.Button(ids.PrepareStr("sigSet-"+r.Name), c.Atoms().Text("Set").Keep()).
 			SendResp().HasPrimaryClicked() {
 			inst.personSetSignal(r.Name, *draft, signalWriterEditor)
 		}

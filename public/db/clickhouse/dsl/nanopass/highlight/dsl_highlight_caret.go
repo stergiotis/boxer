@@ -12,7 +12,23 @@ package highlight
 // `system.documentation` lookup. Completion (ADR-0147 §SD5) is the next one —
 // same walk, different use of the result.
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+)
+
+// callableKeywords are SQL keywords that appear in function-call form
+// (`keyword(...)`) and lex as CatKeyword rather than CatFunctionName.
+var callableKeywords = map[string]struct{}{
+	"ARRAY": {}, "CAST": {}, "COLUMNS": {}, "DATE": {}, "EXTRACT": {},
+	"IF": {}, "MAX": {}, "MIN": {}, "SUBSTRING": {}, "TIMESTAMP": {}, "TRIM": {},
+}
+
+func isCallableKeyword(text string) bool {
+	_, ok := callableKeywords[strings.ToUpper(text)]
+	return ok
+}
 
 // CaretEntity is what the caret is pointing at, lexically: a name it sits on,
 // and the calls whose argument lists enclose it.
@@ -56,8 +72,12 @@ type CaretEntity struct {
 // ENDS there. That is where the caret sits after typing a name, which is when
 // this is most often asked.
 func EntityAt(spans []Span, off int) (e CaretEntity, ok bool) {
-	if len(spans) == 0 {
+	if len(spans) == 0 || off < 0 {
 		return
+	}
+	end := spans[len(spans)-1].Stop
+	if off > end {
+		off = end
 	}
 	idx := spanIndexAt(spans, off)
 	if idx < 0 {
@@ -68,10 +88,8 @@ func EntityAt(spans []Span, off int) (e CaretEntity, ok bool) {
 		e.setName(spans[idx-1])
 	} else if nameable(spans[idx]) {
 		e.setName(spans[idx])
-	} else if idx == len(spans)-1 && off >= spans[idx].Stop && nameable(spans[idx]) {
-		e.setName(spans[idx])
 	}
-	e.Enclosing = enclosingCallees(spans, idx)
+	e.Enclosing = enclosingCallees(spans, idx, off)
 	ok = e.Name != "" || len(e.Enclosing) > 0
 	return
 }
@@ -83,7 +101,7 @@ func EntityAtIn(sql string, off int) (e CaretEntity, ok bool) {
 }
 
 func (inst *CaretEntity) setName(s Span) {
-	inst.Name = unquoteIdent(s.Text)
+	inst.Name = nanopass.DecodeIdentifier(s.Text)
 	inst.Start, inst.Stop = s.Start, s.Stop
 	inst.Call = s.Category == CatFunctionName
 }
@@ -92,8 +110,8 @@ func (inst *CaretEntity) setName(s Span) {
 // or past the buffer end resolves to the last span, which is what lets a name
 // being typed at EOF still be recognised.
 func spanIndexAt(spans []Span, off int) int {
-	if off < 0 {
-		return 0
+	if off < 0 || len(spans) == 0 {
+		return -1
 	}
 	lo, hi := 0, len(spans)-1
 	for lo < hi {
@@ -131,13 +149,26 @@ func significant(s Span) bool {
 	return s.Category != CatWhitespace && s.Category != CatComment && s.Stop > s.Start
 }
 
+// isCalleeBeforeParen reports whether prev is the function callee for an
+// opening parenthesis span open. It accepts promoted function names,
+// callable SQL keywords (even across whitespace), or any nameable token
+// directly adjacent to `(`.
+func isCalleeBeforeParen(prev Span, open Span) bool {
+	if !nameable(prev) {
+		return false
+	}
+	return prev.Category == CatFunctionName ||
+		(prev.Category == CatKeyword && isCallableKeyword(prev.Text)) ||
+		prev.Stop == open.Start
+}
+
 // enclosingCallees walks outwards from the caret's span, collecting the callee
 // of every argument list still open at that point, innermost first.
 //
 // The walk balances parens rather than counting them: a `)` seen on the way
 // out closes a call that opened and closed entirely before the caret, so its
 // `(` must be skipped rather than counted as enclosing.
-func enclosingCallees(spans []Span, idx int) (out []string) {
+func enclosingCallees(spans []Span, idx int, off int) (out []string) {
 	skip := 0
 	for i := idx; i >= 0; i-- {
 		if !significant(spans[i]) {
@@ -145,12 +176,17 @@ func enclosingCallees(spans []Span, idx int) (out []string) {
 		}
 		switch spans[i].Text {
 		case ")":
-			// Not the caret's own span: a caret sitting ON a `)` is inside the
-			// call that `)` closes, so it does not balance anything.
-			if i != idx {
+			// A caret sitting before/on a `)` (`off < spans[i].Stop`) is inside
+			// the call that `)` closes; once the caret is at or past `spans[i].Stop`
+			// (e.g. `toHour(x)|` at EOF) the call is closed and balances its `(`.
+			if i != idx || off >= spans[i].Stop {
 				skip++
 			}
 		case "(":
+			// A caret sitting right before `(` (`toHour|(x)`) is outside that call.
+			if i == idx && off <= spans[i].Start {
+				continue
+			}
 			if skip > 0 {
 				skip--
 				continue
@@ -162,27 +198,12 @@ func enclosingCallees(spans []Span, idx int) (out []string) {
 				if !significant(spans[j]) {
 					continue
 				}
-				if spans[j].Category == CatFunctionName {
-					out = append(out, unquoteIdent(spans[j].Text))
+				if isCalleeBeforeParen(spans[j], spans[i]) {
+					out = append(out, nanopass.DecodeIdentifier(spans[j].Text))
 				}
 				break
 			}
 		}
 	}
 	return
-}
-
-// unquoteIdent strips ClickHouse's identifier quoting. The quotes are part of
-// the token text, and no catalog stores them.
-func unquoteIdent(s string) string {
-	if len(s) < 2 {
-		return s
-	}
-	switch s[0] {
-	case '`', '"':
-		if s[len(s)-1] == s[0] {
-			return strings.ReplaceAll(s[1:len(s)-1], string(s[0])+string(s[0]), string(s[0]))
-		}
-	}
-	return s
 }

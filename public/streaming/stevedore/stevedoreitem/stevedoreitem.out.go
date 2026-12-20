@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -716,7 +716,7 @@ func ItemFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- symbol. ---
 		var symbolKindVal string
 		var symbolKindCount int
@@ -1019,6 +1019,7 @@ func ItemReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row Item, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -1054,6 +1055,8 @@ func ItemReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPayloadKindCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "stevedorePayloadKind").Int("got", symbolPayloadKindCount).Errorf("slot symbol@stevedorePayloadKind (field PayloadKind) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPayloadKindCount)
@@ -1062,6 +1065,8 @@ func ItemReadRow[
 	if symbolPayloadKindCount == 1 {
 		row.PayloadKind = symbolPayloadKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayRefVal uint64
@@ -1134,6 +1139,8 @@ func ItemReadRow[
 	if u64ArrayRefCount == 1 {
 		row.Ref = u64ArrayRefVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayOrdinalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreOrdinal").Int("got", u64ArrayOrdinalCount).Errorf("slot u64Array@stevedoreOrdinal (field Ordinal) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOrdinalCount)
@@ -1142,6 +1149,8 @@ func ItemReadRow[
 	if u64ArrayOrdinalCount == 1 {
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@stevedoreLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -1150,6 +1159,8 @@ func ItemReadRow[
 	if u64ArrayLineCount == 1 {
 		row.Line = u64ArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayOffsetCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "stevedoreOffset").Int("got", u64ArrayOffsetCount).Errorf("slot u64Array@stevedoreOffset (field Offset) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayOffsetCount)
@@ -1158,6 +1169,8 @@ func ItemReadRow[
 	if u64ArrayOffsetCount == 1 {
 		row.Offset = u64ArrayOffsetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayOriginVal string
@@ -1188,6 +1201,8 @@ func ItemReadRow[
 	if stringArrayOriginCount == 1 {
 		row.Origin = stringArrayOriginVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolSplitVal bool
@@ -1224,6 +1239,8 @@ func ItemReadRow[
 	if boolSplitCount == 1 {
 		row.Split = boolSplitVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolLastCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "stevedoreLast").Int("got", boolLastCount).Errorf("slot bool@stevedoreLast (field Last) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolLastCount)
@@ -1232,6 +1249,8 @@ func ItemReadRow[
 	if boolLastCount == 1 {
 		row.Last = boolLastVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayPartVal uint32
@@ -1276,6 +1295,8 @@ func ItemReadRow[
 	if u32ArrayPartCount == 1 {
 		row.Part = u32ArrayPartVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayPartsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "stevedoreParts").Int("got", u32ArrayPartsCount).Errorf("slot u32Array@stevedoreParts (field Parts) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayPartsCount)
@@ -1284,6 +1305,8 @@ func ItemReadRow[
 	if u32ArrayPartsCount == 1 {
 		row.Parts = u32ArrayPartsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayPayloadVal []byte
@@ -1316,6 +1339,11 @@ func ItemReadRow[
 	if blobArrayPayloadCount == 1 {
 		row.Payload = blobArrayPayloadVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Item{}, false, nil
 	}
 	return
 }

@@ -140,9 +140,14 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 	var err error
 	// Before any wall or admission: a call the journal does not know of goes
 	// no further, and its refusal is on the trail (ADR-0357 §SD1).
-	if rec.RequestEntry, err = inst.verifyJournal(in.run, in.journalKey, in.digestOf, msg.Sender, in.lane); err != nil {
+	proof, err := inst.verifyJournal(in.run, in.journalKey, in.digestOf, msg.Sender, in.lane)
+	if err != nil {
 		inst.refuse(msg, "the journal does not cover the call: "+err.Error(), *rec, t)
 		return nil
+	}
+	rec.RequestEntry = proof.EntryId
+	if proof.HasLabel && uint8(proof.Label.Tier) > rec.Tier {
+		rec.Tier = uint8(proof.Label.Tier)
 	}
 	if in.onBehalfTask != "" {
 		ref := inst.delegation.Load()
@@ -233,12 +238,15 @@ func (inst *Service) gate(msg *app.Msg, in gateIn, rec *CallRecord, t *turn) (p 
 	p.cleanup = append(p.cleanup, cancel)
 	if in.cancelKey != "" {
 		k := cancelKey{sender: msg.Sender, instance: msg.SenderInstance, key: in.cancelKey}
+		entry := &cancelEntry{cancel: cancel}
 		inst.mu.Lock()
-		inst.running[k] = cancel
+		inst.running[k] = entry
 		inst.mu.Unlock()
 		p.cleanup = append(p.cleanup, func() {
 			inst.mu.Lock()
-			delete(inst.running, k)
+			if inst.running[k] == entry {
+				delete(inst.running, k)
+			}
 			inst.mu.Unlock()
 		})
 	}

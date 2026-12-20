@@ -382,6 +382,7 @@ func httpFetchReadRow[
 	boolAttrs BoolAttrs,
 	boolMembs BoolMembs,
 ) (row HttpFetch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -447,6 +448,8 @@ func httpFetchReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolDestinationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchDestination").Int("got", symbolDestinationCount).Errorf("slot symbol@httpFetchDestination (field Destination) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolDestinationCount)
@@ -455,6 +458,8 @@ func httpFetchReadRow[
 	if symbolDestinationCount == 1 {
 		row.Destination = symbolDestinationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@httpFetchPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -463,6 +468,8 @@ func httpFetchReadRow[
 	if symbolPurposeCount == 1 {
 		row.Purpose = symbolPurposeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolSensitivityCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchSensitivity").Int("got", symbolSensitivityCount).Errorf("slot symbol@httpFetchSensitivity (field Sensitivity) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolSensitivityCount)
@@ -471,6 +478,8 @@ func httpFetchReadRow[
 	if symbolSensitivityCount == 1 {
 		row.Sensitivity = symbolSensitivityVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolMethodCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "httpFetchMethod").Int("got", symbolMethodCount).Errorf("slot symbol@httpFetchMethod (field Method) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolMethodCount)
@@ -479,6 +488,8 @@ func httpFetchReadRow[
 	if symbolMethodCount == 1 {
 		row.Method = symbolMethodVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayUrlVal string
@@ -520,6 +531,8 @@ func httpFetchReadRow[
 	if stringArrayUrlCount == 1 {
 		row.Url = stringArrayUrlVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayErrorCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "httpFetchError").Int("got", stringArrayErrorCount).Errorf("slot stringArray@httpFetchError (field Error) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayErrorCount)
@@ -572,6 +585,8 @@ func httpFetchReadRow[
 	if u32ArrayStatusCount == 1 {
 		row.Status = u32ArrayStatusVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "httpFetchTier").Int("got", u32ArrayTierCount).Errorf("slot u32Array@httpFetchTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayTierCount)
@@ -580,6 +595,8 @@ func httpFetchReadRow[
 	if u32ArrayTierCount == 1 {
 		row.Tier = u32ArrayTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayBytesVal uint64
@@ -624,6 +641,8 @@ func httpFetchReadRow[
 	if u64ArrayBytesCount == 1 {
 		row.Bytes = u64ArrayBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayElapsedMsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "httpFetchElapsedMs").Int("got", u64ArrayElapsedMsCount).Errorf("slot u64Array@httpFetchElapsedMs (field ElapsedMs) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayElapsedMsCount)
@@ -632,6 +651,8 @@ func httpFetchReadRow[
 	if u64ArrayElapsedMsCount == 1 {
 		row.ElapsedMs = u64ArrayElapsedMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolRefusedVal bool
@@ -658,6 +679,11 @@ func httpFetchReadRow[
 	if boolRefusedCount == 1 {
 		row.Refused = boolRefusedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return HttpFetch{}, false, nil
 	}
 	return
 }

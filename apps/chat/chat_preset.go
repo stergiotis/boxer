@@ -136,6 +136,9 @@ func BaseManifest() (m app.Manifest) {
 	m.Keywords = slices.Clone(manifest.Keywords)
 	m.PersistedKeys = slices.Clone(manifest.PersistedKeys)
 	m.SurfaceHints.PreferredWidth = presetWindowWidth
+	// A chatlet takes no handed-over question: its author decides what it
+	// starts with, and the kind names the plain chat alone.
+	m.LaunchKind = ""
 	return
 }
 

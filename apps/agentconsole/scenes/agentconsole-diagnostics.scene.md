@@ -17,8 +17,9 @@ scene:
 
 ADR-0270's update of 2026-10-04 on the headless host. The console opens
 play under a test grant and reads `get_diagnostics` three times: over a
-statement neither boxer's grammar nor ClickHouse accepts, which reports
-ClickHouse's own diagnostic; over a statement that parses and ran, which
+statement boxer's grammar does not parse, which never reaches ClickHouse —
+nothing shows it is a plain read — so the report is boxer's own parse error
+and the refusal; over a statement that parses and ran, which
 reports its class and split; and after a run the server failed, which
 reports the run's full error.
 
@@ -49,9 +50,9 @@ reports the run's full error.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{}"}
 {"do":"click","name":"Call","role":"button","comment":"k3"}
 {"do":"wait","valueContains":"k3 · get_diagnostics · completed","role":"label"}
-{"do":"wait","valueContains":"\"status\":\"rejected\"","role":"label","nth":0,"comment":"neither grammar parses it"}
-{"do":"wait","valueContains":"Code: 62","role":"label","nth":0,"comment":"ClickHouse's own diagnostic"}
-{"do":"capture","text":"agentconsole-diagnostics-rejected"}
+{"do":"wait","valueContains":"\"status\":\"unverified\"","role":"label","nth":0,"comment":"the probe was refused, so ClickHouse gave no verdict"}
+{"do":"wait","valueContains":"no viable alternative","role":"label","nth":0,"comment":"boxer's parse error, with its position"}
+{"do":"capture","text":"agentconsole-diagnostics-unparsed"}
 {"do":"focus","name":"Operation","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"Operation","role":"text_input","text":"set_sql"}

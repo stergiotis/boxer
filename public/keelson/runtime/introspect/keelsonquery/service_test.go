@@ -147,3 +147,21 @@ func TestParamsBindPlaceholders(t *testing.T) {
 	assert.False(t, r.Ok)
 	assert.Contains(t, r.Reason, "differ in length")
 }
+
+func TestRefusalsRejectInvalidFormat(t *testing.T) {
+	bus, _ := serve(t)
+	cli := NewClient(bus.NewClient(readerId, ClientCaps("env")))
+	cli.Timeout = 15 * time.Second
+	ctx := context.Background()
+
+	for _, bad := range []string{
+		"TSV; SELECT * FROM file('/etc/passwd', RawBLOB) FORMAT TSV",
+		"TSV INTO OUTFILE '/tmp/pwn'",
+		"Tab Separated",
+	} {
+		_, err := cli.Query(ctx, "env", "SELECT name FROM keelson('env')", bad)
+		var refused *RefusedError
+		require.True(t, errors.As(err, &refused), "%q: %v", bad, err)
+		assert.Contains(t, refused.Reason, "format", bad)
+	}
+}

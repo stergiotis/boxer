@@ -1,10 +1,3 @@
-// Package chatlet mints the chat specialised for one scenario from a
-// committed markdown document (ADR-0364, proposed): one document, one app.
-//
-// A document's frontmatter is its manifest and its settings; its body is the
-// system prompt, as in a promptbook document. What a window is made of is
-// chat.Preset. Only committed books are read: a reviewed corpus is the gate
-// on what a system prompt may say, and there is no store to mint from.
 package chatlet
 
 import (

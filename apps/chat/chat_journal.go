@@ -93,20 +93,28 @@ type journalSettings struct {
 	// Lane is the person's pin of the lane at the first send, empty for
 	// none (ADR-0410 §SD8); later pins are on the request entries.
 	Lane string `json:"lane,omitempty"`
+	// BoundLane is the lane the app that started the conversation bound it
+	// to, empty for none (ADR-0430 §SD3); the fingerprint folds it in, and
+	// resume restores it in whichever window.
+	BoundLane string `json:"bound_lane,omitempty"`
 	// Subruns says the conversation may start sub-runs (ADR-0412 §SD1),
 	// which its fingerprint then folds in.
 	Subruns bool `json:"subruns,omitempty"`
 	// FarDown is what the conversation does when far is down (ADR-0428
-	// (proposed) §SD6), as the person last set it: unlike the settings
+	// §SD6), as the person last set it: unlike the settings
 	// above it is written again when they change it. Empty is ask.
 	FarDown string `json:"far_down,omitempty"`
 	// Texts says the conversation's artefact takes texts the person adds
 	// (ADR-0422 §SD3), which its fingerprint then folds in. A run written
 	// before them has none and resumes without their tools.
 	Texts bool `json:"texts,omitempty"`
-	// Pane is the key of the embedded chat that wrote the run (ADR-0368,
-	// proposed): its host lists every run it owns, and each pane its own.
+	// Pane is the key of the embedded chat that wrote the run: its host
+	// lists every run it owns, and each pane its own.
 	Pane string `json:"pane,omitempty"`
+	// ProseDigest is the prompt-book and tool-description prose digest at
+	// run start (ADR-0308/ADR-0310 Update); informational on resume, never
+	// stranding.
+	ProseDigest string `json:"prose_digest,omitempty"`
 }
 
 // openJournal opens the run on the first act of a conversation: the run
@@ -119,7 +127,7 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	apps, questions, art, artefact := inst.apps, inst.questions, inst.art != nil, inst.art
 	ceiling := inst.ceiling
 	rounds, pix, opTools, lanePin := inst.rounds, inst.pix.policy, inst.opTools, inst.lanePin
-	farDown := inst.farDown
+	farDown, boundLane := inst.farDown, inst.boundLane
 	subrunsOn, parentRun, parentKey := inst.subrunsOn && inst.depth == 0, inst.parentRun, inst.parentKey
 	inst.mu.Unlock()
 	texts := art && artefact.takesTexts()
@@ -142,13 +150,17 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 	}
 	p := profileNow()
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, Subruns: subrunsOn, Texts: texts, FarDown: farDown.recorded()})
+		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, BoundLane: boundLane, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
+		ProseDigest: p.ProseDigest()})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	if texts {
 		fingerprint = textsFingerprint(fingerprint)
 	}
 	if subrunsOn {
 		fingerprint = subrunFingerprint(fingerprint, p)
+	}
+	if boundLane != "" {
+		fingerprint = boundLaneFingerprint(fingerprint, boundLane)
 	}
 	w, err = agentrun.Open(ctx, store, agentrun.Run{Conversation: inst.conversation, OwnerApp: inst.ownerApp(),
 		Coordinator: inst.window, Profile: p.Id, Fingerprint: fingerprint, Settings: string(settings),
@@ -228,6 +240,9 @@ func (inst *coordinator) journalRequest(ctx context.Context, w *agentrun.Writer,
 	}
 	if written, err = inst.append(ctx, w, append(slices.Clip(leading), request)...); err != nil {
 		return
+	}
+	if uint8(request.Label.Tier) > req.Tier {
+		req.Tier = uint8(request.Label.Tier)
 	}
 	req.Run, req.Journal = w.Run().Id, llm.JournalKey(w.Run().Id, written[len(written)-1].Ordinal)
 	return

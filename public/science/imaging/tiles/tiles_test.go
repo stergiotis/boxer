@@ -246,3 +246,67 @@ func TestABuilderRefusesASizeItCannotHold(t *testing.T) {
 	_, err = NewBuilder(1<<20, 1<<20, imaging.ColorModelGray, imaging.SampleKindU8, nil, imaging.Provenance{}, Options{})
 	assert.Error(t, err)
 }
+
+func TestABuilderRefusesInvalidTransforms(t *testing.T) {
+	bad := []imaging.ValueTransform{
+		{Scale: 0, Offset: 0},
+		{Scale: 0, Offset: 5},
+		{Scale: math.NaN(), Offset: 0},
+		{Scale: math.Inf(1), Offset: 0},
+		{Scale: 1, Offset: math.NaN()},
+		{Scale: 1, Offset: math.Inf(-1)},
+	}
+	for _, tr := range bad {
+		_, err := NewBuilder(4, 4, imaging.ColorModelGray, imaging.SampleKindU8, []imaging.ValueTransform{tr}, imaging.Provenance{}, Options{})
+		assert.Error(t, err, "transform %+v should be refused", tr)
+	}
+}
+
+func TestBuilderPostFailAndPostFinishGuards(t *testing.T) {
+	b, err := NewBuilder(4, 4, imaging.ColorModelGray, imaging.SampleKindU8, nil, imaging.Provenance{}, Options{})
+	require.NoError(t, err)
+	sentinel := errors.New("decode aborted")
+	b.Fail(sentinel)
+
+	row, err := imaging.NewPlaneU8(4, 4, make([]uint8, 16))
+	require.NoError(t, err)
+	assert.ErrorIs(t, b.AddPlanes([]imaging.Plane{row}), sentinel)
+	assert.ErrorIs(t, b.Finish(), sentinel)
+	assert.ErrorIs(t, b.Store().Err(), sentinel)
+
+	b2, err := NewBuilder(4, 4, imaging.ColorModelGray, imaging.SampleKindU8, nil, imaging.Provenance{}, Options{})
+	require.NoError(t, err)
+	require.NoError(t, b2.AddPlanes([]imaging.Plane{row}))
+	require.NoError(t, b2.Finish())
+	require.NoError(t, b2.Finish(), "second Finish is idempotent")
+	b2.Fail(sentinel)
+	assert.NoError(t, b2.Store().Err(), "Fail after Finish must not corrupt finished store")
+	assert.Error(t, b2.AddPlanes([]imaging.Plane{row}), "AddPlanes after Finish must be refused")
+}
+
+func TestStoreWholeBinnedHistogramMatchesDirect(t *testing.T) {
+	w, h := 600, 600
+	data := make([]float32, w*h)
+	for i := range data {
+		data[i] = float32(i%1000) * 0.5
+	}
+	data[0] = float32(math.Inf(1))
+	data[len(data)-1] = float32(math.Inf(-1))
+	p, err := imaging.NewPlaneF32(w, h, data)
+	require.NoError(t, err)
+	img, err := imaging.NewImage(imaging.ColorModelGray, []imaging.Plane{p}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	s, err := FromImage(context.Background(), img, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, img.Hash(), s.Provenance().SampleHash)
+
+	got, err := s.Histogram(context.Background(), 0, image.Rect(0, 0, w, h))
+	require.NoError(t, err)
+	want := stats.Of(p)
+	assert.Equal(t, want.Valid(), got.Valid())
+	assert.Equal(t, want.Invalid(), got.Invalid())
+	for i := range want.Bins() {
+		assert.Equal(t, want.Count(i), got.Count(i), "bin %d", i)
+	}
+}

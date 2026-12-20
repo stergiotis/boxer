@@ -213,6 +213,7 @@ func sysMemReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row SysMem, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -248,6 +249,8 @@ func sysMemReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmMemHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmMemHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -256,6 +259,8 @@ func sysMemReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayTotalBytesVal uint64
@@ -426,6 +431,8 @@ func sysMemReadRow[
 	if u64ArrayTotalBytesCount == 1 {
 		row.TotalBytes = u64ArrayTotalBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayFreeBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemFreeBytes").Int("got", u64ArrayFreeBytesCount).Errorf("slot u64Array@sysmMemFreeBytes (field FreeBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayFreeBytesCount)
@@ -434,6 +441,8 @@ func sysMemReadRow[
 	if u64ArrayFreeBytesCount == 1 {
 		row.FreeBytes = u64ArrayFreeBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayAvailableBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemAvailableBytes").Int("got", u64ArrayAvailableBytesCount).Errorf("slot u64Array@sysmMemAvailableBytes (field AvailableBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayAvailableBytesCount)
@@ -442,6 +451,8 @@ func sysMemReadRow[
 	if u64ArrayAvailableBytesCount == 1 {
 		row.AvailableBytes = u64ArrayAvailableBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayBuffersBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemBuffersBytes").Int("got", u64ArrayBuffersBytesCount).Errorf("slot u64Array@sysmMemBuffersBytes (field BuffersBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayBuffersBytesCount)
@@ -450,6 +461,8 @@ func sysMemReadRow[
 	if u64ArrayBuffersBytesCount == 1 {
 		row.BuffersBytes = u64ArrayBuffersBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayCachedBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemCachedBytes").Int("got", u64ArrayCachedBytesCount).Errorf("slot u64Array@sysmMemCachedBytes (field CachedBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayCachedBytesCount)
@@ -458,6 +471,8 @@ func sysMemReadRow[
 	if u64ArrayCachedBytesCount == 1 {
 		row.CachedBytes = u64ArrayCachedBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySwapTotalBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemSwapTotalBytes").Int("got", u64ArraySwapTotalBytesCount).Errorf("slot u64Array@sysmMemSwapTotalBytes (field SwapTotalBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySwapTotalBytesCount)
@@ -466,6 +481,8 @@ func sysMemReadRow[
 	if u64ArraySwapTotalBytesCount == 1 {
 		row.SwapTotalBytes = u64ArraySwapTotalBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySwapFreeBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemSwapFreeBytes").Int("got", u64ArraySwapFreeBytesCount).Errorf("slot u64Array@sysmMemSwapFreeBytes (field SwapFreeBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySwapFreeBytesCount)
@@ -474,6 +491,8 @@ func sysMemReadRow[
 	if u64ArraySwapFreeBytesCount == 1 {
 		row.SwapFreeBytes = u64ArraySwapFreeBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayUsedBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemUsedBytes").Int("got", u64ArrayUsedBytesCount).Errorf("slot u64Array@sysmMemUsedBytes (field UsedBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayUsedBytesCount)
@@ -482,6 +501,8 @@ func sysMemReadRow[
 	if u64ArrayUsedBytesCount == 1 {
 		row.UsedBytes = u64ArrayUsedBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySwapUsedBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemSwapUsedBytes").Int("got", u64ArraySwapUsedBytesCount).Errorf("slot u64Array@sysmMemSwapUsedBytes (field SwapUsedBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySwapUsedBytesCount)
@@ -490,6 +511,8 @@ func sysMemReadRow[
 	if u64ArraySwapUsedBytesCount == 1 {
 		row.SwapUsedBytes = u64ArraySwapUsedBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayARCSizeBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemArcSizeBytes").Int("got", u64ArrayARCSizeBytesCount).Errorf("slot u64Array@sysmMemArcSizeBytes (field ARCSizeBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayARCSizeBytesCount)
@@ -498,6 +521,8 @@ func sysMemReadRow[
 	if u64ArrayARCSizeBytesCount == 1 {
 		row.ARCSizeBytes = u64ArrayARCSizeBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayARCMinBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "sysmMemArcMinBytes").Int("got", u64ArrayARCMinBytesCount).Errorf("slot u64Array@sysmMemArcMinBytes (field ARCMinBytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayARCMinBytesCount)
@@ -506,6 +531,11 @@ func sysMemReadRow[
 	if u64ArrayARCMinBytesCount == 1 {
 		row.ARCMinBytes = u64ArrayARCMinBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return SysMem{}, false, nil
 	}
 	return
 }

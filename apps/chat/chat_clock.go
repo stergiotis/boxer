@@ -1,7 +1,7 @@
 package chat
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"time"
 
 	"github.com/stergiotis/boxer/public/config/env"

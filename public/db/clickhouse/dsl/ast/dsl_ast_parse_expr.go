@@ -71,16 +71,11 @@ func convertParamSlot(pr *nanopass.ParseResult, ctx *grammar2.ColumnExprParamSlo
 	ps := &ParamSlotData{}
 	for i := 0; i < ctx.GetChildCount(); i++ {
 		if psCtx, ok := ctx.GetChild(i).(*grammar2.ParamSlotContext); ok {
-			for j := 0; j < psCtx.GetChildCount(); j++ {
-				child := psCtx.GetChild(j)
-				if term, ok := child.(*antlr.TerminalNodeImpl); ok {
-					if term.GetSymbol().GetTokenType() == grammar2.ClickHouseLexerIDENTIFIER {
-						ps.Name = stripQuotes(term.GetText())
-					}
-				}
-				if cte, ok := child.(grammar2.IColumnTypeExprContext); ok {
-					ps.Type = nanopass.NodeText(pr, cte.(antlr.ParserRuleContext))
-				}
+			if nameCtx := psCtx.ParamSlotName(); nameCtx != nil {
+				ps.Name = stripQuotes(nameCtx.GetText())
+			}
+			if cte := psCtx.ColumnTypeExpr(); cte != nil {
+				ps.Type = nanopass.NodeText(pr, cte.(antlr.ParserRuleContext))
 			}
 		}
 	}

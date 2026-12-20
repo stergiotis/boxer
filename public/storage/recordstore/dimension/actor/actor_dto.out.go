@@ -118,6 +118,7 @@ func actorReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row Actor, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolPrincipalVal string
 	var symbolPrincipalCount int
@@ -163,6 +164,8 @@ func actorReadRow[
 	if symbolPrincipalCount == 1 {
 		row.Principal = symbolPrincipalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "actorPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@actorPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -171,6 +174,8 @@ func actorReadRow[
 	if symbolPurposeCount == 1 {
 		row.Purpose = symbolPurposeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolAppCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "actorApp").Int("got", symbolAppCount).Errorf("slot symbol@actorApp (field App) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAppCount)
@@ -179,6 +184,11 @@ func actorReadRow[
 	if symbolAppCount == 1 {
 		row.App = symbolAppVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Actor{}, false, nil
 	}
 	return
 }

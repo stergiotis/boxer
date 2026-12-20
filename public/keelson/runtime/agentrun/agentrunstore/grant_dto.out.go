@@ -367,6 +367,7 @@ func grantRecordReadRow[
 	timeArrayAttrs TimeArrayAttrs,
 	timeArrayMembs TimeArrayMembs,
 ) (row GrantRecord, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayTaskVal string
 	var textArrayTaskCount int
@@ -396,6 +397,8 @@ func grantRecordReadRow[
 	if textArrayTaskCount == 1 {
 		row.Task = textArrayTaskVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayHandleVal string
@@ -437,6 +440,8 @@ func grantRecordReadRow[
 	if stringArrayHandleCount == 1 {
 		row.Handle = stringArrayHandleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayDestinationsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunGrantDestinations").Int("got", stringArrayDestinationsCount).Errorf("slot stringArray@agentrunGrantDestinations (field Destinations) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDestinationsCount)
@@ -481,6 +486,8 @@ func grantRecordReadRow[
 	if boolHasTermsCount == 1 {
 		row.HasTerms = boolHasTermsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolUnattendedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunGrantUnattended").Int("got", boolUnattendedCount).Errorf("slot bool@agentrunGrantUnattended (field Unattended) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolUnattendedCount)
@@ -489,6 +496,8 @@ func grantRecordReadRow[
 	if boolUnattendedCount == 1 {
 		row.Unattended = boolUnattendedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayCallsBudgetVal uint32
@@ -533,6 +542,8 @@ func grantRecordReadRow[
 	if u32ArrayCallsBudgetCount == 1 {
 		row.CallsBudget = u32ArrayCallsBudgetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayCallsUsedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunGrantCallsUsed").Int("got", u32ArrayCallsUsedCount).Errorf("slot u32Array@agentrunGrantCallsUsed (field CallsUsed) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayCallsUsedCount)
@@ -541,6 +552,8 @@ func grantRecordReadRow[
 	if u32ArrayCallsUsedCount == 1 {
 		row.CallsUsed = u32ArrayCallsUsedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- timeArray. ---
 	var timeArrayDeadlineVal time.Time
@@ -571,6 +584,11 @@ func grantRecordReadRow[
 	if timeArrayDeadlineCount == 1 {
 		row.Deadline = timeArrayDeadlineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return GrantRecord{}, false, nil
 	}
 	return
 }

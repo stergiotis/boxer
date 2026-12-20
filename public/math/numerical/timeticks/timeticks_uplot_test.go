@@ -380,3 +380,61 @@ func TestTimeTicks_MonthlyTicksAlignedToFirstOfMonth(t *testing.T) {
 		}
 	}
 }
+
+func TestTimeTicks_ZeroPanelWidthReturnsEmpty(t *testing.T) {
+	dataMin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	dataMax := dataMin.AddDate(10, 0, 0)
+	for _, w := range []int32{0, -100} {
+		layout := TimeTicks(dataMin, dataMax, TimeTickOptions{PanelWidthPx: w})
+		if len(layout.TickValues) != 0 {
+			t.Errorf("PanelWidthPx=%d: expected empty ticks, got %d", w, len(layout.TickValues))
+		}
+	}
+}
+
+func TestTimeTicks_CapsExtremeSpanTickCount(t *testing.T) {
+	dataMin := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	dataMax := time.Date(1_000_000, 1, 1, 0, 0, 0, 0, time.UTC)
+	layout := TimeTicks(dataMin, dataMax, TimeTickOptions{PanelWidthPx: 1000})
+	if len(layout.TickValues) == 0 || len(layout.TickValues) > maxTimeTicks {
+		t.Errorf("extreme span tick count: got %d, want in [1, %d]", len(layout.TickValues), maxTimeTicks)
+	}
+}
+
+func TestTimeAxisLayout_MapToScreenSubMillisecond(t *testing.T) {
+	viewMin := time.Date(2026, 4, 25, 12, 0, 0, 500_000, time.UTC)
+	viewMax := viewMin.Add(5 * time.Millisecond)
+	layout := TimeAxisLayout{ViewMin: viewMin, ViewMax: viewMax}
+	tick := time.Date(2026, 4, 25, 12, 0, 0, 1_000_000, time.UTC) // 0.5 ms past viewMin → 10%
+	got := layout.MapToScreen(tick, 0, 1000)
+	if got < 99.9 || got > 100.1 {
+		t.Errorf("sub-ms MapToScreen: got %v, want 100", got)
+	}
+}
+
+func TestTimeTicks_StickyStepDoesNotDropAllTicksOnNarrowPanel(t *testing.T) {
+	// No whole minute lies in the span, so the sticky step has no tick in it.
+	dataMin := time.Date(2026, 4, 25, 12, 0, 7, 0, time.UTC)
+	dataMax := dataMin.Add(45 * time.Second)
+	layout := TimeTicks(dataMin, dataMax, TimeTickOptions{
+		PanelWidthPx:    40,
+		TargetSpacingPx: 50,
+		PrevStep:        TimeStep{TimeStepUnitMinute, 1},
+	})
+	if len(layout.TickValues) == 0 {
+		t.Errorf("narrow panel with larger PrevStep dropped all ticks (step=%+v)", layout.Step)
+	}
+}
+
+func TestTimeStep_AddMultiHourAcrossDST(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("America/New_York unavailable")
+	}
+	// Spring-forward 2024-03-10: 00:00 EST + 6h wall-clock → 06:00 EDT.
+	start := time.Date(2024, 3, 10, 0, 0, 0, 0, loc)
+	next := (TimeStep{TimeStepUnitHour, 6}).Add(start)
+	if next.Hour() != 6 || next.Minute() != 0 {
+		t.Errorf("Hour×6 Add across spring-forward: got %v, want 06:00 local", next)
+	}
+}

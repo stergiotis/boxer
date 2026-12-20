@@ -38,6 +38,10 @@ func (s *SliceStash[K, V]) GetAndRemove(key K) (e StashEntry[V], found bool) {
 			lastIdx := len(s.keys) - 1
 			s.keys[i] = s.keys[lastIdx]
 			s.entries[i] = s.entries[lastIdx]
+			var zeroK K
+			var zeroE StashEntry[V]
+			s.keys[lastIdx] = zeroK
+			s.entries[lastIdx] = zeroE
 			s.keys = s.keys[:lastIdx]
 			s.entries = s.entries[:lastIdx]
 			return e, true
@@ -75,6 +79,8 @@ func (s *SliceStash[K, V]) Len() int { return len(s.keys) }
 func (s *SliceStash[K, V]) Cap() int { return s.capacity }
 
 func (s *SliceStash[K, V]) Clear() {
+	clear(s.keys)
+	clear(s.entries)
 	s.keys = s.keys[:0]
 	s.entries = s.entries[:0]
 	s.evictPtr = 0

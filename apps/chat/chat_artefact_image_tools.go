@@ -182,8 +182,10 @@ func (inst *coordinator) imageCall(ctx context.Context, o toolOrigin, name strin
 	title := o.call.titleNow()
 	if p.ask {
 		done := inst.awaitPerson()
+		stopNotice := inst.watchUnfocused(ctx, "Artefact image", "The model proposes an image change in the artefact ("+entry.name+"). Open the chat window to review it.")
 		shown := entry
 		accepted, err := art.propose(ctx, &artProposal{base: base, text: text, tool: name, title: title, images: next, ownImages: true, image: &shown, removes: removes})
+		stopNotice()
 		done()
 		if err != nil {
 			release()
@@ -205,6 +207,8 @@ func (inst *coordinator) imageCall(ctx context.Context, o toolOrigin, name strin
 	}
 	rev, err := art.commit(base, artRevision{text: text, source: revSourceModel, turn: o.turn, tool: name, title: title, images: next, ownImages: true, imageNote: note})
 	if err != nil {
+		release()
+		art.releaseUnreferenced()
 		return "error: " + err.Error(), name + ": " + err.Error()
 	}
 	v := imageWriteView{Revision: rev}
@@ -436,7 +440,8 @@ func (inst *coordinator) captureImage(ctx context.Context, o toolOrigin, windows
 		return nil, "no task yet; call request_access for the windows first"
 	}
 	key := o.key()
-	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: format, Crop: crop, Quality: quality, Key: key})
+	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: format, Crop: crop, Quality: quality, Key: key,
+		Asked: inst.asked(o, o.toolCall)})
 	if err != nil {
 		return nil, err.Error()
 	}

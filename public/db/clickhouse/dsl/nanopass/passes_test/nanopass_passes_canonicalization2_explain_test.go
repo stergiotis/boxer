@@ -195,15 +195,13 @@ func explainQueryTree(ctx context.Context, cli *clickHouseTestClient, query stri
 //
 // The first is the EXPLAIN SYNTAX texts, compared as they are. Under the
 // analyzer, EXPLAIN SYNTAX prints the parsed query with literals typed and
-// runs none of its rewrites, so four canonical forms the pipeline writes on
+// runs none of its rewrites, so three canonical forms the pipeline writes on
 // purpose never compare equal there (seen on 26.8 and 26.9 alike):
 //
 //   - a one-branch CASE as if(); the analyzer's optimize_multiif_to_if pass
 //     makes the same if() from the original's multiIf().
 //   - an array or tuple literal as an array() or tuple() call; the literal
 //     prints as `_CAST(literal, 'T')`, the call as a call.
-//   - an IN list `x IN (1, 2)` as `x IN array(1, 2)`
-//     (CanonicalizeConstructors).
 //   - a comma join as CROSS JOIN; both become the same CROSS JOIN node.
 //
 // With enable_analyzer = 0, EXPLAIN SYNTAX still runs the first and the last
@@ -282,22 +280,10 @@ var queryTreeIdRe = regexp.MustCompile(`\b(id|source_id): (\d+)`)
 //     `[1, 2]`.
 //   - node ids, renumbered in order of appearance, since the removed
 //     subtrees took ids.
-//   - the right operand of an IN-family function written as a tuple whose
-//     elements share one type: rewritten as the array of the same elements.
-//     The pipeline writes `x IN (1, 2)` as `x IN array(1, 2)`; the set the
-//     server builds is the same when the elements have one type, and the
-//     rewrite is left out when they do not, so a mixed-type list still
-//     compares unequal.
 func normalizeQueryTree(dump string) (result string) {
-	type inArgs struct {
-		listIndent int // indent of the LIST under an IN-family function's ARGUMENTS
-		argIndex   int
-	}
 	lines := strings.Split(strings.TrimRight(dump, "\n"), "\n")
 	kept := make([]string, 0, len(lines))
 	skipDeeperThan := -1
-	var open []inArgs
-	argsListAt := -1
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		body := strings.TrimLeft(line, " ")
@@ -316,23 +302,6 @@ func normalizeQueryTree(dump string) (result string) {
 			skipDeeperThan = indent
 			continue
 		}
-		for len(open) > 0 && indent <= open[len(open)-1].listIndent {
-			open = open[:len(open)-1]
-		}
-		if len(open) > 0 && indent == open[len(open)-1].listIndent+2 {
-			top := &open[len(open)-1]
-			top.argIndex++
-			if top.argIndex == 2 && strings.HasPrefix(body, "CONSTANT ") {
-				line = strings.Repeat(" ", indent) + inListTupleAsArray(body)
-			}
-		}
-		if i == argsListAt {
-			open = append(open, inArgs{listIndent: indent})
-		}
-		if strings.HasPrefix(body, "FUNCTION ") && isInFamilyFunction(body) && i+2 < len(lines) &&
-			strings.TrimSpace(lines[i+1]) == "ARGUMENTS" && strings.HasPrefix(strings.TrimSpace(lines[i+2]), "LIST ") {
-			argsListAt = i + 2
-		}
 		kept = append(kept, line)
 	}
 	ids := map[string]string{}
@@ -345,60 +314,6 @@ func normalizeQueryTree(dump string) (result string) {
 		}
 		return sub[1] + ": " + n
 	})
-	return
-}
-
-func isInFamilyFunction(functionLine string) bool {
-	for _, name := range []string{"in", "notIn", "globalIn", "globalNotIn", "nullIn", "notNullIn", "globalNullIn", "globalNotNullIn"} {
-		if strings.Contains(functionLine, ", function_name: "+name+",") {
-			return true
-		}
-	}
-	return false
-}
-
-// inListTupleAsArray rewrites `CONSTANT id: N, constant_value: Tuple_(v1, v2),
-// constant_value_type: Tuple(T, T)` as the array constant
-// `Array_[v1, v2]` of type `Array(T)`, when every element type is the same T.
-// Any other constant is returned as it is.
-func inListTupleAsArray(constantLine string) string {
-	const valueKey, typeKey = "constant_value: Tuple_(", ", constant_value_type: Tuple("
-	vi := strings.Index(constantLine, valueKey)
-	ti := strings.LastIndex(constantLine, typeKey)
-	if vi < 0 || ti < vi || !strings.HasSuffix(constantLine, ")") {
-		return constantLine
-	}
-	value := constantLine[vi+len(valueKey) : ti]
-	if !strings.HasSuffix(value, ")") {
-		return constantLine
-	}
-	value = strings.TrimSuffix(value, ")")
-	elemTypes := splitTopLevel(constantLine[ti+len(typeKey) : len(constantLine)-1])
-	for _, et := range elemTypes[1:] {
-		if et != elemTypes[0] {
-			return constantLine
-		}
-	}
-	return constantLine[:vi] + "constant_value: Array_[" + value + "], constant_value_type: Array(" + elemTypes[0] + ")"
-}
-
-// splitTopLevel splits a type list on the commas outside parentheses.
-func splitTopLevel(s string) (parts []string) {
-	depth, start := 0, 0
-	for i, r := range s {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				parts = append(parts, strings.TrimSpace(s[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	parts = append(parts, strings.TrimSpace(s[start:]))
 	return
 }
 
@@ -517,8 +432,8 @@ func TestExplainEquivalenceRejects(t *testing.T) {
 		name string
 		a, b string
 	}{
-		{"in_list_element", "SELECT a FROM t WHERE a IN (1, 2, 3)", "SELECT a FROM t WHERE a IN array(1, 2, 4)"},
-		{"in_list_mixed_types", "SELECT a FROM t WHERE a IN (1, 2.5)", "SELECT a FROM t WHERE a IN array(1, 2.5)"},
+		{"in_list_element", "SELECT a FROM t WHERE a IN (1, 2, 3)", "SELECT a FROM t WHERE a IN tuple(1, 2, 4)"},
+		{"in_list_mixed_types", "SELECT a FROM t WHERE a IN (1, 2.5)", "SELECT a FROM t WHERE a IN tuple(1, 3.5)"},
 		{"array_element", "SELECT [1, 2, 3]", "SELECT array(1, 2, 4)"},
 		{"case_condition", "SELECT CASE WHEN a = 1 THEN 'one' END FROM t", "SELECT if(a = 2, 'one', NULL) FROM t"},
 		{"comma_join_condition", "SELECT t1.a FROM t1, t2", "SELECT t1.a FROM t1 CROSS JOIN t2 WHERE t1.id = t2.id"},

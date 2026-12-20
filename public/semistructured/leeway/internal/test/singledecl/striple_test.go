@@ -224,7 +224,8 @@ func TestTripleDiscoveryRoundTrip(t *testing.T) {
 
 	bySection := map[string]common.MembershipSpecE{}
 	for _, sec := range tbl.TaggedValuesSections {
-		bySection[string(sec.Name)] = common.SingleMembershipSpecs(sec.UseAspects)
+		require.False(t, common.HasStructuralUseAspects(sec.UseAspects))
+		bySection[string(sec.Name)] = sec.SingleMembership
 	}
 	require.Equal(t,
 		common.MembershipSpecLowCardVerbatim|common.MembershipSpecMixedLowCardVerbatimHighCardParameters,

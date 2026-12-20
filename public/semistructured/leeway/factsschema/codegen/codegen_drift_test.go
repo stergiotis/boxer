@@ -35,6 +35,7 @@ func TestCheckedInOutputMatchesGenerator(t *testing.T) {
 		{"dml-cbor", codegen.DefaultDMLCBOROutputPath, codegen.GenerateDMLCBOR},
 		{"readaccess", codegen.DefaultReadAccessOutputPath, codegen.GenerateReadAccess},
 		{"canonwire", codegen.DefaultCanonWireOutputPath, codegen.GenerateCanonWire},
+		{"canonwire-decoder", codegen.DefaultCanonWireDecoderOutputPath, codegen.GenerateCanonWireDecoder},
 		{"ddl", codegen.DefaultDDLOutputPath, codegen.GenerateDDL},
 	}
 	tmp := t.TempDir()

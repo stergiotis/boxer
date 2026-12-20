@@ -123,6 +123,9 @@ type coordinator struct {
 	// plain chat; preset is the scenario whose section it carries.
 	owner  string
 	preset *Preset
+	// boundLane is the conversation's (ADR-0430 §SD3), empty for none; like
+	// a chatlet's pin, it binds. Set before the coordinator is used.
+	boundLane string
 	// pane is the embedded chat's key, kept on the run row (chat_embed.go).
 	pane string
 
@@ -262,7 +265,8 @@ type coordinator struct {
 	choices  map[string]laneChoice
 	// listening are the task event subscriptions, by task, for the
 	// notifications (chat_notify.go, ADR-0411); guarded by mu.
-	listening map[string]func()
+	listening       map[string]func()
+	listeningClosed bool
 	// Sub-runs (chat_subrun.go, ADR-0412): subrunsOn and subrunLimits are
 	// the conversation's setting, subruns the ones running by call key,
 	// completer what turns call the model through. For a sub-run's own
@@ -782,6 +786,8 @@ type toolOrigin struct {
 	index     int
 	// journal is the key of the call's intent entry (ADR-0358 §SD7).
 	journal string
+	// toolCall is the provider's id for the tool call.
+	toolCall string
 	// call takes what the call finds (callFrame); nil outside a round.
 	call *callFrame
 }
@@ -800,7 +806,7 @@ func (inst toolOrigin) key() (k string) {
 // conversation and turn, and the model call that asked (ADR-0277 §SD1).
 func (inst *coordinator) asked(o toolOrigin, toolCall string) (a agent.Asked) {
 	return agent.Asked{Key: o.key(), Conversation: inst.conversation, Turn: o.turn, ModelCall: o.modelCall,
-		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0))}
+		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Journal: o.journal}
 }
 
 // exec runs one tool call; it returns what the model reads and a line for
@@ -1032,7 +1038,7 @@ func (inst *coordinator) openWindow(ctx context.Context, o toolOrigin, toolCall 
 	tier := inst.curTier
 	inst.mu.Unlock()
 	got, err := inst.cli.LaunchFrom(ctx, agent.CallRequest{Handle: h, Key: o.key(), Turn: o.turn, ModelCall: o.modelCall,
-		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier)}, appName, "", nil)
+		ToolCall: toolCall, ToolIndex: uint32(max(o.index, 0)), Tier: uint8(tier), Journal: o.journal}, appName, "", nil)
 	if err != nil {
 		o.call.refuse(err.Error())
 		return "error: " + err.Error() + openNext(appName, err.Error()), "open " + appName + ": " + err.Error()
@@ -1061,9 +1067,7 @@ func (inst *coordinator) stopTask(ctx context.Context, asked agent.Asked) (conte
 		return "no task to stop", "stop: no task"
 	}
 	err := inst.cli.StopWith(ctx, h, agent.StopRequest{Reason: "the model stopped it", Asked: asked})
-	inst.mu.Lock()
-	inst.grant = agent.Grant{}
-	inst.mu.Unlock()
+	inst.dropGrant()
 	if err != nil {
 		return "error: " + err.Error(), "stop: " + err.Error()
 	}
@@ -1107,7 +1111,7 @@ func (inst *coordinator) windowsArg(v any, mode agent.ModeE) (entries []agent.Gr
 			n, isNum = m["window"].(float64)
 		}
 		if !isNum || n < 1 || n != math.Trunc(n) {
-			b, _ := json.Marshal(o)
+			b, _ := json.Marshal(o, json.Deterministic(true))
 			return nil, "windows takes a list of window keys, as open_window and list_windows gave them; this item is none: " + string(b)
 		}
 		key := uint64(n)
@@ -1133,7 +1137,7 @@ func openNext(appName string, reason string) (next string) {
 	default:
 		return ""
 	}
-	b, _ := json.Marshal(n)
+	b, _ := json.Marshal(n, json.Deterministic(true))
 	return "\nnext: " + string(b)
 }
 
@@ -1210,7 +1214,7 @@ func (inst *coordinator) requestAccess(ctx context.Context, call *callFrame, ask
 			// Nothing is shared until asked for; name the app to open.
 			n, _ := json.Marshal(nextStep{Tool: "request_access",
 				Args: map[string]any{"plan": plan, "open": []map[string]any{{"app": "<an app id from describe_app>"}}},
-				Then: "no window is shared with you yet: ask to open the app you need"})
+				Then: "no window is shared with you yet: ask to open the app you need"}, json.Deterministic(true))
 			content += "\nnext: " + string(n)
 		}
 		return content, "access not granted: " + err.Error()
@@ -1274,7 +1278,7 @@ func openArg(v any) (items []openItem, bad string) {
 			}
 		}
 		if strings.TrimSpace(it.app) == "" {
-			b, _ := json.Marshal(o)
+			b, _ := json.Marshal(o, json.Deterministic(true))
 			return nil, `open takes a list of {"app": "<app id from describe_app>", "count": n}; this item names no app: ` + string(b)
 		}
 		items = append(items, it)
@@ -1322,8 +1326,14 @@ func (inst *coordinator) taint() {
 }
 
 // wrapUntrusted delimits content an attacker could influence and names
-// where it came from (ADR-0269 §SD7).
+// where it came from (ADR-0269 §SD7). Any embedded fence markers are
+// broken so untrusted text cannot close the delimiter or open a new one.
 func wrapUntrusted(source string, text string) (s string) {
+	source = strings.NewReplacer("\r", " ", "\n", " ", `"`, `'`).Replace(source)
+	text = strings.NewReplacer(
+		untrustedClose, "< <"+untrustedClose[2:],
+		untrustedOpen, "< <"+untrustedOpen[2:],
+	).Replace(text)
 	return untrustedOpen + source + "\">>\n" + text + "\n" + untrustedClose
 }
 
@@ -1385,7 +1395,7 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 	opArgs := "{}"
 	a, hasArgs := args["args"]
 	if hasArgs && a != nil {
-		b, err := json.Marshal(a)
+		b, err := json.Marshal(a, json.Deterministic(true))
 		if err == nil {
 			opArgs = string(b)
 		}
@@ -1442,7 +1452,7 @@ func (inst *coordinator) callWith(ctx context.Context, o toolOrigin, toolCall st
 	}
 	untrustedSource, _ := inst.readResult(ctx, o.call, h, key, out, &co)
 	inst.noteCall(where, effect, out.Phase)
-	b, err := json.Marshal(co)
+	b, err := json.Marshal(co, json.Deterministic(true))
 	if err != nil {
 		return "error: " + err.Error(), where + ": " + err.Error()
 	}

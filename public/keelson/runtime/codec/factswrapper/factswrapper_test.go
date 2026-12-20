@@ -119,3 +119,39 @@ func TestCheckRefMembershipsAreIdentifiers(t *testing.T) {
 		t.Errorf("verbatim membership (not vdd-resolved) must be accepted: %v", err)
 	}
 }
+
+func TestCanonWireFramingOption(t *testing.T) {
+	plan := &mappingplan.Plan{
+		PackageName: "demo",
+		KindName:    "demo",
+		KindType:    "Demo",
+		Fields: []mappingplan.TaggedField{
+			{GoFieldName: "X", LWMembership: "grantee", LWSection: "symbol"},
+		},
+	}
+	cw := FactsWrapper{CanonWire: true}
+	imps := cw.Imports(plan)
+	if !importsHave(imps, "factsschema/dml") {
+		t.Fatalf("CanonWire wrapper must import factsschema/dml, got %v", imps)
+	}
+	if importsHave(imps, "arrowrowcbor") {
+		t.Fatalf("CanonWire wrapper must not import arrowrowcbor, got %v", imps)
+	}
+	var sb strings.Builder
+	if err := cw.BeforeCore(&sb, plan); err != nil {
+		t.Fatalf("BeforeCore: %v", err)
+	}
+	if err := cw.AfterCore(&sb, plan); err != nil {
+		t.Fatalf("AfterCore: %v", err)
+	}
+	code := sb.String()
+	for _, want := range []string{
+		"cborarrow.EncodeCanonWire(rec, w)",
+		"cborarrow.Convert(bytes.NewReader(b), &arrowBuf)",
+		`"demo-canonwire"`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Fatalf("expected %q in generated canonwire wrapper code", want)
+		}
+	}
+}

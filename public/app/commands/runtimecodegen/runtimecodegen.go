@@ -204,6 +204,11 @@ func runAll() (err error) {
 		err = eh.Errorf("runtimecodegen all: canonwire: %w", err)
 		return
 	}
+	err = codegen.GenerateCanonWireDecoder(codegen.DefaultCanonWireDecoderOutputPath)
+	if err != nil {
+		err = eh.Errorf("runtimecodegen all: canonwire-decoder: %w", err)
+		return
+	}
 	err = codegen.GenerateDDL(codegen.DefaultDDLOutputPath)
 	if err != nil {
 		err = eh.Errorf("runtimecodegen all: ddl: %w", err)

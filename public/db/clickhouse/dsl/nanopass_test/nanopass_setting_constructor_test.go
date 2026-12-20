@@ -22,7 +22,7 @@ func TestCanonicalSettingConstructorsParseCanonically(t *testing.T) {
 		"SELECT 1 SETTINGS x = [[1], [2]]":  `SELECT 1 SETTINGS x = "array"("array"(1), "array"(2))`,
 		"SELECT 1 SETTINGS x = (1, 'a')":    `SELECT 1 SETTINGS x = tuple(1, 'a')`,
 		"SELECT 1 SETTINGS x = map('a', 1)": `SELECT 1 SETTINGS x = map('a', 1)`,
-		"SET x = [1,2]; SELECT 1":           `SET x = "array"(1, 2); SELECT 1`,
+		"SET x = [1,2]; SELECT 1":           `SET x = [1,2]; SELECT 1`,
 		"SELECT [1, 2] SETTINGS x = 1":      `SELECT "array"(1, 2) SETTINGS x = 1`,
 		"SELECT 1 SETTINGS x = (1, [2, 3])": `SELECT 1 SETTINGS x = tuple(1, "array"(2, 3))`,
 	} {

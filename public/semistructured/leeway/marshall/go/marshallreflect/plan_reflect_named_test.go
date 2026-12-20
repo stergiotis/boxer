@@ -25,20 +25,26 @@ type namedScalarDTO struct {
 	Sev severity `lw:"sev,symbol"`
 }
 
-func TestPlanFor_RejectsNamedScalarType(t *testing.T) {
-	_, err := marshallreflect.PlanFor[namedScalarDTO]()
-	require.Error(t, err, "a named scalar type (type severity uint8) must be rejected at plan-build")
+func TestPlanFor_AcceptsNamedScalarType(t *testing.T) {
+	plan, err := marshallreflect.PlanFor[namedScalarDTO]()
+	require.NoError(t, err, "same-package named scalar type (type severity uint8) must be accepted")
+	require.Len(t, plan.Fields, 1)
+	require.Equal(t, "severity", plan.Fields[0].GoMarkerType)
+	require.Equal(t, "uint8", plan.Fields[0].GoType())
 }
 
 type durationDTO struct {
 	_  struct{}      `kind:"dur"`
 	Id uint64        `lw:",id"`
-	D  time.Duration `lw:"d,u64Array"`
+	D  time.Duration `lw:"d,i64Array"`
 }
 
-func TestPlanFor_RejectsTimeDuration(t *testing.T) {
-	_, err := marshallreflect.PlanFor[durationDTO]()
-	require.Error(t, err, "time.Duration (named int64) must be rejected at plan-build")
+func TestPlanFor_AcceptsTimeDuration(t *testing.T) {
+	plan, err := marshallreflect.PlanFor[durationDTO]()
+	require.NoError(t, err, "time.Duration (named int64) must be accepted")
+	require.Len(t, plan.Fields, 1)
+	require.Equal(t, "time.Duration", plan.Fields[0].GoMarkerType)
+	require.Equal(t, "int64", plan.Fields[0].GoType())
 }
 
 type rawMsgDTO struct {

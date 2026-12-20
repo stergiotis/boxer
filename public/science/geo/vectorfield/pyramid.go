@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"math"
+	"math/bits"
 	"sync"
+	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -21,6 +23,16 @@ type Grid struct {
 	DLon, DLat  float64
 	Cols, Rows  int
 	U, V        []float32
+}
+
+// Field is a time-ordered series of native grids sharing one geometry,
+// together with what a legend shows.
+type Field struct {
+	Name     string
+	Unit     string
+	SpeedMax float32
+	Steps    []time.Time
+	Grids    []Grid
 }
 
 // StepLoaderI reads one step's native planes. It is called off the render
@@ -47,9 +59,6 @@ const (
 	// minLevelSize stops the halving: below this a level is a handful of
 	// samples and a further one serves nothing a reduction on the fly cannot.
 	minLevelSize = 8
-	// periodTolerance is the slack, in cells, within which a grid's width is
-	// taken to be the full circle.
-	periodTolerance = 1e-6
 )
 
 // level is one resolution of one step.
@@ -57,20 +66,48 @@ type level struct {
 	west, north float64
 	dLon, dLat  float64
 	cols, rows  int
-	u, v, s     []float32
+	// scale is how many base-level cells wide/tall a full sample of this level
+	// covers (1 at level 0, 2 at level 1, ...); baseCols and baseRows are the
+	// level-0 dimensions so partial edge cells carry their exact fine-cell count.
+	scale, baseCols, baseRows int
+	u, v, s                   []float32
 	// c is how much of what each sample covers was valid, 0 to 1. nil when
 	// the step has no missing sample, which then costs nothing.
 	c []float32
 }
 
+// cellArea returns the number of base-level cells that sample (col, row) covers.
+func (inst *level) cellArea(col, row int) (area float64) {
+	nx := min(inst.scale, inst.baseCols-col*inst.scale)
+	ny := min(inst.scale, inst.baseRows-row*inst.scale)
+	if nx <= 0 || ny <= 0 {
+		return 0
+	}
+	return float64(nx * ny)
+}
+
+// clampSpeed ensures the float32 scalar mean speed is never shorter than the
+// Euclidean length of (u, v) in float64, even after float32 rounding.
+func clampSpeed(u, v, s float32) (clamped float32) {
+	mag := math.Hypot(float64(u), float64(v))
+	clamped = s
+	if float64(clamped) < mag {
+		clamped = float32(mag)
+		if float64(clamped) < mag {
+			clamped = math.Nextafter32(clamped, float32(math.Inf(1)))
+		}
+	}
+	return
+}
+
 // Pyramid is a [SourceI] over steps held in memory, each halved level by
-// level (ADR-0249 SD2).
+// level.
 //
-// A level's sample is the mean of the four below it, weighted by how much of
-// each was valid, so a mean over missing data composes from level to level.
-// A sample is served as valid when at least Meta.ValidFraction of what it
-// covers was: "any valid" would flood an ocean current over the land as
-// levels coarsen, "all valid" would erode the coast.
+// A level's sample is the mean of the four below it, weighted by how many valid
+// fine cells each covers, so a mean over missing data and odd-dimension edge
+// cells composes from level to level. A sample is served as valid when at least
+// Meta.ValidFraction of what it covers was: "any valid" would flood an ocean
+// current over the land as levels coarsen, "all valid" would erode the coast.
 //
 // A box mean puts a coarse sample at the centre of its children, so each
 // level has an origin of its own. An odd row or column count leaves a last
@@ -97,6 +134,11 @@ type stepEntry struct {
 	bytes   int64
 	used    uint64
 	version uint64
+
+	loading  bool
+	canceled bool
+	waiters  int
+	cancel   context.CancelFunc
 }
 
 var _ SourceI = (*Pyramid)(nil)
@@ -154,7 +196,7 @@ func NewPyramid(ctx context.Context, meta Meta, loader StepLoaderI, opts Pyramid
 	inst.meta.DLat = base.dLat
 	inst.meta.East = base.west + float64(base.cols-1)*base.dLon
 	inst.meta.South = base.north - float64(base.rows-1)*base.dLat
-	inst.meta.PeriodicLon = isPeriodic(base.cols, base.dLon)
+	inst.meta.PeriodicLon = IsFullCircleLon(base.cols, base.dLon)
 	inst.mu.Unlock()
 	return
 }
@@ -204,22 +246,27 @@ func (inst *Pyramid) Sample(ctx context.Context, req Request) (win Window, err e
 	meta := inst.Describe()
 
 	// The coarsest spacing that still puts MaxCols columns across the span;
-	// serve from the finest level no finer than that, so the window is never
-	// finer than asked and at most twice as coarse.
+	// only advance to a coarser level while both axes still need coarsening so
+	// an anisotropic grid is never over-coarsened along its coarser axis —
+	// extract's independent fx/fy handle the finer axis.
 	wantLon := (req.East - req.West) / float64(req.MaxCols)
 	wantLat := (req.North - req.South) / float64(req.MaxRows)
 	k := 0
-	for k+1 < len(entry.levels) && (entry.levels[k].dLon < wantLon || entry.levels[k].dLat < wantLat) {
+	for k+1 < len(entry.levels) && entry.levels[k].dLon < wantLon && entry.levels[k].dLat < wantLat {
 		k++
 	}
 	lv := &entry.levels[k]
 	fx := reduction(wantLon, lv.dLon)
 	fy := reduction(wantLat, lv.dLat)
-	periodic := meta.PeriodicLon && isPeriodic(lv.cols, lv.dLon)
+	periodic := meta.PeriodicLon && IsFullCircleLon(lv.cols, lv.dLon)
 
 	win = extract(lv, req, fx, fy, periodic, meta.ValidFraction)
 	win.Step = req.Step
-	win.Level = k
+	extra := 0
+	if f := max(fx, fy); f > 1 {
+		extra = bits.Len(uint(f - 1))
+	}
+	win.Level = k + extra
 	win.Version = entry.version
 	return
 }
@@ -234,15 +281,18 @@ func reduction(want, have float64) (factor int) {
 	return
 }
 
-func isPeriodic(cols int, dLon float64) (periodic bool) {
-	return math.Abs(float64(cols)*dLon-360) <= periodTolerance*dLon
-}
-
 // extract copies a window out of a level, reducing it by whole factors with
 // the same coverage-weighted mean the levels are built with. Columns are
 // addressed in the request's unwrapped frame and folded onto a periodic
 // level, so a window across the seam comes out contiguous.
 func extract(lv *level, req Request, fx, fy int, periodic bool, validFraction float32) (win Window) {
+	shift := 0.0
+	if !periodic {
+		gridEast := lv.west + float64(lv.cols-1)*lv.dLon
+		shift = RegionalLonShift(lv.west, gridEast, req.West, req.East)
+	}
+	reqWest, reqEast := req.West+shift, req.East+shift
+
 	// Group g covers level columns [g*fx, g*fx+fx) and sits at their centre.
 	groupLon := func(g int) float64 {
 		return lv.west + (float64(g*fx)+float64(fx-1)/2)*lv.dLon
@@ -254,8 +304,8 @@ func extract(lv *level, req Request, fx, fy int, periodic bool, validFraction fl
 	stepLat := float64(fy) * lv.dLat
 
 	// The groups at or just outside each bound, then the gutter.
-	g0 := int(math.Floor((req.West-groupLon(0))/stepLon)) - gutter
-	g1 := int(math.Ceil((req.East-groupLon(0))/stepLon)) + gutter
+	g0 := int(math.Floor((reqWest-groupLon(0))/stepLon)) - gutter
+	g1 := int(math.Ceil((reqEast-groupLon(0))/stepLon)) + gutter
 	r0 := int(math.Floor((groupLat(0)-req.North)/stepLat)) - gutter
 	r1 := int(math.Ceil((groupLat(0)-req.South)/stepLat)) + gutter
 
@@ -279,7 +329,7 @@ func extract(lv *level, req Request, fx, fy int, periodic bool, validFraction fl
 
 	win.Cols = g1 - g0 + 1
 	win.Rows = r1 - r0 + 1
-	win.West = groupLon(g0)
+	win.West = groupLon(g0) - shift
 	win.North = groupLat(r0)
 	win.DLon = stepLon
 	win.DLat = stepLat
@@ -293,8 +343,7 @@ func extract(lv *level, req Request, fx, fy int, periodic bool, validFraction fl
 		rowBase := (r0 + wr) * fy
 		for wc := range win.Cols {
 			colBase := (g0 + wc) * fx
-			var su, sv, ss, sc float32
-			cells := 0
+			var su, sv, ss, sw, totalArea float64
 			for dy := range fy {
 				row := rowBase + dy
 				if row >= lv.rows {
@@ -308,28 +357,32 @@ func extract(lv *level, req Request, fx, fy int, periodic bool, validFraction fl
 						break
 					}
 					i := row*lv.cols + col
-					cells++
-					w := float32(1)
+					area := lv.cellArea(col, row)
+					totalArea += area
+					w := area
 					if lv.c != nil {
-						w = lv.c[i]
+						w = float64(lv.c[i]) * area
 					}
 					if w <= 0 {
 						continue
 					}
-					su += w * lv.u[i]
-					sv += w * lv.v[i]
-					ss += w * lv.s[i]
-					sc += w
+					su += w * float64(lv.u[i])
+					sv += w * float64(lv.v[i])
+					ss += w * float64(lv.s[i])
+					sw += w
 				}
 			}
 			o := wr*win.Cols + wc
-			if cells == 0 || sc <= 0 || sc/float32(cells) < validFraction {
+			if totalArea <= 0 || sw <= 0 || float32(sw/totalArea) < validFraction {
 				win.U[o], win.V[o], win.Speed[o] = nan, nan, nan
 				continue
 			}
-			win.U[o] = su / sc
-			win.V[o] = sv / sc
-			win.Speed[o] = ss / sc
+			u := float32(su / sw)
+			v := float32(sv / sw)
+			s := clampSpeed(u, v, float32(ss/sw))
+			win.U[o] = u
+			win.V[o] = v
+			win.Speed[o] = s
 		}
 	}
 	return
@@ -354,19 +407,24 @@ func buildLevels(grid Grid, meta *Meta) (levels []level, err error) {
 		west: grid.West, north: grid.North,
 		dLon: grid.DLon, dLat: grid.DLat,
 		cols: grid.Cols, rows: grid.Rows,
+		scale: 1, baseCols: grid.Cols, baseRows: grid.Rows,
 		u: grid.U, v: grid.V,
 	}
 	// A repeated cyclic column is dropped, never counted twice.
-	if math.Abs(float64(base.cols-1)*base.dLon-360) <= periodTolerance*base.dLon {
+	if IsFullCircleLon(base.cols-1, base.dLon) {
 		base = dropLastColumn(base)
+		base.baseCols = base.cols
 	}
 	if meta.DLon > 0 && meta.DLat > 0 {
 		if base.cols != int(math.Round((meta.East-meta.West)/meta.DLon))+1 ||
 			base.rows != int(math.Round((meta.North-meta.South)/meta.DLat))+1 ||
+			math.Abs(base.dLon-meta.DLon) > meta.DLon*1e-6 ||
+			math.Abs(base.dLat-meta.DLat) > meta.DLat*1e-6 ||
 			math.Abs(base.west-meta.West) > meta.DLon*1e-6 ||
 			math.Abs(base.north-meta.North) > meta.DLat*1e-6 {
 			err = eb.Build().Int("cols", base.cols).Int("rows", base.rows).
 				Float64("west", base.west).Float64("north", base.north).
+				Float64("dLon", base.dLon).Float64("dLat", base.dLat).
 				Errorf("a step's grid differs from the field's geometry")
 			return
 		}
@@ -381,7 +439,7 @@ func buildLevels(grid Grid, meta *Meta) (levels []level, err error) {
 			missing = true
 			continue
 		}
-		base.s[i] = float32(math.Hypot(float64(u), float64(v)))
+		base.s[i] = clampSpeed(u, v, float32(math.Hypot(float64(u), float64(v))))
 	}
 	if missing {
 		// One spelling of missing from here on: no coverage, and zeros in the
@@ -405,7 +463,7 @@ func buildLevels(grid Grid, meta *Meta) (levels []level, err error) {
 			break
 		}
 		// Halving an odd periodic level would put the seam inside a sample.
-		if isPeriodic(cur.cols, cur.dLon) && cur.cols%2 != 0 {
+		if IsFullCircleLon(cur.cols, cur.dLon) && cur.cols%2 != 0 {
 			break
 		}
 		levels = append(levels, halve(cur))
@@ -425,8 +483,9 @@ func dropLastColumn(lv level) (out level) {
 	return
 }
 
-// halve builds the next level: each sample the coverage-weighted mean of the
-// up to four below it, its coverage the mean of theirs over those that exist.
+// halve builds the next level: each sample is the fine-cell-weighted mean of
+// the up to four below it, and its coverage is the fraction of covered
+// base-level cells that were valid.
 func halve(lv *level) (out level) {
 	out.cols = (lv.cols + 1) / 2
 	out.rows = (lv.rows + 1) / 2
@@ -434,6 +493,9 @@ func halve(lv *level) (out level) {
 	out.dLat = 2 * lv.dLat
 	out.west = lv.west + lv.dLon/2
 	out.north = lv.north - lv.dLat/2
+	out.scale = lv.scale * 2
+	out.baseCols = lv.baseCols
+	out.baseRows = lv.baseRows
 	n := out.cols * out.rows
 	out.u = make([]float32, n)
 	out.v = make([]float32, n)
@@ -443,8 +505,7 @@ func halve(lv *level) (out level) {
 	}
 	for r := range out.rows {
 		for c := range out.cols {
-			var su, sv, ss, sc float32
-			cells := 0
+			var su, sv, ss, sw, totalArea float64
 			for dy := range 2 {
 				row := 2*r + dy
 				if row >= lv.rows {
@@ -456,25 +517,31 @@ func halve(lv *level) (out level) {
 						break
 					}
 					i := row*lv.cols + col
-					cells++
-					w := float32(1)
+					area := lv.cellArea(col, row)
+					totalArea += area
+					w := area
 					if lv.c != nil {
-						w = lv.c[i]
+						w = float64(lv.c[i]) * area
 					}
-					su += w * lv.u[i]
-					sv += w * lv.v[i]
-					ss += w * lv.s[i]
-					sc += w
+					if w <= 0 {
+						continue
+					}
+					su += w * float64(lv.u[i])
+					sv += w * float64(lv.v[i])
+					ss += w * float64(lv.s[i])
+					sw += w
 				}
 			}
 			o := r*out.cols + c
-			if sc > 0 {
-				out.u[o] = su / sc
-				out.v[o] = sv / sc
-				out.s[o] = ss / sc
+			if sw > 0 {
+				u := float32(su / sw)
+				v := float32(sv / sw)
+				out.u[o] = u
+				out.v[o] = v
+				out.s[o] = clampSpeed(u, v, float32(ss/sw))
 			}
-			if out.c != nil {
-				out.c[o] = sc / float32(cells)
+			if out.c != nil && totalArea > 0 {
+				out.c[o] = float32(sw / totalArea)
 			}
 		}
 	}
@@ -490,63 +557,106 @@ func levelsBytes(levels []level) (bytes int64) {
 }
 
 // entry returns a step's levels, loading them if they are not held. Loading
-// happens outside the lock; a second caller for the same step waits for the
-// first.
+// happens outside the lock on a context decoupled from any single caller so
+// one cancelled waiter does not fail concurrent live waiters; the load is
+// cancelled only when every waiter leaves.
 func (inst *Pyramid) entry(ctx context.Context, step int) (entry *stepEntry, err error) {
 	if step < 0 || step >= len(inst.meta.Steps) {
 		err = eb.Build().Int("step", step).Int("steps", len(inst.meta.Steps)).Errorf("%w", ErrStepOutOfRange)
 		return
 	}
-	inst.mu.Lock()
-	entry = inst.entries[step]
-	owner := entry == nil
-	if owner {
-		entry = &stepEntry{ready: make(chan struct{})}
-		inst.entries[step] = entry
-	}
-	inst.clock++
-	entry.used = inst.clock
-	meta := inst.meta
-	inst.mu.Unlock()
-
-	if owner {
-		var grid Grid
-		grid, err = inst.loader.LoadStep(ctx, step)
-		if err == nil {
-			entry.levels, err = buildLevels(grid, &meta)
-		}
-		entry.err = err
+	for {
 		inst.mu.Lock()
-		if err != nil {
-			// A failed load is not held: the step may exist later.
-			delete(inst.entries, step)
+		entry = inst.entries[step]
+		if entry != nil && entry.canceled {
+			// Wait for the unwinding cancelled load so LoadStep is never
+			// invoked concurrently for the same step.
+			ready := entry.ready
+			inst.mu.Unlock()
+			select {
+			case <-ready:
+				continue
+			case <-ctx.Done():
+				return nil, eh.Errorf("waiting for a step to load: %w", ctx.Err())
+			}
+		}
+		if entry == nil {
+			if ctx.Err() != nil {
+				inst.mu.Unlock()
+				return nil, eh.Errorf("waiting for a step to load: %w", ctx.Err())
+			}
+			loadCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			entry = &stepEntry{ready: make(chan struct{}), loading: true, waiters: 1, cancel: cancel}
+			inst.entries[step] = entry
+			inst.clock++
+			entry.used = inst.clock
+			meta := inst.meta
+			inst.mu.Unlock()
+			go inst.loadStep(loadCtx, step, entry, meta)
 		} else {
-			inst.serial++
-			entry.version = inst.serial
-			entry.bytes = levelsBytes(entry.levels)
-			inst.held += entry.bytes
-			inst.evictLocked()
+			inst.clock++
+			entry.used = inst.clock
+			if !entry.loading {
+				err = entry.err
+				inst.mu.Unlock()
+				if err != nil {
+					return nil, err
+				}
+				return entry, nil
+			}
+			entry.waiters++
+			inst.mu.Unlock()
 		}
-		inst.mu.Unlock()
-		close(entry.ready)
-		if err != nil {
-			entry = nil
-		}
-		return
-	}
 
-	select {
-	case <-entry.ready:
-	case <-ctx.Done():
-		err = eh.Errorf("waiting for a step to load: %w", ctx.Err())
-		entry = nil
-		return
+		select {
+		case <-entry.ready:
+			if entry.err != nil {
+				return nil, entry.err
+			}
+			return entry, nil
+		case <-ctx.Done():
+			inst.mu.Lock()
+			if entry.loading {
+				entry.waiters--
+				if entry.waiters == 0 {
+					entry.canceled = true
+					entry.cancel()
+				}
+			}
+			inst.mu.Unlock()
+			return nil, eh.Errorf("waiting for a step to load: %w", ctx.Err())
+		}
 	}
-	if entry.err != nil {
-		err = entry.err
-		entry = nil
+}
+
+func (inst *Pyramid) loadStep(loadCtx context.Context, step int, entry *stepEntry, meta Meta) {
+	grid, err := inst.loader.LoadStep(loadCtx, step)
+	if err == nil {
+		entry.levels, err = buildLevels(grid, &meta)
 	}
-	return
+	entry.err = err
+	inst.mu.Lock()
+	entry.loading = false
+	cancel := entry.cancel
+	entry.cancel = nil
+	if err != nil {
+		// A failed load is not held: the step may exist later.
+		if inst.entries[step] == entry {
+			delete(inst.entries, step)
+		}
+	} else {
+		entry.canceled = false
+		inst.serial++
+		entry.version = inst.serial
+		entry.bytes = levelsBytes(entry.levels)
+		inst.held += entry.bytes
+		inst.evictLocked()
+	}
+	inst.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	close(entry.ready)
 }
 
 // evictLocked drops the least recently used steps until the cache fits its

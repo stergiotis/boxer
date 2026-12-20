@@ -108,8 +108,8 @@ func TestBeginAttributeSingleMixedHomogenousArrayAndSet(t *testing.T) {
 
 	eA := NewInEntityTesttable(pool, 1)
 	eA.BeginEntity().SetId(1).SetTimestamp(ts)
-	eA.GetSectionMulti().BeginAttribute("a").AddToCoContainers(7, 100).EndAttribute()
-	eA.GetSectionMulti().BeginAttribute("b").AddToCoContainers(8, 200).EndAttribute()
+	eA.GetSectionMulti().BeginAttribute("a").AddToArray(7).AddToSet(100).EndAttribute()
+	eA.GetSectionMulti().BeginAttribute("b").AddToArray(8).AddToSet(200).EndAttribute()
 	require.NoError(t, eA.CommitEntity())
 	recsA, err := eA.TransferRecords(nil)
 	require.NoError(t, err)

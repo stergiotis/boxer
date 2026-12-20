@@ -21,19 +21,25 @@ type series struct {
 func minuteOf(t time.Time) int64 { return t.UnixNano() / int64(time.Minute) }
 func hourOf(t time.Time) int64   { return t.UnixNano() / int64(time.Hour) }
 
+func slot(i, n int64) int64 { return ((i % n) + n) % n }
+
 func (inst *series) add(at time.Time, v int64) {
 	m := minuteOf(at)
-	s := m % minuteSlots
-	if inst.minuteIdx[s] != m {
-		inst.minuteIdx[s], inst.minute[s] = m, 0
+	s := slot(m, minuteSlots)
+	if m >= inst.minuteIdx[s] {
+		if inst.minuteIdx[s] != m {
+			inst.minuteIdx[s], inst.minute[s] = m, 0
+		}
+		inst.minute[s] += v
 	}
-	inst.minute[s] += v
 	h := hourOf(at)
-	s = h % hourSlots
-	if inst.hourIdx[s] != h {
-		inst.hourIdx[s], inst.hour[s] = h, 0
+	s = slot(h, hourSlots)
+	if h >= inst.hourIdx[s] {
+		if inst.hourIdx[s] != h {
+			inst.hourIdx[s], inst.hour[s] = h, 0
+		}
+		inst.hour[s] += v
 	}
-	inst.hour[s] += v
 }
 
 // sum is the total in [from, now]. A span inside the minute horizon is
@@ -42,7 +48,7 @@ func (inst *series) add(at time.Time, v int64) {
 func (inst *series) sum(from time.Time, now time.Time) (total int64) {
 	if now.Sub(from) < MinuteHorizon {
 		for m := minuteOf(from); m <= minuteOf(now); m++ {
-			if s := m % minuteSlots; inst.minuteIdx[s] == m {
+			if s := slot(m, minuteSlots); inst.minuteIdx[s] == m {
 				total += inst.minute[s]
 			}
 		}
@@ -50,7 +56,7 @@ func (inst *series) sum(from time.Time, now time.Time) (total int64) {
 	}
 	first := max(hourOf(from), hourOf(now)-hourSlots+1)
 	for h := first; h <= hourOf(now); h++ {
-		if s := h % hourSlots; inst.hourIdx[s] == h {
+		if s := slot(h, hourSlots); inst.hourIdx[s] == h {
 			total += inst.hour[s]
 		}
 	}
@@ -65,7 +71,7 @@ func (inst *series) freedBy(window time.Duration, now time.Time, excess int64) (
 	var dropped int64
 	if window < MinuteHorizon {
 		for m := minuteOf(from); m <= minuteOf(now); m++ {
-			if s := m % minuteSlots; inst.minuteIdx[s] == m {
+			if s := slot(m, minuteSlots); inst.minuteIdx[s] == m {
 				dropped += inst.minute[s]
 			}
 			if dropped >= excess {
@@ -76,7 +82,7 @@ func (inst *series) freedBy(window time.Duration, now time.Time, excess int64) (
 		return
 	}
 	for h := max(hourOf(from), hourOf(now)-hourSlots+1); h <= hourOf(now); h++ {
-		if s := h % hourSlots; inst.hourIdx[s] == h {
+		if s := slot(h, hourSlots); inst.hourIdx[s] == h {
 			dropped += inst.hour[s]
 		}
 		if dropped >= excess {

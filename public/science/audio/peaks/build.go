@@ -85,19 +85,22 @@ func (inst *Pyramid) Fold(samples []float32) (err error) {
 		}
 		block := rest[:blockFrames*channels]
 		for c := range channels {
-			lo := int32(accMin[c])
-			hi := int32(accMax[c])
+			lo := accMin[c]
+			hi := accMax[c]
 			for i := c; i < len(block); i += channels {
-				l, h := quantise(block[i])
-				if l < lo {
-					lo = l
+				s := block[i]
+				if s != s {
+					s = 0
 				}
-				if h > hi {
-					hi = h
+				if s < lo {
+					lo = s
+				}
+				if s > hi {
+					hi = s
 				}
 			}
-			accMin[c] = int8(lo)
-			accMax[c] = int8(hi)
+			accMin[c] = lo
+			accMax[c] = hi
 		}
 		inst.binFill += int32(blockFrames)
 		if int(inst.binFill) == base {
@@ -118,8 +121,10 @@ func (inst *Pyramid) flushBin() {
 	channels := int(inst.format.Channels)
 	idx := inst.storedBins[0]
 	for c := range channels {
-		lo := inst.accMin[c]
-		hi := inst.accMax[c]
+		qLo, _ := quantise(inst.accMin[c])
+		_, qHi := quantise(inst.accMax[c])
+		lo := int8(qLo)
+		hi := int8(qHi)
 		inst.mins[c][idx] = lo
 		inst.maxs[c][idx] = hi
 		if p := absPeak(lo); p > inst.peak {

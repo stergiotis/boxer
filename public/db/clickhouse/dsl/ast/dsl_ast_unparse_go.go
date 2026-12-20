@@ -118,9 +118,19 @@ func (inst *goEmitter) emitSelect(sel Select) {
 	}
 
 	if sel.GroupBy != nil {
-		inst.w(".\n\tGroupBy(")
-		inst.emitExprList(sel.GroupBy.Exprs)
-		inst.w(")")
+		if sel.GroupBy.All {
+			inst.w(".\n\tGroupByAll()")
+		} else {
+			inst.w(".\n\tGroupBy(")
+			inst.emitExprList(sel.GroupBy.Exprs)
+			inst.w(")")
+		}
+		switch sel.GroupBy.Modifier {
+		case GroupByModRollup:
+			inst.w(".WithRollup()")
+		case GroupByModCube:
+			inst.w(".WithCube()")
+		}
 		if sel.GroupBy.WithTotals {
 			inst.w(".WithTotals()")
 		}
@@ -133,14 +143,22 @@ func (inst *goEmitter) emitSelect(sel Select) {
 	}
 
 	if sel.OrderBy != nil {
-		inst.w(".\n\tOrderBy(")
-		for i, item := range sel.OrderBy.Items {
-			if i > 0 {
-				inst.w(", ")
+		if sel.OrderBy.All {
+			inst.w(".\n\tOrderByAll(")
+			inst.w(orderDirConst(sel.OrderBy.AllDir))
+			inst.w(", ")
+			inst.w(orderNullsConst(sel.OrderBy.AllNulls))
+			inst.w(")")
+		} else {
+			inst.w(".\n\tOrderBy(")
+			for i, item := range sel.OrderBy.Items {
+				if i > 0 {
+					inst.w(", ")
+				}
+				inst.emitOrderItem(item)
 			}
-			inst.emitOrderItem(item)
+			inst.w(")")
 		}
-		inst.w(")")
 	}
 
 	if sel.LimitBy != nil {
@@ -610,6 +628,28 @@ func joinStrictnessConst(s JoinStrictnessE) string {
 		return "ast.JoinStrictnessAsof"
 	default:
 		return "ast.JoinStrictnessNone"
+	}
+}
+
+func orderDirConst(d OrderDirE) string {
+	switch d {
+	case OrderDirAsc:
+		return "ast.OrderDirAsc"
+	case OrderDirDesc:
+		return "ast.OrderDirDesc"
+	default:
+		return "ast.OrderDirDefault"
+	}
+}
+
+func orderNullsConst(n OrderNullsE) string {
+	switch n {
+	case OrderNullsFirst:
+		return "ast.OrderNullsFirst"
+	case OrderNullsLast:
+		return "ast.OrderNullsLast"
+	default:
+		return "ast.OrderNullsDefault"
 	}
 }
 

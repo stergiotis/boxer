@@ -8,7 +8,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/encodingaspects"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/valueaspects"
 )
 
@@ -17,11 +16,10 @@ import (
 func TestLoadToLeavesTheDtoAloneOnAnInvalidType(t *testing.T) {
 	valid := canonicaltypes.StringAstNode{BaseType: canonicaltypes.BaseTypeStringUtf8}
 	tbl := TableDesc{
-		PlainValuesNames:          []naming.StylableName{"id", "ts"},
-		PlainValuesTypes:          []canonicaltypes.PrimitiveAstNodeI{valid, canonicaltypes.StringAstNode{}},
-		PlainValuesEncodingHints:  []encodingaspects.AspectSet{encodingaspects.EmptyAspectSet, encodingaspects.EmptyAspectSet},
-		PlainValuesItemTypes:      []PlainItemTypeE{PlainItemTypeEntityId, PlainItemTypeEntityTimestamp},
-		PlainValuesValueSemantics: []valueaspects.AspectSet{valueaspects.EmptyAspectSet, valueaspects.EmptyAspectSet},
+		PlainColumns: []PlainColumnDesc{
+			{Name: "id", CanonicalType: valid, EncodingHints: encodingaspects.EmptyAspectSet, ItemType: PlainItemTypeEntityId, ValueSemantics: valueaspects.EmptyAspectSet},
+			{Name: "ts", CanonicalType: canonicaltypes.StringAstNode{}, EncodingHints: encodingaspects.EmptyAspectSet, ItemType: PlainItemTypeEntityTimestamp, ValueSemantics: valueaspects.EmptyAspectSet},
+		},
 	}
 	var dto TableDescDto
 	err := tbl.LoadTo(&dto)

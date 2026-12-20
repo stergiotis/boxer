@@ -83,10 +83,16 @@ func TestGridDisks_GrowProtocol(t *testing.T) {
 	cells, _, err := h.LatLngsToCells(ctx, ResolutionR5, lats, lngs, nil, nil)
 	require.NoError(t, err)
 
-	// Undersized dst forces a retry.
+	// Force attempt 0 to under-provision capacity so h3_grid_disk returns
+	// GROW_NEED_MORE and exercises the retry path.
+	h.testInitCap = 1
+	defer func() { h.testInitCap = 0 }()
+	before := h.growRetries
+
 	undersized := make([]uint64, 0, 1)
 	out, offsets, _, err := h.GridDisks(ctx, 2, cells, undersized, nil, nil)
 	require.NoError(t, err)
+	require.Equal(t, before+1, h.growRetries, "expected GROW_NEED_MORE retry")
 	require.Equal(t, int32(len(out)), offsets[1])
-	require.GreaterOrEqual(t, len(out), 7)
+	require.GreaterOrEqual(t, len(out), 15)
 }

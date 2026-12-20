@@ -65,7 +65,11 @@ import (
 //
 //	are monotonic, and retired names are dropped one generation late
 //	(ADR-0171, update of 2026-11-20).
-const Version = 3
+//
+// 4 — LW_RAGGED_ELEM guards out-of-range i/k indices against returning
+//
+//	elements from the first run instead of the type default.
+const Version = 4
 
 // VersionFunctionName is the zero-argument marker that makes client/server
 // surface skew a query.

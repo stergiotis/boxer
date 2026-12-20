@@ -2,6 +2,7 @@ package finddivisions
 
 import (
 	"math"
+	"strconv"
 )
 
 /* Ported by Gemini 3 Pro from https://cran.r-project.org/web/packages/labeling/index.html
@@ -84,7 +85,7 @@ func niceStep(scale float64, z float64) float64 {
 // simplicity calculates the simplicity score (how "nice" the numbers are)
 func simplicity(q float64, Q []float64, j int, lmin, lmax, lstep float64) float64 {
 	n := float64(len(Q))
-	i := -1
+	i := 1
 	for idx, val := range Q {
 		if val == q {
 			i = idx + 1 // R uses 1-based indexing
@@ -100,26 +101,35 @@ func simplicity(q float64, Q []float64, j int, lmin, lmax, lstep float64) float6
 		mod += lstep
 	}
 
-	// Check if a tick hits 0. Logic: if remainder is near 0 or near step
-	isZero := (mod < Eps || (lstep-mod) < Eps) && lmin <= 0 && lmax >= 0
+	// Check if a tick hits 0, scaled to the step and bound magnitude.
+	tol := math.Max(lstep, math.Abs(lmin)) * Eps
+	isZero := (mod < tol || (lstep-mod) < tol) && lmin <= 0 && lmax >= 0
 	if isZero {
 		v = 1.0
 	}
 
-	return 1.0 - (float64(i)-1.0)/(n-1.0) - float64(j) + v
+	qTerm := 0.0
+	if n > 1 {
+		qTerm = (float64(i) - 1.0) / (n - 1.0)
+	}
+	return 1.0 - qTerm - float64(j) + v
 }
 
 func simplicityMax(q float64, Q []float64, j int) float64 {
 	n := float64(len(Q))
-	i := -1
+	i := 1
 	for idx, val := range Q {
 		if val == q {
 			i = idx + 1
 			break
 		}
 	}
+	qTerm := 0.0
+	if n > 1 {
+		qTerm = (float64(i) - 1.0) / (n - 1.0)
+	}
 	v := 1.0 // Assume best case (includes zero)
-	return 1.0 - (float64(i)-1.0)/(n-1.0) - float64(j) + v
+	return 1.0 - qTerm - float64(j) + v
 }
 
 func coverage(dmin, dmax, lmin, lmax float64) float64 {
@@ -152,7 +162,13 @@ func densityMax(k, m int) float64 {
 // Talbot implements the Extended Wilkinson Algorithm.
 func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScorerI) AxisLayout {
 	w := opts.Weights
+	if w == (Weights{}) {
+		w = DefaultWeights
+	}
 	onlyLoose := opts.OnlyLoose
+	if m < 2 {
+		m = 2
+	}
 
 	qs := opts.Qs
 	if opts.FastMode {
@@ -166,15 +182,17 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 	}
 
 	// 1. Handle NaN / Inf
-	if math.IsNaN(dmin) || math.IsNaN(dmax) {
+	if math.IsNaN(dmin) || math.IsNaN(dmax) || math.IsInf(dmin, 0) || math.IsInf(dmax, 0) {
 		return AxisLayout{
 			DataMin:    dmin,
 			DataMax:    dmax,
 			ViewMin:    0,
 			ViewMax:    1,
 			Step:       1,
+			Lead:       1,
 			TickValues: []float64{0, 1},
 			TickLabels: []string{"0", "1"},
+			Algorithm:  "Talbot",
 		}
 	}
 
@@ -183,7 +201,9 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 		dmin, dmax = dmax, dmin
 	}
 
-	if dmax-dmin < Eps {
+	span := dmax - dmin
+	mag := math.Max(math.Abs(dmin), math.Abs(dmax))
+	if !(span > 0) || math.IsInf(span, 0) || span <= mag*Eps {
 		return AxisLayout{
 			DataMin:    dmin,
 			DataMax:    dmax,
@@ -191,7 +211,7 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 			ViewMax:    dmax,
 			Step:       0,
 			TickValues: []float64{dmin},
-			TickLabels: []string{""},
+			TickLabels: []string{strconv.FormatFloat(dmin, 'g', -1, 64)},
 			Algorithm:  "Talbot",
 		}
 	}
@@ -201,7 +221,7 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 		scorer = SimpleLegibilityScorer{}
 	}
 
-	best := AxisLayout{Score: -2.0} // Initialize with the worst possible score
+	best := AxisLayout{DataMin: dmin, DataMax: dmax, ViewMin: dmin, ViewMax: dmax, Score: -2.0}
 
 	maxJ := 1000
 	if opts.FastMode {
@@ -225,7 +245,7 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 			}
 
 			// Middle loop: k (Density / Tick Count)
-			// Starts at 2 ticks. Safety cap at 1000.
+			// Starts at 2 ticks. Safety cap at maxK.
 			for k := 2; k < maxK; k++ {
 				dm := densityMax(k, m)
 
@@ -234,7 +254,7 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 					break // This k is too bad, and higher k will differ more from m
 				}
 
-				delta := (dmax - dmin) / float64(k+1) / float64(j) / q
+				delta := span / float64(k+1) / float64(j) / q
 				z := math.Ceil(math.Log10(delta))
 
 				// Inner loop: z (Coverage / Zoom level)
@@ -243,8 +263,8 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 					step := niceStep(float64(j)*q, z)
 
 					// Calculate span for k ticks
-					span := step * float64(k-1)
-					cm := coverageMax(dmin, dmax, span)
+					tickSpan := step * float64(k-1)
+					cm := coverageMax(dmin, dmax, tickSpan)
 
 					// Pruning 3
 					if (w.Simplicity*sm + w.Coverage*cm + w.Density*dm + w.Legibility) < best.Score {
@@ -290,6 +310,7 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 								ViewMin:    lmin,
 								ViewMax:    lmax,
 								Step:       lstep,
+								Lead:       q,
 								TickValues: nil,
 								TickLabels: nil,
 								Score:      score,
@@ -304,7 +325,12 @@ func Talbot(dmin, dmax float64, m int, opts TalbotOptions, scorer LegibilityScor
 
 Finish:
 	best.Algorithm = "Talbot"
-	best.TickValues = GenerateTicks(best.ViewMin, best.ViewMax, best.Step)
-	best.TickLabels = scorer.Format(best.ViewMin, best.ViewMax, best.Step, best.DataMin, best.DataMax)
+	if best.Step > 0 {
+		best.TickValues = GenerateTicks(best.ViewMin, best.ViewMax, best.Step)
+		best.TickLabels = scorer.Format(best.ViewMin, best.ViewMax, best.Step, best.DataMin, best.DataMax)
+		if ns, ok := scorer.(NotationScorer); ok {
+			best.Notation, _ = ns.notation(best.ViewMin, best.ViewMax, best.Step)
+		}
+	}
 	return best
 }

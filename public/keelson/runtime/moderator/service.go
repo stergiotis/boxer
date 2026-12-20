@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/functional/option"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
@@ -88,20 +89,23 @@ type input struct {
 // out what the engine decides. Its handlers only queue; one goroutine
 // reads the queue, so the engine needs no lock but the snapshot's.
 type Service struct {
-	cfg      Config
-	log      zerolog.Logger
-	bus      *inprocbus.Client
-	llmCli   *llm.Client
-	mod      *llm.Moderator
-	agentCli *agent.Client
-	in       chan input
-	unsubs   []func()
-	ctx      context.Context
-	cancel   context.CancelFunc
-	done     chan struct{}
-	// contextKnown says every configured lane's context size is known, so
-	// learnContext stops asking; guarded by mu.
+	cfg       Config
+	log       zerolog.Logger
+	bus       *inprocbus.Client
+	llmCli    *llm.Client
+	mod       *llm.Moderator
+	agentCli  *agent.Client
+	in        chan input
+	unsubs    []func()
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	started   bool
+	closeOnce sync.Once
+	// contextKnown says every configured lane's context size is known (or
+	// polling reached its bound), so learnContext stops asking; guarded by mu.
 	contextKnown bool
+	contextTries int
 
 	mu      sync.Mutex
 	eng     *Engine
@@ -135,30 +139,41 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		}
 		s.unsubs = append(s.unsubs, unsub)
 	}
+	s.started = true
 	go s.run()
 	return
 }
 
 // Close stops the moderator. Its rules lapse on their own.
 func (inst *Service) Close() {
-	for _, u := range inst.unsubs {
-		u()
-	}
-	inst.unsubs = nil
-	if inst.cancel != nil {
-		inst.cancel()
-		select {
-		case <-inst.done:
-		case <-time.After(5 * time.Second):
+	inst.closeOnce.Do(func() {
+		for _, u := range inst.unsubs {
+			u()
 		}
-		inst.cancel = nil
-	}
-	if inst.bus != nil {
-		if err := inst.bus.Close(); err != nil {
-			inst.log.Warn().Err(err).Msg("moderator: closing the bus client")
+		inst.unsubs = nil
+		if inst.cancel != nil {
+			inst.cancel()
+			if inst.started {
+				select {
+				case <-inst.done:
+				case <-time.After(5 * time.Second):
+				}
+			}
 		}
-		inst.bus = nil
-	}
+		if inst.bus != nil {
+			if err := inst.bus.Close(); err != nil {
+				inst.log.Warn().Err(err).Msg("moderator: closing the bus client")
+			}
+		}
+	})
+}
+
+// Dropped returns the count of inbound call/action events dropped when the
+// moderator's queue was full.
+func (inst *Service) Dropped() uint64 {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.dropped
 }
 
 func (inst *Service) enqueue(in input) {
@@ -216,8 +231,10 @@ func (inst *Service) run() {
 	}
 }
 
+const maxLearnContextTries = 5
+
 // learnContext asks the model service for the model's context size until
-// it knows it.
+// it knows it (or reaches maxLearnContextTries for providers that report 0).
 func (inst *Service) learnContext() {
 	inst.mu.Lock()
 	known := inst.contextKnown
@@ -237,14 +254,26 @@ func (inst *Service) learnContext() {
 		inst.eng.SetContextTokens(int64(d.ContextTokens))
 	}
 	// Each lane's own size (ADR-0410 §SD10), near's included; asked again
-	// until every configured lane's is known.
-	inst.contextKnown = d.ContextTokens > 0
+	// until every configured lane's is known or we hit the retry cap.
+	allKnown := true
+	anyConfigured := false
 	for _, l := range d.Lanes {
 		if l.ContextTokens > 0 {
 			inst.eng.SetRouteContextTokens(l.Id, int64(l.ContextTokens))
-		} else if l.Configured {
-			inst.contextKnown = false
 		}
+		if l.Configured {
+			anyConfigured = true
+			if l.ContextTokens <= 0 {
+				allKnown = false
+			}
+		}
+	}
+	if !anyConfigured {
+		allKnown = d.ContextTokens > 0 || !d.Configured
+	}
+	inst.contextTries++
+	if allKnown || inst.contextTries >= maxLearnContextTries {
+		inst.contextKnown = true
 	}
 }
 
@@ -306,11 +335,13 @@ func (inst *Service) act(a Action) {
 		inst.recordAction("slow", s, nil, err)
 	case ActionKindStop:
 		tasks, err := inst.agentCli.ModerateStop(ctx, agent.ModerateTarget{Instance: s.Window.Instance}, reason)
-		if err == nil && len(tasks) == 0 {
-			// A window that drives no task loops on the model alone: its
-			// calls are denied for a while instead.
-			err = inst.mod.Set(ctx, ration.Rule{Id: RulePrefix + "deny/" + key, Select: account, Kind: ration.RuleKindDeny,
-				Until: now.Add(inst.cfg.DenyFor), Reason: reason})
+		if err != nil || len(tasks) == 0 {
+			// A window that drives no task — or whose agent stop failed —
+			// still has its model calls denied so a runaway loop halts.
+			if derr := inst.mod.Set(ctx, ration.Rule{Id: RulePrefix + "deny/" + key, Select: account, Kind: ration.RuleKindDeny,
+				Until: now.Add(inst.cfg.DenyFor), Reason: reason}); derr != nil && err == nil {
+				err = derr
+			}
 		}
 		if _, cerr := inst.mod.CancelAccount(ctx, ration.Account{Kind: ration.AccountKindInstance, Key: key}, reason); cerr != nil && err == nil {
 			err = cerr
@@ -341,7 +372,7 @@ const (
 )
 
 func (inst *Service) audit(action string, outcome string, s Signal, tasks []string, attrs []string) {
-	if !inst.cfg.Trail.Durable() {
+	if !inst.cfg.Trail.Keeps() {
 		return
 	}
 	row := trail.AuditEvent{Domain: auditDomain, Action: action, Outcome: outcome, Retention: trail.RetentionTrail}
@@ -366,6 +397,13 @@ func (inst *Service) audit(action string, outcome string, s Signal, tasks []stri
 		}
 	}
 	c := trail.Context{Origin: inst.cfg.Trail.OriginOf(AppId, 0)}
+	task := s.Task
+	if task == "" && len(tasks) > 0 {
+		task = tasks[0]
+	}
+	if task != "" {
+		c.Delegation = option.Some(trail.Delegation{Task: task})
+	}
 	if err := inst.cfg.Trail.Event(inst.ctx, time.Now().UTC(), c, row); err != nil {
 		inst.log.Warn().Err(err).Str("action", action).Msg("moderator: write the audit event")
 	}

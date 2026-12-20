@@ -1,6 +1,10 @@
+//go:build !(js || wasip1)
+
 package application
 
 import (
+	"strings"
+
 	"github.com/rs/zerolog/log"
 
 	"github.com/stergiotis/boxer/public/thestack/imzero2/fontresolve"
@@ -29,6 +33,14 @@ func (inst *Config) fillFonts(r fontresolve.Resolver) {
 		}
 	}
 	for _, n := range notes {
+		switch {
+		case strings.Contains(n, "Noto Sans CJK") && inst.FallbackFontTTF != "":
+			continue
+		case strings.Contains(n, "fixed-width") && inst.MonoFontTTF != "":
+			continue
+		case strings.Contains(n, "Noto Sans on this host") && inst.MainFontTTF != "":
+			continue
+		}
 		log.Warn().Msg(n)
 	}
 }

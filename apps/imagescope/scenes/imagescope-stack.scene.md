@@ -42,7 +42,7 @@ out.
 {"do":"wait","valueContains":"Region: columns 60–99, rows 20–59","role":"label","comment":"the marked region is kept"}
 
 {"do":"note","text":"--- three bands, as red, green and blue ---"}
-{"do":"click","name":"three bands","role":"button","settleMs":1200}
+{"do":"click","name":"Three bands","role":"button","settleMs":1200}
 {"do":"wait","valueContains":"bands B2, B3, B4 as red, green, blue","role":"label"}
 {"do":"capture","text":"imagescope-stack-three"}
 

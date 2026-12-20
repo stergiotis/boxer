@@ -375,9 +375,9 @@ func (inst *SeriesDriver) renderFixtureLab() {
 			// people can both arrive at.
 			inst.fixture.seed++
 		}
-		label := "generate"
+		label := "Generate"
 		if inst.fixturePublishing {
-			label = "generating…"
+			label = "Generating…"
 		}
 		if c.Button(inst.ids.PrepareStr("fixture-generate"), c.Atoms().Text(label).Keep()).
 			Small().SendResp().HasPrimaryClicked() && !inst.fixturePublishing {

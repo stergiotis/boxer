@@ -109,12 +109,19 @@ func Faces(f Files) (faces []Face, notes []string) {
 	return
 }
 
-// familyOf is the family name of a TTF as the client's SVG exporter reads
-// it: the typographic family first, then the family.
+// familyOf is the family name of a TTF/OTF or TTC collection's first face
+// as the client's SVG exporter reads it: the typographic family first, then the family.
 func familyOf(ttf []byte) (family string) {
 	f, err := sfnt.Parse(ttf)
 	if err != nil {
-		return ""
+		col, colErr := sfnt.ParseCollection(ttf)
+		if colErr != nil || col.NumFonts() == 0 {
+			return ""
+		}
+		f, err = col.Font(0)
+		if err != nil {
+			return ""
+		}
 	}
 	if family, err = f.Name(nil, sfnt.NameIDTypographicFamily); err == nil && family != "" {
 		return family

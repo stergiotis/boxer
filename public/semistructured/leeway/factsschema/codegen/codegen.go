@@ -80,6 +80,10 @@ const (
 	// canonical wire encoder, beside the readaccess classes it binds.
 	DefaultCanonWireOutputPath = "public/semistructured/leeway/factsschema/ra/runtime_facts_canonwire.out.go"
 
+	// DefaultCanonWireDecoderOutputPath is the relative location of the
+	// generated canonical wire decoder, beside the DML builder it drives.
+	DefaultCanonWireDecoderOutputPath = "public/semistructured/leeway/factsschema/dml/runtime_facts_canonwire_dec.out.go"
+
 	// DefaultOutputPath is retained for backwards compatibility with the
 	// original DML-only entrypoint.
 	DefaultOutputPath = DefaultDMLOutputPath
@@ -251,6 +255,45 @@ func GenerateCanonWire(outPath string) (err error) {
 	}
 	if !wellFormed {
 		err = eh.Errorf("codegen: generate canonwire: the emitted source is not well-formed")
+		return
+	}
+	return writeFile(outPath, code)
+}
+
+// GenerateCanonWireDecoder emits the boxer.facts canonical wire decoder
+// (ADR-0210) into package dml, beside InEntityFacts, so cborarrow and
+// factswrapper codecs can auto-detect and decode canonical wire items without
+// creating an import cycle between ra and dml.
+func GenerateCanonWireDecoder(outPath string) (err error) {
+	var tbl common.TableDesc
+	tbl, err = buildTableDesc()
+	if err != nil {
+		return
+	}
+	var conv *leewayddl.HumanReadableNamingConvention
+	conv, err = leewayddl.NewHumanReadableNamingConvention(namingSeparator)
+	if err != nil {
+		err = eh.Errorf("codegen: naming convention: %w", err)
+		return
+	}
+	tech := leewayddlgolang.NewTechnologySpecificCodeGenerator()
+	driver := canonwire.NewGoCodeGeneratorDriver(conv, tech).DecoderOnly()
+	clsNamer := gocodegen.NewMultiTablePerPackageGoClassNamer()
+	var code []byte
+	var wellFormed bool
+	code, wellFormed, err = driver.GenerateGoClasses(
+		dmlPackageName,
+		tbl.DictionaryEntry.Name,
+		tbl,
+		factsschema.TableRowConfig,
+		clsNamer,
+	)
+	if err != nil {
+		err = eh.Errorf("codegen: generate canonwire decoder go classes: %w", err)
+		return
+	}
+	if !wellFormed {
+		err = eh.Errorf("codegen: generate canonwire decoder: the emitted source is not well-formed")
 		return
 	}
 	return writeFile(outPath, code)

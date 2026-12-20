@@ -8,21 +8,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/fxamacker/cbor/v2"
-	md "github.com/nao1215/markdown"
 	"github.com/stergiotis/boxer/public/config"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/unsafeperf"
 	"github.com/urfave/cli/v3"
-	"github.com/yassinebenaid/godump"
 )
 
 type UniversalCliFormatter struct {
 	cborEncMode  cbor.EncMode
 	cborDiagMode cbor.DiagMode
-	dumper       *godump.Dumper
 	nametransf   config.NameTransformFunc
 	flags        []cli.Flag
 }
@@ -31,8 +29,8 @@ func NewUniversalCliFormatter(nametransf config.NameTransformFunc) (inst *Univer
 	flags := []cli.Flag{
 		&cli.StringFlag{
 			Name:  nametransf("format"),
-			Value: "godump",
-			Usage: "Output format. Possible values: 'godump','json','json-indent','cbor','diag','go-stringer','go-quote'.",
+			Value: "json-indent",
+			Usage: "Output format. Possible values: 'json','json-indent','cbor','diag','go-stringer','go-quote'.",
 		},
 		&cli.BoolFlag{
 			Name: nametransf("markdown"),
@@ -61,13 +59,7 @@ func NewUniversalCliFormatter(nametransf config.NameTransformFunc) (inst *Univer
 		return
 	}
 	inst = &UniversalCliFormatter{
-		flags: flags,
-		dumper: &godump.Dumper{
-			Indentation:             "  ",
-			ShowPrimitiveNamedTypes: false,
-			HidePrivateFields:       false,
-			Theme:                   godump.DefaultTheme,
-		},
+		flags:        flags,
 		cborEncMode:  cborEncMode,
 		cborDiagMode: cborDiagMode,
 		nametransf:   nametransf,
@@ -88,7 +80,7 @@ func (inst *UniversalCliFormatter) FormatValue(ctx context.Context, cmd *cli.Com
 		buf = bytes.NewBuffer(make([]byte, 0, 4096))
 		out = buf
 	}
-	syntax := md.SyntaxHighlightNone
+	syntax := ""
 	switch f {
 	case "go-stringer":
 		s, ok := v.(fmt.Stringer)
@@ -101,10 +93,10 @@ func (inst *UniversalCliFormatter) FormatValue(ctx context.Context, cmd *cli.Com
 			err = eb.Build().Type("v", v).Errorf("type is not compatible with fmt.Stringer")
 		}
 	case "go-quote":
-		syntax = md.SyntaxHighlightGo
+		syntax = "go"
 		_, err = fmt.Fprintf(out, "%q\n", v)
 	case "json":
-		syntax = md.SyntaxHighlightJSON
+		syntax = "json"
 		enc := jsontext.NewEncoder(out,
 			jsontext.EscapeForJS(false),
 			jsontext.EscapeForHTML(false))
@@ -112,7 +104,7 @@ func (inst *UniversalCliFormatter) FormatValue(ctx context.Context, cmd *cli.Com
 			v,
 			json.DefaultOptionsV2())
 	case "json-indent":
-		syntax = md.SyntaxHighlightJSON
+		syntax = "json"
 		enc := jsontext.NewEncoder(out,
 			jsontext.EscapeForJS(false),
 			jsontext.EscapeForHTML(false),
@@ -140,14 +132,13 @@ func (inst *UniversalCliFormatter) FormatValue(ctx context.Context, cmd *cli.Com
 				}
 			}
 		}
-	case "godump":
-		err = inst.dumper.Fprintln(out, v)
 	default:
 		err = eb.Build().Str("format", f).Errorf("unhandled format")
 		return
 	}
 	if markdown {
-		err = md.NewMarkdown(os.Stdout).CodeBlocks(syntax, buf.String()).Build()
+		body := strings.TrimSuffix(buf.String(), "\n")
+		_, err = fmt.Fprintf(os.Stdout, "```%s\n%s\n```\n", syntax, body)
 		if err != nil {
 			err = eh.Errorf("unable to create markdown output: %w", err)
 			return

@@ -16,6 +16,7 @@ package ebtest
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -83,15 +84,25 @@ func FieldsByLevel(t *testing.T, err error) (levels []map[string]any) {
 // first, descending into both Unwrap() error and Unwrap() []error.
 func payloads(err error) (out [][]byte) {
 	seen := make(map[error]struct{}, 8)
+	var seenNonComp []error
 	var walk func(e error)
 	walk = func(e error) {
 		if e == nil {
 			return
 		}
-		if _, dup := seen[e]; dup {
-			return
+		if t := reflect.TypeOf(e); reflect.ValueOf(e).Comparable() {
+			if _, dup := seen[e]; dup {
+				return
+			}
+			seen[e] = struct{}{}
+		} else {
+			for _, prev := range seenNonComp {
+				if reflect.TypeOf(prev) == t && reflect.DeepEqual(prev, e) {
+					return
+				}
+			}
+			seenNonComp = append(seenNonComp, e)
 		}
-		seen[e] = struct{}{}
 		if esd, ok := e.(eh.ErrorWithStructuredDataI); ok {
 			if p := esd.GetCBORStructuredData(); len(p) > 0 {
 				out = append(out, p)

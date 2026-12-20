@@ -1016,7 +1016,7 @@ func (inst *Pane) renderBody() {
 // a pane whose host has no menu bar for them.
 func (inst *Pane) renderStatementsRow() {
 	for range c.HorizontalTop().KeepIter() {
-		c.Label("statements").Send()
+		c.Label("statements").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
 		for i, mode := range statementModes {
 			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
 				if c.RadioButton(inst.ids.PrepareStr("statements"), c.Atoms().Text(mode.label).Keep(), inst.statements == mode.value).SendRespVal(&inst.clicked).HasPrimaryClicked() {

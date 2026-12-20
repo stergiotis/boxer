@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	chatart "github.com/stergiotis/boxer/apps/chat/internal/artefact"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -30,18 +31,13 @@ var ArtefactSeed = env.NewBool(env.Spec{
 })
 
 // revSourceE is what made a revision.
-type revSourceE uint8
+type revSourceE = chatart.RevSourceE
 
 const (
-	revSourceModel revSourceE = iota
-	// revSourceRevert is the person making an earlier revision current.
-	revSourceRevert
-	// revSourcePerson is the person changing a set in the panel: removing
-	// an image or a text, or adding a file (ADR-0385 §SD1, ADR-0422 §SD1).
-	revSourcePerson
-	// revSourceResume is the head a resume read back from the journal
-	// (chat_artefact_journal.go).
-	revSourceResume
+	revSourceModel  = chatart.RevSourceModel
+	revSourceRevert = chatart.RevSourceRevert
+	revSourcePerson = chatart.RevSourcePerson
+	revSourceResume = chatart.RevSourceResume
 )
 
 // artRevision is one state of the document. Revision 0 is the empty

@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
@@ -21,7 +22,7 @@ func (inst *App) renderPresetEmpty() {
 		c.LabelAtoms(c.Atoms().Text(p.Greeting).Keep()).Wrap().Selectable(true).Send()
 	}
 	if len(p.Starters) > 0 {
-		c.AddSpace(8)
+		c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
 		for _, s := range p.Starters {
 			for range c.HoverText(s.Text).KeepIter() {
 				if c.Button(inst.ids.PrepareStr("starter-"+s.Label), c.Atoms().Text(s.Label).Keep()).SendResp().HasPrimaryClicked() {
@@ -29,7 +30,7 @@ func (inst *App) renderPresetEmpty() {
 				}
 			}
 		}
-		c.AddSpace(8)
+		c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
 	}
 	for _, l := range inst.perms.plainAbilities(inst.apps && inst.coord != nil, inst.questions && inst.coord != nil, inst.artefact && inst.coord != nil) {
 		c.LabelAtoms(c.Atoms().BeginRichText(l).Weak().End().Keep()).Wrap().Selectable(true).Send()

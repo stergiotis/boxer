@@ -65,35 +65,39 @@ func (inst *Fetcher) readF64h() (r []float64) {
 	}
 	return
 }
+func emptySeq[T any]() iter.Seq[T] {
+	return func(func(T) bool) {}
+}
+
 func (inst *Fetcher) iterateU64h() iter.Seq[uint64] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateUint64SliceRetr[*runtime.Unmarshaller, uint64](u)
 	}
-	return nil
+	return emptySeq[uint64]()
 }
 func (inst *Fetcher) iterateI64h() iter.Seq[int64] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateInt64SliceRetr[*runtime.Unmarshaller, int64](u)
 	}
-	return nil
+	return emptySeq[int64]()
 }
 func (inst *Fetcher) iterateSh() iter.Seq[string] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateStringSliceRetr[*runtime.Unmarshaller, string](u)
 	}
-	return nil
+	return emptySeq[string]()
 }
 func (inst *Fetcher) iterateU32h() iter.Seq[uint32] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateUint32SliceRetr[*runtime.Unmarshaller, uint32](u)
 	}
-	return nil
+	return emptySeq[uint32]()
 }
 func (inst *Fetcher) iterateF64h() iter.Seq[float64] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateFloat64SliceRetr[*runtime.Unmarshaller, float64](u)
 	}
-	return nil
+	return emptySeq[float64]()
 }
 func (inst *Fetcher) readF32h() (r []float32) {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
@@ -114,13 +118,13 @@ func (inst *Fetcher) iterateU8h() iter.Seq[uint8] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateUint8SliceRetr[*runtime.Unmarshaller, uint8](u)
 	}
-	return nil
+	return emptySeq[uint8]()
 }
 func (inst *Fetcher) iterateF32h() iter.Seq[float32] {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
 		return runtime.IterateFloat32SliceRetr[*runtime.Unmarshaller, float32](u)
 	}
-	return nil
+	return emptySeq[float32]()
 }
 func (inst *Fetcher) readF32() float32 {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {

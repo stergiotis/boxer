@@ -7,7 +7,6 @@ import (
 	"github.com/stergiotis/boxer/public/gov/cargolicenses"
 	"github.com/stergiotis/boxer/public/gov/changelogindex"
 	"github.com/stergiotis/boxer/public/gov/codelint"
-	"github.com/stergiotis/boxer/public/gov/commitdigest"
 	"github.com/stergiotis/boxer/public/gov/contracts"
 	"github.com/stergiotis/boxer/public/gov/doclint"
 	"github.com/stergiotis/boxer/public/gov/filename"
@@ -34,7 +33,6 @@ func NewCliCommand() *cli.Command {
 			filename.NewCliCommand(),
 			callsites.NewCliCommand(),
 			repo.NewCliCommand(),
-			commitdigest.NewCliCommand(),
 			changelogindex.NewCliCommand(),
 			releasenotes.NewCliCommand(),
 

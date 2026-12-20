@@ -2,6 +2,7 @@ package watchbill
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -170,14 +171,21 @@ func (inst *SqlStore) Lane(ctx context.Context, now time.Time, limit int) (ids [
 func (inst *SqlStore) Claim(ctx context.Context, id string, workerRun string, now time.Time) (job watchbillstore.Job, won bool, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	before, found, err := inst.getLocked(ctx, id)
+	if err != nil || !found {
+		return before, false, err
+	}
+	if before.State != watchbillstore.StateQueued || before.RunAfter.After(now) {
+		return before, false, nil
+	}
 	if err = inst.exec.Exec(ctx, watchbillstore.ClaimSQL(inst.layout, id, workerRun, now)); err != nil {
 		return job, false, eb.Build().Str("id", id).Errorf("claim: %w", err)
 	}
-	job, found, err := inst.getLocked(ctx, id)
+	job, found, err = inst.getLocked(ctx, id)
 	if err != nil || !found {
 		return job, false, err
 	}
-	won = job.State == watchbillstore.StateRunning && job.WorkerRun == workerRun
+	won = job.State == watchbillstore.StateRunning && job.WorkerRun == workerRun && job.Attempt == before.Attempt+1
 	return
 }
 
@@ -202,14 +210,31 @@ func (inst *SqlStore) getLocked(ctx context.Context, id string) (job watchbillst
 func (inst *SqlStore) Transition(ctx context.Context, t Transition) (job watchbillstore.Job, ok bool, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	before, found, err := inst.getLocked(ctx, t.ID)
+	if err != nil || !found {
+		return before, false, err
+	}
+	if (len(t.From) > 0 && !slices.Contains(t.From, before.State)) || (t.HeldBy != "" && before.WorkerRun != t.HeldBy) {
+		return before, false, nil
+	}
 	if err = inst.exec.Exec(ctx, watchbillstore.TransitionSQL(inst.layout, t.storeTransition())); err != nil {
 		return job, false, eb.Build().Str("id", t.ID).Str("to", t.To).Errorf("transition: %w", err)
 	}
-	job, found, err := inst.getLocked(ctx, t.ID)
+	job, found, err = inst.getLocked(ctx, t.ID)
 	if err != nil || !found {
 		return job, false, err
 	}
 	ok = job.State == t.To && job.WorkerRun == t.Actor
+	if !ok && t.To == watchbillstore.StateQueued && before.State != watchbillstore.StateQueued {
+		// Another worker can claim a newly re-queued row before our read-back
+		// runs; ClaimSQL requires StateQueued and increments Attempt, so a
+		// strictly higher attempt (or a non-final attempt >= 1 after
+		// ResetAttempts) proves this transition landed.
+		if (!t.ResetAttempts && job.Attempt > before.Attempt) ||
+			(t.ResetAttempts && !watchbillstore.IsFinal(job.State) && job.Attempt >= 1) {
+			ok = true
+		}
+	}
 	return
 }
 

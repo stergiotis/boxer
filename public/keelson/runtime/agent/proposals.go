@@ -3,6 +3,7 @@ package agent
 import (
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
@@ -45,7 +46,7 @@ func (inst *Service) proposals(key uint64, confirm bool) (out []proposalRef) {
 // stale reports whether a revision the proposal expects has moved. The
 // caller holds mu.
 func (inst *Service) stale(rec *callRec) (moved bool) {
-	if rec.proposal.confirm || inst.cfg.Host == nil || len(rec.proposal.expects) == 0 {
+	if inst.cfg.Host == nil || len(rec.proposal.expects) == 0 {
 		return
 	}
 	revs, ok := inst.cfg.Host.OpsRevisions(rec.instance)
@@ -64,7 +65,8 @@ func (inst *Service) stale(rec *callRec) (moved bool) {
 func (inst *Service) accept(p proposalRef) {
 	inst.mu.Lock()
 	rec := p.rec
-	if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal.taken || p.t.revoked != "" {
+	p.t.followParent()
+	if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal.taken || p.t.revoked != "" || taskExpired(p.t, time.Now()) {
 		inst.mu.Unlock()
 		return
 	}

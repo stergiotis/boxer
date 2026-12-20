@@ -7,7 +7,6 @@ import (
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
-	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
 // QuerySecurityClassE is the ADR-0132 §SD5 query security class: what a
@@ -165,14 +164,9 @@ func (inst SecurityWitness) Describe() (s string) {
 // way to make the server tokenise it differently. err is non-nil only for a tree not
 // produced by [nanopass.Parse]; class is then the zero value (mutating).
 func ClassifyQuerySecurity(pr *nanopass.ParseResult) (class QuerySecurityClassE, witnesses []SecurityWitness, err error) {
-	if pr == nil || pr.Tree == nil {
-		err = eh.Errorf("ClassifyQuerySecurity: nil parse result")
+	if err = requireGrammar1Tree(pr, "ClassifyQuerySecurity"); err != nil {
 		return
 	}
-	// The INSERT wrapper (ADR-0181 §SD8) is the one mutating form grammar1
-	// parses, so it must be witnessed from the tree — before the port it
-	// arrived as a parse error and classified mutating via the caller
-	// contract; a fall-through here would have flipped it to "read".
 	if src, nested := NestedBlockComment(pr); nested {
 		name := pr.Source[src.Start:src.End]
 		if len(name) > 32 {
@@ -185,6 +179,10 @@ func ClassifyQuerySecurity(pr *nanopass.ParseResult) (class QuerySecurityClassE,
 			Src:   src,
 		})
 	}
+	// The INSERT wrapper (ADR-0181 §SD8) is the one mutating form grammar1
+	// parses, so it must be witnessed from the tree — before the port it
+	// arrived as a parse error and classified mutating via the caller
+	// contract; a fall-through here would have flipped it to "read".
 	if ins := pr.InsertStmt(); ins != nil {
 		name := ""
 		if tid, ok := ins.TableIdentifier().(*grammar1.TableIdentifierContext); ok {
@@ -204,7 +202,9 @@ func ClassifyQuerySecurity(pr *nanopass.ParseResult) (class QuerySecurityClassE,
 		switch ctx.(type) {
 		case *grammar1.SetStmtContext,
 			*grammar1.TableFunctionExprContext,
-			*grammar1.ColumnExprFunctionContext:
+			*grammar1.ColumnExprFunctionContext,
+			*grammar1.ColumnExprWinFunctionContext,
+			*grammar1.ColumnExprWinFunctionTargetContext:
 			return true
 		}
 		return false
@@ -229,14 +229,29 @@ func ClassifyQuerySecurity(pr *nanopass.ParseResult) (class QuerySecurityClassE,
 				witnesses = append(witnesses, SecurityWitness{Class: QuerySecurityReadEgress, Kind: SecurityWitnessEgressTableFunction,
 					Name: ctx.GetText(), Reach: SecurityReachUnknown, Src: pr.SourceRangeOf(ctx)})
 			case !known:
-				witnesses = append(witnesses, SecurityWitness{Class: QuerySecurityReadEgress, Kind: SecurityWitnessEgressTableFunction,
-					Name: name, Reach: SecurityReachUnknown, Src: pr.SourceRangeOf(ctx)})
+				// Check scalar vocabulary too so a state-changing scalar under a
+				// local takesTable wrapper (e.g. loop(generateSerialID('s'))) is
+				// not downgraded from mutating to egress.
+				prev := len(witnesses)
+				witnesses = appendScalarWitness(pr, ctx, name, witnesses)
+				if len(witnesses) == prev {
+					witnesses = append(witnesses, SecurityWitness{Class: QuerySecurityReadEgress, Kind: SecurityWitnessEgressTableFunction,
+						Name: name, Reach: SecurityReachUnknown, Src: pr.SourceRangeOf(ctx)})
+				}
 			case info.reach != SecurityReachNone:
 				witnesses = append(witnesses, SecurityWitness{Class: QuerySecurityReadEgress, Kind: SecurityWitnessEgressTableFunction,
 					Name: name, Reach: info.reach, Src: pr.SourceRangeOf(ctx)})
 			}
 		case *grammar1.ColumnExprFunctionContext:
 			if name, ok := identifierName(ctx.Identifier()); ok {
+				witnesses = appendScalarWitness(pr, ctx, name, witnesses)
+			}
+		case *grammar1.ColumnExprWinFunctionContext:
+			if name, ok := identifierName(ctx.Identifier()); ok {
+				witnesses = appendScalarWitness(pr, ctx, name, witnesses)
+			}
+		case *grammar1.ColumnExprWinFunctionTargetContext:
+			if name, ok := identifierName(ctx.Identifier(0)); ok {
 				witnesses = appendScalarWitness(pr, ctx, name, witnesses)
 			}
 		}

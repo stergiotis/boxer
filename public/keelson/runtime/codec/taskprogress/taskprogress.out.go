@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -661,7 +661,7 @@ func TaskProgressFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayTaskIdVal string
 		var stringArrayTaskIdCount int
@@ -879,6 +879,7 @@ func TaskProgressReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row TaskProgress, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayTaskIdVal string
 	var stringArrayTaskIdCount int
@@ -908,6 +909,8 @@ func TaskProgressReadRow[
 	if stringArrayTaskIdCount == 1 {
 		row.TaskId = stringArrayTaskIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayCurrentVal uint64
@@ -952,6 +955,8 @@ func TaskProgressReadRow[
 	if u64ArrayCurrentCount == 1 {
 		row.Current = u64ArrayCurrentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayTotalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "progressTotal").Int("got", u64ArrayTotalCount).Errorf("slot u64Array@progressTotal (field Total) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayTotalCount)
@@ -960,6 +965,8 @@ func TaskProgressReadRow[
 	if u64ArrayTotalCount == 1 {
 		row.Total = u64ArrayTotalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolUnitVal string
@@ -986,6 +993,8 @@ func TaskProgressReadRow[
 	if symbolUnitCount == 1 {
 		row.Unit = symbolUnitVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- f64Array. ---
 	var f64ArrayThroughputPerSecVal float64
@@ -1016,6 +1025,8 @@ func TaskProgressReadRow[
 	if f64ArrayThroughputPerSecCount == 1 {
 		row.ThroughputPerSec = f64ArrayThroughputPerSecVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- i64Array. ---
 	var i64ArrayEtaMsVal int64
@@ -1046,6 +1057,8 @@ func TaskProgressReadRow[
 	if i64ArrayEtaMsCount == 1 {
 		row.EtaMs = i64ArrayEtaMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayNoteVal string
@@ -1076,6 +1089,11 @@ func TaskProgressReadRow[
 	if textArrayNoteCount == 1 {
 		row.Note = textArrayNoteVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return TaskProgress{}, false, nil
 	}
 	return
 }

@@ -141,10 +141,10 @@ func TestABundleCrossesWindowsWithItsProvenance(t *testing.T) {
 	// The consumer derives a result from it and publishes that in turn:
 	// its provenance names the bytes it read (lineage between bundles).
 	// This time the person has given standing consent for bundles named
-	// summ…, so the publish applies without a confirmation (§SD4).
+	// summary_…, so the publish applies without a confirmation (§SD4).
 	widened := make(chan struct{})
 	go func() {
-		_, wErr := r.cli.Request(ctx, GrantRequest{Handle: g.Handle, Plan: "publish summaries", Destinations: []string{"publish:summ"}})
+		_, wErr := r.cli.Request(ctx, GrantRequest{Handle: g.Handle, Plan: "publish summaries", Destinations: []string{"publish:summary_"}})
 		assert.NoError(t, wErr)
 		close(widened)
 	}()
@@ -152,12 +152,12 @@ func TestABundleCrossesWindowsWithItsProvenance(t *testing.T) {
 	<-widened
 	consumer.SetMainResultForTest(e2eInts(t, 10), "SELECT sum(n) AS total FROM keelson('result')")
 	out, err = r.cli.Call(ctx, CallRequest{Handle: g.Handle, Instance: consumerKey, Operation: "publish_result",
-		Args: `{"bundle":"summary"}`, Key: "pub2", Turn: "turn-3", ModelCall: "llm-3", ToolCall: "call_pub2", ToolIndex: 0})
+		Args: `{"bundle":"summary_total"}`, Key: "pub2", Turn: "turn-3", ModelCall: "llm-3", ToolCall: "call_pub2", ToolIndex: 0})
 	require.NoError(t, err)
 	require.Contains(t, []string{"accepted", "applied"}, out.Phase, out.Reason)
 	frameUntil(consumerKey, consumer, func() bool {
 		last := consumer.LastPublishForTest()
-		return last.Bundle == "summary" && last.Revision == 1 && !last.Pending
+		return last.Bundle == "summary_total" && last.Revision == 1 && !last.Pending
 	})
 
 	// A third party reads the dataset whole.
@@ -183,7 +183,7 @@ func TestABundleCrossesWindowsWithItsProvenance(t *testing.T) {
 	byOp := map[string]*trail.TrailEntity{}
 	var derived *trail.TrailEntity
 	for _, e := range bundleRows {
-		if e.AdhocDataset.Val.Bundle == "summary" {
+		if e.AdhocDataset.Val.Bundle == "summary_total" {
 			derived = e
 			continue
 		}
@@ -232,7 +232,7 @@ func TestABundleCrossesWindowsWithItsProvenance(t *testing.T) {
 		"lineage names the bytes the first publish sealed, as the service found them")
 	assert.Equal(t, "turn-3", derived.Conversation.Val.Turn.Val)
 	assert.Equal(t, callOf["pub2"], derived.Delegation.Val.Call.Val)
-	assert.Contains(t, consentOf["pub2"], "publish:summ", "its action row names the consent that admitted it")
+	assert.Contains(t, consentOf["pub2"], "publish:summary_", "its action row names the consent that admitted it")
 }
 
 func e2eInts(t *testing.T, vals ...int64) arrow.RecordBatch {

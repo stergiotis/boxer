@@ -12,7 +12,6 @@ package literalrule
 import (
 	"go/ast"
 	"go/token"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -105,21 +104,9 @@ func (spec Spec) run(pass *analysis.Pass) (result any, err error) {
 }
 
 func (spec Spec) pkgIsAllowlisted(path string) (ok bool) {
-	for _, suffix := range spec.AllowlistedPkgPathSuffixes {
-		if strings.HasSuffix(path, suffix) {
-			ok = true
-			return
-		}
-	}
-	return
+	return ignoreann.HasPathSuffix(path, spec.AllowlistedPkgPathSuffixes)
 }
 
 func findFile(stack []ast.Node) (file *ast.File) {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if f, ok := stack[i].(*ast.File); ok {
-			file = f
-			return
-		}
-	}
-	return
+	return ignoreann.FindFile(stack)
 }

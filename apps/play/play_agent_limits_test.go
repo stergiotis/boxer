@@ -57,7 +57,14 @@ func TestAgentLimits(t *testing.T) {
 		"two array joins":                       {"SELECT x, T, tau FROM t ARRAY JOIN [1.0, 1.5, 2.0] AS T ARRAY JOIN [0.5, 0.7] AS tau", remote, grant, true},
 		"an egress read in a later array join":  {"SELECT x FROM t ARRAY JOIN a AS x LEFT ARRAY JOIN (SELECT groupArray(k) FROM url('http://x/', 'CSV')) AS y", remote, grant, false},
 		"a keelson table in a later array join": {"SELECT x FROM keelson('apps') ARRAY JOIN a AS x ARRAY JOIN (SELECT groupArray(id) FROM keelson('windows')) AS y", local, narrow, false},
-		"an exists the grant covers":            {"SELECT * FROM keelson('apps') AS a WHERE NOT EXISTS (SELECT 1 FROM keelson('apps') AS b WHERE b.id = a.id)", local, narrow, true},
+		// The introspection engine opens a table name it does not know as a file.
+		"a file through loop":            {"SELECT l.* FROM keelson('apps') AS e, (SELECT * FROM loop(`/etc/hostname`) LIMIT 1) AS l", local, narrow, false},
+		"a file through merge":           {"SELECT * FROM keelson('apps'), merge('.*')", local, narrow, false},
+		"a file on the right of IN":      {"SELECT id FROM keelson('apps') WHERE 'x' NOT IN `/etc/hostname`", local, narrow, false},
+		"a file as in()'s argument":      {"SELECT in('x', `/etc/hostname`) FROM keelson('apps')", local, narrow, false},
+		"a WITH name on the right of IN": {"WITH k AS (SELECT 'x') SELECT id FROM keelson('apps') WHERE id IN k", local, narrow, true},
+		"a list on the right of IN":      {"SELECT id, number FROM keelson('apps'), numbers(3) WHERE id IN ('a', 'b')", local, narrow, true},
+		"an exists the grant covers":     {"SELECT * FROM keelson('apps') AS a WHERE NOT EXISTS (SELECT 1 FROM keelson('apps') AS b WHERE b.id = a.id)", local, narrow, true},
 	} {
 		err := checkAgentLimits(tc.sql, tc.dec, tc.obo, nil)
 		if tc.pass {

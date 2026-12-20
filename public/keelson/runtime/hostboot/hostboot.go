@@ -14,7 +14,6 @@ import (
 
 	"github.com/rs/zerolog"
 
-	watchbilllaunch "github.com/stergiotis/boxer/apps/watchbill/launchcfg"
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/identity/identgen/leased/rowalloc"
@@ -49,6 +48,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/headstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/heartbeat"
 	"github.com/stergiotis/boxer/public/keelson/runtime/helphost"
+	"github.com/stergiotis/boxer/public/keelson/runtime/hostchrome"
 	"github.com/stergiotis/boxer/public/keelson/runtime/httpegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
@@ -85,7 +85,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/runinfo"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
@@ -98,9 +97,9 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/filepicker"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/runtimestatus"
-	imzhost "github.com/stergiotis/boxer/public/thestack/imzero2/host"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 const (
@@ -247,6 +246,10 @@ type Options struct {
 	Workstatelets *workstatelet.Catalog
 	// Services selects the optional services.
 	Services Services
+	// WatchbillAppId is the app opened when the person follows a job notice
+	// from the attention chrome. Empty resolves the registered app declaring
+	// the "watchbillLaunch" launch kind, if any.
+	WatchbillAppId app.AppIdT
 	// AudioDevice is what Services.AudioOut opens streams on. Nil picks by
 	// where the person is: the audio lane to the active remote viewer's page
 	// when IMZERO2_HEADLESS_LISTEN names a carrier and the client that was
@@ -289,7 +292,7 @@ type Options struct {
 	// trail sink (the carousel adds the capability inspector's counters).
 	ExtraAuditSinks []audit.AuditSinkI
 	// VideoOutput and HelpHost enable the corresponding chrome menus
-	// (imzhost.ChromeConfig).
+	// (hostchrome.ChromeConfig).
 	VideoOutput bool
 	HelpHost    bool
 	// KeepCoreDumps leaves core dumps enabled. By default they are disabled
@@ -363,7 +366,8 @@ type Runtime struct {
 	// PersistExec is set, held until the store retry releases it where the
 	// server answered and the state table did not open (ADR-0408 §SD1);
 	// never nil once the services have booted.
-	Trail *trail.Recorder
+	Trail     *trail.Recorder
+	auditSink *audit.AsyncSink
 	// AppState is the app-state manager's delete seam (ADR-0185 §SD3); nil
 	// when the service is off or failed to start.
 	AppState *appstate.Service
@@ -455,7 +459,7 @@ type Runtime struct {
 	openRunning func(filter string) (err error)
 	// workstateletMenu is the Window menu's "Save desktop as workstatelet"
 	// (ADR-0369 §SD7); nil where captures cannot be stored.
-	workstateletMenu *imzhost.WorkstateletMenu
+	workstateletMenu *hostchrome.WorkstateletMenu
 }
 
 // Boot wires the runtime in the carousel's order (ADR-0211 §SD1): identity,
@@ -482,6 +486,12 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return nil, eh.Errorf("the run's driver stamp: %w", err)
 	}
 	rt = &Runtime{ctx: ctx, opts: opts}
+	defer func() {
+		if err != nil && rt != nil {
+			rt.closeForShutdown()
+			rt = nil
+		}
+	}()
 	logger := opts.Log
 	if !opts.KeepCoreDumps {
 		disableCoreDumps(logger)
@@ -625,7 +635,7 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		}
 		for _, a := range opts.LaunchApps {
 			logger.Info().Str("id", string(a.Manifest().Id)).Msg("screenshot mode: adding tour renderer")
-			rt.Renderers = append(rt.Renderers, imzhost.DecorateRenderer(imzhost.AdaptToRenderer(a), rt.chrome(nil, nil)))
+			rt.Renderers = append(rt.Renderers, hostchrome.DecorateRenderer(hostchrome.AdaptToRenderer(a), rt.chrome(nil, nil)))
 		}
 	} else if opts.NoWindowHost {
 		// A process without a window hosts headless apps only (ADR-0352
@@ -641,7 +651,8 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		}
 	}
 
-	rt.bootAgent()
+	att := rt.bootAttention()
+	rt.bootAgent(att)
 	rt.bootModerator()
 
 	if opts.AfterHost != nil {
@@ -720,14 +731,17 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 	// established by the host (ADR-0327 §SD6), and its seals anchor.
 	// It flushes on an interval too: the bus requests it records are rows
 	// nothing asks to land.
-	trailExec := rt.PersistExec
+	trailExec := exec
 	trailOpts := []trail.RecorderOption{trail.WithOriginBy(evidence.OriginByHost), trail.WithAnchors(rt.Anchors),
 		trail.WithFlushInterval(trailFlushInterval),
 		// Every row of the facts table carries an id minted from its
 		// stream (ADR-0405): the trail mints from the facts store's.
 		trail.WithRowIds(chstore.RowIdsOf(rt.Facts))}
+	if rt.RunInfo != nil && rt.RunInfo.Hostname != "" {
+		trailOpts = append(trailOpts, trail.WithCell(rt.RunInfo.Hostname))
+	}
 	switch {
-	case trailExec == nil && svc.Persist && unopened != nil:
+	case trailExec == nil && unopened != nil:
 		// The server answered and the store did not open within the
 		// bound (ADR-0408 §SD1): the trail is built over the server held,
 		// keeps its rows, and is released by the retry Boot starts once
@@ -755,6 +769,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 	// Request never waits on the recorder's lock. The sink closes before the
 	// trail — cleanups run in reverse — so what it drains still lands.
 	auditSink := audit.NewAsyncSink(trail.AsAuditSink(rt.Trail), 0)
+	rt.auditSink = auditSink
 	rt.onClose(auditSink.Close)
 	sinks := make(audit.MultiSink, 0, 1+len(rt.opts.ExtraAuditSinks))
 	sinks = append(sinks, auditSink)
@@ -984,7 +999,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		switch {
 		case dev != nil:
 		case imzero2env.HeadlessListen.Get() != "":
-			lane, closeLane := hostaudio.NewLaneDevice(hostaudio.Traced(lanesink.Options{}, logger), func(err error) {
+			lane, closeLane := hostaudio.NewLaneDevice(lanesink.Traced(lanesink.Options{}, logger), func(err error) {
 				logger.Warn().Err(err).Msg("audioout: audio lane message refused")
 			})
 			rt.onClose(closeLane)
@@ -1154,8 +1169,10 @@ func (rt *Runtime) bootWindowHost() (err error) {
 	}
 	// App-launch requests (ADR-0135): apps holding the cap open other apps
 	// with typed launch configs.
-	if _, osErr := windowhost.NewOpenService(rt.Bus, host, logger); osErr != nil {
+	if openSvc, osErr := windowhost.NewOpenService(rt.Bus, host, logger); osErr != nil {
 		logger.Warn().Err(osErr).Msg("hostboot: windowhost open service unavailable; runtime.windowhost.open requests will time out")
+	} else {
+		rt.onClose(openSvc.Close)
 	}
 	// Links (ADR-0409): the host follows and describes every
 	// boxer: link a surface renders, and keeps the records handles name.
@@ -1220,10 +1237,16 @@ func (rt *Runtime) bootWindowHost() (err error) {
 	// dialog's own identity, so the task monitor lists and cancels them.
 	var dialogTasks task.TaskApiI
 	if rt.Bus != nil {
+		var runId string
+		if rt.RunInfo != nil {
+			runId = rt.RunInfo.RunId
+		}
+		dialogBus := rt.Bus.NewClient(filepicker.AppId, task.ProducerCaps())
+		rt.onClose(func() { _ = dialogBus.Close() })
 		dialogTasks = task.NewBusApi(task.ApiConfig{
-			Bus:   rt.Bus.NewClient(filepicker.AppId, task.ProducerCaps()),
+			Bus:   dialogBus,
 			AppId: filepicker.AppId,
-			RunId: rt.RunInfo.RunId,
+			RunId: runId,
 		})
 		host.SetDialogTasks(dialogTasks)
 	}
@@ -1238,8 +1261,14 @@ func (rt *Runtime) bootWindowHost() (err error) {
 			if rootErr != nil {
 				// An empty temporary directory, or no picker at all: still
 				// never "/".
-				root, _ = os.MkdirTemp("", "boxer-picker-")
-				logger.Warn().Err(rootErr).Str("root", root).Msg("hostboot: no served picker root; the picker is rooted at an empty temporary directory")
+				tmpRoot, mkErr := os.MkdirTemp("", "boxer-picker-")
+				if mkErr != nil {
+					logger.Warn().Err(mkErr).Msg("hostboot: no served picker root and temporary directory creation failed; picker disabled")
+				} else {
+					root = tmpRoot
+					rt.onClose(func() { _ = os.RemoveAll(tmpRoot) })
+					logger.Warn().Err(rootErr).Str("root", root).Msg("hostboot: no served picker root; the picker is rooted at an empty temporary directory")
+				}
 			}
 			pickerCfg.FsRoot = root
 		}
@@ -1277,7 +1306,7 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		}
 		return
 	}
-	rt.Renderers = append(rt.Renderers, imzhost.DecorateRenderer(inner, rt.chrome(func() {
+	rt.Renderers = append(rt.Renderers, hostchrome.DecorateRenderer(inner, rt.chrome(func() {
 		menuIds.Reset()
 		host.RenderAppsMenu(menuIds)
 		if rt.Attention != nil {
@@ -1307,21 +1336,36 @@ func (rt *Runtime) bootSysmetrics() {
 		natsClient, nerr := natsbus.Connect(natsbus.Options{URL: natsURL, AppId: sysmetricsbus.ServiceAppId})
 		if nerr != nil {
 			logger.Warn().Err(nerr).Str("url", env.RedactURL(natsURL)).Msg("hostboot: sysmetrics NATS bridge connect failed; metric panels will be empty")
+			_ = metricPub.Close()
 			return
 		}
-		if _, berr := sysmetricsbus.Bridge(natsClient, metricPub, sysmetricsbus.BundleSubjectWildcard()); berr != nil {
+		stopBridge, berr := sysmetricsbus.Bridge(natsClient, metricPub, sysmetricsbus.BundleSubjectWildcard())
+		if berr != nil {
 			logger.Warn().Err(berr).Msg("hostboot: sysmetrics NATS bridge subscribe failed")
 			_ = natsClient.Close()
+			_ = metricPub.Close()
 			return
 		}
+		rt.onClose(func() {
+			stopBridge()
+			_ = natsClient.Close()
+			_ = metricPub.Close()
+		})
 		logger.Info().Str("url", env.RedactURL(natsURL)).Msg("hostboot: bridging system metrics from NATS onto the host bus")
 		return
 	}
 	subject := sysmetricsbus.BundleSubject(sysmetricsbus.DefaultHostToken())
 	demand := func() bool { return rt.Bus.HasSubscriber(subject) }
-	if _, serr := sysmscrape.StartScraperWithDemand(context.Background(), metricPub, sysmetricsbus.DefaultHostToken(), sysmetricsInterval, demand, logger); serr != nil {
+	stopScraper, serr := sysmscrape.StartScraperWithDemand(context.Background(), metricPub, sysmetricsbus.DefaultHostToken(), sysmetricsInterval, demand, logger)
+	if serr != nil {
 		logger.Warn().Err(serr).Msg("hostboot: sysmetrics scraper unavailable; metric panels will be empty")
+		_ = metricPub.Close()
+		return
 	}
+	rt.onClose(func() {
+		_ = stopScraper()
+		_ = metricPub.Close()
+	})
 }
 
 // observesTopology reports whether the deployment declares a topology for
@@ -1331,9 +1375,105 @@ func observesTopology() bool {
 	return topo.Self() != "" || sysmetricsbus.NatsURL.Get() != ""
 }
 
+// bootAttention starts the person's attention queue, notices, pause audit,
+// question bus service, and attention chrome independently of Services.Agent
+// so hosts running without the agent service retain job notices, slow-window
+// notices, pause auditing, and app questions.
+func (rt *Runtime) bootAttention() (att *attention.Service) {
+	if rt.Bus == nil {
+		return nil
+	}
+	logger := rt.opts.Log
+	// The person's decisions wait in a queue in host chrome, not in modals
+	// (ADR-0324).
+	att = attention.NewService()
+	rt.AttentionQueue = att.Queue
+	// A deployment that leaves this host's restart to the person lists it
+	// as pending; the person is asked through the queue, and the host ends
+	// its process on their word.
+	if stopAsking := attention.StartRestartAsk(rt.ctx, att, attention.EndProcess, logger); stopAsking != nil {
+		rt.onClose(stopAsking)
+	}
+	// The person's table of levels is kept with the host's state (ADR-0323
+	// §SD4); loaded before the trail is attached, since loading is not the
+	// person's change.
+	if rt.persistStore != nil {
+		if perr := attention.AttachPersonStore(rt.ctx, att.Levels, personStore{backend: rt.persistStore}, logger); perr != nil {
+			logger.Warn().Err(perr).Msg("attention: the person's table of levels is not kept; the defaults stand and changes last until the host stops")
+		}
+	}
+	// The person's acknowledgements, shelves and waiting-scale changes are
+	// on the trail (ADR-0323 §SD5, ADR-0324 §SD4).
+	attention.AttachTrail(att, rt.Trail, logger)
+	// The watchbill worker reports a job's terminal state itself (ADR-0323
+	// §SD7); the worker started before this service existed.
+	if rt.Watchbill != nil {
+		rt.Watchbill.SetNotices(jobNotices{n: att.Notices})
+	}
+	if rt.WatchbillLane != nil {
+		rt.WatchbillLane.SetNotices(jobNotices{n: att.Notices})
+	}
+	// The window host reports a window whose Frame stays slow (ADR-0351
+	// §SD6).
+	if rt.Host != nil {
+		rt.Host.SetSlowWindows(windowNotices{n: att.Notices})
+		// A pause or resume is the person's, on the trail (ADR-0354 §SD5);
+		// the window host writes the lifecycle row itself.
+		if rt.Trail != nil {
+			rec := rt.Trail
+			rt.Host.SetPauseAudit(func(ev windowhost.PauseEvent) { recordPause(rec, ev, logger) })
+		}
+	}
+	if qs, qerr := attention.NewBusService(rt.Bus, att, logger); qerr != nil {
+		logger.Warn().Err(qerr).Msg("attention: question service start failed; apps' questions stay in their windows")
+	} else {
+		rt.onClose(qs.Close)
+	}
+	if rt.Host != nil {
+		reg := rt.opts.Registry
+		if reg == nil {
+			reg = app.DefaultRegistry
+		}
+		host := rt.Host
+		rt.Attention = attentionchrome.New(att, attentionchrome.Options{
+			Display: func(id app.AppIdT) string {
+				if m, ok := reg.LookupManifest(id); ok {
+					return m.Display
+				}
+				return string(id)
+			},
+			Raise:     func(instance uint64) { _ = host.OpsRaise(instance) },
+			Active:    host.ActiveWindow,
+			LastInput: host.LastInputWindow,
+			// A job's highlight points at the watchbill window (ADR-0323
+			// §SD7).
+			OpenJobs: func() {
+				id := rt.opts.WatchbillAppId
+				if id == "" {
+					id, _ = host.ResolveLaunchKind("watchbillLaunch")
+				}
+				if id != "" {
+					_, _, _ = host.OpenOrRaise(id)
+				}
+			},
+			// A slow window's, at the Running tab filtered to it (ADR-0351
+			// §SD6).
+			OpenRunning: openRunningOrNil(rt.openRunning),
+			// and Pause, beside it (ADR-0354 §SD4).
+			Pause: func(window uint64) { host.Pause(windowhost.WindowKeyT(window), windowhost.PauseFromSlowNotice) },
+		})
+		rt.Host.SetCardsChrome(rt.Attention)
+		if p := att.Presence; p != nil {
+			// The person's input ends an Away set for idle time (ADR-0328).
+			rt.Host.SetInputListener(p.Input)
+		}
+	}
+	return att
+}
+
 // bootAgent starts the app operations service (ADR-0269) once the window
 // host exists, since calls are served by the instances it holds.
-func (rt *Runtime) bootAgent() {
+func (rt *Runtime) bootAgent(att *attention.Service) {
 	if !rt.opts.Services.Agent {
 		return
 	}
@@ -1343,7 +1483,8 @@ func (rt *Runtime) bootAgent() {
 	cfg := agent.Config{TestGrants: testLaneOnly(agent.TestGrantsEnv.Get(), scene),
 		Trail: rt.Trail, Coordinators: rt.coordinators, Deadline: agent.DeadlineEnv.Get(),
 		RequestTimeout: agent.RequestTimeoutEnv.Get(),
-		Pace:           agent.PaceEnv.Get(), CallsMin: int(agent.CallsMinEnv.Get()), CallsMax: int(agent.CallsMaxEnv.Get())}
+		Pace:           agent.PaceEnv.Get(), CallsMin: int(agent.CallsMinEnv.Get()), CallsMax: int(agent.CallsMaxEnv.Get()),
+		Attention: att}
 	// A call a model asked for names its intent (ADR-0358 §SD7). The
 	// dispatcher boots before the journal, so the store is read per call;
 	// without it every such call is refused.
@@ -1355,10 +1496,10 @@ func (rt *Runtime) bootAgent() {
 		logger.Warn().Msg("agent: BOXER_AGENT_UNATTENDED is honoured only by a binary built with the boxer_unattended tag; refused here")
 	}
 	if rt.LLM != nil {
-		// Confined content reaches a coordinator's model only where the host's
-		// endpoint is local (ADR-0254 §SD3, ADR-0269 §SD7).
+		// Confined content reaches a coordinator's model only where every
+		// configured chat lane is local or trusted (ADR-0254 §SD3, ADR-0269 §SD7, ADR-0410).
 		llmSvc := rt.LLM
-		cfg.ModelLocal = func() bool { return llmSvc.Describe().Local }
+		cfg.ModelLocal = func() bool { return llmSvc.Describe().AllLocal() }
 	}
 	if agent.TestGrantsEnv.Get() && !cfg.TestGrants {
 		logger.Warn().Msg("agent: BOXER_AGENT_TEST_GRANTS is honoured only on a host a scene launched; refused here")
@@ -1384,51 +1525,6 @@ func (rt *Runtime) bootAgent() {
 		} else {
 			rt.onClose(ops.Close)
 		}
-	}
-	// The person's decisions wait in a queue in host chrome, not in modals
-	// (ADR-0324).
-	cfg.Attention = attention.NewService()
-	rt.AttentionQueue = cfg.Attention.Queue
-	// A deployment that leaves this host's restart to the person lists it
-	// as pending; the person is asked through the queue, and the host ends
-	// its process on their word.
-	if stopAsking := attention.StartRestartAsk(rt.ctx, cfg.Attention, attention.EndProcess, logger); stopAsking != nil {
-		rt.onClose(stopAsking)
-	}
-	// The person's table of levels is kept with the host's state (ADR-0323
-	// §SD4); loaded before the trail is attached, since loading is not the
-	// person's change.
-	if rt.persistStore != nil {
-		if perr := attention.AttachPersonStore(rt.ctx, cfg.Attention.Levels, personStore{backend: rt.persistStore}, logger); perr != nil {
-			logger.Warn().Err(perr).Msg("attention: the person's table of levels is not kept; the defaults stand and changes last until the host stops")
-		}
-	}
-	// The person's acknowledgements, shelves and waiting-scale changes are
-	// on the trail (ADR-0323 §SD5, ADR-0324 §SD4).
-	attention.AttachTrail(cfg.Attention, rt.Trail, logger)
-	// The watchbill worker reports a job's terminal state itself (ADR-0323
-	// §SD7); the worker started before this service existed.
-	if rt.Watchbill != nil {
-		rt.Watchbill.SetNotices(jobNotices{n: cfg.Attention.Notices})
-	}
-	if rt.WatchbillLane != nil {
-		rt.WatchbillLane.SetNotices(jobNotices{n: cfg.Attention.Notices})
-	}
-	// The window host reports a window whose Frame stays slow (ADR-0351
-	// §SD6).
-	if rt.Host != nil {
-		rt.Host.SetSlowWindows(windowNotices{n: cfg.Attention.Notices})
-		// A pause or resume is the person's, on the trail (ADR-0354 §SD5);
-		// the window host writes the lifecycle row itself.
-		if rt.Trail != nil {
-			rec := rt.Trail
-			rt.Host.SetPauseAudit(func(ev windowhost.PauseEvent) { recordPause(rec, ev, logger) })
-		}
-	}
-	if qs, qerr := attention.NewBusService(rt.Bus, cfg.Attention, logger); qerr != nil {
-		logger.Warn().Err(qerr).Msg("attention: question service start failed; apps' questions stay in their windows")
-	} else {
-		rt.onClose(qs.Close)
 	}
 	svc, err := agent.NewService(rt.ctx, rt.Bus, logger, cfg)
 	if err != nil {
@@ -1491,35 +1587,8 @@ func (rt *Runtime) bootAgent() {
 		// The person's side: the badge in each window a task works in and
 		// the dialog in which requests are decided (ADR-0269 §SD5).
 		rt.Host.SetAgentChrome(svc.Chrome())
-		reg := rt.opts.Registry
-		if reg == nil {
-			reg = app.DefaultRegistry
-		}
-		host := rt.Host
-		rt.Attention = attentionchrome.New(cfg.Attention, attentionchrome.Options{
-			Display: func(id app.AppIdT) string {
-				if m, ok := reg.LookupManifest(id); ok {
-					return m.Display
-				}
-				return string(id)
-			},
-			Raise:     func(instance uint64) { _ = host.OpsRaise(instance) },
-			Active:    host.ActiveWindow,
-			LastInput: host.LastInputWindow,
-			// A job's highlight points at the watchbill window (ADR-0323
-			// §SD7).
-			OpenJobs: func() { _, _, _ = host.OpenOrRaise(watchbilllaunch.AppId) },
-			// A slow window's, at the Running tab filtered to it (ADR-0351
-			// §SD6).
-			OpenRunning: openRunningOrNil(rt.openRunning),
-			// and Pause, beside it (ADR-0354 §SD4).
-			Pause: func(window uint64) { host.Pause(windowhost.WindowKeyT(window), windowhost.PauseFromSlowNotice) },
-		})
-		rt.Attention.AddSource(svc, svc.Chrome())
-		rt.Host.SetCardsChrome(rt.Attention)
-		if p := cfg.Attention.Presence; p != nil {
-			// The person's input ends an Away set for idle time (ADR-0328).
-			rt.Host.SetInputListener(p.Input)
+		if rt.Attention != nil {
+			rt.Attention.AddSource(svc, svc.Chrome())
 		}
 		rt.Host.SetOpsListener(svc.Listener())
 	}
@@ -1626,6 +1695,9 @@ func (rt *Runtime) bootIntrospect() {
 			deps.Run = rt.RunInfo.RunId
 		}
 	}
+	if rt.auditSink != nil {
+		deps.AuditSinkDropped = rt.auditSink.Dropped
+	}
 	if rt.LLM != nil {
 		// The declaration as the model service enforces it, its route's
 		// locality filled in.
@@ -1700,7 +1772,7 @@ func (rt *Runtime) workstatelets() (cat *workstatelet.Catalog) {
 
 // workstateletMenuFor is the Window menu's save entry, offered only by a
 // chrome that has the window host the capture reads.
-func (rt *Runtime) workstateletMenuFor(host *windowhost.Inst) (menu *imzhost.WorkstateletMenu) {
+func (rt *Runtime) workstateletMenuFor(host *windowhost.Inst) (menu *hostchrome.WorkstateletMenu) {
 	if host != nil {
 		menu = rt.workstateletMenu
 	}
@@ -1713,7 +1785,7 @@ func (rt *Runtime) workstateletMenuFor(host *windowhost.Inst) (menu *imzhost.Wor
 // committed books open either way.
 func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registry, logger zerolog.Logger) {
 	var store *workstatelet.Store
-	if strings.HasPrefix(topo.Self(), sceneComponentPrefix) {
+	if sceneLaunched() {
 		// A scene's host shares the persist store of the machine it runs
 		// on. Its captures stay in the process, and the documents a person
 		// stored there are not minted into a scene's launcher.
@@ -1729,6 +1801,7 @@ func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registr
 			logger.Warn().Err(err).Msg("hostboot: workstatelet store unavailable; the desktop cannot be saved as a workstatelet")
 			return
 		}
+		rt.onClose(store.Close)
 	}
 	var mu sync.Mutex
 	status := ""
@@ -1737,7 +1810,7 @@ func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registr
 		status = text
 		mu.Unlock()
 	}
-	rt.workstateletMenu = &imzhost.WorkstateletMenu{
+	rt.workstateletMenu = &hostchrome.WorkstateletMenu{
 		Save: func(title string) (saveErr error) {
 			title = strings.TrimSpace(title)
 			slug, ok := workstatelet.SlugOf(title)
@@ -1781,14 +1854,14 @@ func (rt *Runtime) bootWorkstateletStore(host *windowhost.Inst, reg *app.Registr
 	}
 }
 
-func (rt *Runtime) chrome(extraMenus func(), host *windowhost.Inst) imzhost.ChromeConfig {
+func (rt *Runtime) chrome(extraMenus func(), host *windowhost.Inst) hostchrome.ChromeConfig {
 	// Running windows opens through the window host, so a chrome without one
 	// does not offer it.
 	var showRunning func() (err error)
 	if host != nil {
 		showRunning = rt.showRunning
 	}
-	return imzhost.ChromeConfig{
+	return hostchrome.ChromeConfig{
 		ExtraMenus:     extraMenus,
 		Status:         rt.Status,
 		Host:           host,
@@ -2372,11 +2445,7 @@ func (rt *Runtime) Run(cfg *application.Config) (err error) {
 	defer rt.closeForShutdown()
 	logger := rt.opts.Log
 	u := runtime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil)
-	application_, err := application.NewApplication(cfg, u)
-	if err != nil {
-		err = eh.Errorf("unable to create application: %w", err)
-		return
-	}
+	application_ := application.NewApplication(cfg, u)
 	grace := rt.opts.ShutdownGrace
 	if grace <= 0 {
 		grace = DefaultShutdownGrace

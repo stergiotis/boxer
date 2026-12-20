@@ -46,6 +46,9 @@ type HostI interface {
 	OpsRevisions(key uint64) (revs map[string]uint64, ok bool)
 	OpsStatus(key uint64, callId string) (out opwire.Outcome, ok bool)
 	OpsSubmit(ctx context.Context, key uint64, op string, req opwire.CallRequest) (out opwire.Outcome, ok bool)
+	// OpsCancel withdraws a call that is still queued; its outcome is the
+	// call's phase afterwards.
+	OpsCancel(key uint64, callId string) (out opwire.Outcome, ok bool)
 	ResolveLaunchKind(kind string) (id app.AppIdT, err error)
 	WindowInfos() (out []windowhost.WindowInfo)
 }
@@ -380,8 +383,10 @@ func levelName(level uint8) (s string) {
 // loadSettle bounds how long a follow waits for a window it opened.
 const loadSettle = 3 * time.Second
 
-// applySettle bounds how long a follow waits for its call to apply.
-const applySettle = 3 * time.Second
+// applySettle bounds how long a follow waits for its call to apply; a call
+// still queued then is withdrawn, so that what the reply says stays true. A
+// variable for the tests.
+var applySettle = 3 * time.Second
 
 // waitLoaded waits until a window has mounted and serves its catalog, as
 // the dispatcher's launch does.

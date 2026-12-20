@@ -49,14 +49,19 @@ const Tolerance = 1.0/32 + 1e-3
 // first frames are not drawn.
 const framesAllowed = 120
 
+// heightTolerance is the allowed difference between Go's unrounded LineHeight
+// and the host's device-pixel-rounded single-line height.
+const heightTolerance = 1.0
+
 // probeTexts are chosen for what makes a width more than a sum of advances
 // in the faces a host usually has: pairs that kern, a ligature, digits and
-// signs, and a mark.
+// signs, a mark, and space-sized characters (tab and thin space).
 var probeTexts = [...]string{
 	"AVATAR Wave To. Ty,",
 	"office fjord fi fl",
 	"1,234,567.89 %",
 	"Zürich — Ångström",
+	"a\tb\u2009c",
 }
 
 var probeSizes = [...]float32{11, 19}
@@ -64,15 +69,18 @@ var probeSizes = [...]float32{11, 19}
 const probeCount = len(probeTexts) * len(probeSizes) * 2
 
 type probe struct {
-	text string
-	font textmetrics.Font
-	id   uint64
-	want float32
-	host float64 // written by the databinding
+	text     string
+	font     textmetrics.Font
+	id       uint64
+	heightId uint64
+	want     float32
+	wantH    float32
+	host     float64 // written by the databinding
+	hostH    float64 // written by MeasureTextSizeBind
 }
 
-// Check is one comparison with one host. The zero value is not usable;
-// take one from [New].
+// Check is one comparison with one host. Its zero value is ready to use;
+// [New] returns an initialised pointer.
 type Check struct {
 	probes  [probeCount]probe
 	used    int
@@ -101,6 +109,11 @@ func (inst *Check) start() {
 	for _, size := range probeSizes {
 		for face := range 2 {
 			f := textmetrics.Font{Face: textmetrics.FaceE(face), Size: size}
+			fm := textmetrics.FontOf(f)
+			var wantH float32
+			if fm.Exact {
+				wantH = fm.LineHeight
+			}
 			for _, text := range probeTexts {
 				textmetrics.Shape(text, f, &line)
 				if !line.Exact {
@@ -108,7 +121,18 @@ func (inst *Check) start() {
 				}
 				h := fnv.New64a()
 				_, _ = h.Write([]byte{'t', 'm', 'c', byte(inst.used)})
-				inst.probes[inst.used] = probe{text: text, font: f, id: h.Sum64() | 1, want: line.Width}
+				wid := h.Sum64() | 1
+				h.Reset()
+				_, _ = h.Write([]byte{'t', 'm', 'h', byte(inst.used)})
+				hid := h.Sum64() | 1
+				inst.probes[inst.used] = probe{
+					text:     text,
+					font:     f,
+					id:       wid,
+					heightId: hid,
+					want:     line.Width,
+					wantH:    wantH,
+				}
 				inst.used++
 			}
 		}
@@ -146,7 +170,11 @@ func (inst *Check) Frame() VerdictE {
 	}
 	for i := range inst.used {
 		p := &inst.probes[i]
-		c.MeasureTextBind(p.id, p.text, p.font.Size, p.font.Face == textmetrics.FaceMonospace, &p.host)
+		if p.wantH > 0 {
+			c.MeasureTextSizeBind(p.id, p.heightId, p.text, p.font.Size, p.font.Face == textmetrics.FaceMonospace, &p.host, &p.hostH)
+		} else {
+			c.MeasureTextBind(p.id, p.text, p.font.Size, p.font.Face == textmetrics.FaceMonospace, &p.host)
+		}
 	}
 	return inst.verdict
 }
@@ -154,6 +182,17 @@ func (inst *Check) Frame() VerdictE {
 func (inst *Check) judge() {
 	worst, at := judge(inst.probes[:inst.used])
 	if worst <= Tolerance {
+		for i := range inst.used {
+			p := &inst.probes[i]
+			if p.wantH > 0 && p.hostH > 0 && math.Abs(float64(p.wantH)-p.hostH) > heightTolerance {
+				inst.verdict = VerdictDisagree
+				textmetrics.SetMeasurer(nil)
+				log.Warn().Str("text", p.text).Float32("size", p.font.Size).Bool("monospace", p.font.Face == textmetrics.FaceMonospace).
+					Float32("goHeight", p.wantH).Float64("hostHeight", p.hostH).
+					Msg("text metrics: the Go side's line height differs from the host's; the measurer is removed and widths are estimates")
+				return
+			}
+		}
 		inst.verdict = VerdictAgree
 		log.Info().Int("texts", inst.used).Msg("text metrics: the Go side's widths agree with the host's")
 		return

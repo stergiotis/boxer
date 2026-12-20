@@ -33,20 +33,22 @@ func InferDriverFromRecordBatch(recordBatch arrow.RecordBatch, lastColNames []st
 	}
 
 	colNames = slices.Grow(lastColNames[:0], int(n))
+	lwCols := make([]string, 0, int(n))
 	for i := range n {
 		f := recordBatch.ColumnName(int(i))
+		colNames = append(colNames, f)
 		_, err = conv.ParseColumn(f)
 		if err != nil {
 			log.Trace().Str("column", f).Msg("skipping non-leeway column")
 			err = nil
 			continue
 		}
-		colNames = append(colNames, f)
+		lwCols = append(lwCols, f)
 	}
 
 	var tblDesc common.TableDesc
 	var tableRowConfig common.TableRowConfigE
-	tblDesc, tableRowConfig, err = conv.DiscoverTableFromColumnNames(colNames)
+	tblDesc, tableRowConfig, err = conv.DiscoverTableFromColumnNames(lwCols)
 	if err != nil {
 		err = eb.Build().Strs("colNames", colNames).Errorf("unable to discover table from column names: %w", err)
 		return

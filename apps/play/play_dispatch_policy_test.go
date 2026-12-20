@@ -153,6 +153,13 @@ func TestKeelsonResolverMixedNamesBothSides(t *testing.T) {
 	assert.Contains(t, dec.reason, "db.events")
 }
 
+func TestKeelsonResolverRoutesAReadBehindItsSettings(t *testing.T) {
+	dec := testKeelsonResolver(testLocal).resolve("SET max_threads = 1; SELECT * FROM keelson('env')", testBase, "")
+	assert.Equal(t, dispatchClassIntrospection, dec.class, dec.reason)
+	dec = testKeelsonResolver(testLocal).resolve("SET max_threads = 1; SELECT generateSerialID('x') FROM keelson('env')", testBase, "")
+	assert.Equal(t, dispatchClassManual, dec.class)
+}
+
 // TestKeelsonResolverNeverRoutesNonReads is the R5 wall. A mutation
 // addresses a host somebody chose; a router must not choose for it, and an
 // unknown kind gets the same treatment as a known mutation.

@@ -134,8 +134,6 @@ func TestEndFrame_FrameCounterIncrementsPerCall(t *testing.T) {
 
 func TestEndFrame_EmaSeedsRawOnFirstFrame(t *testing.T) {
 	fm := NewFrameMetrics()
-	fm.LastWritten = 1234
-	fm.LastRead = 5678
 	t0 := time.Now()
 	fm.tStart = t0
 	fm.tBeforeSync = t0.Add(200 * time.Nanosecond)
@@ -150,34 +148,19 @@ func TestEndFrame_EmaSeedsRawOnFirstFrame(t *testing.T) {
 	if fm.EmaTotalNs != float64(fm.LastTotalNs) {
 		t.Errorf("EmaTotalNs (%v) should equal raw LastTotalNs (%d)", fm.EmaTotalNs, fm.LastTotalNs)
 	}
-	if fm.EmaWritten != 1234 || fm.EmaRead != 5678 {
-		t.Errorf("EmaWritten/EmaRead should seed from LastWritten/LastRead at first EndFrame: got %v/%v want 1234/5678",
-			fm.EmaWritten, fm.EmaRead)
-	}
 }
 
-func TestRecordBytes_BeforeFirstFrame_NoEmaUpdate(t *testing.T) {
+func TestRecordBytes_SeedsOnFirstSampleAndSmoothsThereafter(t *testing.T) {
 	fm := NewFrameMetrics()
-	fm.RecordBytes(100, 50)
-
-	if fm.LastWritten != 100 || fm.LastRead != 50 {
-		t.Errorf("LastWritten/LastRead: got %d/%d want 100/50", fm.LastWritten, fm.LastRead)
-	}
-	if fm.EmaWritten != 0 || fm.EmaRead != 0 {
-		t.Errorf("Ema* should stay 0 until emaInitialized: got written=%v read=%v",
-			fm.EmaWritten, fm.EmaRead)
-	}
-}
-
-func TestRecordBytes_AfterFirstFrame_AppliesEma(t *testing.T) {
-	fm := NewFrameMetrics()
-	fm.LastWritten = 200
-	fm.LastRead = 100
 	fm.tStart = time.Now()
 	fm.EndFrame()
 
-	fm.RecordBytes(400, 200)
+	fm.RecordBytes(200, 100)
+	if fm.EmaWritten != 200 || fm.EmaRead != 100 {
+		t.Errorf("first RecordBytes should seed raw: got %v/%v want 200/100", fm.EmaWritten, fm.EmaRead)
+	}
 
+	fm.RecordBytes(400, 200)
 	// ema(200, 400) = 200 + 0.1*(400-200) = 220
 	if math.Abs(fm.EmaWritten-220) > 1e-6 {
 		t.Errorf("EmaWritten: got %v want 220", fm.EmaWritten)
@@ -192,38 +175,25 @@ func TestRecordBytes_AfterFirstFrame_AppliesEma(t *testing.T) {
 	}
 }
 
-func TestRecordRust_Uninitialized_SeedsRaw(t *testing.T) {
-	fm := NewFrameMetrics()
-	fm.RecordRust(1000, 7)
-
-	if fm.LastInterpretNs != 1_000_000 {
-		t.Errorf("LastInterpretNs: got %d want 1_000_000 (interpretUs*1000)", fm.LastInterpretNs)
-	}
-	if fm.LastPassNr != 7 {
-		t.Errorf("LastPassNr: got %d want 7", fm.LastPassNr)
-	}
-	if fm.EmaInterpretNs != 1_000_000 {
-		t.Errorf("EmaInterpretNs: got %v want 1_000_000 (uninitialized seed path)", fm.EmaInterpretNs)
-	}
-}
-
-func TestRecordRust_AfterEndFrame_AppliesEma(t *testing.T) {
+func TestRecordRust_SeedsOnFirstCompletedPass(t *testing.T) {
 	fm := NewFrameMetrics()
 	fm.tStart = time.Now()
 	fm.EndFrame()
-	// EndFrame seeds Render/Sync/Total/Written/Read EMAs but NOT EmaInterpretNs.
-	// So after EndFrame: emaInitialized=true, EmaInterpretNs=0.
+	// Frame 1 placeholder (pass 0, 0us) does not seed EmaInterpretNs to 0.
+	fm.RecordRust(0, 0)
 
 	fm.RecordRust(1000, 1)
-	// ema(0, 1_000_000) = 100_000
-	if math.Abs(fm.EmaInterpretNs-100_000) > 1.0 {
-		t.Errorf("EmaInterpretNs after first RecordRust: got %v want 100000", fm.EmaInterpretNs)
+	if fm.LastInterpretNs != 1_000_000 || fm.LastPassNr != 1 {
+		t.Errorf("LastInterpretNs/LastPassNr: got %d/%d want 1_000_000/1", fm.LastInterpretNs, fm.LastPassNr)
+	}
+	if fm.EmaInterpretNs != 1_000_000 {
+		t.Errorf("first real RecordRust should seed raw: got %v want 1_000_000", fm.EmaInterpretNs)
 	}
 
 	fm.RecordRust(2000, 2)
-	// ema(100_000, 2_000_000) = 100_000 + 0.1*1_900_000 = 290_000
-	if math.Abs(fm.EmaInterpretNs-290_000) > 1.0 {
-		t.Errorf("EmaInterpretNs after second RecordRust: got %v want 290000", fm.EmaInterpretNs)
+	// ema(1_000_000, 2_000_000) = 1_100_000
+	if math.Abs(fm.EmaInterpretNs-1_100_000) > 1.0 {
+		t.Errorf("EmaInterpretNs after second RecordRust: got %v want 1_100_000", fm.EmaInterpretNs)
 	}
 	if fm.LastPassNr != 2 {
 		t.Errorf("LastPassNr: got %d want 2", fm.LastPassNr)
@@ -233,9 +203,9 @@ func TestRecordRust_AfterEndFrame_AppliesEma(t *testing.T) {
 func TestSnapshot_FieldsMappedFromEmas(t *testing.T) {
 	fm := NewFrameMetrics()
 	fm.EmaRenderNs = 5_000_000
-	fm.EmaSyncNs = 3_000_000
-	fm.EmaTotalNs = 10_000_000
-	fm.LastTotalNs = 9_500_000
+	fm.EmaSyncNs = 10_000_000
+	fm.EmaTotalNs = 15_000_000
+	fm.LastTotalNs = 14_500_000
 	fm.EmaInterpretNs = 6_000_000
 	fm.EmaWritten = 1024
 	fm.EmaRead = 512
@@ -244,17 +214,18 @@ func TestSnapshot_FieldsMappedFromEmas(t *testing.T) {
 
 	s := fm.Snapshot()
 
-	if s.RenderNs != 5_000_000 || s.SyncNs != 3_000_000 || s.TotalNs != 10_000_000 {
-		t.Errorf("RenderNs/SyncNs/TotalNs: got %d/%d/%d want 5M/3M/10M", s.RenderNs, s.SyncNs, s.TotalNs)
+	if s.RenderNs != 5_000_000 || s.SyncNs != 10_000_000 || s.TotalNs != 15_000_000 {
+		t.Errorf("RenderNs/SyncNs/TotalNs: got %d/%d/%d want 5M/10M/15M", s.RenderNs, s.SyncNs, s.TotalNs)
 	}
-	if s.RawTotalNs != 9_500_000 {
-		t.Errorf("RawTotalNs: got %d want 9_500_000 (must come from LastTotalNs, not EMA)", s.RawTotalNs)
+	if s.RawTotalNs != 14_500_000 {
+		t.Errorf("RawTotalNs: got %d want 14_500_000 (must come from LastTotalNs, not EMA)", s.RawTotalNs)
 	}
 	if s.InterpretNs != 6_000_000 {
 		t.Errorf("InterpretNs: got %d want 6_000_000", s.InterpretNs)
 	}
+	// Slack excludes RenderNs: SyncNs - InterpretNs = 10M - 6M = 4M.
 	if s.SlackNs != 4_000_000 {
-		t.Errorf("SlackNs: got %d want 4_000_000 (TotalNs-InterpretNs)", s.SlackNs)
+		t.Errorf("SlackNs: got %d want 4_000_000 (SyncNs-InterpretNs)", s.SlackNs)
 	}
 	if s.WrittenBytes != 1024 || s.ReadBytes != 512 {
 		t.Errorf("WrittenBytes/ReadBytes: got %d/%d want 1024/512", s.WrittenBytes, s.ReadBytes)
@@ -267,14 +238,16 @@ func TestSnapshot_FieldsMappedFromEmas(t *testing.T) {
 	}
 }
 
-func TestSnapshot_SlackClampsToZeroWhenInterpretExceedsTotal(t *testing.T) {
+func TestSnapshot_SlackExcludesRenderAndClampsToZero(t *testing.T) {
 	fm := NewFrameMetrics()
-	fm.EmaTotalNs = 5_000_000
-	fm.EmaInterpretNs = 7_000_000
+	fm.EmaRenderNs = 16_000_000
+	fm.EmaSyncNs = 600_000
+	fm.EmaTotalNs = 16_600_000
+	fm.EmaInterpretNs = 700_000
 
 	s := fm.Snapshot()
 	if s.SlackNs != 0 {
-		t.Errorf("SlackNs should clamp to 0 when InterpretNs > TotalNs; got %d", s.SlackNs)
+		t.Errorf("SlackNs should clamp to 0 when InterpretNs > SyncNs (excluding RenderNs); got %d", s.SlackNs)
 	}
 }
 

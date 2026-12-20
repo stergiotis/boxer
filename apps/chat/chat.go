@@ -1,11 +1,3 @@
-// Package chat is a chat with the host's model (ADR-0265): one conversation
-// per window, held in memory for the window's session, each turn sent as
-// one runtime.llm.retain.complete — or runtime.llm.complete when the user turned keeping
-// off — and nothing read back. Past conversations are read in play over
-// SQL on the llmMessage kind (ADR-0264 §SD6).
-//
-// The turn loop lives in chat_conversation.go and touches no UI; this file owns
-// the app's lifecycle and the two background jobs, chat_render.go the frame.
 package chat
 
 import (
@@ -217,6 +209,11 @@ type App struct {
 	// lanePin is the person's pin of the model calls' lane, near, far or
 	// empty for the rule (ADR-0410 §SD8); a chatlet's pin binds over it.
 	lanePin string
+	// launchLane is the lane the app that opened the window pinned it to
+	// (ADR-0430 §SD3), empty for none. Every conversation started here is
+	// bound to it, and no other is resumed here; what binds a call is the
+	// conversation's boundLane.
+	launchLane string
 	// farDown is the person's setting for when far is down, autoPin the pin
 	// the harness set under it, and lanes what the window heard of the
 	// lanes' health (chat_fardown.go).
@@ -231,13 +228,14 @@ type App struct {
 	side sideState
 	// watchBox and urgentBox take the menu's check boxes' values back; the
 	// state they show is the host's (chat_watch.go).
-	watchBox     bool
-	urgentBox    bool
-	stats        chatStats
-	bus          app.BusI
-	pubs         statsPublishers
-	handover     bgjob.Runner[string]
-	handoverNote string
+	watchBox       bool
+	urgentBox      bool
+	stats          chatStats
+	statsAllWindow bool
+	bus            app.BusI
+	pubs           statsPublishers
+	handover       bgjob.Runner[string]
+	handoverNote   string
 	// handoverTitle names the handover in flight, for the record its
 	// failure leaves on the board.
 	handoverTitle string
@@ -269,9 +267,12 @@ type App struct {
 	roster   rosterExtra
 	// pace samples the open conversations for the roster's gauge
 	// (chat_pace.go).
-	pace      paceTracker
-	rosterJob bgjob.Runner[rosterExtra]
-	rosterAt  time.Time
+	pace          paceTracker
+	rosterJob     bgjob.Runner[rosterExtra]
+	rosterAt      time.Time
+	noticesJob    bgjob.Runner[rosterPoll]
+	noticesAt     time.Time
+	confirmDelete string
 
 	// preset is the scenario the window was made for and limit the most
 	// its settings may reach (chat_preset.go); nil for the plain chat.
@@ -348,6 +349,9 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		inst.confinedTier = d.ConfinedTier
 	}
 	inst.turnChip = inst.newTurnChip()
+	if err = inst.handOver(ctx.LaunchConfig()); err != nil {
+		return
+	}
 	bus := ctx.Bus()
 	if bus == nil {
 		inst.model, inst.answered = llm.Description{Reason: "this host gives the app no bus"}, true
@@ -407,6 +411,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.stopLaneWatch()
 	inst.unpublishTurn()
 	inst.rosterJob.Cancel()
+	inst.noticesJob.Cancel()
 	inst.handover.Cancel()
 	inst.runsJob.Cancel()
 	inst.resumeJob.Cancel()
@@ -415,6 +420,8 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.titleJob.Cancel()
 	inst.authJob.Cancel()
 	inst.flow.job.Cancel()
+	inst.surface.job.Cancel()
+	inst.server.job.Cancel()
 	inst.conv.art.close()
 	for _, k := range inst.bandKeys {
 		ecdf.CancelBandJob(k)
@@ -700,7 +707,7 @@ func (inst *App) launchTurn(req llm.Request, coord *coordinator) (started bool) 
 	logProfile()
 	// A conversation that offers the model no tools answers in one call: a
 	// round count says nothing there.
-	oneCall := !conv.apps && !conv.questions && !conv.artefact
+	oneCall := !conv.usesCoordinator()
 	ok := inst.turn.StartReporting(inst.tasks, bgjob.Spec{Kind: "chat-turn", Title: "answer"},
 		func(ctx context.Context, report bgjob.Reporter) (res *turnResult, err error) {
 			return runTurn(ctx, cli, coord, req, func(round int, doing string) {
@@ -740,6 +747,7 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	coord.window = strconv.FormatUint(inst.window, 10)
 	coord.confinedTier = inst.confinedTier
 	coord.owner, coord.preset, coord.pane = inst.owner(), inst.preset, inst.paneKey()
+	coord.boundLane = inst.conv.boundLane
 	if inst.anchors != nil {
 		coord.anchors = inst.anchors
 	} else if inst.coord != nil {
@@ -760,6 +768,18 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	return
 }
 
+// pruneRetiring drops retired coordinators whose scope drain has finished so
+// inst.retiring does not grow unbounded across conversations.
+func (inst *App) pruneRetiring() {
+	for id, coord := range inst.retiring {
+		select {
+		case <-coord.scope.Done():
+			delete(inst.retiring, id)
+		default:
+		}
+	}
+}
+
 // newConversation stops a turn in flight — Invalidate cancels it and drops
 // its answer — and starts over. The status line spoke of the conversation
 // left behind, so it goes too: a failure there stays until dismissed, and
@@ -770,21 +790,23 @@ func (inst *App) newConversation() {
 	inst.pending = nil
 	inst.renaming = false
 	inst.note = status{}
+	inst.citeConfirmed = nil
 	// The board's events spoke of the conversation left behind, as the
 	// status line did; its conditions are re-stated next frame.
 	inst.problems.DismissEvents("")
 	if inst.coord != nil {
-		if h := inst.coord.handle(); h != "" {
+		if h := inst.coord.handle(); h != "" && inst.agentCli != nil {
 			// A task belongs to one conversation (ADR-0269 §SD6).
 			cli := inst.agentCli
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), agent.DefaultTimeout)
+			inst.offFrame(func(ctx context.Context) {
+				sctx, cancel := context.WithTimeout(ctx, agent.DefaultTimeout)
 				defer cancel()
-				_ = cli.StopWith(ctx, h, agent.StopRequest{ByPerson: true, Reason: "a new conversation"})
-			}()
+				_ = cli.StopWith(sctx, h, agent.StopRequest{ByPerson: true, Reason: "a new conversation"})
+			})
 		}
 	}
 	inst.conv.art.close()
+	inst.pruneRetiring()
 	if inst.coord != nil {
 		// The run is closed once the turn it may still be writing has
 		// ended; the person's record of it stays, and a resume of it waits
@@ -792,10 +814,12 @@ func (inst *App) newConversation() {
 		if inst.retiring == nil {
 			inst.retiring = make(map[string]*coordinator)
 		}
+		compactOff.Delete(inst.coord.conversation)
 		inst.retiring[inst.coord.conversation] = inst.coord
 		inst.coord.retire()
 	}
 	inst.conv = newConversation()
+	inst.conv.boundLane = inst.launchLane
 	if inst.autoPin != "" && inst.autoPin == inst.lanePin {
 		// The harness chose near for the conversation that ends here; the
 		// next one starts as the person left the setting.
@@ -804,7 +828,7 @@ func (inst *App) newConversation() {
 	inst.autoPin = ""
 	inst.lanes.forget()
 	inst.editing, inst.editedNext = nil, false
-	if inst.agentCli != nil {
+	if inst.coord != nil || inst.agentCli != nil {
 		inst.coord = inst.newCoordinator(inst.conv.id)
 	}
 	inst.view = chatview.State{}

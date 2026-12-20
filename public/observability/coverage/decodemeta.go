@@ -1,15 +1,17 @@
 package coverage
 
 import (
+	"math"
+
 	"github.com/stergiotis/boxer/public/observability/coverage/covsnap"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// Format constants of the coverage meta-data file, version 1 (ADR-0169
-// §SD2). The layout is toolchain-internal; this decoder is pinned to the
-// documented version and refuses anything newer, and the integration-lane
-// test decodes blobs emitted by the live toolchain to catch drift.
+// Format constants of the coverage meta-data file, version 1. The layout is
+// toolchain-internal; this decoder is pinned to the documented version and
+// refuses anything newer or zero, and the integration-lane test decodes blobs
+// emitted by the live toolchain to catch drift.
 var covMetaMagic = [4]byte{0x00, 0x63, 0x76, 0x6d} // \x00 c v m
 const metaFileVersion = 1
 const metaFileHeaderSize = 56   // MetaFileHeader wire size
@@ -36,7 +38,7 @@ func DecodeMeta(data []byte) (prof *covsnap.MetaProfile, err error) {
 	if err != nil {
 		return
 	}
-	if version > metaFileVersion {
+	if version == 0 || version > metaFileVersion {
 		return nil, eb.Build().Uint32("version", version).Uint32("pinnedVersion", metaFileVersion).Errorf("coverage meta-data blob has an unknown version")
 	}
 	var totalLength, entries uint64
@@ -126,6 +128,13 @@ func DecodeMeta(data []byte) (prof *covsnap.MetaProfile, err error) {
 	return
 }
 
+func addUint32Checked(a, b uint32) (uint32, bool) {
+	if uint64(a)+uint64(b) > math.MaxUint32 {
+		return 0, false
+	}
+	return a + b, true
+}
+
 // decodeMetaPackage decodes one package blob: symbol header, function
 // offset table, string table, then per-function records.
 func decodeMetaPackage(blob []byte, pkg *covsnap.PkgMeta, unitBase *uint32, stmtTotal *uint32) (err error) {
@@ -180,7 +189,7 @@ func decodeMetaPackage(blob []byte, pkg *covsnap.PkgMeta, unitBase *uint32, stmt
 		return
 	}
 	str := func(idx uint32) (s string, err error) {
-		if int(idx) >= len(strs) {
+		if uint64(idx) >= uint64(len(strs)) {
 			return "", eb.Build().Uint32("index", idx).Int("entries", len(strs)).Errorf("string index is out of range")
 		}
 		return strs[idx], nil
@@ -200,6 +209,7 @@ func decodeMetaPackage(blob []byte, pkg *covsnap.PkgMeta, unitBase *uint32, stmt
 
 	pkg.UnitBase = *unitBase
 	pkg.Funcs = make([]covsnap.FuncMeta, numFuncs)
+	pkgStmts := uint32(0)
 	for i := range pkg.Funcs {
 		foff := funcOffsets[i]
 		if foff < metaSymbolHeaderSize || uint64(foff) > uint64(len(blob)) {
@@ -218,14 +228,24 @@ func decodeMetaPackage(blob []byte, pkg *covsnap.PkgMeta, unitBase *uint32, stmt
 		if uint64(*unitBase-pkg.UnitBase)+uint64(len(fn.Units)) > uint64(len(blob)) {
 			return eb.Build().Int("function", i).Int("blobLength", len(blob)).Errorf("package blob corrupt: function records overlap")
 		}
-		*unitBase += uint32(len(fn.Units))
-		*stmtTotal += fn.NumStmts
+		nextUnitBase, ok := addUint32Checked(*unitBase, uint32(len(fn.Units)))
+		if !ok {
+			return eb.Build().Int("function", i).Errorf("total unit count overflows uint32")
+		}
+		nextStmtTotal, ok := addUint32Checked(*stmtTotal, fn.NumStmts)
+		if !ok {
+			return eb.Build().Int("function", i).Errorf("total statement count overflows uint32")
+		}
+		nextPkgStmts, ok := addUint32Checked(pkgStmts, fn.NumStmts)
+		if !ok {
+			return eb.Build().Int("function", i).Errorf("package statement count overflows uint32")
+		}
+		*unitBase = nextUnitBase
+		*stmtTotal = nextStmtTotal
+		pkgStmts = nextPkgStmts
 	}
 	pkg.NumUnits = *unitBase - pkg.UnitBase
-	pkg.NumStmts = 0
-	for i := range pkg.Funcs {
-		pkg.NumStmts += pkg.Funcs[i].NumStmts
-	}
+	pkg.NumStmts = pkgStmts
 	return
 }
 
@@ -261,9 +281,16 @@ func decodeMetaFunc(r *byteReader, strs []string, fn *covsnap.FuncMeta, unitBase
 			if err != nil {
 				return eb.Build().Int("unit", k).Int("field", f).Errorf("decode unit field: %w", err)
 			}
+			if v > math.MaxUint32 {
+				return eb.Build().Int("unit", k).Int("field", f).Uint64("value", v).Errorf("unit field overflows uint32")
+			}
 			*dst = uint32(v)
 		}
-		fn.NumStmts += u.NxStmts
+		nextStmts, ok := addUint32Checked(fn.NumStmts, u.NxStmts)
+		if !ok {
+			return eb.Build().Int("unit", k).Errorf("function statement count overflows uint32")
+		}
+		fn.NumStmts = nextStmts
 	}
 	var lit uint64
 	lit, err = r.uleb()
@@ -291,6 +318,9 @@ func decodeStringTable(r *byteReader) (strs []string, err error) {
 		slen, err = r.uleb()
 		if err != nil {
 			return nil, err
+		}
+		if slen > uint64(r.remaining()) {
+			return nil, eb.Build().Uint64("length", slen).Int("remaining", r.remaining()).Errorf("corrupt string table entry length exceeds the bytes remaining")
 		}
 		var b []byte
 		b, err = r.take(int(slen))

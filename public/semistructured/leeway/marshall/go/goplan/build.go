@@ -206,10 +206,16 @@ func (b *PlanBuilder) AddField(goFieldName, lwTag string, shape FieldShape) (err
 			return
 		}
 		b.plan.PlainCols = append(b.plan.PlainCols, mappingplan.PlainCol{
-			Column:    section,
-			GoField:   goFieldName,
-			Canonical: shape.Canonical,
+			Column:       section,
+			GoField:      goFieldName,
+			Canonical:    shape.Canonical,
+			GoMarkerType: shape.MarkerGoType,
 		})
+		return
+	}
+
+	if section == "" {
+		err = eb.Build().Str("field", goFieldName).Str("tag", lwTag).Errorf("tagged field requires a non-empty section (`lw:\"<membership>,<section>\"`)")
 		return
 	}
 
@@ -260,7 +266,11 @@ func (b *PlanBuilder) AddField(goFieldName, lwTag string, shape FieldShape) (err
 	// "a:b" vs membership "a" column "b" would both key "a:b" under a ":"
 	// separator, false-rejecting the second valid field. Matches the carriers
 	// map key below.
-	dupKey := section + "\x00" + membership + "\x00" + column
+	normCol := column
+	if normCol == "" {
+		normCol = "value"
+	}
+	dupKey := section + "\x00" + membership + "\x00" + normCol
 	if prev, dup := b.usedMemberships[dupKey]; dup {
 		err = eb.Build().Str("section", section).Str("membership", membership).Str("column", column).Str("first", prev).Str("second", goFieldName).Errorf("membership+column appears on two DTO fields")
 		return
@@ -306,6 +316,7 @@ func (b *PlanBuilder) AddField(goFieldName, lwTag string, shape FieldShape) (err
 		LWSection:    section,
 		LWColumn:     column,
 		Flags:        flags,
+		GoMarkerType: shape.MarkerGoType,
 	})
 	return
 }
@@ -377,9 +388,12 @@ func checkSliceElemType(goFieldName, goType string) (err error) {
 		"uint8", "uint16", "uint32", "uint64",
 		"int8", "int16", "int32", "int64",
 		"float32", "float64", "bool",
-		"[]byte":
-		// OK — identity-conversion primitives, plus [][]byte.
+		"[]byte", "time.Time":
+		// OK — identity-conversion primitives, time.Time, and [][]byte.
 	default:
+		if IsFixedByteArray(goType) {
+			return
+		}
 		err = eb.Build().Str("field", goFieldName).Str("elemType", goType).Errorf("slice element type not yet supported")
 	}
 	return

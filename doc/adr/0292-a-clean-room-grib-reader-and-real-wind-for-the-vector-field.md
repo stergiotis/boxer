@@ -252,6 +252,10 @@ speeds between 10 and 60 m/s per step). As a field family the forecast passes
 ADR-0291's parity test on steps 0, 8 and 16; the parity run moved into
 `keelsonfield/keelsonfieldtest` so that both fields use it.
 
+### 2026-12-17 — GRIB CLI, test utilities, and `gfsdemo` relocated out of `public/science`
+
+The `grib` CLI command moved to `public/app/commands/grib` (removing `urfave/cli/v3` and embedded WMO tables from library `package grib`), synthetic test helpers and `BOXER_GRIB_CORPUS` moved to `public/science/geo/grib/gribtest`, and the embedded GFS demo moved to `public/thestack/imzero2/egui2/demo/gfsdemo`.
+
 ## References
 
 - [ADR-0095](./0095-airgapped-build-bundle.md) — the offline build.

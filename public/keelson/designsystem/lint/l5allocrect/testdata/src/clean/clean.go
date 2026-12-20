@@ -25,3 +25,15 @@ func nonAllocateCall() {
 		}
 	}
 }
+
+func insideNestedClosure() {
+	// A closure resets the flow stack: AllocateUiAtRect inside a deferred callback
+	// is not executing inside the enclosing Vertical layout.
+	for range c.Vertical().KeepIter() {
+		cb := func() {
+			for range c.AllocateUiAtRect(0, 0, 10, 10).KeepIter() {
+			}
+		}
+		_ = cb
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	busaudit "github.com/stergiotis/boxer/public/keelson/runtime/audit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsschema/factsread"
@@ -337,7 +338,7 @@ func logFieldsExpr() string {
 // the server's escape character, so it is escaped before the quote; a
 // filter typed by a person or passed by an agent cannot close the literal.
 func quoteSqlLiteral(s string) string {
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
+	return sqlvocab.QuoteString(s)
 }
 
 // composeLogRowsSql reads whole log rows newest first. Filters reference

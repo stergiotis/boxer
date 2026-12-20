@@ -220,6 +220,7 @@ func (inst *Message) parseGrib2() (err error) {
 			}
 			inst.Fields = append(inst.Fields, f)
 			havePendingField = true
+			off3, off4, off5, off6, off7 = 0, 0, 0, 0, 0
 		default:
 			err = eb.Build().Int64("offset", fileOff).Uint8("section", number).Errorf("unknown section number: %w", ErrMalformed)
 			return

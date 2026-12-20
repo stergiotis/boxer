@@ -8,7 +8,7 @@ import (
 	"lukechampine.com/blake3"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
-	"github.com/stergiotis/boxer/public/science/audio/peaks"
+	"github.com/stergiotis/boxer/public/science/audio/pcm"
 )
 
 // identityEdgeBytes is how much of each end of a file the identity hash
@@ -16,21 +16,20 @@ import (
 // by 2 * identityEdgeBytes for any input.
 const identityEdgeBytes int64 = 1 << 20
 
-// identityHashBytes is the blake3 digest width, matching peaks.Identity.Hash.
+// identityHashBytes is the blake3 digest width, matching pcm.Identity.Hash.
 const identityHashBytes int = 32
 
-// Identity computes the peaks-cache identity of the file at path (ADR-0208
-// §SD4): its size in bytes, its modification time in unix nanoseconds, and a
-// blake3-256 over the size, the mtime and the file's first and last
-// identityEdgeBytes — the whole file when it is short enough that those
-// overlap.
+// Identity computes the cache identity of the file at path: its size in bytes,
+// its modification time in unix nanoseconds, and a blake3-256 over the size,
+// the mtime and the file's first and last identityEdgeBytes — the whole file
+// when it is short enough that those overlap.
 //
 // It is a fingerprint, not a checksum: two files agreeing on size, mtime and
 // both ends are one file as far as the cache is concerned, so an edit confined
 // to the middle of a large recording that also preserves size and mtime goes
 // undetected. Hashing a twelve-hour file in full would cost more than
-// rebuilding the pyramid the cache exists to skip.
-func Identity(path string) (id peaks.Identity, err error) {
+// rebuilding the derived artefacts the cache exists to skip.
+func Identity(path string) (id pcm.Identity, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return id, eb.Build().Str("path", path).Errorf("open recording for identity: %w", err)

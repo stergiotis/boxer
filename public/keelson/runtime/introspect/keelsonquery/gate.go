@@ -47,6 +47,13 @@ func Gate(reg *introspect.Registry, sql string, table string) (bare string, reas
 	if err != nil {
 		return "", "does not parse: " + err.Error()
 	}
+	if class, witnesses, cerr := analysis.ClassifyQuerySecurity(pr); cerr != nil || class != analysis.QuerySecurityRead {
+		why := "the statement is " + class.String() + ", not a plain read"
+		if len(witnesses) > 0 && witnesses[0].Name != "" {
+			why += " (" + witnesses[0].Name + ": " + witnesses[0].Describe() + ")"
+		}
+		return "", why
+	}
 	scopes, err := nanopass.BuildScopes(pr, "")
 	if err != nil {
 		return "", "cannot resolve the tables it names: " + err.Error()
@@ -64,6 +71,9 @@ func Gate(reg *introspect.Registry, sql string, table string) (bare string, reas
 				return "", "names " + ts.Table + ", and the subject grants only " + table
 			}
 		}
+	}
+	if name, found := keelsonsql.ForeignInOperand(reg, pr, []string{table}); found {
+		return "", "names " + name + " on the right of IN, which may be read as a table, and the subject grants only " + table + "; for an array column write has(" + name + ", …)"
 	}
 	return bare, ""
 }

@@ -135,6 +135,12 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 ## Updates
 
+### 2026-12-19 — `arg=` is gone
+
+A link no longer passes module flags: the worker starts the module with
+`-app` from `app=` and nothing else, and an `arg=` in a link is ignored. This
+replaces the `arg=` item under Negative.
+
 ### 2026-12-11 — a single-file tab carries its policy in the document
 
 A tab written as one file ([ADR-0278](./0278-tab-mode-for-downstream-apps.md)

@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"maps"
 	"runtime"
+	"slices"
 	"sync"
 	"weak"
 
@@ -121,7 +123,24 @@ func (inst Record) check() error {
 	if inst.Schema != RecordSchema {
 		return eb.Build().Str("schema", inst.Schema).Str("want", RecordSchema).Errorf("the operation record is of another schema")
 	}
+	if inst.Operator == "" || inst.Version == 0 {
+		return eb.Build().Str("operator", inst.Operator).Uint32("version", inst.Version).Errorf("the operation record must name an operator and version above zero")
+	}
+	if inst.Request == (Digest{}) {
+		return eb.Build().Errorf("the operation record must carry a request digest")
+	}
+	if len(inst.Inputs) == 0 {
+		return eb.Build().Errorf("the operation record must name at least one input")
+	}
+	if inst.Output.Width <= 0 || inst.Output.Height <= 0 || inst.Output.Model == "" || inst.Output.Kind == "" || inst.Output.Digest == (Digest{}) {
+		return eb.Build().Int("width", inst.Output.Width).Int("height", inst.Output.Height).
+			Str("model", inst.Output.Model).Str("kind", inst.Output.Kind).
+			Errorf("the operation record has an incomplete output description")
+	}
 	for _, in := range inst.Inputs {
+		if in.Name == "" || in.Digest == (Digest{}) || in.Model == "" || in.Kind == "" {
+			return eb.Build().Str("input", in.Name).Errorf("the operation record has an incomplete input description")
+		}
 		if in.Record != nil {
 			if err := in.Record.check(); err != nil {
 				return eb.Build().Str("input", in.Name).Errorf("the record of an input: %w", err)
@@ -129,6 +148,34 @@ func (inst Record) check() error {
 		}
 	}
 	return nil
+}
+
+func (inst Record) clone() Record {
+	out := inst
+	out.Params = inst.Params.Clone()
+	out.Canonical = inst.Canonical.Clone()
+	out.Pixels = maps.Clone(inst.Pixels)
+	out.Quantities = slices.Clone(inst.Quantities)
+	out.Notes = slices.Clone(inst.Notes)
+	out.Output.PlaneLabels = slices.Clone(inst.Output.PlaneLabels)
+	if inst.Inputs != nil {
+		out.Inputs = make([]RecordInput, len(inst.Inputs))
+		for i, in := range inst.Inputs {
+			inCopy := in
+			inCopy.Transforms = slices.Clone(in.Transforms)
+			inCopy.Positions = slices.Clone(in.Positions)
+			if in.Invalid != nil {
+				v := *in.Invalid
+				inCopy.Invalid = &v
+			}
+			if in.Record != nil {
+				r := in.Record.clone()
+				inCopy.Record = &r
+			}
+			out.Inputs[i] = inCopy
+		}
+	}
+	return out
 }
 
 // The records of results still held: a store's record lives as long as the
@@ -141,14 +188,31 @@ var results = struct {
 
 func remember(s *tiles.Store, rec *Record) {
 	wp := weak.Make(s)
+	stored := rec.clone()
 	results.mu.Lock()
-	results.m[wp] = rec
+	results.m[wp] = &stored
 	results.mu.Unlock()
 	runtime.AddCleanup(s, func(wp weak.Pointer[tiles.Store]) {
 		results.mu.Lock()
 		delete(results.m, wp)
 		results.mu.Unlock()
 	}, wp)
+}
+
+func forget(s *tiles.Store) {
+	wp := weak.Make(s)
+	results.mu.Lock()
+	delete(results.m, wp)
+	results.mu.Unlock()
+}
+
+func updateRecordDigest(s *tiles.Store, d Digest) {
+	wp := weak.Make(s)
+	results.mu.Lock()
+	if r, ok := results.m[wp]; ok {
+		r.Output.Digest = d
+	}
+	results.mu.Unlock()
 }
 
 // RecordOf returns the record of the operation whose result s is, for as
@@ -158,12 +222,21 @@ func RecordOf(s *tiles.Store) (rec Record, ok bool) {
 		return rec, false
 	}
 	results.mu.Lock()
-	defer results.mu.Unlock()
 	r, ok := results.m[weak.Make(s)]
 	if !ok {
+		results.mu.Unlock()
 		return rec, false
 	}
-	return *r, true
+	rec = r.clone()
+	results.mu.Unlock()
+	// If Wait() returned before updateRecordDigest ran, fill the sample digest
+	// directly from the finished store's provenance.
+	if rec.Output.Digest == (Digest{}) {
+		if h := s.Provenance().SampleHash; h != ([32]byte{}) {
+			rec.Output.Digest = Digest(h)
+		}
+	}
+	return rec, true
 }
 
 func recordInput(d InputDesc, rec *Record) RecordInput {

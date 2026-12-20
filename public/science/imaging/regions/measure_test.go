@@ -352,3 +352,53 @@ func TestAProfileOnAPlacedImageHasFrameDistances(t *testing.T) {
 		assert.Equal(t, want, valid)
 	}
 }
+
+func TestMeasureStreamsDiagonalLineOverStore(t *testing.T) {
+	ctx := context.Background()
+	img, err := samples.ByName(samples.NameField)
+	require.NoError(t, err)
+	store, err := tiles.FromImage(ctx, img, tiles.Options{})
+	require.NoError(t, err)
+	diag, err := NewLine(Point{X: 3, Y: 4}, Point{X: float64(img.Width()) - 7, Y: float64(img.Height()) - 2})
+	require.NoError(t, err)
+	r := pixelRegion(t, "diag", diag)
+	mem, err := Measure(ctx, ImageSource(img), r, MeasureOptions{})
+	require.NoError(t, err)
+	// Bounding box is > 1M pixels, but covered line pixels are ~2000; streaming
+	// tile-by-tile succeeds with MaxPixels = mem.Pixels + 100 and matches memory.
+	got, err := Measure(ctx, StoreSource(store), r, MeasureOptions{MaxPixels: mem.Pixels + 100})
+	require.NoError(t, err)
+	assert.Equal(t, mem.Pixels, got.Pixels)
+	require.Len(t, got.Planes, len(mem.Planes))
+	for i := range mem.Planes {
+		assert.Equal(t, mem.Planes[i].Valid, got.Planes[i].Valid)
+		assert.Equal(t, mem.Planes[i].Invalid, got.Planes[i].Invalid)
+		assert.Equal(t, mem.Planes[i].Min, got.Planes[i].Min)
+		assert.Equal(t, mem.Planes[i].Max, got.Planes[i].Max)
+		assert.Equal(t, mem.Planes[i].Percentiles, got.Planes[i].Percentiles)
+		assert.InDelta(t, mem.Planes[i].Mean, got.Planes[i].Mean, 1e-11)
+		assert.InDelta(t, mem.Planes[i].StdDev, got.Planes[i].StdDev, 1e-11)
+	}
+}
+
+func TestLineProfileBoundsChecks(t *testing.T) {
+	p, err := imaging.NewPlaneU16(8, 8, make([]uint16, 64))
+	require.NoError(t, err)
+	img, err := imaging.NewImage(imaging.ColorModelGray, []imaging.Plane{p}, imaging.Provenance{})
+	require.NoError(t, err)
+	line, err := NewLine(Point{X: 0, Y: 0.5}, Point{X: 4, Y: 0.5})
+	require.NoError(t, err)
+	prof, err := Profile(context.Background(), ImageSource(img), Region{Id: "l", Frame: PixelFrame(), Shape: line}, ProfileOptions{})
+	require.NoError(t, err)
+
+	assert.True(t, math.IsNaN(prof.Step(-1).FrameDistance))
+	assert.True(t, math.IsNaN(prof.Step(prof.Len()).FrameDistance))
+	_, _, ok := prof.Sample(-1, 0)
+	assert.False(t, ok)
+	_, _, ok = prof.Sample(0, -1)
+	assert.False(t, ok)
+	_, _, ok = prof.Sample(0, prof.Len())
+	assert.False(t, ok)
+	_, _, ok = prof.Sample(5, 0)
+	assert.False(t, ok)
+}

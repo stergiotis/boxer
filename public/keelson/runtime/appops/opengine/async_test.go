@@ -233,3 +233,89 @@ func TestASettlementClaimsOnlyItsDeclaredWrites(t *testing.T) {
 	assert.Equal(t, opwire.WriterPerson, otherWriter)
 	assert.Equal(t, "task:t", eng.Writer("runs"))
 }
+
+// undoEngine is workEngine with a runs resource undo can put back.
+func undoEngine(t *testing.T) (w *work, eng *Engine, frame func()) {
+	t.Helper()
+	set := workSet()
+	set.Restorable("runs", func(w *work, v any) (ok bool) {
+		n, ok := v.(int)
+		if ok {
+			w.runs = n
+		}
+		return
+	})
+	w = &work{}
+	eng = New(context.Background(), set.Catalog(), set.Bind(w))
+	frame = func() {
+		eng.BeginFrame()
+		eng.ApplyQueued()
+		eng.EndFrame()
+		eng.TakeSnapshot()
+	}
+	frame()
+	return
+}
+
+// What the person changed while the command's work ran is not the command's
+// to undo, also after the work completed.
+func TestUndoOfASettledCommandKeepsThePersonsEdit(t *testing.T) {
+	for _, settleRuns := range []bool{false, true} {
+		w, eng, frame := undoEngine(t)
+		eng.Submit(t.Context(), "start", opwire.CallRequest{CallId: "c1", Writer: "task-1"})
+		frame()
+		w.runs = 42
+		frame()
+		w.done, w.settleRuns = true, settleRuns
+		frame()
+		kept := w.runs
+		require.True(t, eng.Undo("c1"))
+		frame()
+		assert.Equal(t, kept, w.runs)
+		status, _ := eng.UndoStatus("c1")
+		assert.Contains(t, status, "moved since")
+	}
+}
+
+// What the settlement's own handler changed is the command's, and its undo
+// covers it.
+func TestUndoOfASettledCommandCoversItsSettlement(t *testing.T) {
+	w, eng, frame := undoEngine(t)
+	eng.Submit(t.Context(), "start", opwire.CallRequest{CallId: "c1", Writer: "task-1"})
+	frame()
+	w.done, w.settleRuns = true, true
+	frame()
+	require.Equal(t, 2, w.runs)
+	require.True(t, eng.Undo("c1"))
+	frame()
+	assert.Equal(t, 0, w.runs)
+	status, _ := eng.UndoStatus("c1")
+	assert.Equal(t, "undone", status)
+}
+
+type phaseBracket struct{ phases []opwire.PhaseE }
+
+func (inst *phaseBracket) Begin(uint64)  {}
+func (inst *phaseBracket) End(a Applied) { inst.phases = append(inst.phases, a.Phase) }
+
+// A handler that panics closes its bracket as failed, and a call behind it
+// in the queue can still be withdrawn.
+func TestAPanickingCommandEndsItsBracketAsFailed(t *testing.T) {
+	set := appops.NewSet(func(*work) struct{} { return struct{}{} })
+	set.Resource("runs", "how many ran", func(w *work) any { return w.runs })
+	appops.Command(set, app.OperationSpec{Name: "boom", Version: 1, Summary: "panic",
+		Effect: app.OperationEffectView, Writes: []string{"runs"}, Agents: true, AnyRevision: true},
+		func(*work, app.OperationCall, appops.None) (out appops.None, err error) { panic("boom") })
+	eng := New(t.Context(), set.Catalog(), set.Bind(&work{}))
+	br := &phaseBracket{}
+	eng.SetApplyBracket(br)
+	eng.BeginFrame()
+	eng.TakeSnapshot()
+	eng.Submit(t.Context(), "boom", opwire.CallRequest{CallId: "c1"})
+	eng.Submit(t.Context(), "boom", opwire.CallRequest{CallId: "c2"})
+	require.Panics(t, eng.ApplyQueued)
+	assert.Equal(t, []opwire.PhaseE{opwire.PhaseFailed}, br.phases)
+	out, ok := eng.Cancel("c2")
+	require.True(t, ok)
+	assert.Equal(t, opwire.PhaseCancelled, out.Phase)
+}

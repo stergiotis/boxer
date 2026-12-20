@@ -572,11 +572,11 @@ func (inst *App) renderToolbar(sc *storeConn) {
 		c.Label("Target").Selectable(false).Send()
 		if c.Button(inst.ids.PrepareStr("tb-target-a"), c.Atoms().Text("A").Keep()).
 			Selected(inst.target == paneIDA).SendResp().HasPrimaryClicked() {
-			inst.target = paneIDA
+			inst.focus, inst.target = paneIDA, paneIDA
 		}
 		if c.Button(inst.ids.PrepareStr("tb-target-b"), c.Atoms().Text("B").Keep()).
 			Selected(inst.target == paneIDB).SendResp().HasPrimaryClicked() {
-			inst.target = paneIDB
+			inst.focus, inst.target = paneIDB, paneIDB
 		}
 		c.AddSpace(styletokens.GapInline(inst.density) * 2)
 		if c.Button(inst.ids.PrepareStr("tb-list"), c.Atoms().Text(icons.PhListBullets+" List").Keep()).
@@ -689,7 +689,7 @@ func (inst *App) statusLine() (s string) {
 // noBusNote says why Open in play and the copies are disabled on a host
 // that wired no bus (L4): they are requests to the window host and the
 // clipboard broker, which need the app runtime.
-const noBusNote = "no bus wired — Open in play and the copies need the app runtime"
+const noBusNote = "No bus wired — Open in play and the copies need the app runtime"
 
 // gestureOutcomes is what the open-in-play and copy tasks leave for the
 // frame: whether each is out, and the note its reply gave, taken once.
@@ -1139,8 +1139,9 @@ func entryOf(rows []fsbrowser.Entry, p string) (e fsbrowser.Entry, ok bool) {
 }
 
 // focusPane is the pane the lower tabs describe. It follows whichever pane
-// was last interacted with, including the Results pane — where target, which
-// the Mounts pane addresses, only ever names a browse pane.
+// was last interacted with or picked by the Target buttons, including the
+// Results pane — where target, which the Mounts pane addresses, only ever
+// names a browse pane.
 func (inst *App) focusPane() *pane { return &inst.panes[inst.focus] }
 
 func (inst *App) renderPreview(sc *storeConn) {

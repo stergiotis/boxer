@@ -67,6 +67,10 @@ func (inst PathPrefixClassifier) effectivePrefix() (prefix string) {
 }
 
 func (inst PathPrefixClassifier) classifyRole(sec SectionContext, mv membership.MembershipValue) (role MembershipRoleE) {
+	if mv.Kind == membership.IdentityNone {
+		role = MembershipRoleNone
+		return
+	}
 	if sec.HasUseAspect(useaspects.AspectSectionMembershipsAllPrimary) {
 		role = MembershipRolePrimary
 		return

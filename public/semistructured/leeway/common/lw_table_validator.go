@@ -89,7 +89,7 @@ func (inst *TableValidator) validateNamesTypes(names []naming.StylableName, type
 	}
 	for i, name := range names {
 		typ := types[i]
-		if !typ.IsValid() {
+		if typ == nil || !typ.IsValid() {
 			err = eb.Build().Stringer("column", name).Errorf("canonical type of column is invalid")
 			return
 		}
@@ -103,37 +103,31 @@ func (inst *TableValidator) validateTable(table *TableDesc) {
 			errs = append(errs, err)
 		}
 	}
-	addErr(inst.validateNamesTypes(table.PlainValuesNames, table.PlainValuesTypes))
-	// The plain-value attributes are co-slices keyed by name; a short companion
-	// slice slips past validateNamesTypes (which only compares names vs types)
-	// and then panics inside Normalize's co-sort swaps (review A-8).
-	n := len(table.PlainValuesNames)
-	addErr(checkCoSliceLen("plain values", "encodingHints", n, len(table.PlainValuesEncodingHints)))
-	addErr(checkCoSliceLen("plain values", "itemTypes", n, len(table.PlainValuesItemTypes)))
-	addErr(checkCoSliceLen("plain values", "valueSemantics", n, len(table.PlainValuesValueSemantics)))
-	for _, t := range table.PlainValuesEncodingHints {
-		if !t.IsValid() {
+	names := make([]naming.StylableName, len(table.PlainColumns))
+	types := make([]canonicaltypes2.PrimitiveAstNodeI, len(table.PlainColumns))
+	for i, c := range table.PlainColumns {
+		names[i] = c.Name
+		types[i] = c.CanonicalType
+	}
+	addErr(inst.validateNamesTypes(names, types))
+	for i, c := range table.PlainColumns {
+		if c.ItemType == PlainItemTypeNone || c.ItemType >= MaxPlainItemTypeExcl {
+			addErr(eb.Build().Int("index", i).Uint8("itemType", uint8(c.ItemType)).Errorf("plain value column item type is not valid"))
+		}
+		if !c.EncodingHints.IsValid() {
 			addErr(eh.Errorf("plain value column encoding hints are not valid"))
-		} else if e := encodingaspects2.CheckFamilyExclusivity(t); e != nil {
+		} else if e := encodingaspects2.CheckFamilyExclusivity(c.EncodingHints); e != nil {
 			addErr(eh.Errorf("plain value column encoding hints violate family exclusivity: %w", e))
 		}
-	}
-	for _, t := range table.PlainValuesValueSemantics {
-		if !t.IsValid() {
+		if !c.ValueSemantics.IsValid() {
 			addErr(eh.Errorf("plain value column value semantics are not valid"))
-		} else if e := valueaspects.CheckFamilyExclusivity(t); e != nil {
+		} else if e := valueaspects.CheckFamilyExclusivity(c.ValueSemantics); e != nil {
 			addErr(eh.Errorf("plain value column value semantics violate family exclusivity: %w", e))
 		}
 	}
 	inst.errors = errs
 }
 
-func checkCoSliceLen(owner string, sliceName string, want int, got int) (err error) {
-	if want != got {
-		err = eb.Build().Str("owner", owner).Str("slice", sliceName).Int("expected", want).Int("actual", got).Errorf("co-slice length mismatch")
-	}
-	return
-}
 func (inst *TableValidator) validateSection(section TaggedValuesSection) {
 	errs := inst.errors
 	addErr := func(err error) {
@@ -144,38 +138,49 @@ func (inst *TableValidator) validateSection(section TaggedValuesSection) {
 	addErr(inst.validateSectionName(section.Name))
 	if !section.UseAspects.IsValid() {
 		addErr(eb.Build().Stringer("section", section.Name).Errorf("section aspects are not valid"))
-	} else if e := useaspects2.CheckFamilyExclusivity(section.UseAspects); e != nil {
-		addErr(eb.Build().Stringer("section", section.Name).Errorf("section use aspects violate family exclusivity: %w", e))
+	} else {
+		if e := useaspects2.CheckFamilyExclusivity(section.UseAspects); e != nil {
+			addErr(eb.Build().Stringer("section", section.Name).Errorf("section use aspects violate family exclusivity: %w", e))
+		}
+		if HasStructuralUseAspects(section.UseAspects) {
+			addErr(eb.Build().Stringer("section", section.Name).
+				Errorf("structural single-membership and params-codec directives belong on TaggedValuesSection.SingleMembership / ParamsCodec, not descriptive UseAspects"))
+		}
 	}
 	// A single-membership declaration (ADR-0213) names a channel; without
 	// that channel in the section's MembershipSpec it declares a layout of a
 	// lane that does not exist.
-	if orphan := SingleMembershipSpecs(section.UseAspects) & ^section.MembershipSpec; orphan != 0 {
+	if orphan := (section.SingleMembership | SingleMembershipSpecs(section.UseAspects)) & ^section.MembershipSpec; orphan != 0 {
 		addErr(eb.Build().Stringer("section", section.Name).Stringer("channels", orphan).
 			Errorf("single-membership declaration without its membership channel — add the channel to the section's membership spec or drop the declaration"))
 	}
 	// A params-codec declaration (ADR-0233) states the encoding of the
 	// section's params blobs; without a params-bearing channel there is no
 	// blob to encode.
-	if DeclaredParamsCodec(section.UseAspects) != ParamsCodecUndeclared && section.MembershipSpec&MembershipSpecParamsBearing == 0 {
+	paramsCodec := section.ParamsCodec
+	if paramsCodec == ParamsCodecUndeclared {
+		paramsCodec = DeclaredParamsCodec(section.UseAspects)
+	}
+	if paramsCodec != ParamsCodecUndeclared && section.MembershipSpec&MembershipSpecParamsBearing == 0 {
 		addErr(eb.Build().Stringer("section", section.Name).
 			Errorf("params-codec declaration without a params-bearing membership channel — add hp, lp, mrhp or mvhp to the section's membership spec or drop the declaration"))
 	}
-	addErr(inst.validateNamesTypes(section.ValueColumnNames, section.ValueColumnTypes))
-	n := len(section.ValueColumnNames)
-	addErr(checkCoSliceLen("section "+section.Name.String(), "encodingHints", n, len(section.ValueEncodingHints)))
-	addErr(checkCoSliceLen("section "+section.Name.String(), "valueSemantics", n, len(section.ValueSemantics)))
-	for _, t := range section.ValueEncodingHints {
-		if !t.IsValid() {
+	names := make([]naming.StylableName, len(section.Columns))
+	types := make([]canonicaltypes2.PrimitiveAstNodeI, len(section.Columns))
+	for i, c := range section.Columns {
+		names[i] = c.Name
+		types[i] = c.CanonicalType
+	}
+	addErr(inst.validateNamesTypes(names, types))
+	for _, c := range section.Columns {
+		if !c.EncodingHints.IsValid() {
 			addErr(eb.Build().Stringer("section", section.Name).Errorf("section value column encoding hints are not valid"))
-		} else if e := encodingaspects2.CheckFamilyExclusivity(t); e != nil {
+		} else if e := encodingaspects2.CheckFamilyExclusivity(c.EncodingHints); e != nil {
 			addErr(eb.Build().Stringer("section", section.Name).Errorf("section value column encoding hints violate family exclusivity: %w", e))
 		}
-	}
-	for _, t := range section.ValueSemantics {
-		if !t.IsValid() {
+		if !c.ValueSemantics.IsValid() {
 			addErr(eb.Build().Stringer("section", section.Name).Errorf("section value column value semantics are not valid"))
-		} else if e := valueaspects.CheckFamilyExclusivity(t); e != nil {
+		} else if e := valueaspects.CheckFamilyExclusivity(c.ValueSemantics); e != nil {
 			addErr(eb.Build().Stringer("section", section.Name).Errorf("section value column value semantics violate family exclusivity: %w", e))
 		}
 	}

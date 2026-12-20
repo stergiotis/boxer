@@ -10,13 +10,14 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pager"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // The person's status in host chrome (ADR-0328): the control
 // names it unless Here, the list sets it, and the away log opens as one
 // card when Away ends.
 
-const tipStatus = "Your status (ADR-0328). Here: a critical decision and one left waiting too long open on their own. " +
+const tipStatus = "Your status. Here: a critical decision and one left waiting too long open on their own. " +
 	"Busy: only a critical one does. Away: nothing opens, and what arrives, leaves or is refused is kept for when you are back. " +
 	"The host sets Away after a while without input and ends it at your next input; an Away you set stays until you change it. " +
 	"Your status decides nothing and no model is told of it."
@@ -59,10 +60,13 @@ func (inst *Chrome) renderStatus(ids *c.WidgetIdStack) {
 	cur, byIdle := p.Status()
 	for range c.HoverText(tipStatus).KeepIter() {
 		for range c.HorizontalTop().KeepIter() {
+			next := cur
+			seg := selector.Segmented(ids, "attention-status", &next)
 			for _, s := range attention.AllStatuses {
-				if c.SelectableLabel(ids.PrepareStr("attention-status-"+s.String()), s == cur, statusGlyph(s)+" "+statusName(s)).SendResp().HasPrimaryClicked() && s != cur {
-					p.Set(s, time.Now())
-				}
+				seg = seg.OptionIcon(s, statusGlyph(s), statusName(s), "")
+			}
+			if seg.SendResp() && next != cur {
+				p.Set(next, time.Now())
 			}
 			if byIdle {
 				for rt := range c.RichTextLabel("set for idle time") {

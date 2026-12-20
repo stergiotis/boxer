@@ -86,11 +86,11 @@ func (inst Vec3) Norm() (n float64) {
 }
 
 // Geodetic is a WGS84 position. HeightM is above the ellipsoid, not above
-// mean sea level (ADR-0356 §SD1): a terrain model referenced to a geoid,
-// such as SRTM on EGM96, and a barometric altitude are both orthometric
-// and must be lifted by the geoid undulation before they become one of
-// these. The undulation lies within about ±100 m worldwide and varies
-// slowly, so over a region of tens of kilometres one value serves.
+// mean sea level: a terrain model referenced to a geoid, such as SRTM on
+// EGM96, and a barometric altitude are both orthometric and must be lifted by
+// the geoid undulation before they become one of these. The undulation lies
+// within about ±100 m worldwide and varies slowly, so over a region of tens
+// of kilometres one value serves.
 type Geodetic struct {
 	LatDeg  float64
 	LonDeg  float64
@@ -113,21 +113,46 @@ func GeodeticToEcef(g Geodetic) (p Vec3) {
 
 // EcefToGeodetic is the inverse of [GeodeticToEcef], to sub-millimetre
 // from the deepest trench to low Earth orbit. It iterates latitude and
-// height to a fixed point (ADR-0356 §SD5); see EXPLANATION.md.
+// height to a fixed point; see EXPLANATION.md.
 //
 // The height is evaluated as ρ·cos φ + Z·sin φ − a²/N, which, unlike
-// ρ/cos φ − N, stays well conditioned at the poles.
+// ρ/cos φ − N, stays well conditioned at the poles. Points on the polar
+// axis (ρ == 0) are handled directly: the Earth centre (0, 0, 0) maps to
+// (0°, 0°, −Wgs84SemiMajorM), and Z ≠ 0 maps to (±90°, 0°, |Z| − Wgs84SemiMinorM).
+// Inside the ellipsoid evolute (r < e²a ≈ 42.7 km from the centre) the normal
+// projection onto the ellipsoid is multi-valued; the iteration guards n + h == 0
+// and returns a finite candidate rather than NaN. Any NaN coordinate yields
+// all-NaN output.
 func EcefToGeodetic(p Vec3) (g Geodetic) {
+	if math.IsNaN(p.X) || math.IsNaN(p.Y) || math.IsNaN(p.Z) {
+		g = Geodetic{LatDeg: math.NaN(), LonDeg: math.NaN(), HeightM: math.NaN()}
+		return
+	}
 	const a = Wgs84SemiMajorM
+	const b = Wgs84SemiMinorM
 	const e2 = Wgs84EccentricitySq
 	rho := math.Hypot(p.X, p.Y)
+	if rho == 0 {
+		if p.Z == 0 {
+			g = Geodetic{LatDeg: 0, LonDeg: 0, HeightM: -a}
+		} else if p.Z > 0 {
+			g = Geodetic{LatDeg: 90, LonDeg: 0, HeightM: p.Z - b}
+		} else {
+			g = Geodetic{LatDeg: -90, LonDeg: 0, HeightM: -p.Z - b}
+		}
+		return
+	}
 	lat := math.Atan2(p.Z, rho*(1-e2))
 	h := 0.0
 	for range 16 {
 		sinLat, cosLat := math.Sincos(lat)
 		n := a / math.Sqrt(1-e2*sinLat*sinLat)
 		h = rho*cosLat + p.Z*sinLat - a*a/n
-		next := math.Atan2(p.Z, rho*(1-e2*n/(n+h)))
+		denom := n + h
+		if denom == 0 {
+			break
+		}
+		next := math.Atan2(p.Z, rho*(1-e2*n/denom))
 		done := math.Abs(next-lat) <= 1e-14
 		lat = next
 		if done {

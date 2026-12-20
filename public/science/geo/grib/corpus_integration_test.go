@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/stergiotis/boxer/public/science/geo/grib/tables"
+	"github.com/stergiotis/boxer/public/science/geo/grib/gribtest"
 )
 
 // TestCorpusMatchesTheOracleDumps walks every survey corpus under
@@ -22,7 +22,7 @@ import (
 // the dump's −9.999×10²⁰ sentinel as missing; every other sample is scanned
 // and decoded, and only a named refusal is allowed to stop a field.
 func TestCorpusMatchesTheOracleDumps(t *testing.T) {
-	root, ok := tables.CorpusDir.Lookup()
+	root, ok := gribtest.CorpusDir.Lookup()
 	if !ok || root == "" {
 		t.Skipf("%s is not set", "BOXER_GRIB_CORPUS")
 	}

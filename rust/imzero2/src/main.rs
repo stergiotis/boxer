@@ -104,22 +104,9 @@ fn start_puffin_server() {
 ///
 /// - Build with only `desktop` (the default) → eframe host.
 /// - Build with only `headless` → headless render host.
-/// - Build with only `headless_svg` → GPU-less SVG-only host.
 /// - Build with both → desktop by default; `IMZERO2_HEADLESS=1` (or `on`)
-///   selects the headless host at runtime, `IMZERO2_HEADLESS_SVG=1` the
-///   SVG-only host.
+///   selects the headless host at runtime.
 fn run_imzero2(cfg: imzero2::appconfig::AppConfig) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(feature = "headless_svg")]
-    {
-        let env_pick = std::env::var("IMZERO2_HEADLESS_SVG")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
-            .unwrap_or(false);
-        // Built alone (no other host), this is the only choice; built
-        // alongside another host, an explicit env flag selects it.
-        if env_pick || (!cfg!(feature = "desktop") && !cfg!(feature = "headless")) {
-            return imzero2::run_imzero2_svg_loop(cfg);
-        }
-    }
     #[cfg(feature = "headless")]
     {
         let env_pick = std::env::var("IMZERO2_HEADLESS")
@@ -133,22 +120,18 @@ fn run_imzero2(cfg: imzero2::appconfig::AppConfig) -> Result<(), Box<dyn std::er
     {
         imzero2::run_imzero2_main_loop(cfg).map_err(Into::into)
     }
-    #[cfg(all(
-        not(feature = "desktop"),
-        any(feature = "headless", feature = "headless_svg")
-    ))]
+    #[cfg(all(not(feature = "desktop"), feature = "headless"))]
     {
-        // Without `desktop`, the `headless` or `headless_svg` branch above
-        // always returns.
+        // Without `desktop`, the `headless` branch above always returns.
         unreachable!("no host feature matched");
     }
-    #[cfg(not(any(feature = "desktop", feature = "headless", feature = "headless_svg")))]
+    #[cfg(not(any(feature = "desktop", feature = "headless")))]
     {
         // A `browser`-only build: the lib.rs guard accepts it because the
         // feature is a host, but that host is a wasm32 library driven by a
         // JS worker (build_rust_browser.sh), not a loop this binary can run.
         let _ = cfg;
-        Err("this imzero2 binary has no native host: build it with the `desktop`, `headless` or `headless_svg` feature; `browser` builds the wasm32 library (build_rust_browser.sh)".into())
+        Err("this imzero2 binary has no native host: build it with the `desktop` or `headless` feature; `browser` builds the wasm32 library (build_rust_browser.sh)".into())
     }
 }
 

@@ -1,6 +1,7 @@
 package textmetrics
 
 import (
+	"math"
 	"testing"
 	"unicode/utf8"
 
@@ -180,4 +181,88 @@ func TestRowHeightIsAWholePixel(t *testing.T) {
 	require.InDelta(t, 14, m.RowHeight(1), 1e-5)
 	require.InDelta(t, 14.5, m.RowHeight(2), 1e-5)
 	require.InDelta(t, 14, m.RowHeight(0), 1e-5)
+}
+
+func TestInvalidUTF8DoesNotPanicInElide(t *testing.T) {
+	SetMeasurer(nil)
+	bad := "ab\xffcd"
+	var l Line
+	Shape(bad, Proportional(12), &l)
+	require.Equal(t, len(bad), l.Clusters[len(l.Clusters)-1].End)
+	_ = Elide(bad, 20, Proportional(12))
+}
+
+func TestRTLFitAndAdvanceToPosition(t *testing.T) {
+	// Visual order left-to-right for 3 RTL glyphs of 2 bytes each:
+	// bytes [4:6] at X=0..10, [2:4] at X=10..20, [0:2] at X=20..30.
+	l := Line{
+		Text:  "אבג",
+		Width: 30,
+		Clusters: []Cluster{
+			{Start: 4, End: 6, X: 0, Advance: 10},
+			{Start: 2, End: 4, X: 10, Advance: 10},
+			{Start: 0, End: 2, X: 20, Advance: 10},
+		},
+	}
+	require.Equal(t, 4, l.Fit(22), "logical prefix [0:4] fits in 22pt (two 10pt clusters)")
+	require.Equal(t, 2, l.Fit(12))
+	require.Equal(t, 6, l.AdvanceToPosition(2), "left half of visual-left RTL cluster maps to logical End")
+	require.Equal(t, 4, l.AdvanceToPosition(8), "right half of visual-left RTL cluster maps to logical Start")
+	require.Equal(t, 0, l.AdvanceToPosition(100), "past right edge of RTL line clamps to logical start 0")
+}
+
+func TestBidiBoundaryDoesNotMisclassifyTrailingLTRCluster(t *testing.T) {
+	// Visual order: LTR run [4:5], [5:6] followed by RTL run [2:4], [0:2].
+	// Cluster [5:6] precedes [2:4] visually, which has a smaller Start, but is
+	// not logically adjacent to it and must remain LTR.
+	l := Line{
+		Text:  "אבab",
+		Width: 40,
+		Clusters: []Cluster{
+			{Start: 4, End: 5, X: 0, Advance: 10},
+			{Start: 5, End: 6, X: 10, Advance: 10},
+			{Start: 2, End: 4, X: 20, Advance: 10},
+			{Start: 0, End: 2, X: 30, Advance: 10},
+		},
+	}
+	require.Equal(t, 5, l.AdvanceToPosition(12), "left half of trailing LTR cluster [5:6] maps to logical Start 5")
+	require.Equal(t, 6, l.AdvanceToPosition(18), "right half of trailing LTR cluster [5:6] maps to logical End 6")
+	require.Equal(t, 4, l.AdvanceToPosition(22), "left half of RTL cluster [2:4] maps to logical End 4")
+	require.Equal(t, 2, l.AdvanceToPosition(28), "right half of RTL cluster [2:4] maps to logical Start 2")
+}
+
+func TestWidthGuardsNaNAndNonPositiveSize(t *testing.T) {
+	SetMeasurer(nil)
+	require.Zero(t, Width("hello", Proportional(0)))
+	require.Zero(t, Width("hello", Proportional(-5)))
+	require.Zero(t, Width("hello", Proportional(float32(math.NaN()))))
+}
+
+// A caret and the advance it is drawn at agree in a right-to-left run, and a
+// pointer past the end of a left-to-right line is at the text's end even when
+// the line closes with such a run.
+func TestCaretRoundTripsThroughARightToLeftRun(t *testing.T) {
+	mixed := Line{
+		Text:  "ab א" + "ב",
+		Width: 50,
+		Clusters: []Cluster{
+			{Start: 0, End: 1, X: 0, Advance: 10},
+			{Start: 1, End: 2, X: 10, Advance: 10},
+			{Start: 2, End: 3, X: 20, Advance: 10},
+			{Start: 5, End: 7, X: 30, Advance: 10},
+			{Start: 3, End: 5, X: 40, Advance: 10},
+		},
+	}
+	require.Equal(t, 7, mixed.AdvanceToPosition(1000))
+	for _, adv := range []float32{0, 10, 20, 32, 42} {
+		pos := mixed.AdvanceToPosition(adv)
+		require.Equal(t, pos, mixed.AdvanceToPosition(mixed.PositionToAdvance(pos)), "advance %g", adv)
+	}
+	rtl := Line{
+		Text: "אב", Width: 20,
+		Clusters: []Cluster{{Start: 2, End: 4, X: 0, Advance: 10}, {Start: 0, End: 2, X: 10, Advance: 10}},
+	}
+	require.InDelta(t, 20, rtl.PositionToAdvance(0), 1e-4)
+	require.InDelta(t, 10, rtl.PositionToAdvance(2), 1e-4)
+	require.InDelta(t, 0, rtl.PositionToAdvance(4), 1e-4)
 }

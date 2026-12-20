@@ -76,10 +76,13 @@ type Store[D any] struct {
 	family  FamilyI[D]
 	storage app.StorageI
 
-	// mu serialises saves, and guards stored: the slugs this store minted
-	// this boot.
+	// mu serialises saves and deletes, and guards stored (slugs currently
+	// persisted and live) and minted (slugs whose manifests this store
+	// registered in reg this boot, retained across Delete because app.Registry
+	// is append-only).
 	mu     sync.Mutex
 	stored map[string]struct{}
+	minted map[string]struct{}
 }
 
 // New builds a store over storage without loading it. Call [Store.Load]
@@ -100,7 +103,7 @@ func New[D any](cfg Config, reg *app.Registry, storage app.StorageI, family Fami
 		return nil, err
 	}
 	inst = &Store[D]{cfg: cfg, log: logger.With().Str("store", cfg.Noun).Logger(), reg: reg, family: family, storage: storage,
-		stored: make(map[string]struct{}, 4)}
+		stored: make(map[string]struct{}, 4), minted: make(map[string]struct{}, 4)}
 	return
 }
 
@@ -144,6 +147,7 @@ func (inst *Store[D]) mintLocked(slug string, id app.AppIdT, def D) (err error) 
 		return
 	}
 	inst.stored[slug] = struct{}{}
+	inst.minted[slug] = struct{}{}
 	if inst.cfg.Catalog != nil {
 		if rErr := inst.cfg.Catalog.Record(id, inst.cfg.Kind, slug); rErr != nil {
 			// The document is minted and opens; only its provenance is unsaid.
@@ -170,7 +174,8 @@ func (inst *Store[D]) Save(ctx context.Context, slug string, doc []byte) (def D,
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	_, replaced = inst.stored[slug]
-	if _, registered := inst.reg.LookupManifest(id); registered && !replaced {
+	_, mintedBefore := inst.minted[slug]
+	if _, registered := inst.reg.LookupManifest(id); registered && !mintedBefore {
 		err = eb.Build().Str("slug", slug).Str("store", inst.cfg.Noun).
 			Errorf("the slug collides with a committed document, and committed documents win; choose another")
 		return
@@ -183,8 +188,11 @@ func (inst *Store[D]) Save(ctx context.Context, slug string, doc []byte) (def D,
 		err = eh.Errorf("persist index: %w", err)
 		return
 	}
-	if replaced {
+	if mintedBefore {
 		err = inst.family.Replace(def)
+		if err == nil {
+			inst.stored[slug] = struct{}{}
+		}
 	} else {
 		err = inst.mintLocked(slug, id, def)
 	}
@@ -222,6 +230,36 @@ func (inst *Store[D]) Read(ctx context.Context, slug string) (doc []byte, found 
 	return inst.storage.Get(ctx, inst.cfg.KeyPrefix+slug)
 }
 
+// Delete removes a stored document from persistent storage, its slug index,
+// and this boot's stored set. Deleting a slug that is not stored returns
+// deleted=false, err=nil.
+func (inst *Store[D]) Delete(ctx context.Context, slug string) (deleted bool, err error) {
+	if !appbook.SlugPattern.MatchString(slug) {
+		return false, nil
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	_, inMem := inst.stored[slug]
+	_, onDisk, err := inst.storage.Get(ctx, inst.cfg.KeyPrefix+slug)
+	if err != nil {
+		err = eh.Errorf("read document before delete: %w", err)
+		return false, err
+	}
+	if !inMem && !onDisk {
+		return false, nil
+	}
+	if err = inst.storage.Delete(ctx, inst.cfg.KeyPrefix+slug); err != nil {
+		err = eh.Errorf("delete document: %w", err)
+		return false, err
+	}
+	if err = inst.removeFromIndex(ctx, slug); err != nil {
+		err = eh.Errorf("update index after delete: %w", err)
+		return false, err
+	}
+	delete(inst.stored, slug)
+	return true, nil
+}
+
 // index is the persisted slug list. The storage has no listing, so the
 // index is kept beside the documents, newline-joined: a slug holds no
 // newline.
@@ -249,6 +287,21 @@ func (inst *Store[D]) addToIndex(ctx context.Context, slug string) (err error) {
 	slugs = append(slugs, slug)
 	slices.Sort(slugs)
 	return inst.storage.Set(ctx, inst.cfg.IndexKey, []byte(strings.Join(slugs, "\n")))
+}
+
+// removeFromIndex removes slug from the persisted index if present.
+func (inst *Store[D]) removeFromIndex(ctx context.Context, slug string) (err error) {
+	slugs, err := inst.index(ctx)
+	if err != nil || !slices.Contains(slugs, slug) {
+		return
+	}
+	filtered := make([]string, 0, len(slugs)-1)
+	for _, s := range slugs {
+		if s != slug {
+			filtered = append(filtered, s)
+		}
+	}
+	return inst.storage.Set(ctx, inst.cfg.IndexKey, []byte(strings.Join(filtered, "\n")))
 }
 
 // IsNotADocument reports whether err is a family's answer for a text that

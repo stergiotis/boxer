@@ -7,7 +7,8 @@
 // the bridge's own time and the wall time.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { loadHost, loadStub, runArm, startReactor } from '../../../../public/thestack/imzero2/browserhost/web/bridge.mjs';
+import { loadHost, makeQueue, makeWasi, startReactor, wasiImportsFor } from '../../../../public/thestack/imzero2/browserhost/web/bridge.mjs';
+import { loadStub, runArm } from './trial_bridge.mjs';
 
 const args = process.argv.slice(2);
 const opt = {};
@@ -58,7 +59,7 @@ if (opt.reactor) {
   const st = r.stats();
   out = { result: line ? JSON.parse(line.slice(7)) : null, stub: st.stub, bridge: st.bridge, wallMs: performance.now() - t0 };
 } else {
-  out = await runArm({ target: opt.target, goBytes, stub, argv, GoCtor, log: (l) => { if (!l.startsWith('RESULT ')) process.stderr.write(l + '\n'); } });
+  out = await runArm({ target: opt.target, goBytes, stub, argv, GoCtor, bridge: { makeQueue, makeWasi, wasiImportsFor }, log: (l) => { if (!l.startsWith('RESULT ')) process.stderr.write(l + '\n'); } });
 }
 const host = opt.host ? { ...out.stub, meshFrames, meshBytes, meshLast, meshKinds, firstFrameBytes, lastError: stub.lastError() } : undefined;
 process.stdout.write('ARM ' + JSON.stringify({ result: out.result, stub: opt.host ? undefined : out.stub, host, bridge: out.bridge, wallMs: out.wallMs }) + '\n');

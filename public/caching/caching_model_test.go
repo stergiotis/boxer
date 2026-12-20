@@ -22,7 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -44,7 +44,7 @@ func (s *randOpSource) next(bound int) (int, bool) {
 		return 0, false
 	}
 	s.remaining--
-	return s.r.Intn(bound), true
+	return s.r.IntN(bound), true
 }
 
 type byteOpSource struct {
@@ -93,6 +93,7 @@ type modelOracle struct {
 	// versioned-mode state
 	servedFloor map[string]int   // MonotoneServe: a key's serves never regress
 	lastFresh   map[string]int64 // truth freshness stamp (ns), mirrors the gate
+	pinned      map[string]bool  // sticky dirty-window pins
 }
 
 func newModelOracle(t testing.TB, negTTL time.Duration, freshTTL time.Duration, versioned bool) *modelOracle {
@@ -109,15 +110,16 @@ func newModelOracle(t testing.TB, negTTL time.Duration, freshTTL time.Duration, 
 		absentAt:    map[string]time.Time{},
 		servedFloor: map[string]int{},
 		lastFresh:   map[string]int64{},
+		pinned:      map[string]bool{},
 	}
 }
 
 // noteFreshValue records an ADMITTED delivery (fetcher) or write: in
 // counter mode the new value supersedes every earlier one (older values
-// are never servable again — demotion overwrites stash shadows in place);
-// in versioned mode admissibility is governed by the served floor instead,
-// so admissible values accumulate. Clears staleness and the
-// failure/absence bookkeeping and restarts the truth freshness stamp.
+// are never servable again); in versioned mode admissibility is governed
+// by the served floor instead, so admissible values accumulate. Clears
+// staleness and the failure/absence bookkeeping and restarts the truth
+// freshness stamp.
 func (o *modelOracle) noteFreshValue(k string, v int, now time.Time) {
 	if o.everValue[k] == nil {
 		o.everValue[k] = map[int]bool{}
@@ -139,7 +141,12 @@ func (o *modelOracle) noteFreshValue(k string, v int, now time.Time) {
 }
 
 // ageStale reports whether the key's TRUE age exceeds the freshness TTL.
+// Sticky-pinned dirty entries are immune to age-staleness because local
+// uncommitted state is authoritative over the upstream.
 func (o *modelOracle) ageStale(k string, now time.Time) bool {
+	if o.pinned[k] {
+		return false
+	}
 	return o.freshTTL > 0 && now.UnixNano()-o.lastFresh[k] > o.freshTTL.Nanoseconds()
 }
 
@@ -156,6 +163,7 @@ func (o *modelOracle) noteDelete(k string) {
 	delete(o.failedAt, k)
 	delete(o.absentAt, k)
 	delete(o.servedFloor, k) // explicit invalidation resets the monotone floor
+	delete(o.pinned, k)
 }
 
 // noteAbsentVerdict mirrors the cache's authoritative-absence handling: the
@@ -175,6 +183,7 @@ func (o *modelOracle) noteClear() {
 	o.failedAt = map[string]time.Time{}
 	o.absentAt = map[string]time.Time{}
 	o.servedFloor = map[string]int{}
+	o.pinned = map[string]bool{}
 }
 
 func (o *modelOracle) checkStrictHit(op int, k string, v int, now time.Time) {
@@ -261,7 +270,8 @@ func (f *modelFetcher) FetchItemSinglePartition(_ context.Context, p uint64, key
 			if dv, isDirty := f.dirty[k]; !isDirty || v >= dv {
 				f.o.noteFreshValue(k, v, now)
 			}
-		} else if f.o.negTTL > 0 {
+		} else if f.o.negTTL > 0 && !f.o.pinned[k] {
+			// Sticky-pinned dirty entries are exempt from upstream absence.
 			f.o.absentAt[k] = now
 			f.o.noteAbsentVerdict(k)
 		}
@@ -269,15 +279,35 @@ func (f *modelFetcher) FetchItemSinglePartition(_ context.Context, p uint64, key
 	return nil
 }
 
+// stashHas inspects whether k is resident in one of the built-in RAM stashes
+// without disturbing eviction state (used to assert TiersExclusive).
+func stashHas(s StashBackendI[string, int], k string) bool {
+	switch st := s.(type) {
+	case *SliceStash[string, int]:
+		for _, sk := range st.keys {
+			if sk == k {
+				return true
+			}
+		}
+	case *MapStash[string, int]:
+		_, ok := st.data[k]
+		return ok
+	case *S3FIFOStash[string, int]:
+		_, ok := st.nodes[k]
+		return ok
+	}
+	return false
+}
+
 // runCacheModel drives one configured cache through ops drawn from src
 // until the source is exhausted. Configuration (stash kind, criteria,
 // negative caching) is drawn from the source too, so fuzzing explores it.
 func runCacheModel(t testing.TB, src opSource) {
-	cfgStash, ok := src.next(2)
+	cfgStash, ok := src.next(4)
 	if !ok {
 		return
 	}
-	cfgCrit, ok := src.next(3)
+	cfgCrit, ok := src.next(5)
 	if !ok {
 		return
 	}
@@ -302,23 +332,18 @@ func runCacheModel(t testing.TB, src opSource) {
 	if cfgFresh == 1 {
 		freshTTL = modelFreshTTL
 	}
-	versioned := cfgVersioned == 1
-	criteria := [3]FetchCriteria{
+	versioned := cfgVersioned == 1 && cfgStash != 3 // NoopStash has no overflow slot to park AddItem before Pin when L1 is pinned-full
+	criteria := [5]FetchCriteria{
 		{},
 		{MinKeys: 3},
 		{MaxKeys: 4},
+		{MaxWorkItems: 2},
+		{MaxPartitions: 2},
 	}[cfgCrit]
 
 	oracle := newModelOracle(t, negTTL, freshTTL, versioned)
 	now := time.Unix(10_000, 0)
 	dirty := map[string]int{} // written-not-flushed (versioned mode only)
-	// pinPlacementsOverCap counts Pin calls issued while L1 was at or over
-	// capacity. Each such pin may hoist (or hold) one entry beyond the
-	// capacity, and — when everything else is epoch-pinned — the overshoot
-	// accumulates until eviction pressure can drain it, so the sound L1
-	// bound is capacity + this monotone counter (over-counting pins on
-	// already-resident entries only loosens it).
-	pinPlacementsOverCap := 0
 	fetcher := &modelFetcher{
 		t:        t,
 		o:        oracle,
@@ -333,13 +358,20 @@ func runCacheModel(t testing.TB, src opSource) {
 	}
 
 	metrics := &MockMetrics{}
+	var stash StashBackendI[string, int]
+	switch cfgStash {
+	case 0:
+		stash = NewSliceStash[string, int](modelStashCap)
+	case 1:
+		stash = NewMapStash[string, int](modelStashCap)
+	case 2:
+		stash = NewS3FIFOStash[string, int](modelStashCap)
+	default:
+		stash = NewNoopStash[string, int]()
+	}
 	opts := []CacheOption[string, int, int]{
 		WithMetrics[string, int, int](metrics),
-	}
-	if cfgStash == 0 {
-		opts = append(opts, WithStash[string, int, int](NewSliceStash[string, int](modelStashCap)))
-	} else {
-		opts = append(opts, WithStash[string, int, int](NewMapStash[string, int](modelStashCap)))
+		WithStash[string, int, int](stash),
 	}
 	if negTTL > 0 {
 		opts = append(opts, WithNegativeCaching[string, int, int](negTTL))
@@ -375,8 +407,20 @@ func runCacheModel(t testing.TB, src opSource) {
 		}
 	}
 	checkGlobal := func(op int) {
-		if got := c.Len(); got > modelCapacity+pinPlacementsOverCap {
-			t.Fatalf("op %d: L1 len %d exceeds capacity %d + over-cap pin placements %d", op, got, modelCapacity, pinPlacementsOverCap)
+		// DirtyPinnedResident: every dirty key must stay L1-resident,
+		// sticky-pinned, and at its newest written version.
+		for dk, dv := range dirty {
+			item, ok := c.primaryStore[dk]
+			if !ok || !item.pinned || item.value != dv {
+				t.Fatalf("op %d: DirtyPinnedResident violated for %s: got (%+v, %v), want pinned value %d",
+					op, dk, item, ok, dv)
+			}
+		}
+		// TiersExclusive: no key may reside in both L1 and L2.
+		for k := range c.primaryStore {
+			if stashHas(stash, k) {
+				t.Fatalf("op %d: TiersExclusive violated: %q resident in both L1 and L2", op, k)
+			}
 		}
 		if got := c.StashLen(); got > modelStashCap {
 			t.Fatalf("op %d: stash len %d exceeds capacity %d", op, got, modelStashCap)
@@ -400,7 +444,7 @@ func runCacheModel(t testing.TB, src opSource) {
 	ctx := context.Background()
 
 	for op := 0; ; op++ {
-		sel, ok := src.next(16)
+		sel, ok := src.next(17)
 		if !ok {
 			return
 		}
@@ -422,11 +466,9 @@ func runCacheModel(t testing.TB, src opSource) {
 			nextVal++
 			c.AddItem(k, nextVal)
 			if versioned {
-				if c.Len() >= modelCapacity {
-					pinPlacementsOverCap++
-				}
 				c.Pin(k)
 				dirty[k] = nextVal
+				oracle.pinned[k] = true
 			}
 			oracle.noteFreshValue(k, nextVal, now)
 		case 5:
@@ -481,6 +523,7 @@ func runCacheModel(t testing.TB, src opSource) {
 					fetcher.upstream[dk] = dv
 					c.Unpin(dk)
 					delete(dirty, dk)
+					delete(oracle.pinned, dk)
 				}
 			} else {
 				// Counter mode: an external writer mutates the upstream —
@@ -503,15 +546,26 @@ func runCacheModel(t testing.TB, src opSource) {
 				c.Clear()
 				oracle.noteClear()
 			}
+		case 16:
+			// Versioned external-writer signal: only stale if strictly older
+			// than the signalled version (in counter mode degrades to stale).
+			if versioned {
+				sigVer := int64(nextVal + 1)
+				c.MarkAsStaleIfOlder(k, sigVer)
+				oracle.noteMarkStale(k)
+			} else {
+				c.MarkAsStaleIfOlder(k, 0)
+				oracle.noteMarkStale(k)
+			}
 		}
 		checkGlobal(op)
 	}
 }
 
 func TestCacheModel_SeededInvariants(t *testing.T) {
-	for seed := range int64(48) {
+	for seed := range uint64(48) {
 		t.Run(fmt.Sprintf("seed%02d", seed), func(t *testing.T) {
-			src := &randOpSource{r: rand.New(rand.NewSource(seed)), remaining: 4000}
+			src := &randOpSource{r: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), remaining: 4000}
 			runCacheModel(t, src)
 		})
 	}

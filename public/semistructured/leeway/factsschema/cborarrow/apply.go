@@ -40,6 +40,10 @@ func applyScalarSection[
 		EndAttribute() Sec
 	},
 ](getSec func() Sec, vals []V, s *sectionState, section string) (err error) {
+	if len(s.lr) != len(s.lrcard) {
+		return eb.Build().Str("section", section).Int("lr", len(s.lr)).Int("lrcard", len(s.lrcard)).
+			Errorf("cborarrow: lr/lrcard length mismatch")
+	}
 	sec := getSec()
 	offset := 0
 	for i, kind := range s.lr {
@@ -55,13 +59,17 @@ func applyScalarSection[
 		}
 		offset += card
 	}
+	if offset != len(vals) {
+		return eb.Build().Str("section", section).Int("consumed", offset).Int("len(val)", len(vals)).
+			Errorf("cborarrow: surplus values not consumed by lrcard")
+	}
 	sec.EndSection()
 	return
 }
 
 // applyArraySection drives sections whose value column is non-scalar
-// (homogeneous-array / set). Each attribute holds `countsPerAttr[i]`
-// values fed via AddToContainer; one attribute per kind in `lr`.
+// (homogeneous-array / set). Each attribute i holds `countsPerAttr[i]`
+// values fed via AddToContainer and `lrcard[i]` memberships from `lr`.
 func applyArraySection[
 	V any,
 	Ent any,
@@ -81,14 +89,20 @@ func applyArraySection[
 	}
 	sec := getSec()
 	offset := 0
-	for i, kind := range s.lr {
-		n := int(s.countsPerAttr[i])
+	lrOff := 0
+	for i, cnt := range s.countsPerAttr {
+		n := int(cnt)
 		ia := sec.BeginAttribute()
 		for j := range n {
 			ia.AddToContainer(vals[offset+j])
 		}
-		ia.AddMembershipLowCardRef(kind).EndAttribute()
+		card := int(s.lrcard[i])
+		for k := range card {
+			ia.AddMembershipLowCardRef(s.lr[lrOff+k])
+		}
+		ia.EndAttribute()
 		offset += n
+		lrOff += card
 	}
 	sec.EndSection()
 	return
@@ -109,6 +123,10 @@ func applyRangeSection[
 		EndAttribute() Sec
 	},
 ](getSec func() Sec, vals1 []V1, vals2 []V2, s *sectionState, section string) (err error) {
+	if len(s.lr) != len(s.lrcard) {
+		return eb.Build().Str("section", section).Int("lr", len(s.lr)).Int("lrcard", len(s.lrcard)).
+			Errorf("cborarrow: lr/lrcard length mismatch")
+	}
 	if len(vals1) != len(vals2) {
 		return eb.Build().Str("section", section).Int("len(beginIncl)", len(vals1)).Int("len(endExcl)", len(vals2)).
 			Errorf("cborarrow: range value length mismatch")
@@ -127,6 +145,10 @@ func applyRangeSection[
 			sec.BeginAttribute(vals1[offset+j], vals2[offset+j]).AddMembershipLowCardRef(kind).EndAttribute()
 		}
 		offset += card
+	}
+	if offset != len(vals1) {
+		return eb.Build().Str("section", section).Int("consumed", offset).Int("len(val)", len(vals1)).
+			Errorf("cborarrow: surplus range values not consumed by lrcard")
 	}
 	sec.EndSection()
 	return
@@ -232,15 +254,10 @@ func (inst *rowState) applyTo(b *dml.InEntityFacts) (err error) {
 // applyScalarSection / applyArraySection / applyRangeSection helpers
 // above.
 func (inst *rowState) applySection(b *dml.InEntityFacts, section string, s *sectionState) (err error) {
-	if len(s.lr) != len(s.lrcard) {
-		err = eb.Build().Str("section", section).Int("lr", len(s.lr)).Int("lrcard", len(s.lrcard)).
-			Errorf("cborarrow: lr/lrcard length mismatch")
-		return
-	}
-	// Sections with empty lr are wire-aligned no-ops: the producer
-	// didn't touch this section so beginSection ran but no attribute
+	// Sections with empty lr and empty lrcard are wire-aligned no-ops: the
+	// producer didn't touch this section so beginSection ran but no attribute
 	// did. Skip the dml dispatch entirely.
-	if len(s.lr) == 0 {
+	if len(s.lr) == 0 && len(s.lrcard) == 0 && len(s.countsPerAttr) == 0 {
 		return
 	}
 	switch section {
@@ -306,13 +323,28 @@ func (inst *rowState) applySection(b *dml.InEntityFacts, section string, s *sect
 }
 
 // validateArrayShape factors out the per-section bounds checks for
-// non-scalar sections. The wire must declare a per-attribute count
-// (lr / countsPerAttr same length) and the flat value array must
-// hold sum(counts) elements.
+// non-scalar sections. The wire must declare one lrcard and one element
+// count per attribute (len(lrcard) == len(countsPerAttr)), sum(lrcard)
+// must equal len(lr), and the flat value array must hold exactly
+// sum(countsPerAttr) elements.
 func validateArrayShape(s *sectionState, section string, valLen int) (err error) {
-	if len(s.lr) != len(s.countsPerAttr) {
-		err = eb.Build().Str("section", section).Int("lr", len(s.lr)).Int("counts", len(s.countsPerAttr)).
-			Errorf("cborarrow: lr / countsPerAttr length mismatch")
+	if len(s.lrcard) != len(s.countsPerAttr) {
+		err = eb.Build().Str("section", section).Int("lrcard", len(s.lrcard)).Int("counts", len(s.countsPerAttr)).
+			Errorf("cborarrow: lrcard / countsPerAttr length mismatch")
+		return
+	}
+	lrRemaining := uint64(len(s.lr))
+	for i, c := range s.lrcard {
+		if c > lrRemaining {
+			err = eb.Build().Str("section", section).Int("attr_idx", i).Uint64("lrcard", c).Uint64("remaining", lrRemaining).Int("len(lr)", len(s.lr)).
+				Errorf("cborarrow: lrcard sum exceeds lr length")
+			return
+		}
+		lrRemaining -= c
+	}
+	if lrRemaining != 0 {
+		err = eb.Build().Str("section", section).Uint64("surplus", lrRemaining).Int("len(lr)", len(s.lr)).
+			Errorf("cborarrow: surplus lr memberships not consumed by lrcard")
 		return
 	}
 	// Subtract from the remaining length in uint64: summing wire
@@ -325,6 +357,11 @@ func validateArrayShape(s *sectionState, section string, valLen int) (err error)
 			return
 		}
 		remaining -= c
+	}
+	if remaining != 0 {
+		err = eb.Build().Str("section", section).Uint64("surplus", remaining).Int("len(val)", valLen).
+			Errorf("cborarrow: surplus values not consumed by countsPerAttr")
+		return
 	}
 	return
 }

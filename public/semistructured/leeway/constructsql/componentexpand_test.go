@@ -257,13 +257,47 @@ func TestCteOrSubqueryHidingTheTableIsRefused(t *testing.T) {
 }
 
 func TestBadArgumentsAreRefused(t *testing.T) {
-	_, err := expand(t, "SELECT LW_COMPONENT('SysMem', 'extra') FROM boxer.facts")
+	_, err := expand(t, "SELECT LW_COMPONENT('SysMem', f, 'extra') FROM boxer.facts f")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exactly one argument")
+	assert.Contains(t, err.Error(), "takes one argument")
+
+	_, err = expand(t, "SELECT LW_COMPONENT('SysMem', 'nope') FROM boxer.facts")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not match any table")
 
 	_, err = expand(t, "SELECT LW_COMPONENT(7) FROM boxer.facts")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "quoted name, not a number")
+}
+
+func TestQualifiedComponentInJoin(t *testing.T) {
+	r := componentsql.NewRegistry()
+	require.NoError(t, r.Register(componentsql.Set{
+		Store: "Test",
+		Table: "boxer.facts",
+		Kinds: map[string]componentsql.Artefacts{
+			"SysMem": {
+				Presence:   `has("tv:u64:lr", 10)`,
+				Validator:  `countEqual("tv:u64:lr", 10) = 1`,
+				Filter:     `has("tv:u64:lr", 10) AND countEqual("tv:u64:lr", 10) = 1`,
+				Projection: `CAST(tuple("tv:u64:value"), 'Tuple(TotalBytes UInt64)')`,
+			},
+			"SysCpu": {
+				Presence:   `has("tv:f64:lr", 20)`,
+				Validator:  `countEqual("tv:f64:lr", 20) = 1`,
+				Filter:     `has("tv:f64:lr", 20) AND countEqual("tv:f64:lr", 20) = 1`,
+				Projection: `CAST(tuple("tv:f64:value"), 'Tuple(Load Float64)')`,
+			},
+		},
+	}))
+	out, err := constructsql.ComponentExpandPass(r, "boxer").Run(
+		`SELECT LW_COMPONENT('SysMem', m), LW_COMPONENT('SysCpu', c) FROM boxer.facts AS m INNER JOIN boxer.facts AS c ON m."id" = c."id"`,
+	)
+	require.NoError(t, err)
+	assert.Contains(t, out, `m."tv:u64:value"`)
+	assert.Contains(t, out, `c."tv:f64:value"`)
+	assert.Contains(t, out, `has(m."tv:u64:lr", 10)`)
+	assert.Contains(t, out, `has(c."tv:f64:lr", 20)`)
 }
 
 // The default database resolves an unqualified FROM, so a statement written

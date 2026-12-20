@@ -128,77 +128,14 @@ if (capture_keys_mask != 0 || capture_chord_mask != 0) && ` + respExpr + `.has_f
         vertical_arrows: ` + maskBitExpr(keycodes.ArrowUp, keycodes.ArrowDown) + `,
         escape: ` + maskBitExpr(keycodes.Escape) + `,
     }));
-    let mods_now = ui.input(|inp| inp.modifiers);
-    let mods_byte = (mods_now.shift as u8)
-        | ((mods_now.ctrl as u8) << 1)
-        | ((mods_now.alt as u8) << 2)
-        | ((mods_now.command as u8) << 3);
-    // Collect first, mutate after: consuming inside the read closure would
-    // borrow the input state twice.
-    //
-    // A release is taken only by a widget that asked for edges (ADR-0279
-    // §SD1); every event carries its edge byte, bit 0 down and bit 1 an
-    // auto-repeat press.
-    // A plain hit (mask) is removed from the queue whatever its modifiers,
-    // the SD5 contract; a chord hit (ADR-0334 §SD7) is removed only for the
-    // event whose own modifiers matched, so the same letter without the
-    // command modifier stays in the queue for whoever types it.
-    let mut hits: Vec<(egui::Key, bool, u8, u8, Option<egui::Modifiers>)> = Vec::new();
-    ui.input(|inp| {
-        for ev in &inp.events {
-            if let egui::Event::Key { key, pressed, repeat, modifiers, .. } = ev {
-                if !*pressed && !capture_key_edges {
-                    continue;
-                }
-                let code = crate::imzero2::keycodes::imzero_key_code(*key);
-                if code == 0 {
-                    continue;
-                }
-                let edges = (*pressed as u8) | ((*repeat as u8) << 1);
-                if (capture_keys_mask & (1u64 << code)) != 0 {
-                    hits.push((*key, *pressed, code, edges, None));
-                } else if (capture_chord_mask & (1u64 << code)) != 0
-                    && crate::imzero2::keychord::chord_matches(modifiers, capture_chord_mods)
-                {
-                    hits.push((*key, *pressed, code, edges, Some(*modifiers)));
-                }
-            }
-        }
-    });
-    let captured_any = !hits.is_empty();
-    for (key, pressed, code, edges, chord_mods) in hits {
-        // Remove it from the queue so nothing downstream also acts on it.
-        ui.input_mut(|inp| {
-            inp.events.retain(|ev| !matches!(ev,
-                egui::Event::Key { key: k, pressed: p, modifiers: m, .. }
-                    if *k == key && *p == pressed && chord_mods.is_none_or(|cm| cm == *m)));
-        });
-        let reported_mods = chord_mods
-            .map(|m| crate::imzero2::keychord::mods_byte(&m))
-            .unwrap_or(mods_byte);
-        self.r26_key_capture_push(` + idExpr + `, code, reported_mods, edges);
-    }
-    if captured_any {
-        // A capture is only half a keypress. R26 is read back at the END of
-        // this frame, so the Go side cannot act on it until it builds the
-        // NEXT one — and the keypress that would have asked for that frame
-        // has just been consumed here. Under a reactive cadence (ADR-0062)
-        // an idle window builds no frame of its own, so the capture sits
-        // unfetched and prepare_next_frame drops it one frame later, logging
-        // the "consumed but not fetched" warning: the widget ate the key and
-        // nothing acted on it.
-        //
-        // Requested on the CURRENT viewport, which is the one whose widget
-        // captured the key — a hosted window is its own viewport and does not
-        // repaint because the root did.
-        //
-        // Necessary but not sufficient on its own: this delivers the key that
-        // was pressed, while a consumer holding the keyboard still wants a
-        // repaint cadence of its own so the NEXT press finds a live window
-        // (measured in a downstream image viewer: three arrows moved one cell
-        // with this alone, three with a 50 ms poll beside it).
-        ui.ctx().request_repaint();
-    }
+    self.capture_keys_from_ctx(
+        ui.ctx(),
+        ` + idExpr + `,
+        capture_keys_mask,
+        capture_chord_mask,
+        capture_chord_mods,
+        capture_key_edges,
+    );
 }
 `
 }
@@ -236,38 +173,33 @@ self.io.write_plain_u8h(len, self.r26_key_capture_edges.drain(..))?;
 func definitionsKeys() (nodes []*ir.ProceduralNode) {
 	nodes = make([]*ir.ProceduralNode, 0, 2)
 
-	// requestFocus — ADR-0177 SD7. Moves egui's keyboard focus to a widget that
-	// registered itself focusable via `.Focusable()`. On any other id this
-	// silently does nothing, which is the trap SD7 exists to name: the id must
-	// be one egui knows, and the only imzero2 ids egui knows are the ones
-	// `.Focusable()`'s interact rect registered.
+	// requestFocus — moves egui's keyboard focus to a widget identified by id,
+	// handling both focusable frames/consoles (`imzero-focus` salted id) and
+	// widgets registered directly under their bare id (such as TextEdit). On an
+	// id egui does not know it does nothing, and nothing says so.
 	//
 	// One-shot: call it on the frame you want focus to move, not every frame.
 	// Re-requesting every frame would pin focus and make the widget impossible
 	// to Tab out of.
 	//
 	// Goes through {{EguiContext}}, NOT the outer Ui. Focus lives in Memory,
-	// which hangs off the Context, so a Ui is not needed — and reaching it as
-	// `ui.ctx()` means gating the body on `u.is_some()`, which turns every
-	// dispatch where the interpreter holds no Ui into a SILENT no-op. That is
-	// the same class of failure as SD7's id mismatch: nothing logs, focus
-	// simply never moves. The Context parameter is never optional, so this form
-	// cannot be skipped.
+	// which hangs off the Context; gating the body on the Ui would turn every
+	// dispatch where the interpreter holds none into a silent no-op.
 	nodes = append(nodes, idl.NewProceduralNode("requestFocus").WithEffect(ir.EffectLocal).
 		AddArguments(idl.NewArgumentsBuilder().PlainArg("id", ctabb.U64).Build()).
 		WithApplyCodeClientRust(rustClientCode(`
-					{{EguiContext}}.memory_mut(|m| m.request_focus(`+focusIdExpr("id")+`));
+					self.request_focus_by_id({{EguiContext}}, id);
 `)).
 		Build())
 
-	// surrenderFocus — the other half, and not in the ADR's M0 list. It is here
-	// because without it a widget that takes focus on click has no way to give
-	// it back on Escape, and the alternative a caller would reach for (request
-	// focus on some other id) needs an id it may not have.
+	// surrenderFocus — releases keyboard focus from a widget identified by id,
+	// matching both focusable frames/consoles and bare-id widgets (TextEdit).
+	// Without it a widget that takes focus on click has no way to give it back
+	// on Escape, short of asking for an id it may not have.
 	nodes = append(nodes, idl.NewProceduralNode("surrenderFocus").WithEffect(ir.EffectLocal).
 		AddArguments(idl.NewArgumentsBuilder().PlainArg("id", ctabb.U64).Build()).
 		WithApplyCodeClientRust(rustClientCode(`
-					{{EguiContext}}.memory_mut(|m| m.surrender_focus(`+focusIdExpr("id")+`));
+					self.surrender_focus_by_id({{EguiContext}}, id);
 `)).
 		Build())
 	return

@@ -49,7 +49,7 @@ func (f *strictModel) Complete(_ context.Context, req openaichat.CompletionReque
 		return openaichat.CompletionResponse{}, fmt.Errorf("HTTP 400 the request exceeds the context: %w", openaichat.ErrBadRequest)
 	}
 	f.taken = append(f.taken, req)
-	if req.Messages[0].Content != partsInstruction {
+	if req.Messages[0].Content != summariserPartsNote {
 		return openaichat.CompletionResponse{Content: "ok", FinishReason: "stop", InputTokens: int32(in), OutputTokens: 1}, nil
 	}
 	f.parts++

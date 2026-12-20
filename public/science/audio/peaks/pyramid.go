@@ -1,6 +1,7 @@
 package peaks
 
 import (
+	"math"
 	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -21,9 +22,9 @@ const (
 	MaxPyramidBytes int64 = 1 << 32
 )
 
-// Pyramid is a multi-resolution min/max summary of one audio signal
-// (ADR-0208 §SD2). Build it with [NewPyramid], [Build] or [ReadFrom];
-// the zero value carries no arrays and answers nothing useful.
+// Pyramid is a multi-resolution min/max summary of one audio signal. Build it
+// with [NewPyramid], [Build] or [ReadFrom]; the zero value carries no arrays
+// and answers nothing useful.
 //
 // One goroutine builds while any number read; see the package
 // documentation for the contract.
@@ -43,8 +44,8 @@ type Pyramid struct {
 	framesPerBin []int64
 
 	// Builder-owned state. Only the building goroutine touches these.
-	accMin     []int8
-	accMax     []int8
+	accMin     []float32
+	accMax     []float32
 	readBuf    []float32
 	storedBins []int64
 	folded     int64
@@ -89,22 +90,33 @@ func NewPyramid(format pcm.Format, frames int64, baseBin int32) (inst *Pyramid, 
 	levels := levelsFor(frames, baseBin)
 	binCounts := make([]int64, levels)
 	framesPerBin := make([]int64, levels)
+	maxBins := MaxPyramidBytes / (2 * int64(channels))
 	totalBins := int64(0)
+	fpb := int64(baseBin)
 	for l := range int(levels) {
-		fpb := int64(baseBin) << uint(l)
+		if l > 0 {
+			if fpb > math.MaxInt64/2 {
+				return nil, eb.Build().
+					Int64("frames", frames).
+					Int32("baseBin", baseBin).
+					Int("level", l).
+					Errorf("frames per bin would overflow int64")
+			}
+			fpb <<= 1
+		}
 		framesPerBin[l] = fpb
-		binCounts[l] = ceilDiv(frames, fpb)
-		totalBins += binCounts[l]
+		bc := ceilDiv(frames, fpb)
+		if bc > maxBins-totalBins {
+			return nil, eb.Build().
+				Int64("max", MaxPyramidBytes).
+				Int64("frames", frames).
+				Uint16("channels", format.Channels).
+				Errorf("pyramid would exceed the size cap")
+		}
+		binCounts[l] = bc
+		totalBins += bc
 	}
 	bytes := totalBins * 2 * int64(channels)
-	if bytes > MaxPyramidBytes {
-		return nil, eb.Build().
-			Int64("bytes", bytes).
-			Int64("max", MaxPyramidBytes).
-			Int64("frames", frames).
-			Uint16("channels", format.Channels).
-			Errorf("pyramid would exceed the size cap")
-	}
 
 	inst = &Pyramid{
 		format:       format,
@@ -114,8 +126,8 @@ func NewPyramid(format pcm.Format, frames int64, baseBin int32) (inst *Pyramid, 
 		maxs:         make([][]int8, int(levels)*channels),
 		binCounts:    binCounts,
 		framesPerBin: framesPerBin,
-		accMin:       make([]int8, channels),
-		accMax:       make([]int8, channels),
+		accMin:       make([]float32, channels),
+		accMax:       make([]float32, channels),
 		storedBins:   make([]int64, levels),
 		baseBin:      baseBin,
 		levels:       levels,
@@ -140,23 +152,23 @@ func levelsFor(frames int64, baseBin int32) (levels int32) {
 	bins := ceilDiv(frames, int64(baseBin))
 	levels = 1
 	for bins > 1 {
-		bins = (bins + 1) / 2
+		bins = ceilDiv(bins, 2)
 		levels++
 	}
 	return levels
 }
 
 func ceilDiv(a int64, b int64) (q int64) {
-	if a <= 0 {
+	if a <= 0 || b <= 0 {
 		return 0
 	}
-	return (a + b - 1) / b
+	return (a-1)/b + 1
 }
 
 func (inst *Pyramid) resetAcc() {
 	for c := range inst.accMin {
-		inst.accMin[c] = QuantFullScale
-		inst.accMax[c] = -QuantFullScale
+		inst.accMin[c] = 1
+		inst.accMax[c] = -1
 	}
 }
 
@@ -181,15 +193,22 @@ func (inst *Pyramid) Levels() (levels int32) {
 }
 
 // FramesPerBin returns baseBin<<level. Levels outside [0, Levels()) are
-// clamped into range.
+// clamped into range. Returns 0 on a nil or zero-value Pyramid.
 func (inst *Pyramid) FramesPerBin(level int32) (frames int64) {
+	if inst == nil || len(inst.framesPerBin) == 0 {
+		return 0
+	}
 	return inst.framesPerBin[inst.clampLevel(level)]
 }
 
 // Bins returns how many bins the level was allocated, which is
 // ceil(Frames()/FramesPerBin(level)) — not how many are readable, for which
 // see [Pyramid.Query]. Levels outside [0, Levels()) are clamped into range.
+// Returns 0 on a nil or zero-value Pyramid.
 func (inst *Pyramid) Bins(level int32) (bins int64) {
+	if inst == nil || len(inst.binCounts) == 0 {
+		return 0
+	}
 	return inst.binCounts[inst.clampLevel(level)]
 }
 

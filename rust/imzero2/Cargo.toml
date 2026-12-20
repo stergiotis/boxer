@@ -3,11 +3,11 @@ members = [".", "imzero2_egui", "browser"]
 # The browser module is a wasm32 cdylib built by build_rust_browser.sh; a
 # plain `cargo build` here does not link it natively.
 default-members = [".", "imzero2_egui"]
-# Vendored third-party source (vendor/egui_software_backend, vendor/winit,
+# Vendored third-party source (vendor/egui_software_backend,
 # vendor/egui_table and vendor/fux-vt, see each VENDORING.md) is a path dependency but NOT a member: `check.sh` runs
 # `cargo fmt --all` and `cargo clippy --workspace -- -D warnings`, and neither
 # should reformat or gate on code we did not write.
-exclude = ["vendor/egui_software_backend", "vendor/egui_software_backend/constify", "vendor/winit", "vendor/egui_table", "vendor/fux-vt"]
+exclude = ["vendor/egui_software_backend", "vendor/egui_software_backend/constify", "vendor/egui_table", "vendor/fux-vt"]
 resolver = "2"
 
 [package]
@@ -42,8 +42,7 @@ required-features = ["headless"]
 [features]
 # ADR-0024 SD1: two binary targets, one source tree. `desktop` (default)
 # keeps the eframe + winit host for hmi.sh; `headless` selects the
-# render-to-texture host (hand-rolled egui::Context + egui_wgpu loop, no
-# window system) that feeds the remote-access pixel pipeline. The FFFI2
+# windowless host that feeds the remote-access pipeline. The FFFI2
 # interpreter body is shared verbatim between the two hosts.
 #
 # `inspection` rides along in the desktop default so every desktop build is
@@ -55,17 +54,12 @@ default = ["desktop", "inspection"]
 # egui-wgpu is pulled in transitively by eframe under `desktop`; declare it on
 # the feature too so `entry.rs` can name `egui_wgpu::wgpu::PresentMode` when
 # mapping the `-vsync` flag onto the wgpu swapchain (eframe 0.35 dropped the
-# `NativeOptions::vsync` field). headless already enables it; headless_svg does
-# not, keeping that host GPU-less.
+# `NativeOptions::vsync` field).
 desktop = ["dep:eframe", "dep:egui-wgpu", "capture_raster"]
 # ADR-0128 M3 — the appliance-host split. `headless` is the carrier + FFFI2
 # host with NO wgpu and NO ffmpeg: the mesh draw-stream lane only (SD6), which
-# is the lean appliance build. `headless_wgpu` adds the offscreen wgpu renderer
-# + GPU→CPU readback that the video codecs, the PNG dump, and the H264_OUT file
-# sink all require; it is the full dev/desktop-adjacent host. The mesh *wire* is
-# byte-identical between the two, so a stream verified under `headless_wgpu` is
-# exactly what the lean `headless` build serves. `cargo tree --features headless`
-# carries no wgpu — the hard guarantee the appliance target needs.
+# is the lean appliance build. `cargo tree --features headless` carries no
+# wgpu — the hard guarantee the appliance target needs.
 headless = [
     "capture_raster",
     "dep:tokio",
@@ -74,22 +68,16 @@ headless = [
     "dep:futures-util",
 ]
 #
-# `headless_raster` is the capability both pixel hosts share: "this build can
-# rasterize a frame into host memory". Everything downstream of a frame — the
-# PNG dump, the ADR-0154 capture request, the ffmpeg encoder lane, the
-# carrier's video path — keys off it and does not care which rasterizer
-# produced the bytes. It is not meant to be selected on its own; pick one of
-# the two hosts below.
+# `headless_raster` is the pixel-host capability: "this build can rasterize a
+# frame into host memory". Everything downstream of a frame — the PNG dump,
+# the ADR-0154 capture request, the ffmpeg encoder lane, the carrier's video
+# path — keys off it. Select `headless_soft` below rather than this directly.
 headless_raster = ["headless"]
-headless_wgpu = ["headless_raster", "dep:wgpu", "dep:egui-wgpu", "dep:pollster"]
-# GPU-less pixel host: the same frames, rasterized on the CPU by the vendored
+# GPU-less pixel host: frames rasterized on the CPU by the vendored
 # `egui_software_backend`. No wgpu, no Vulkan loader, no ICD — `cargo tree
 # --features headless_soft` carries none of it, and neither does the runtime
-# image. A build enabling both raster hosts resolves to wgpu rather than
-# failing (ADR-0205 SD1; headless.rs gates the CPU host on
-# `not(feature = "headless_wgpu")`). ffmpeg is still reachable, since the
-# encoder takes BGRA from host memory either way. See
-# doc/adr-background-work/egui-software-backend-survey.md.
+# image. ffmpeg is still reachable, since the encoder takes BGRA from host
+# memory. See doc/adr-background-work/egui-software-backend-survey.md.
 # The capture rasterizer (ADR-0281 §SD5, captureraster.rs): the software
 # backend alone, so every native host can rasterize a window capture apart
 # from what paints its live frame — the mesh-only host included, which grows
@@ -102,13 +90,6 @@ headless_soft = [
     "dep:bytemuck",
     "dep:rayon",
 ]
-# GPU-less, SVG-only host (headless_svg.rs). Drives the shared FFFI2
-# interpreter with `ctx.run_ui` and lets the always-registered SVG-export
-# plugin (apphost::init_common) write files on ExportSvg / ExportSvgWindow.
-# No wgpu/winit/ffmpeg — SVG export reads egui's pre-tessellation shapes, so
-# no GPU device is needed. Adds no dependencies (egui + svgexport are core).
-# Intended client binary for serving imzero2 views as SVG over HTTP.
-headless_svg = []
 # egui_mcp app-side hook (rerun-io/kittest_inspector's `egui_mcp`). Turns on
 # eframe's `inspection` feature → the `egui_inspection` egui::Plugin, which
 # eframe's wgpu integration auto-attaches at startup when the EGUI_INSPECTION
@@ -179,25 +160,11 @@ eframe = { version = "0.36.2", optional = true, default-features = false, featur
     "wayland",       # To support Linux (and CI)
     "x11",           # To support older Linux distributions (restores one of the default features)
 ] }
-# Headless host (ADR-0024 SD2): drives egui_wgpu::Renderer directly against
-# an offscreen texture; wgpu with default features so the native backends
-# (vulkan/gles) are present even when eframe is compiled out.
-#
-# Pinned to the 30.x line to match egui-wgpu 0.36's own `wgpu = "30.0"`
-# requirement — Cargo cannot unify a direct `wgpu` dependency with
-# egui-wgpu's transitive one across a major-version gap, so a bare bump to
-# the next major (dependabot proposed one once already) links two distinct
-# copies of the wgpu types into headless.rs and every `egui_wgpu::Renderer`
-# call site fails to typecheck. Move this only alongside an egui-wgpu bump
-# that itself picks up that wgpu major (which rides on an egui minor bump —
-# see Cargo.toml's `egui`/`eframe` deps).
-wgpu = { version = "30.0.1", optional = true }
 # Ring member (see the `egui` block above): each egui-wgpu minor carries its
 # own egui and wgpu, so bumping this line alone splits both graphs. It was
 # bumped alone once, and entry.rs stopped typechecking — `eframe::wgpu::PresentMode` and
 # `egui_wgpu::wgpu::PresentMode` became two types.
 egui-wgpu = { version = "0.36.2", optional = true }
-pollster = { version = "1.0", optional = true }
 # ADR-0024 SD4/SD6/SD7: WebSocket carrier + protobuf wire. The proto
 # contract lives at proto/boxer/imzero2/v1/input.proto; inputproto.rs
 # mirrors it with hand-tagged prost derives until protoc-based codegen
@@ -337,9 +304,6 @@ debug = false
 
 
 [patch.crates-io]
-# winit with a bounded wait for Wayland frame callbacks, so a window the
-# compositor does not show keeps running passes; see vendor/winit/VENDORING.md.
-winit = { path = "vendor/winit" }
 # egui_table 0.10 with its scroll offset taken from the table rather than from
 # the clip rect, so a table a page has scrolled part way out of view keeps its
 # rows in place; see vendor/egui_table/VENDORING.md.

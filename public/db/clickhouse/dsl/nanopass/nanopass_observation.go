@@ -1,6 +1,10 @@
 package nanopass
 
-import "github.com/antlr4-go/antlr/v4"
+import (
+	"unicode/utf8"
+
+	"github.com/antlr4-go/antlr/v4"
+)
 
 // SourceRange is a half-open byte range [Start, End) into the source SQL
 // string, suitable for direct slicing: src[r.Start:r.End]. The zero value is
@@ -16,6 +20,29 @@ type SourceRange struct {
 // Empty reports whether the range covers no bytes.
 func (inst SourceRange) Empty() bool { return inst.End <= inst.Start }
 
+func (inst *ParseResult) initRuneOffsets() {
+	inst.runeOffsetOnce.Do(func() {
+		src := inst.Source
+		ascii := true
+		for i := 0; i < len(src); i++ {
+			if src[i] >= 0x80 {
+				ascii = false
+				break
+			}
+		}
+		if ascii {
+			inst.isASCII = true
+			return
+		}
+		offsets := make([]int, 0, utf8.RuneCountInString(src)+1)
+		for byteIdx := range src {
+			offsets = append(offsets, byteIdx)
+		}
+		offsets = append(offsets, len(src))
+		inst.runeByteOffsets = offsets
+	})
+}
+
 // SourceRangeOf returns the byte range of pr.Source covered by an ANTLR
 // ParserRuleContext. Returns the empty (zero) SourceRange when either bound
 // token is nil or the context matched no input — e.g. synthetic / dangling
@@ -29,26 +56,29 @@ func (inst *ParseResult) SourceRangeOf(ctx antlr.ParserRuleContext) SourceRange 
 	if stopRune < startRune || startRune < 0 {
 		return SourceRange{}
 	}
-	// Convert inclusive rune offsets to a half-open byte range in one pass.
-	var r SourceRange
-	runeIdx := 0
-	found := false
-	for byteIdx := range inst.Source {
-		if runeIdx == startRune {
-			r.Start = byteIdx
-			found = true
+	inst.initRuneOffsets()
+	if inst.isASCII {
+		if startRune >= len(inst.Source) {
+			return SourceRange{}
 		}
-		if runeIdx == stopRune+1 {
-			r.End = byteIdx
-			return r
+		end := stopRune + 1
+		if end > len(inst.Source) {
+			end = len(inst.Source)
 		}
-		runeIdx++
+		return SourceRange{Start: startRune, End: end}
 	}
-	if !found {
+	nRunes := len(inst.runeByteOffsets) - 1
+	if startRune >= nRunes {
 		return SourceRange{}
 	}
-	r.End = len(inst.Source)
-	return r
+	endRune := stopRune + 1
+	if endRune > nRunes {
+		endRune = nRunes
+	}
+	return SourceRange{
+		Start: inst.runeByteOffsets[startRune],
+		End:   inst.runeByteOffsets[endRune],
+	}
 }
 
 // Observation is delivered to ObservationFuncI subscribers when a

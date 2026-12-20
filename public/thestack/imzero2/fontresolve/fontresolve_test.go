@@ -92,4 +92,20 @@ func TestCoversBoxDrawing(t *testing.T) {
 	assert.False(t, CoversBoxDrawing("20-7e 2500-2550"))
 	assert.False(t, CoversBoxDrawing("20-7e 2501-25ff"))
 	assert.False(t, CoversBoxDrawing(""))
+	assert.False(t, CoversBoxDrawing("80000000-ffffffff"))
+}
+
+func TestFamilyRejectsSubstringPrefixMatchesAndVFBold(t *testing.T) {
+	fc := fakeFontconfig{
+		match: map[string][2]string{
+			"Noto Sans":      {"/f/NotoSansDisplay.ttf", "Noto Sans Display"},
+			"Noto Sans:bold": {"/f/NotoSans[wght].ttf", "Noto Sans"},
+		},
+	}
+	got, _ := Resolver{
+		Fontconfig: fc,
+		Exists:     existsIn("/f/NotoSansDisplay.ttf", "/f/NotoSans[wght].ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf"),
+	}.Resolve()
+	assert.Equal(t, "", got.Main, "Noto Sans Display is not Noto Sans")
+	assert.Equal(t, "/usr/share/fonts/noto/NotoSans-Bold.ttf", got.Bold, "VF [wght] bold falls back to static NotoSans-Bold.ttf")
 }

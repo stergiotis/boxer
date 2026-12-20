@@ -603,16 +603,58 @@ func (p *printer) container(start int, isMap bool, indefinite bool, count uint64
 	return
 }
 
+// bignumBytes reads the byte string a bignum tag holds, the chunks of an
+// indefinite-length one joined, and moves past it. Anything else, malformed
+// bytes included, is left unread for the tag's plain rendering.
+func (p *printer) bignumBytes() (b []byte, ok bool) {
+	start := p.off
+	defer func() {
+		if !ok {
+			p.off = start
+			p.failErr = nil
+		}
+	}()
+	if p.off >= len(p.data) || p.data[p.off]>>5 != majorBytes {
+		return
+	}
+	if p.data[p.off]&0x1f != aiIndefinite {
+		return p.definiteBytes()
+	}
+	p.off++
+	for p.off < len(p.data) {
+		if p.data[p.off] == breakByte {
+			p.off++
+			return b, true
+		}
+		if p.data[p.off]>>5 != majorBytes || p.data[p.off]&0x1f == aiIndefinite {
+			return
+		}
+		chunk, chunkOk := p.definiteBytes()
+		if !chunkOk {
+			return
+		}
+		b = append(b, chunk...)
+	}
+	return
+}
+
+// definiteBytes reads a definite-length string's bytes and moves past them.
+func (p *printer) definiteBytes() (b []byte, ok bool) {
+	_, _, n, err := p.head()
+	if err != nil || n > uint64(len(p.data)-p.off) {
+		return
+	}
+	b = p.data[p.off : p.off+int(n)]
+	p.off += int(n)
+	return b, true
+}
+
 // tag renders `n(content)`. Tags 2 and 3 over a byte string render as the
 // bignum they carry, the fxamacker spelling; over anything else the tag is
 // shown as any other tag.
 func (p *printer) tag(tagStart int, num uint64, inKey bool) (err error) {
-	if (num == 2 || num == 3) && p.off < len(p.data) && p.data[p.off]>>5 == majorBytes && p.data[p.off]&0x1f != aiIndefinite {
-		start := p.off
-		_, _, n, herr := p.head()
-		if herr == nil && n <= uint64(len(p.data)) && p.off+int(n) <= len(p.data) {
-			b := p.data[p.off : p.off+int(n)]
-			p.off += int(n)
+	if num == 2 || num == 3 {
+		if b, ok := p.bignumBytes(); ok {
 			bi := new(big.Int).SetBytes(b)
 			if num == 3 {
 				bi.Add(bi, big.NewInt(1))
@@ -622,8 +664,6 @@ func (p *printer) tag(tagStart int, num uint64, inKey bool) (err error) {
 			p.annotate(tagStart, p.off)
 			return
 		}
-		p.off = start
-		p.failErr = nil
 	}
 	p.emit(CategoryTag, strconv.FormatUint(num, 10))
 	p.emit(CategoryStructural, "(")

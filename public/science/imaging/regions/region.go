@@ -59,6 +59,8 @@ func (inst Region) Validate() error {
 					Errorf("a position on the sky has a latitude outside [-90, 90]")
 			}
 		}
+	} else if inst.Shape.kind == ShapeKindPolygon && signedAreaSign(inst.Shape.vertices) == 0 {
+		return eb.Build().Str("region", inst.Id).Int("vertices", len(inst.Shape.vertices)).Errorf("polygon has no area")
 	}
 	return nil
 }
@@ -157,6 +159,10 @@ func (inst Anchor) AppliesAt(axes []imaging.Axis, at []int) (applies bool, err e
 	}
 	applies = true
 	for i, a := range axes {
+		if a.Role == imaging.AxisRoleSelector && (at[i] < 0 || at[i] >= a.Size) {
+			return false, eb.Build().Str("axis", a.Name).Int("position", at[i]).Int("size", a.Size).
+				Errorf("stack position is outside its axis")
+		}
 		named, hit := false, false
 		for _, p := range inst.positions {
 			if p.Axis != a.Name {

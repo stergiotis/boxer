@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -539,7 +539,7 @@ func MdeditLaunchFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- textArray. ---
 		var textArrayTextVal string
 		var textArrayTextCount int
@@ -737,6 +737,7 @@ func MdeditLaunchReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row MdeditLaunch, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayTextVal string
 	var textArrayTextCount int
@@ -780,6 +781,8 @@ func MdeditLaunchReadRow[
 	if textArrayTextCount == 1 {
 		row.Text = textArrayTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "mdeditLaunchName").Int("got", textArrayNameCount).Errorf("slot textArray@mdeditLaunchName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayNameCount)
@@ -788,6 +791,8 @@ func MdeditLaunchReadRow[
 	if textArrayNameCount == 1 {
 		row.Name = textArrayNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayMountVal uint64
@@ -818,6 +823,8 @@ func MdeditLaunchReadRow[
 	if u64ArrayMountCount == 1 {
 		row.Mount = u64ArrayMountVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- i64Array. ---
 	var i64ArraySnapNanosVal int64
@@ -848,6 +855,8 @@ func MdeditLaunchReadRow[
 	if i64ArraySnapNanosCount == 1 {
 		row.SnapNanos = i64ArraySnapNanosVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayPathVal string
@@ -906,6 +915,8 @@ func MdeditLaunchReadRow[
 	if stringArrayPathCount == 1 {
 		row.Path = stringArrayPathVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayModeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchMode").Int("got", stringArrayModeCount).Errorf("slot stringArray@mdeditLaunchMode (field Mode) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayModeCount)
@@ -914,6 +925,8 @@ func MdeditLaunchReadRow[
 	if stringArrayModeCount == 1 {
 		row.Mode = stringArrayModeVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayLocationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "mdeditLaunchLocation").Int("got", stringArrayLocationCount).Errorf("slot stringArray@mdeditLaunchLocation (field Location) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayLocationCount)
@@ -922,6 +935,11 @@ func MdeditLaunchReadRow[
 	if stringArrayLocationCount == 1 {
 		row.Location = stringArrayLocationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return MdeditLaunch{}, false, nil
 	}
 	return
 }

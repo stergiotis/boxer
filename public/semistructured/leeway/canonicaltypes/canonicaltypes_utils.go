@@ -16,6 +16,8 @@ func GetScalarModifier(s PrimitiveAstNodeI) (mod ScalarModifierE, notSupported b
 		mod = ct.ScalarModifier
 	case NetworkTypeAstNode:
 		mod = ct.ScalarModifier
+	default:
+		notSupported = true
 	}
 	return
 }

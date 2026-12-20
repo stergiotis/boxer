@@ -146,6 +146,9 @@ func (inst *ExprMacroExpander) apply(_ *grammarenv.Environment, body string) (re
 		if err != nil {
 			return false
 		}
+		if shouldSkipExtractionSubtree(ctx) {
+			return false
+		}
 		m, found := inst.lookupCall(ctx)
 		if !found {
 			return true
@@ -302,10 +305,12 @@ func checkOneExpression(wrapped string) (err error) {
 		}
 	}
 	whole := nanopass.FindFirst(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		switch ctx.(type) {
-		case *grammar1.ColumnExprParensContext,
-			*grammar1.ColumnExprTupleContext,
-			*grammar1.ColumnExprSubqueryContext,
+		switch c := ctx.(type) {
+		case *grammar1.ColumnExprParensContext:
+			if _, isAlias := c.ColumnExpr().(*grammar1.ColumnExprAliasContext); isAlias {
+				return false
+			}
+		case *grammar1.ColumnExprSubqueryContext,
 			*grammar1.ColumnsExprSubqueryContext:
 		default:
 			return false

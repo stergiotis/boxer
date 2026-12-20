@@ -4,8 +4,6 @@ package styletokens
 
 import (
 	"strings"
-
-	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
 )
 
 // ThemeE names the colour theme an imzero2 process runs with (ADR-0258).
@@ -34,7 +32,7 @@ func (inst ThemeE) String() (s string) {
 // ThemeFromEnv reads IMZERO2_THEME (case-insensitive). "fresh" selects the
 // light theme; anything else, including unset, is the IDS dark palette.
 func ThemeFromEnv() (th ThemeE) {
-	return parseTheme(imzero2env.Theme.Get())
+	return parseTheme(ThemeEnv.Get())
 }
 
 func parseTheme(v string) (th ThemeE) {

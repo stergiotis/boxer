@@ -894,3 +894,45 @@ func TestCS021_PassesExecutorsAndDirective(t *testing.T) {
 		t.Fatalf("unexpected finding: %+v", f)
 	}
 }
+
+func TestCS022_FlagsDirectDmlControl(t *testing.T) {
+	root, err := filepath.Abs("./testdata/cs022/bad")
+	require.NoError(t, err)
+
+	pkgs, err := codelint.LoadPackages(codelint.LoadConfig{}, root)
+	require.NoError(t, err)
+	require.NotEmpty(t, pkgs)
+
+	linter := codelint.NewLinter()
+	linter.Register(codelint.NewRuleCS022())
+
+	var findings []codelint.Finding
+	for f, runErr := range linter.Run(pkgs) {
+		require.NoError(t, runErr)
+		findings = append(findings, f)
+	}
+
+	require.Len(t, findings, 5, "expected 5 CS022 findings (BeginEntity, SetId, SetTimestamp, TransferRecords, CommitEntity)")
+	for _, f := range findings {
+		assert.Equal(t, "CS022", f.RuleId)
+		assert.Equal(t, codelint.FindingSeverityError, f.Severity)
+		assert.Contains(t, f.Path, "bad.go")
+	}
+}
+
+func TestCS022_AllowsGeneratedStores(t *testing.T) {
+	root, err := filepath.Abs("./testdata/cs022/good")
+	require.NoError(t, err)
+
+	pkgs, err := codelint.LoadPackages(codelint.LoadConfig{}, root)
+	require.NoError(t, err)
+	require.NotEmpty(t, pkgs)
+
+	linter := codelint.NewLinter()
+	linter.Register(codelint.NewRuleCS022())
+
+	for f, runErr := range linter.Run(pkgs) {
+		require.NoError(t, runErr)
+		t.Fatalf("unexpected finding: %+v", f)
+	}
+}

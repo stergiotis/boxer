@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"strings"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
@@ -67,8 +68,14 @@ type TableOptions struct {
 	Engine      string // rendered as "ENGINE = <Engine>"
 	OrderBy     []ColumnRef
 	PartitionBy string // raw ClickHouse expression, e.g. "toYYYYMM(ts…)"
-	TTL         string // raw ClickHouse expression
-	Indexes     []IndexSpec
+	// PartitionByRef resolves a leeway ColumnRef to its quoted physical name
+	// for PARTITION BY (mutually exclusive with PartitionBy). When
+	// PartitionByFunc is non-empty (e.g. "toYYYYMM"), the resolved column is
+	// wrapped as "<PartitionByFunc>(<col>)".
+	PartitionByRef  *ColumnRef
+	PartitionByFunc string
+	TTL             string // raw ClickHouse expression
+	Indexes         []IndexSpec
 	// SkipIndexes, when non-nil, derives data-skipping indexes from the IR
 	// per the verified shape matrix (ADR-0181 §SD4) and emits them after the
 	// explicit Indexes.
@@ -160,9 +167,29 @@ func ComposeCreateTable(tableName string, ir *common.IntermediateTableRepresenta
 
 	b.WriteString("\n) ENGINE = ")
 	b.WriteString(opts.Engine)
+	if opts.PartitionBy != "" && opts.PartitionByRef != nil {
+		err = eb.Build().Str("tableName", tableName).Errorf("compose create table: PartitionBy and PartitionByRef are mutually exclusive")
+		return
+	}
 	if opts.PartitionBy != "" {
 		b.WriteString("\nPARTITION BY ")
 		b.WriteString(opts.PartitionBy)
+	} else if opts.PartitionByRef != nil {
+		var col string
+		col, err = resolveColumnRef(*opts.PartitionByRef, ir, tableRowConfig, conv)
+		if err != nil {
+			err = eb.Build().Str("tableName", tableName).Errorf("compose create table: partition by: %w", err)
+			return
+		}
+		b.WriteString("\nPARTITION BY ")
+		if opts.PartitionByFunc != "" {
+			b.WriteString(opts.PartitionByFunc)
+			b.WriteString("(")
+			b.WriteString(col)
+			b.WriteString(")")
+		} else {
+			b.WriteString(col)
+		}
 	}
 	if len(opts.OrderBy) > 0 {
 		cols := make([]string, 0, len(opts.OrderBy))
@@ -241,7 +268,7 @@ func resolveColumnRef(ref ColumnRef, ir *common.IntermediateTableRepresentation,
 				hit = cc.SectionName == ref.Section && cp.Roles[i] == ref.Role
 			}
 			if hit {
-				matches = append(matches, `"`+phys[i].String()+`"`)
+				matches = append(matches, marshalling.EscapeIdentifier(phys[i].String()))
 			}
 		}
 	}

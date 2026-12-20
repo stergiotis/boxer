@@ -103,7 +103,7 @@ func (inst *Recorder[B]) VerifySeals(ctx context.Context, run string) (broken ev
 		return
 	}
 	var seals []evidence.Seal
-	sealIds := make(map[uint64]struct{})
+	sealById := make(map[uint64]evidence.Seal)
 	present := make(map[uint64]string)
 	opts := recordstore.ScanOpts{ExtraPredicate: "has(" + inst.cols.Symbol + ", " + marshalling.EscapeString(run) + ")"}
 	for r, serr := range inst.st.ScanRows(ctx, opts) {
@@ -114,16 +114,25 @@ func (inst *Recorder[B]) VerifySeals(ctx context.Context, run string) (broken ev
 			continue
 		}
 		if r.Seal.Has {
-			if _, dup := sealIds[r.Id]; !dup {
-				sealIds[r.Id] = struct{}{}
-				seals = append(seals, r.Seal.Val.Seal)
+			s := r.Seal.Val.Seal
+			if prev, dup := sealById[r.Id]; dup {
+				if prev.Digest != s.Digest || prev.Prev != s.Prev || len(prev.Rows) != len(s.Rows) {
+					return evidence.SealBreak{Seal: r.Id, Why: evidence.SealBreakDigest}, nil, nil, nil
+				}
+				continue
 			}
+			sealById[r.Id] = s
+			seals = append(seals, s)
 			continue
 		}
 		if r.Item == nil {
 			return broken, nil, nil, eb.Build().Uint64("row", r.Id).Errorf("auditrec: a row without its canonical item")
 		}
-		present[r.Id] = inst.scheme.RowDigest(r.Item)
+		d := inst.scheme.RowDigest(r.Item)
+		if prev, dup := present[r.Id]; dup && prev != d {
+			return evidence.SealBreak{Row: r.Id, Why: evidence.SealBreakRowDigest}, nil, nil, nil
+		}
+		present[r.Id] = d
 	}
 	broken, unnamed = evidence.VerifySeals(inst.scheme, "", seals, present)
 	if broken.Why != evidence.SealBreakNone || inst.cfg.anchors == nil {

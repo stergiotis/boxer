@@ -95,6 +95,60 @@ func (inst *Reader) ReadFileInto(rel string, dst []byte) (out []byte, err error)
 	}
 }
 
+// ListDir returns entry names in /proc/<rel>. When rel is "", the procfs root
+// itself is listed.
+func (inst *Reader) ListDir(rel string) (names []string, err error) {
+	p := inst.root
+	if rel != "" {
+		p = filepath.Join(inst.root, rel)
+	}
+	entries, derr := os.ReadDir(p)
+	if derr != nil {
+		err = eb.Build().Str("path", p).Errorf("list procfs dir: %w", derr)
+		return
+	}
+	names = make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return
+}
+
+// Readlink returns the symlink target at /proc/<rel>.
+func (inst *Reader) Readlink(rel string) (target string, err error) {
+	p := filepath.Join(inst.root, rel)
+	target, err = os.Readlink(p)
+	if err != nil {
+		err = eb.Build().Str("path", p).Errorf("readlink procfs entry: %w", err)
+		return
+	}
+	return
+}
+
+// CgroupLinePath extracts the path field from one /proc/[pid]/cgroup line
+// shaped "<hierarchy-id>:<controller-list>:<path>". Splitting on the first two
+// colons preserves colons that appear inside the cgroup path itself (such as
+// systemd escaped names).
+func CgroupLinePath(line []byte) (path []byte, ok bool) {
+	first := -1
+	for i := range line {
+		if line[i] == ':' {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return nil, false
+	}
+	rest := line[first+1:]
+	for i := range rest {
+		if rest[i] == ':' {
+			return rest[i+1:], true
+		}
+	}
+	return nil, false
+}
+
 // IterLines yields each LF-terminated line in content, including any final
 // unterminated line. Yielded slices alias content.
 func IterLines(content []byte) (seq iter.Seq[[]byte]) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -53,9 +54,10 @@ func randQuery(r *rand.Rand) string {
 // withDFALimits tightens the cache knobs for a test and restores them after.
 func withDFALimits(t *testing.T, maxStates, checkInterval int64) {
 	t.Helper()
-	origMax, origInt := nanopass.MaxDFAStates, nanopass.DFACheckInterval
-	nanopass.MaxDFAStates, nanopass.DFACheckInterval = maxStates, checkInterval
-	t.Cleanup(func() { nanopass.MaxDFAStates, nanopass.DFACheckInterval = origMax, origInt })
+	origMax := atomic.LoadInt64(&nanopass.MaxDFAStates)
+	origInt := atomic.LoadInt64(&nanopass.DFACheckInterval)
+	nanopass.SetDFALimits(maxStates, checkInterval)
+	t.Cleanup(func() { nanopass.SetDFALimits(origMax, origInt) })
 }
 
 // TestDFACacheBounded: a flood of structurally novel SQL stays bounded — the

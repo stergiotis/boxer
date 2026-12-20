@@ -114,9 +114,10 @@ echo "=== wasm-strip ==="
 wasm-strip "$tmp"
 
 echo "=== wasm-opt -Oz --strip-debug --strip-producers ==="
-# rustc (≥1.82) emits bulk-memory and nontrapping float-to-int by default
-# and the wazero runtime accepts both; wasm-opt must be told to allow them.
-wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+# rustc (≥1.82) emits bulk-memory, nontrapping float-to-int, and sign-ext ops
+# by default and the wazero runtime accepts all three; wasm-opt (<120) must be
+# told to allow them.
+wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
     --strip-debug --strip-producers "$tmp" -o "$tmp.opt"
 mv "$tmp.opt" "$tmp"
 

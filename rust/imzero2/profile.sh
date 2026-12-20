@@ -96,7 +96,6 @@ launch_app() {
     "$here/main_go" --logFormat=console --logLevel=info \
         --pprofHttpListenAddress "localhost:6060" \
         imzero2 demo --clientBinary "$clientDir/imzero2" \
-            --clientType "egui" \
             --clientBackgroundColorRGBA 8f8f8fff \
             --clientVsync "$VSYNC" \
             --clientFullscreen off \

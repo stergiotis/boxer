@@ -177,6 +177,7 @@ func sysCpuInfoReadRow[
 	i32ArrayAttrs I32ArrayAttrs,
 	i32ArrayMembs I32ArrayMembs,
 ) (row SysCpuInfo, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -222,6 +223,8 @@ func sysCpuInfoReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmCpuInfoHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmCpuInfoHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -230,6 +233,8 @@ func sysCpuInfoReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolModelNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmCpuModelName").Int("got", symbolModelNameCount).Errorf("slot symbol@sysmCpuModelName (field ModelName) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolModelNameCount)
@@ -238,6 +243,8 @@ func sysCpuInfoReadRow[
 	if symbolModelNameCount == 1 {
 		row.ModelName = symbolModelNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- i32Array. ---
 	var i32ArrayLogicalCoresVal int32
@@ -268,6 +275,11 @@ func sysCpuInfoReadRow[
 	if i32ArrayLogicalCoresCount == 1 {
 		row.LogicalCores = i32ArrayLogicalCoresVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return SysCpuInfo{}, false, nil
 	}
 	return
 }

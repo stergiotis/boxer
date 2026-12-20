@@ -82,7 +82,6 @@ The current cache surface (extend it when adding a new fetcher):
 | Getter                                | Cached register / event source | Last-frame source |
 |---------------------------------------|--------------------------------|-------------------|
 | `GetCanvasCursor(handle) (CanvasCursorValue, bool)` | `FetchR24CanvasPointers` | that `PaintCanvas`'s pointer row |
-| `GetWalkersCamera(handle) (WalkersCameraValue, bool)` | `FetchR15WalkersCameras` | that `WalkersMap`'s last camera |
 
 Plus the broader-purpose families that `Sync` was already managing:
 response flags (`FetchR7`), databindings (`FetchR9*`, `FetchR10`),

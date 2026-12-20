@@ -9,9 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore/chstore"
-	"github.com/stergiotis/boxer/public/keelson/runtime/loopback"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryrunfacts"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -135,7 +136,7 @@ func (s *Service) dropLeftoverView(ctx context.Context) (dropped bool, err error
 
 // quoteLit renders v as a ClickHouse string literal.
 func quoteLit(v string) string {
-	return "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(v) + "'"
+	return sqlvocab.QuoteString(v)
 }
 
 // checkDestinationSchema verifies the destination carries every column

@@ -2,30 +2,34 @@ package logging
 
 import (
 	"io"
+	"sync"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
+// CborDiagLogger renders each zerolog event in RFC 8949 CBOR diagnostic
+// notation. Write is safe for concurrent use.
 type CborDiagLogger struct {
+	mu  sync.Mutex
 	Out io.StringWriter
 }
 
 func (inst *CborDiagLogger) Write(p []byte) (n int, err error) {
-	p, err = convertToCBOR(p)
+	raw, err := convertToCBOR(p)
 	if err != nil {
-		err = eh.Errorf("unable to convert to cbor: %w", err)
-		return
+		return 0, eh.Errorf("unable to convert to cbor: %w", err)
 	}
-	var diag string
-	diag, err = cbor.Diagnose(p)
+	diag, err := cbor.Diagnose(raw)
 	if err != nil {
-		err = eh.Errorf("unable to convert to cbor diag: %w", err)
-		return
+		return 0, eh.Errorf("unable to convert to cbor diag: %w", err)
 	}
-	_, _ = inst.Out.WriteString(diag)
-	_, _ = inst.Out.WriteString("\n")
-	return
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if _, err = inst.Out.WriteString(diag + "\n"); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 var _ io.Writer = (*CborDiagLogger)(nil)

@@ -1,8 +1,9 @@
 package watchbillstore
 
-//go:generate sh -c "go test -tags=\"$(cat ../../../../../tags)\" -run TestGenerateWatchbillStores ."
+//go:generate sh -c "go test -tags=\"$(cat ../../../../../tags)\" -run TestGenerateWatchbillStores . -update"
 
 import (
+	"flag"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsschema/storegen"
@@ -12,10 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestGenerateWatchbillStores emits both stores through the recordstore
-// generator (ADR-0100 SD6, ADR-0105 D3a). Run it to (re)generate:
+var updateGenerated = flag.Bool("update", false, "rewrite checked-in generated store files in place")
+
+// TestGenerateWatchbillStores verifies that both checked-in stores match the
+// recordstore generator (ADR-0100 SD6, ADR-0105 D3a). Pass -update to
+// (re)generate in place:
 //
-//	go test -tags "$(cat tags)" -run TestGenerateWatchbillStores ./public/keelson/runtime/watchbill/watchbillstore/
+//	go test -tags "$(cat tags)" -run TestGenerateWatchbillStores ./public/keelson/runtime/watchbill/watchbillstore/ -update
 //
 // The membership ids are the runtime vocabulary's, snapshotted through
 // storegen.MembershipIds exactly as persiststore's are, so a field reorder
@@ -24,6 +28,10 @@ func TestGenerateWatchbillStores(t *testing.T) {
 	ids, err := storegen.MembershipIds(vocab.NkRegistry)
 	require.NoError(t, err)
 	const importPath = "github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
+	outDir := t.TempDir()
+	if *updateGenerated {
+		outDir = "."
+	}
 
 	jobManip, err := GetJobSchemaInManipulator()
 	require.NoError(t, err)
@@ -37,7 +45,7 @@ func TestGenerateWatchbillStores(t *testing.T) {
 		Table:          jobTd,
 		RowConfig:      TableRowConfig,
 		ComponentPaths: []string{"./job_dto.go"},
-		OutDir:         ".",
+		OutDir:         outDir,
 		ImportPath:     importPath,
 		Wrapper:        marshallgen.FixedIdsWrapper{Ids: ids},
 		Cas:            true,
@@ -55,8 +63,12 @@ func TestGenerateWatchbillStores(t *testing.T) {
 		Table:          eventTd,
 		RowConfig:      TableRowConfig,
 		ComponentPaths: []string{"./event_dto.go"},
-		OutDir:         ".",
+		OutDir:         outDir,
 		ImportPath:     importPath,
 		Wrapper:        marshallgen.FixedIdsWrapper{Ids: ids},
 	}.Generate())
+
+	if !*updateGenerated {
+		require.NoError(t, gen.VerifyDir(outDir, "."))
+	}
 }

@@ -336,31 +336,67 @@ func NewMembershipPackLedgerTableShared1EmptyArray() (inst *MembershipPackLedger
 func (inst *MembershipPackLedgerTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardVerbatimElements)
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedVerbatimHighCardParametersElements)
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackLedgerTableShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 	inst.ValueMixedLowCardVerbatim = nil
 	inst.ValueMixedLowCardVerbatimElements = nil
+	if inst.AccelMixedLowCardVerbatim != nil {
+		inst.AccelMixedLowCardVerbatim.Reset()
+	}
 	inst.ValueMixedVerbatimHighCardParameters = nil
 	inst.ValueMixedVerbatimHighCardParametersElements = nil
+	if inst.AccelMixedVerbatimHighCardParameters != nil {
+		inst.AccelMixedVerbatimHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackLedgerTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -1150,6 +1186,10 @@ func (inst *ReadAccessLedgerTableTaggedStringArrayAttributes) GetAttrValueValue(
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedStringArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "stringArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1183,6 +1223,10 @@ func (inst *ReadAccessLedgerTableTaggedU64ArrayAttributes) GetAttrValueValue(ent
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedU64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1216,6 +1260,10 @@ func (inst *ReadAccessLedgerTableTaggedI64ArrayAttributes) GetAttrValueValue(ent
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedI64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value int64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "i64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1249,6 +1297,10 @@ func (inst *ReadAccessLedgerTableTaggedF64ArrayAttributes) GetAttrValueValue(ent
 	}
 }
 func (inst *ReadAccessLedgerTableTaggedF64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value float64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "f64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -1290,6 +1342,9 @@ func (inst *ReadAccessLedgerTablePlainEntityIdAttributes) GetAttrValueOrdinal(en
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessLedgerTableTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1311,6 +1366,9 @@ func (inst *ReadAccessLedgerTableTaggedF64ArrayAttributes) GetNumberOfAttributes
 	return
 }
 func (inst *ReadAccessLedgerTableTaggedBoolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -2310,7 +2368,54 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessLedgerTable)(nil)
 
 func (inst *ReadAccessLedgerTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.StringArray != nil {
+		if n := inst.StringArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U64Array != nil {
+		if n := inst.U64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.I64Array != nil {
+		if n := inst.I64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.F64Array != nil {
+		if n := inst.F64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Bool != nil {
+		if n := inst.Bool.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Null != nil {
+		if n := inst.Null.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EmptyObject != nil {
+		if n := inst.EmptyObject.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EmptyArray != nil {
+		if n := inst.EmptyArray.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

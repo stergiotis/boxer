@@ -443,6 +443,10 @@ is free, and more with every step in. The status line's site count says how
 many names found no room. The threshold and the visibility test that
 counted for it are removed.
 
+### 2026-12-17 — `sqlfield` relocated out of `public/science`
+
+`public/science/geo/vectorfield/sqlfield` moved to `public/db/clickhouse/sqlfield` so `public/science/geo/vectorfield` carries no ClickHouse or Arrow dependencies.
+
 ## References
 
 - ADR-0249 — the field contract, the flow layer, and the deferral taken up here.

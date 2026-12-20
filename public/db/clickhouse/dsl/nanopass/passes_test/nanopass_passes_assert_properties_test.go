@@ -1,6 +1,7 @@
 package passes_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling"
@@ -10,6 +11,12 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/testdata"
 	"github.com/stretchr/testify/require"
 )
+
+type apFuncResolver func(db, table, handle string) passes.ResolveResult
+
+func (f apFuncResolver) Resolve(db, table, handle string) passes.ResolveResult {
+	return f(db, table, handle)
+}
 
 // nestedFormsCorpus contains SQL that exercises nested CASE / ternary /
 // cast / constructor forms. NeedsFixedPoint passes must show
@@ -94,6 +101,38 @@ func TestAssertProperties(t *testing.T) {
 		"t1": {"x", "y"},
 	})
 
+	extractedSQL, err := passes.ExtractLiterals(passes.NewExtractLiteralsConfig(0)).Run("SELECT a FROM t WHERE a = 42 AND b = 'hello'")
+	require.NoError(t, err)
+	extraExtracted, err := passes.ExtractLiterals(passes.NewExtractLiteralsConfig(0)).Run("SELECT a FROM t WHERE c = 99")
+	require.NoError(t, err)
+	extraSetLine, _, _ := strings.Cut(extraExtracted, "\n")
+	extractedWithUnused := extraSetLine + "\n" + extractedSQL
+
+	paramCorpus := append(append([]string{}, baseCorpus...),
+		extractedSQL,
+		extractedWithUnused,
+		"SET param_p_keep = 42;\nSET param_p_drop = 'unused';\nSELECT a FROM t WHERE a = {p_keep: UInt64}",
+		"SET param_x_n = 7;\nSET param_x_s = 'hello';\nSELECT {x_n: UInt64}, {x_s: String} FROM t",
+	)
+
+	insertCorpus := append(append([]string{}, baseCorpus...),
+		"INSERT INTO db.t (a, b) SELECT a, b FROM t",
+	)
+
+	resolver := apFuncResolver(func(db, table, handle string) passes.ResolveResult {
+		if handle == "h_col" {
+			return passes.ResolveResult{Kind: passes.ResolveOK, Physical: []string{"phys_col"}}
+		}
+		return passes.ResolveResult{Kind: passes.ResolveNotAHandle}
+	})
+	resolveCorpus := append(append([]string{}, baseCorpus...),
+		"SELECT h_col, t.h_col FROM t",
+	)
+
+	selectionCorpus := append(append([]string{}, baseCorpus...),
+		"SELECT * FROM t WHERE a = 1 AND b > 2",
+	)
+
 	cases := []struct {
 		name   string
 		pass   nanopass.Pass
@@ -105,6 +144,7 @@ func TestAssertProperties(t *testing.T) {
 		{name: "CanonicalizeIdentifiers", pass: passes.CanonicalizeIdentifiers},
 		{name: "CanonicalizeEquals", pass: passes.CanonicalizeEquals},
 		{name: "CanonicalizeJoin", pass: passes.CanonicalizeJoin},
+		{name: "CanonicalizeInsertWrapper", pass: passes.CanonicalizeInsertWrapper, corpus: insertCorpus},
 
 		{name: "CanonicalizeWhitespace", pass: passes.CanonicalizeWhitespace},
 		{name: "CanonicalizeWhitespaceSingleLine", pass: passes.CanonicalizeWhitespaceSingleLine},
@@ -124,16 +164,18 @@ func TestAssertProperties(t *testing.T) {
 		{name: "QualifyTablesDefault", pass: passes.QualifyTables("mydb")},
 		{name: "SetFormatJSON", pass: passes.SetFormat("JSON")},
 		{name: "RemoveFormat", pass: passes.RemoveFormat},
-		{name: "PruneUnreferencedParams", pass: passes.PruneUnreferencedParams("")},
-		{name: "InjectParamsAsCTE", pass: passes.InjectParamsAsCTE("", nil, nil)},
-		{name: "InjectNamedParamsAsCTE", pass: passes.InjectNamedParamsAsCTE(nil)},
-		{name: "InjectNamedParamsAsCastCTE", pass: passes.InjectNamedParamsAsCastCTE(nil)},
-		{name: "ExtractLiterals", pass: passes.ExtractLiterals(passes.NewExtractLiteralsConfig(0))},
+		{name: "PruneUnreferencedParams", pass: passes.PruneUnreferencedParams(""), corpus: paramCorpus},
+		{name: "InjectParamsAsCTE", pass: passes.InjectParamsAsCTE("", nil, nil), corpus: paramCorpus},
+		{name: "InjectNamedParamsAsCTE", pass: passes.InjectNamedParamsAsCTE(nil), corpus: paramCorpus},
+		{name: "InjectNamedParamsAsCastCTE", pass: passes.InjectNamedParamsAsCastCTE(nil), corpus: paramCorpus},
+		{name: "ExtractLiterals", pass: passes.ExtractLiterals(passes.NewExtractLiteralsConfig(0)), corpus: paramCorpus},
 
 		{name: "MacroExpander", pass: macroExpander.Pass(), corpus: macroCorpus},
 		{name: "FunctionEvaluator", pass: evaluator.Pass(), corpus: evalCorpus},
 		{name: "ExprMacroExpander", pass: exprMacros.Pass(), corpus: exprMacroCorpus},
 		{name: "ExpandColumns", pass: passes.ExpandColumns(expandSchema, "db")},
+		{name: "ResolveColumnNames", pass: passes.ResolveColumnNames(resolver, "db", nil), corpus: resolveCorpus},
+		{name: "ExposeSelectionConditions", pass: passes.ExposeSelectionConditions(passes.ExposeSelectionConditionsConfig{Schema: expandSchema, DefaultDatabase: "db"}), corpus: selectionCorpus},
 		{name: "WriteSettings", pass: passes.WriteSettings(map[string]any{"max_threads": int64(8)})},
 
 		{name: "ValidateGrammar1", pass: nanopass.ValidateGrammar1},

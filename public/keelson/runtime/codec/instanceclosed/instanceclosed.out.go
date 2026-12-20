@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -362,7 +362,7 @@ func InstanceClosedFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayAppIdVal string
 		var stringArrayAppIdCount int
@@ -441,6 +441,7 @@ func InstanceClosedReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row InstanceClosed, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayAppIdVal string
 	var stringArrayAppIdCount int
@@ -470,6 +471,8 @@ func InstanceClosedReadRow[
 	if stringArrayAppIdCount == 1 {
 		row.AppId = stringArrayAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayInstanceKeyVal uint64
@@ -500,6 +503,11 @@ func InstanceClosedReadRow[
 	if u64ArrayInstanceKeyCount == 1 {
 		row.InstanceKey = u64ArrayInstanceKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return InstanceClosed{}, false, nil
 	}
 	return
 }

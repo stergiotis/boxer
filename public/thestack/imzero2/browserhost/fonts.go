@@ -8,9 +8,10 @@ type HostFontData struct {
 	Mono     []byte
 	Phosphor []byte
 	Fallback []byte
+	Bold     []byte
 }
 
 // Any reports whether the worker handed over any face.
 func (inst HostFontData) Any() bool {
-	return len(inst.Main)+len(inst.Mono)+len(inst.Phosphor)+len(inst.Fallback) > 0
+	return len(inst.Main)+len(inst.Mono)+len(inst.Phosphor)+len(inst.Fallback)+len(inst.Bold) > 0
 }

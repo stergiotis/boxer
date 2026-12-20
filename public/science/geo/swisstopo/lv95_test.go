@@ -240,6 +240,53 @@ func TestEdgeCases(t *testing.T) {
 	})
 }
 
+func TestBatchMismatchedLengthsPanics(t *testing.T) {
+	// Empty slices are valid and do not panic.
+	assert.NotPanics(t, func() {
+		WGS84ToLV95Batch(nil, nil, nil, nil)
+		LV95ToWGS84Batch(nil, nil, nil, nil)
+	})
+
+	a := make([]float64, 2)
+	b := make([]float64, 3)
+
+	assert.PanicsWithValue(t, "WGS84ToLV95Batch: mismatched slice lengths (2, 3, 2, 2); all four slices must have equal length", func() {
+		WGS84ToLV95Batch(a, b, a, a)
+	})
+	assert.Panics(t, func() { WGS84ToLV95Batch(b, a, a, a) })
+	assert.Panics(t, func() { WGS84ToLV95Batch(a, a, b, a) })
+	assert.Panics(t, func() { WGS84ToLV95Batch(a, a, a, b) })
+
+	assert.PanicsWithValue(t, "LV95ToWGS84Batch: mismatched slice lengths (2, 2, 3, 2); all four slices must have equal length", func() {
+		LV95ToWGS84Batch(a, a, b, a)
+	})
+	assert.Panics(t, func() { LV95ToWGS84Batch(b, a, a, a) })
+	assert.Panics(t, func() { LV95ToWGS84Batch(a, b, a, a) })
+	assert.Panics(t, func() { LV95ToWGS84Batch(a, a, a, b) })
+}
+
+func TestLV03Transforms(t *testing.T) {
+	bern03 := LV03Coord{Y: 600_000, X: 200_000}
+	bern95 := LV03ToLV95(bern03)
+	assert.Equal(t, LV95Coord{E: 2_600_000, N: 1_200_000}, bern95)
+	assert.Equal(t, bern03, LV95ToLV03(bern95))
+	assert.Equal(t, "LV03(600000.000, 200000.000)", bern03.String())
+
+	for _, rp := range referencePoints {
+		lv03 := LV95ToLV03(rp.lv95)
+		assert.Equal(t, rp.lv95.E-2_000_000, lv03.Y)
+		assert.Equal(t, rp.lv95.N-1_000_000, lv03.X)
+		assert.Equal(t, rp.lv95, LV03ToLV95(lv03))
+
+		wgs := LV03ToWGS84(lv03)
+		assert.Equal(t, LV95ToWGS84(rp.lv95), wgs)
+
+		got03 := WGS84ToLV03(rp.wgs)
+		want03 := LV95ToLV03(WGS84ToLV95(rp.wgs))
+		assert.Equal(t, want03, got03)
+	}
+}
+
 func BenchmarkWGS84ToLV95(b *testing.B) {
 	wgs := WGS84Coord{Lat: 46.951082876677035, Lon: 7.438632495274896}
 	b.ResetTimer()

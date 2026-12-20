@@ -1,22 +1,3 @@
-// Package sessiondata is the session data capability (ADR-0406,
-// proposed): named, task-scoped data sets that SQL statements read. A data
-// set is a defining read and the table that caches it, held in a ClickHouse
-// HTTP session the capability owns for one data session and endpoint. The
-// definition is what lasts: when the server session is lost, the
-// capability re-makes what a statement reads by replaying definitions in
-// dependency order, and records that it did.
-//
-// A data session belongs to an agent's task — every window working for the
-// task reaches the same one, found from the call's on-behalf-of context —
-// or to the windows of the person that opened or attached it by its
-// ticket. A statement names a data set as session('name'); [Service.Prepare]
-// replaces the call with the table, re-makes what is missing, attaches the
-// ad-hoc datasets the statement names as keelson('alias') as external data,
-// and hands the caller a [Binding] to send under its own checks.
-//
-// Every statement the capability composes leaves through the fairlead with
-// the task mark cleared; the only text of a task it carries is a read the
-// capability proved a read before wrapping it.
 package sessiondata
 
 import (

@@ -27,8 +27,7 @@ func TestTableDescRenamesWithoutMovingAnything(t *testing.T) {
 		require.NoError(t, terr)
 		assert.EqualValues(t, name, string(td.DictionaryEntry.Name),
 			"recordstore/gen refuses a descriptor whose own name disagrees with the table")
-		assert.Equal(t, facts.PlainValuesNames, td.PlainValuesNames)
-		assert.Equal(t, facts.PlainValuesItemTypes, td.PlainValuesItemTypes)
+		assert.Equal(t, facts.PlainColumns, td.PlainColumns)
 	}
 }
 

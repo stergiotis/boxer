@@ -360,6 +360,7 @@ func mdEmphasisReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row MdEmphasis, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -395,6 +396,8 @@ func mdEmphasisReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolStyleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "mdEmphasisStyle").Int("got", symbolStyleCount).Errorf("slot symbol@mdEmphasisStyle (field Style) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStyleCount)
@@ -403,6 +406,8 @@ func mdEmphasisReadRow[
 	if symbolStyleCount == 1 {
 		row.Style = symbolStyleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- foreignKey. ---
 	var foreignKeyDocVal uint64
@@ -429,6 +434,8 @@ func mdEmphasisReadRow[
 	if foreignKeyDocCount == 1 {
 		row.Doc = foreignKeyDocVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDocHashVal []byte
@@ -461,6 +468,8 @@ func mdEmphasisReadRow[
 	if blobArrayDocHashCount == 1 {
 		row.DocHash = blobArrayDocHashVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayOrdinalVal uint64
@@ -519,6 +528,8 @@ func mdEmphasisReadRow[
 	if u64ArrayOrdinalCount == 1 {
 		row.Ordinal = u64ArrayOrdinalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayLineCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdEmphasisLine").Int("got", u64ArrayLineCount).Errorf("slot u64Array@mdEmphasisLine (field Line) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayLineCount)
@@ -527,6 +538,8 @@ func mdEmphasisReadRow[
 	if u64ArrayLineCount == 1 {
 		row.Line = u64ArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArraySectionCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "mdEmphasisSection").Int("got", u64ArraySectionCount).Errorf("slot u64Array@mdEmphasisSection (field Section) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArraySectionCount)
@@ -566,6 +579,11 @@ func mdEmphasisReadRow[
 	if stringArrayTextCount == 1 {
 		row.Text = stringArrayTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return MdEmphasis{}, false, nil
 	}
 	return
 }

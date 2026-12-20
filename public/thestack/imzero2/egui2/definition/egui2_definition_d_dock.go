@@ -100,7 +100,7 @@ func definitionsDock() []*ir.BuilderFactoryNode {
 		// changes are preserved. Empty initialLayout falls back to the
 		// "everything in one leaf" default.
 		let area_id = {{Id}}.value();
-		let mut dock_state = self.dock_states.remove(&area_id).unwrap_or_else(|| {
+		let mut dock_state = self.take_dock_state(area_id).unwrap_or_else(|| {
 			parse_dock_initial_layout(&initial_layout, &tab_ids)
 		});
 
@@ -212,7 +212,7 @@ func definitionsDock() []*ir.BuilderFactoryNode {
 			self.r7_push(dock_tab_close_id(area_id, tab), ResponseFlags::SHOULD_CLOSE);
 		}
 
-		self.dock_states.insert(area_id, dock_state);
+		self.put_dock_state(area_id, dock_state);
 	}
 `)).
 		WithReturnType(structDockAreaDummy()).

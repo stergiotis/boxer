@@ -236,6 +236,7 @@ func requestMetaReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row RequestMeta, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayDigestVal string
 	var stringArrayDigestCount int
@@ -265,6 +266,8 @@ func requestMetaReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayMessagesVal uint32
@@ -323,6 +326,8 @@ func requestMetaReadRow[
 	if u32ArrayMessagesCount == 1 {
 		row.Messages = u32ArrayMessagesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayToolsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunRequestTools").Int("got", u32ArrayToolsCount).Errorf("slot u32Array@agentrunRequestTools (field Tools) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayToolsCount)
@@ -331,6 +336,8 @@ func requestMetaReadRow[
 	if u32ArrayToolsCount == 1 {
 		row.Tools = u32ArrayToolsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u32ArrayRoundCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u32Array").Str("membership", "agentrunRequestRound").Int("got", u32ArrayRoundCount).Errorf("slot u32Array@agentrunRequestRound (field Round) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u32ArrayRoundCount)
@@ -339,6 +346,8 @@ func requestMetaReadRow[
 	if u32ArrayRoundCount == 1 {
 		row.Round = u32ArrayRoundVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolLabelVal string
@@ -365,6 +374,11 @@ func requestMetaReadRow[
 	if symbolLabelCount == 1 {
 		row.Label = symbolLabelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return RequestMeta{}, false, nil
 	}
 	return
 }

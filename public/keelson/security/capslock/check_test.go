@@ -470,7 +470,57 @@ func TestAppSetIsComplete(t *testing.T) {
 		}
 	}
 	assert.Empty(t, missing,
-		"these packages register an app but are not side-effect imported by check.go, so the gate never sees them")
+		"these packages register an app but are not side-effect imported by apps_boxer_test.go, so the gate never sees them")
+}
+
+func TestPowerboxStrictRefusesDirectFileAndNetworkCalls(t *testing.T) {
+	caps := []app.SubjectFilter{
+		{Pattern: "runtime.fs.dialog.read", Direction: app.CapDirectionPub},
+		{Pattern: "runtime.net.http.fetch.example", Direction: app.CapDirectionPub},
+	}
+	// Legacy §SD10 mode excuses direct CAPABILITY_FILES / CAPABILITY_NETWORK via broker caps.
+	assert.Equal(t, StatusOK, evaluateWith("org.test.a", "CAPABILITY_FILES", caps, false).Status)
+	assert.Equal(t, StatusOK, evaluateWith("org.test.a", "CAPABILITY_NETWORK", caps, false).Status)
+	// PowerboxStrict treats direct stdlib file/network access as StatusHardFail even with broker caps.
+	assert.Equal(t, StatusHardFail, evaluateWith("org.test.a", "CAPABILITY_FILES", caps, true).Status)
+	assert.Equal(t, StatusHardFail, evaluateWith("org.test.a", "CAPABILITY_NETWORK", caps, true).Status)
+}
+
+func TestEvaluateAllWith_AttributesSubpackages(t *testing.T) {
+	manifests := []app.Manifest{
+		{Id: "example.test/apps/parent"},
+		{Id: "example.test/apps/parent/childapp"},
+	}
+	capsByPkg := map[string]map[string]struct{}{
+		"example.test/apps/parent/internal/helper": {"CAPABILITY_FILES": {}},
+		"example.test/apps/parent/childapp":        {"CAPABILITY_NETWORK": {}},
+	}
+	findings := evaluateAllWith(manifests, capsByPkg, false)
+	require.Len(t, findings, 2)
+	assert.Equal(t, "example.test/apps/parent", findings[0].AppId)
+	assert.Equal(t, "CAPABILITY_FILES", findings[0].Cap)
+	assert.Equal(t, StatusMissingCap, findings[0].Status)
+	assert.Equal(t, "example.test/apps/parent/childapp", findings[1].AppId)
+	assert.Equal(t, "CAPABILITY_NETWORK", findings[1].Cap)
+	assert.Equal(t, StatusMissingCap, findings[1].Status)
+}
+
+func TestCompareToBaselineWith(t *testing.T) {
+	custom := map[string][]string{
+		"downstream.test/apps/a": {"CAPABILITY_FILES"},
+	}
+	drift, stale := CompareToBaselineWith([]Finding{
+		{AppId: "downstream.test/apps/a", Cap: "CAPABILITY_FILES", Status: StatusHardFail},
+	}, custom)
+	assert.Empty(t, drift)
+	assert.Empty(t, stale)
+
+	drift, stale = CompareToBaselineWith([]Finding{
+		{AppId: "downstream.test/apps/b", Cap: "CAPABILITY_EXEC", Status: StatusHardFail},
+	}, custom)
+	require.Len(t, drift, 1)
+	assert.Equal(t, "downstream.test/apps/b", drift[0].AppId)
+	assert.Equal(t, []string{"downstream.test/apps/a :: CAPABILITY_FILES"}, stale)
 }
 
 // --- the real analysis ---------------------------------------------------

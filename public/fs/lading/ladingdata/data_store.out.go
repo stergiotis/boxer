@@ -181,6 +181,12 @@ type DataStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -379,9 +385,15 @@ func (inst *DataStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1052,6 +1064,7 @@ func (inst *fsdataFetcher) FetchItemSinglePartition(ctx context.Context, partiti
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	fsdataScanLadingBlockFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) AND hasAll(\"tv:blobArray:lr:lr:u64:1247:::0::data\", [10376293554346524692, 10376293554346524693]) AND has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	DataScanLadingBlockFilter   = fsdataScanLadingBlockFilter
 )
 
 // ScanLadingBlock iterates the entities whose rows carry a conforming LadingBlock
@@ -1158,6 +1171,15 @@ var DataComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693) = 1 AND if(has(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), \"tv:blobArray:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693), arrayCumSum(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1 AND countEqual(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694) = 1 AND if(has(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), \"tv:u32Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694), arrayCumSum(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     fsdataScanLadingBlockFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", \"id:naturalKey:y:4::0:\", \"ts:ts:z64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_LIST_BY_TAG_EQUAL(\"tv:blobArray:value:val:yh:4:::0::data\", \"tv:blobArray:len:len:u64:4D:::0::data\", \"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692, LW_RAGGED_PARENT_IDS(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:blobArray:value:val:yh:4:::0::data\", \"tv:blobArray:len:len:u64:4D:::0::data\", \"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693, LW_RAGGED_PARENT_IDS(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))[1], LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(Id UInt64, NaturalKey String, Ts DateTime64(9,\\'UTC\\'), Kind String, Data String, Hash String, Line0 UInt32)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "Id", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "NaturalKey", SQLType: "String", Expr: "\"id:naturalKey:y:4::0:\"", Nullable: false},
+				{GoField: "Ts", SQLType: "DateTime64(9,'UTC')", Expr: "\"ts:ts:z64:47::0:\"", Nullable: false},
+				{GoField: "Kind", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 10376293554346524674, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Data", SQLType: "String", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:blobArray:value:val:yh:4:::0::data\", \"tv:blobArray:len:len:u64:4D:::0::data\", \"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524692, LW_RAGGED_PARENT_IDS(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+				{GoField: "Hash", SQLType: "String", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:blobArray:value:val:yh:4:::0::data\", \"tv:blobArray:len:len:u64:4D:::0::data\", \"tv:blobArray:lr:lr:u64:1247:::0::data\", 10376293554346524693, LW_RAGGED_PARENT_IDS(\"tv:blobArray:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+				{GoField: "Line0", SQLType: "UInt32", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u32Array:value:val:u32h:4:::0::data\", \"tv:u32Array:len:len:u64:4D:::0::data\", \"tv:u32Array:lr:lr:u64:1247:::0::data\", 10376293554346524694, LW_RAGGED_PARENT_IDS(\"tv:u32Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 	},
 }

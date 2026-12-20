@@ -98,11 +98,17 @@ func NewMembershipPackFixedTableShared1Hash() (inst *MembershipPackFixedTableSha
 func (inst *MembershipPackFixedTableShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 }
 
 func (inst *MembershipPackFixedTableShared1) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 }
 
 func (inst *MembershipPackFixedTableShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -465,6 +471,10 @@ func (inst *ReadAccessFixedTableTaggedCodesAttributes) GetAttrValueCs(entityIdx 
 	}
 }
 func (inst *ReadAccessFixedTableTaggedCodesAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (cs string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "codes").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -502,6 +512,9 @@ func (inst *ReadAccessFixedTablePlainEntityIdAttributes) GetAttrValueId(entityId
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessFixedTableTaggedCodeAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueC == nil {
+		return
+	}
 	b, e := inst.ValueC.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -511,6 +524,9 @@ func (inst *ReadAccessFixedTableTaggedCodesAttributes) GetNumberOfAttributes(ent
 	return
 }
 func (inst *ReadAccessFixedTableTaggedHashAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueH == nil {
+		return
+	}
 	b, e := inst.ValueH.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -895,7 +911,24 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessFixedTable)(nil)
 
 func (inst *ReadAccessFixedTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Code != nil {
+		if n := inst.Code.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Codes != nil {
+		if n := inst.Codes.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Hash != nil {
+		if n := inst.Hash.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

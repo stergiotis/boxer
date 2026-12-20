@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -888,7 +888,7 @@ func AdhocReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- bool. ---
 		var boolOkVal bool
 		var boolOkCount int
@@ -1345,6 +1345,7 @@ func AdhocReplyReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row AdhocReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- bool. ---
 	var boolOkVal bool
 	var boolOkCount int
@@ -1400,6 +1401,8 @@ func AdhocReplyReadRow[
 	if boolOkCount == 1 {
 		row.Ok = boolOkVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolHandleLiveCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "adhocHandleLive").Int("got", boolHandleLiveCount).Errorf("slot bool@adhocHandleLive (field HandleLive) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolHandleLiveCount)
@@ -1408,6 +1411,8 @@ func AdhocReplyReadRow[
 	if boolHandleLiveCount == 1 {
 		row.HandleLive = boolHandleLiveVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolNoLiveCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "adhocNoLive").Int("got", boolNoLiveCount).Errorf("slot bool@adhocNoLive (field NoLive) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolNoLiveCount)
@@ -1416,6 +1421,8 @@ func AdhocReplyReadRow[
 	if boolNoLiveCount == 1 {
 		row.NoLive = boolNoLiveVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolOwnClearCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "adhocOwnClear").Int("got", boolOwnClearCount).Errorf("slot bool@adhocOwnClear (field OwnClear) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolOwnClearCount)
@@ -1424,6 +1431,8 @@ func AdhocReplyReadRow[
 	if boolOwnClearCount == 1 {
 		row.OwnClear = boolOwnClearVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -1454,6 +1463,8 @@ func AdhocReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayHandleVal string
@@ -1548,6 +1559,8 @@ func AdhocReplyReadRow[
 	if stringArrayHandleCount == 1 {
 		row.Handle = stringArrayHandleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayStreamDigestCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocStreamDigest").Int("got", stringArrayStreamDigestCount).Errorf("slot stringArray@adhocStreamDigest (field StreamDigest) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayStreamDigestCount)
@@ -1556,6 +1569,8 @@ func AdhocReplyReadRow[
 	if stringArrayStreamDigestCount == 1 {
 		row.StreamDigest = stringArrayStreamDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayDestinationCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocDestination").Int("got", stringArrayDestinationCount).Errorf("slot stringArray@adhocDestination (field Destination) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDestinationCount)
@@ -1564,6 +1579,8 @@ func AdhocReplyReadRow[
 	if stringArrayDestinationCount == 1 {
 		row.Destination = stringArrayDestinationVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayPublisherTaskCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocPublisherTask").Int("got", stringArrayPublisherTaskCount).Errorf("slot stringArray@adhocPublisherTask (field PublisherTask) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayPublisherTaskCount)
@@ -1572,6 +1589,8 @@ func AdhocReplyReadRow[
 	if stringArrayPublisherTaskCount == 1 {
 		row.PublisherTask = stringArrayPublisherTaskVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayLocalNamesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "adhocLocalNames").Int("got", stringArrayLocalNamesCount).Errorf("slot stringArray@adhocLocalNames (field LocalNames) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayLocalNamesCount)
@@ -1646,6 +1665,8 @@ func AdhocReplyReadRow[
 	if u64ArrayRevisionCount == 1 {
 		row.Revision = u64ArrayRevisionVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayRowsCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "adhocRows").Int("got", u64ArrayRowsCount).Errorf("slot u64Array@adhocRows (field Rows) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayRowsCount)
@@ -1654,6 +1675,8 @@ func AdhocReplyReadRow[
 	if u64ArrayRowsCount == 1 {
 		row.Rows = u64ArrayRowsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayBytesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "adhocBytes").Int("got", u64ArrayBytesCount).Errorf("slot u64Array@adhocBytes (field Bytes) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayBytesCount)
@@ -1662,6 +1685,8 @@ func AdhocReplyReadRow[
 	if u64ArrayBytesCount == 1 {
 		row.Bytes = u64ArrayBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- i64Array. ---
 	var i64ArrayCreatedAtUsVal int64
@@ -1692,6 +1717,8 @@ func AdhocReplyReadRow[
 	if i64ArrayCreatedAtUsCount == 1 {
 		row.CreatedAtUs = i64ArrayCreatedAtUsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolBundleVal string
@@ -1728,6 +1755,8 @@ func AdhocReplyReadRow[
 	if symbolBundleCount == 1 {
 		row.Bundle = symbolBundleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolAliasCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "adhocAlias").Int("got", symbolAliasCount).Errorf("slot symbol@adhocAlias (field Alias) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAliasCount)
@@ -1736,6 +1765,8 @@ func AdhocReplyReadRow[
 	if symbolAliasCount == 1 {
 		row.Alias = symbolAliasVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayDocumentVal []byte
@@ -1800,6 +1831,8 @@ func AdhocReplyReadRow[
 	if blobArrayDocumentCount == 1 {
 		row.Document = blobArrayDocumentVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if blobArrayArrowStreamCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "blobArray").Str("membership", "adhocArrowStream").Int("got", blobArrayArrowStreamCount).Errorf("slot blobArray@adhocArrowStream (field ArrowStream) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", blobArrayArrowStreamCount)
@@ -1808,6 +1841,8 @@ func AdhocReplyReadRow[
 	if blobArrayArrowStreamCount == 1 {
 		row.ArrowStream = blobArrayArrowStreamVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if blobArrayColumnSummariesCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "blobArray").Str("membership", "adhocColumnSummaries").Int("got", blobArrayColumnSummariesCount).Errorf("slot blobArray@adhocColumnSummaries (field ColumnSummaries) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", blobArrayColumnSummariesCount)
@@ -1816,6 +1851,11 @@ func AdhocReplyReadRow[
 	if blobArrayColumnSummariesCount == 1 {
 		row.ColumnSummaries = blobArrayColumnSummariesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AdhocReply{}, false, nil
 	}
 	return
 }

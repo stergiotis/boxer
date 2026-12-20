@@ -350,3 +350,70 @@ func TestRuleLapses(t *testing.T) {
 	_, ok := l.Rule("d")
 	assert.False(t, ok, "and dropped")
 }
+
+// A call that names no output ceiling reserves nothing for its output, so it
+// neither takes the whole budget from the calls beside it nor is sent with a
+// ceiling the provider never offered; what it used is counted afterwards.
+func TestACallWithoutACeilingReservesNoOutput(t *testing.T) {
+	l, _ := newTestLedger(t)
+	require.NoError(t, l.Set(Rule{
+		Id:       "cap",
+		Select:   Selector{Kind: AccountKindApp, Key: "a"},
+		Kind:     RuleKindBudget,
+		Quantity: QuantityTotalTokens,
+		Limit:    1000,
+		Window:   time.Hour,
+	}))
+	d, first := l.Admit(context.Background(), call("a", 1, 0))
+	require.NotNil(t, first)
+	assert.Equal(t, OutcomeAdmitted, d.Outcome)
+	assert.Zero(t, d.MaxOutput)
+	d, second := l.Admit(context.Background(), call("a", 1, 0))
+	require.NotNil(t, second, d.Reason)
+	l.Settle(first, Usage{QuantityInputTokens: 100, QuantityOutputTokens: 950, QuantityTotalTokens: 1050})
+	l.Settle(second, Usage{QuantityInputTokens: 100, QuantityOutputTokens: 1, QuantityTotalTokens: 101})
+	d, third := l.Admit(context.Background(), call("a", 1, 0))
+	assert.Nil(t, third)
+	assert.Equal(t, OutcomeRefused, d.Outcome, "a spent window refuses the next one")
+}
+
+func TestQueuedClampedCallPreservesOutcomeClamped(t *testing.T) {
+	l, _ := newTestLedger(t)
+	require.NoError(t, l.Set(Rule{
+		Id:     "conc",
+		Select: Selector{Kind: AccountKindApp, Key: "a"},
+		Kind:   RuleKindConcurrency,
+		Limit:  1,
+	}))
+	require.NoError(t, l.Set(Rule{
+		Id:       "tok",
+		Select:   Selector{Kind: AccountKindApp, Key: "a"},
+		Kind:     RuleKindBudget,
+		Quantity: QuantityTotalTokens,
+		Limit:    1100,
+		Window:   time.Hour,
+	}))
+	_, holder := l.Admit(context.Background(), call("a", 1, 100))
+	require.NotNil(t, holder)
+
+	done := make(chan Decision, 1)
+	go func() {
+		d, tk := l.Admit(context.Background(), call("a", 2, 2000))
+		if tk != nil {
+			l.Settle(tk, Usage{QuantityInputTokens: 100})
+		}
+		done <- d
+	}()
+	waitFor(t, l, 1)
+	l.Settle(holder, Usage{QuantityInputTokens: 100})
+
+	d := <-done
+	assert.Equal(t, OutcomeClamped, d.Outcome, "pump must preserve OutcomeClamped rather than overwriting with OutcomeQueued")
+	assert.EqualValues(t, 900, d.MaxOutput)
+}
+
+func TestSeriesSlotNegativeModulo(t *testing.T) {
+	assert.EqualValues(t, 59, slot(-1, 60))
+	assert.EqualValues(t, 0, slot(-60, 60))
+	assert.EqualValues(t, 1, slot(61, 60))
+}

@@ -173,6 +173,21 @@ func TestPlanBuilder_Accept(t *testing.T) {
 	}
 }
 
+func TestPlanBuilder_AcceptTimeAndFixedByteSlices(t *testing.T) {
+	p, err := buildPlan(
+		kindUS,
+		idCol,
+		fld{name: "Times", lw: "ts,tsArr", shape: sliceShp("time.Time")},
+		fld{name: "Hashes", lw: "h,blobArr", shape: sliceShp("[16]byte")},
+	)
+	require.NoError(t, err)
+	require.Len(t, p.Fields, 2)
+	require.True(t, p.Fields[0].IsSlice())
+	require.Equal(t, "time.Time", p.Fields[0].GoType())
+	require.True(t, p.Fields[1].IsSlice())
+	require.Equal(t, "[16]byte", p.Fields[1].GoType())
+}
+
 func TestPlanBuilder_Reject(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -190,7 +205,6 @@ func TestPlanBuilder_Reject(t *testing.T) {
 		{"plain carries a flag", []fld{kindUS, idCol, {name: "X", lw: ",ts,unit", shape: shp("time.Time")}}, "plain field cannot carry"},
 		{"plain non-scalar", []fld{kindUS, {name: "Id", lw: ",id", shape: sliceShp("uint64")}}, "plain field must be a scalar"},
 		{"duplicate plain column", []fld{kindUS, idCol, {name: "Id2", lw: ",id", shape: shp("uint64")}}, "plain column declared on two"},
-		{"slice elem not supported", []fld{kindUS, idCol, {name: "V", lw: "v,arr", shape: sliceShp("time.Time")}}, "slice element type not yet supported"},
 		{"duplicate membership+column", []fld{kindUS, idCol, {name: "A", lw: "m,sym", shape: shp("string")}, {name: "B", lw: "m,sym", shape: shp("string")}}, "membership+column appears on two"},
 		{"explode removed (ADR-0113 D1)", []fld{kindUS, idCol, {name: "V", lw: "v,sym,explode", shape: shp("string")}}, "removed (ADR-0113 D1)"},
 		{"unit on multi", []fld{kindUS, idCol, {name: "V", lw: "v,arr,unit", shape: sliceShp("uint32")}}, "requires a scalar shape"},

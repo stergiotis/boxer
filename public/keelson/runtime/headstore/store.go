@@ -156,7 +156,7 @@ const LawL32SQL = `
 SELECT h.run, h.ordinal
 FROM keelson('agent_run_entries') AS h
 LEFT JOIN keelson('agent_run_entries') AS c ON c.run = h.run AND c.ordinal = JSONExtractUInt(h.body, 'ordinal')
-LEFT JOIN keelson('anchors') AS a ON a.scope = h.run AND a.ordinal = JSONExtractUInt(h.body, 'ordinal') AND a.scheme = c.scheme
+LEFT JOIN keelson('anchors') AS a ON a.scope = h.run AND a.ordinal = JSONExtractUInt(h.body, 'ordinal') AND a.scheme = c.key_id
 WHERE h.kind = 'head'
   AND (c.digest != JSONExtractString(h.body, 'digest') OR a.digest != JSONExtractString(h.body, 'digest'))
 UNION ALL
@@ -164,7 +164,7 @@ SELECT a.scope, a.ordinal
 FROM keelson('anchors') AS a
 LEFT JOIN keelson('agent_run_entries') AS c ON c.run = a.scope AND c.ordinal = a.ordinal
 LEFT JOIN keelson('agent_run_entries') AS h ON h.run = a.scope AND h.kind = 'head' AND JSONExtractUInt(h.body, 'ordinal') = a.ordinal
-WHERE a.scheme = c.scheme AND (c.digest != a.digest OR h.ordinal = 0)`
+WHERE (c.key_id = '' OR a.scheme = c.key_id) AND (c.ordinal = 0 OR c.digest != a.digest OR h.ordinal = 0)`
 
 // MemStore is the journal's view over an anchor.MemStore: the test
 // double, and the store of a host without an organisation's store.

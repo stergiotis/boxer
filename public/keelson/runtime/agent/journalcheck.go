@@ -83,7 +83,11 @@ const intentCheckWait = 10 * time.Second
 
 // verifyIntent is why a call a model asked for may not go, empty when it may.
 func (inst *Service) verifyIntent(sender string, req wireCall) (why string) {
-	if req.ModelCall == "" {
+	return inst.verifyIntentFields(sender, req.ModelCall, req.Journal, req.Key)
+}
+
+func (inst *Service) verifyIntentFields(sender string, modelCall string, journal string, key string) (why string) {
+	if modelCall == "" {
 		return
 	}
 	if inst.cfg.Journal == nil {
@@ -91,7 +95,7 @@ func (inst *Service) verifyIntent(sender string, req wireCall) (why string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), intentCheckWait)
 	defer cancel()
-	if err := inst.cfg.Journal.CheckIntent(ctx, sender, req.Journal, req.Key); err != nil {
+	if err := inst.cfg.Journal.CheckIntent(ctx, sender, journal, key); err != nil {
 		return "the journal does not cover the call: " + err.Error()
 	}
 	return

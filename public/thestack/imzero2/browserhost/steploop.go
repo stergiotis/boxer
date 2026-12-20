@@ -1,7 +1,6 @@
 package browserhost
 
 import (
-	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/application"
 )
 
@@ -9,7 +8,7 @@ import (
 // calls: Begin once, then one Step per call, and on the first call after
 // the loop stopped the closers and onStop (a report, say). Returns 1 from
 // then on; err is Begin's failure, with no step.
-func StepLoop(app *application.Application[*runtime.Unmarshaller], onStop func(error)) (step func() int32, err error) {
+func StepLoop(app *application.Application, onStop func(error)) (step func() int32, err error) {
 	if err = app.Begin(); err != nil {
 		return
 	}

@@ -134,6 +134,7 @@ type Tee struct {
 	opts     Options
 	consumer *sysmetricsbus.Consumer
 	queue    chan *sysmsnap.BundleSnapshot
+	stop     chan struct{}
 	done     chan struct{}
 	stopOnce sync.Once
 
@@ -189,6 +190,7 @@ func Start(ctx context.Context, opts Options) (inst *Tee, err error) {
 	inst = &Tee{
 		opts:      opts,
 		queue:     make(chan *sysmsnap.BundleSnapshot, opts.QueueDepth),
+		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
 		seenHosts: make(map[string]struct{}, 1),
 	}
@@ -222,6 +224,11 @@ func (inst *Tee) enqueue(snap *sysmsnap.BundleSnapshot) {
 	if snap == nil {
 		return
 	}
+	select {
+	case <-inst.stop:
+		return
+	default:
+	}
 	inst.bundles.Add(1)
 	select {
 	case inst.queue <- snap:
@@ -242,17 +249,23 @@ func (inst *Tee) run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		select {
-		case snap, ok := <-inst.queue:
-			if !ok {
-				inst.flush(ctx)
-				return
-			}
+		case snap := <-inst.queue:
 			inst.ingest(ctx, snap)
 			if inst.opts.Store.Buffered() >= inst.opts.FlushRows {
 				inst.flush(ctx)
 			}
 		case <-ticker.C:
 			inst.flush(ctx)
+		case <-inst.stop:
+			for {
+				select {
+				case snap := <-inst.queue:
+					inst.ingest(ctx, snap)
+				default:
+					inst.flush(ctx)
+					return
+				}
+			}
 		}
 	}
 }
@@ -383,14 +396,14 @@ func (inst *Tee) ingest(ctx context.Context, snap *sysmsnap.BundleSnapshot) {
 	// bundles carry the same snapshot. Writing one row per bundle would store
 	// the same observation many times over and put a rising Order on rows that
 	// never changed; the stamp is what tells one observation from a re-send.
-	if snap.Sockets != nil && snap.Sockets.CollectedAtUnixMs != inst.lastSocketsStamp {
+	if snap.Sockets != nil && snap.Sockets.SampledAtUnixMs != inst.lastSocketsStamp {
 		if ingestKind(ctx, inst, "sockets",
 			func() (sysmfacts.SysSocket, error) { return socketRow(host, snap.Sockets) },
 			func(r sysmfacts.SysSocket) []byte { return r.NaturalKey },
 			func(r sysmfacts.SysSocket, id uint64) error {
 				return inst.begin(ctx, id, ts, r.NaturalKey).AddSysSocket(r).Commit()
 			}) {
-			inst.lastSocketsStamp = snap.Sockets.CollectedAtUnixMs
+			inst.lastSocketsStamp = snap.Sockets.SampledAtUnixMs
 		}
 	}
 }
@@ -463,7 +476,7 @@ const flushTimeout = 30 * time.Second
 func (inst *Tee) Stop() (err error) {
 	inst.stopOnce.Do(func() {
 		err = inst.consumer.Close()
-		close(inst.queue)
+		close(inst.stop)
 		<-inst.done
 	})
 	return

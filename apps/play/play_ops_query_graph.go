@@ -4,7 +4,7 @@ package play
 // is the last run's split — each node's kind, what it reads, which panes it
 // feeds, its SQL — and the system graph's edges as text, so the write-back
 // loop (a pane writes a signal a node reads) can be followed without the
-// drawing. observe_node is the pane's "observe in panels": every panel
+// drawing. observe_node is the pane's "Observe in panels": every panel
 // without a binding draws the node's result.
 
 import (
@@ -227,7 +227,7 @@ func (inst *PlayApp) refuseAgentObserve(obo *app.OnBehalfOf, node NodeID) (err e
 	return inst.refuseAgentRunOf(obo, sql)
 }
 
-// personObserveNode is the Graph pane's "observe in panels" (ADR-0270
+// personObserveNode is the Graph pane's "Observe in panels" (ADR-0270
 // §SD6): through observe_node, logged as the person's.
 func (inst *PlayApp) personObserveNode(node NodeID) {
 	playGesture(inst, opObserveNode, ObserveNodeArgs{Node: string(node)}, func() { inst.observedNode = node })

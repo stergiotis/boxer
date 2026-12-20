@@ -16,7 +16,7 @@ thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
     static SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static REPLY: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static FONTS: RefCell<FontBytes> = const { RefCell::new([None, None, None, None]) };
+    static FONTS: RefCell<FontBytes> = const { RefCell::new([None, None, None, None, None]) };
 }
 
 /// A scratch buffer of at least `n` bytes for the host to fill; valid until

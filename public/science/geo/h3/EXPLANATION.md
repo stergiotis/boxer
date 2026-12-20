@@ -54,8 +54,10 @@ the output values. Bulk-level `error` is reserved for three categories:
   (`ErrMemoryOOB` — a bug in this package, not in the caller).
 - **Caller-visible invariants violated.** Length mismatches between
   parallel input slices, invalid CSR offsets on input, use-after-release
-  on a handle (`ErrHandleReleased`, caught centrally in
-  `ensureScratch`), malformed polygon geometry
+  on a handle (`ErrHandleReleased`, checked at entry to every bulk method
+  including empty slices), scratch allocations exceeding the 256 MiB
+  linear-memory limit (`ErrScratchTooLarge`), out-of-range resolution
+  (`ErrInvalidResolution`), malformed polygon geometry
   (`ErrBadPolygonGeometry`), out-of-enum containment mode
   (`ErrBadContainmentMode`).
 - **Whole-batch semantic failures** — operations whose output has no
@@ -81,6 +83,16 @@ codes. Callers filter rows by status.
   a unit; per-input → children provenance, when genuinely needed, is
   already available via `CellsToChildren`'s CSR output.
 
+### Polygon fill winding and antimeridian behaviour
+
+`PolygonToCells` accepts exterior and hole rings in either clockwise or
+counter-clockwise winding order; holes are always subtracted from the
+exterior. All vertex coordinates must be finite degrees (NaN/Inf fails
+with `ErrBadPolygonGeometry`). `h3o`'s transmeridian heuristic is
+enabled, so edges spanning more than 180° in longitude are treated as
+crossing the ±180° antimeridian and split across the meridian; callers
+with non-antimeridian edges wider than 180° should subdivide them.
+
 ### CSR (Compressed Sparse Row) layout
 
 Variable-arity outputs use CSR. The full set of CSR-shaped methods:
@@ -89,7 +101,7 @@ Variable-arity outputs use CSR. The full set of CSR-shaped methods:
 - `GridDisks` — one `values []uint64` + `offsets`.
 - `CellsToStrings` — one `buf []byte` + `offsets` (H3 hex strings, no separators, no NUL).
 - `CellsToBoundaries` — two parallel `lats []float64` / `lngs []float64` sharing one `offsets` (SD15; open rings, typically 5–6 vertices per row, up to 10 for pentagons whose boundary crosses an icosahedron face edge).
-- `Dissolve` — two levels (SD17): `ringOffsets` indexes the parallel `lats` / `lngs` vertex slices, `polygonOffsets` indexes rings; each polygon's first ring is its exterior, the rest are holes; rings are open as for boundaries. Whole-batch error model as for `CompactCells`.
+- `Dissolve` / `DissolveInto` — two levels (SD17): `ringOffsets` indexes the parallel `lats` / `lngs` vertex slices, `polygonOffsets` indexes rings; each polygon's first ring is its exterior, the rest are holes; rings are open as for boundaries. Whole-batch error model as for `CompactCells`.
 
 CSR invariants (identical across all of them; for `Dissolve` they hold at each level):
 
@@ -117,11 +129,11 @@ Variable-arity calls use a one-retry growth loop against the wasm guest:
 2. The guest either writes (`rc = growOK`) and reports the actual size
    via a `needed` out-pointer, or returns `rc = growNeedMore` and writes
    the required capacity to the same out-pointer.
-3. On `growNeedMore`, the Go side reallocates to `needed` elements and
-   re-issues the call **exactly once**. A second `growNeedMore` is treated
-   as a protocol violation and surfaces as `ErrGrowProtocol`. By
-   construction `needed` is exact on the guest side, so the retry always
-   settles in one step.
+3. On `growNeedMore`, the Go side validates `needed` against the 256 MiB
+   scratch limit, reallocates to `needed` elements, and re-issues the call
+   **exactly once**. A second `growNeedMore` is treated as a protocol
+   violation and surfaces as `ErrGrowProtocol`. By construction `needed`
+   is exact on the guest side, so the retry always settles in one step.
 
 This means variable-arity calls are at most two host↔guest crossings per
 batch, regardless of output size. The CSR layout keeps output allocation
@@ -129,14 +141,16 @@ linear in the total number of values rather than in the number of rows.
 
 ### Memory model and zero-copy paths
 
-The `Handle.write*E` / `Handle.read*E` helpers use `unsafe.Slice` to
+The `Handle.write*` / `Handle.read*` helpers use `unsafe.Slice` to
 reinterpret the backing byte arrays of `[]float64`, `[]uint64`, and
 `[]int32` slices. This is correct only if:
 
 - The host is little-endian. The repository targets Linux x86-64 and arm64
   (both little-endian) per the [portability clause] of `CODINGSTANDARDS.md`.
   Big-endian hosts are not supported.
-- The float / integer alignment is at least 1 byte. Go guarantees this.
+- The guest scratch allocation is 8-byte aligned (`ext_alloc` uses
+  8-byte aligned layouts), matching the alignment required by Rust's
+  `slice::from_raw_parts` for `f64` and `u64`.
 - The wasm guest agrees on byte order. `wasm32-unknown-unknown` produced
   by LLVM is always little-endian.
 
@@ -145,9 +159,9 @@ single `wazero.api.Memory.Write` call — one `memmove`. The alternative
 (encoding one value at a time via `encoding/binary`) multiplies per-call
 CPU cost by batch size and defeats the bulk ABI.
 
-The `readF64s` helper keeps a small `encoding/binary`-based decode loop
-because `wazero.api.Memory.Read` returns a byte slice that aliases the
-guest memory — the returned float view must be a Go-owned copy so that
+The `readF64s` helper keeps a small `encoding/binary` + `math.Float64frombits`
+decode loop because `wazero.api.Memory.Read` returns a byte slice that aliases
+the guest memory — the returned float view must be a Go-owned copy so that
 subsequent calls into the guest do not race with the caller's reading.
 
 ### Module pool concurrency contract
@@ -160,9 +174,9 @@ subsequent calls into the guest do not race with the caller's reading.
 - `Handle.Release` is idempotent: a double-release silently drops the
   second call, so deferred `Release()` statements at multiple error-exit
   sites do not panic.
-- `Runtime.Close` is idempotent but requires every acquired handle to
-  have been released first. Closing with handles still acquired is
-  undefined behaviour.
+- `Runtime.Close` is idempotent and synchronised with `Handle.Release`
+  so a concurrent `Release` safely drops its handle instead of panicking;
+  callers should still finish active WASM calls before closing the runtime.
 
 Pool size is set by `RuntimeConfig.PoolSize` (default: `runtime.GOMAXPROCS(0)`).
 Each pooled module instance has its own linear memory, so aggregate memory
@@ -178,8 +192,8 @@ lat/lng slices, or `[]uint64` cell slices. For callers whose source is
 naturally Array-of-Structs (an Arrow column extractor, a channel, a
 parsed event stream), `LatLngsIterToCells` (SD16) accepts an
 `iter.Seq2[int, LatLng]` plus an explicit `n` and drains into
-reusable Handle-local staging buffers before a single batch write into
-wasm scratch. This is an ergonomic convenience — there is still one
+reusable Handle-local staging buffers before delegating to
+`LatLngsToCells`. This is an ergonomic convenience — there is still one
 unavoidable AoS → linear-memory copy — not a throughput optimisation.
 The iterator must yield every index in `[0, n)` exactly once; gaps,
 duplicates, or out-of-range indices surface as caller-visible errors.
@@ -193,12 +207,14 @@ The companion subpackage
 [`h3arrow`](h3arrow) provides zero-copy adapters from the h3 package's
 slice / CSR outputs to arrow-go arrays (`CellsAsArrowUint64`,
 `Float64sAsArrowFloat64`, `CSRAsArrowListUint64`,
-`CSRAsArrowListFloat64`). The adapters wrap caller slices without
-copying: the returned arrow arrays hold memory.Buffer references over
-the underlying Go backing arrays, so the caller must keep those
-slices reachable until the arrow arrays are Released. The subpackage
-is separate so consumers of `h3` that do not use arrow-go do not
-inherit its import graph.
+`CSRAsArrowListFloat64`), along with `ValidityBitmapFromStatuses` and
+`*WithStatus` variants that project per-element `StatusE` failures as
+Arrow nulls. The adapters wrap caller slices without copying: the
+returned arrow arrays hold `memory.Buffer` references over the
+underlying Go backing arrays, so the caller must keep those slices
+reachable until the arrow arrays are `Release`d. The subpackage is
+separate so consumers of `h3` that do not use arrow-go do not inherit
+its import graph.
 
 ## Why Rust → WASM → wazero (one paragraph)
 
@@ -206,7 +222,10 @@ Summarised; the full argument is in [ADR-0003](../../../../doc/adr/0003-h3-wasm-
 The h3o Rust crate has upstream-parity semantics (pentagons, antimeridian,
 boundary behaviour). Compiling it to `wasm32-unknown-unknown` and embedding
 the artifact lets the Go side consume H3 without cgo and without a C
-toolchain in the build. The ABI is deliberately batch-shaped: per-element
-host↔guest crossings dominate runtime at small batch sizes, so the API
-refuses to offer single-element entry points. Consumers are nudged towards
-batching by the shape of the interface itself.
+toolchain in the build. The ABI is deliberately batch-shaped so host↔guest
+crossings amortise across slices on hot paths; thin scalar convenience
+wrappers (`LatLngToCell`, `CellToLatLng`, `GridDisk`, `PolygonToCellsSimple`)
+sit over the bulk API for UI glue and single-item callers, and pure
+bit-level inspection (`AreValidCells`, `GetResolutions`, `CellsToStrings`,
+`StringsToCells`, and the standalone `h3cell` package) runs directly in Go
+without touching WASM.

@@ -99,16 +99,13 @@ func NewCliCommand() *cli.Command {
 			playApp := NewLivePlayApp(client, initSQL, 100, DefaultRepository())
 
 			unm := runtime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil)
-			app, err := application.NewApplication(appCfg, unm)
-			if err != nil {
-				return eh.Errorf("unable to create application: %w", err)
-			}
+			app := application.NewApplication(appCfg, unm)
 			return runApp(app, playApp)
 		},
 	}
 }
 
-func runApp(app *application.Application[*runtime.Unmarshaller], playApp *PlayApp) (err error) {
+func runApp(app *application.Application, playApp *PlayApp) (err error) {
 	topIds := c.NewWidgetIdStack()
 
 	app.FffiEstablishedHandler = func(fffi *runtime.Fffi2[*runtime.Unmarshaller]) error {

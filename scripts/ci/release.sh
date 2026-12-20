@@ -17,7 +17,7 @@
 #   integration     gotest-integration.sh --strict-skips: a skipped test fails
 #                   the step
 #   lint            lint.sh, every step, baselines enforced
-#   rust            viewer_test.sh, watermark_test.sh
+#   rust            watermark_test.sh
 #   supply chain    govuln.sh, cargo_advisories.sh, npm_advisories.sh,
 #                   license_gate.sh
 #   generated code  boxer-idl-check.sh --force, the browser host digest
@@ -114,7 +114,6 @@ gate_stop_clickhouse
 
 # ---- lint, Rust crates -----------------------------------------------------------
 gate "lint" scripts/ci/lint.sh
-gate "viewer" scripts/ci/viewer_test.sh
 gate "watermark" scripts/ci/watermark_test.sh
 
 # ---- supply chain --------------------------------------------------------------

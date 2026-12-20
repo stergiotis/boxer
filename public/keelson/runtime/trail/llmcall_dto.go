@@ -79,10 +79,11 @@ type LlmCall struct {
 	// Approval the tagged id of the journal's approval entry an exit above
 	// the route's clearance went under (§SD3; ADR-0325 §SD5), a reference
 	// to that entry and what laws L14 and L33 join on.
-	Profile  option.Option[string] `lw:"llmCallProfile,symbol"`
-	Route    option.Option[string] `lw:"llmCallRoute,symbol"`
-	Tier     uint32                `lw:"llmCallTier,u32Array,unit"`
-	Approval option.Option[uint64] `lw:"llmCallApproval,foreignKey"`
+	Profile      option.Option[string] `lw:"llmCallProfile,symbol"`
+	Route        option.Option[string] `lw:"llmCallRoute,symbol"`
+	Tier         uint32                `lw:"llmCallTier,u32Array,unit"`
+	Approval     option.Option[uint64] `lw:"llmCallApproval,foreignKey"`
+	RequestEntry option.Option[uint64] `lw:"llmCallRequestEntry,foreignKey"`
 	// Verb is the call's verb, "complete" or "transcribe" (ADR-0383 §SD5);
 	// absent on rows written before transcription existed, which are
 	// completions. A transcription's row carries its audio's media type,

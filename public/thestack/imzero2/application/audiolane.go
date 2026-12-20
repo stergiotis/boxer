@@ -1,3 +1,5 @@
+//go:build !(js || wasip1)
+
 package application
 
 import (
@@ -14,16 +16,16 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/observability/eh"
-	"github.com/stergiotis/boxer/public/science/audio/sink/lanesink"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/hostaudio"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/imzero2env"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/lanesink"
 )
 
 // The variables the client reads the lane's two FIFOs from
-// (rust/imzero2/src/imzero2/audiolane.rs). Mirrored by
-// imzero2env.AudioLaneToDevice and imzero2env.AudioLaneFromDevice.
-const (
-	audioLaneToDeviceEnv   = "IMZERO2_AUDIO_LANE_TO_DEVICE"
-	audioLaneFromDeviceEnv = "IMZERO2_AUDIO_LANE_FROM_DEVICE"
+// (rust/imzero2/src/imzero2/audiolane.rs).
+var (
+	audioLaneToDeviceEnv   = imzero2env.AudioLaneToDevice.Spec().Name
+	audioLaneFromDeviceEnv = imzero2env.AudioLaneFromDevice.Spec().Name
 )
 
 const (
@@ -141,6 +143,14 @@ func (inst *audioLane) pause() (ok bool) {
 	}
 }
 
+// detachAndNotify detaches this lane and, only if this lane was still active,
+// informs the receiver that the device is gone.
+func (inst *audioLane) detachAndNotify() {
+	if inst.handle != nil && inst.handle.Detach() {
+		hostaudio.Deliver(lanesink.AppendDevice(nil, lanesink.DeviceAbsent, 0))
+	}
+}
+
 func (inst *audioLane) write() {
 	// Opened without waiting: with no reader on the FIFO this fails, and is
 	// tried again, until the client has opened its end.
@@ -173,8 +183,8 @@ func (inst *audioLane) write() {
 			if _, err := f.Write(framed); err != nil {
 				// The client has exited or closed its end, or the lane was
 				// closed. There is no device behind it any more.
-				inst.handle.Detach()
-				hostaudio.Deliver(lanesink.AppendDevice(nil, lanesink.DeviceAbsent, 0))
+				inst.detachAndNotify()
+				_ = inst.Close()
 				return
 			}
 		}
@@ -190,8 +200,12 @@ func (inst *audioLane) read() {
 	if !inst.keep(f) {
 		return
 	}
-	// With the client gone there is no device: streams go back to the clock.
-	defer hostaudio.Deliver(lanesink.AppendDevice(nil, lanesink.DeviceAbsent, 0))
+	// With the client gone there is no device: streams go back to the clock,
+	// and the writer side stops as well.
+	defer func() {
+		inst.detachAndNotify()
+		_ = inst.Close()
+	}()
 	r := bufio.NewReader(f)
 	var head [4]byte
 	connected := false
@@ -222,9 +236,7 @@ func (inst *audioLane) read() {
 // goroutine waiting in a read or a write.
 func (inst *audioLane) Close() (err error) {
 	inst.close.Do(func() {
-		if inst.handle != nil {
-			inst.handle.Detach()
-		}
+		inst.detachAndNotify()
 		close(inst.done)
 		inst.mu.Lock()
 		inst.closed = true

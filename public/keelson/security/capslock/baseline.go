@@ -50,17 +50,25 @@ import (
 //   - None so far has left the way the list wants: an app declaring the subject
 //     it needs, or reading through the broker.
 var baseline = map[string][]string{
+	"github.com/stergiotis/boxer/apps/mdedit": {
+		"CAPABILITY_FILES",
+	},
+	"github.com/stergiotis/boxer/apps/notebook": {
+		"CAPABILITY_NETWORK",
+	},
+	"github.com/stergiotis/boxer/apps/play": {
+		"CAPABILITY_FILES",
+		"CAPABILITY_NETWORK",
+		"CAPABILITY_REFLECT",
+	},
+	"github.com/stergiotis/boxer/apps/servicedemo": {
+		"CAPABILITY_REFLECT",
+	},
 	"github.com/stergiotis/boxer/apps/tally": {
 		"CAPABILITY_FILES",
 	},
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/widgets": {
 		"CAPABILITY_FILES",
-	},
-	"github.com/stergiotis/boxer/apps/play": {
-		"CAPABILITY_REFLECT",
-	},
-	"github.com/stergiotis/boxer/apps/servicedemo": {
-		"CAPABILITY_REFLECT",
 	},
 }
 
@@ -68,6 +76,20 @@ var baseline = map[string][]string{
 // "<appId> :: <capability>". Each names the call site that incurs the
 // capability, so an entry can be checked rather than taken on trust.
 var baselineReasons = map[string]string{
+	"github.com/stergiotis/boxer/apps/mdedit :: CAPABILITY_FILES": "" +
+		"mdedit (mdedit_images.go, mdedit_notebook.go, mdedit_files.go) calls io/fs " +
+		"helpers over embedded/in-memory fs.FS values; VTA links fs.FS interface " +
+		"dispatch to os.dirFS.Open across the analysed program.",
+	"github.com/stergiotis/boxer/apps/notebook :: CAPABILITY_NETWORK": "" +
+		"notebook (notebook_live.go, notebook_collect.go) reads io.ReadCloser streams " +
+		"returned by the query engine; VTA links io.Reader/io.Closer dispatch to " +
+		"net/http response bodies in the analysed program.",
+	"github.com/stergiotis/boxer/apps/play :: CAPABILITY_FILES": "" +
+		"play_cli.go:os.ReadFile reads CLI-supplied SQL files and play_renderer.go:os.Stat " +
+		"polls screenshot output files during headless rendering.",
+	"github.com/stergiotis/boxer/apps/play :: CAPABILITY_NETWORK": "" +
+		"play_client.go, play_runs_history.go, and play_app_writes.go issue ClickHouse " +
+		"HTTP requests directly via net/http.Client rather than through httpegress.",
 	"github.com/stergiotis/boxer/apps/tally :: CAPABILITY_FILES": "" +
 		"tally.stageRecording -> os.OpenFile / os.Remove / unix.MemfdCreate: playing a " +
 		"recording out of a lading snapshot needs it as a file a decoder can seek, so the " +
@@ -98,11 +120,18 @@ var baselineReasons = map[string]string{
 }
 
 // CompareToBaseline splits findings into drift (findings not accepted in the
-// baseline) and stale (baseline entries that no longer reproduce). Findings
-// with StatusOK are ignored: they are not findings.
+// boxer baseline) and stale (baseline entries that no longer reproduce).
+// Findings with StatusOK are ignored: they are not findings.
 func CompareToBaseline(findings []Finding) (drift []Finding, stale []string) {
-	accepted := make(map[string]struct{}, len(baseline))
-	for appId, caps := range baseline {
+	return CompareToBaselineWith(findings, baseline)
+}
+
+// CompareToBaselineWith compares findings against an arbitrary caller-supplied
+// baseline map (keyed by AppId -> accepted capability names). Downstream hosts
+// use this to maintain their own debt baselines without modifying boxer.
+func CompareToBaselineWith(findings []Finding, acceptedByApp map[string][]string) (drift []Finding, stale []string) {
+	accepted := make(map[string]struct{}, len(acceptedByApp))
+	for appId, caps := range acceptedByApp {
 		for _, c := range caps {
 			accepted[baselineKey(appId, c)] = struct{}{}
 		}

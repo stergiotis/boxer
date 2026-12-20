@@ -728,10 +728,10 @@ func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode,
 		}
 		_, err := fmt.Fprintf(w, `func (inst %sFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	%s
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		%s
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()

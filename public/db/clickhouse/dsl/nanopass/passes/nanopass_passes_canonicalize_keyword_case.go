@@ -36,8 +36,7 @@ func canonicalizeKeywordCaseImpl(sql string) (result string, err error) {
 
 	for i := 0; i < pr.TokenStream.Size(); i++ {
 		tok := pr.TokenStream.Get(i)
-		tokenType := tok.GetTokenType()
-		if !isKeywordToken(tokenType) {
+		if !isKeywordToken(tok) {
 			continue
 		}
 		if identifierTokens[tok.GetTokenIndex()] {
@@ -51,17 +50,35 @@ func canonicalizeKeywordCaseImpl(sql string) (result string, err error) {
 }
 
 // collectIdentifierTokenIndices returns the set of token indices that sit under
-// an IdentifierContext or an AliasContext, i.e. tokens the parser bound as
-// names rather than as structural keywords. Per the grammar
-// `identifier: IDENTIFIER | interval | keyword` and `alias: IDENTIFIER | FILTER`,
-// such a context wraps exactly one terminal token (directly, or via the
-// single-token `interval` / `keyword` sub-rules).
+// an IdentifierContext, AliasContext, or IdentifierOrNullContext (e.g. FORMAT
+// Null), i.e. tokens the parser bound as names rather than as structural
+// keywords. Bare `ALL` in `GROUP BY ALL` / `ORDER BY ALL` is excluded so it is
+// normalized as a keyword consistently with CanonicalizeIdentifiers.
 func collectIdentifierTokenIndices(tree antlr.Tree) map[int]bool {
 	indices := make(map[int]bool, 16)
+	bareAll := make(map[int]bool)
 	nanopass.WalkCST(tree, func(ctx antlr.ParserRuleContext) bool {
-		switch ctx.(type) {
-		case *grammar1.IdentifierContext, *grammar1.AliasContext:
-			if tok := ctx.GetStart(); tok != nil {
+		switch c := ctx.(type) {
+		case *grammar1.GroupByClauseContext:
+			if c.LPAREN() == nil {
+				if list, ok := c.ColumnExprList().(*grammar1.ColumnExprListContext); ok && len(list.AllColumnsExpr()) == 1 {
+					if idx, ok := bareAllKeywordTokenIndex(list.ColumnsExpr(0)); ok {
+						bareAll[idx] = true
+					}
+				}
+			}
+			return true
+		case *grammar1.OrderByClauseContext:
+			if list, ok := c.OrderExprList().(*grammar1.OrderExprListContext); ok && len(list.AllOrderExpr()) == 1 {
+				if e := list.OrderExpr(0).ColumnExpr(); e != nil {
+					if idx, ok := bareAllKeywordTokenIndex(e); ok {
+						bareAll[idx] = true
+					}
+				}
+			}
+			return true
+		case *grammar1.IdentifierContext, *grammar1.AliasContext, *grammar1.IdentifierOrNullContext:
+			if tok := ctx.GetStart(); tok != nil && !bareAll[tok.GetTokenIndex()] {
 				indices[tok.GetTokenIndex()] = true
 			}
 			return false
@@ -71,11 +88,50 @@ func collectIdentifierTokenIndices(tree antlr.Tree) map[int]bool {
 	return indices
 }
 
-// isKeywordToken returns true if the token type corresponds to a SQL keyword.
-func isKeywordToken(tokenType int) bool {
-	if tokenType == grammar1.ClickHouseLexerJSON_TRUE || tokenType == grammar1.ClickHouseLexerJSON_FALSE {
+func bareAllKeywordTokenIndex(node antlr.Tree) (int, bool) {
+	if col, ok := node.(*grammar1.ColumnsExprColumnContext); ok {
+		node = col.ColumnExpr()
+	}
+	idExpr, ok := node.(*grammar1.ColumnExprIdentifierContext)
+	if !ok {
+		return -1, false
+	}
+	ci, ok := idExpr.ColumnIdentifier().(*grammar1.ColumnIdentifierContext)
+	if !ok || ci.ColumnQualifier() != nil {
+		return -1, false
+	}
+	ni, ok := ci.NestedIdentifier().(*grammar1.NestedIdentifierContext)
+	if !ok || len(ni.AllIdentifier()) != 1 {
+		return -1, false
+	}
+	tok := ni.Identifier(0).GetStart()
+	if tok == nil || tok.GetTokenType() != grammar1.ClickHouseLexerALL {
+		return -1, false
+	}
+	return tok.GetTokenIndex(), true
+}
+
+// isKeywordToken reports whether tok is a default-channel SQL keyword token.
+func isKeywordToken(tok antlr.Token) bool {
+	if tok == nil || tok.GetChannel() != antlr.TokenDefaultChannel {
 		return false
 	}
-	return tokenType >= grammar1.ClickHouseLexerADD &&
-		tokenType <= grammar1.ClickHouseLexerJSON_TRUE
+	switch tok.GetTokenType() {
+	case antlr.TokenEOF,
+		grammar1.ClickHouseLexerIDENTIFIER,
+		grammar1.ClickHouseLexerJSON_TRUE,
+		grammar1.ClickHouseLexerJSON_FALSE,
+		grammar1.ClickHouseLexerSTRING_LITERAL,
+		grammar1.ClickHouseLexerDECIMAL_LITERAL,
+		grammar1.ClickHouseLexerHEXADECIMAL_LITERAL,
+		grammar1.ClickHouseLexerOCTAL_LITERAL,
+		grammar1.ClickHouseLexerFLOATING_LITERAL:
+		return false
+	}
+	text := tok.GetText()
+	if text == "" {
+		return false
+	}
+	b := text[0]
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }

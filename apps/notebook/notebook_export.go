@@ -340,6 +340,9 @@ func (inst *Exports) FramePage(ctx app.FrameContextI) {
 // the host calls it every frame. busy says a write or a page is under way,
 // and the host keeps frames coming.
 func (inst *Exports) Land(ctx app.FrameContextI) (busy bool) {
+	// Asked before the outcome is taken: a write that ends between the two
+	// is busy for one more frame, which takes it.
+	writing := inst.trip.what() != ""
 	_, _, note, failed, failure := inst.trip.take()
 	if failed != "" {
 		inst.failed(failed, failure)
@@ -348,7 +351,7 @@ func (inst *Exports) Land(ctx app.FrameContextI) (busy bool) {
 		inst.note = note
 	}
 	inst.page.land(ctx, inst.pageHost())
-	return inst.trip.what() != "" || inst.page.busy()
+	return writing || inst.trip.what() != "" || inst.page.busy()
 }
 
 // TakeNote is the outcome of the last export in words, once: "" when there

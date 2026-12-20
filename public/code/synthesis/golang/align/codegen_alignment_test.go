@@ -32,7 +32,7 @@ func TestAlignAndFormatHeadOutGoIsAligned(t *testing.T) {
 		"public/semistructured/leeway/internal/dml/example/dml_json.out.go",
 		"public/semistructured/leeway/readaccess/internal/example/readaccess_testtable_ra.out.go",
 		"public/semistructured/leeway/readaccess/internal/example/readaccess_testtable_dml.out.go",
-		"public/semistructured/leeway/common/lw_system_table_columns_dml.out.go",
+		"public/semistructured/leeway/schemacatalog/lw_system_table_columns_dml.out.go",
 	}
 	for _, rel := range targets {
 		t.Run(rel, func(t *testing.T) {

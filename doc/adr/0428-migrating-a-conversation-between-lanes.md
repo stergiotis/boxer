@@ -1,363 +1,422 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-16
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-16
 ---
 
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
-
-# ADR-0428: Migrating a conversation between lanes is an act the person sees — with the content's sensitivity, the lane's health and what the migration costs
+# ADR-0428: Migrating a conversation between lanes is an act the person sees
 
 ## Context
 
-[ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
-(proposed) gave the host two model lanes and let a person's pin, moved
-between turns, take a running conversation from one to the other. The change
-works as a side effect of a setting. Three things are missing around it, read
-from the code on 2026-12-16:
+A host can offer two models, called lanes
+([ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)). **Near** is usually a small model on the person's own machine.
+**Far** is usually a large one at a provider. A person could already take a
+running conversation from one to the other by changing a setting between two
+messages. Three things were missing around that change (read from the code on
+2026-12-16):
 
-- **Nobody is told when to migrate.** Every failed call carries a kind (server,
-  timeout, rate limit, authentication), and nothing adds the kinds up. With
-  far down, each turn fails by itself, after the lane's whole timeout when the
-  provider hangs.
-- **The sensitivity that decides where content may go is mostly hidden.** The
-  journal labels every entry with a TLP tier
-  ([ADR-0311](./0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md))
-  and the run carries their join. The window shows a badge once the content is
-  confined; the tier below that, what raised it and which providers have
-  received the content are in the state chip's inspector. Nothing says which
-  lane may receive the conversation next.
-- **A long history may not fit the smaller lane.** The first request after a
-  change is the summariser's, and it carries the whole history. In a probe with
-  a scripted near of 16,384 tokens, a history of ten turns made on far was
-  sent to near as a summary request of 40,170 tokens (estimated). A provider
-  that refuses it leaves the turn to go out uncompacted, which is larger than
-  the context too, so the conversation is likely stuck on near.
+- **Nobody said when to change.** Each failed call was reported by itself, and
+  nothing added the failures up. With far down, every message failed on its
+  own, after the full timeout if the provider hung.
+- **It was hard to see where the content may go.** The journal labels content
+  with a sensitivity tier, but the window showed a badge only once the content
+  was confined. Nothing said which lane could receive the conversation.
+- **A long conversation could get stuck on the smaller model.** The first
+  request after the change asks the new model to summarise the history, and
+  that request carried the whole history. In a probe with a scripted near model
+  of 16,384 tokens, ten turns made on far became a summary request of about
+  40,170 tokens.
 
-ADR-0410 §SD6 forbids the harness to try another lane when the chosen one
-fails. That rule keeps content where the person put it, and this record has to
-keep that property while offering a way out.
+ADR-0410 §SD6 says the harness does not try another lane when the chosen one
+fails. The rule keeps content where the person put it. This record offers a
+way out of an outage without giving that up.
 
 ## Decision
 
-Migrating a conversation is a named act, **Migrate to near** or **Migrate to
-far**. The window offers it where the person needs it, says beforehand what it
-involves, and records it in the journal. The model service measures each
-lane's health. The bar always shows the conversation's sensitivity. The harness migrates
-a conversation unasked only from far to near, and only where the person has
-switched that on.
+Changing the lane of a running conversation is a named act: **Migrate to
+near**, or **Migrate to far**. The window offers it when it is needed, says
+first what it involves, and records it.
+
+| Who | far to near | near to far |
+| --- | --- | --- |
+| The person | at any time, if near can take it | at any time, if far can take it |
+| The harness, unasked | only when far is down and the person has switched this on | never |
+
+A host may also have a lane rule (ADR-0410 §SD7), which picks a lane for each
+turn where nothing is pinned. A rule can send a turn to either lane. This
+record does not change that; it only makes such a change visible (SD7).
+
+The words used below:
+
+- **Harness**: the part of the chat that runs a conversation's turns and tools.
+- **Turn**: everything that happens from one message to its answer.
+- **Pin**: a fixed choice of lane, made by the person or by the author of a
+  chatlet (a chat window prepared for one task).
+- **Tier**: how sensitive the content is, from TLP:CLEAR to TLP:RED
+  ([ADR-0311](./0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md)).
+- **Confined**: derived from sealed data. Confined content goes only to a lane
+  on this machine or on a host the deployment trusts.
 
 ### SD1 — The service measures each lane's health ✓
 
-Each lane keeps the outcomes of its recent calls, all callers together, and
-derives one state with a line of reason:
+The model service remembers how each lane's recent calls ended, whichever app
+made them, and derives one state. It looks at the last 20 counted calls of the
+last 10 minutes, and the first row that applies decides:
 
 | State | When |
 | --- | --- |
-| `unknown` | no answered call in the window, and neither of the two below |
-| `ok` | an answered call in the window, and neither of the two below |
-| `degraded` | at least 5 counted calls with a fifth or more failed, or a rate limit among the latest 5 |
-| `down` | 3 failures in a row, or 2 timeouts in a row, or at least 6 counted calls with half or more failed, or one failure that repeats by nature |
+| `down` | the latest calls are 3 failures in a row, or 2 timeouts in a row, or include a failure that a retry cannot fix; or half or more of at least 6 calls failed |
+| `degraded` | a fifth or more of at least 5 calls failed, or the provider limited the rate in one of the latest 5 |
+| `ok` | a call was answered |
+| `unknown` | none of these |
 
-The window is the last 20 counted calls of the last 10 minutes. These numbers
-are starting values chosen by reasoning, not measured; they are constants
-until a deployment shows they are wrong.
+The numbers were chosen by reasoning, not measured. They are constants in
+[health.go](../../public/keelson/runtime/llm/health.go) until use shows they are
+wrong.
 
-What counts follows the failure's kind:
+How a call ended decides how it counts:
 
-- **Failures:** `server`, `timeout`, and `other`: a refused connection, a name
-  that does not resolve, a stream that breaks, an answer that does not decode.
-- **Failures that repeat by nature:** `auth`, `payment_required` and
-  `model_not_found`. One is enough for `down`, since a retry cannot help.
-- **Rate limits** make a lane `degraded`, never `down`.
-- **Not counted:** refusals by a wall or a rule, the person's cancel,
-  `bad_request` (the request's fault, such as a prompt too large), an answer
-  over the byte limit, and a call whose time ran out before the provider had
-  nine tenths of the lane's timeout.
-- An answer ended early counts as answered.
+| The call ended with | Counts as |
+| --- | --- |
+| an answer, also one the provider ended early | answered |
+| a server error, a refused or broken connection, an unreadable answer | a failure |
+| the lane's timeout | a failure, and a timeout |
+| a wrong key, no credit, an unknown model | a failure that a retry cannot fix |
+| a rate limit | neither; it makes a lane `degraded`, never `down` |
+| a refusal by the host, a cancel, a request the provider rejects, an answer over the size limit | not counted |
+| a time limit that left the provider less than nine tenths of the lane's timeout | not counted |
 
-The last of these covers a caller that allows less than the lane does, and a
-call that waited for a stream (ADR-0410 §SD12): that wait counts against the
-call's timeout and is not the provider's.
+The last row covers a caller in a hurry, and a call that spent its time waiting
+for a free stream (ADR-0410 §SD12). Neither is the provider's fault.
 
-A completion answered after a run of failures that alone made the lane `down`
-starts the window afresh, so an outage that is over does not keep the lane
-down by its share. A lane that fails every other call has no such run and
-stays judged by its share.
+**Recovery.** A lane that is down gets few calls, so it has little chance to
+show that it works again. The service therefore asks it for its list of
+models, a request that carries no content. It asks after 30 seconds, then at
+doubling intervals of up to 5 minutes.
 
-A lane that is down gets few calls, so it cannot show that it recovered. While
-a lane is down the service asks its model list, which carries no content,
-after 30 seconds and then at doubling intervals up to 5 minutes. An answer
-moves the lane to `degraded`; only an answered completion makes it `ok`. A
-provider without a model list stays `down` until a person tries it. So does a
-lane that is down by a failure that repeats: some providers serve the model
-list without a key, so it says nothing about a key or a credit. While a lane
-is down, or is degraded by its model list alone, its calls do not age out of
-the window, since silence is no sign of recovery.
+- If the list arrives, the lane becomes `degraded`. Only an answered call makes
+  it `ok`.
+- An answered call after a run of failures that made the lane `down` also clears
+  the calls before it, so an outage that is over stops counting. A lane that
+  fails every other call has no such run, and is still judged by its share of
+  failures.
+- After a wrong key, missing credit or unknown model the service does not ask,
+  since some providers give the list to anyone. Such a lane stays `down` until
+  a later call shows otherwise. So does a lane whose provider has no model
+  list.
+- Silence is not recovery: while a lane is down, or has only its model list to
+  show, its calls do not expire.
 
 ### SD2 — Health is reported, and stops nothing in the service ✓
 
-`describe` gains each lane's state, its reason, since when, and the counts
-behind it. A reason names kinds of failure and counts; the provider's own
-words, which may quote the request, stay on the failed call. A change of state that a call or a probe made is published as an event beside
-the call events, and an introspection table, `keelson('llm_lanes')`, lists the lanes with the same columns, so an agent
-and a person read the same numbers. The service refuses no call because of
-health: a person may try a lane that is marked down.
+The service reports the state, the reason, since when, and the counts behind
+it, in three places:
+
+- `describe`, its answer to an app that asks about the lanes;
+- an event, when a call or a model list changed the state;
+- the table `keelson('llm_lanes')`, which people and agents can query.
+
+A reason names kinds of failure and counts them. It never quotes the provider,
+whose words may repeat part of the request.
+
+The service refuses no call because of health. A person may try a lane that is
+marked down.
 
 ### SD3 — The bar shows the sensitivity, always ✓
 
-The conversation's tier is a badge in the bar from the first message on, in
-place of the badge that appears only when content is confined. Its tooltip and
-the inspector say what raised it, as they do already, and gain one line per
-lane for what that lane may receive:
+From the first message on, the bar has a badge with the conversation's tier.
+It also says when the content is confined. The badge's tooltip and the
+inspector say what raised the tier, and what each lane may receive:
 
 - *near — may receive this conversation (on this machine)*
 - *far — asks you first: the content is TLP:AMBER*
 - *far — may not receive this conversation: it is confined*
 
-`describe` reports per lane what its walls do with content of each tier,
-confined or not: let it through, ask the person, or refuse. The lines read
-that. They are a forecast; the walls still
-decide (ADR-0410 §SD4). The tier only rises. Migrating to near does not lower it
-and does not take back what far has received, and the inspector keeps naming
-far among the providers the content was sent to.
+These lines come from `describe`, which reports for every tier whether a lane
+lets the content through, asks the person, or refuses. They are a forecast. The
+service still decides each call (ADR-0410 §SD4).
+
+A tier only rises. Migrating to near does not lower it, and does not take back
+what far has received. The inspector goes on naming every provider the content
+was sent to.
 
 ### SD4 — The migration is a decision with its consequences stated ✓
 
-The act is in the Conversation menu and at the lane's name in the inspector,
-and a notice offers it (SD6). It opens one `decision.Render` panel:
+The act is in the Conversation menu and beside the lane in the inspector, once
+the conversation has had a turn. It opens a panel under the bar that states:
 
-- **from and to**, each with model, host, and whether it is on this machine;
-- **sensitivity**: the tier, and whether the target may receive it. A target
-  that may not is shown disabled with the reason;
-- **history**: its size against the target's context, as one of *fits*, *will
-  be summarised first*, or *will be summarised in N parts first*;
-- **what stays**: running sub-runs finish on the lane they started on;
-- **what it costs**: the target reads the history from the start.
+- **From and to:** the two models, their hosts, and whether each is on this
+  machine.
+- **Sensitivity:** whether the new lane may receive the conversation, and that
+  a remote lane is sent all of it.
+- **History:** its size against what the new model holds, and what follows. It
+  fits, or long results in it are shortened, or it is summarised, in parts if
+  need be, or it does not fit at all.
+- **Cost:** the first answer takes longer, since the new model reads the
+  conversation from the start.
+- **What stays:** running sub-runs finish on the lane they started on.
+- **Health:** a warning if the new lane is down itself.
 
-While a turn runs the choices are *Migrate after this turn* and *Stop this
-turn and migrate*. After a turn that failed, the choice is *Migrate and send
-again*, which sends the message again on the target, as Retry does, or
-*Migrate only*. A turn that got no answer is not in what the model is sent
-([ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD3), so the target
-does not see the failed turn's tool calls and may make them again. The panel
-says how many there were.
+If the new lane may not receive the content, or cannot hold it, the choice is
+disabled and the panel says why.
 
-A migration chosen and not made yet is a line under the bar, *Your next message
-migrates this conversation to near*, with a way back. It appears for a pin set
-in Settings too.
+What the person can choose depends on the last turn:
 
-Choosing sets the person's pin, so the Settings control and the act are one
-handler with one effect. A chatlet that pins its lane offers no migration and says
-so; its author decided (ADR-0410 §SD8).
+| The last turn | Choices besides Cancel |
+| --- | --- |
+| was answered | *Migrate* |
+| is running | *Migrate after this turn*, *Stop this turn and migrate* |
+| failed | *Migrate and send again*, *Migrate only* |
 
-### SD5 — A history too large for the target is summarised in parts, on the target
+A failed turn may already have used tools. The new model is not shown those
+calls ([ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD3) and may
+make them again, so the panel says how many there were.
 
-Preparation runs at the start of the first turn on the new lane, before its
-model call. Where the summary
-request would not fit the target's context with its answer, the summariser
-reads the history in parts that do, each part together with the summary so
-far. The result is one compact entry, as
-[ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) has it;
-every part's call has its own intent, request and outcome, and the outcome
-keeps the summary so far. The same applies to any compaction whose request
-does not fit, with or without a migration.
+Choosing sets the person's pin, as the control in Settings does. The migration
+itself happens when the next turn starts: at once with *Migrate and send
+again*, otherwise with the next message. Until then a line under the bar says
+*Your next message migrates this conversation to near*, with a button to stay.
 
-Four choices, taken in building it (2026-12-16):
+In a chatlet whose author pinned the lane, the act is disabled and says so
+(ADR-0410 §SD8).
 
-- **A part is a request of its own.** It carries neither the conversation's
-  head nor its tools: there is no prefix a server could have kept, and the
-  room goes to the history. It goes out under a name used once, so a server
-  that keeps states by name does not give the conversation's to it.
-- **What is too long for a part.** A tool result is cut, with a mark that
-  `recall` brings it back. The person's and the model's own text goes on in
-  the next part, since no recall reaches it. A history of more than 8 parts is
-  read with its long tool results as stubs, as an elision has them.
-- **A part fills three quarters of its room**, counted at four bytes a token.
-  A part the provider rejects as a bad request is read again at half the
-  length, down to a least size, since text can be denser than the estimate and
-  a context smaller than the host was told.
+### SD5 — A history too large for the target is summarised in parts, on the target ✓
+
+The first turn on the new lane prepares the history before it calls the model.
+This is the compaction the chat does anyway when a conversation grows too long
+([ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md)), now
+measured against the new lane.
+
+If the request for a summary would not fit, the new model reads the history in
+parts. With each part it gets the summary so far, and it writes a new one. The
+last summary is the result. Compaction without a migration works the same way
+when its request does not fit.
+
+How the parts are made:
+
+- **Each part is a request of its own,** without the conversation's
+  instructions and tools, so that the room goes to the history. Each is
+  recorded in the journal with its answer.
+- **A part fills three quarters of its room,** because the size is an estimate
+  of four bytes to a token. If the provider rejects a part as a bad request, it
+  is sent again at half the length, down to a fixed minimum.
+- **A tool result too long for a part is cut,** with a mark saying how to
+  recall it. The person's and the model's own text is never cut. It goes on in
+  the next part.
+- **If there would be more than 8 parts,** long tool results are
+  replaced by short stubs.
 - **The instruction for a part is in the code, not in the prompt book.** The
-  book is part of the fingerprint a run is pinned to; a new section would make
-  every open conversation read-only for a case most never meet.
+  book is part of what identifies a run. A new section in it would have made
+  every open conversation read-only.
 
-A part that fails leaves no compaction, as a failed summary does, and the next
-turn starts over from the first part.
+If a part fails, there is no summary, and the next attempt starts at the first
+part again.
 
-The migration takes effect when preparation succeeds, which is when the request
-fits the target's context; a summary that failed while the history fits
-anyway does not stop it. If preparation fails, the turn ends without a model
-call, the lane and the person's pin go back to what they were, and the failed
-message says why. A request over the estimate but within the context, and one
-to a lane whose context is unknown, are the provider's to judge. A summary that
-was written and still left the request too large stays in the journal, so the
-conversation goes on from it on its old lane.
+**When the migration counts.** It stands once the request fits the new lane. If
+the request does not fit even after preparation:
 
-The lane being left is never asked to write the summary. It may be down, and a
-person who migrates for privacy has not agreed to one more call there.
+- the turn ends before the model is called;
+- the conversation stays on its old lane, under its old pin;
+- the failed message says why.
+
+A summary that was written but did not help enough stays in the journal and is
+used on the old lane. If the new lane's size is unknown, the request is sent
+and the provider decides.
+
+The old lane is never asked for the summary. It may be down, and a person who
+migrates for privacy has not agreed to one more call there.
 
 ### SD6 — When far is down, the window offers the migration; migrating unasked is opt-in ✓
 
-The window subscribes to the lane events of SD2. With the conversation on a
-lane that is `down`, the bar carries a notice such as *Far is not answering
-since 14:02: the last 2 calls failed: 2 timeouts*, with *Migrate to near…*,
-which opens the panel of SD4. The message that was not answered carries the
-same offer. *Not now* puts the notice away for that outage. A lane that is
-`down` or `degraded` has a badge at its name, in Settings and in the state
-chip's inspector; a lane that is well has none.
+**The notice.** When the conversation's lane goes down, a notice under the bar
+says so: *Far is not answering since 14:02: the last 2 calls failed: 2
+timeouts.* Its button *Migrate to near…* opens the panel of SD4, and the
+message that failed has the same button. *Not now* hides the notice until the
+next outage. If near goes down, the window offers far in the same way. There is
+no notice where the person has no choice: on a host with one lane, in a chatlet
+that pins its lane, or before the conversation's first turn.
 
-A setting, *When far is down*, has three values, seeded by
-`BOXER_CHAT_FAR_DOWN`:
+Settings and the inspector also mark a lane that is `down` or `degraded`.
 
-- **Ask me** (default): the notice above.
-- **Migrate to near**: the harness migrates the conversation itself, prepares
-  it as in SD5 and starts the unanswered turn again. It does so when near
-  answers, may receive the content without a question and holds the history,
-  for a lane that a rule chose or the person pinned, never for a chatlet's
-  pin. With far already down, the next message migrates, and the notice says so
-  beforehand, with *Stay on far*. Where a condition does not hold, it is *Ask me*.
-- **Stay**: failures show as they do without this record, and no notice for far.
+**The setting.** *When far is down* has three values. New windows start with
+the one in `BOXER_CHAT_FAR_DOWN`.
 
-A turn that had called tools is not started again unasked: near is not shown
-those calls and may repeat them. The conversation migrates with the next message.
+| Value | What happens |
+| --- | --- |
+| **Ask me** (default) | the notice, or a question in the queue if the person is away |
+| **Migrate to near** | the harness migrates the conversation and sends the unanswered message again |
+| **Stay** | no notice about far; messages fail as they would without this record |
 
-The harness never migrates a conversation from near to far, and never back to far
-when far recovers. Either would send content to another party without anyone
-choosing it. On recovery the notice becomes *Far answers again*, with *Migrate
-back to far…*; while only far's model list answers, it says *may be*.
+**Migrating unasked.** Under *Migrate to near* the harness acts only if all of
+these hold, and otherwise does as under *Ask me*:
 
-A conversation running unattended, or a turn that finished work started,
-follows the same setting; under *Ask me* it stops and puts the offer in the
-host's queue, as a question does, once the person is not in its window.
+- far is `down`, and the conversation is on it;
+- the lane is not pinned by a chatlet;
+- near is not `down`;
+- near may receive the content without asking;
+- near can hold the history, summarised if need be;
+- the person has not chosen *Stay on far* for this outage.
 
-All of this waits for SD1 to call the lane down. A single failure below its
-thresholds fails the turn as before, unattended ones included: nothing is
-offered, and nobody is asked. Sub-runs keep the lane they were started on.
+If far is already down when the person is about to write, the notice says
+beforehand that the next message migrates the conversation.
+
+A failed turn that had used tools is not sent again by itself, because near
+could repeat what the tools did. The conversation then migrates with the next
+message.
+
+The pin the harness sets holds for this conversation. The next one starts with
+the pin the person had.
+
+**The way back.** When far recovers after a migration made during the outage, a
+notice says *Far answers again*, with *Migrate back to far…*. While only far's
+model list answers, it says *Far may be answering again*. The harness never goes back by
+itself, since that would send content to a provider without anyone choosing it.
+
+**When nobody is there.** A conversation can work while the person is away:
+finished work can start a turn, or the host can run a task unattended. If such
+a turn fails because far is down and the harness does not migrate, the offer
+goes to the host's queue, where questions to the person wait, once the person
+is not in the chat window. It is withdrawn if far recovers or another turn
+starts. It is not made where near could not take the conversation, or
+under *Stay*.
+
+**Limits.** All of this starts only when SD1 calls the lane down. One failure
+below the thresholds fails the turn as before, and nobody is asked, even if the
+person is away.
 
 ### SD7 — The migration is in the journal and in the transcript ✓
 
-A migration writes one entry outside the projection: from, to, who chose it (the
-person, or the setting), why, the tier, the health state at that moment, and
-the preparation's result. The transcript draws it as a line of the host's:
-*Migrated to near (model) — far was not answering*, above the message whose turn
-made it. A failed preparation writes the entry in its other form, and no
-line. A turn that a lane rule sent to another lane is recorded the same way,
-naming the rule. This is the line ADR-0410
-§SD9 deferred. The model is not told, as §SD9 decided.
+Each migration writes one entry to the journal: the two lanes and models, who
+chose it and why, the tier, the old lane's health at that moment, and what was
+done to the history. A turn that a lane rule sent to another lane is recorded
+the same way, naming the rule. A migration that failed is recorded too, with
+the reason.
 
-The Flow picture in Analytics (ADR-0412 §SD11) marks each migration with a
-numbered flag, the failed ones in another colour, and says under the picture
-what the entry records. A failed migration has no line in the transcript, so this
-is where a person finds it. The dataset *Open in play* publishes has a row per
-mark.
+The transcript shows a line above the message that migrated: *Migrated to near
+(model) — you chose it while far was not answering*. A failed migration has no
+line of its own, since the failed message says what happened. The model is not
+told of either (ADR-0410 §SD9).
+
+The Flow picture in Analytics
+([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
+§SD11) marks each migration with a numbered flag, in another colour if it
+failed. A numbered line below the picture says what the entry records. The
+dataset behind *Open in play* has a row for each mark.
 
 ### Stages
 
-- **M1 — Lane health.** ✓ SD1 and SD2, with no window.
-- **M2 — Summaries in parts.** ✓ SD5's summariser, which also mends the pin that
-  exists.
-- **M3 — The sensitivity badge and the migration.** ✓ SD3, SD4 and SD7.
-- **M4 — The notice and the setting.** ✓ SD6, and SD7's marks in the Flow picture.
+- **M1 — Lane health** ✓ SD1 and SD2, without a window.
+- **M2 — Summaries in parts** ✓ the summariser of SD5.
+- **M3 — The badge and the migration** ✓ SD3, SD4, SD7, and the rest of SD5.
+- **M4 — The notice and the setting** ✓ SD6, and the marks in Flow.
 
 ## Surfaces — Tier 1
 
-- `llm.Description` and its wire form: per lane, health and clearance fields.
-  Added fields only; an older reader ignores them.
-- The bus: one event subject under the model service's events.
-- Introspection: one table for the lanes.
-- The journal: one new entry form outside the projection. No existing entry
-  changes, so existing chains verify and no model input changes.
-- The run's settings: the value of SD6, outside the fingerprint as the pin is.
-- ADR-0410 §SD6: *the harness does not try another lane* gains the opt-in
-  exception of SD6.
+- **`describe`:** each lane gains its health and what it may receive. Fields
+  are only added, and an older reader ignores them.
+- **The bus:** one event, `runtime.llm.event.lane`. An app declares
+  `llm.LaneEventCaps` to hear it.
+- **Introspection:** one table, `llm_lanes`.
+- **The journal:** one new kind of entry, which is not sent to the model. The
+  recorded reason for a lane (`RouteBy`) gains the value `setting:far-down`.
+  Existing entries do not change, so their chains still verify.
+- **A run's settings:** the value of *When far is down*. Like the pin, it is not
+  part of what identifies the run.
+- **Environment:** `BOXER_CHAT_FAR_DOWN`.
+- **ADR-0410 §SD6:** the rule that no other lane is tried gains the exception
+  of SD6.
 
 ## Alternatives
 
-- **Fail over in the service.** One place, and every app would gain it. It
-  would send content to a model nobody chose, under a request entry that names
-  the other lane, which the journal check refuses.
-- **Migrate automatically by default.** Less waiting when far is down. A smaller
+- **Let the service switch lanes when one fails.** Every app would gain it at
+  once. But content would go to a model nobody chose, under a journal entry
+  that names the other lane, which the journal check refuses.
+- **Migrate automatically by default.** Less waiting in an outage. But a smaller
   model would take over a hard task unnoticed, and the history would be
-  compacted for it, which migrating back does not undo.
-- **Let far write one last summary.** Far holds the history cached and fits
-  it. It fails in the case this record is most about, far being down, so
-  summaries in parts are needed either way; having both is a second path to
-  test and a question of consent.
-- **Probe lanes with small completions.** A better sign of health than a model
-  list, at a cost on every idle host.
-- **Judge health in each window.** No service change. Each window would learn
-  of an outage by failing its own turns.
-- **Show the tier only when it blocks something.** A quieter bar. The person
+  summarised for it, which migrating back does not undo.
+- **Let far write one last summary.** Far can hold the whole history. But this
+  fails in the main case, when far is down, so summaries in parts are needed
+  anyway.
+- **Test a lane with small completions.** A better sign of health than a model
+  list, but it costs money on every idle host.
+- **Judge health in each window.** The service would not change. But each window
+  would learn of an outage only by failing its own turns.
+- **Show the tier only when it blocks something.** A quieter bar. But the person
   would learn of the limit at the moment they need to migrate.
 
 ## Consequences
 
 ### Positive
 
-- An outage seen by one window is known to all of them.
-- A person sees which lane may take the conversation before they need it.
-- A migration to a smaller model no longer depends on the history's length.
+- An outage that one window meets is known to all of them.
+- The person can see which lane may take the conversation before they need it.
+- A long history no longer prevents a migration to a smaller model.
 
 ### Negative
 
-- The bar gains a permanent badge, in a row that is short on space.
-- Summaries in parts lose more than one summary does, and take one call per
-  part on the slower model.
-- A host with little traffic learns of an outage late: health needs calls.
-- The health thresholds can be wrong for a provider, and a person can be
-  offered a migration they did not need.
+- The bar has one more permanent badge, in a row that is short of space.
+- Summaries in parts lose more than a single summary does, and take one call
+  for each part.
+- A host with little traffic notices an outage late, because health needs calls.
+- The thresholds may be wrong for some providers, and then a person is offered
+  a migration they do not need.
 
 ### Neutral
 
-- A host with one lane gains the tier badge and the health state, and no migration.
+- A host with one lane gains the badge and the health state, but no migration.
 
 ## Migration — Tier 1
 
-None for data. The default, *Ask me*, sends nothing anywhere it would not have
-gone. Conversations resumed from before have no migration entries and show no line.
+No data changes. With the default, *Ask me*, nothing is sent anywhere it would
+not have gone before. Conversations from before this record have no migration
+entries and show no line.
 
 ## Verification plan — Tier 1
 
-- Health: a table test from outcome sequences to states, one case per kind in
-  SD1, with a clock the test sets.
-- Summaries in parts: a scripted lane that **refuses** a request over its
-  context, with a history several times its size; no request exceeds it and
-  the turn is answered.
-- The migration: far then near with the history intact, the entry and the line;
-  preparation that fails leaves the lane unchanged.
-- Never unasked: near down, and far recovered, migrate nothing under any value of
-  the setting.
-- The forecast of SD3 agrees with the service's walls for every tier and lane.
-- Scenes: the notice with the panel open, and the badge per tier, read cold.
-- No lane covers a real provider's outage.
+These tests run with the ordinary Go tests:
+
+| What must hold | Tests |
+| --- | --- |
+| Outcomes give the states of SD1, and recovery works as described | [health_test.go](../../public/keelson/runtime/llm/health_test.go) |
+| The forecast of SD3 is what the service then does, for every tier on both lanes | `TestTheForecastOfALaneIsWhatItsWallsDo` |
+| A history larger than the new lane is summarised in parts, and a lane that refuses requests over its size refuses none | `TestAHistoryLargerThanNearsContextIsSummarisedInParts` |
+| A failed preparation leaves the lane and the pin as they were | `TestAFailedPreparationLeavesTheConversationWhereItWas` |
+| The model is not told | `TestTheModelIsNotToldOfAMigration` |
+| The harness never migrates to far, under any value of the setting | `TestTheHarnessMigratesOnlyToNearAndOnlyWhatNearMayReceive` |
+| After far recovers, the way back is offered and not taken | `TestFarDownIsSaidAndOffered` |
+| An absent person is asked in the queue | `TestAnAbsentPersonIsAskedInTheQueue` |
+| Flow marks migrations, failed ones too | `TestTheFlowMarksMigrations` |
+
+Three scenes draw the windows: `chat-migrate`, `chat-far-down` and
+`chat-far-down-migrate`. They are run by hand. No scene shows a tier above
+TLP:CLEAR, the question in the queue, the notice that far answers again, or a
+failed migration.
+
+Nothing here tests a real provider's outage.
 
 ## Deferred
 
-- Letting the target go on from a failed turn's tool calls.
-- Going on from the parts already read after one failed.
-- Images in a history read in parts: they are named and not shown.
-- Migrating all open conversations at once. Each window decides for itself; the
-  setting covers an outage.
-- Health by response time. Only timeouts count.
-- Detecting degenerate output, such as an answer that repeats itself.
+- Letting the new model go on from the tool calls of a failed turn.
+- Continuing a summary from the parts already read after one failed.
+- Showing images in a history read in parts. They are only named.
+- Migrating all open conversations at once.
+- Judging health by how slow the answers are. Only timeouts count.
+- Noticing bad output, such as an answer that repeats itself.
 - Migrating a running sub-run.
 
 ## Status
 
-Proposed — awaiting review by the code owner. M1 to M4 are built (2026-12-16),
-tested against scripted providers only; the scene `chat-migrate` draws the panel
-over a far lane whose host name does not resolve, and `chat-far-down` and
-`chat-far-down-migrate` draw the notice and the setting at work. The question
-to an absent person (SD6) has a test for when it is asked and no scene. The owner agreed on 2026-12-16 to the two
+Accepted 2026-12-16.
+
+All four stages are built (2026-12-16) and tested against scripted models and a
+host name that does not resolve. On the same day the owner agreed to the two
 defaults of SD6, asking first and never migrating to far unasked, and chose the
 word *migrate*.
 
 ## References
 
-- [ADR-0254](./0254-model-inference-as-a-keelson-capability.md) — the model service and its wall.
-- [ADR-0311](./0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md), [ADR-0312](./0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md) — labels, clearances and approvals.
-- [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) — compaction.
-- [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) (proposed) — what the chat window shows.
-- [ADR-0410](./0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) (proposed) — the lanes.
+- [ADR-0254](./0254-model-inference-as-a-keelson-capability.md) — the model service.
+- [ADR-0312](./0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md) — what may leave the host, and approvals.
+- [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) — how the chat window states a decision.

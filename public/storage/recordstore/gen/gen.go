@@ -18,6 +18,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonwire"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/ddl"
@@ -211,6 +212,14 @@ type Input struct {
 	// [Input.privateControl]. RA has no control surface, so binding an
 	// existing package costs nothing but the reference.
 	SharedRA *Scaffold
+	// SharedDML binds DML scaffolding that already exists instead of emitting
+	// a copy under internal/lowlevel. nil (the default) emits it as usual.
+	//
+	// Binding a shared DML package (such as `factsschema/dml`) removes ~7,000
+	// lines of duplicated per-store DML code; entity-frame control isolation
+	// is enforced by the `gov codelint` CS022 AST rule rather than per-store
+	// unexported lowlevel copies.
+	SharedDML *Scaffold
 	// ReadTableDefault names a function the emitted constructor asks for
 	// the read table when the store's configuration names none. nil (the
 	// default) emits no call, and the store is byte-identical to one
@@ -279,11 +288,20 @@ type Input struct {
 	// the value-column constants and the typed set and guard helpers.
 	// Every component must be rewritable in place — plain scalar fields,
 	// one per section, on a static low-cardinality membership, sections
-	// unshared — or generation refuses. The table then lives under
-	// rowcas's conditions, which the store's doc states: no heavyweight
-	// mutation ever, an immutable key, no async_insert on the claim path,
-	// one server.
+	// unshared — or generation refuses (unless CasModePlain is set). The
+	// table then lives under rowcas's conditions, which the store's doc
+	// states: no heavyweight mutation ever, an immutable key, no
+	// async_insert on the claim path, one server.
 	Cas bool
+
+	// CasModePlain opts a Cas store into direct plain-column compare-and-set
+	// updates instead of single-element tagged-array sections. Requires
+	// Cas: true. Every non-Key plain scalar column with a supported SQL
+	// literal rendering receives direct <Store>Col<Field>, <Store>Set<Field>,
+	// and <Store>Guard<Field> helpers (emitting `col = lit` without `[1]` or
+	// array-wrapping overhead), plus <Store>PlainSets over pass-through
+	// envelope fields. Existing tagged-mode Cas stores keep CasModePlain: false.
+	CasModePlain bool
 
 	// InsertSettings are the settings every insert of the store carries
 	// (ADR-0309 §SD4: async_insert = 0 on journal inserts). Flush sends
@@ -341,6 +359,12 @@ type Input struct {
 	// into nothing.
 	Evidence *Evidence
 
+	// Views declares optional flat current-state SQL views (and optional
+	// ReplacingMergeTree materialized projection tables + MATERIALIZED VIEWs)
+	// emitted alongside the store as <Store>View<Kind>SQL constants and
+	// <Store>ViewsDDL().
+	Views []ViewSpec
+
 	// passthroughCols emits a <Store>Col<Field> constant per pass-through
 	// envelope column beside ColKey and ColOrder. Set by the vault store's
 	// generation, whose component column the ledger's wrapper predicates
@@ -358,7 +382,7 @@ func (inst Input) Generate() (err error) {
 		err = eh.Errorf("PackageName, StoreName, TableName and OutDir are required")
 		return
 	}
-	if !inst.Flat && inst.ImportPath == "" {
+	if !inst.Flat && inst.ImportPath == "" && (inst.SharedDML == nil || inst.SharedRA == nil) {
 		err = eh.Errorf("ImportPath is required for the internal/lowlevel layout (set Flat for the single-package layout)")
 		return
 	}
@@ -368,6 +392,17 @@ func (inst Input) Generate() (err error) {
 			err = eh.Errorf("SharedRA: %w", err)
 			return
 		}
+	}
+	if inst.SharedDML != nil {
+		err = inst.SharedDML.valid()
+		if err != nil {
+			err = eh.Errorf("SharedDML: %w", err)
+			return
+		}
+	}
+	if inst.CasModePlain && !inst.Cas {
+		err = eh.Errorf("CasModePlain requires Cas: true")
+		return
 	}
 	if inst.ReadTableDefault != nil {
 		err = inst.ReadTableDefault.valid()
@@ -411,22 +446,26 @@ func (inst Input) Generate() (err error) {
 	}
 	tableStylable := naming.MustBeValidStylableName(inst.TableName + "_table")
 
-	// 1. DML (the Arrow write target).
-	dmlDriver := dml.NewGoCodeGeneratorDriver(conv, clickhouse.NewTechnologySpecificCodeGenerator())
-	if inst.privateControl() {
-		// Wall the builder's frame control so an external holder of Raw()
-		// cannot drive it (ADR-0100 SD6). Off under Flat/FullCodecs.
-		dmlDriver.EmitControlPrivate()
-	}
-	namer := gocodegen.NewMultiTablePerPackageGoClassNamer()
-	code, _, err := dmlDriver.GenerateGoClasses(inst.scaffoldPkg(), tableStylable, inst.Table, inst.RowConfig, namer)
-	if err != nil {
-		err = eh.Errorf("generate dml: %w", err)
-		return
-	}
-	err = inst.write(inst.scaffoldFile(inst.TableName+"_dml.out.go"), code)
-	if err != nil {
-		return
+	// 1. DML (the Arrow write target) — emitted unless the caller bound an
+	// existing shared DML package.
+	var code []byte
+	if inst.SharedDML == nil {
+		dmlDriver := dml.NewGoCodeGeneratorDriver(conv, clickhouse.NewTechnologySpecificCodeGenerator())
+		if inst.privateControl() {
+			// Wall the builder's frame control so an external holder of Raw()
+			// cannot drive it (ADR-0100 SD6). Off under Flat/FullCodecs.
+			dmlDriver.EmitControlPrivate()
+		}
+		namer := gocodegen.NewMultiTablePerPackageGoClassNamer()
+		code, _, err = dmlDriver.GenerateGoClasses(inst.scaffoldPkg(), tableStylable, inst.Table, inst.RowConfig, namer)
+		if err != nil {
+			err = eh.Errorf("generate dml: %w", err)
+			return
+		}
+		err = inst.write(inst.scaffoldFile(inst.TableName+"_dml.out.go"), code)
+		if err != nil {
+			return
+		}
 	}
 
 	// 2. The table IR — shared by the DDL composition (step 6) and the
@@ -505,6 +544,7 @@ func (inst Input) Generate() (err error) {
 			err = eb.Build().Str("componentPath", in).Errorf("parse component: %w", err)
 			return
 		}
+		reconcileU8ArrayCanonical(plan, &inst.Table)
 		mode := marshallgen.EmitModeStoreSupport
 		if inst.FullCodecs {
 			mode = marshallgen.EmitModeCodec
@@ -643,6 +683,12 @@ func (inst Input) tableOptions() (opts clickhouse.TableOptions) {
 	if o.PartitionBy != "" {
 		opts.PartitionBy = o.PartitionBy
 	}
+	if o.PartitionByRef != nil {
+		opts.PartitionByRef = o.PartitionByRef
+	}
+	if o.PartitionByFunc != "" {
+		opts.PartitionByFunc = o.PartitionByFunc
+	}
 	if o.TTL != "" {
 		opts.TTL = o.TTL
 	}
@@ -703,9 +749,9 @@ func toggleLiteral(t recordstore.ToggleE) string {
 // item type it — the leading EntityId is the Key, the EntityTimestamp the
 // Order.
 func firstPlainName(t common.TableDesc, it common.PlainItemTypeE) (name naming.StylableName, ok bool) {
-	for i, x := range t.PlainValuesItemTypes {
-		if x == it {
-			return t.PlainValuesNames[i], true
+	for _, c := range t.PlainColumns {
+		if c.ItemType == it {
+			return c.Name, true
 		}
 	}
 	return "", false
@@ -762,4 +808,54 @@ func (inst Input) write(name string, data []byte) (err error) {
 		err = eb.Build().Str("path", path).Errorf("write: %w", err)
 	}
 	return
+}
+
+// reconcileU8ArrayCanonical resolves the Go `[]byte` == `[]uint8` ambiguity
+// against the bound TableDesc (Q10.3): when a non-Option, non-unit DTO field
+// has no explicit `,ct=` override and classified to the scalar blob `y`, but
+// its target section column in tbl has canonical type `u8h` (e.g. `u8Array`),
+// promote the field's canonical to `u8h` so `[]uint8` fields targeting
+// `u8Array` work without requiring `,ct=u8h`.
+func reconcileU8ArrayCanonical(plan *mappingplan.Plan, tbl *common.TableDesc) {
+	if plan == nil || tbl == nil {
+		return
+	}
+	u8h := canonicaltypes.MachineNumericTypeAstNode{
+		BaseType:       canonicaltypes.BaseTypeMachineNumericUnsigned,
+		Width:          8,
+		ScalarModifier: canonicaltypes.ScalarModifierHomogenousArray,
+	}
+	for i := range plan.Fields {
+		f := &plan.Fields[i]
+		if f.IsConst || f.IsOption || f.Flags.Unit || f.Flags.CanonicalType != "" || f.Canonical == nil {
+			continue
+		}
+		st, isStr := f.Canonical.(canonicaltypes.StringAstNode)
+		if !isStr || st.BaseType != canonicaltypes.BaseTypeStringBytes ||
+			st.WidthModifier != canonicaltypes.WidthModifierNone ||
+			st.ScalarModifier != canonicaltypes.ScalarModifierNone {
+			continue
+		}
+		colName := f.LWColumn
+		if colName == "" {
+			colName = "value"
+		}
+		if sectionColumnCanonical(tbl, f.LWSection, colName) == u8h.String() {
+			f.Canonical = u8h
+		}
+	}
+}
+
+func sectionColumnCanonical(tbl *common.TableDesc, section, col string) string {
+	for _, sec := range tbl.TaggedValuesSections {
+		if sec.Name.String() != section {
+			continue
+		}
+		for _, c := range sec.Columns {
+			if c.Name.String() == col && c.CanonicalType != nil {
+				return c.CanonicalType.String()
+			}
+		}
+	}
+	return ""
 }

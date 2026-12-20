@@ -209,7 +209,7 @@ func (inst *WorldDriver) setOptions(in SetWorldOptionsArgs) (err error) {
 		switch name := strings.TrimSpace(*in.Value); name {
 		case worldValueAutoName:
 			valueCol = worldValueAuto
-		case worldValuePresenceName, "none", "none (presence)":
+		case worldValuePresenceName, "none", "None (presence)", "none (presence)":
 			valueCol = worldValuePresence
 		default:
 			s := inst.forSchema

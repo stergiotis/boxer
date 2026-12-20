@@ -195,8 +195,8 @@ Each parameter sits in one of two tiers, and the buffer alone says which:
   The name is a **constant**: buffer-owned, part of the query text, and it
   shadows any signal of the same name.
 
-The **pin** button beside each widget moves a value between the tiers: *pin*
-writes the current value into the buffer as a `SET`, *unpin* removes that line
+The **Pin** button beside each widget moves a value between the tiers: *Pin*
+writes the current value into the buffer as a `SET`, *Unpin* removes that line
 and keeps the value as a live signal. Deleting the `SET` by hand does the same
 thing as unpinning. A folded range migrates as a unit, so a picker never ends
 up writing one bound to the buffer and the other to the store.
@@ -294,7 +294,7 @@ query text itself, just before sending it. Three things follow:
 
 Leave a SQL knob unpinned and it works like any other signal: a panel can
 publish the predicate and the field follows it. **Pin** writes the declaration
-into the buffer; **unpin** removes it and keeps the value live. The mechanism is
+into the buffer; **Unpin** removes it and keeps the value live. The mechanism is
 the one under [Signals](#signals-live-parameters), and the Snippets tab's
 *Signals (unbound parameter)* entry demonstrates it with an ordinary value.
 There is no pasteable example of the SQL case: a live value is, by definition,
@@ -565,7 +565,7 @@ each level's chip shows its direction, and a click cycles it: reversed,
 then dropped. A band per group carries its chevron, its
 key and the number of rows under it, the null group last; the rows under an
 open group keep the sort's order. A click on a band or its chevron folds
-it, **expand all** and **collapse all** fold every group, and the pager
+it, **Expand all** and **Collapse all** fold every group, and the pager
 then counts lines — bands and the rows open under them — rather than rows.
 A selection made in another pane opens the ancestors of its row and
 scrolls to it. The grouping stays across a rerun of the same query and
@@ -642,7 +642,7 @@ BLAKE3 over the content form — hover it for the pin naming the classifier,
 plains mask and digester it is a function of) and the **canonwire**
 fingerprint (keyed BLAKE3 over the lossless wire item of ADR-0210, with the
 item's byte length and whether the table-free checker accepts it). Each has a
-**copy** button. A **CBOR** disclosure, closed by default, renders the items
+**Copy** button. A **CBOR** disclosure, closed by default, renders the items
 both were computed from in RFC 8949 diagnostic notation — the canonform
 attribute items and entity item as a sequence, and the canonwire entity item —
 with the positions labelled (`/ version /`, `/ plains /`, `/ tagged /`, the
@@ -732,7 +732,7 @@ an annealing schedule that starts high. **Colour by** fills nodes by any feature
 binned; **auras by cluster** draws a blob per HDBSCAN cluster with a legend, leaving
 low-probability members and noise out; **edges** shows the neighbour edges the layout
 runs on, off by default because they cover the picture. Drag pans and moves a node, ctrl+scroll zooms,
-**fit** reframes, **re-lay-out** restarts the schedule, **settle** runs it ahead.
+**Fit** reframes, **Re-lay-out** restarts the schedule, **Settle** runs it ahead.
 Click a node to select that row (it drives the Detail tab). Very large results are
 sampled (10000-row cap) so the exact k-NN stays interactive. HDBSCAN reads each
 row's density at its (min cluster − 1)-th neighbour rather than at the graph's
@@ -766,7 +766,7 @@ shape features as thresholds, the component kinds or structural items as
 predicates. Each cluster's row
 carries a rule as a SQL predicate over the feature columns, with the rule's
 precision (how much of what it catches is the cluster) and recall (how much of the
-cluster it catches), and a **copy SQL** button. With **one tree per cluster** on
+cluster it catches), and a **Copy SQL** button. With **one tree per cluster** on
 (the default) the rule comes from a tree fitted to that cluster against everything
 else, noise included — the answer to "what is in this cluster?", with each cluster
 getting its own best split. Off, the rules come from one tree fitted to all the
@@ -896,8 +896,8 @@ attachment, a JSON column a payload — and, unglossed, as a caption line. The
 **viewer** picker in the options row decides whose bubbles sit on the right:
 with two speakers and a viewer among them the pane draws the SMS-style
 dialogue, otherwise the group layout with names and initials discs. The
-newest messages are drawn (300 by default; **older** above the first widens
-the window), the view follows the tail until you scroll up, and **newest**
+newest messages are drawn (300 by default; **Older** above the first widens
+the window), the view follows the tail until you scroll up, and **Newest**
 pins it again. Clicking a bubble selects its row, driving Detail and Table;
 clicking a quote strip jumps to the quoted message. The **Snippets** library
 carries a ready-to-run example ("Chat transcript").

@@ -419,6 +419,7 @@ func sysBatteryReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row SysBattery, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -454,6 +455,8 @@ func sysBatteryReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmBatteryHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmBatteryHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -462,6 +465,8 @@ func sysBatteryReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayNameSlice []string
@@ -665,6 +670,9 @@ func sysBatteryReadRow[
 	if i64ArraySecondsToEmptySlice != nil {
 		row.SecondsToEmpty = i64ArraySecondsToEmptySlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return SysBattery{}, false, nil
 	}
 	return
 }

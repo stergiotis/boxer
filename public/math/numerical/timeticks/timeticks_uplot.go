@@ -1,6 +1,7 @@
 package timeticks
 
 import (
+	"math"
 	"time"
 )
 
@@ -44,6 +45,7 @@ import (
 const (
 	defaultTargetSpacingPx int32   = 50
 	defaultHysteresisFrac  float64 = 0.2
+	maxTimeTicks           int     = 4096
 
 	approxMonthDuration = time.Duration(30.4375 * 24 * float64(time.Hour))
 	approxYearDuration  = time.Duration(365.25 * 24 * float64(time.Hour))
@@ -287,9 +289,10 @@ func (inst TimeStep) boundaries(t time.Time, loc *time.Location) (at func(i int)
 	return
 }
 
-// Add advances t by one step, returning the next tick time. Day / Month /
-// Year units use time.Time.AddDate, which honours DST transitions, leap
-// years, and irregular month widths; sub-day units use time.Time.Add.
+// Add advances t by one step, returning the next tick time. Multi-hour, Day,
+// Month, and Year units advance in calendar/wall-clock time (honouring DST
+// transitions, leap years, and irregular month widths, matching boundaries);
+// steps of an hour or less advance by elapsed duration.
 //
 // Returns t unchanged for an invalid TimeStep (Unit == TimeStepUnitInvalid).
 // Callers iterating with Add should always start from a finite TimeStep
@@ -303,7 +306,13 @@ func (inst TimeStep) Add(t time.Time) (out time.Time) {
 	case TimeStepUnitMinute:
 		out = t.Add(time.Duration(inst.Count) * time.Minute)
 	case TimeStepUnitHour:
-		out = t.Add(time.Duration(inst.Count) * time.Hour)
+		if inst.Count > 1 || inst.Count < -1 {
+			y, mo, d := t.Date()
+			h, mi, sec := t.Clock()
+			out = time.Date(y, mo, d, h+int(inst.Count), mi, sec, t.Nanosecond(), t.Location())
+		} else {
+			out = t.Add(time.Duration(inst.Count) * time.Hour)
+		}
 	case TimeStepUnitDay:
 		out = t.AddDate(0, 0, int(inst.Count))
 	case TimeStepUnitMonth:
@@ -334,6 +343,24 @@ func abs32(v int32) (out int32) {
 	}
 	out = v
 	return
+}
+
+// spanMillis computes b - a in milliseconds without signed int64 overflow.
+// Returns 0 when b is not after a, and math.MaxInt64 when the difference
+// exceeds what int64 milliseconds can represent.
+func spanMillis(a, b time.Time) (ms int64) {
+	if !b.After(a) {
+		return 0
+	}
+	sec := float64(b.Unix()-a.Unix()) + float64(b.Nanosecond()-a.Nanosecond())*1e-9
+	if sec <= 0 {
+		return 0
+	}
+	fms := sec * 1000.0
+	if fms >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(fms)
 }
 
 // pickStep selects the smallest ladder step whose approxDuration meets the
@@ -377,7 +404,7 @@ func pickStep(spanMS int64, panelWidthPx int32, targetSpacingPx int32) (step Tim
 // axis from flickering between two formats during a zoom gesture.
 func stickyStep(natural TimeStep, prev TimeStep, spanMS int64, panelWidthPx int32, targetSpacingPx int32, hysteresisFrac float64) (chosen TimeStep) {
 	chosen = natural
-	if prev.IsZero() || hysteresisFrac <= 0 {
+	if prev.IsZero() || hysteresisFrac <= 0 || panelWidthPx <= 0 || targetSpacingPx <= 0 {
 		return
 	}
 	naturalIdx := ladderIndex(natural)
@@ -389,8 +416,11 @@ func stickyStep(natural TimeStep, prev TimeStep, spanMS int64, panelWidthPx int3
 		return
 	}
 	target := float64(panelWidthPx) / float64(targetSpacingPx)
+	if target < 2 {
+		target = 2
+	}
 	prevMS := float64(prev.ApproxDuration() / time.Millisecond)
-	if prevMS <= 0 {
+	if prevMS <= 0 || prevMS > float64(spanMS) {
 		return
 	}
 	prevTicks := float64(spanMS) / prevMS
@@ -404,10 +434,13 @@ func stickyStep(natural TimeStep, prev TimeStep, spanMS int64, panelWidthPx int3
 
 func generateTicks(dataMin, dataMax time.Time, step TimeStep, loc *time.Location) (ticks []time.Time) {
 	at := step.boundaries(dataMin, loc)
-	spanMS := dataMax.UnixMilli() - dataMin.UnixMilli()
-	approxMS := int64(step.ApproxDuration() / time.Millisecond)
-	if approxMS > 0 && spanMS > 0 {
-		ticks = make([]time.Time, 0, int(spanMS/approxMS)+2)
+	spanSec := float64(dataMax.Unix()-dataMin.Unix()) + float64(dataMax.Nanosecond()-dataMin.Nanosecond())*1e-9
+	approxSec := step.ApproxDuration().Seconds()
+	if approxSec > 0 && spanSec > 0 {
+		est := min(int(min(spanSec/approxSec+2, float64(maxTimeTicks))), maxTimeTicks)
+		if est > 0 {
+			ticks = make([]time.Time, 0, est)
+		}
 	}
 	for i := 0; ; i++ {
 		t := at(i)
@@ -418,6 +451,9 @@ func generateTicks(dataMin, dataMax time.Time, step TimeStep, loc *time.Location
 			continue
 		}
 		ticks = append(ticks, t)
+		if len(ticks) >= maxTimeTicks {
+			break
+		}
 	}
 	return
 }
@@ -489,7 +525,7 @@ func PickTimeStep(dataMin, dataMax time.Time, opts TimeTickOptions) (step TimeSt
 	if hysteresisFrac <= 0 && !opts.PrevStep.IsZero() {
 		hysteresisFrac = defaultHysteresisFrac
 	}
-	spanMS := dataMax.UnixMilli() - dataMin.UnixMilli()
+	spanMS := spanMillis(dataMin, dataMax)
 	if spanMS <= 0 {
 		step = uplotLadder[0]
 		return
@@ -517,7 +553,7 @@ func PickTimeStep(dataMin, dataMax time.Time, opts TimeTickOptions) (step TimeSt
 // continuous zoom. Pass the zero TimeStep{} to disable.
 //
 // The function is pure: no I/O, no errors, no global state. A degenerate
-// span (dataMax ≤ dataMin) returns an empty layout.
+// span (dataMax ≤ dataMin) or non-positive PanelWidthPx returns an empty layout.
 func TimeTicks(dataMin, dataMax time.Time, opts TimeTickOptions) (layout TimeAxisLayout) {
 	loc := opts.Location
 	if loc == nil {
@@ -530,7 +566,7 @@ func TimeTicks(dataMin, dataMax time.Time, opts TimeTickOptions) (layout TimeAxi
 	layout.ViewMax = dataMax
 	layout.Algorithm = "uplot-ladder"
 
-	if dataMax.UnixMilli()-dataMin.UnixMilli() <= 0 {
+	if opts.PanelWidthPx <= 0 || spanMillis(dataMin, dataMax) <= 0 {
 		return
 	}
 

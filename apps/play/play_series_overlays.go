@@ -389,12 +389,12 @@ func (inst *SeriesDriver) renderSeriesAdjudication() {
 				}
 				// The extent's number rides ON the buttons, not only on the
 				// row: their ids are per-span scoped, but their accessible
-				// NAMES would otherwise be three identical "confirm"s, which
+				// NAMES would otherwise be three identical "Confirm"s, which
 				// is ambiguous to anything reading the control rather than
 				// looking at the row it sits in.
 				n := fmt.Sprint(i + 1)
-				inst.renderVerdictButton("confirm #"+n, tsVerdictConfirmed, current, key, s)
-				inst.renderVerdictButton("false alarm #"+n, tsVerdictFalseAlarm, current, key, s)
+				inst.renderVerdictButton("Confirm #"+n, tsVerdictConfirmed, current, key, s)
+				inst.renderVerdictButton("False alarm #"+n, tsVerdictFalseAlarm, current, key, s)
 				if current != tsVerdictNone {
 					for rt := range c.RichTextLabel("· recorded: " + current.String()) {
 						rt.Small().Weak()

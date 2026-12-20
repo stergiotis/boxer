@@ -2,6 +2,7 @@ package marshallreflect
 
 import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/membership"
 )
 
 // LookupI resolves a non-verbatim membership name to its uint64 id.
@@ -14,7 +15,7 @@ import (
 // [NewRegistryLookup]. Schema-agnostic targets that use `,verbatim` on every
 // membership can pass NoLookup{}.
 type LookupI interface {
-	LookupMembership(name string) (id uint64, err error)
+	membership.LookupI
 }
 
 // NoLookup rejects every lookup. Pass when every DTO field uses

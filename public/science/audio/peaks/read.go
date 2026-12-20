@@ -1,10 +1,12 @@
 package peaks
 
+import "math/bits"
+
 // PickLevel returns the highest level whose bin spans at most
 // framesPerColumn frames — the coarsest summary that still has a bin per
 // drawn column. It returns 0 when framesPerColumn is below the base bin (or
-// is not a number), which is the case ADR-0208 §SD3 hands to the raw-frame
-// path instead.
+// is not a number), which is the case the caller hands to the raw-frame path
+// instead.
 func (inst *Pyramid) PickLevel(framesPerColumn float64) (level int32) {
 	for level+1 < inst.levels && float64(inst.framesPerBin[level+1]) <= framesPerColumn {
 		level++
@@ -77,10 +79,10 @@ func (inst *Pyramid) Query(level int32, firstBin int64, ch int, dstMin []int8, d
 // Safe from any goroutine, concurrently with the builder.
 func (inst *Pyramid) Columns(fromFrame int64, toFrame int64, ch int, dstMin []int8, dstMax []int8) (builtColumns int) {
 	columns := min(len(dstMin), len(dstMax))
-	if columns == 0 || fromFrame < 0 || toFrame <= fromFrame || ch < 0 || ch >= int(inst.format.Channels) {
+	if columns == 0 || fromFrame < 0 || fromFrame >= inst.frames || toFrame <= fromFrame || ch < 0 || ch >= int(inst.format.Channels) {
 		return 0
 	}
-	span := toFrame - fromFrame
+	span := uint64(toFrame - fromFrame)
 	level := inst.PickLevel(float64(span) / float64(columns))
 	fpb := inst.framesPerBin[level]
 	total := inst.binCounts[level]
@@ -89,22 +91,25 @@ func (inst *Pyramid) Columns(fromFrame int64, toFrame int64, ch int, dstMin []in
 	rowMin := inst.mins[row]
 	rowMax := inst.maxs[row]
 
-	cols := int64(columns)
+	cols := uint64(columns)
 	for c := range columns {
-		colFrom := fromFrame + span*int64(c)/cols
-		colTo := fromFrame + span*int64(c+1)/cols
-		if colTo <= colFrom {
-			// More columns than frames: the column is the bin its frame
-			// falls into.
-			colTo = colFrom + 1
-		}
+		colFrom := fromFrame + int64(mulDivUint64(span, uint64(c), cols))
 		if colFrom >= inst.frames {
 			// The column is entirely past the signal; the caller draws
 			// nothing there rather than a copy of the last bin.
 			break
 		}
+		colTo := fromFrame + int64(mulDivUint64(span, uint64(c+1), cols))
+		if colTo <= colFrom {
+			// More columns than frames: the column is the bin its frame
+			// falls into.
+			colTo = colFrom + 1
+		}
+		if colTo > inst.frames {
+			colTo = inst.frames
+		}
 		firstBin := colFrom / fpb
-		lastBin := (colTo + fpb - 1) / fpb
+		lastBin := ceilDiv(colTo, fpb)
 		if lastBin > total {
 			lastBin = total
 		}
@@ -126,4 +131,12 @@ func (inst *Pyramid) Columns(fromFrame int64, toFrame int64, ch int, dstMin []in
 		builtColumns = c + 1
 	}
 	return builtColumns
+}
+
+// mulDivUint64 computes floor(a*b/d) without overflowing uint64; callers
+// guarantee a <= math.MaxInt64 and b <= d so the high word stays below d.
+func mulDivUint64(a uint64, b uint64, d uint64) (q uint64) {
+	hi, lo := bits.Mul64(a, b)
+	q, _ = bits.Div64(hi, lo, d)
+	return q
 }

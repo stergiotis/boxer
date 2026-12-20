@@ -1,25 +1,16 @@
-// Package runinfo captures the identity of a single process
-// boot — a "run" — and makes it discoverable to every app launched
-// inside that run via two channels: the BOXER_RUN_ID environment
-// variable, and a zerolog field on the base logger that app loggers
-// derive from.
+// Package runinfo captures the identity of a single process boot — a "run" —
+// and makes it discoverable to every app launched inside that run via two
+// channels: the BOXER_RUN_ID environment variable, and a zerolog field on the
+// base logger that app loggers derive from.
 //
-// Init() is called once from the runtime entry point (carousel main).
-// It allocates a nanoid run_id, captures hostname / pid / Go version /
-// VCS revision (via boxer/public/observability/vcs), and stores the
-// result in a process singleton. Subsequent Get() calls return the
-// same Inst. Init also has two intentional side effects:
+// Init() is called once from the runtime entry point. It inherits BOXER_RUN_ID
+// when set or allocates a nanoid run_id (exporting it to the process
+// environment and refreshing the RunId env-spec cache), captures hostname,
+// PID, start time, Go version, VCS revision, module path, and executable build
+// digest, and stores the result in a process singleton. Subsequent Get() calls
+// return the same Inst. Call TagLogger(base, inst) to derive a zerolog.Logger
+// carrying the run_id field so per-app loggers inherit it automatically.
 //
-//  1. Sets BOXER_RUN_ID in the environment so apps that prefer plain
-//     env lookups, sub-processes spawned by the runtime, and CLI tooling
-//     can read it without importing this package.
-//  2. Returns a logger-wrapper closure so callers can tag their base
-//     log.Logger with the run_id. Per-app loggers built via
-//     app.AppLogger inherit the field automatically.
-//
-// The runtime-start event itself (a row in boxer.facts) is written by
-// the carousel using factsstore.WriteRuntimeStart with the *Inst as
-// input — runinfo doesn't depend on factsstore so the package stays
-// usable from contexts that haven't wired persistence yet (tests,
-// headless CLI tools).
+// Persistence of the runtime-start event lives in the caller so runinfo stays
+// usable from contexts without persistence wired (tests, headless CLI tools).
 package runinfo

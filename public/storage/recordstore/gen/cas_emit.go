@@ -103,13 +103,70 @@ func casFieldOk(kind, section string, f mappingplan.TaggedField) (err error) {
 	return
 }
 
+// casPlainField is one non-Key plain scalar column rewritable directly in
+// place under Input.CasModePlain (no 1-element Array wrapping or [1] indexing).
+type casPlainField struct {
+	colConst    string // emitted constant name, e.g. JobColStatus
+	fieldName   string // helper suffix, e.g. Status / Order / Lifecycle
+	goType      string // Go type, e.g. "string", "uint64", "time.Time"
+	passthrough bool   // true if carried on <Store>Envelope
+	envField    string // field name on <Store>Envelope (when passthrough)
+}
+
+func (inst Input) casPlainFields(m plainModel) (fields []casPlainField, err error) {
+	for _, g := range m.groups {
+		for _, c := range g.cols {
+			if c.role == roleKey {
+				continue
+			}
+			if c.isArray {
+				err = eb.Build().Str("column", c.name).Str("goType", c.goType).Errorf("CasModePlain: array plain column cannot be rewritten as a plain scalar")
+				return
+			}
+			if casLiteral(c.goType, "v") == "" {
+				err = eb.Build().Str("column", c.name).Str("goType", c.goType).Errorf("CasModePlain: no SQL literal rendering for plain column type")
+				return
+			}
+			f := casPlainField{
+				goType: c.goType,
+			}
+			switch c.role {
+			case roleOrder:
+				f.colConst = inst.StoreName + "ColOrder"
+				f.fieldName = "Order"
+			case roleLifecycle:
+				f.colConst = inst.StoreName + "ColLifecycle"
+				f.fieldName = "Lifecycle"
+			default:
+				if c.revision {
+					f.colConst = inst.StoreName + "ColRevision"
+				} else {
+					f.colConst = inst.StoreName + "Col" + c.pascal
+				}
+				f.fieldName = c.pascal
+				f.passthrough = true
+				f.envField = c.pascal
+			}
+			fields = append(fields, f)
+		}
+	}
+	if len(fields) == 0 {
+		err = eb.Build().Str("store", inst.StoreName).Errorf("CasModePlain: table has no non-Key plain scalar columns to rewrite")
+	}
+	return
+}
+
 // casNeedsMarshalling reports whether a helper renders a string literal.
-func casNeedsMarshalling(cs []casComponent) bool { return casUses(cs, "string") }
+func casNeedsMarshalling(cs []casComponent, plain []casPlainField) bool {
+	return casUses(cs, plain, "string")
+}
 
 // casNeedsHex reports whether a helper renders a byte-string literal.
-func casNeedsHex(cs []casComponent) bool { return casUses(cs, "[]byte") }
+func casNeedsHex(cs []casComponent, plain []casPlainField) bool {
+	return casUses(cs, plain, "[]byte")
+}
 
-func casUses(cs []casComponent, goType string) bool {
+func casUses(cs []casComponent, plain []casPlainField, goType string) bool {
 	for _, c := range cs {
 		for _, f := range c.fields {
 			if f.goType == goType {
@@ -117,13 +174,19 @@ func casUses(cs []casComponent, goType string) bool {
 			}
 		}
 	}
+	for _, f := range plain {
+		if f.goType == goType {
+			return true
+		}
+	}
 	return false
 }
 
 // emitCas writes the compare-and-set surface (ADR-0223 §SD3, through
-// rowcas): the store's UpdateIf, and per component the value-column
-// constants, typed setters and guards, and the whole-row set list.
-func (inst emitter) emitCas(sb *strings.Builder, cs []casComponent) {
+// rowcas): the store's UpdateIf, and per component (or per plain scalar column
+// under CasModePlain) the value-column constants, typed setters and guards,
+// and the whole-row set list.
+func (inst emitter) emitCas(sb *strings.Builder, cs []casComponent, plain []casPlainField) {
 	p := func(format string, args ...any) { fmt.Fprintf(sb, format+"\n", args...) }
 	p("// UpdateIf is the compare-and-set on key's row: one")
 	p("// lightweight update, guarded by where on the row's current values, that")
@@ -159,6 +222,36 @@ func (inst emitter) emitCas(sb *strings.Builder, cs []casComponent) {
 	p("\treturn")
 	p("}")
 	p("")
+	if inst.CasModePlain {
+		var ptFields []casPlainField
+		for _, f := range plain {
+			p("// %sSet%s rewrites plain column %s in place, for UpdateIf (Input.CasModePlain).", inst.StoreName, f.fieldName, f.fieldName)
+			p("func %sSet%s(v %s) rowcas.Set {", inst.StoreName, f.fieldName, f.goType)
+			p("\treturn rowcas.Set{Column: %s, Expr: %s}", f.colConst, casLiteral(f.goType, "v"))
+			p("}")
+			p("")
+			p("// %sGuard%s is the guard \"plain column %s equals v\", for UpdateIf (Input.CasModePlain).", inst.StoreName, f.fieldName, f.fieldName)
+			p("func %sGuard%s(v %s) string {", inst.StoreName, f.fieldName, f.goType)
+			p("\treturn %s + \" = \" + %s", f.colConst, casLiteral(f.goType, "v"))
+			p("}")
+			p("")
+			if f.passthrough {
+				ptFields = append(ptFields, f)
+			}
+		}
+		if len(ptFields) > 0 {
+			p("// %sPlainSets rewrites every pass-through plain column of %sEnvelope in place.", inst.StoreName, inst.StoreName)
+			p("func %sPlainSets(env %sEnvelope) []rowcas.Set {", inst.StoreName, inst.StoreName)
+			p("\treturn []rowcas.Set{")
+			for _, f := range ptFields {
+				p("\t\t%sSet%s(env.%s),", inst.StoreName, f.fieldName, f.envField)
+			}
+			p("\t}")
+			p("}")
+			p("")
+		}
+		return
+	}
 	for _, c := range cs {
 		p("// The physical value columns of %s's fields: each section holds one", c.kind)
 		p("// attribute, so element [1] is the field's value (Input.Cas).")

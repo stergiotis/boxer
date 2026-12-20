@@ -82,11 +82,17 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackActorTableSymbol)(nil)
 func (inst *MembershipPackActorTableSymbol) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 }
 
 func (inst *MembershipPackActorTableSymbol) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 }
 
 func (inst *MembershipPackActorTableSymbol) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -369,6 +375,9 @@ func (inst *ReadAccessActorTablePlainEntityTimestampAttributes) GetAttrValueTs(e
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessActorTableTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -560,7 +569,19 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessActorTable)(nil)
 
 func (inst *ReadAccessActorTable) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

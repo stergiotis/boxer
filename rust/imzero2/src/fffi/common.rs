@@ -18,5 +18,7 @@ pub enum FffiError {
     /// what it asks for would abort the process instead of failing.
     #[error("length prefix of {0} bytes exceeds the {1}-byte field cap; the stream is out of step")]
     FieldTooLarge(u64, usize),
+    #[error("widget id 0 is reserved (egui::Id::NULL)")]
+    NullWidgetId,
 }
 pub type FffiResult<T> = Result<T, FffiError>;

@@ -116,6 +116,9 @@ projection, a period — is a Go test over the same executor (see *Scenes*).
 `settleMs` on any step overrides `--settle` (default 250): a pause after the
 step, or before it for `capture` and `tree`. `modifiers` is a bitmask: 1 alt,
 2 ctrl, 4 shift, 8 mac_cmd, 16 command.
+`timeoutMs` bounds what one step waits for (a `wait` or `read` that polls, the
+reply to a `capture`) in place of `--timeout`: give it to the one step that
+waits for a slow query, not to the run.
 
 ## Anchoring
 
@@ -189,7 +192,7 @@ scene:
   launch: play                 # the app alias
   size: 1600x1000
   env: {BOXER_PLAY_FOCUS_TABLE: "1", BOXER_PLAY_AUTORUN: "1"}
-  requires: [clickhouse, "table:default.some_table"]   # unmet → skipped, not failed; "exists:<table>" needs no rows
+  requires: [clickhouse, "table:default.some_table"]   # unmet → skipped, not failed; "exists:<table>" needs no rows; "durable-host" always skips (trail, watchbill worker)
   fallbackFont: Noto Naskh Arabic   # optional: replaces the CJK fallback face; not installed → skipped
   matrix: {themes: [dark, light]}   # optional: one launch per theme (and per size, with `sizes`); see Layout checks
 ---

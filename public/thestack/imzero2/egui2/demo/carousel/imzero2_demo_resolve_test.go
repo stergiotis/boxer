@@ -175,43 +175,6 @@ func TestResolveLaunchSql_WhitespaceOnlyExpr(t *testing.T) {
 	assert.Empty(t, apps)
 }
 
-// TestAdaptToRenderer_MultipleInstancesShareUnderlying documents and
-// verifies a known M1/M2 limitation: app.Registry keys by Manifest.Id and
-// stores one AppI per id, so two adaptToRenderer closures over the same
-// AppI share the same underlying state. Multi-instance per AppId is M3
-// dock-host work — until then, launching the same app twice does NOT
-// produce two independent instances. EXPLANATION.md records this.
-//
-// Uses SurfaceHeadless so adaptToRenderer takes the no-wrap path —
-// c.Window's KeepIter needs the Rust FFFI runtime which unit tests
-// don't bring up. The shared-instance contract is surface-agnostic.
-func TestAdaptToRenderer_MultipleInstancesShareUnderlying(t *testing.T) {
-	var count int
-	m := app.Manifest{
-		Id:      "carousel.test.shared",
-		Version: "0.1.0",
-		Display: "carousel test (shared)",
-		Summary: "fixture summary",
-		Topics:  []app.TopicT{app.TopicRuntime},
-		Surface: app.SurfaceHeadless,
-	}
-	a, err := app.NewLegacyFuncApp(m, func() (err error) {
-		count++
-		return
-	})
-	require.NoError(t, err)
-
-	r1 := adaptToRenderer(a)
-	r2 := adaptToRenderer(a)
-	require.NoError(t, r1())
-	require.NoError(t, r2())
-
-	// Two closures invoked once each call the same underlying renderer
-	// twice — confirming shared state. If a future change introduces
-	// per-instance dispatch this assertion will need to update.
-	assert.Equal(t, 2, count)
-}
-
 func TestRegistry_CoreAppsRegistered(t *testing.T) {
 	// init() in each app's package fires when this test binary's imports
 	// transitively pull them in (via the side-effect imports in

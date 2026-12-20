@@ -514,20 +514,16 @@ func takesFunc(d *ast.FuncDecl) bool {
 // ---- W14
 
 func checkW14Close(p *pkg) (out []string) {
-	// A goroutine that its own function joins (a .Wait() in the same body)
-	// is fork-join work scoped to the call and needs no Close. One started
-	// by a free function or a non-rendering type is bounded by whatever the
-	// caller handed it (a context, a task handle), not by a widget, so a
-	// widget Close would own nothing (W14 is about widget-owned work).
 	renders := p.renderingTypes()
-	var firstGo ast.Node
+	goByRecv := map[string]ast.Node{}
 	for _, f := range p.files {
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || firstGo != nil {
+			if !ok || fd.Body == nil || fd.Recv == nil {
 				continue
 			}
-			if fd.Recv == nil || !renders[receiverTypeName(fd)] {
+			recv := receiverTypeName(fd)
+			if !renders[recv] || goByRecv[recv] != nil {
 				continue
 			}
 			var g ast.Node
@@ -546,19 +542,26 @@ func checkW14Close(p *pkg) (out []string) {
 				return true
 			})
 			if g != nil && !joins {
-				firstGo = g
+				goByRecv[recv] = g
 			}
 		}
 	}
-	if firstGo == nil {
+	if len(goByRecv) == 0 {
 		return
 	}
+	hasClose := map[string]bool{}
 	for _, d := range p.exportedFns {
 		if d.Recv != nil && d.Name.Name == "Close" {
-			return
+			hasClose[receiverTypeName(d)] = true
 		}
 	}
-	return []string{fmt.Sprintf("%s starts a goroutine and exports no Close", p.at(firstGo))}
+	for recv, at := range goByRecv {
+		if !hasClose[recv] {
+			out = append(out, fmt.Sprintf("%s %s starts a goroutine and exports no Close", p.at(at), recv))
+		}
+	}
+	slices.Sort(out)
+	return
 }
 
 // ---- walker
@@ -690,10 +693,9 @@ func hasOffsetBase(e ast.Expr) (found bool) {
 }
 
 // TestRetainedIdMapsHaveAnEvictionPath checks every package under widgets/,
-// the exempt ones included: a package-level map keyed by uint64 — retained
-// state keyed by a widget or scope id — is deleted from somewhere in its
-// package. Without that path, a host whose widgets come and go grows the map
-// for as long as the process runs (imzero2 skill §21, retained state).
+// the exempt ones included: a package-level map keyed by uint64 or
+// widgethandle.WidgetHandle — retained state keyed by a widget or scope id —
+// is deleted from or cleared somewhere in its package.
 func TestRetainedIdMapsHaveAnEvictionPath(t *testing.T) {
 	root, err := filepath.Abs("..")
 	if err != nil {
@@ -715,7 +717,7 @@ func TestRetainedIdMapsHaveAnEvictionPath(t *testing.T) {
 						if i < len(vs.Values) {
 							val = vs.Values[i]
 						}
-						if isUint64KeyedMap(vs.Type) || isUint64KeyedMap(mapTypeOf(val)) {
+						if isRetainedIdMap(vs.Type) || isRetainedIdMap(mapTypeOf(val)) {
 							maps[name.Name] = name
 						}
 					}
@@ -726,7 +728,7 @@ func TestRetainedIdMapsHaveAnEvictionPath(t *testing.T) {
 				if !ok || len(call.Args) == 0 {
 					return true
 				}
-				if fn, ok := call.Fun.(*ast.Ident); ok && fn.Name == "delete" {
+				if fn, ok := call.Fun.(*ast.Ident); ok && (fn.Name == "delete" || fn.Name == "clear") {
 					if id, ok := call.Args[0].(*ast.Ident); ok {
 						deleted[id.Name] = true
 					}
@@ -736,7 +738,7 @@ func TestRetainedIdMapsHaveAnEvictionPath(t *testing.T) {
 		}
 		for name, at := range maps {
 			if !deleted[name] {
-				t.Errorf("%s: package-level map %s is keyed by uint64 and nothing in %s deletes from it", p.at(at), name, p.rel)
+				t.Errorf("%s: package-level map %s is keyed by widget/scope id and nothing in %s deletes or clears it", p.at(at), name, p.rel)
 			}
 		}
 	}
@@ -756,11 +758,16 @@ func mapTypeOf(e ast.Expr) (t ast.Expr) {
 	return nil
 }
 
-func isUint64KeyedMap(t ast.Expr) (keyed bool) {
+func isRetainedIdMap(t ast.Expr) (keyed bool) {
 	mt, ok := t.(*ast.MapType)
 	if !ok {
 		return false
 	}
-	id, ok := mt.Key.(*ast.Ident)
-	return ok && id.Name == "uint64"
+	switch k := mt.Key.(type) {
+	case *ast.Ident:
+		return k.Name == "uint64"
+	case *ast.SelectorExpr:
+		return k.Sel.Name == "WidgetHandle"
+	}
+	return false
 }

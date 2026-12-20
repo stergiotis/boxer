@@ -235,6 +235,43 @@ func TestRegressionAstEscapeUTF8(t *testing.T) {
 	require.True(t, reflect.DeepEqual(q1, q2), "out=%q", out)
 }
 
+// GROUP BY ALL WITH ROLLUP/CUBE/TOTALS and ORDER BY ALL [ASC|DESC] [NULLS]
+// must preserve modifiers in both ToSQL and ToGoCode.
+func TestRegressionAstGroupByAllModifiersAndOrderByAll(t *testing.T) {
+	cases := []struct {
+		sql      string
+		wantSQL  []string
+		wantCode []string
+	}{
+		{
+			sql:      "SELECT a, count() FROM t GROUP BY ALL WITH ROLLUP",
+			wantSQL:  []string{"GROUP BY ALL WITH ROLLUP"},
+			wantCode: []string{"GroupByAll()", ".WithRollup()"},
+		},
+		{
+			sql:      "SELECT a, count() FROM t GROUP BY ALL WITH CUBE WITH TOTALS",
+			wantSQL:  []string{"GROUP BY ALL WITH CUBE WITH TOTALS"},
+			wantCode: []string{"GroupByAll()", ".WithCube()", ".WithTotals()"},
+		},
+		{
+			sql:      "SELECT a, b FROM t ORDER BY ALL DESC NULLS LAST",
+			wantSQL:  []string{"ORDER BY ALL DESC NULLS LAST"},
+			wantCode: []string{"OrderByAll(ast.OrderDirDesc, ast.OrderNullsLast)"},
+		},
+	}
+	for _, tc := range cases {
+		q1, q2, out := roundTripSemantics(t, tc.sql)
+		require.True(t, reflect.DeepEqual(q1, q2), "round-trip mismatch for %q (out=%q)", tc.sql, out)
+		for _, want := range tc.wantSQL {
+			require.Contains(t, out, want)
+		}
+		code := q1.ToGoCode()
+		for _, want := range tc.wantCode {
+			require.Contains(t, code, want)
+		}
+	}
+}
+
 func mustCanon(t *testing.T, sql string) string {
 	t.Helper()
 	out, err := passes.CanonicalizeFull(16).Run(sql)

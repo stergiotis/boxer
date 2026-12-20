@@ -146,9 +146,11 @@ type Input struct {
 var inputNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 // IsInputName reports whether name can name an input: an identifier of at
-// most 64 characters that is no function of the expression grammar.
+// most 64 characters that is no function or constant of the expression grammar.
 func IsInputName(name string) bool {
-	return inputNamePattern.MatchString(name) && !slices.Contains(ExpressionFunctions(), name)
+	return inputNamePattern.MatchString(name) &&
+		!slices.Contains(ExpressionFunctions(), name) &&
+		!slices.Contains(ExpressionConstants(), name)
 }
 
 // StackInput is an input taken from a stack (ADR-0400 §SD2): the plane at

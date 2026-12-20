@@ -472,9 +472,9 @@ func (inst *PlayApp) renderProjectionPublish(in func() projectionPublishInput) {
 		return
 	}
 	publishing, summary, _, err := inst.projPublish.status()
-	label := "publish as dataset"
+	label := "Publish as dataset"
 	if publishing {
-		label = "publishing…"
+		label = "Publishing…"
 	}
 	if c.Button(inst.ids.PrepareStr("projectionPublish"), c.Atoms().Text(label).Keep()).
 		SendResp().HasPrimaryClicked() && !publishing {

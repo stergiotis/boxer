@@ -162,7 +162,7 @@ func (inst *coordinator) follow(ctx context.Context, p pendingCall) (content str
 		// No call runs here: the result marks the conversation, and the
 		// completed entry carries its own label.
 		untrustedSource, confined := inst.readResult(ctx, nil, p.handle, p.key, out, &co)
-		b, err := json.Marshal(co)
+		b, err := json.Marshal(co, json.Deterministic(true))
 		if err != nil {
 			return "error: " + err.Error(), "", err.Error(), agentrun.Label{}, false
 		}

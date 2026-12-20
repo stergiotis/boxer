@@ -38,6 +38,7 @@ var retired = []Retired{
 	{Name: "GOOGLE_API_KEY", ReplacedBy: "GEMINI_API_KEY", Since: "2026-06-23"},
 	{Name: "HN_EXPLORER_CLICKHOUSE_URL", Since: "2026-06-21"},
 	{Name: "IMZERO2_QUERYRUNS_CH_URL", ReplacedBy: "CLICKHOUSE_URL", Since: "2026-10-08"},
+	{Name: "LLM_API_KEY", Since: "2026-12-17"},
 	{Name: "PEBBLE2_RUN_ID", ReplacedBy: "BOXER_RUN_ID", Since: "2026-11-09"},
 	{Name: "SPINNAKER_PLAY_AUTORUN", ReplacedBy: "BOXER_PLAY_AUTORUN", Since: "2026-07-12"},
 	{Name: "SPINNAKER_PLAY_EXIT_ON_SHOT", ReplacedBy: "BOXER_PLAY_EXIT_ON_SHOT", Since: "2026-07-12"},

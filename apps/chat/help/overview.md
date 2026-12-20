@@ -43,9 +43,9 @@ closes the views beside the transcript — Conversations, Settings, Artefact,
 Analytics (Definition in a chatlet), Stops and Model server — each checked
 while it is open; Artefact is greyed in a conversation started without one.
 **Conversation** holds **New conversation**, **Rename**, **Watch**,
-**Urgent** and **Open in mdedit**. Its items are the same in every state:
-before the first message all but New conversation are greyed, and a line
-under them says so.
+**Urgent**, **Migrate** (when two lanes are configured), and **Open in mdedit**.
+Its items are the same in every state: before the first message all but New
+conversation are greyed, and a line under them says so.
 
 The bar is one row, which takes a second line where the window is narrow.
 It reads from what the conversation is to what can be done about it: the
@@ -54,23 +54,24 @@ chip**, which says where the turn stands — *ready*, *thinking*, *working*,
 *your turn*, *answered* and how else a turn ended; what the model may do, in
 words ("Model: may edit and run in your windows"), which opens **Settings**;
 the marks the conversation carries, **read untrusted content** where it did
-and, from the first message on, its tier (**TLP:CLEAR**), which also says
-**confined** once it read sealed data and whose hover says which model may
-receive the conversation; **New conversation**; and, while the model holds a
-task, **Stop task**, the row's one framed button. The marks are the
-conversation's: they stay when the task ends.
+and, when a conversation is above CLEAR or runs with two lanes, its tier
+badge (**TLP:CLEAR** / **AMBER** / **RED**) and **confined** once it read
+sealed data (the state chip's inspector always shows the full label);
+**New conversation**; and, while the model holds a task, **Stop task**, the
+row's one framed button. The marks are the conversation's: they stay when
+the task ends.
 
 The state chip opens an inspector with the conversation's facts, each with a
 copy: its **id** — the key every record of this chat carries, in
 `keelson('llm_calls')` and `keelson('agent_actions')` under `conversation`
 and on the audit trail — with a button that opens its trail rows in play;
 what its first message fixed (**Keep** and whether the host kept it,
-**Apps**, **Questions**, **Artefact**); the model and the endpoint it is
-reached at, and whether that is on this machine; how much of the model's
-context the last call used; the conversation's **label**; and, while the
-model holds one, the **task**'s id and what it was granted. Under the facts
-are the turn's states and how one leads to the next, as a table, a graph and
-a history.
+**Apps**, **Questions**, **Artefact**, **Sub-runs**); the model and the
+endpoint it is reached at, and whether that is on this machine; how much of
+the model's context the last call used; the conversation's **label**; and,
+while the model holds one, the **task**'s id and what it was granted. Under
+the facts are the turn's states and how one leads to the next, as a table, a
+graph and a history.
 
 The label is the conversation's traffic-light tier (TLP), the highest of
 what it has read; it only rises. The inspector names the tier with who it
@@ -81,8 +82,9 @@ the remote providers its content was sent to.
 The host checks the label before a model call goes out and before an export
 is written; the artefact carries it when it is exported.
 
-Under the bar's row there is at most one notice: why the conversation is not
-kept, or that closing the window ends it here and it is read in play.
+Under the bar's row there is at most one notice: why the conversation's
+messages are not retained on the trail, or that past conversations remain
+resumable from **Conversations** even when trail body retention is off.
 
 When a request reaches the profile's share of the room the conversation
 has, which is the route's context less the system text and the tools'
@@ -112,13 +114,16 @@ column, or beside the view you dragged it to.
 
 **Conversations** lists the conversations other chat windows hold and the
 runs this host kept, which a click resumes (ADR-0308); a star and a count on
-the bar point at a highlight in another conversation. **Analytics** is part
-of Advanced (`BOXER_CHAT_ADVANCED`): the conversation's flow — a row for the
+the bar point at a highlight in another conversation, refreshed in the
+background even while the Conversations tab is closed. **Analytics** is
+toggled in **Settings** (**Show Analytics**) or seeded by
+`BOXER_CHAT_ADVANCED`: it shows the conversation's flow — a row for the
 conversation and one per sub-run, with a bar per model call and per round
-of tools — its agent surface and its token and answer statistics, with
-**Open in play** on them. Analytics and
-**Stops** are for whoever builds the harness; [**Model server**](model-server.md)
-is for whoever runs the model's server.
+of tools — its agent surface and its token and answer statistics (scoped to
+the active conversation by default, with a toggle for all conversations in
+the window), with **Open in play** on them. Analytics and **Stops** are for
+whoever builds the harness; [**Model server**](model-server.md) is for
+whoever runs the model's server.
 
 ## Decisions
 
@@ -128,10 +133,11 @@ saying what it does, any note that the question is out of date, then the
 answers, and after them what supports the answer — a diff, a preview. When
 the model or the harness asks — a proposed change to the artefact, a
 screenshot it wants to see, a stop that fired, a question with a form — no
-answer is filled: each has the same weight. When you started the act and
-are asked to go through with it — an export — the answer that goes ahead is
-filled. An answer that cannot be given stays, greyed, with the reason under
-it.
+answer is pre-weighted: each has equal visual weight. When you started the
+act and are asked to confirm — such as an export or a lane migration — the
+answer that goes ahead is filled; destructive actions such as deleting a
+conversation or purging screenshot bytes require a second click to confirm.
+An answer that cannot be given stays, greyed, with the reason under it.
 
 ## The composer
 
@@ -142,27 +148,27 @@ call. What you type is coloured as markdown, since the transcript draws
 every message as markdown. A status line above the input shows an action's
 outcome — a copy, an open — and a warning when the context is nearly full.
 What went wrong with the window itself — an action that failed, a resume
-that did not take, a conversation that is read-only or was ended — is a
-chip on that line in place of the outcome, saying the worst first and how
-many more there are; a click lists them all, with the error's own text
-under each. A failure stays until you dismiss it; a state of the
+that did not take, a degraded lane, a conversation that is read-only or was
+ended — is a chip on that line in place of the outcome, saying the worst
+first and how many more there are; a click lists them all, with the error's
+own text under each. A failure stays until you dismiss it; a state of the
 conversation goes when the state does. What a turn did not answer is in the
 transcript, not on the chip.
 While you edit a message you took back, a strip says so, with **Cancel
 edit**.
 
 Where the host registers one editor app, such as a terminal, **Edit in**
-`<editor>` above the input hands the draft to it (ADR-0365). Each save there
-replaces the draft while it still holds what was handed over; if you typed
-here meanwhile, the save waits until you take it or keep yours. Sending the
-message ends the edit.
+`<editor>` under Send hands the draft to it (ADR-0365). When Apps are on
+and an `mdedit` window is open, an **Edit in mdedit** transformation picker
+also appears above the input.
 
 Before the first message the transcript says what the window talks to,
-`Chat with <model>` and whether it runs on this machine, and offers the four
-choices the first message fixes: **Apps**, **Questions**, **Artefact** and
-**Keep**, the same options as in Settings. After **Edit** takes back a
-conversation's only turn, it says what that conversation was started with
-instead. A host without a model says "No model to talk to" and why.
+`Chat with <model>` and whether it runs on this machine, and offers the
+choices the first message fixes: **Apps**, **Questions**, **Artefact**,
+**Sub-runs** and **Keep**, the same options as in Settings. After **Edit**
+takes back a conversation's only turn, it says what that conversation was
+started with instead. A host without a model says "No model to talk to" and
+why.
 
 ## The transcript
 
@@ -186,29 +192,6 @@ it unless Settings hides it, and the answer as it streams. Once the turn
 calls a tool, its steps are listed under it; a conversation without tools has
 no steps to count.
 
-## A chatlet's window
-
-A chatlet is this window specialised by a committed document, and draws the
-same bar and panes. Before the first message it says what the model can and
-cannot do, in words taken from its settings. A document can also offer
-ready-made next messages under the latest answer, which fill the composer and
-send nothing, and can start its conversations watched. **Definition**, from
-**View**, shows the document itself. A document that still names `view` opens
-as before; the key no longer changes anything.
-
-## A chat inside another app
-
-Another app can draw a chatlet inside its own window (ADR-0368). The pane
-works as a chatlet's window does, and the access dialog names the app it sits
-in. Its conversations are listed in its own Conversations view, not in the
-chat's or the chatlet's. A narrow pane shows the bar, wrapped, then a row
-naming the other views — Conversations, Settings, Definition, Artefact — and
-the transcript and composer: a click on a name shows that view in their
-place, and **Chat** brings the transcript back. The row ends with the
-window's two menus, **View** and **Conversation**; View holds the views the
-row does not name. In a window with two panes, Ctrl+Enter sends only from the composer
-you are typing in.
-
 ## The turn, the journal, and Keep
 
 A **turn** is one message you send and all that answering it takes: with
@@ -231,20 +214,41 @@ badge reads *keep asked* until the first answer says, then *kept* or *not
 kept* with the host's reason, in the state chip's inspector. The journal is
 written either way.
 
-## A chatlet
+## Chatlets and embedded chat
 
-A chatlet is this window made for one scenario from a committed document, with
-an entry of its own in the launcher ([ADR-0364](../../../doc/adr/0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)).
-It starts with the settings the document names, and those are also the most its
-Settings offer: you can lower them and not raise them. Everything else about
-what the model may do is as in any chat, so the model still asks and you still
-decide. The empty transcript shows the document's greeting and starters; a
-starter fills the composer and waits for you to send it. **Definition**, in the
-place of Analytics in the View menu, shows the whole document, which is exactly
-what the model is told, with the settings it runs under. A chatlet's
-conversations are listed in its own Conversations view and not in the plain
-chat's. Editing a chatlet's prompt leaves
-its earlier conversations read-only.
+A **chatlet** is this window specialised for one scenario from a committed
+markdown document, with its own entry in the launcher (ADR-0364). It starts
+with the settings the document names, which also cap what Settings offers:
+you can lower them and not raise them. Everything else about what the model
+may do stays the same, so the model still asks and you still decide. Before
+the first message it shows the document's greeting, starters, and a plain
+summary of what the model can and cannot do; a starter or follow-up fills
+the composer without sending. **Definition** (in the View menu) shows the
+document and settings it runs under. A chatlet's conversations appear in its
+own Conversations view, and editing its prompt leaves earlier conversations
+read-only.
+
+Another app can embed a chatlet inside its own window (ADR-0368). The pane
+works like a chatlet window, names the host app in access dialogs, and keeps
+its own Conversations list. A narrow embedded pane replaces the dock with a
+compact view-switcher row (**Chat**, **Conversations**, **Settings**,
+**Definition**, **Artefact**, plus **View** and **Conversation** menus), and
+Ctrl+Enter sends only from the focused composer.
+
+## A question another app hands over
+
+Another app can open a chat window on a question of its own (ADR-0430). The
+question waits in the composer and is not sent until you press **Send**, so
+you can read it, change it or close the window. When the app hands over a
+text as well, it is added to the artefact's texts, the Artefact is on, and
+the question names the text as the model sees it. An app may also pin the
+lane. Every conversation you start in that window is then bound to it:
+**Settings** shows the lane as set by the app that started the conversation,
+you cannot move it, and the conversation does not migrate. The binding stays
+with the conversation when you resume it in another chat window. The pinned
+window in turn resumes only conversations bound to the same lane; open
+another chat window for the others. What you copy out of a conversation is
+not bound.
 
 ## Seeding a window
 

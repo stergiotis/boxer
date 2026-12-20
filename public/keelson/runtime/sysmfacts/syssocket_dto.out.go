@@ -392,6 +392,7 @@ func sysSocketReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row SysSocket, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -427,6 +428,8 @@ func sysSocketReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmSocketHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmSocketHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -435,6 +438,8 @@ func sysSocketReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayProtoSlice []string
@@ -581,6 +586,9 @@ func sysSocketReadRow[
 	if u32ArrayPidSlice != nil {
 		row.Pid = u32ArrayPidSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return SysSocket{}, false, nil
 	}
 	return
 }

@@ -667,6 +667,7 @@ func DroneEntityReadRow[
 	timeRangeAttrs TimeRangeAttrs,
 	timeRangeMembs TimeRangeMembs,
 ) (row DroneEntity, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolStatusVal string
 	var symbolStatusCount int
@@ -692,6 +693,8 @@ func DroneEntityReadRow[
 	if symbolStatusCount == 1 {
 		row.Status = symbolStatusVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayBatteryVal uint64
@@ -722,6 +725,8 @@ func DroneEntityReadRow[
 	if u64ArrayBatteryCount == 1 {
 		row.Battery = u64ArrayBatteryVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayTagsSlice []string
@@ -778,6 +783,8 @@ func DroneEntityReadRow[
 		row.Lng = geoPointLngVal
 		row.Cell = geoPointCellVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- timeRange. ---
 	var timeRangeWindowBeginVal time.Time
@@ -803,6 +810,11 @@ func DroneEntityReadRow[
 		row.WindowBegin = timeRangeWindowBeginVal
 		row.WindowEnd = timeRangeWindowEndVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return DroneEntity{}, false, nil
 	}
 	return
 }

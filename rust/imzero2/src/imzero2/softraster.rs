@@ -77,11 +77,10 @@ use crate::imzero2::cputopo;
 use crate::imzero2::headless::HeadlessError;
 
 /// Cap handed to egui for its font-atlas texture, and the ceiling
-/// [`crate::imzero2::headless`] clamps viewer resize requests to. The wgpu
-/// host reads this from the adapter; with no adapter we pick a value large
-/// enough that the atlas is never the limiting factor, matching the GPU-less
-/// SVG host (`headless_svg.rs`). egui only uses it to bound atlas growth, so
-/// an over-estimate is harmless.
+/// [`crate::imzero2::headless`] clamps viewer resize requests to. With no GPU
+/// adapter we pick a value large enough that the atlas is never the limiting
+/// factor. egui only uses it to bound atlas growth, so an over-estimate is
+/// harmless.
 const MAX_TEXTURE_SIDE: usize = 8192;
 
 /// What an unpainted pixel is left as. Opaque black is what the wgpu host's

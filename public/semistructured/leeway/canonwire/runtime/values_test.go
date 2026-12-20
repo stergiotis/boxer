@@ -295,9 +295,8 @@ func TestNetworkRawLanes(t *testing.T) {
 	require.ErrorIs(t, err, ErrOutOfRange)
 }
 
-// The set form sorts bytewise on the encoded elements and keeps duplicates:
-// set order is not content, but a set's length is — it is a co-container of
-// the section's arrays — so a duplicate stays where the sort puts it.
+// The set form sorts bytewise on the encoded elements and deduplicates
+// repeated elements (RFC mathematical finite set, tag 258).
 func TestSetWriter(t *testing.T) {
 	sw, err := NewSetWriter()
 	require.NoError(t, err)
@@ -321,15 +320,15 @@ func TestSetWriter(t *testing.T) {
 		}
 	}
 
-	require.Equal(t, "d901028401020303", collect(uints(3, 1, 3, 2)), "m of [3,1,3,2] is the bytes of [1,2,3,3]")
-	require.Equal(t, "d901028401020303", collect(uints(1, 2, 3, 3)), "and does not depend on the written order")
+	require.Equal(t, "d9010283010203", collect(uints(3, 1, 3, 2)), "m of [3,1,3,2] deduplicates to [1,2,3]")
+	require.Equal(t, "d9010283010203", collect(uints(1, 2, 3, 3)), "and does not depend on the written order")
 	require.Equal(t, "d9010283010203", collect(uints(3, 1, 2)), "distinct elements sort and stay three")
 	require.Equal(t, "d9010280", collect(uints()), "an empty set")
-	require.Equal(t, "d9010283010101", collect(uints(1, 1, 1)), "three equal elements stay three")
+	require.Equal(t, "d901028101", collect(uints(1, 1, 1)), "three equal elements deduplicate to one")
 
 	// The order is bytewise over the encoded item, so the head's length leads:
-	// "b" (0x6162) sorts before "aa" (0x626161), and the repeated "b" stays.
-	require.Equal(t, "d9010284616261626261616461616161", collect(func() {
+	// "b" (0x6162) sorts before "aa" (0x626161), and the repeated "b" deduplicates.
+	require.Equal(t, "d901028361626261616461616161", collect(func() {
 		for _, s := range []string{"aaaa", "b", "aa", "b"} {
 			sw.Elem().WriteTextString(s)
 			sw.EndElem()

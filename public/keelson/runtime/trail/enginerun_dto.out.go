@@ -321,6 +321,7 @@ func engineRunReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row EngineRun, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -386,6 +387,8 @@ func engineRunReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolFileCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRunFile").Int("got", symbolFileCount).Errorf("slot symbol@engineRunFile (field File) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFileCount)
@@ -394,6 +397,8 @@ func engineRunReadRow[
 	if symbolFileCount == 1 {
 		row.File = symbolFileVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolEventCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRunEvent").Int("got", symbolEventCount).Errorf("slot symbol@engineRunEvent (field Event) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolEventCount)
@@ -402,6 +407,8 @@ func engineRunReadRow[
 	if symbolEventCount == 1 {
 		row.Event = symbolEventVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolModelCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRunModel").Int("got", symbolModelCount).Errorf("slot symbol@engineRunModel (field Model) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolModelCount)
@@ -478,6 +485,8 @@ func engineRunReadRow[
 	if u64ArrayOffsetCount == 1 {
 		row.Offset = u64ArrayOffsetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u64ArrayPidCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "engineRunPid").Int("got", u64ArrayPidCount).Errorf("slot u64Array@engineRunPid (field Pid) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayPidCount)
@@ -557,6 +566,11 @@ func engineRunReadRow[
 	if textArrayLineCount == 1 {
 		row.Line = textArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return EngineRun{}, false, nil
 	}
 	return
 }

@@ -16,13 +16,23 @@ import (
 // complement bits.
 type Digest struct {
 	head   [10]byte
+	kind   SampleKindE
 	planes []*blake3.Hasher
 	buf    []byte
 }
 
 // NewDigest starts a digest of an image of the given model, kind and size.
+// An invalid model, kind, or non-positive size yields an inert digest whose
+// Write methods are no-ops and whose [Digest.Sum] is the zero digest.
 func NewDigest(model ColorModelE, kind SampleKindE, width, height int) *Digest {
-	d := &Digest{planes: make([]*blake3.Hasher, model.PlaneCount()), buf: make([]byte, 0, digestBufBytes)}
+	if model.PlaneCount() == 0 || kind.Bytes() == 0 || width <= 0 || height <= 0 {
+		return &Digest{}
+	}
+	d := &Digest{
+		kind:   kind,
+		planes: make([]*blake3.Hasher, model.PlaneCount()),
+		buf:    make([]byte, 0, digestBufBytes),
+	}
 	d.head = imageHead(model, kind, width, height)
 	for i := range d.planes {
 		d.planes[i] = blake3.New(32, nil)
@@ -42,28 +52,68 @@ func imageHead(model ColorModelE, kind SampleKindE, width, height int) (head [10
 }
 
 // WriteU8 adds 8-bit samples to plane i.
-func (inst *Digest) WriteU8(i int, s []uint8) { _, _ = inst.planes[i].Write(s) }
+func (inst *Digest) WriteU8(i int, s []uint8) {
+	if i < 0 || i >= len(inst.planes) {
+		return
+	}
+	_, _ = inst.planes[i].Write(s)
+}
 
 // WriteU16 adds 16-bit samples to plane i.
-func (inst *Digest) WriteU16(i int, s []uint16) { inst.buf = hashU16(inst.planes[i], inst.buf, s) }
+func (inst *Digest) WriteU16(i int, s []uint16) {
+	if i < 0 || i >= len(inst.planes) {
+		return
+	}
+	inst.buf = hashSamples(inst.planes[i], inst.buf, s, 2, binary.LittleEndian.AppendUint16)
+}
 
 // WriteF32 adds float samples to plane i.
-func (inst *Digest) WriteF32(i int, s []float32) { inst.buf = hashF32(inst.planes[i], inst.buf, s) }
+func (inst *Digest) WriteF32(i int, s []float32) {
+	if i < 0 || i >= len(inst.planes) {
+		return
+	}
+	inst.buf = hashSamples(inst.planes[i], inst.buf, s, 4, appendF32)
+}
 
 // WriteI16 adds signed 16-bit samples to plane i.
-func (inst *Digest) WriteI16(i int, s []int16) { inst.buf = hashI16(inst.planes[i], inst.buf, s) }
+func (inst *Digest) WriteI16(i int, s []int16) {
+	if i < 0 || i >= len(inst.planes) {
+		return
+	}
+	inst.buf = hashSamples(inst.planes[i], inst.buf, s, 2, appendI16)
+}
 
 // WriteI32 adds signed 32-bit samples to plane i.
-func (inst *Digest) WriteI32(i int, s []int32) { inst.buf = hashI32(inst.planes[i], inst.buf, s) }
+func (inst *Digest) WriteI32(i int, s []int32) {
+	if i < 0 || i >= len(inst.planes) {
+		return
+	}
+	inst.buf = hashSamples(inst.planes[i], inst.buf, s, 4, appendI32)
+}
 
 // WriteF64 adds 64-bit float samples to plane i.
-func (inst *Digest) WriteF64(i int, s []float64) { inst.buf = hashF64(inst.planes[i], inst.buf, s) }
+func (inst *Digest) WriteF64(i int, s []float64) {
+	if i < 0 || i >= len(inst.planes) {
+		return
+	}
+	inst.buf = hashSamples(inst.planes[i], inst.buf, s, 8, appendF64)
+}
 
-// WritePlane adds every sample of p to plane i.
-func (inst *Digest) WritePlane(i int, p Plane) { inst.buf = hashPlane(inst.planes[i], inst.buf, p) }
+// WritePlane adds every sample of p to plane i. A zero plane, a plane whose
+// kind differs from the digest's, or an out-of-range plane index is ignored.
+func (inst *Digest) WritePlane(i int, p Plane) {
+	if i < 0 || i >= len(inst.planes) || p.IsZero() || p.kind != inst.kind {
+		return
+	}
+	inst.buf = hashPlane(inst.planes[i], inst.buf, p)
+}
 
-// Sum is the digest of what was written.
+// Sum is the digest of what was written, or the zero digest when the digest
+// was started with an invalid model, kind or size.
 func (inst *Digest) Sum() (sum [32]byte) {
+	if len(inst.planes) == 0 {
+		return
+	}
 	digests := make([][32]byte, len(inst.planes))
 	for i, p := range inst.planes {
 		p.Sum(digests[i][:0])
@@ -75,7 +125,14 @@ func (inst *Digest) Sum() (sum [32]byte) {
 // and [Stack.Hash] are made of.
 func planeDigest(p Plane) (sum [32]byte) {
 	h := blake3.New(32, nil)
-	hashPlane(h, make([]byte, 0, min(digestBufBytes, p.Width()*p.Height()*p.kind.Bytes())), p)
+	bufCap := digestBufBytes
+	if b := int64(p.kind.Bytes()); b > 0 {
+		pixels := int64(p.Width()) * int64(p.Height())
+		if pixels < int64(digestBufBytes)/b {
+			bufCap = int(pixels * b)
+		}
+	}
+	hashPlane(h, make([]byte, 0, bufCap), p)
 	h.Sum(sum[:0])
 	return
 }
@@ -101,15 +158,15 @@ func hashPlane(h *blake3.Hasher, buf []byte, p Plane) []byte {
 	case SampleKindU8:
 		_, _ = h.Write(p.u8)
 	case SampleKindU16:
-		buf = hashU16(h, buf, p.u16)
+		buf = hashSamples(h, buf, p.u16, 2, binary.LittleEndian.AppendUint16)
 	case SampleKindF32:
-		buf = hashF32(h, buf, p.f32)
+		buf = hashSamples(h, buf, p.f32, 4, appendF32)
 	case SampleKindI16:
-		buf = hashI16(h, buf, p.i16)
+		buf = hashSamples(h, buf, p.i16, 2, appendI16)
 	case SampleKindI32:
-		buf = hashI32(h, buf, p.i32)
+		buf = hashSamples(h, buf, p.i32, 4, appendI32)
 	case SampleKindF64:
-		buf = hashF64(h, buf, p.f64)
+		buf = hashSamples(h, buf, p.f64, 8, appendF64)
 	}
 	return buf
 }
@@ -123,62 +180,30 @@ func chunk(buf []byte, size int) ([]byte, int) {
 	return buf, cap(buf) / size
 }
 
-func hashU16(h *blake3.Hasher, buf []byte, s []uint16) []byte {
-	buf, per := chunk(buf, 2)
+func hashSamples[T any](h *blake3.Hasher, buf []byte, s []T, size int, appendSample func([]byte, T) []byte) []byte {
+	buf, per := chunk(buf, size)
 	for start := 0; start < len(s); start += per {
 		buf = buf[:0]
 		for _, v := range s[start:min(start+per, len(s))] {
-			buf = binary.LittleEndian.AppendUint16(buf, v)
+			buf = appendSample(buf, v)
 		}
 		_, _ = h.Write(buf)
 	}
 	return buf
 }
 
-func hashI16(h *blake3.Hasher, buf []byte, s []int16) []byte {
-	buf, per := chunk(buf, 2)
-	for start := 0; start < len(s); start += per {
-		buf = buf[:0]
-		for _, v := range s[start:min(start+per, len(s))] {
-			buf = binary.LittleEndian.AppendUint16(buf, uint16(v))
-		}
-		_, _ = h.Write(buf)
-	}
-	return buf
+func appendI16(buf []byte, v int16) []byte {
+	return binary.LittleEndian.AppendUint16(buf, uint16(v))
 }
 
-func hashI32(h *blake3.Hasher, buf []byte, s []int32) []byte {
-	buf, per := chunk(buf, 4)
-	for start := 0; start < len(s); start += per {
-		buf = buf[:0]
-		for _, v := range s[start:min(start+per, len(s))] {
-			buf = binary.LittleEndian.AppendUint32(buf, uint32(v))
-		}
-		_, _ = h.Write(buf)
-	}
-	return buf
+func appendI32(buf []byte, v int32) []byte {
+	return binary.LittleEndian.AppendUint32(buf, uint32(v))
 }
 
-func hashF32(h *blake3.Hasher, buf []byte, s []float32) []byte {
-	buf, per := chunk(buf, 4)
-	for start := 0; start < len(s); start += per {
-		buf = buf[:0]
-		for _, v := range s[start:min(start+per, len(s))] {
-			buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v))
-		}
-		_, _ = h.Write(buf)
-	}
-	return buf
+func appendF32(buf []byte, v float32) []byte {
+	return binary.LittleEndian.AppendUint32(buf, math.Float32bits(v))
 }
 
-func hashF64(h *blake3.Hasher, buf []byte, s []float64) []byte {
-	buf, per := chunk(buf, 8)
-	for start := 0; start < len(s); start += per {
-		buf = buf[:0]
-		for _, v := range s[start:min(start+per, len(s))] {
-			buf = binary.LittleEndian.AppendUint64(buf, math.Float64bits(v))
-		}
-		_, _ = h.Write(buf)
-	}
-	return buf
+func appendF64(buf []byte, v float64) []byte {
+	return binary.LittleEndian.AppendUint64(buf, math.Float64bits(v))
 }

@@ -103,11 +103,11 @@ func defaultSelection(t *common.TableDesc) selection {
 	if t == nil {
 		return selection{}
 	}
-	if len(t.PlainValuesNames) > 0 {
+	if len(t.PlainColumns) > 0 {
 		return selection{kind: selPlainColumn, plainCol: 0}
 	}
 	if len(t.TaggedValuesSections) > 0 {
-		if len(t.TaggedValuesSections[0].ValueColumnNames) > 0 {
+		if len(t.TaggedValuesSections[0].Columns) > 0 {
 			return selection{kind: selSectionColumn, section: 0, col: 0}
 		}
 		return selection{kind: selSection, section: 0}
@@ -134,10 +134,10 @@ func (m *view) matches(names ...string) bool {
 // its own name or any of its column names. Filtering is per-section, not
 // per-column: a matching section shows all its columns.
 func (m *view) matchesSection(sec *common.TaggedValuesSection) bool {
-	names := make([]string, 0, len(sec.ValueColumnNames)+1)
+	names := make([]string, 0, len(sec.Columns)+1)
 	names = append(names, sec.Name.String())
-	for _, n := range sec.ValueColumnNames {
-		names = append(names, n.String())
+	for _, c := range sec.Columns {
+		names = append(names, c.Name.String())
 	}
 	return m.matches(names...)
 }

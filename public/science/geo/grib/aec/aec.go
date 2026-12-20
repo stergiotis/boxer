@@ -2,6 +2,7 @@ package aec
 
 import (
 	"errors"
+	"math/bits"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -30,7 +31,7 @@ type Params struct {
 	// and so a reference sample opens every interval.
 	Preprocess bool
 	// Signed says samples are two's complement of Bits, which changes the
-	// mapper's range; GRIB fields are unsigned.
+	// mapper's range. GRIB fields are normally unsigned.
 	Signed bool
 	// Restricted selects the restricted option set, legal only for Bits ≤ 4.
 	Restricted bool
@@ -209,7 +210,7 @@ func Decode(dst []uint32, data []byte, count int, p Params) (samples []uint32, e
 					// Zero block: the run length as a codeword, counted within
 					// the 64-block segment; ROS runs to the segment's end.
 					readRef()
-					m := r.fs(fsLimit)
+					m := r.fs(63)
 					if r.bad {
 						err = corrupt(produced, "zero-block run codeword")
 						return
@@ -295,7 +296,12 @@ func Decode(dst []uint32, data []byte, count int, p Params) (samples []uint32, e
 					err = corrupt(produced, "fundamental-sequence codeword")
 					return
 				}
+				shiftLimit := sampleMax >> k
 				for i := start; i < j; i++ {
+					if block[i] > shiftLimit {
+						err = corrupt(produced, "split-sample codeword exceeds the resolution")
+						return
+					}
 					block[i] = block[i]<<k | r.bits(k)
 				}
 				if r.bad {
@@ -380,6 +386,10 @@ func (inst *decoder) emit(out []uint32, produced int, block []uint64, withRef bo
 // −(δ+1)/2), and δ > 2θ codes the errors only possible towards the farther
 // bound, as θ + |Δ|.
 func (inst *decoder) unmap(delta uint64, pred uint64) (x uint64, err error) {
+	if delta > inst.sampleMax {
+		err = corrupt(0, "mapped prediction error leaves the sample range")
+		return
+	}
 	n := uint(inst.p.Bits)
 	var xmin, xmax int64
 	var predS int64
@@ -425,7 +435,7 @@ func isqrt(v uint64) (r uint64) {
 	if v == 0 {
 		return
 	}
-	r = uint64(1) << ((64 - leadingZeros(v)) / 2)
+	r = uint64(1) << ((64 - uint(bits.LeadingZeros64(v))) / 2)
 	for {
 		nr := (r + v/r) / 2
 		if nr >= r {
@@ -440,15 +450,4 @@ func isqrt(v uint64) (r uint64) {
 		}
 		r = nr
 	}
-}
-
-func leadingZeros(v uint64) (n uint) {
-	for v>>63 == 0 {
-		v <<= 1
-		n++
-		if n == 64 {
-			return
-		}
-	}
-	return
 }

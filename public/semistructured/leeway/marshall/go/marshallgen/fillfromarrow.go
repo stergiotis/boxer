@@ -86,13 +86,13 @@ func writeSectionReadInterfaces(sb *strings.Builder, plan *mappingplan.Plan, g g
 			f := sc.Fields[0]
 			if isTuple && f.Flags.Unit {
 				// A `,unit` tuple value on an array column (ADR-0326 §SD2).
-				linef(sb, 1, "GetAttrValueSingle(entityIdx raruntime.EntityIdx, attrIdx raruntime.AttributeIdx) (%s, error)", f.GoType())
+				linef(sb, 1, "GetAttrValueSingle(entityIdx raruntime.EntityIdx, attrIdx raruntime.AttributeIdx) (%s, error)", elemType(f))
 				continue
 			}
 			if f.IsSlice() {
 				linef(sb, 1, "GetAttrValue%s(entityIdx raruntime.EntityIdx, attrIdx raruntime.AttributeIdx) iter.Seq[%s]", mappingplan.UpperFirst(sc.Name), elemType(f))
 			} else {
-				linef(sb, 1, "GetAttrValue%s(entityIdx raruntime.EntityIdx, attrIdx raruntime.AttributeIdx) %s", mappingplan.UpperFirst(sc.Name), f.GoType())
+				linef(sb, 1, "GetAttrValue%s(entityIdx raruntime.EntityIdx, attrIdx raruntime.AttributeIdx) %s", mappingplan.UpperFirst(sc.Name), elemType(f))
 			}
 		}
 	} else {
@@ -362,13 +362,7 @@ func writeTupleElemDecode(sb *strings.Builder, depth int, g goplan.SectionGroup,
 		// back as a nil slice, ADR-0101 D5).
 		linef(sb, depth, "var %s []%s", localVar, f.GoType())
 		linef(sb, depth, "for v := range %s {", accessor)
-		if goplan.CopyStrategy(f.GoType()) == goplan.CopyBytes {
-			line(sb, depth+1, "cp := make([]byte, len(v))")
-			line(sb, depth+1, "copy(cp, v)")
-			linef(sb, depth+1, "%s = append(%s, cp)", localVar, localVar)
-		} else {
-			linef(sb, depth+1, "%s = append(%s, v)", localVar, localVar)
-		}
+		writeContainerAppendElem(sb, depth+1, f.GoType(), localVar, "v")
 		line(sb, depth, "}")
 	}
 
@@ -476,7 +470,7 @@ func writeTupleElemDecode(sb *strings.Builder, depth int, g goplan.SectionGroup,
 	}
 	for _, sc := range g.SubColumns {
 		f := sc.Fields[0]
-		elemFields = append(elemFields, f.GoFieldName+": "+prefix+f.GoFieldName+"Local")
+		elemFields = append(elemFields, f.GoFieldName+": "+wrapFromPlain(prefix+f.GoFieldName+"Local", f.GoMarkerType))
 	}
 	return
 }
@@ -780,15 +774,20 @@ func writeCarrierOptionDecode(sb *strings.Builder, f mappingplan.TaggedField, at
 	linef(sb, 4, "%sCount++", prefix)
 	line(sb, 3, "}")
 	line(sb, 2, "}")
-	linef(sb, 2, "if %sCount == 1 {", prefix)
+	linef(sb, 2, "if %sCount > 1 {", prefix)
+	linef(sb, 3, "err = eb.Build().Int(\"row\", i).Str(\"field\", %q).Int(\"count\", %sCount).Errorf(\"expected at most one attribute for carrier option field\")", f.GoFieldName, prefix)
+	line(sb, 3, "return")
+	linef(sb, 2, "} else if %sCount == 1 {", prefix)
 	linef(sb, 3, "c.%sVal = append(c.%sVal, %s)", f.GoFieldName, f.GoFieldName, valVar)
 	linef(sb, 3, "c.%sHas = append(c.%sHas, true)", f.GoFieldName, f.GoFieldName)
+	linef(sb, 3, "c.%s = append(c.%s, %s)", f.CarrierField, f.CarrierField, carrierVar)
 	line(sb, 2, "} else {")
 	linef(sb, 3, "var zero %s", f.GoType())
 	linef(sb, 3, "c.%sVal = append(c.%sVal, zero)", f.GoFieldName, f.GoFieldName)
 	linef(sb, 3, "c.%sHas = append(c.%sHas, false)", f.GoFieldName, f.GoFieldName)
+	linef(sb, 3, "var zeroCarrier marshalltypes.%s", f.CarrierType)
+	linef(sb, 3, "c.%s = append(c.%s, zeroCarrier)", f.CarrierField, f.CarrierField)
 	line(sb, 2, "}")
-	linef(sb, 2, "c.%s = append(c.%s, %s)", f.CarrierField, f.CarrierField, carrierVar)
 }
 
 // writeCarrierContainerDecode decodes a container ([]T) carrier value: one
@@ -803,18 +802,16 @@ func writeCarrierContainerDecode(sb *strings.Builder, f mappingplan.TaggedField,
 	linef(sb, 2, "var %s []%s", sliceVar, f.GoType())
 	linef(sb, 2, "var %s marshalltypes.%s", carrierVar, f.CarrierType)
 	linef(sb, 2, "n%s := %s.GetNumberOfAttributes(raruntime.EntityIdx(i))", prefix, attrsVar)
+	linef(sb, 2, "if n%s > 1 {", prefix)
+	linef(sb, 3, "err = eb.Build().Int(\"row\", i).Str(\"field\", %q).Int64(\"count\", n%s).Errorf(\"expected at most one attribute for carrier container field\")", f.GoFieldName, prefix)
+	line(sb, 3, "return")
+	line(sb, 2, "}")
 	linef(sb, 2, "for attrJ := int64(0); attrJ < n%s; attrJ++ {", prefix)
 	writeCarrierMembLoopHeader(sb, 3, f, membsVar, readMethod)
 	linef(sb, 4, "%s = %s", carrierVar, carrierStructLiteral(f, carrierMembValExpr(f), "params"))
 	line(sb, 3, "}")
 	linef(sb, 3, "for v := range %s.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {", attrsVar)
-	if goplan.CopyStrategy(f.GoType()) == goplan.CopyBytes {
-		line(sb, 4, "cp := make([]byte, len(v))")
-		line(sb, 4, "copy(cp, v)")
-		linef(sb, 4, "%s = append(%s, cp)", sliceVar, sliceVar)
-	} else {
-		linef(sb, 4, "%s = append(%s, v)", sliceVar, sliceVar)
-	}
+	writeContainerAppendElem(sb, 4, f.GoType(), sliceVar, "v")
 	line(sb, 3, "}")
 	line(sb, 2, "}")
 	linef(sb, 2, "c.%s = append(c.%s, %s)", f.GoFieldName, f.GoFieldName, sliceVar)
@@ -907,13 +904,7 @@ func writeFieldMembCase(sb *strings.Builder, f mappingplan.TaggedField, prefix, 
 	switch {
 	case f.IsSlice():
 		linef(sb, 5, "for v := range %s.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {", attrsVar)
-		if goplan.CopyStrategy(f.GoType()) == goplan.CopyBytes {
-			line(sb, 6, "cp := make([]byte, len(v))")
-			line(sb, 6, "copy(cp, v)")
-			linef(sb, 6, "%s%sSlice = append(%s%sSlice, cp)", prefix, f.GoFieldName, prefix, f.GoFieldName)
-		} else {
-			linef(sb, 6, "%s%sSlice = append(%s%sSlice, v)", prefix, f.GoFieldName, prefix, f.GoFieldName)
-		}
+		writeContainerAppendElem(sb, 6, f.GoType(), prefix+f.GoFieldName+"Slice", "v")
 		line(sb, 5, "}")
 	case f.IsRoaring():
 		linef(sb, 5, "for v := range %s.GetAttrValueValue(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {", attrsVar)
@@ -1001,7 +992,16 @@ func writeMultiSubMatchLoops(sb *strings.Builder, g goplan.SectionGroup, attrsVa
 	linef(sb, 2, "for attrJ := int64(0); attrJ < n%s; attrJ++ {", prefix)
 	for _, s := range subs {
 		if !s.Field.IsSlice() {
-			linef(sb, 3, "%s%sLocal := %s.GetAttrValue%s(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))", prefix, s.Field.GoFieldName, attrsVar, mappingplan.UpperFirst(s.ColName))
+			if goplan.IsFixedByteArray(s.Field.GoType()) {
+				linef(sb, 3, "var %s%sLocal %s", prefix, s.Field.GoFieldName, s.Field.GoType())
+				linef(sb, 3, "copy(%s%sLocal[:], %s.GetAttrValue%s(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)))", prefix, s.Field.GoFieldName, attrsVar, mappingplan.UpperFirst(s.ColName))
+			} else if goplan.CopyStrategy(s.Field.GoType()) == goplan.CopyBytes {
+				linef(sb, 3, "%s%sRaw := %s.GetAttrValue%s(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))", prefix, s.Field.GoFieldName, attrsVar, mappingplan.UpperFirst(s.ColName))
+				linef(sb, 3, "%s%sLocal := make([]byte, len(%s%sRaw))", prefix, s.Field.GoFieldName, prefix, s.Field.GoFieldName)
+				linef(sb, 3, "copy(%s%sLocal, %s%sRaw)", prefix, s.Field.GoFieldName, prefix, s.Field.GoFieldName)
+			} else {
+				linef(sb, 3, "%s%sLocal := %s.GetAttrValue%s(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))", prefix, s.Field.GoFieldName, attrsVar, mappingplan.UpperFirst(s.ColName))
+			}
 			continue
 		}
 		// Container sub-column: drain the per-attribute Seq into a fresh
@@ -1010,14 +1010,7 @@ func writeMultiSubMatchLoops(sb *strings.Builder, g goplan.SectionGroup, attrsVa
 		// the Arrow buffer like the lone-container fill path.
 		linef(sb, 3, "var %s%sLocal []%s", prefix, s.Field.GoFieldName, s.Field.GoType())
 		linef(sb, 3, "for v := range %s.GetAttrValue%s(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {", attrsVar, mappingplan.UpperFirst(s.ColName))
-		switch goplan.CopyStrategy(s.Field.GoType()) {
-		case goplan.CopyBytes:
-			line(sb, 4, "cp := make([]byte, len(v))")
-			line(sb, 4, "copy(cp, v)")
-			linef(sb, 4, "%s%sLocal = append(%s%sLocal, cp)", prefix, s.Field.GoFieldName, prefix, s.Field.GoFieldName)
-		default:
-			linef(sb, 4, "%s%sLocal = append(%s%sLocal, v)", prefix, s.Field.GoFieldName, prefix, s.Field.GoFieldName)
-		}
+		writeContainerAppendElem(sb, 4, s.Field.GoType(), prefix+s.Field.GoFieldName+"Local", "v")
 		line(sb, 3, "}")
 	}
 	if memb.Flags.Channel.EmbedsLiteralName() {
@@ -1035,4 +1028,22 @@ func writeMultiSubMatchLoops(sb *strings.Builder, g goplan.SectionGroup, attrsVa
 	line(sb, 3, "}")
 	line(sb, 2, "}")
 	return
+}
+
+// writeContainerAppendElem appends one wire element valVar (yielded by an
+// Arrow container Seq) into targetSlice, defensively copying []byte elements
+// out of Arrow buffers and copying []byte into fixed-width [N]byte values.
+func writeContainerAppendElem(sb *strings.Builder, depth int, goType, targetSlice, valVar string) {
+	switch goplan.CopyStrategy(goType) {
+	case goplan.CopyFixedByte:
+		linef(sb, depth, "var cp %s", goType)
+		linef(sb, depth, "copy(cp[:], %s)", valVar)
+		linef(sb, depth, "%s = append(%s, cp)", targetSlice, targetSlice)
+	case goplan.CopyBytes:
+		linef(sb, depth, "cp := make([]byte, len(%s))", valVar)
+		linef(sb, depth, "copy(cp, %s)", valVar)
+		linef(sb, depth, "%s = append(%s, cp)", targetSlice, targetSlice)
+	default:
+		linef(sb, depth, "%s = append(%s, %s)", targetSlice, targetSlice, valVar)
+	}
 }

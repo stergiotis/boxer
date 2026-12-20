@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -362,7 +362,7 @@ func AppletCreateFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- textArray. ---
 		var textArraySqlVal string
 		var textArraySqlCount int
@@ -437,6 +437,7 @@ func AppletCreateReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row AppletCreate, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArraySqlVal string
 	var textArraySqlCount int
@@ -466,6 +467,8 @@ func AppletCreateReadRow[
 	if textArraySqlCount == 1 {
 		row.Sql = textArraySqlVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolEndpointVal string
@@ -492,6 +495,11 @@ func AppletCreateReadRow[
 	if symbolEndpointCount == 1 {
 		row.Endpoint = symbolEndpointVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return AppletCreate{}, false, nil
 	}
 	return
 }

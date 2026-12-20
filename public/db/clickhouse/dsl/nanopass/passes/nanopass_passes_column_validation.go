@@ -37,27 +37,18 @@ func (inst *ColumnNameViolation) String() string {
 type ColumnNameValidationError struct {
 	Pattern    string
 	Violations []ColumnNameViolation
-	IsForbid   bool
 }
 
 func (inst *ColumnNameValidationError) Error() string {
 	var sb strings.Builder
-
-	if inst.IsForbid {
-		sb.WriteString(fmt.Sprintf("found %d column name(s) matching forbidden pattern /%s/:\n",
-			len(inst.Violations), inst.Pattern))
-	} else {
-		sb.WriteString(fmt.Sprintf("found %d column name(s) not matching required pattern /%s/:\n",
-			len(inst.Violations), inst.Pattern))
-	}
-
+	sb.WriteString(fmt.Sprintf("found %d column name(s) not matching required pattern /%s/:\n",
+		len(inst.Violations), inst.Pattern))
 	for i, v := range inst.Violations {
 		if i > 0 {
 			sb.WriteString("\n")
 		}
 		sb.WriteString(fmt.Sprintf("  %s", v.String()))
 	}
-
 	return sb.String()
 }
 
@@ -74,17 +65,18 @@ func GetColumnNameViolations(err error) []ColumnNameViolation {
 // ValidateColumnNames returns a Pass that checks all resulting column names
 // in the SELECT list match the given regex pattern.
 //
-// For aliased columns (`a AS x`), the alias name is validated.
-// For unaliased columns (`a`, `sum(a)`, `a + b`), the inferred column name is validated:
-//   - Bare identifiers: the identifier name (`a`)
-//   - Qualified identifiers: the column name without qualifier (`t.a` → `a`)
-//   - All other expressions: the full expression text (`sum(a)`, `a + b`)
+// For aliased columns (`a AS x`), the alias name is validated (decoded if
+// quoted). For unaliased columns (`a`, `sum(a)`, `a + b`), the inferred column
+// name is validated:
+//   - Bare or qualified identifiers: the decoded column name (`t."a"` → `a`)
+//   - All other expressions (including subqueries): the verbatim expression text
 //
-// Star expressions (`*`, `table.*`) and COLUMNS('...') are skipped — their resulting
-// names depend on schema and cannot be validated statically.
+// Star expressions (`*`, `table.*`) and COLUMNS('...') are skipped — their
+// resulting names depend on schema and cannot be validated statically.
 //
-// The pattern is matched against unquoted names (quotes and backticks are stripped).
-// All UNION ALL branches, CTE bodies, and subqueries are checked.
+// The pattern is matched against unquoted names (quotes and backticks are
+// decoded on identifier expressions and aliases). All UNION branches, CTE
+// bodies, and subqueries are checked.
 //
 // This is a validation-only pass — body is returned unchanged if all names match.
 func ValidateColumnNames(pattern string) nanopass.Pass {
@@ -103,13 +95,11 @@ func ValidateColumnNames(pattern string) nanopass.Pass {
 				return
 			}
 
-			violations := collectColumnNameViolations(pr, ValidatorFromRegexp(re))
-
+			violations := collectColumnNameViolations(pr, validatorFromRegexp(re))
 			if len(violations) > 0 {
 				err = &ColumnNameValidationError{
 					Pattern:    pattern,
 					Violations: violations,
-					IsForbid:   false,
 				}
 				return
 			}
@@ -123,44 +113,53 @@ func ValidateColumnNames(pattern string) nanopass.Pass {
 		},
 	)
 }
-func ValidatorFromRegexp(pattern *regexp.Regexp) ColumnNameValidator {
-	return func(unquotedColName string, isAlias bool) (err error) {
-		if !pattern.MatchString(unquotedColName) {
-			err = eb.Build().Str("column", unquotedColName).Bool("alias", isAlias).Errorf("invalid column name")
+
+type columnNameValidator func(colName string, isAlias bool) (err error)
+
+func validatorFromRegexp(pattern *regexp.Regexp) columnNameValidator {
+	return func(colName string, isAlias bool) (err error) {
+		if !pattern.MatchString(colName) {
+			err = eb.Build().Str("column", colName).Bool("alias", isAlias).Errorf("invalid column name")
 		}
 		return
 	}
 }
 
-type ColumnNameValidator func(unquotedColName string, isAlias bool) (err error)
-
-func collectColumnNameViolations(pr *nanopass.ParseResult, validator ColumnNameValidator) (violations []ColumnNameViolation) {
-	// Walk the projection clauses in all SELECT statements
+func collectColumnNameViolations(pr *nanopass.ParseResult, validator columnNameValidator) (violations []ColumnNameViolation) {
 	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
 		projClause, ok := ctx.(*grammar1.ProjectionClauseContext)
 		if !ok {
 			return true
 		}
 
-		// Find the ColumnExprListContext inside the projection clause
 		for i := 0; i < projClause.GetChildCount(); i++ {
 			exprList, ok := projClause.GetChild(i).(*grammar1.ColumnExprListContext)
 			if !ok {
 				continue
 			}
 
-			// Iterate ColumnsExpr children
 			for j := 0; j < exprList.GetChildCount(); j++ {
-				child := exprList.GetChild(j)
-
-				switch c := child.(type) {
+				switch c := exprList.GetChild(j).(type) {
 				case *grammar1.ColumnsExprColumnContext:
-					v := validateColumnsExprColumn(pr, c, validator)
-					if v != nil {
+					if v := validateColumnsExprColumn(pr, c, validator); v != nil {
 						violations = append(violations, *v)
 					}
+				case *grammar1.ColumnsExprSubqueryContext:
+					exprText := nanopass.NodeText(pr, c)
+					if e := validator(exprText, false); e != nil {
+						tok := c.GetStart()
+						violations = append(violations, ColumnNameViolation{
+							Name:       exprText,
+							RawName:    exprText,
+							Expression: exprText,
+							IsAlias:    false,
+							Line:       tok.GetLine(),
+							Column:     tok.GetColumn(),
+							Err:        e,
+						})
+					}
 				case *grammar1.ColumnsExprAsteriskContext:
-					// Skip * and table.* — can't validate without schema
+					// Skip * and table.* — cannot validate without schema.
 				}
 			}
 		}
@@ -170,27 +169,24 @@ func collectColumnNameViolations(pr *nanopass.ParseResult, validator ColumnNameV
 	return
 }
 
-func validateColumnsExprColumn(pr *nanopass.ParseResult, colExpr *grammar1.ColumnsExprColumnContext, validator ColumnNameValidator) (violation *ColumnNameViolation) {
+func validateColumnsExprColumn(pr *nanopass.ParseResult, colExpr *grammar1.ColumnsExprColumnContext, validator columnNameValidator) (violation *ColumnNameViolation) {
 	if colExpr.GetChildCount() == 0 {
 		return
 	}
 
-	innerChild := colExpr.GetChild(0)
-	innerCtx, ok := innerChild.(antlr.ParserRuleContext)
+	innerCtx, ok := colExpr.GetChild(0).(antlr.ParserRuleContext)
 	if !ok {
 		return
 	}
 
 	switch c := innerCtx.(type) {
 	case *grammar1.ColumnExprAliasContext:
-		// Has an alias — validate the alias name
 		rawAlias, unquotedAlias, aliasLine, aliasCol := extractAliasInfo(c)
 		if rawAlias == "" {
 			return
 		}
 		exprText := extractAliasedExpression(pr, c)
-		e := validator(unquotedAlias, true)
-		if e != nil {
+		if e := validator(unquotedAlias, true); e != nil {
 			violation = &ColumnNameViolation{
 				Name:       unquotedAlias,
 				RawName:    rawAlias,
@@ -203,23 +199,19 @@ func validateColumnsExprColumn(pr *nanopass.ParseResult, colExpr *grammar1.Colum
 		}
 
 	case *grammar1.ColumnExprDynamicContext:
-		// COLUMNS('...') — skip, can't validate without schema
+		// COLUMNS('...') — skip, cannot validate without schema.
 
 	default:
-		// No alias — infer the resulting column name from the expression
-		inferredName := inferColumnName(pr, innerCtx)
-		if inferredName == "" {
+		rawName, name := inferColumnName(pr, innerCtx)
+		if rawName == "" {
 			return
 		}
-		unquoted := unquoteAlias(inferredName)
 		exprText := nanopass.NodeText(pr, innerCtx)
 		tok := innerCtx.GetStart()
-
-		e := validator(unquoted, false)
-		if e != nil {
+		if e := validator(name, false); e != nil {
 			violation = &ColumnNameViolation{
-				Name:       unquoted,
-				RawName:    inferredName,
+				Name:       name,
+				RawName:    rawName,
 				Expression: exprText,
 				IsAlias:    false,
 				Line:       tok.GetLine(),
@@ -232,36 +224,38 @@ func validateColumnsExprColumn(pr *nanopass.ParseResult, colExpr *grammar1.Colum
 	return
 }
 
-// inferColumnName determines the resulting column name for an unaliased expression.
-func inferColumnName(pr *nanopass.ParseResult, ctx antlr.ParserRuleContext) (name string) {
+// inferColumnName determines the raw and validated column name for an unaliased
+// expression. Only identifier expressions are unquoted; arbitrary expressions
+// (such as `'a' || 'b'` or `"a" + "b"`) keep their verbatim text.
+func inferColumnName(pr *nanopass.ParseResult, ctx antlr.ParserRuleContext) (rawName string, decodedName string) {
 	switch c := ctx.(type) {
 	case *grammar1.ColumnExprIdentifierContext:
-		// Bare or qualified identifier — extract just the column name
-		for i := 0; i < c.GetChildCount(); i++ {
-			if colId, ok := c.GetChild(i).(*grammar1.ColumnIdentifierContext); ok {
-				if colId.NestedIdentifier() != nil {
-					name = colId.NestedIdentifier().GetText()
+		if colId, ok := c.ColumnIdentifier().(*grammar1.ColumnIdentifierContext); ok && colId.NestedIdentifier() != nil {
+			rawName = colId.NestedIdentifier().GetText()
+			if ni, ok := colId.NestedIdentifier().(*grammar1.NestedIdentifierContext); ok {
+				ids := ni.AllIdentifier()
+				if len(ids) == 1 {
+					decodedName = nanopass.DecodeIdentifier(ids[0].GetText())
+					return
 				}
-				return
+				if len(ids) > 1 {
+					parts := make([]string, len(ids))
+					for i, id := range ids {
+						parts[i] = nanopass.DecodeIdentifier(id.GetText())
+					}
+					decodedName = strings.Join(parts, ".")
+					return
+				}
 			}
+			decodedName = rawName
 		}
-
-	case *grammar1.ColumnExprLiteralContext:
-		// Literal — the text is the column name
-		name = nanopass.NodeText(pr, c)
-
-	case *grammar1.ColumnExprFunctionContext:
-		// Function call — full expression is the column name
-		name = nanopass.NodeText(pr, c)
-
+		return
 	default:
-		// Any other expression — full text
-		name = nanopass.NodeText(pr, ctx)
+		rawName = nanopass.NodeText(pr, ctx)
+		decodedName = rawName
+		return
 	}
-	return
 }
-
-// --- shared helpers (also used by validateColumnsExprColumn) ---
 
 func extractAliasInfo(ctx *grammar1.ColumnExprAliasContext) (raw string, unquoted string, line int, col int) {
 	for i := 0; i < ctx.GetChildCount(); i++ {
@@ -270,7 +264,7 @@ func extractAliasInfo(ctx *grammar1.ColumnExprAliasContext) (raw string, unquote
 		if ident, ok := child.(*grammar1.IdentifierContext); ok {
 			tok := ident.GetStart()
 			raw = ident.GetText()
-			unquoted = unquoteAlias(raw)
+			unquoted = nanopass.DecodeIdentifier(raw)
 			line = tok.GetLine()
 			col = tok.GetColumn()
 			return
@@ -279,7 +273,7 @@ func extractAliasInfo(ctx *grammar1.ColumnExprAliasContext) (raw string, unquote
 		if alias, ok := child.(*grammar1.AliasContext); ok {
 			tok := alias.GetStart()
 			raw = alias.GetText()
-			unquoted = unquoteAlias(raw)
+			unquoted = nanopass.DecodeIdentifier(raw)
 			line = tok.GetLine()
 			col = tok.GetColumn()
 			return
@@ -290,23 +284,11 @@ func extractAliasInfo(ctx *grammar1.ColumnExprAliasContext) (raw string, unquote
 
 func extractAliasedExpression(pr *nanopass.ParseResult, ctx *grammar1.ColumnExprAliasContext) string {
 	for i := 0; i < ctx.GetChildCount(); i++ {
-		child := ctx.GetChild(i)
-		if prc, ok := child.(antlr.ParserRuleContext); ok {
+		if prc, ok := ctx.GetChild(i).(antlr.ParserRuleContext); ok {
 			if prc.GetRuleIndex() == grammar1.ClickHouseParserGrammar1RULE_columnExpr {
 				return nanopass.NodeText(pr, prc)
 			}
 		}
 	}
 	return ""
-}
-
-// unquoteAlias maps an alias spelling to the name it denotes. Identifier
-// quoting (double quotes, backticks, escapes) goes through the shared
-// decoder; the single-quote form has no escape handling and is kept for
-// backward compatibility with string-ish alias spellings.
-func unquoteAlias(s string) string {
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		return s[1 : len(s)-1]
-	}
-	return nanopass.DecodeIdentifier(s)
 }

@@ -152,7 +152,6 @@ export BOXER_COMPONENT="${BOXER_COMPONENT:-imzero2-demo}"
 	--logLevel=info \
 	"${diag_args[@]}" \
        	imzero2 demo --clientBinary "$rust_bin" \
-                      --clientType "egui" \
                       --clientVsync $VSYNC \
 		      --clientFullscreen off \
 		      --clientInitialMainWindowWidth "$WINDOW_W" \

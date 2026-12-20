@@ -66,7 +66,7 @@ document.getElementById('out').textContent = out.join('');
 // It skips where there is no Chromium.
 func TestTabFileTreeBehavesAsAFileSystem(t *testing.T) {
 	browser := chromiumOrSkip(t)
-	boxerDir, err := moduleDir(boxerModule)
+	boxerDir, err := moduleDir(t.Context(), boxerModule)
 	require.NoError(t, err)
 
 	dir := t.TempDir()

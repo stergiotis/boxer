@@ -3,6 +3,7 @@ package eh
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -43,31 +44,70 @@ func TestWalkStreams_SimpleErrorfHasOneStackStream(t *testing.T) {
 	}
 }
 
-func TestWalkStreams_WrappedChainProducesPerStackStreams(t *testing.T) {
-	// Each wrap captures a distinct stack (different call-site PCs in the
-	// test function), so the PC-prefix dedup at stacktrace.go:16-23 does
-	// NOT merge them — three nested Errorf calls produce three streams.
-	// The test pins this observable behaviour so we notice if the dedup
-	// rule (currently strict-prefix-only, identical reps don't merge) is
-	// ever relaxed.
+func TestWalkStreams_EveryErrorKeepsItsOwnLine(t *testing.T) {
+	// Three call sites in one function. ADR-0041: a stream per call site,
+	// since a stream has room for one frame per depth.
 	inner := Errorf("inner")
 	mid := Errorf("mid: %w", inner)
 	outer := Errorf("outer: %w", mid)
 
 	streams := WalkStreams(outer)
 	if len(streams) != 3 {
-		t.Fatalf("expected 3 distinct streams for nested wraps, got %d", len(streams))
+		t.Fatalf("expected a stream per call site, got %d", len(streams))
 	}
-	var allMsgs int
+	want := map[string]int{}
+	for _, err := range []error{inner, mid, outer} {
+		st := err.(interface{ StackTrace() StackTrace }).StackTrace()
+		want[err.Error()] = st[0].Line
+	}
 	for _, s := range streams {
+		var msg string
+		line := 0
 		for _, f := range s.Facts {
 			if f.Msg != "" {
-				allMsgs++
+				msg = f.Msg
+			}
+			if strings.HasSuffix(f.Func, "EveryErrorKeepsItsOwnLine") {
+				line = int(f.Line)
 			}
 		}
+		if line == 0 || line != want[msg] {
+			t.Fatalf("%q reported at line %d, made at %d", msg, line, want[msg])
+		}
 	}
-	if allMsgs != 3 {
-		t.Fatalf("expected 3 total message facts (inner/mid/outer), got %d", allMsgs)
+}
+
+func TestWalkStreams_SkipsInconsistentStacks(t *testing.T) {
+	g := newGatherFactsAndStacks()
+	g.stacks = append(g.stacks, StackTrace{{PC: 1, File: "a.go", Line: 1, Function: "pkg.f"}})
+	g.stackRepresentations = append(g.stackRepresentations, nil)
+	g.perStackFacts = append(g.perStackFacts, [][]*errorFact{{
+		{Msg: "outer", framePC: 1, Id: 0},
+		{Msg: "inner", framePC: 2, Id: 1},
+	}})
+	g.materialize()
+
+	var streams []Stream
+	if g.hasStacklessStream() {
+		nls := g.stacklessFacts()
+		facts := make([]Fact, len(nls))
+		for i, f := range nls {
+			facts[i] = toFactView(f)
+		}
+		streams = append(streams, Stream{Name: "no-stack", Facts: facts})
+	}
+	n := 0
+	for _, perPositionFacts := range g.perStackFacts[1:] {
+		if !validFrames(perPositionFacts) {
+			continue
+		}
+		n++
+	}
+	if n != 0 {
+		t.Fatalf("expected invalid stack to be skipped, got %d valid stacks", n)
+	}
+	if len(streams) != 1 || streams[0].Name != "no-stack" || len(streams[0].Facts) != 2 {
+		t.Fatalf("expected only no-stack with 2 facts, got %+v", streams)
 	}
 }
 

@@ -517,6 +517,7 @@ func sysTopologyReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row SysTopology, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -552,6 +553,8 @@ func sysTopologyReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmTopologyHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmTopologyHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -560,6 +563,8 @@ func sysTopologyReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayNodeSlice []uint32
@@ -677,6 +682,8 @@ func sysTopologyReadRow[
 	if i32ArrayLogicalCountCount == 1 {
 		row.LogicalCount = i32ArrayLogicalCountVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if i32ArrayParentCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "i32Array").Str("membership", "sysmTopoParentIdx").Int("got", i32ArrayParentCount).Errorf("slot i32Array@sysmTopoParentIdx (field Parent) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", i32ArrayParentCount)
@@ -869,6 +876,9 @@ func sysTopologyReadRow[
 	if u64ArrayMemBytesSlice != nil {
 		row.MemBytes = u64ArrayMemBytesSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return SysTopology{}, false, nil
 	}
 	return
 }

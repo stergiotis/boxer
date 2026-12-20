@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
@@ -69,7 +70,7 @@ func messagesPredicate(app string) (p string) {
 
 // quoteString renders s as a ClickHouse string literal.
 func quoteString(s string) (q string) {
-	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+	return sqlvocab.QuoteString(s)
 }
 
 // OpDitchBodies is the [recordstore.InPlaceStatement.Op] of the removal of

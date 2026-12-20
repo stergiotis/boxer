@@ -16,11 +16,12 @@ const TableLinkCodecs = "link_codecs"
 // linkCodecsProvider lists every codec that spells a boxer: link
 // (ADR-0409): an operation's, from its catalog, and a launch
 // kind's, with the alias scheme that stands for it. Which links this host
-// can follow, and how each app spells them, is then one query.
+// can follow, and how each app spells them, is then one query. Live, like
+// app_operations: a saved applet registers its app while the process runs.
 type linkCodecsProvider struct{}
 
 func (linkCodecsProvider) Name() string                         { return TableLinkCodecs }
-func (linkCodecsProvider) Freshness() introspect.FreshnessClass { return introspect.FreshnessStatic }
+func (linkCodecsProvider) Freshness() introspect.FreshnessClass { return introspect.FreshnessLive }
 func (linkCodecsProvider) Schema() *arrow.Schema                { return linkCodecsTable(nil).Schema() }
 
 func (linkCodecsProvider) Snapshot(ctx context.Context, proj introspect.Projection) (arrow.RecordBatch, error) {

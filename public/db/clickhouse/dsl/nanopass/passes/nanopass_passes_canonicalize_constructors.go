@@ -70,10 +70,10 @@ func CanonicalizeConstructors(form ConstructorFormE) nanopass.Pass {
 // function calls to their literal spellings.
 func columnFuncToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	fn, ok := node.(*grammar1.ColumnExprFunctionContext)
-	if !ok || fn.FilterClause() != nil {
+	if !ok || fn.FilterClause() != nil || fn.DISTINCT() != nil || fn.ColumnExprList() != nil {
 		return "", false
 	}
-	switch strings.ToLower(fn.Identifier().GetText()) {
+	switch nanopass.NormalizeCallName(fn.Identifier().GetText()) {
 	case "tuple":
 		// tuple() has no literal spelling ("()" does not parse) and tuple(x)
 		// would collapse to scalar parens "(x)" — both stay in function form.
@@ -88,10 +88,11 @@ func columnFuncToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRuleCont
 		}
 		return "[" + nanopass.NodeText(pr, argList.(antlr.ParserRuleContext)) + "]", true
 	case "tupleelement":
-		// Only a positional index has a literal spelling: `t.'name'` does not
-		// parse, and `t.name` on an identifier reads as a qualified column.
+		// Only a positional 1-based positive decimal index has a literal
+		// spelling: `t.'name'` does not parse, `t.01` is octal, and `t.name`
+		// on an identifier reads as a qualified column.
 		args := extractFunctionArgs(pr, fn)
-		if len(args) != 2 || !isDecimalDigits(args[1]) {
+		if len(args) != 2 || !isPositiveTupleIndex(args[1]) {
 			return "", false
 		}
 		base, ok := postfixOperandText(pr, fn)
@@ -145,11 +146,11 @@ func postfixOperandText(pr *nanopass.ParseResult, fn *grammar1.ColumnExprFunctio
 	return "", false
 }
 
-func isDecimalDigits(s string) bool {
-	if s == "" {
+func isPositiveTupleIndex(s string) bool {
+	if len(s) == 0 || s[0] < '1' || s[0] > '9' {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := 1; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
@@ -162,11 +163,17 @@ func settingFuncToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRuleCon
 	if !ok {
 		return "", false
 	}
-	values := strings.Join(settingValues(pr, c), ", ")
+	vals := settingValues(pr, c)
+	values := strings.Join(vals, ", ")
 	switch settingFuncName(c) {
 	case "array":
 		return "[" + values + "]", true
 	case "tuple":
+		// SettingTuple requires at least two elements; a single-element
+		// tuple(x) has no literal spelling in SETTINGS.
+		if len(vals) < 2 {
+			return "", false
+		}
 		return "(" + values + ")", true
 	}
 	return "", false
@@ -186,21 +193,16 @@ func settingFuncEmptyToLiteralRule(pr *nanopass.ParseResult, node antlr.ParserRu
 
 // --- ToFunction direction: syntax → function ---
 
-// rewriteTupleToFunction lowers a tuple syntactic form to its function call.
-// IN-list arguments (`x IN (1, 2, 3)`) are rewritten as `array(...)` because
-// ClickHouse accepts arrays on the RHS of IN, and the array shape lets
-// downstream passes (e.g. ExtractLiterals) emit Array-typed parameters that
-// match the conventional IN semantics.
+// tupleToFunctionRule lowers a tuple syntactic form to its function call, the
+// list of an IN included: `x IN tuple(1, 2)` is the same set to the server
+// whatever the type of x, where `x IN array(1, 2)` is an error when x is a
+// tuple column, and a column's type is not in the text.
 func tupleToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.ColumnExprTupleContext)
 	if !ok {
 		return "", false
 	}
-	inner := columnExprListText(pr, c)
-	if isINTupleArg(c) {
-		return "array(" + inner + ")", true
-	}
-	return "tuple(" + inner + ")", true
+	return "tuple(" + columnExprListText(pr, c) + ")", true
 }
 
 func arrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
@@ -277,9 +279,21 @@ func arrayAccessToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleCo
 	return "arrayElement(" + nanopass.NodeText(pr, arrCtx) + ", " + nanopass.NodeText(pr, idxCtx) + ")", true
 }
 
+// inSetStatement reports a value of a SET statement in the body. A parameter
+// is set there to a literal, `SET param_a = [1, 2]`; the server does not parse
+// a call in its place.
+func inSetStatement(node antlr.Tree) bool {
+	for ; node != nil; node = node.GetParent() {
+		if _, ok := node.(*grammar1.SetStmtContext); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func settingArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.SettingArrayContext)
-	if !ok {
+	if !ok || inSetStatement(c) {
 		return "", false
 	}
 	return "array(" + strings.Join(settingValues(pr, c), ", ") + ")", true
@@ -287,47 +301,20 @@ func settingArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleC
 
 func settingTupleToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
 	c, ok := node.(*grammar1.SettingTupleContext)
-	if !ok {
+	if !ok || inSetStatement(c) {
 		return "", false
 	}
 	return "tuple(" + strings.Join(settingValues(pr, c), ", ") + ")", true
 }
 
 func settingEmptyArrayToFunctionRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
-	if _, ok := node.(*grammar1.SettingEmptyArrayContext); !ok {
+	if _, ok := node.(*grammar1.SettingEmptyArrayContext); !ok || inSetStatement(node) {
 		return "", false
 	}
 	return "array()", true
 }
 
 // --- Helpers ---
-
-// isINTupleArg reports whether the tuple is the RIGHT operand of an `IN`
-// (or `NOT IN` / `GLOBAL IN`) expression. The left operand of a tuple-IN
-// ((a, b) IN (…)) is a row tuple and must stay a tuple — only the
-// list-of-candidates side becomes array(…).
-func isINTupleArg(ctx *grammar1.ColumnExprTupleContext) bool {
-	parent, ok := ctx.GetParent().(*grammar1.ColumnExprPrecedence3Context)
-	if !ok {
-		return false
-	}
-	inIdx := -1
-	for i := 0; i < parent.GetChildCount(); i++ {
-		term, isTerm := parent.GetChild(i).(*antlr.TerminalNodeImpl)
-		if !isTerm {
-			continue
-		}
-		if term.GetSymbol().GetTokenType() == grammar1.ClickHouseLexerIN {
-			inIdx = term.GetSymbol().GetTokenIndex()
-			break
-		}
-	}
-	if inIdx < 0 {
-		return false
-	}
-	start := ctx.GetStart()
-	return start != nil && start.GetTokenIndex() > inIdx
-}
 
 // columnExprListText returns the source text of node's columnExprList child, or
 // "" if it has none (an empty [] / () constructor).
@@ -357,17 +344,6 @@ func extractFunctionArgs(pr *nanopass.ParseResult, funcExpr *grammar1.ColumnExpr
 		args = append(args, nanopass.NodeText(pr, argExpr))
 	}
 	return
-}
-
-// settingFuncName returns the lowercased name of a setting function node
-// (its first IdentifierContext child), or "".
-func settingFuncName(node antlr.ParserRuleContext) string {
-	for i := 0; i < node.GetChildCount(); i++ {
-		if ident, ok := node.GetChild(i).(*grammar1.IdentifierContext); ok {
-			return strings.ToLower(ident.GetText())
-		}
-	}
-	return ""
 }
 
 // settingValues returns the source text of each settingValue child of node, in

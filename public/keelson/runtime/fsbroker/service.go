@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -102,6 +104,14 @@ const MaxInflightOps = 64
 // genuinely need larger single-shot reads raise it via SetMaxReadBytes;
 // streaming reads are a separate follow-up.
 const DefaultMaxReadBytes int64 = 64 << 20
+
+// DefaultMaxWriteBytes caps a single appdata write or resulting file size on
+// append. Hosts that need larger files raise it via SetMaxWriteBytes.
+const DefaultMaxWriteBytes int64 = 64 << 20
+
+// DefaultMaxAppDataBytes caps the total bytes stored across all files in one
+// app's data area (runtime.fs.appdata.*). Hosts raise it via SetMaxAppDataBytes.
+const DefaultMaxAppDataBytes int64 = 256 << 20
 
 // HandleModeE encodes whether a granted handle permits read, write, or
 // directory enumeration. Single-op semantics for M2.6.
@@ -188,13 +198,19 @@ type Service struct {
 	unsub       func()
 	unsubClosed func()
 
-	mu           sync.Mutex
-	handles      map[string]*handle
-	pending      map[string]*pendingEntry
-	pendingSeq   uint64
-	watches      map[string]*activeWatch
-	maxReadBytes int64
-	appDataRoot  string
+	// appDataMu is held over a data-area change together with the quota check
+	// before it, so two at once cannot both take the last of the quota.
+	appDataMu sync.Mutex
+
+	mu              sync.Mutex
+	handles         map[string]*handle
+	pending         map[string]*pendingEntry
+	pendingSeq      uint64
+	watches         map[string]*activeWatch
+	maxReadBytes    int64
+	maxWriteBytes   int64
+	maxAppDataBytes int64
+	appDataRoot     string
 
 	// opSlots holds one token per handle or appdata op in flight
 	// (MaxInflightOps).
@@ -212,6 +228,30 @@ func (inst *Service) SetMaxReadBytes(n int64) {
 	inst.mu.Unlock()
 }
 
+// SetMaxWriteBytes overrides DefaultMaxWriteBytes for appdata writes and
+// resulting file sizes on append. A non-positive value restores the default.
+// Concurrent-safe.
+func (inst *Service) SetMaxWriteBytes(n int64) {
+	inst.mu.Lock()
+	if n <= 0 {
+		n = DefaultMaxWriteBytes
+	}
+	inst.maxWriteBytes = n
+	inst.mu.Unlock()
+}
+
+// SetMaxAppDataBytes overrides DefaultMaxAppDataBytes for the total byte quota
+// of each app's data area. A non-positive value restores the default.
+// Concurrent-safe.
+func (inst *Service) SetMaxAppDataBytes(n int64) {
+	inst.mu.Lock()
+	if n <= 0 {
+		n = DefaultMaxAppDataBytes
+	}
+	inst.maxAppDataBytes = n
+	inst.mu.Unlock()
+}
+
 // NewService constructs and subscribes the service.
 func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error) {
 	if inst == nil {
@@ -219,14 +259,16 @@ func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error
 		return
 	}
 	s = &Service{
-		inst:         inst,
-		log:          log.With().Str("app", string(ServiceAppId)).Logger(),
-		handles:      make(map[string]*handle),
-		pending:      make(map[string]*pendingEntry),
-		watches:      make(map[string]*activeWatch),
-		maxReadBytes: DefaultMaxReadBytes,
-		appDataRoot:  defaultAppDataRoot(),
-		opSlots:      make(chan struct{}, MaxInflightOps),
+		inst:            inst,
+		log:             log.With().Str("app", string(ServiceAppId)).Logger(),
+		handles:         make(map[string]*handle),
+		pending:         make(map[string]*pendingEntry),
+		watches:         make(map[string]*activeWatch),
+		maxReadBytes:    DefaultMaxReadBytes,
+		maxWriteBytes:   DefaultMaxWriteBytes,
+		maxAppDataBytes: DefaultMaxAppDataBytes,
+		appDataRoot:     defaultAppDataRoot(),
+		opSlots:         make(chan struct{}, MaxInflightOps),
 	}
 	s.busClient = inst.NewClient(ServiceAppId, []app.SubjectFilter{
 		{Pattern: SubjectRoot + ">", Direction: app.CapDirectionBoth, Reason: "fs Powerbox serves all fs subjects"},
@@ -269,6 +311,9 @@ func (inst *Service) Close() {
 		inst.unsubClosed()
 		inst.unsubClosed = nil
 	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
+	}
 }
 
 // Pending returns the set of currently-pending dialog requests in
@@ -302,20 +347,33 @@ func (inst *Service) pruneExpiredLocked(now time.Time) {
 	}
 }
 
-// handleInstanceClosed drops the pending dialogs of a window that closed
-// (ADR-0240 §SD5): nobody is waiting on their reply inbox any more. The
-// envelope's sender is the closed client's own identity.
+// handleInstanceClosed drops the pending dialogs, file handles, and active
+// watches of a window that closed (ADR-0240 §SD5). The envelope's sender is
+// the closed client's own identity.
 func (inst *Service) handleInstanceClosed(msg *app.Msg) {
 	if msg.SenderInstance == 0 {
 		return
 	}
+	var toStop []*activeWatch
 	inst.mu.Lock()
 	for id, p := range inst.pending {
 		if p.appId == msg.Sender && p.instanceKey == msg.SenderInstance {
 			delete(inst.pending, id)
 		}
 	}
+	for uuid, h := range inst.handles {
+		if h.appId == msg.Sender && h.instanceKey == msg.SenderInstance {
+			delete(inst.handles, uuid)
+			if w, ok := inst.watches[uuid]; ok {
+				delete(inst.watches, uuid)
+				toStop = append(toStop, w)
+			}
+		}
+	}
 	inst.mu.Unlock()
+	for _, w := range toStop {
+		w.backend.Stop()
+	}
 }
 
 // Resolve completes a pending dialog with the user's chosen path. Mints a
@@ -702,8 +760,10 @@ func modeFor(op string) (m HandleModeE) {
 	return
 }
 
+var requestSeq atomic.Uint64
+
 // mintRequestId is a per-dialog id (not the handle uuid). Uses blake3 over
-// (sender, op, time) for uniqueness within a process.
+// (sender, op, time, seq) for uniqueness within a process.
 func mintRequestId(sender app.AppIdT, op string) (id string) {
 	h := blake3.New(8, nil)
 	_, _ = h.Write([]byte(sender))
@@ -711,6 +771,10 @@ func mintRequestId(sender app.AppIdT, op string) (id string) {
 	_, _ = h.Write([]byte(op))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+	_, _ = h.Write([]byte{0})
+	var seqBuf [8]byte
+	binary.LittleEndian.PutUint64(seqBuf[:], requestSeq.Add(1))
+	_, _ = h.Write(seqBuf[:])
 	id = hex.EncodeToString(h.Sum(nil))
 	return
 }

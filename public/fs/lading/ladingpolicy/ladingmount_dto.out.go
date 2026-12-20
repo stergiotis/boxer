@@ -240,6 +240,7 @@ func ladingMountReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row LadingMount, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -295,6 +296,8 @@ func ladingMountReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolStoreCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingMountStore").Int("got", symbolStoreCount).Errorf("slot symbol@ladingMountStore (field Store) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolStoreCount)
@@ -303,6 +306,8 @@ func ladingMountReadRow[
 	if symbolStoreCount == 1 {
 		row.Store = symbolStoreVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTtlClassCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingMountTtlClass").Int("got", symbolTtlClassCount).Errorf("slot symbol@ladingMountTtlClass (field TtlClass) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTtlClassCount)
@@ -311,6 +316,8 @@ func ladingMountReadRow[
 	if symbolTtlClassCount == 1 {
 		row.TtlClass = symbolTtlClassVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolTextRuleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "ladingMountTextRule").Int("got", symbolTextRuleCount).Errorf("slot symbol@ladingMountTextRule (field TextRule) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolTextRuleCount)
@@ -319,6 +326,8 @@ func ladingMountReadRow[
 	if symbolTextRuleCount == 1 {
 		row.TextRule = symbolTextRuleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayNameVal string
@@ -349,6 +358,8 @@ func ladingMountReadRow[
 	if stringArrayNameCount == 1 {
 		row.Name = stringArrayNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayInlineMaxVal uint64
@@ -379,6 +390,11 @@ func ladingMountReadRow[
 	if u64ArrayInlineMaxCount == 1 {
 		row.InlineMax = u64ArrayInlineMaxVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return LadingMount{}, false, nil
 	}
 	return
 }

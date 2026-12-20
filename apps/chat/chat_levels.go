@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"sync/atomic"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/attention"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
@@ -27,6 +28,10 @@ type levelsState struct {
 	announced atomic.Uint64
 	job       bgjob.Runner[fetchedLevels]
 	unsub     func()
+	// failures and nextRetry back off FetchLevels retries on error so a
+	// failing host query does not spawn a task every frame.
+	failures  int
+	nextRetry time.Time
 }
 
 type fetchedLevels struct {
@@ -63,6 +68,12 @@ func (inst *App) syncLevels() {
 	l := &inst.levels
 	if got, _, ok := l.job.TakeResult(); ok && got != nil {
 		l.snap, l.conv, l.fetched = got.snap, got.conv, true
+		l.failures, l.nextRetry = 0, time.Time{}
+	} else if snap := l.job.Snapshot(); snap.State == bgjob.StateFailed {
+		l.job.Invalidate()
+		l.failures++
+		wait := min(time.Second<<min(l.failures-1, 5), 30*time.Second)
+		l.nextRetry = time.Now().Add(wait)
 	}
 	if inst.bus == nil || l.job.Snapshot().State == bgjob.StateRunning {
 		return
@@ -71,9 +82,13 @@ func (inst *App) syncLevels() {
 	if l.fetched && l.conv == conv && l.announced.Load() <= l.snap.Version {
 		return
 	}
+	if !l.nextRetry.IsZero() && l.conv == conv && time.Now().Before(l.nextRetry) {
+		return
+	}
+	l.conv = conv
 	bus := inst.bus
-	l.job.Start(inst.tasks, bgjob.Spec{Kind: "chat-levels", Title: "read the levels"}, func(context.Context) (out *fetchedLevels, err error) {
-		s, err := attention.FetchLevels(inst.ioCtx, bus, conv)
+	l.job.Start(nil, bgjob.Spec{Kind: "chat-levels", Title: "read the levels"}, func(ctx context.Context) (out *fetchedLevels, err error) {
+		s, err := attention.FetchLevels(ctx, bus, conv)
 		if err != nil {
 			return
 		}
@@ -130,5 +145,5 @@ func levelMark(l attention.LevelE) string {
 
 // levelTip is what the mark means, for its hover.
 func levelTip(l attention.LevelE) string {
-	return "Level: " + l.String() + ". How loud a step is comes from the host's table of levels (ADR-0323): routine steps fold, a message stands out, your turn waits on you."
+	return "Level: " + l.String() + ". How loud a step is comes from the host's table of levels: routine steps fold, a message stands out, your turn waits on you."
 }

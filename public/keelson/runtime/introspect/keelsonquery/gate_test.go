@@ -32,6 +32,8 @@ func TestGate(t *testing.T) {
 		"WITH e AS (SELECT name FROM keelson('env')) SELECT count() FROM e",
 		"SELECT * FROM (SELECT name FROM env) WHERE name != ''",
 		"SELECT a.name FROM env a JOIN env b ON a.name = b.name",
+		"SELECT name FROM env WHERE 'x' IN name",
+		"WITH e AS (SELECT name FROM env) SELECT name FROM env WHERE name IN e AND name IN (SELECT name FROM e)",
 		"SELECT name FROM keelson('env') WHERE name = {n:String} LIMIT {lim:UInt64}",
 	}
 	for _, sql := range admitted {
@@ -44,10 +46,16 @@ func TestGate(t *testing.T) {
 		"SELECT name FROM build":                                    "grants only env",
 		"SELECT e.name FROM env e JOIN keelson('build') b ON 1 = 1": "grants only env",
 		"SELECT name FROM system.tables":                            "grants only env",
-		"SELECT * FROM url('http://127.0.0.1:1/x', 'JSONEachRow')":  "table function",
-		"SELECT * FROM file('/etc/passwd', 'LineAsString')":         "table function",
+		"SELECT * FROM url('http://127.0.0.1:1/x', 'JSONEachRow')":  "not a plain read",
+		"SELECT * FROM file('/etc/passwd', 'LineAsString')":         "not a plain read",
+		"SELECT file('/etc/passwd') FROM keelson('env') LIMIT 1":    "not a plain read",
+		"SET max_threads = 1; SELECT name FROM keelson('env')":      "not provably read-only",
+		"SELECT generateSerialID('x') FROM keelson('env') LIMIT 1":  "not provably read-only",
 		"INSERT INTO env SELECT * FROM env":                         "not provably read-only",
 		"SELECT name FROM keelson('no_such_table')":                 "unknown keelson table",
+		"SELECT name FROM env WHERE 'x' NOT IN `/etc/hostname`":     "right of IN",
+		"SELECT name FROM env WHERE 'x' IN (build)":                 "right of IN",
+		"SELECT name FROM env WHERE 'x' IN system.settings":         "right of IN",
 		"SELECT FROM WHERE":                                         "",
 	}
 	for sql, want := range refused {

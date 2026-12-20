@@ -5,232 +5,156 @@ import (
 
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/rs/zerolog/log"
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/parsing/antlr4utils"
 	grammar2 "github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/grammar"
 )
 
-type resetableLexerI interface {
-	antlr.Lexer
-	SetInputStream(input antlr.CharStream)
+// NewParser returns a stateless, goroutine-safe canonical-type parser.
+func NewParser() *Parser {
+	return &Parser{}
 }
 
-func NewParser() *Parser {
-	errL := antlr4utils.NewStoringErrListener(4, 32, 32, 64)
-	lex := grammar2.NewCanonicalTypeSignatureLexer(nil)
+func (inst *Parser) loadStringAndSetupAntlr(input string) (parser *grammar2.CanonicalTypeSignatureParser, errL *antlr4utils.StoringErrListener) {
+	errL = antlr4utils.NewStoringErrListener(4, 32, 32, 64)
+	lex := grammar2.NewCanonicalTypeSignatureLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners()
 	lex.AddErrorListener(errL)
 	tokenStream := antlr.NewCommonTokenStream(lex, antlr.TokenDefaultChannel)
-	return &Parser{
-		errListener: errL,
-		lex:         lex,
-		tokenStream: tokenStream,
-	}
-}
-func (inst *Parser) getSyntaxError() (err error) {
-	err = inst.errListener.GetSyntheticSyntaxError(64, false)
-	return
-}
-func (inst *Parser) loadString(input string) {
-	inst.errListener.Reset()
-	inst.lex.SetInputStream(antlr.NewInputStream(input))
-	inst.tokenStream.Reset()
-}
-func (inst *Parser) loadStringAndSetupParser(input string) (parser *grammar2.CanonicalTypeSignatureParser) {
-	inst.loadString(input)
-	parser = grammar2.NewCanonicalTypeSignatureParser(inst.tokenStream)
+	parser = grammar2.NewCanonicalTypeSignatureParser(tokenStream)
 	parser.RemoveErrorListeners()
-	parser.AddErrorListener(inst.errListener)
+	parser.AddErrorListener(errL)
 	return
 }
 
-func (inst *Parser) antlrTreeCanonicalTypeToAst(context grammar2.ICanonicalTypeContext) (node PrimitiveAstNodeI, err error) {
-	switch ct := context.(type) {
-	case *grammar2.CanonicalTypeStringContext:
-		p := StringAstNode{
-			BaseType:       0,
-			WidthModifier:  0,
-			Width:          0,
-			ScalarModifier: 0,
-		}
-		baseString := ct.BaseString()
-		if baseString != nil {
-			if baseString.UTF8_STRING() != nil {
-				p.BaseType = BaseTypeStringUtf8
-			} else if baseString.BYTE_STRING() != nil {
-				p.BaseType = BaseTypeStringBytes
-			} else if baseString.BOOL() != nil {
-				p.BaseType = BaseTypeStringBool
-			}
-		}
-		widthMod := ct.WidthModifier()
-		if widthMod != nil {
-			if widthMod.FIXED_MODIFIER() != nil {
-				p.WidthModifier = WidthModifierFixed
-			}
-			number := widthMod.NUMBER()
-			if number != nil {
-				var w uint64
-				w, err = strconv.ParseUint(number.GetText(), 10, 32)
-				if err != nil {
-					err = eb.Build().Str("text", number.GetText()).Errorf("unable to parse NUMBER literal: %w", err)
-					return
-				}
-				p.Width = Width(w)
-			}
-		}
-		scalarMod := ct.ScalarModifier()
-		if scalarMod != nil {
-			if scalarMod.SET() != nil {
-				p.ScalarModifier = ScalarModifierSet
-			} else if scalarMod.HOMOGENOUS_ARRAY() != nil {
-				p.ScalarModifier = ScalarModifierHomogenousArray
-			}
-		}
-		node = p
-	case *grammar2.CanonicalTypeMachineNumericContext:
-		p := MachineNumericTypeAstNode{
-			BaseType:          0,
-			Width:             0,
-			ByteOrderModifier: 0,
-			ScalarModifier:    0,
-		}
-		baseMachineNumeric := ct.BaseMachineNumeric()
-		if baseMachineNumeric != nil {
-			if baseMachineNumeric.UNSIGNED() != nil {
-				p.BaseType = BaseTypeMachineNumericUnsigned
-			} else if baseMachineNumeric.SIGNED() != nil {
-				p.BaseType = BaseTypeMachineNumericSigned
-			} else if baseMachineNumeric.FLOAT() != nil {
-				p.BaseType = BaseTypeMachineNumericFloat
-			}
-		}
-		byteOrderMod := ct.ByteOrderModifier()
-		if byteOrderMod != nil {
-			if byteOrderMod.BIG_ENDIAN() != nil {
-				p.ByteOrderModifier = ByteOrderModifierBigEndian
-			} else if byteOrderMod.LITTLE_ENDIAN() != nil {
-				p.ByteOrderModifier = ByteOrderModifierLittleEndian
-			}
-		}
-		scalarMod := ct.ScalarModifier()
-		if scalarMod != nil {
-			if scalarMod.SET() != nil {
-				p.ScalarModifier = ScalarModifierSet
-			} else if scalarMod.HOMOGENOUS_ARRAY() != nil {
-				p.ScalarModifier = ScalarModifierHomogenousArray
-			}
-		}
-		number := ct.NUMBER()
-		if number != nil {
-			var w uint64
-			w, err = strconv.ParseUint(number.GetText(), 10, 32)
-			if err != nil {
-				err = eb.Build().Str("text", number.GetText()).Errorf("unable to parse NUMBER literal: %w", err)
-				return
-			}
-			p.Width = Width(w)
-		}
-		node = p
-	case *grammar2.CanonicalTypeTemporalContext:
-		p := TemporalTypeAstNode{
-			BaseType:       0,
-			Width:          0,
-			ScalarModifier: 0,
-		}
-		baseTemporal := ct.BaseTemporal()
-		if baseTemporal != nil {
-			if baseTemporal.UTC_DATETIME() != nil {
-				p.BaseType = BaseTypeTemporalUtcDatetime
-			} else if baseTemporal.ZONED_DATETIME() != nil {
-				p.BaseType = BaseTypeTemporalZonedDatetime
-			} else if baseTemporal.ZONED_TIME() != nil {
-				p.BaseType = BaseTypeTemporalZonedTime
-			}
-		}
-		number := ct.NUMBER()
-		if number != nil {
-			var w uint64
-			w, err = strconv.ParseUint(number.GetText(), 10, 32)
-			if err != nil {
-				err = eb.Build().Str("text", number.GetText()).Errorf("unable to parse NUMBER literal: %w", err)
-				return
-			}
-			p.Width = Width(w)
-		}
-		scalarMod := ct.ScalarModifier()
-		if scalarMod != nil {
-			if scalarMod.SET() != nil {
-				p.ScalarModifier = ScalarModifierSet
-			} else if scalarMod.HOMOGENOUS_ARRAY() != nil {
-				p.ScalarModifier = ScalarModifierHomogenousArray
-			}
-		}
-		node = p
-	case *grammar2.CanonicalTypeNetworkContext:
-		p := NetworkTypeAstNode{
-			BaseType:       0,
-			CIDRModifier:   0,
-			ScalarModifier: 0,
-		}
-		baseNetwork := ct.BaseNetwork()
-		if baseNetwork != nil {
-			if baseNetwork.IPV4() != nil {
-				p.BaseType = BaseTypeNetworkIPv4
-			} else if baseNetwork.IPV6() != nil {
-				p.BaseType = BaseTypeNetworkIPv6
-			}
-		}
-		if ct.CIDR_MODIFIER() != nil {
-			p.CIDRModifier = CIDRModifierVariable
-		}
-		scalarMod := ct.ScalarModifier()
-		if scalarMod != nil {
-			if scalarMod.SET() != nil {
-				p.ScalarModifier = ScalarModifierSet
-			} else if scalarMod.HOMOGENOUS_ARRAY() != nil {
-				p.ScalarModifier = ScalarModifierHomogenousArray
-			}
-		}
-		node = p
-	default:
-		err = eb.Build().Type("context", context).Errorf("unimplemented canonical type context: %w", ErrInternalParserError)
-	}
-	return
-}
-func (inst *Parser) antlrTreeCanonicalTypeOrGroupToAst(context *grammar2.CanonicalTypeOrGroupContext) (node AstNodeI, err error) {
-	ct := context.CanonicalType()
-	if ct != nil {
-		return inst.antlrTreeCanonicalTypeToAst(ct)
-	}
-	cg := context.CanonicalTypeGroup()
-	if cg == nil {
-		err = eh.Errorf("context is expected to be either a canonical type group or canonical type: %w", ErrInternalParserError)
+// parsePositiveUint32 parses NUMBER = [1-9][0-9]* starting at pos, returning
+// the parsed width and the next byte position.
+func parsePositiveUint32(s string, pos int) (w Width, next int, err error) {
+	if pos >= len(s) || s[pos] < '1' || s[pos] > '9' {
+		err = eb.Build().Str("input", s).Int("pos", pos).Errorf("syntax error: expected positive decimal width ([1-9][0-9]*)")
 		return
 	}
-	l := (cg.GetChildCount() - 1) / 2
-	members := make([]PrimitiveAstNodeI, 0, l)
+	end := pos + 1
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	v, perr := strconv.ParseUint(s[pos:end], 10, 32)
+	if perr != nil {
+		err = eb.Build().Str("text", s[pos:end]).Errorf("syntax error: unable to parse NUMBER literal: %w", perr)
+		return
+	}
+	return Width(v), end, nil
+}
 
-	for c := range antlr4utils.IterateAllByType[grammar2.ICanonicalTypeContext](cg) {
-		var n PrimitiveAstNodeI
-		n, err = inst.antlrTreeCanonicalTypeToAst(c)
+// parseScalarModifier parses optional 'h' (HomogenousArray) or 'm' (Set).
+func parseScalarModifier(s string, pos int) (sm ScalarModifierE, next int) {
+	if pos < len(s) {
+		switch s[pos] {
+		case 'h':
+			return ScalarModifierHomogenousArray, pos + 1
+		case 'm':
+			return ScalarModifierSet, pos + 1
+		}
+	}
+	return ScalarModifierNone, pos
+}
+
+// parsePrimitiveAt parses one canonicalType production starting at pos and
+// returns the parsed node and the byte position immediately after it.
+func parsePrimitiveAt(s string, pos int) (node PrimitiveAstNodeI, next int, err error) {
+	if pos >= len(s) {
+		err = eb.Build().Str("input", s).Int("pos", pos).Errorf("syntax error: unexpected end of canonical type")
+		return
+	}
+	c := s[pos]
+	pos++
+	switch c {
+	case 's', 'y', 'b':
+		p := StringAstNode{}
+		switch c {
+		case 's':
+			p.BaseType = BaseTypeStringUtf8
+		case 'y':
+			p.BaseType = BaseTypeStringBytes
+		case 'b':
+			p.BaseType = BaseTypeStringBool
+		}
+		if pos < len(s) && s[pos] == 'x' {
+			p.WidthModifier = WidthModifierFixed
+			pos++
+			p.Width, pos, err = parsePositiveUint32(s, pos)
+			if err != nil {
+				return
+			}
+		}
+		p.ScalarModifier, pos = parseScalarModifier(s, pos)
+		return p, pos, nil
+
+	case 'u', 'i', 'f':
+		p := MachineNumericTypeAstNode{}
+		switch c {
+		case 'u':
+			p.BaseType = BaseTypeMachineNumericUnsigned
+		case 'i':
+			p.BaseType = BaseTypeMachineNumericSigned
+		case 'f':
+			p.BaseType = BaseTypeMachineNumericFloat
+		}
+		p.Width, pos, err = parsePositiveUint32(s, pos)
 		if err != nil {
-			// Previously err was neither checked nor accumulated: a member
-			// parse error (e.g. width overflow) was overwritten and a nil node
-			// appended, handing the caller a nil-err GroupAstNode that panicked
-			// on the next String()/IsValid() (review B-3).
-			err = eb.Build().Errorf("unable to parse group member: %w", err)
 			return
 		}
-		members = append(members, n)
-	}
-	node = GroupAstNode{
-		members: members,
-	}
+		if pos < len(s) {
+			switch s[pos] {
+			case 'n':
+				p.ByteOrderModifier = ByteOrderModifierBigEndian
+				pos++
+			case 'l':
+				p.ByteOrderModifier = ByteOrderModifierLittleEndian
+				pos++
+			}
+		}
+		p.ScalarModifier, pos = parseScalarModifier(s, pos)
+		return p, pos, nil
 
-	return
+	case 'z', 'd', 't':
+		p := TemporalTypeAstNode{}
+		switch c {
+		case 'z':
+			p.BaseType = BaseTypeTemporalUtcDatetime
+		case 'd':
+			p.BaseType = BaseTypeTemporalZonedDatetime
+		case 't':
+			p.BaseType = BaseTypeTemporalZonedTime
+		}
+		p.Width, pos, err = parsePositiveUint32(s, pos)
+		if err != nil {
+			return
+		}
+		p.ScalarModifier, pos = parseScalarModifier(s, pos)
+		return p, pos, nil
+
+	case 'v', 'w':
+		p := NetworkTypeAstNode{}
+		switch c {
+		case 'v':
+			p.BaseType = BaseTypeNetworkIPv4
+		case 'w':
+			p.BaseType = BaseTypeNetworkIPv6
+		}
+		if pos < len(s) && s[pos] == 'c' {
+			p.CIDRModifier = CIDRModifierVariable
+			pos++
+		}
+		p.ScalarModifier, pos = parseScalarModifier(s, pos)
+		return p, pos, nil
+
+	default:
+		err = eb.Build().Str("input", s).Int("pos", pos-1).Str("character", string(c)).Errorf("syntax error: unexpected character in canonical type")
+		return
+	}
 }
+
 func (inst *Parser) MustParseTypeOrGroupAst(typeOrGroup string) (ast AstNodeI) {
 	var err error
 	ast, err = inst.ParsePrimitiveTypeOrGroupAst(typeOrGroup)
@@ -250,50 +174,55 @@ func (inst *Parser) MustParsePrimitiveTypeAst(typeS string) (ast PrimitiveAstNod
 	return
 }
 func (inst *Parser) ParsePrimitiveTypeAst(typeS string) (ast PrimitiveAstNodeI, err error) {
-	parser := inst.loadStringAndSetupParser(typeS)
-	t := parser.SingleCanonicalType()
-	err = inst.getSyntaxError()
-	if err != nil {
-		err = eb.Build().Str("input", typeS).Errorf("error while parsing type or group to AST: %w", err)
+	node, next, perr := parsePrimitiveAt(typeS, 0)
+	if perr != nil {
+		err = eb.Build().Str("input", typeS).Errorf("error while parsing type or group to AST: %w", perr)
 		return
 	}
-	if t.GetChildCount() != 2 {
-		err = eb.Build().Str("input", typeS).Int("childCount", t.GetChildCount()).Errorf("expecting exactly two children")
+	if next != len(typeS) {
+		err = eb.Build().Str("input", typeS).Int("pos", next).Errorf("syntax error: unexpected trailing input in canonical type")
 		return
 	}
-	switch tt := t.GetChild(0).(type) {
-	case grammar2.ICanonicalTypeContext:
-		ast, err = inst.antlrTreeCanonicalTypeToAst(tt)
-	default:
-		err = eb.Build().Type("child0", t.GetChild(0)).Errorf("unhandled ast node: %w", ErrInternalParserError)
-	}
+	ast = node
 	return
 }
 func (inst *Parser) ParsePrimitiveTypeOrGroupAst(typeOrGroup string) (ast AstNodeI, err error) {
-	parser := inst.loadStringAndSetupParser(typeOrGroup)
-	t := parser.SingleCanonicalTypeOrGroup()
-	err = inst.getSyntaxError()
-	if err != nil {
-		err = eb.Build().Str("input", typeOrGroup).Errorf("error while parsing type or group to AST: %w", err)
+	first, next, perr := parsePrimitiveAt(typeOrGroup, 0)
+	if perr != nil {
+		err = eb.Build().Str("input", typeOrGroup).Errorf("error while parsing type or group to AST: %w", perr)
 		return
 	}
-	if t.GetChildCount() != 2 {
-		err = eb.Build().Str("input", typeOrGroup).Int("childCount", t.GetChildCount()).Errorf("expecting exactly one child")
+	if next == len(typeOrGroup) {
+		ast = first
 		return
 	}
-	switch tt := t.GetChild(0).(type) {
-	case *grammar2.CanonicalTypeOrGroupContext:
-		ast, err = inst.antlrTreeCanonicalTypeOrGroupToAst(tt)
-	default:
-		err = ErrInternalParserError
+	if typeOrGroup[next] != '-' {
+		err = eb.Build().Str("input", typeOrGroup).Int("pos", next).Errorf("syntax error: unexpected trailing input in canonical type or group")
+		return
 	}
+	members := []PrimitiveAstNodeI{first}
+	for next < len(typeOrGroup) {
+		if typeOrGroup[next] != '-' {
+			err = eb.Build().Str("input", typeOrGroup).Int("pos", next).Errorf("syntax error: expected '-' group separator")
+			return
+		}
+		next++
+		var m PrimitiveAstNodeI
+		m, next, perr = parsePrimitiveAt(typeOrGroup, next)
+		if perr != nil {
+			err = eb.Build().Str("input", typeOrGroup).Errorf("unable to parse group member: %w", perr)
+			return
+		}
+		members = append(members, m)
+	}
+	ast = GroupAstNode{members: members}
 	return
 }
 func (inst *Parser) ParseSignature(signature string) (parser antlr.Recognizer, tree grammar2.ICanonicalTypeSignatureContext, err error) {
-	p := inst.loadStringAndSetupParser(signature)
+	p, errL := inst.loadStringAndSetupAntlr(signature)
 	tree = p.CanonicalTypeSignature()
 	parser = p
-	err = inst.getSyntaxError()
+	err = errL.GetSyntheticSyntaxError(64, false)
 	if err != nil {
 		err = eb.Build().Str("input", signature).Errorf("error while parsing signature: %w", err)
 		return
@@ -301,10 +230,10 @@ func (inst *Parser) ParseSignature(signature string) (parser antlr.Recognizer, t
 	return
 }
 func (inst *Parser) ParseTypeOrGroup(typeOrGroup string) (parser antlr.Recognizer, tree grammar2.ISingleCanonicalTypeOrGroupContext, err error) {
-	p := inst.loadStringAndSetupParser(typeOrGroup)
+	p, errL := inst.loadStringAndSetupAntlr(typeOrGroup)
 	parser = p
 	tree = p.SingleCanonicalTypeOrGroup()
-	err = inst.getSyntaxError()
+	err = errL.GetSyntheticSyntaxError(64, false)
 	if err != nil {
 		err = eb.Build().Str("input", typeOrGroup).Errorf("error while parsing type or group: %w", err)
 		return

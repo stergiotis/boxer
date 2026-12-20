@@ -10,17 +10,19 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
-const embeddedCborPrfixStr = "\"data:application/cbor;base64,"
+const embeddedCborPrefixStr = "\"data:application/cbor;base64,"
 
-var embeddedCborPrefix = []byte(embeddedCborPrfixStr)
+var embeddedCborPrefix = []byte(embeddedCborPrefixStr)
 
 func containsEmbeddedCborJson(s string) bool {
-	return strings.HasPrefix(s, embeddedCborPrfixStr) && len(s) > len(embeddedCborPrefix)+2
+	return strings.HasPrefix(s, embeddedCborPrefixStr) && strings.HasSuffix(s, "\"") && len(s) > len(embeddedCborPrefix)+1
 }
+
 func containsEmbeddedCbor(s string) bool {
-	return strings.HasPrefix(s, embeddedCborPrfixStr[1:]) && len(s) > len(embeddedCborPrefix)
+	return strings.HasPrefix(s, embeddedCborPrefixStr[1:]) && len(s) > len(embeddedCborPrefix)-1
 }
-func embeddAsCbor(cborEncMode cbor.EncMode, v any) (s string, err error) {
+
+func embedAsCbor(cborEncMode cbor.EncMode, v any) (s string, err error) {
 	buf := bytes.NewBuffer(make([]byte, 0, 1024))
 	err = cborEncMode.NewEncoder(buf).Encode(v)
 	if err == nil {
@@ -44,6 +46,7 @@ func embeddAsCbor(cborEncMode cbor.EncMode, v any) (s string, err error) {
 	s = buf.String()
 	return
 }
+
 func unpackEmbeddedCborJson(s string) (r []byte, err error) {
 	b := s[len(embeddedCborPrefix) : len(s)-1]
 	r, err = base64.StdEncoding.DecodeString(b)
@@ -53,6 +56,7 @@ func unpackEmbeddedCborJson(s string) (r []byte, err error) {
 	}
 	return
 }
+
 func unpackEmbeddedCbor(s string) (r []byte, err error) {
 	b := s[len(embeddedCborPrefix)-1:]
 	r, err = base64.StdEncoding.DecodeString(b)
@@ -60,14 +64,5 @@ func unpackEmbeddedCbor(s string) (r []byte, err error) {
 		r = nil
 		return
 	}
-	return
-}
-func unmarshallEmbeddedCborJson(s string, cborDecMode cbor.DecMode, v any) (err error) {
-	var r []byte
-	r, err = unpackEmbeddedCborJson(s)
-	if err != nil {
-		return
-	}
-	err = cborDecMode.Unmarshal(r, v)
 	return
 }

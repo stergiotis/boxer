@@ -131,21 +131,33 @@ var _ runtime.ColumnIndexHandlingI = (*MembershipPackPlaceTags)(nil)
 func (inst *MembershipPackPlaceShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 }
 
 func (inst *MembershipPackPlaceTags) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 }
 
 func (inst *MembershipPackPlaceShared1) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 }
 
 func (inst *MembershipPackPlaceTags) Reset() {
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 }
 
 func (inst *MembershipPackPlaceShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -634,6 +646,10 @@ func (inst *ReadAccessPlaceTaggedTagsAttributes) GetAttrValueTagId(entityIdx run
 	}
 }
 func (inst *ReadAccessPlaceTaggedTagsAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (tag string, tagId uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "tags").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -675,11 +691,17 @@ func (inst *ReadAccessPlacePlainEntityIdAttributes) GetAttrValueId(entityIdx run
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessPlaceTaggedGeoAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueLat == nil {
+		return
+	}
 	b, e := inst.ValueLat.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessPlaceTaggedH3Attributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueCell == nil {
+		return
+	}
 	b, e := inst.ValueCell.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -1068,7 +1090,24 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessPlace)(nil)
 
 func (inst *ReadAccessPlace) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Geo != nil {
+		if n := inst.Geo.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.H3 != nil {
+		if n := inst.H3.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Tags != nil {
+		if n := inst.Tags.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

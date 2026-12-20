@@ -215,7 +215,8 @@ func TestAStoreCarriesLabelsAndAPlacement(t *testing.T) {
 	require.NoError(t, err)
 	pl := imaging.Placement{Affine: [6]float64{2_600_000, 10, 0, 1_200_000, 0, -10},
 		Frame: imaging.Frame{Kind: imaging.FrameKindReferenceSystem, Code: "EPSG:2056"}, Unapplied: []string{"a vertical datum"}}
-	img = img.WithPlacement(pl)
+	img, err = img.WithPlacement(pl)
+	require.NoError(t, err)
 	s, err := FromImage(ctx, img, Options{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"B8", "B4", "B3"}, s.PlaneLabels())

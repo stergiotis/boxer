@@ -43,17 +43,18 @@ import (
 	"github.com/stergiotis/boxer/public/observability/tracing"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient/drivecmd"
 	demo "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/carousel"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/driver"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview/htmlcmd"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/fontresolve/fontscmd"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/scene/scenecmd"
-	"github.com/stergiotis/boxer/showcase/deploy"
 )
 
 // Options configure a host binary. The zero value is the stock host; each
 // choice a binary gains is added here as a field, as tabhost.Options does
 // for the tab.
 type Options struct {
+	// ExtraImzero2Commands appends additional subcommands under the `imzero2`
+	// command group (for example, repo-specific deploy or codegen commands).
+	ExtraImzero2Commands []*cli.Command
 }
 
 // Program is one host binary: its root cli.Command and the log bridge the
@@ -81,6 +82,14 @@ func New(opts Options, cliApp *cli.Command) (inst *Program) {
 		dev.DebuggerFlags,
 		dev.IoOverrideFlags,
 		coverage.CoverageFlags)
+	imzCmds := []*cli.Command{
+		demo.NewCommand(),
+		drivecmd.NewCommand(),
+		scenecmd.NewCommand(),
+		fontscmd.NewCommand(),
+		htmlcmd.NewCommand(),
+	}
+	imzCmds = append(imzCmds, opts.ExtraImzero2Commands...)
 	cliApp.Commands = append(cliApp.Commands,
 		&cli.Command{
 			Name: "imzero2",
@@ -92,31 +101,42 @@ func New(opts Options, cliApp *cli.Command) (inst *Program) {
 				inst.closeLogBridge = loghost.Install(ctx)
 				return
 			},
-			Commands: []*cli.Command{
-				demo.NewCommand(),
-				driver.NewCliCommand(),
-				deploy.NewCommand(),
-				drivecmd.NewCommand(),
-				scenecmd.NewCommand(),
-				fontscmd.NewCommand(),
-				htmlcmd.NewCommand(),
-			},
+			Commands: imzCmds,
 		},
 		observability.NewCliCommand(),
 		// The job child of ADR-0344 §SD4 is this binary running
 		// `watchbill run --job <id>`; the verb lives here for that.
 		watchbillcli.NewCliCommand(),
 	)
+	before := cliApp.Before
+	cliApp.Before = func(ctx context.Context, cmd *cli.Command) (outCtx context.Context, err error) {
+		outCtx = ctx
+		if before != nil {
+			var next context.Context
+			next, err = before(ctx, cmd)
+			if err != nil {
+				return outCtx, err
+			}
+			if next != nil {
+				outCtx = next
+			}
+		}
+		if err = observability.ApplyRuntime(outCtx, cmd); err != nil {
+			return outCtx, err
+		}
+		return outCtx, pprofhttp.Apply(outCtx, cmd)
+	}
 	after := cliApp.After
 	cliApp.After = func(ctx context.Context, cmd *cli.Command) (err error) {
 		if after != nil {
 			err = after(ctx, cmd)
 		}
-		profiling.ProfilingHandleExit(ctx, cmd)
-		tracing.TracingHandleExit(ctx, cmd)
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logBridgeCloseBudget)
-		_ = inst.closeLogBridge(closeCtx)
-		cancel()
+		if e := pprofhttp.HandleExit(ctx, cmd); e != nil {
+			log.Warn().Err(e).Msg("hostmain: pprofhttp exit")
+		}
+		if e := observability.HandleExitRuntime(ctx, cmd); e != nil {
+			log.Warn().Err(e).Msg("hostmain: observability exit")
+		}
 		return
 	}
 	return
@@ -130,9 +150,20 @@ func (inst *Program) Main() {
 	}
 }
 
-// Run runs the program on args, the program name first as in os.Args, and
-// logs the error it returns.
+// Run runs the program on args, the program name first as in os.Args, logs
+// any error it returns before closing the log bridge and log file, and
+// flushes both on return.
 func (inst *Program) Run(ctx context.Context, args []string) (err error) {
+	defer func() {
+		closeBridge := inst.closeLogBridge
+		inst.closeLogBridge = logbridge.NopCloser()
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logBridgeCloseBudget)
+		if bErr := closeBridge(closeCtx); bErr != nil {
+			log.Warn().Err(bErr).Msg("hostmain: log bridge close")
+		}
+		cancel()
+		_ = logging.Close()
+	}()
 	err = inst.app.Run(ctx, args)
 	if err != nil {
 		log.Error().Stack().Err(err).Msg("an error occurred")

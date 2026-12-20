@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -104,7 +105,6 @@ func materializeInputTables(baseTmpDir string, tables map[string][]byte) (prelud
 // file() path; the path comes from os.MkdirTemp so quotes are not
 // expected, but escaping keeps the interpolation honest.
 func sqlQuoteString(s string) (q string) {
-	r := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
-	q = "'" + r.Replace(s) + "'"
+	q = sqlvocab.QuoteString(s)
 	return
 }

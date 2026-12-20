@@ -69,7 +69,8 @@ type ReadThroughCache[K comparable, V any, W comparable] struct {
 	primaryStore map[K]primaryItem[V]
 
 	// Accounting & Batching
-	keysToFetchSet   map[K]struct{}
+	keysToFetchSet   map[K]uint64 // queued key → frozen partition
+	partLiveCount    map[uint64]int
 	pendingWorkItems map[W]struct{}
 	keysToFetch      map[uint64][]K
 
@@ -160,7 +161,8 @@ type StashBackendI[K comparable, V any] interface {
 	// Len returns the current number of items.
 	Len() int
 
-	// Cap returns the maximum capacity (0 = unbounded, disk-backed only).
+	// Cap returns the maximum capacity (0 = unbounded for disk-backed
+	// backends, or disabled for NoopStash).
 	Cap() int
 
 	// Clear removes every item.
@@ -171,13 +173,13 @@ type StashBackendI[K comparable, V any] interface {
 //
 // All Min and Max thresholds are evaluated independently and **OR'd**: any
 // single threshold being reached triggers a fetch. Max thresholds fire
-// synchronously from inside Get / GetAcceptStale on every queueing path
-// (cold miss and stale refresh alike), so a single oversized work item
-// still gets chunked. Min thresholds are checked by IterateReadyWorkItems
-// and require a follow-up call; when nothing is queued but work items are
-// pending (their keys already flushed synchronously), IterateReadyWorkItems
-// replays them without fetching. IterateRestWorkItems always flushes
-// regardless of criteria.
+// synchronously from inside Get / GetCtx / GetAcceptStale / GetAcceptStaleCtx
+// on every queueing path (cold miss and stale refresh alike), so a single
+// oversized work item still gets chunked. Min thresholds are checked by
+// IterateReadyWorkItems and require a follow-up call; when nothing is queued
+// but work items are pending (their keys already flushed synchronously),
+// IterateReadyWorkItems replays them without fetching. IterateRestWorkItems
+// always flushes regardless of criteria.
 //
 // A zero value on a threshold disables it. If all three Min fields are zero,
 // IterateReadyWorkItems treats any non-empty queue as ready.

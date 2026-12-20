@@ -333,8 +333,8 @@ func PresentFor(req Request) (expr string) {
 	if l.Param == "" || !req.ParamsGiven {
 		return Present(l, req.Membership)
 	}
-	expr = "has(" + l.Ident + ", " + req.Membership + ") AND has(" + l.Param + ", " + req.Params + ")" +
-		" AND arrayExists((m, p) -> m = " + req.Membership + " AND p = " + req.Params + ", " + l.Ident + ", " + l.Param + ")"
+	expr = "(has(" + l.Ident + ", " + req.Membership + ") AND has(" + l.Param + ", " + req.Params + ")" +
+		" AND arrayExists((m, p) -> m = " + req.Membership + " AND p = " + req.Params + ", " + l.Ident + ", " + l.Param + "))"
 	return
 }
 

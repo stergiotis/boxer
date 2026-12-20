@@ -35,7 +35,8 @@ func (inst *coordinator) readWindowTree(ctx context.Context, o toolOrigin, windo
 		return held, "window tree · held: reading it confines this conversation"
 	}
 	key := o.key()
-	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: agent.CaptureFormatTree, Key: key})
+	out, err := inst.cli.CaptureWith(ctx, agent.CaptureRequest{Handle: h, Instances: windows, Format: agent.CaptureFormatTree, Key: key,
+		Asked: inst.asked(o, o.toolCall)})
 	if err == nil {
 		out, err = inst.settle(ctx, o.call, h, key, out)
 	}

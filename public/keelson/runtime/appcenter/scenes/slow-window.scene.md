@@ -23,9 +23,9 @@ Resume 1 shown brings its body back.
 ```jsonl trace
 {"do":"click","contains":"Slow Frame","role":"check_box","whenEnabled":true,"comment":"the window's controls are disabled while it opens"}
 {"do":"sleep","settleMs":9000,"comment":"ten seconds above the line, frames drawn"}
-{"do":"read","contains":"nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"the star's count"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"(?P<highlights>\\d+)$","comment":"the star's count"}
 {"do":"expect","of":"highlights","eq":1}
-{"do":"click","contains":"nothing waits on you","role":"button"}
+{"do":"click","contains":"Nothing waits on you","role":"button"}
 {"do":"wait","valueContains":"Frame slow: p95","role":"label","comment":"the notice's line"}
 {"do":"capture","text":"appcenter-slow-window-notice","settleMs":500}
 {"do":"click","name":"Open","role":"button"}

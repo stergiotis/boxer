@@ -21,3 +21,9 @@ const ManifestId stub.AppIdT = "github.com/example/some-other-place" // want `L1
 var _ = stub.Manifest{
 	Id: "violatorx", // want `L12: AppIdT literal "violatorx" does not match package import path "violator"`
 }
+
+// Inferred-type var with AppIdT conversion must also be flagged.
+var inferredId = stub.AppIdT("github.com/example/inferred-wrong") // want `L12: AppIdT literal "github.com/example/inferred-wrong" does not match package import path "violator"`
+
+// Multi-name typed const ValueSpec must flag mismatched second value too.
+const firstId, secondId stub.AppIdT = "violator", "github.com/example/inherited-wrong" // want `L12: AppIdT literal "github.com/example/inherited-wrong" does not match package import path "violator"`

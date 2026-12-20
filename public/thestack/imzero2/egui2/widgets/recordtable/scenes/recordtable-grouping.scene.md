@@ -27,12 +27,12 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"type","role":"text_input","text":"recordtable","comment":"narrow the gallery so the demo lands near the top of the scroll"}
 {"do":"wait","contains":"recordtable (grouped)","settleMs":400}
 {"do":"click","contains":"recordtable (grouped)","comment":"expand the demo's section"}
-{"do":"wait","name":"collapse all","settleMs":400,"comment":"the demo body is up"}
-{"do":"scroll_into_view","name":"collapse all","settleMs":600,"comment":"the rows must be ON SCREEN: the etable emits only its visible range, and a pointer press is a position"}
+{"do":"wait","name":"Collapse all","settleMs":400,"comment":"the demo body is up"}
+{"do":"scroll_into_view","name":"Collapse all","settleMs":600,"comment":"the rows must be ON SCREEN: the etable emits only its visible range, and a pointer press is a position"}
 {"do":"wait","value":"lines: 37","role":"label","comment":"section › path, everything open: 23 readings under 14 groups"}
 
 {"do":"note","text":"--- baseline: fold everything, so only the five section bands remain ---"}
-{"do":"click","name":"collapse all"}
+{"do":"click","name":"Collapse all"}
 {"do":"wait","value":"lines: 5","role":"label","comment":"cargo, engine, hull, note and the null section, last"}
 
 {"do":"note","text":"--- the chevron unfolds one level: cargo's own children stay folded ---"}
@@ -46,19 +46,19 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"wait","value":"last action: toggled engine","role":"label"}
 
 {"do":"note","text":"--- a leaf click selects its record row, through the group lines ---"}
-{"do":"click","name":"expand all"}
+{"do":"click","name":"Expand all"}
 {"do":"wait","value":"lines: 37","role":"label"}
 {"do":"click","name":"/holds/0/mass","nth":0,"comment":"the first of three readings of that path, Aurora's"}
 {"do":"wait","value":"selected: Aurora cargo /holds/0/mass","role":"label"}
-{"do":"click","name":"aggregate: mean","comment":"to the sum; the demo refits on the change, now that the grid is on screen — the first fit saw only the rows the gallery's scroll had uncovered"}
-{"do":"wait","name":"aggregate: sum","role":"button"}
+{"do":"click","name":"Aggregate: mean","comment":"to the sum; the demo refits on the change, now that the grid is on screen — the first fit saw only the rows the gallery's scroll had uncovered"}
+{"do":"wait","name":"Aggregate: sum","role":"button"}
 {"do":"wait","value":"last action: aggregate toggled","role":"label"}
 {"do":"capture","text":"recordtable-grouping-section","comment":"the bands at three depths beside the sum under the value column, a selected leaf, stripes on the leaves only"}
 
 {"do":"note","text":"--- a level whose key is a record row: the band selects, the chevron still folds ---"}
 {"do":"click","name":"vessel › path"}
 {"do":"wait","value":"lines: 45","role":"label","comment":"three vessels, every path open under each: the expansion is keyed by path, so the earlier expand-all carries over"}
-{"do":"click","name":"collapse all"}
+{"do":"click","name":"Collapse all"}
 {"do":"wait","value":"lines: 3","role":"label","comment":"the three vessel bands, all on screen"}
 {"do":"click","value":"Boreas","role":"label","pointer":true,"comment":"the band's label; its row block reports GroupClicked, not a toggle"}
 {"do":"wait","value":"selected vessel: Boreas","role":"label"}
@@ -69,9 +69,9 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"capture","text":"recordtable-grouping-vessel","comment":"the selected vessel band painted with the selection fill"}
 
 {"do":"note","text":"--- and the expansion is Go's: reveal opens a buried row's ancestors and selects it ---"}
-{"do":"click","name":"collapse all"}
+{"do":"click","name":"Collapse all"}
 {"do":"wait","value":"lines: 3","role":"label"}
-{"do":"click","name":"reveal Calypso's engine temperature"}
+{"do":"click","name":"Reveal Calypso's engine temperature"}
 {"do":"wait","value":"selected: Calypso engine /engines/0/temp","role":"label"}
 {"do":"wait","value":"lines: 11","role":"label","comment":"Calypso, engines and 0 opened; its other groups stay folded, as does the rest"}
 ```

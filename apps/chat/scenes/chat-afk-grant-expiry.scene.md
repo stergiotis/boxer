@@ -31,8 +31,8 @@ Tagged slow, since it waits out the timeout.
 {"do":"note","text":"ADR-0265: an expired grant request does not block asking again"}
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button"}
-{"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
-{"do":"click","contains":"your turn","role":"button"}
+{"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
+{"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
 {"do":"capture","text":"chat-afk-grant-expiry-asked"}
@@ -41,8 +41,8 @@ Tagged slow, since it waits out the timeout.
 {"do":"wait","valueContains":"The request expired before you decided.","role":"label"}
 {"do":"type","role":"multiline_text_input","text":"I am back, try again.","comment":"the composer"}
 {"do":"click","contains":"Send","role":"button"}
-{"do":"wait","contains":"your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
-{"do":"click","contains":"your turn","role":"button"}
+{"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
+{"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0,"comment":"a new dialog, not the repeat check"}
 {"do":"capture","text":"chat-afk-grant-expiry-asked-again"}

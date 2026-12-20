@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/contract"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/registry"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
+	"github.com/stergiotis/boxer/public/storage/recordstore/gen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -170,22 +171,23 @@ func TestGenerate_EmitsAFactsBoundStore(t *testing.T) {
 	ddl := readFile(t, filepath.Join(out, "facts_ddl_clickhouse.out.sql"))
 	assert.Contains(t, ddl, "CREATE TABLE IF NOT EXISTS boxer.facts")
 
-	// The DML scaffolding lands under internal/lowlevel, and the component
-	// codec beside the store.
-	for _, f := range []string{
-		"probe_dto.out.go",
-		filepath.Join("internal", "lowlevel", "facts_dml.out.go"),
-	} {
-		_, err := os.Stat(filepath.Join(out, f))
-		require.NoError(t, err, "expected %s", f)
-	}
+	// The component codec lands beside the store.
+	_, err := os.Stat(filepath.Join(out, "probe_dto.out.go"))
+	require.NoError(t, err, "expected probe_dto.out.go")
 
-	// Read access is NOT emitted — the store binds `factsschema/ra`, the same
-	// package `codec/factswrapper` puts in every wire codec. Asserting the
-	// absence rather than the reference is what has teeth: an emitted copy
-	// would compile, decode correctly, and silently cost ~206 KB per
-	// facts-bound store (ADR-0184, Consequences).
-	_, err := os.Stat(filepath.Join(out, "internal", "lowlevel", "facts_ra.out.go"))
+	// Neither DML nor RA is emitted — a facts-bound store binds the canonical
+	// `factsschema/dml` and `factsschema/ra` packages directly instead of
+	// duplicating ~7,000 lines of DML and ~206 KB of RA per store.
+	_, err = os.Stat(filepath.Join(out, "internal", "lowlevel", "facts_dml.out.go"))
+	assert.True(t, os.IsNotExist(err),
+		"a facts-bound store must not emit its own DML copy")
+	assert.Contains(t, store, `"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"`)
+	assert.Contains(t, store, "dml.NewInEntityFacts(",
+		"the DML constructor must carry factsschema's stylable name")
+	assert.NotContains(t, store, "internal/lowlevel",
+		"when both SharedDML and SharedRA are bound, internal/lowlevel must not be imported")
+
+	_, err = os.Stat(filepath.Join(out, "internal", "lowlevel", "facts_ra.out.go"))
 	assert.True(t, os.IsNotExist(err),
 		"a facts-bound store must not emit its own read-access copy")
 	assert.Contains(t, store, `"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/ra"`)
@@ -328,4 +330,31 @@ func TestGenerate_PublishesTheComponentSql(t *testing.T) {
 	// Scan verb and the authoring surface cannot disagree about what a
 	// conforming row is.
 	assert.Contains(t, store, "Filter:     factsScanProbeFilter,")
+	assert.Contains(t, store, "ProbeScanProbeFilter = factsScanProbeFilter")
+}
+
+func TestGenerate_EmitsFlatViewsAndMaterializedProjections(t *testing.T) {
+	out := t.TempDir()
+	require.NoError(t, storegen.Input{
+		PackageName:    "probe",
+		StoreName:      "Probe",
+		ComponentPaths: []string{"./testdata/probe_dto.go"},
+		OutDir:         out,
+		ImportPath:     "example.com/probe",
+		Ids:            map[string]uint64{"storegenProbeHost": 7001, "storegenProbeCount": 7002, "storegenProbeRatio": 7003},
+		Views: []gen.ViewSpec{{
+			Kind:              "Probe",
+			MaterializedTable: "probe_latest",
+		}},
+	}.Generate())
+
+	store := readFile(t, filepath.Join(out, "probe_store.out.go"))
+	assert.Contains(t, store, "ProbeViewProbeSQL")
+	assert.Contains(t, store, "CREATE OR REPLACE VIEW boxer.probe_current AS")
+	assert.Contains(t, store, "ProbeMatTableProbeSQL")
+	assert.Contains(t, store, "CREATE TABLE IF NOT EXISTS boxer.probe_latest")
+	assert.Contains(t, store, "ReplacingMergeTree(ts)")
+	assert.Contains(t, store, "ProbeMatViewProbeSQL")
+	assert.Contains(t, store, "CREATE MATERIALIZED VIEW IF NOT EXISTS boxer.probe_latest_mv TO boxer.probe_latest AS")
+	assert.Contains(t, store, "func ProbeViewsDDL() []string")
 }

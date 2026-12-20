@@ -150,6 +150,7 @@ func NewService(bus *inprocbus.Inst, log zerolog.Logger, dev DeviceI) (s *Servic
 	})
 	s.unsub, err = s.busClient.Subscribe(SubjectOpen, s.handleOpen)
 	if err != nil {
+		_ = s.busClient.Close()
 		return nil, eh.Errorf("audioout: subscribe: %w", err)
 	}
 	return s, nil
@@ -161,6 +162,9 @@ func (inst *Service) Close() {
 	if inst.unsub != nil {
 		inst.unsub()
 		inst.unsub = nil
+	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
 	}
 	pending.mu.Lock()
 	kept := pending.order[:0]
@@ -224,7 +228,9 @@ func (inst *Service) grant(from app.AppIdT, req OpenRequest) (token string) {
 	pending.order = append(pending.order, token)
 	if len(pending.order) > maxPending {
 		delete(pending.grants, pending.order[0])
-		pending.order = pending.order[1:]
+		copy(pending.order, pending.order[1:])
+		pending.order[len(pending.order)-1] = ""
+		pending.order = pending.order[:len(pending.order)-1]
 	}
 	pending.mu.Unlock()
 	return token
@@ -238,7 +244,9 @@ func redeem(token string, src pcm.SourceI) (s sink.SinkI, device string, err err
 		delete(pending.grants, token)
 		for i, t := range pending.order {
 			if t == token {
-				pending.order = append(pending.order[:i], pending.order[i+1:]...)
+				copy(pending.order[i:], pending.order[i+1:])
+				pending.order[len(pending.order)-1] = ""
+				pending.order = pending.order[:len(pending.order)-1]
 				break
 			}
 		}

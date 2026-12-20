@@ -12,7 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
 )
 
-// SlowFrameThresholdNs is the real-work budget at or above which
+// SlowFrameThresholdNs is the real-work budget above which
 // [FrameMetrics.RecordBytes] emits a structured warning. "Real work" is the
 // Go-side widget build (render) plus the Rust-side interpret — the two slots
 // the app can actually regress, and disjoint ones (the Rust side nets out the
@@ -99,6 +99,8 @@ type FrameMetrics struct {
 	EmaInterpretNs float64
 
 	emaInitialized bool
+	bytesEmaInit   bool
+	rustEmaInit    bool
 
 	// Sliding-window frame-rate distribution. Raw per-frame fps samples live
 	// in a fixed-N ring; fpsDigest is rebuilt from the ring every
@@ -160,8 +162,6 @@ func (inst *FrameMetrics) EndFrame() {
 		inst.EmaRenderNs = float64(renderNs)
 		inst.EmaSyncNs = float64(syncNs)
 		inst.EmaTotalNs = float64(totalNs)
-		inst.EmaWritten = float64(inst.LastWritten)
-		inst.EmaRead = float64(inst.LastRead)
 		inst.emaInitialized = true
 	} else {
 		inst.EmaRenderNs = ema(inst.EmaRenderNs, float64(renderNs))
@@ -240,7 +240,11 @@ func (inst *FrameMetrics) FpsDigest() *tdigest.TDigest {
 func (inst *FrameMetrics) RecordBytes(written int, read int) {
 	inst.LastWritten = int64(written)
 	inst.LastRead = int64(read)
-	if inst.emaInitialized {
+	if !inst.bytesEmaInit {
+		inst.EmaWritten = float64(written)
+		inst.EmaRead = float64(read)
+		inst.bytesEmaInit = true
+	} else {
 		inst.EmaWritten = ema(inst.EmaWritten, float64(written))
 		inst.EmaRead = ema(inst.EmaRead, float64(read))
 	}
@@ -309,16 +313,20 @@ func formatTopScopes(snap []runtime.ScopeHintSnapshot, n int) string {
 // RecordRust commits the Rust-side per-frame metrics drained from the
 // fetchFrameMetrics fetcher in StateManager.Sync. Reports the previous
 // completed Rust frame's interpret_commands_outer elapsed (one-frame display
-// lag, invisible at 60 Hz). interpretUs is microseconds; 0 means the first
-// frame has not yet completed Rust-side.
+// lag, invisible at 60 Hz). interpretUs is microseconds; passNr == 0 means
+// the first frame has not yet completed Rust-side.
 func (inst *FrameMetrics) RecordRust(interpretUs uint64, passNr uint64) {
 	ns := int64(interpretUs) * 1000
 	inst.LastInterpretNs = ns
 	inst.LastPassNr = passNr
-	if inst.emaInitialized {
-		inst.EmaInterpretNs = ema(inst.EmaInterpretNs, float64(ns))
-	} else {
+	if passNr == 0 && interpretUs == 0 {
+		return
+	}
+	if !inst.rustEmaInit {
 		inst.EmaInterpretNs = float64(ns)
+		inst.rustEmaInit = true
+	} else {
+		inst.EmaInterpretNs = ema(inst.EmaInterpretNs, float64(ns))
 	}
 }
 
@@ -340,9 +348,9 @@ func (inst *FrameMetrics) PaintOverBudget() bool {
 // Snapshot is an immutable view of the last completed frame, suitable for
 // rendering. All ns values are smoothed via EMA; LastTotalNs is also
 // included raw for callers that want the unsmoothed value. SlackNs is the
-// vsync residual: TotalNs (Go-side wall clock = render + sync) minus
-// InterpretNs (Rust compute). It captures how much of the 16.6 ms budget
-// is spent waiting on the next vsync rather than on either side's work.
+// vsync residual: SyncNs (TotalNs minus RenderNs) minus InterpretNs (Rust
+// compute). It captures how much of the frame interval is spent waiting on
+// vsync rather than on either side's work.
 type Snapshot struct {
 	FrameCounter uint64
 	RenderNs     int64
@@ -374,7 +382,7 @@ func (inst *FrameMetrics) Snapshot() (s Snapshot) {
 	s.TotalNs = int64(inst.EmaTotalNs)
 	s.RawTotalNs = inst.LastTotalNs
 	s.InterpretNs = int64(inst.EmaInterpretNs)
-	s.SlackNs = max(s.TotalNs-s.InterpretNs, 0)
+	s.SlackNs = max(s.SyncNs-s.InterpretNs, 0)
 	s.WrittenBytes = int64(inst.EmaWritten)
 	s.ReadBytes = int64(inst.EmaRead)
 	s.RustPassNr = inst.LastPassNr

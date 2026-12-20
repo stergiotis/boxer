@@ -198,6 +198,12 @@ type DeviceStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -430,9 +436,15 @@ func (inst *DeviceStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1272,9 +1284,13 @@ func (inst *deviceFetcher) FetchItemSinglePartition(ctx context.Context, partiti
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	deviceScanIdentityFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2) <= 1"
+	DeviceScanIdentityFilter = deviceScanIdentityFilter
 	deviceScanBatteryFilter  = "has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1"
+	DeviceScanBatteryFilter  = deviceScanBatteryFilter
 	deviceScanTaggedFilter   = "has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) <= 1"
+	DeviceScanTaggedFilter   = deviceScanTaggedFilter
 	deviceScanLocatedFilter  = "has(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) AND countEqual(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) = 1"
+	DeviceScanLocatedFilter  = deviceScanLocatedFilter
 )
 
 // ScanIdentity iterates the entities whose rows carry a conforming Identity
@@ -1780,24 +1796,43 @@ var DeviceComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 1) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2) <= 1",
 			Filter:     deviceScanIdentityFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL)), 'Tuple(ID UInt64, Status String, Nick Nullable(String))')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Status", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Nick", SQLType: "Nullable(String)", Expr: "if(has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 2), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:124::I:0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 2, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), NULL)", Nullable: true},
+			},
 		},
 		"Battery": {
 			Presence:   "has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1) = 1 AND if(has(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), \"tv:u64Array:len:len:u64:4D:::0::data\"[arrayFirstIndex(cum -> cum >= indexOf(\"tv:u64Array:lr:lr:u64:1247:::0::data\", 1), arrayCumSum(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))], 0) = 1",
 			Filter:     deviceScanBatteryFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]), 'Tuple(ID UInt64, Charge UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Charge", SQLType: "UInt64", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:u64Array:value:val:u64h:4:::0::data\", \"tv:u64Array:len:len:u64:4D:::0::data\", \"tv:u64Array:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:u64Array:lrcard:lrcard:u64:4E:::0::data\"))[1]", Nullable: false},
+			},
 		},
 		"Tagged": {
 			Presence:   "has(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1) <= 1",
 			Filter:     deviceScanTaggedFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:4::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, Tags Array(String))')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Tags", SQLType: "Array(String)", Expr: "LW_LIST_BY_TAG_EQUAL(\"tv:symbolArray:value:val:sh:4::I:0::data\", \"tv:symbolArray:len:len:u64:4D:::0::data\", \"tv:symbolArray:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:symbolArray:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"Located": {
 			Presence:   "has(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1)",
 			Validator:  "countEqual(\"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1) = 1",
 			Filter:     deviceScanLocatedFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:geoPoint:pointLat:val:f32:4:::0::data\", \"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:geoPoint:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:geoPoint:pointLng:val:f32:4:::0::data\", \"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:geoPoint:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:geoPoint:h3:val:u64:4:::0::data\", \"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:geoPoint:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, Lat Float32, Lng Float32, Cell UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Lat", SQLType: "Float32", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:geoPoint:pointLat:val:f32:4:::0::data\", \"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:geoPoint:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Lng", SQLType: "Float32", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:geoPoint:pointLng:val:f32:4:::0::data\", \"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:geoPoint:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Cell", SQLType: "UInt64", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:geoPoint:h3:val:u64:4:::0::data\", \"tv:geoPoint:lr:lr:u64:1247:::0::data\", 1, LW_RAGGED_PARENT_IDS(\"tv:geoPoint:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 	},
 }

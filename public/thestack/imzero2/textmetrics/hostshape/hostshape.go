@@ -27,6 +27,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"sync"
 
 	"github.com/go-text/typesetting/font"
 	ot "github.com/go-text/typesetting/font/opentype"
@@ -52,6 +53,8 @@ const (
 	// spaces. Neither is a glyph's own advance: the client overrides them.
 	tabSpaces = 4
 	thinSpace = 0.5
+	// maxPickCache bounds each chain's rune-to-face cache.
+	maxPickCache = 4096
 )
 
 type face struct {
@@ -72,8 +75,10 @@ type chain struct {
 }
 
 // Shaper is a [textmetrics.MeasurerI] over a host's font files.
+// Safe for concurrent use.
 type Shaper struct {
-	chains [2]chain
+	mu     sync.Mutex
+	chains [3]chain
 	buf    *harfbuzz.Buffer
 	seg    segmenter.Segmenter
 	runes  []rune
@@ -97,6 +102,7 @@ type Data struct {
 	Mono     []byte
 	Phosphor []byte
 	Fallback []byte
+	Bold     []byte
 }
 
 // New reads the files and returns a shaper over them, with a note for each
@@ -117,18 +123,24 @@ func New(files hostfonts.Files, sc Scales) (inst *Shaper, notes []string) {
 		}
 		return data
 	}
-	data := Data{Main: read(files.Main), Mono: read(files.Mono), Phosphor: read(files.Phosphor), Fallback: read(files.Fallback)}
-	inst, parseNotes := newShaper(data, sc, [4]string{files.Main, files.Mono, files.Phosphor, files.Fallback})
+	data := Data{
+		Main:     read(files.Main),
+		Mono:     read(files.Mono),
+		Phosphor: read(files.Phosphor),
+		Fallback: read(files.Fallback),
+		Bold:     read(files.Bold),
+	}
+	inst, parseNotes := newShaper(data, sc, [5]string{files.Main, files.Mono, files.Phosphor, files.Fallback, files.Bold})
 	notes = append(notes, parseNotes...)
 	return
 }
 
 // NewFromData is New over bytes the caller holds. The shaper keeps them.
 func NewFromData(data Data, sc Scales) (inst *Shaper, notes []string) {
-	return newShaper(data, sc, [4]string{"main", "mono", "phosphor", "fallback"})
+	return newShaper(data, sc, [5]string{"main", "mono", "phosphor", "fallback", "bold"})
 }
 
-func newShaper(data Data, sc Scales, names [4]string) (inst *Shaper, notes []string) {
+func newShaper(data Data, sc Scales, names [5]string) (inst *Shaper, notes []string) {
 	inst = &Shaper{buf: harfbuzz.NewBuffer()}
 	load := func(b []byte, scale float32, name string) *face {
 		if len(b) == 0 {
@@ -145,10 +157,15 @@ func newShaper(data Data, sc Scales, names [4]string) (inst *Shaper, notes []str
 	mono := load(data.Mono, sc.Mono, names[1])
 	phosphor := load(data.Phosphor, sc.Phosphor, names[2])
 	fallback := load(data.Fallback, sc.Fallback, names[3])
+	bold := load(data.Bold, sc.Main, names[4])
 	if mono == nil {
 		// The client draws monospace text in the main face when it has no
 		// mono face: none named, or one it could not read.
 		mono = main
+	}
+	if bold == nil {
+		// Without a separate bold face, the client draws bold text in the main face.
+		bold = main
 	}
 	build := func(own *face) (c chain) {
 		c.own = own != nil
@@ -162,11 +179,12 @@ func newShaper(data Data, sc Scales, names [4]string) (inst *Shaper, notes []str
 	}
 	inst.chains[textmetrics.FaceProportional] = build(main)
 	inst.chains[textmetrics.FaceMonospace] = build(mono)
+	inst.chains[textmetrics.FaceBold] = build(bold)
 	return
 }
 
 // Install makes a shaper over the files the source of textmetrics' exact
-// measures, and returns New's notes. With no usable file for either face
+// measures, and returns New's notes. With no usable file for any face
 // it installs nothing.
 func Install(files hostfonts.Files, sc Scales) (notes []string) {
 	s, notes := New(files, sc)
@@ -182,7 +200,7 @@ func InstallData(data Data, sc Scales) (notes []string) {
 }
 
 func (inst *Shaper) install() {
-	if !inst.chains[0].own && !inst.chains[1].own {
+	if !inst.chains[0].own && !inst.chains[1].own && !inst.chains[2].own {
 		textmetrics.SetMeasurer(nil)
 		return
 	}
@@ -231,6 +249,9 @@ func (c *chain) resolve(r rune) int8 {
 			break
 		}
 	}
+	if len(c.pick) >= maxPickCache {
+		clear(c.pick)
+	}
 	c.pick[r] = i
 	return i
 }
@@ -260,6 +281,12 @@ func roundGui(v float32) float32 {
 
 // Line implements textmetrics.MeasurerI.
 func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line) (exact bool) {
+	if int(f.Face) >= len(inst.chains) {
+		return false
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+
 	c := &inst.chains[f.Face]
 	if !c.own {
 		return false
@@ -276,6 +303,7 @@ func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line
 	inst.offs = append(inst.offs, len(text))
 	into.Text, into.Clusters, into.Width, into.Ink = text, into.Clusters[:0], 0, textmetrics.Ink{}
 	if len(inst.runes) == 0 {
+		into.Exact = true
 		return true
 	}
 
@@ -300,6 +328,8 @@ func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line
 	var cursor float32
 	ink := false
 	var inkL, inkR, inkTop, inkBottom float32
+	monotone := true
+	prevStart := -1
 	for ri, rn := range inst.runs {
 		fc := c.faces[rn.face]
 		px := f.Size * fc.scale / fc.upem
@@ -321,12 +351,14 @@ func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line
 			info, pos := &b.Info[gi], &b.Pos[gi]
 			ci := rn.start + info.Cluster
 			adv := float32(pos.XAdvance) * px
-			switch r := inst.runes[ci]; {
-			case r == '\t':
-				adv = tabSpaces * fc.space * px
-			case spaceSized(r):
-				adv = thinSpace * fc.space * px
-			case info.Glyph == 0:
+			r := inst.runes[ci]
+			if ci != last && spaceSized(r) {
+				if r == '\t' {
+					adv = tabSpaces * fc.space * px
+				} else {
+					adv = thinSpace * fc.space * px
+				}
+			} else if info.Glyph == 0 {
 				return false // the client would look for the glyph elsewhere
 			}
 			if ext, ok := fc.ft.GlyphExtents(info.Glyph); ok && ext.Width != 0 && ext.Height != 0 {
@@ -341,7 +373,12 @@ func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line
 				}
 			}
 			if ci != last {
-				into.Clusters = append(into.Clusters, textmetrics.Cluster{Start: inst.offs[ci], X: cursor})
+				start := inst.offs[ci]
+				if start < prevStart {
+					monotone = false
+				}
+				prevStart = start
+				into.Clusters = append(into.Clusters, textmetrics.Cluster{Start: start, X: cursor})
 				last = ci
 			}
 			into.Clusters[len(into.Clusters)-1].Advance += adv
@@ -349,26 +386,37 @@ func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line
 		}
 	}
 
-	// A cluster ends where the next one in the text begins, which is the
-	// next one drawn only in a run that reads left to right.
-	inst.starts = inst.starts[:0]
-	for i := range into.Clusters {
-		inst.starts = append(inst.starts, into.Clusters[i].Start)
-	}
-	slices.Sort(inst.starts)
-	for i := range into.Clusters {
-		cl := &into.Clusters[i]
-		k, _ := slices.BinarySearch(inst.starts, cl.Start+1)
-		if k < len(inst.starts) {
-			cl.End = inst.starts[k]
-		} else {
-			cl.End = len(text)
+	// A cluster ends where the next one in the text begins. Fast-path
+	// monotone LTR lines in O(n); fall back to sorting for RTL/bidi.
+	if monotone {
+		for i := range into.Clusters {
+			if i+1 < len(into.Clusters) {
+				into.Clusters[i].End = into.Clusters[i+1].Start
+			} else {
+				into.Clusters[i].End = len(text)
+			}
+		}
+	} else {
+		inst.starts = inst.starts[:0]
+		for i := range into.Clusters {
+			inst.starts = append(inst.starts, into.Clusters[i].Start)
+		}
+		slices.Sort(inst.starts)
+		for i := range into.Clusters {
+			cl := &into.Clusters[i]
+			k, _ := slices.BinarySearch(inst.starts, cl.Start+1)
+			if k < len(inst.starts) {
+				cl.End = inst.starts[k]
+			} else {
+				cl.End = len(text)
+			}
 		}
 	}
 	into.Width = roundGui(cursor)
 	if ink {
 		into.Ink = textmetrics.Ink{Left: -inkL, Right: inkR, Ascent: inkTop, Descent: -inkBottom}
 	}
+	into.Exact = true
 	return true
 }
 
@@ -376,6 +424,12 @@ func (inst *Shaper) Line(text string, f textmetrics.Font, into *textmetrics.Line
 // face, which is the one the client takes a line's height from whatever
 // faces the text falls back to.
 func (inst *Shaper) Font(f textmetrics.Font) (m textmetrics.FontMetrics, exact bool) {
+	if int(f.Face) >= len(inst.chains) {
+		return
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+
 	c := &inst.chains[f.Face]
 	if !c.own {
 		return
@@ -392,5 +446,6 @@ func (inst *Shaper) Font(f textmetrics.Font) (m textmetrics.FontMetrics, exact b
 	m.LineHeight = m.Ascent + m.Descent + m.LineGap
 	m.XHeight = fc.ft.LineMetric(font.XHeight) * px
 	m.CapHeight = fc.ft.LineMetric(font.CapHeight) * px
+	m.Exact = true
 	return m, true
 }

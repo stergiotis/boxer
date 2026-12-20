@@ -13,7 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/config"
-	"github.com/stergiotis/boxer/public/keelson/runtime/loopback"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	cli "github.com/urfave/cli/v3"

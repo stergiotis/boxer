@@ -187,6 +187,10 @@ func TestRun_RefusesWhatNeedsClickHouse(t *testing.T) {
 		"SELECT * FROM keelson('plain') FORMAT Pretty",
 		"SELECT * FROM keelson('plain') FORMAT JSON",
 		"INSERT INTO t VALUES (1)",
+		"SHOW TABLES",
+		"DESCRIBE TABLE keelson('plain')",
+		"EXPLAIN SELECT 1",
+		"USE default",
 	} {
 		_, err := Run(context.Background(), reg(t), sql, nil)
 		assert.True(t, errors.Is(err, ErrNeedsClickHouse), "%s: %v", sql, err)

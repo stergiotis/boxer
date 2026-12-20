@@ -371,6 +371,7 @@ func OriginReadRow[
 	u64ArrayAttrs U64ArrayAttrs,
 	u64ArrayMembs U64ArrayMembs,
 ) (row Origin, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolRunVal string
 	var symbolRunCount int
@@ -406,6 +407,8 @@ func OriginReadRow[
 	if symbolRunCount == 1 {
 		row.Run = symbolRunVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolAppCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "runtimeApp").Int("got", symbolAppCount).Errorf("slot symbol@runtimeApp (field App) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolAppCount)
@@ -414,6 +417,8 @@ func OriginReadRow[
 	if symbolAppCount == 1 {
 		row.App = symbolAppVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayInstanceVal uint64
@@ -444,6 +449,11 @@ func OriginReadRow[
 	if u64ArrayInstanceCount == 1 {
 		row.Instance = u64ArrayInstanceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Origin{}, false, nil
 	}
 	return
 }

@@ -394,4 +394,12 @@ func TestZScaleGridIsWhatZScaleReads(t *testing.T) {
 	for range ZScaleGrid(10, 10, -1) {
 		t.Fatal("a negative count has no points")
 	}
+	for range ZScaleGrid(10, 10, math.MaxInt32+1) {
+		t.Fatal("a count above MaxInt32 has no points")
+	}
+	// Extreme aspect ratio finishes immediately via binary search.
+	nx, ny := zscaleGrid(1_000_000_000, 1, 1000)
+	assert.Equal(t, 1, ny)
+	assert.LessOrEqual(t, nx, 1000)
+	assert.Greater(t, nx, 250)
 }

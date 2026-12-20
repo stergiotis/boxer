@@ -3,11 +3,10 @@ package imzrt
 import (
 	"fmt"
 
-	"github.com/stergiotis/boxer/public/observability/humanfmt"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 )
 
-// humanBytes renders a byte count with a binary unit suffix. It delegates to
-// the shared formatter lifted out of imzrt + imztop per ADR-0061 SD13.
+// humanBytes renders a byte count with a binary unit suffix.
 func humanBytes(n uint64) (s string) {
 	return humanfmt.Bytes(n)
 }

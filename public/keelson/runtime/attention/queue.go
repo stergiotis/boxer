@@ -81,6 +81,7 @@ type itemState struct {
 	// not the away log's (ADR-0328 §SD3).
 	decided bool
 	item    Item
+	level   LevelE
 }
 
 // Queue orders the waiting items of its sources (ADR-0324 §SD1) and keeps
@@ -158,7 +159,7 @@ func (inst *Queue) Snapshot(now time.Time) (open []Entry, shelved []Entry) {
 				flow = append(flow, awayEntryOf(AwayArrived, "", e.Item, e.Level, now))
 			}
 		}
-		st.seen, st.item = true, e.Item
+		st.seen, st.item, st.level = true, e.Item, e.Level
 		if !st.shelfUntil.IsZero() && !now.Before(st.shelfUntil) {
 			// Back from the shelf, unacknowledged (§SD4).
 			st.shelfUntil, st.acked, st.opened = time.Time{}, false, false
@@ -176,7 +177,7 @@ func (inst *Queue) Snapshot(now time.Time) (open []Entry, shelved []Entry) {
 				if !st.item.Bound.IsZero() && !now.Before(st.item.Bound) {
 					why = "expired"
 				}
-				flow = append(flow, awayEntryOf(AwayLeft, why, st.item, LevelYourTurn, now))
+				flow = append(flow, awayEntryOf(AwayLeft, why, st.item, st.level, now))
 			}
 			delete(inst.state, k)
 		}

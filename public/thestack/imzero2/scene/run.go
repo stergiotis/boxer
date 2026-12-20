@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -93,8 +92,7 @@ func RunDoc(doc *Doc, opts Options) (res Result) {
 			res.Reason = "ran although " + unmet
 		}
 	}
-	if f := doc.Spec.FallbackFont; f != "" && resolveFont(f, f) == "" {
-		unmet := "font family " + strconv.Quote(f) + " is not installed"
+	if unmet := CheckFallbackFont(doc.Spec.FallbackFont); unmet != "" {
 		if !opts.IgnoreRequires {
 			res.Status, res.Reason = StatusSkip, unmet
 			return res

@@ -175,6 +175,7 @@ func causeReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row Cause, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayModelCallVal string
 	var stringArrayModelCallCount int
@@ -218,6 +219,8 @@ func causeReadRow[
 	if stringArrayModelCallCount == 1 {
 		row.ModelCall = stringArrayModelCallVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayToolCallCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "trailCauseToolCall").Int("got", stringArrayToolCallCount).Errorf("slot stringArray@trailCauseToolCall (field ToolCall) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayToolCallCount)
@@ -257,6 +260,11 @@ func causeReadRow[
 	if u32ArrayToolIndexCount == 1 {
 		row.ToolIndex = u32ArrayToolIndexVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Cause{}, false, nil
 	}
 	return
 }

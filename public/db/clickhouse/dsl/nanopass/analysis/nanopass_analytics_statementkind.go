@@ -90,19 +90,18 @@ var mutatingLeadingTokens = map[int]struct{}{
 // The proof has two tiers, because Grammar1 parses the SELECT surface plus
 // exactly one write shape:
 //
-//   - A successful Grammar1 parse proves a read — unless it parsed the
-//     INSERT wrapper (ADR-0181 §SD8), which writes by definition and
-//     classifies as mutating from the tree rather than the keyword. What
-//     remains of a successful parse is a SELECT, a WITH…SELECT, or one of
-//     those behind a leading SET prelude; that prelude configures the read
-//     rather than mutating data, so it stays read-only (a SET on its own
-//     does not parse and is classified below).
+//   - A successful Grammar1 parse proves a read — unless it is mutating under
+//     [ClassifyQuerySecurity]: the INSERT wrapper, a leading non-`param_*` SET
+//     prelude (which changes session state), or a state-changing scalar
+//     function (such as `generateSerialID`). A `SET param_*` prelude binds a
+//     query parameter rather than mutating session state, so it stays
+//     read-only.
 //   - Everything else is classified by its leading keyword, taken from the
 //     lexer so comments and whitespace ahead of it are skipped correctly.
 //     Only the two tables above are recognised; anything else is unknown.
 //     The keyword speaks for one statement, so a read keyword with anything
-//     after a semicolon is unknown too: `SHOW TABLES; DROP TABLE t` is not a
-//     read. A trailing semicolon, or a comment after one, is fine.
+//     after a semicolon, or joined to another by `PARALLEL WITH`, is
+//     unknown too: `SHOW TABLES; DROP TABLE t` is not a read. A trailing semicolon, or a comment after one, is fine.
 //
 // Either tier holds only where the server reads the text as boxer's lexer
 // does. A statement with a block comment that opens another inside it
@@ -127,7 +126,12 @@ func statementKind(sql string, pr *nanopass.ParseResult, err error) (kind KindE)
 			kind = KindUnknown
 			return
 		}
-		if pr.InsertStmt() != nil {
+		sec, _, secErr := ClassifyQuerySecurity(pr)
+		if secErr != nil {
+			kind = KindUnknown
+			return
+		}
+		if sec == QuerySecurityMutating {
 			kind = KindMutating
 			return
 		}
@@ -146,89 +150,102 @@ func statementKind(sql string, pr *nanopass.ParseResult, err error) (kind KindE)
 		kind = KindUnknown
 		return
 	}
-	tokenType, ok := leadingTokenType(sql)
-	if !ok {
-		kind = KindUnknown
-		return
-	}
-	if _, isRead := readOnlyLeadingTokens[tokenType]; isRead {
-		// The keyword speaks for the first statement only.
-		if mayHoldSecondStatement(sql) {
-			kind = KindUnknown
-			return
-		}
-		kind = KindReadOnly
-		return
-	}
-	if _, isMutating := mutatingLeadingTokens[tokenType]; isMutating {
-		kind = KindMutating
-		return
-	}
-	kind = KindUnknown
+	kind = classifyFallback(sql)
 	return
 }
 
-// leadingTokenType returns the type of the first token of sql on the default
-// channel — whitespace and comments live on the hidden channel and are
-// skipped. ok is false for input that holds no token at all.
-func leadingTokenType(sql string) (tokenType int, ok bool) {
+// classifyFallback classifies a statement that Grammar1 could not parse by
+// scanning its default-channel tokens in one pass.
+//
+// Fail-closed throughout: the proof holds only when ClickHouse's lexer and
+// boxer's lexer agree on the token stream. Any text the lexer cannot tokenise
+// (such as a MySQL `#` comment, which could otherwise comment out a leading
+// keyword or hide a quote/clause, or a typographic quote), a lone carriage
+// return, a `$` heredoc delimiter, a second statement after a semicolon, or
+// an `INTO OUTFILE` write clause invalidates a read-only classification.
+func classifyFallback(sql string) (kind KindE) {
+	if strings.Contains(strings.ReplaceAll(sql, "\r\n", "\n"), "\r") {
+		return KindUnknown
+	}
 	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(sql))
 	// Classification is total and silent: undecodable input is an answer of
 	// KindUnknown, not a diagnostic on stderr.
 	lexer.RemoveErrorListeners()
-	stream := antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel)
-	tok := stream.LT(1)
-	if tok == nil || tok.GetTokenType() == antlr.TokenEOF {
-		return
-	}
-	tokenType = tok.GetTokenType()
-	ok = true
-	return
-}
-
-// mayHoldSecondStatement reports whether sql could hold more than one
-// statement: a token follows a semicolon, or sql has a semicolon and text
-// the server's lexer may read differently from this one, so a quote here
-// could hide a semicolon there. Such text is whatever the lexer cannot
-// tokenise (a `#` comment, a typographic quote), a `$` standing alone, which
-// opens a heredoc, and a carriage return without a line feed, at which the
-// two lexers do not agree that a line comment goes on.
-func mayHoldSecondStatement(sql string) (may bool) {
-	if !strings.Contains(sql, ";") {
-		return
-	}
-	if strings.Contains(strings.ReplaceAll(sql, "\r\n", "\n"), "\r") {
-		may = true
-		return
-	}
-	lexer := grammar1.NewClickHouseLexer(antlr.NewInputStream(sql))
-	lexer.RemoveErrorListeners()
 	failed := &lexFailure{DefaultErrorListener: antlr.NewDefaultErrorListener()}
 	lexer.AddErrorListener(failed)
+
+	firstType := 0
+	prevType := 0
+	var prev antlr.Token
 	ended := false
+	hasIntoOutfile := false
 	for {
 		tok := lexer.NextToken()
-		if tok.GetTokenType() == antlr.TokenEOF {
+		if tok == nil || tok.GetTokenType() == antlr.TokenEOF {
 			break
 		}
 		if tok.GetChannel() != antlr.TokenDefaultChannel {
 			continue
 		}
-		switch tok.GetTokenType() {
+		tt := tok.GetTokenType()
+		if firstType == 0 {
+			if failed.seen {
+				// Unlexable text appeared before the leading keyword (e.g.
+				// `# SHOW\nDROP TABLE t`), so the server may read a different
+				// statement entirely.
+				return KindUnknown
+			}
+			firstType = tt
+		}
+		switch tt {
 		case grammar1.ClickHouseLexerDOLLAR:
-			may = true
-			return
+			return KindUnknown
 		case grammar1.ClickHouseLexerSEMICOLON:
 			ended = true
 		default:
 			if ended {
-				may = true
-				return
+				return KindUnknown
 			}
 		}
+		if prevType == grammar1.ClickHouseLexerINTO && tt == grammar1.ClickHouseLexerOUTFILE {
+			hasIntoOutfile = true
+		}
+		if prev != nil && joinsStatements(prev, tok) {
+			return KindUnknown
+		}
+		prev = tok
+		prevType = tt
 	}
-	may = failed.seen
-	return
+	if firstType == 0 {
+		return KindUnknown
+	}
+	if hasIntoOutfile {
+		if failed.seen {
+			return KindUnknown
+		}
+		return KindMutating
+	}
+	if _, isRead := readOnlyLeadingTokens[firstType]; isRead {
+		if failed.seen {
+			return KindUnknown
+		}
+		return KindReadOnly
+	}
+	if _, isMutating := mutatingLeadingTokens[firstType]; isMutating {
+		if failed.seen {
+			return KindUnknown
+		}
+		return KindMutating
+	}
+	return KindUnknown
+}
+
+// joinsStatements reports whether prev and next are the `PARALLEL WITH` that
+// joins two statements. The server runs both, whatever the first one is: with
+// `SHOW TABLES PARALLEL WITH DROP TABLE t` it answers with an error, and the
+// table is gone.
+func joinsStatements(prev antlr.Token, next antlr.Token) bool {
+	return next.GetTokenType() == grammar1.ClickHouseLexerWITH && strings.EqualFold(prev.GetText(), "PARALLEL")
 }
 
 // lexFailure records that the lexer met text it could not tokenise.

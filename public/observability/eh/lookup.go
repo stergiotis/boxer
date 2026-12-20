@@ -10,25 +10,26 @@ import (
 // and the first error that carries key decides: ok is false when none
 // does, or when that value does not decode into T.
 func LookupFact[T any](err error, key string) (v T, ok bool) {
-	raw, found := lookupRaw(err, key)
+	var seen errorSet
+	raw, found := lookupRaw(err, key, &seen)
 	if !found {
 		return
 	}
-	if cbor.Unmarshal(raw, &v) != nil {
+	if factDecMode.Unmarshal(raw, &v) != nil {
 		var zero T
 		return zero, false
 	}
 	return v, true
 }
 
-func lookupRaw(err error, key string) (raw cbor.RawMessage, found bool) {
-	if err == nil {
+func lookupRaw(err error, key string, seen *errorSet) (raw cbor.RawMessage, found bool) {
+	if err == nil || !seen.add(err) {
 		return
 	}
 	if esd, isData := err.(ErrorWithStructuredDataI); isData {
 		if data := esd.GetCBORStructuredData(); len(data) > 0 {
 			var facts map[string]cbor.RawMessage
-			if cbor.Unmarshal(data, &facts) == nil {
+			if factDecMode.Unmarshal(data, &facts) == nil {
 				raw, found = facts[key]
 				if found {
 					return
@@ -36,19 +37,10 @@ func lookupRaw(err error, key string) (raw cbor.RawMessage, found bool) {
 			}
 		}
 	}
-	switch et := err.(type) {
-	case unwrapableMulti:
-		for _, child := range et.Unwrap() {
-			if child != nil && child != err {
-				raw, found = lookupRaw(child, key)
-				if found {
-					return
-				}
-			}
-		}
-	case unwrapableSingle:
-		if child := et.Unwrap(); child != nil && child != err {
-			raw, found = lookupRaw(child, key)
+	for _, child := range unwrapChildren(err) {
+		raw, found = lookupRaw(child, key, seen)
+		if found {
+			return
 		}
 	}
 	return

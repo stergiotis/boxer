@@ -146,7 +146,7 @@ func Fold(entries []agentrun.Entry, order Order) (b Batch) {
 		default:
 			continue
 		}
-		m := Message{Part: PartBody, Ordinal: e.Ordinal, Role: role, Content: e.Body, Calls: e.Calls, Key: e.Key, Attachments: e.Attachments,
+		m := Message{Part: PartBody, Ordinal: e.Ordinal, Kind: e.Kind, Role: role, Content: e.Body, Calls: e.Calls, Key: e.Key, Attachments: e.Attachments,
 			Sources: []uint32{e.Ordinal}, Label: e.Label}
 		if e.Kind == agentrun.KindReply {
 			m.Reasoning = e.Reasoning

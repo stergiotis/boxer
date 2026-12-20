@@ -156,10 +156,9 @@ const (
 
 // Options parameterise [Check].
 type Options struct {
-	// ViewportW and ViewportH are the window in logical points. Zero skips
-	// InvariantOutside.
+	// ViewportW is the window width in logical points. Zero skips
+	// InvariantOutside against the viewport.
 	ViewportW float32
-	ViewportH float32
 	// MinHit is the minimum width and height. Zero means DefaultMinHit.
 	MinHit float32
 	// Tolerance is how far a node may cross an edge, or two nodes overlap in

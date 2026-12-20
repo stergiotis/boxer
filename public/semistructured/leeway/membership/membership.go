@@ -42,6 +42,8 @@ type MembershipValue struct {
 // redundant with these (an empty slot formats to an empty string).
 func IsPlaceholder(mv MembershipValue) (placeholder bool) {
 	switch mv.Kind {
+	case IdentityNone:
+		placeholder = true
 	case IdentityRef, IdentityPerRowBlob, IdentityPerRowId:
 		placeholder = mv.Ref == 0 && mv.Params == ""
 	case IdentityPerRowName:

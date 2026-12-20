@@ -73,7 +73,7 @@ import (
 // fetchKinds maps a generated Fetcher read helper to the stub's reply kind.
 var fetchKinds = map[string]string{
 	"readB": "b", "readU8": "u8", "readU32": "u32", "readU64": "u64",
-	"readI64": "i64", "readF32": "f32", "readF64": "f64",
+	"readI64": "i64", "readF32": "f32", "readF64": "f64", "readS": "h",
 }
 
 // parseOpcodes reads every FuncProcId constant from the generated enums file.
@@ -235,7 +235,13 @@ func (inst *inprocChannel) SendSingleUseMsg(msg []byte) {
 	}
 	var scratch [8]byte
 	switch spec.name {
-	case "FetchR18AvailableSize":
+	case "FetchR27Windows":
+		// 9 empty slices (each 4-byte zero count), then workMinX, workMinY, workMaxX, workMaxY.
+		for range 9 {
+			inst.replies.Write(scratch[:4])
+		}
+		_ = binary.Write(inst.replies, binary.NativeEndian, float32(0))
+		_ = binary.Write(inst.replies, binary.NativeEndian, float32(0))
 		_ = binary.Write(inst.replies, binary.NativeEndian, inst.stageW)
 		_ = binary.Write(inst.replies, binary.NativeEndian, inst.stageH)
 	case "FetchFrameMetrics":
@@ -376,7 +382,7 @@ func (inst *labelsScene) render(ids *c.WidgetIdStack, stageW, stageH float32) {
 				for i := range inst.rows {
 					seq := uint64(i) * 4
 					c.Label(fmt.Sprintf("row %d — a label of ordinary length", i)).Send()
-					c.Button(ids.PrepareSeq(seq+1), c.Atoms().Text("action").Keep()).Send()
+					c.Button(ids.PrepareSeq(seq+1), c.Atoms().Text("Action").Keep()).Send()
 					c.Checkbox(ids.PrepareSeq(seq+2), inst.checked[i], "flag").SendRespVal(&inst.checked[i])
 					c.SliderF64(ids.PrepareSeq(seq+3), inst.values[i], 0, 1).SendRespVal(&inst.values[i])
 					c.EndRow()
@@ -592,11 +598,7 @@ func spike(ctx context.Context, cmd *cli.Command) (err error) {
 		cfg := &application.Config{ClientBinary: cmd.String("clientBinary")}
 		cfg.Validate(true)
 		u := runtime.NewUnmarshaller(nil, binary.NativeEndian, nil, nil)
-		var app *application.Application[*runtime.Unmarshaller]
-		app, err = application.NewApplication(cfg, u)
-		if err != nil {
-			return
-		}
+		app := application.NewApplication(cfg, u)
 		app.FffiEstablishedHandler = func(fffi *runtime.Fffi2[*runtime.Unmarshaller]) error {
 			typed.SetCurrentFffiVar(fffi)
 			return nil

@@ -207,7 +207,20 @@ func checkAgentLimits(residual string, dec dispatchDecision, obo *app.OnBehalfOf
 		}
 		return &AgentLimitError{Reason: why}
 	}
-	for _, t := range keelsonsql.References(residual) {
+	tables := keelsonsql.References(residual)
+	if dec.class == dispatchClassIntrospection {
+		// This engine runs on the person's machine and opens a table name it
+		// does not know as a file, which no grant covers.
+		for _, fn := range analysis.TableFunctionsReadingNamed(pr) {
+			if !strings.EqualFold(fn, keelsonsql.FuncName) && !strings.EqualFold(fn, "docsearch") {
+				return &AgentLimitError{Reason: "the statement reads a table by name through " + fn + "(), which a grant on keelson tables does not cover"}
+			}
+		}
+		if name, found := keelsonsql.ForeignInOperand(introspect.Default, pr, tables); found {
+			return &AgentLimitError{Reason: "the statement may read " + name + " as a table on the right of IN, which a grant on keelson tables does not cover; for an array column write has(" + name + ", …)"}
+		}
+	}
+	for _, t := range tables {
 		// A bound dataset reaches the residual as its ephemeral handle; the
 		// grant names it by its global alias, or its bundle, never by the
 		// local name the buffer wrote — that names another dataset in

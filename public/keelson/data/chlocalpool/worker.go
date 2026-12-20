@@ -51,8 +51,9 @@ func newWorker(ctx context.Context, cfg Config, release procpool.ReleaseFunc) (w
 		err = eh.Errorf("chlocalpool: mktemp: %w", err)
 		return
 	}
+	deferTmpdir := true
 	defer func() {
-		if err != nil {
+		if err != nil && deferTmpdir {
 			_ = os.RemoveAll(tmpdir)
 		}
 	}()
@@ -82,37 +83,43 @@ func newWorker(ctx context.Context, cfg Config, release procpool.ReleaseFunc) (w
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stdin.Close()
 		err = eh.Errorf("chlocalpool: stdout pipe: %w", err)
 		return
+	}
+
+	reapAsync := func(startDone <-chan error) {
+		if startErr := <-startDone; startErr == nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = os.RemoveAll(tmpdir)
 	}
 
 	// Start() is fast in practice; guard against pathological hangs
 	// (slow disk, exhausted PID table) with cfg.SpawnTimeout.
 	startDone := make(chan error, 1)
 	go func() { startDone <- cmd.Start() }()
+	timer := time.NewTimer(cfg.SpawnTimeout)
+	defer timer.Stop()
 	select {
 	case startErr := <-startDone:
 		if startErr != nil {
+			_ = stdin.Close()
+			_ = stdout.Close()
 			err = eh.Errorf("chlocalpool: start: %w", startErr)
 			return
 		}
-	case <-time.After(cfg.SpawnTimeout):
-		// Best effort: reap the process if Start eventually completes.
-		go func() {
-			if startErr := <-startDone; startErr == nil && cmd.Process != nil {
-				_ = cmd.Process.Kill()
-				_, _ = cmd.Process.Wait()
-			}
-		}()
+	case <-timer.C:
+		deferTmpdir = false
+		go reapAsync(startDone)
 		err = eb.Build().Stringer("timeout", cfg.SpawnTimeout).Errorf("chlocalpool: spawn timed out")
 		return
 	case <-ctx.Done():
-		go func() {
-			if startErr := <-startDone; startErr == nil && cmd.Process != nil {
-				_ = cmd.Process.Kill()
-				_, _ = cmd.Process.Wait()
-			}
-		}()
+		deferTmpdir = false
+		go reapAsync(startDone)
 		err = eh.Errorf("chlocalpool: spawn cancelled: %w", ctx.Err())
 		return
 	}
@@ -141,6 +148,28 @@ func (inst *Worker) WriteSQL(ctx context.Context, sql string, format string) (er
 	return
 }
 
+// ValidFormat reports whether format is a single ClickHouse output format
+// identifier ([A-Za-z_][A-Za-z0-9_]*, at most 64 bytes). Anything else —
+// spaces, semicolons, quotes, comments — is refused before it can be
+// concatenated onto a statement after fairlead.Lead.
+func ValidFormat(format string) (ok bool) {
+	if len(format) == 0 || len(format) > 64 {
+		return false
+	}
+	for i := 0; i < len(format); i++ {
+		b := format[i]
+		isAlpha := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_'
+		isDigit := b >= '0' && b <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if !isAlpha && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
 // WriteStatement is [Worker.WriteSQL] for a statement that follows a prelude
 // the caller composed — the SET and temporary-table statements a broker puts
 // ahead of a request — and runs the fairlead's passes under ctx.
@@ -152,6 +181,10 @@ func (inst *Worker) WriteSQL(ctx context.Context, sql string, format string) (er
 // followed by sql, as WriteSQL would have sent their concatenation.
 func (inst *Worker) WriteStatement(ctx context.Context, prelude string, sql string, format string) (err error) {
 	inst.submitOnce.Do(func() {
+		if format != "" && !ValidFormat(format) {
+			inst.submitErr = eb.Build().Str("format", format).Errorf("chlocalpool: invalid output format")
+			return
+		}
 		if prelude != "" {
 			var leadErr error
 			prelude, leadErr = fairlead.Lead(fairlead.WithTask(ctx, ""), fairlead.ExitLocal, "chlocalpool.prelude", prelude)

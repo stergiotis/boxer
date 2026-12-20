@@ -175,12 +175,19 @@ func read(ctx context.Context, reg *introspect.Registry, sql string, params map[
 		return nil, "", nil, refuse("FORMAT " + format)
 	}
 	format = canonical
-	q := qs.Query().(*grammar1.QueryContext)
+	q, ok := qs.Query().(*grammar1.QueryContext)
+	if !ok || q == nil {
+		return nil, "", nil, refuse("not a SELECT")
+	}
 	sets := q.AllSetStmt()
 	for _, st := range sets {
 		if err = checkSettings(st.SettingExprList(), "SET ", true); err != nil {
 			return nil, "", nil, err
 		}
+	}
+	su, ok := q.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
+	if !ok || su == nil {
+		return nil, "", nil, refuse("not a SELECT")
 	}
 	// The scope binds the SET param_ prelude itself.
 	scope, err := keelsonsql.NewConstScope(pr, params)
@@ -188,7 +195,6 @@ func read(ctx context.Context, reg *introspect.Registry, sql string, params map[
 		return nil, "", nil, err
 	}
 	ev = &evaluator{reg: reg, scope: scope, tables: tables, opts: opts}
-	su := q.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
 	if err = ev.readCtes(ctx, su); err != nil {
 		return nil, "", nil, err
 	}

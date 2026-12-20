@@ -975,8 +975,25 @@ impl WsCarrier {
         let msg = pb::SessionControl {
             control: Some(pb::session_control::Control::CaptureDone(done)),
         };
-        if !send_control_to_active(&self.inner, &msg) {
-            tracing::debug!("capture ack dropped — active viewer queue full");
+        let tx = self.inner.registry.lock().ok().and_then(|reg| reg.active_tx());
+        let Some(tx) = tx else {
+            return;
+        };
+        let mut framed = Vec::with_capacity(1 + msg.encoded_len());
+        framed.push(pb::PREFIX_SESSION);
+        let _ = msg.encode(&mut framed);
+        for attempt in 0..50 {
+            match tx.try_send(framed) {
+                Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+                Err(tokio::sync::mpsc::error::TrySendError::Full(buf)) => {
+                    framed = buf;
+                    if attempt == 49 {
+                        tracing::warn!("capture ack dropped — active viewer queue stayed full");
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
         }
     }
 

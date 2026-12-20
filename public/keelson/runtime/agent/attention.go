@@ -51,10 +51,16 @@ func (inst *Service) WaitingItems() iter.Seq[attention.Item] {
 			items = append(items, attention.Item{Key: cardRequest + r.key, Kind: kind, App: r.actor, Instance: r.actorInstance,
 				Conversation: conv, Summary: inst.requestSummary(r), Created: r.created, Bound: bound, BoundWhy: why})
 		}
-		for _, p := range inst.proposals(0, true) {
+		for _, p := range append(inst.proposals(0, true), inst.proposals(0, false)...) {
+			summary := "proposed: " + p.rec.spec.Summary + " in window " + strconv.FormatUint(p.rec.instance, 10)
+			eff := p.rec.spec.Effect
+			if p.rec.proposal != nil && p.rec.proposal.confirm {
+				summary = "confirm " + p.rec.spec.Summary + " in window " + strconv.FormatUint(p.rec.instance, 10)
+				eff = app.OperationEffectConsequential
+			}
 			it := attention.Item{Key: cardConfirmation + p.t.id + "/" + p.rec.key, Kind: attention.KindConfirmation,
-				Effect: app.OperationEffectConsequential, App: p.t.actor, Instance: p.t.actorInstance, Conversation: p.t.conversation,
-				Summary: "confirm " + p.rec.spec.Summary + " in window " + strconv.FormatUint(p.rec.instance, 10), Created: p.rec.created}
+				Effect: eff, App: p.t.actor, Instance: p.t.actorInstance, Conversation: p.t.conversation,
+				Summary: summary, Created: p.rec.created}
 			if !p.t.deadline.IsZero() {
 				it.Bound, it.BoundWhy = p.t.deadline, "task deadline"
 			}
@@ -138,7 +144,7 @@ func (inst *Chrome) RenderCard(key string, ids *c.WidgetIdStack) (decided bool) 
 		taskId, recKey, _ := strings.Cut(rest, "/")
 		svc.mu.Lock()
 		var found *proposalRef
-		for _, p := range svc.proposals(0, true) {
+		for _, p := range append(svc.proposals(0, true), svc.proposals(0, false)...) {
 			if p.t.id == taskId && p.rec.key == recKey {
 				found = &p
 				break
@@ -146,7 +152,7 @@ func (inst *Chrome) RenderCard(key string, ids *c.WidgetIdStack) (decided bool) 
 		}
 		svc.mu.Unlock()
 		if found == nil {
-			c.Label("This confirmation is no longer waiting.").Send()
+			c.Label("This proposal is no longer waiting.").Send()
 			return true
 		}
 		confirm, decline := inst.renderConfirmationBody(*found, 1, ids)

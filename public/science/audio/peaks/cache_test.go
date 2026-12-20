@@ -180,6 +180,36 @@ func TestCacheRejectsMalformedFiles(t *testing.T) {
 			file: patched(func(file []byte) { file[headerBytes+4] = 0x80 }),
 			msg:  "out of range",
 		},
+		{
+			name: "trailingBytes",
+			file: append(bytes.Clone(good.Bytes()), 0x00),
+			msg:  "trailing bytes",
+		},
+		{
+			name: "minExceedsMax",
+			file: patched(func(file []byte) {
+				// Level 0 channel 0 mins start at headerBytes; maxs follow binCounts[0] bytes later.
+				bins0 := int(p.Bins(0))
+				hi := int8(50)
+				lo := int8(-50)
+				file[headerBytes] = byte(hi)
+				file[headerBytes+bins0] = byte(lo)
+			}),
+			msg: "min exceeds max",
+		},
+		{
+			name: "parentDisagreesWithChildren",
+			file: patched(func(file []byte) {
+				// The last byte of the file is the top-level max of the last channel.
+				last := len(file) - 1
+				if int8(file[last]) == 127 {
+					file[last] = byte(int8(126))
+				} else {
+					file[last] = byte(int8(file[last]) + 1)
+				}
+			}),
+			msg: "parent bin disagrees",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := peaks.ReadFrom(bytes.NewReader(tc.file), id)

@@ -11,7 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
 )
 
-// Migrating a conversation to the other lane (ADR-0428 (proposed) §SD4,
+// Migrating a conversation to the other lane (ADR-0428 §SD4,
 // §SD7). The person's act sets their pin, as the Settings control does, and
 // the next turn chooses the lane under it. That turn prepares the history
 // for the new lane: the compaction it would run anyway, under the new

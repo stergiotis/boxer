@@ -7,10 +7,8 @@
 # `//go:build ... && binary_log` and never run in the default lane. This lane
 # appends binary_log and exercises exactly those CBOR-logging packages.
 #
-# Scope note: observability/eh is intentionally NOT in this lane. Its
-# MarshalZerologObject tests json.Unmarshal zerolog output and only hold under
-# JSON; the default gotest.sh lane covers them. Keep this list in sync with the
-# packages carrying binary_log-gated tests.
+# Scope note: keep this list in sync with the packages carrying binary_log
+# behavior or tests.
 #
 # --check-drift fails the run when the tests left the tree dirty; see gotest.sh.
 set -e
@@ -26,6 +24,7 @@ case "${1:-}" in
 esac
 rc=0
 go test -race -json -short -cover -tags "$tags" \
+  ./public/observability/eh/... \
   ./public/observability/logging/... \
   ./public/keelson/runtime/logbridge/... \
   ./public/thestack/imzero2/egui2/demo/apps/logdemo/... \

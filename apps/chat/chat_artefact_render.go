@@ -26,6 +26,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imagedecode"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/linediff"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 // artTabE names a view of the document: a tab of the document's own dock,
@@ -41,9 +42,7 @@ const (
 	artTabDocument artTabE = iota + 1
 	artTabSource
 	artTabRevisions
-	artTabLint
-	artTabImages
-	artTabTexts
+	artTabAttachments
 )
 
 const (
@@ -81,6 +80,10 @@ type artefactView struct {
 	srcJob   typed.RetainedFffiHolderTyped[c.CodeViewJobS]
 	srcOk    bool
 	findings []mdlint.Finding
+	showLint bool
+
+	// confirmPurge is the image name armed for a destructive Purge confirmation.
+	confirmPurge string
 
 	// diff caches the selected revision's or the proposal's diff, keyed.
 	diffKey string
@@ -258,16 +261,22 @@ func (inst *App) renderArtefactViews(art *artefact, n int, text string) {
 	if len(v.findings) > 0 {
 		lintLabel += " (" + strconv.Itoa(len(v.findings)) + ")"
 	}
-	imagesLabel := "Images"
-	if k := len(art.headImages()); k > 0 {
-		imagesLabel += " (" + strconv.Itoa(k) + ")"
+	for range c.HorizontalWrapped().KeepIter() {
+		if c.Button(inst.ids.PrepareStr("art-lint-toggle"), c.Atoms().Text(lintLabel).Keep()).Kind(c.ButtonKindGhost).Selected(v.showLint).Small().Extend().SendResp().HasPrimaryClicked() {
+			v.showLint = !v.showLint
+		}
 	}
-	textsLabel := "Texts"
-	if k := len(art.headTexts()); k > 0 {
-		textsLabel += " (" + strconv.Itoa(k) + ")"
+	if v.showLint {
+		inst.renderFindings(v.findings)
+		c.Separator().Horizontal().Send()
+	}
+	nImages, nTexts := len(art.headImages()), len(art.headTexts())
+	attachLabel := "Attachments"
+	if total := nImages + nTexts; total > 0 {
+		attachLabel += " (" + strconv.Itoa(total) + ")"
 	}
 	for dock := range c.DockArea(inst.ids.PrepareStr("art-dock")) {
-		dock.InitRoot(uint64(artTabDocument), uint64(artTabSource), uint64(artTabRevisions), uint64(artTabLint), uint64(artTabImages), uint64(artTabTexts))
+		dock.InitRoot(uint64(artTabDocument), uint64(artTabSource), uint64(artTabRevisions), uint64(artTabAttachments))
 		if q != "" && q != v.raised {
 			dock.ActivateTab(uint64(artTabDocument))
 		}
@@ -293,13 +302,11 @@ func (inst *App) renderArtefactViews(art *artefact, n int, text string) {
 		for range dock.Tab(uint64(artTabRevisions), "Revisions") {
 			inst.renderRevisions(art, n)
 		}
-		for range dock.Tab(uint64(artTabLint), lintLabel) {
-			inst.renderFindings(v.findings)
-		}
-		for range dock.Tab(uint64(artTabImages), imagesLabel) {
+		for range dock.Tab(uint64(artTabAttachments), attachLabel) {
+			sectionhead.New("Images (" + strconv.Itoa(nImages) + ")").Send()
 			inst.renderImages(art)
-		}
-		for range dock.Tab(uint64(artTabTexts), textsLabel) {
+			c.Separator().Horizontal().Send()
+			sectionhead.New("Texts (" + strconv.Itoa(nTexts) + ")").Send()
 			inst.renderTexts(art)
 		}
 	}
@@ -405,9 +412,16 @@ func (inst *App) renderRevisions(art *artefact, head int) {
 					} else {
 						v.selected = 0
 						// The head moved between turns: written for a
-						// resume now, as a rewind's is.
+						// resume off the render thread, as a rewind's is.
 						if coord := inst.coord; coord != nil {
-							coord.syncArtefactJournal(journalCtx(context.Background()), coord.journalNow(), "", artefactFormRevert)
+							inst.offFrame(func(ctx context.Context) {
+								leave, entered := coord.enterTurn()
+								if !entered {
+									return
+								}
+								defer leave()
+								coord.syncArtefactJournal(journalCtx(ctx), coord.journalNow(), "", artefactFormRevert)
+							})
 						}
 					}
 				}
@@ -492,6 +506,10 @@ func renderDiff(d []linediff.Line) { linediff.New(d).MaxShown(maxDiffShown).Send
 // openArtefactInMdedit hands the artefact to a new mdedit window, as the
 // transcript is handed over (ADR-0265 §SD4).
 func (inst *App) openArtefactInMdedit(text string) {
+	if inst.coord != nil && inst.coord.labelFacts().confined {
+		inst.report(sourceAction, "confined_handover", "Cannot open the artefact in mdedit: this conversation holds confined data that cannot leave unlabelled.", nil)
+		return
+	}
 	if inst.heldByCitations("open the artefact in mdedit", text) {
 		return
 	}
@@ -525,7 +543,7 @@ func (inst *App) openArtefactInMdedit(text string) {
 }
 
 // tipEndorse is the Endorse button's word.
-const tipEndorse = "Record that you reviewed this revision and stand behind it for publishing (ADR-0311): the record names the revision and what changed since you last endorsed one. A later model edit voids it; your own edit does not."
+const tipEndorse = "Record that you reviewed this revision and stand behind it for publishing: the record names the revision and what changed since you last endorsed one. A later model edit voids it; your own edit does not."
 
 // renderEndorse is the deliberate gesture that endorses the artefact's
 // head; it shows whether the head is endorsed.

@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/apps/tally/launchcfg"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingquery"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingsql"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -659,6 +660,15 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			}
 			if kind := analysis.ClassifyStatementKind(sql); kind != analysis.KindReadOnly {
 				err = app.RefuseOperation("the query classifies as " + kind.String() + ", not read-only; this window runs reads only")
+				return
+			}
+			expanded, xerr := ladingsql.Expand(ladingsql.Config{Visibility: ladingsql.VisibleAll{}}, sql)
+			if xerr != nil {
+				err = app.RefuseOperation("the query cannot be expanded for classification: " + xerr.Error())
+				return
+			}
+			if why := checkReadOnlyQuery(expanded); why != "" {
+				err = app.RefuseOperation(why)
 				return
 			}
 			if sql != inst.querySql {

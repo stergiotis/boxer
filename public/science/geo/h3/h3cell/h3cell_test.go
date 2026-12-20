@@ -41,7 +41,7 @@ func TestNotACell(t *testing.T) {
 		_, ok := h3cell.CellString(h)
 		assert.False(t, ok, "%x", h)
 	}
-	for _, text := range []string{"", "0x", "zz", "8628308280fffff", "18928308280fffff0"} {
+	for _, text := range []string{"", "0x", "0X", "0x0X8928308280fffff", "0X0x8928308280fffff", "zz", "8628308280fffff", "18928308280fffff0"} {
 		_, err := h3cell.ParseCellString(text)
 		assert.Error(t, err, text)
 	}

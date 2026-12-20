@@ -282,3 +282,82 @@ func TestHistogramsThatDoNotLineUpDoNotMerge(t *testing.T) {
 	_, err = OfRegionIn(a, image.Rect(0, 0, 2, 1), 5, 1)
 	assert.Error(t, err, "a descending range")
 }
+
+func TestNegativeScalePercentileOrdersByTransformedValue(t *testing.T) {
+	// Stored [1, 2, 3, 4] with Scale=-2, Offset=10 -> values [8, 6, 4, 2], sorted: [2, 4, 6, 8].
+	p, err := imaging.NewPlaneU8(4, 1, []uint8{1, 2, 3, 4})
+	require.NoError(t, err)
+	q, err := p.WithTransform(imaging.ValueTransform{Scale: -2, Offset: 10})
+	require.NoError(t, err)
+	h := Of(q)
+	for _, tc := range []struct {
+		p, want float64
+	}{
+		{0, 2}, {25, 2}, {50, 4}, {75, 6}, {100, 8},
+	} {
+		got, ok := h.Percentile(tc.p)
+		require.True(t, ok, "p=%v", tc.p)
+		assert.Equal(t, tc.want, got, "p=%v", tc.p)
+	}
+	_, ok := h.Percentile(-1)
+	assert.False(t, ok)
+	_, ok = h.Percentile(101)
+	assert.False(t, ok)
+	_, ok = Histogram{}.Percentile(50)
+	assert.False(t, ok)
+
+	// Binned float plane with negative scale: Percentile(p) is ascending in p.
+	fvals := make([]float32, 100)
+	for i := range fvals {
+		fvals[i] = float32(i)
+	}
+	fp, err := imaging.NewPlaneF32(100, 1, fvals)
+	require.NoError(t, err)
+	fq, err := fp.WithTransform(imaging.ValueTransform{Scale: -1, Offset: 100})
+	require.NoError(t, err)
+	fh := Of(fq)
+	lo, ok := fh.Percentile(0)
+	require.True(t, ok)
+	hi, ok := fh.Percentile(100)
+	require.True(t, ok)
+	assert.Equal(t, 1.0, lo)
+	assert.Equal(t, 100.0, hi)
+	p25, ok := fh.Percentile(25)
+	require.True(t, ok)
+	p75, ok := fh.Percentile(75)
+	require.True(t, ok)
+	assert.InDelta(t, 25.0, p25, 1.0)
+	assert.InDelta(t, 75.0, p75, 1.0)
+	assert.Less(t, p25, p75)
+}
+
+func TestBinnedCountsSkipNonFiniteAndClampExtremeValues(t *testing.T) {
+	// Non-finite floats (+Inf, -Inf, NaN) are counted as invalid.
+	f64, err := imaging.NewPlaneF64(5, 1, []float64{math.Inf(-1), 2, math.NaN(), 8, math.Inf(1)})
+	require.NoError(t, err)
+	h := Of(f64)
+	assert.EqualValues(t, 2, h.Valid())
+	assert.EqualValues(t, 3, h.Invalid())
+	lo, hi, ok := h.StoredRange()
+	require.True(t, ok)
+	assert.Equal(t, 2.0, lo)
+	assert.Equal(t, 8.0, hi)
+
+	// Wide float64 span [-1e308, 1e308] does not overflow binHi-binLo.
+	wide, err := imaging.NewPlaneF64(4, 1, []float64{-1e308, -5e307, 5e307, 1e308})
+	require.NoError(t, err)
+	hw := Of(wide)
+	assert.EqualValues(t, 4, hw.Valid())
+	assert.False(t, math.IsInf(hw.BinWidth(), 0))
+	assert.EqualValues(t, 1, hw.Count(0))
+	assert.EqualValues(t, 1, hw.Count(hw.Bins()-1))
+
+	// Values far outside a given [binLo, binHi] clamp to the end bins instead of overflowing int64.
+	huge, err := imaging.NewPlaneF64(3, 1, []float64{-1e300, 0.5, 1e300})
+	require.NoError(t, err)
+	hh, err := OfRegionIn(huge, image.Rect(0, 0, 3, 1), 0, 1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, hh.Valid())
+	assert.EqualValues(t, 1, hh.Count(0))
+	assert.EqualValues(t, 1, hh.Count(hh.Bins()-1))
+}

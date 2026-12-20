@@ -251,11 +251,13 @@ func TestListOperatorsGivesTheDeclarations(t *testing.T) {
 	}
 	assert.Equal(t, []string{"axis-stat", "expr", "gaussian", "median-filter", "standardize"}, ids)
 	g := l.Operators[2]
-	require.Len(t, g.Params, 2)
+	require.Len(t, g.Params, 3)
 	assert.Equal(t, OperatorParam{Name: "sigma", Type: "number", Unit: "px", HasRange: true, Min: 0.1, Max: 64, Default: "1",
 		Doc: g.Params[0].Doc}, g.Params[0])
 	assert.True(t, g.Params[1].Required)
 	assert.Contains(t, g.Params[1].Choices[0], "invalid: ")
+	assert.Equal(t, "invalid", g.Params[2].Name)
+	assert.Equal(t, "propagate", g.Params[2].Default)
 	assert.Contains(t, l.Functions, "where")
 	assert.True(t, l.Operators[0].LeavesInvalidOut)
 }

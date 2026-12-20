@@ -81,15 +81,15 @@ type sectionPlan struct {
 	// keyBase is the key position, within the slot's signature, of the
 	// section's first value column.
 	keyBase int
-	// scalarArgs and containerArgs are key positions into the slot's columns,
-	// in the order the generated DML takes them: BeginAttribute takes the
-	// scalars, AddToContainer/AddToCoContainers one element of each container.
-	scalarArgs    []int
-	containerArgs []int
-	// containerAdd is the DML's per-element append, AddToContainerP for one
-	// container column and AddToCoContainersP for several; "" for a section
-	// with none.
-	containerAdd string
+	// scalarArgs, haContainerArgs, and setContainerArgs are key positions into
+	// the slot's columns, in the order the generated DML takes them:
+	// BeginAttribute takes scalars, AddTo(Co)Container(s)P takes h columns (or m
+	// alone), and AddTo(Co)Set(s)P takes m columns when both h and m exist.
+	scalarArgs       []int
+	haContainerArgs  []int
+	setContainerArgs []int
+	haContainerAdd   string
+	setContainerAdd  string
 	// acceptMask is the section's accepted channels as a bitmask over the
 	// mappingplan channel ordinals — the input to SD5's narrowing step.
 	acceptMask uint32
@@ -213,11 +213,13 @@ func (inst *GoClassBuilder) ComposeCodec(tableName naming.StylableName, tblDesc 
 	if err = emitSlotEnum(b, plan); err != nil {
 		return
 	}
-	if err = emitTagger(b, plan); err != nil {
-		return
-	}
-	if err = emitEncoder(b, plan); err != nil {
-		return
+	if !inst.decoderOnly {
+		if err = emitTagger(b, plan); err != nil {
+			return
+		}
+		if err = emitEncoder(b, plan); err != nil {
+			return
+		}
 	}
 	if inst.encoderOnly {
 		return
@@ -302,10 +304,11 @@ func buildTablePlan(tableName naming.StylableName, tblDesc *common.TableDesc, cl
 			}
 			for _, ci := range sec.ColumnOrder {
 				var col columnPlan
-				col, err = buildColumnPlan(src.ValueColumnNames[ci], src.ValueColumnTypes[ci], src.ValueEncodingHints[ci],
+				c := src.Columns[ci]
+				col, err = buildColumnPlan(c.Name, c.CanonicalType, c.EncodingHints,
 					"scratchTagged"+secPlan.raField)
 				if err != nil {
-					err = eb.Build().Stringer("section", sec.Name).Stringer("column", src.ValueColumnNames[ci]).Errorf("unable to plan the column: %w", err)
+					err = eb.Build().Stringer("section", sec.Name).Stringer("column", c.Name).Errorf("unable to plan the column: %w", err)
 					return nil, err
 				}
 				if col.scratch != "" {
@@ -379,10 +382,10 @@ func ordinalTaggerName(taggerIface string) string {
 // plainHints collects one plain item type's encoding hints in the same
 // declaration order BuildSlotTable collected its names and types.
 func plainHints(tblDesc *common.TableDesc, itemType common.PlainItemTypeE) (hints []encodingaspects.AspectSet) {
-	hints = make([]encodingaspects.AspectSet, 0, len(tblDesc.PlainValuesItemTypes))
-	for i, t := range tblDesc.PlainValuesItemTypes {
-		if t == itemType {
-			hints = append(hints, tblDesc.PlainValuesEncodingHints[i])
+	hints = make([]encodingaspects.AspectSet, 0, len(tblDesc.PlainColumns))
+	for _, c := range tblDesc.PlainColumns {
+		if c.ItemType == itemType {
+			hints = append(hints, c.EncodingHints)
 		}
 	}
 	return
@@ -671,13 +674,17 @@ func emitSlotKeys(b *strings.Builder, plan *tablePlan) (err error) {
 }
 
 func emitSlotEnum(b *strings.Builder, plan *tablePlan) (err error) {
+	backing := "uint8"
+	if len(plan.slots) > 256 {
+		backing = "uint16"
+	}
 	_, err = fmt.Fprintf(b, `
 // %s names the table's tagged slots.
 //
 // They are in slot-table order — by signature, then by first section index —
 // so the ordinals do not depend on map iteration.
-type %s uint8
-`, plan.slotEnum, plan.slotEnum)
+type %s %s
+`, plan.slotEnum, plan.slotEnum, backing)
 	if err != nil {
 		return
 	}

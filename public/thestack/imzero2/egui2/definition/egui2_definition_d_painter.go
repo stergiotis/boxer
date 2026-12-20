@@ -691,19 +691,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
     // with the canvas-local hover, so the Go side anchors zoom without the racy
     // single-slot global r14 pointer.
     if (capture_zoom || capture_scroll) && resp.contains_pointer() {
-        let mut wheel_scroll_x = 0.0f32;
-        let mut wheel_scroll_y = 0.0f32;
-        let mut wheel_zoom = 1.0f32;
-        if capture_zoom {
-            wheel_zoom = ui.input(|inp| inp.zoom_delta());
-        }
-        if capture_scroll {
-            let sd = ui.input(|inp| inp.smooth_scroll_delta);
-            wheel_scroll_x = sd.x;
-            wheel_scroll_y = sd.y;
-            ui.input_mut(|inp| inp.smooth_scroll_delta = egui::Vec2::ZERO);
-        }
-        self.r23_canvas_wheel_push({{Id}}.value(), wheel_scroll_x, wheel_scroll_y, wheel_zoom, hover_x, hover_y);
+        self.capture_hover_wheel(ui, {{Id}}.value(), capture_zoom, capture_scroll, hover_x, hover_y);
     }
     if let Some(op) = opacity {
         painter.set_opacity(op);

@@ -92,7 +92,7 @@ fingerprint() {
         cd "$BOXER_ROOT" || exit 1
         {
             find public/thestack/imzero2/egui2/definition \
-                 public/thestack/imzero2/egui2/driver \
+                 public/thestack/imzero2/egui2/codegen \
                  public/thestack/fffi2/compiletime \
                  -name '*.go' -not -name '*_test.go' -type f
             find "$GO_GEN_REL" -maxdepth 1 -name '*.out.go' -type f
@@ -114,7 +114,7 @@ mkdir -p "$STATE_DIR/_gen" || exit 1
 scratch=$(mktemp -d "$STATE_DIR/run.XXXXXX") || exit 1
 trap 'rm -rf -- "$scratch"' EXIT
 
-# A minimal generator: the egui2 driver alone, rather than all of boxer's
+# A minimal generator: the egui2 codegen package alone, rather than all of boxer's
 # public/app. It lives in the crate's gitignored target/, inside boxer's module
 # so it builds against boxer's working tree; the leading underscore keeps it out
 # of `go build ./...` there. The generator name is pinned to the one public/app
@@ -128,7 +128,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/driver"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/codegen"
 )
 
 func main() {
@@ -136,10 +136,10 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, "usage: gen <rustOutputBasePath> <goOutputBasePath>")
 		os.Exit(2)
 	}
-	driver.CodeGeneratorName = "TheStack (github.com/stergiotis/boxer/public/app)"
-	err := driver.GenerateRustFiles(context.Background(), os.Args[1])
+	codegen.CodeGeneratorName = "TheStack (github.com/stergiotis/boxer/public/app)"
+	err := codegen.GenerateRustFiles(context.Background(), os.Args[1])
 	if err == nil {
-		err = driver.GenerateGoFiles("bindings", os.Args[2])
+		err = codegen.GenerateGoFiles("bindings", os.Args[2])
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)

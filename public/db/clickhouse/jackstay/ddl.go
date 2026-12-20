@@ -3,6 +3,7 @@ package jackstay
 import (
 	"strings"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/gov/datacatalog"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -31,18 +32,7 @@ func QuoteRef(ref datacatalog.TableRef) (quoted string) {
 
 // QuoteString renders s as a single-quoted ClickHouse string literal.
 func QuoteString(s string) (quoted string) {
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('\'')
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if ch == '\'' || ch == '\\' {
-			b.WriteByte('\\')
-		}
-		b.WriteByte(ch)
-	}
-	b.WriteByte('\'')
-	return b.String()
+	return sqlvocab.QuoteString(s)
 }
 
 func CreateDatabaseDDL(name string) (sql string) {

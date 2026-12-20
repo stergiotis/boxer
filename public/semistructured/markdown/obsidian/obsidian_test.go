@@ -799,8 +799,8 @@ func TestFrontmatter_TryGet_Malformed(t *testing.T) {
 	_, pc := renderWithContext(t, allFeatures(), input)
 
 	_, err := TryGetFrontmatter(pc)
-	// goldmark-meta may produce an error or silently handle malformed YAML
-	// depending on the yaml parser — we just verify it doesn't panic
+	// malformed YAML may produce an error or be skipped depending on the
+	// YAML decoder — we just verify it doesn't panic
 	_ = err
 }
 

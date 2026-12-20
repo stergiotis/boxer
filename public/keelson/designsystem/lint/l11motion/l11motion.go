@@ -36,7 +36,6 @@ package l11motion
 import (
 	"go/ast"
 	"go/token"
-	"strings"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -135,21 +134,9 @@ func run(pass *analysis.Pass) (result any, err error) {
 }
 
 func pkgIsAllowlisted(path string) (ok bool) {
-	for _, suffix := range allowlistedPkgPathSuffixes {
-		if strings.HasSuffix(path, suffix) {
-			ok = true
-			return
-		}
-	}
-	return
+	return ignoreann.HasPathSuffix(path, allowlistedPkgPathSuffixes)
 }
 
 func findFile(stack []ast.Node) (file *ast.File) {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if f, ok := stack[i].(*ast.File); ok {
-			file = f
-			return
-		}
-	}
-	return
+	return ignoreann.FindFile(stack)
 }

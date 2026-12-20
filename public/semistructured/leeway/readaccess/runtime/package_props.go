@@ -9,7 +9,7 @@ var PackageProps = packageprops.Props{
 	WASMWASI:         packageprops.WASMUnknown,
 	WASMJS:           packageprops.WASMUnknown,
 	WASMFreestanding: packageprops.WASMUnknown,
-	Stability:        packageprops.StabilityStable,
+	Stability:        packageprops.StabilityExperimental,
 }
 
 func init() {

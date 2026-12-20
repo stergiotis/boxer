@@ -26,6 +26,7 @@ disagrees with a linked document, the linked document wins.
 | Write Go in the house style | [CODINGSTANDARDS.md](./CODINGSTANDARDS.md) |
 | Understand CI, lint, governance, and supply-chain gates | [doc/ENGINEERING_PRACTICES.md](./doc/ENGINEERING_PRACTICES.md) |
 | Write or edit a doc or ADR | [doc/DOCUMENTATION_STANDARD.md](./doc/DOCUMENTATION_STANDARD.md) |
+| Revise or audit existing Markdown docs | [doc/skills/doc-revision/SKILL.md](./doc/skills/doc-revision/SKILL.md) |
 | Read architectural decisions | [doc/adr/](./doc/adr/) — [INDEX.md](./doc/adr/INDEX.md) lists every ADR and status |
 | Read background research (surveys, benchmarks, costed options) | [doc/adr-background-work/](./doc/adr-background-work/) |
 | Run a repeatable measurement trial | [doc/trials/](./doc/trials/) |
@@ -39,6 +40,9 @@ disagrees with a linked document, the linked document wins.
 | Surface app errors/warnings (`keelson('app_problems')`, status chip) | [ADR-0413](./doc/adr/0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md) and the `problems` package doc |
 | Push unsolicited notifications from apps/services to a conversation | [doc/howto/app-notifications.md](./doc/howto/app-notifications.md) |
 | Delegate work from chat to a fresh subrun sharing artefacts | [doc/howto/subruns.md](./doc/howto/subruns.md) |
+| Author a chatlet or embedded chat pane | [doc/howto/chatlet-authoring.md](./doc/howto/chatlet-authoring.md) |
+| Expose an app's operations catalog and direct tools | [doc/howto/app-operations-and-direct-tools.md](./doc/howto/app-operations-and-direct-tools.md) |
+| Configure near/far model lanes and lane migration | [doc/howto/dual-lane-and-migration.md](./doc/howto/dual-lane-and-migration.md) |
 | Keep a conversation's state on a local model server (names, states, re-read counts) | [doc/howto/model-server-conversation-state.md](./doc/howto/model-server-conversation-state.md) |
 | Run a streaming ingestion processor (`stevedore`) | [doc/howto/stevedore-processors.md](./doc/howto/stevedore-processors.md) |
 | Expose an app-computed table to SQL without persisting it | [doc/howto/adhoc-datasets.md](./doc/howto/adhoc-datasets.md) |
@@ -62,8 +66,10 @@ disagrees with a linked document, the linked document wins.
 ## Build and test
 
 **Always pass `./tags`**, even though [`./tags`](./tags) has been empty since
-ADR-0212 retired the last build tag. Reading the file keeps local commands
-aligned with CI if a tag is added later:
+ADR-0212 retired the last default build tag. Reading the file keeps local
+commands aligned with CI if a default tag is added later (opt-in feature tags
+such as `boxer_unattended` — ADR-0298 — are compiled and tested explicitly
+when exercising unattended mode):
 
 ```sh
 go test  -tags="$(cat ./tags)" ./...

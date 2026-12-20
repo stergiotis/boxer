@@ -3,7 +3,35 @@ package persiststore
 import (
 	"errors"
 	"strings"
+
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 )
+
+// ownerSymbolValueCol is the quoted physical value column of the symbol
+// section carrying Owner.AppId, derived from the generated PersistComponentSQL
+// so it stays in lockstep with schema regeneration without hardcoding a
+// physical column literal.
+var ownerSymbolValueCol = func() string {
+	for _, f := range PersistComponentSQL.Kinds["Owner"].Fields {
+		if f.GoField != "AppId" {
+			continue
+		}
+		if start := strings.IndexByte(f.Expr, '"'); start >= 0 {
+			if end := strings.IndexByte(f.Expr[start+1:], '"'); end >= 0 {
+				return f.Expr[start : start+1+end+1]
+			}
+		}
+	}
+	panic("persiststore: Owner.AppId physical column missing from PersistComponentSQL")
+}()
+
+// OwnerAppPredicate returns a ClickHouse ExtraPredicate for ScanLiveOwner that
+// pre-filters rows to those whose symbol values contain appId. Callers still
+// check ent.Owner.Val.AppId == appId in Go for exactness, while avoiding full
+// scans across all other apps' persisted state (including KindUnknown rows).
+func OwnerAppPredicate(appId string) string {
+	return "has(" + ownerSymbolValueCol + ", " + sqlvocab.QuoteString(appId) + ")"
+}
 
 // The kinds of state the table holds, as the manager names them (ADR-0185
 // §SD1): keelson('app_state') shows them and runtime.appstate.delete takes

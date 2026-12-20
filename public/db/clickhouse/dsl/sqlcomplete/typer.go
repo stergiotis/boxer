@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chtype"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/highlight"
 )
 
@@ -102,7 +103,7 @@ func (inst *Typer) compute(expr string, depth int) (t chtype.Type, ok bool) {
 		if !baseOk {
 			return
 		}
-		return elementType(base, []string{unquote(spans[i+1].Text)})
+		return elementType(base, []string{nanopass.DecodeIdentifier(spans[i+1].Text)})
 	}
 	return
 }
@@ -112,12 +113,18 @@ func (inst *Typer) typeOfAtom(s highlight.Span, expr string, depth int) (t chtyp
 	case highlight.CatStringLit:
 		return chtype.Type{Name: "String"}, true
 	case highlight.CatNumberLit:
+		switch strings.ToUpper(s.Text) {
+		case "TRUE", "FALSE":
+			return chtype.Type{Name: "Bool"}, true
+		case "INF", "INFINITY", "NAN":
+			return chtype.Type{Name: "Float64"}, true
+		}
 		return numericType(s.Text), true
 	}
 	if !isNameable(s) {
 		return
 	}
-	name := unquote(s.Text)
+	name := nanopass.DecodeIdentifier(s.Text)
 	switch strings.ToUpper(name) {
 	case "NULL":
 		return chtype.Type{Name: "Nullable", Args: []chtype.Arg{{Type: &chtype.Type{Name: "Nothing"}}}}, true

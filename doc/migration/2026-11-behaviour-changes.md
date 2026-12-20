@@ -113,14 +113,12 @@ relied on the old behaviour.
   on new rows. An `llm.JournalCheckerI` of a module's own takes the call's
   lane as a sixth argument and must hold the call to the lane its request
   entry records
-  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
-  (proposed) §SD3, §SD9).
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) §SD3, §SD9).
 - **Task events carry notifications.** A task's event subject also
   announces an app's notification: `agent.Event.Kind` is
   `EventKindNotification` there and empty for a change. A coordinator that
   reads every event as a resource change switches on the kind
-  ([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)
-  (proposed) §SD6).
+  ([ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) §SD6).
 - **Panics returned by `task.Run`.** `Run` and `RunToCompletion` return a
   panic in the work as an error instead of re-raising it (ADR-0386 SD3).
 - **Writes at stop.** Store and facts writes take the caller's context, so a
@@ -153,8 +151,7 @@ relied on the old behaviour.
   that read only its own publications at TLP:CLEAR. A module that decides
   where a result may be written by it asks `Sealed` instead; one that
   labels its outcome keeps `Confined`
-  ([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md),
-  proposed, section of 2026-11-23 on reading back).
+  ([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md), section of 2026-11-23 on reading back).
 - **A bundle is a task's own clear work only when its publisher asserts
   so.** An app that publishes a table for a task sets `FromNothingSealed`
   on the bundle (`playground.BundleSpec`, `adhocdata.BundleProvenance`)
@@ -215,8 +212,7 @@ relied on the old behaviour.
   request entry that names a lane; the table's columns are unchanged and its
   stamp's vocabulary hash moves. An entry written before carries no such
   component and keeps its canonical form
-  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md)
-  (proposed) §SD9).
+  ([ADR-0410](../adr/0410-two-model-lanes-near-and-far-each-a-whole-route-chosen-per-call-by-a-pin-or-a-registered-rule.md) §SD9).
 
   contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentry_ddl_clickhouse.out.sql
 - **A reply entry keeps its reasoning.** The journal's vault gains a
@@ -224,15 +220,13 @@ relied on the old behaviour.
   only where there is any; the vault table's columns are unchanged and its
   stamp's vocabulary hash moves. An entry without reasoning carries no such
   component and keeps its canonical form
-  ([ADR-0426](../adr/0426-reasoning-kept-in-the-journal-and-sent-back.md)
-  (proposed) §SD1).
+  ([ADR-0426](../adr/0426-reasoning-kept-in-the-journal-and-sent-back.md) §SD1).
 
   contract: ddl/public/keelson/runtime/agentrun/agentrunstore/agentrunentryvault_ddl_clickhouse.out.sql
 - **A run row may name its parent.** The journal's run table gains two
   columns, a sub-run's parent run and the call that started it, written
   only on a sub-run's row
-  ([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
-  (proposed) §SD2); a run without a parent keeps the seed its chain was
+  ([ADR-0412](../adr/0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) §SD2); a run without a parent keeps the seed its chain was
   computed over. A table created before is migratable: `schema apply
   --alter` adds the columns.
 

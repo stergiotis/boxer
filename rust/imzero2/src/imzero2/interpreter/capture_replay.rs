@@ -23,7 +23,6 @@ use crate::imzero2::text_edit_highlight;
 struct SavedLiveState<'a> {
     r0_atoms: egui::Atoms<'a>,
     r1_widget_text: egui::WidgetText,
-    r5_id_set: roaring::RoaringTreemap,
     r7_ids: Vec<u64>,
     r7_responses: Vec<ResponseFlags>,
     r9_u64_ids: Vec<u64>,
@@ -99,11 +98,13 @@ struct SavedLiveState<'a> {
     message_func_proc_ids_raw: Vec<u32>,
     text_edit_pending_no_wrap: bool,
     text_edit_pending_report_cursor: bool,
+    text_edit_pending_report_rects: bool,
     text_edit_pending_capture_tab: bool,
     text_edit_pending_capture_keys: u64,
     text_edit_pending_capture_chords: (u64, u8),
     scratch_open_binding_id: u64,
     scratch_window_maximized: bool,
+    shell_chords: u64,
     r27_work_rect: egui::Rect,
     r11_color32: egui::Color32,
     r8_response_flags_filter: ResponseFlags,
@@ -116,10 +117,14 @@ struct SavedLiveState<'a> {
     animation_freeze: bool,
     last_interpret_us: u32,
     last_pass_nr: u64,
+    paint_vertices: u64,
+    paint_skipped: u32,
     read_blocked_ns: u64,
-    window_open_bindings: std::collections::HashMap<u64, bool>,
+    a11y_lists: Vec<crate::imzero2::a11y::ListFrame>,
     width_epochs: std::collections::HashMap<u64, u32>,
+    width_epoch_last_used: std::collections::HashMap<u64, u64>,
     dock_states: std::collections::HashMap<u64, egui_dock::DockState<u64>>,
+    dock_state_last_used: std::collections::HashMap<u64, u64>,
     link_zones: Vec<LinkZone>,
 }
 
@@ -225,7 +230,6 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         SavedLiveState {
             r0_atoms: std::mem::take(&mut self.r0_atoms),
             r1_widget_text: std::mem::take(&mut self.r1_widget_text),
-            r5_id_set: std::mem::take(&mut self.r5_id_set),
             r7_ids: std::mem::take(&mut self.r7_ids),
             r7_responses: std::mem::take(&mut self.r7_responses),
             r9_u64_ids: std::mem::take(&mut self.r9_u64_ids),
@@ -301,14 +305,24 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
             message_offsets: std::mem::take(&mut self.message_offsets),
             message_lengths: std::mem::take(&mut self.message_lengths),
             message_func_proc_ids_raw: std::mem::take(&mut self.message_func_proc_ids_raw),
-            text_edit_pending_no_wrap: self.text_edit_pending_no_wrap,
-            text_edit_pending_report_cursor: self.text_edit_pending_report_cursor,
-            text_edit_pending_capture_tab: self.text_edit_pending_capture_tab,
-            text_edit_pending_capture_keys: self.text_edit_pending_capture_keys,
-            text_edit_pending_capture_chords: self.text_edit_pending_capture_chords,
-            scratch_open_binding_id: self.scratch_open_binding_id,
-            scratch_window_maximized: self.scratch_window_maximized,
-            r27_work_rect: self.r27_work_rect,
+            text_edit_pending_no_wrap: std::mem::take(&mut self.text_edit_pending_no_wrap),
+            text_edit_pending_report_cursor: std::mem::take(
+                &mut self.text_edit_pending_report_cursor,
+            ),
+            text_edit_pending_report_rects: std::mem::take(
+                &mut self.text_edit_pending_report_rects,
+            ),
+            text_edit_pending_capture_tab: std::mem::take(&mut self.text_edit_pending_capture_tab),
+            text_edit_pending_capture_keys: std::mem::take(
+                &mut self.text_edit_pending_capture_keys,
+            ),
+            text_edit_pending_capture_chords: std::mem::take(
+                &mut self.text_edit_pending_capture_chords,
+            ),
+            scratch_open_binding_id: std::mem::take(&mut self.scratch_open_binding_id),
+            scratch_window_maximized: std::mem::take(&mut self.scratch_window_maximized),
+            shell_chords: std::mem::take(&mut self.shell_chords),
+            r27_work_rect: std::mem::replace(&mut self.r27_work_rect, egui::Rect::NAN),
             r11_color32: self.r11_color32,
             r8_response_flags_filter: self.r8_response_flags_filter,
             last_good_func_proc_id_raw: self.last_good_func_proc_id_raw,
@@ -320,10 +334,14 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
             animation_freeze: self.animation_freeze,
             last_interpret_us: self.last_interpret_us,
             last_pass_nr: self.last_pass_nr,
+            paint_vertices: std::mem::take(&mut self.paint_vertices),
+            paint_skipped: std::mem::take(&mut self.paint_skipped),
             read_blocked_ns: self.read_blocked_ns,
-            window_open_bindings: self.window_open_bindings.clone(),
+            a11y_lists: std::mem::take(&mut self.a11y_lists),
             width_epochs: self.width_epochs.clone(),
+            width_epoch_last_used: self.width_epoch_last_used.clone(),
             dock_states: self.dock_states.clone(),
+            dock_state_last_used: self.dock_state_last_used.clone(),
             link_zones,
         }
     }
@@ -332,7 +350,6 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
     fn restore_live_state(&mut self, s: SavedLiveState<'a>) -> Vec<LinkZone> {
         self.r0_atoms = s.r0_atoms;
         self.r1_widget_text = s.r1_widget_text;
-        self.r5_id_set = s.r5_id_set;
         self.r7_ids = s.r7_ids;
         self.r7_responses = s.r7_responses;
         self.r9_u64_ids = s.r9_u64_ids;
@@ -408,11 +425,13 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.message_func_proc_ids_raw = s.message_func_proc_ids_raw;
         self.text_edit_pending_no_wrap = s.text_edit_pending_no_wrap;
         self.text_edit_pending_report_cursor = s.text_edit_pending_report_cursor;
+        self.text_edit_pending_report_rects = s.text_edit_pending_report_rects;
         self.text_edit_pending_capture_tab = s.text_edit_pending_capture_tab;
         self.text_edit_pending_capture_keys = s.text_edit_pending_capture_keys;
         self.text_edit_pending_capture_chords = s.text_edit_pending_capture_chords;
         self.scratch_open_binding_id = s.scratch_open_binding_id;
         self.scratch_window_maximized = s.scratch_window_maximized;
+        self.shell_chords = s.shell_chords;
         self.r27_work_rect = s.r27_work_rect;
         self.r11_color32 = s.r11_color32;
         self.r8_response_flags_filter = s.r8_response_flags_filter;
@@ -425,10 +444,14 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.animation_freeze = s.animation_freeze;
         self.last_interpret_us = s.last_interpret_us;
         self.last_pass_nr = s.last_pass_nr;
+        self.paint_vertices = s.paint_vertices;
+        self.paint_skipped = s.paint_skipped;
         self.read_blocked_ns = s.read_blocked_ns;
-        self.window_open_bindings = s.window_open_bindings;
+        self.a11y_lists = s.a11y_lists;
         self.width_epochs = s.width_epochs;
+        self.width_epoch_last_used = s.width_epoch_last_used;
         self.dock_states = s.dock_states;
+        self.dock_state_last_used = s.dock_state_last_used;
         self.link_zones
             .lock()
             .map(|mut z| std::mem::replace(&mut *z, s.link_zones))

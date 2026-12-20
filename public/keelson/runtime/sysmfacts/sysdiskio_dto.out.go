@@ -318,6 +318,7 @@ func sysDiskIoReadRow[
 	u8ArrayAttrs U8ArrayAttrs,
 	u8ArrayMembs U8ArrayMembs,
 ) (row SysDiskIo, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -353,6 +354,8 @@ func sysDiskIoReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmDiskIoHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmDiskIoHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -361,6 +364,8 @@ func sysDiskIoReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbolArray. ---
 	var symbolArrayNameSlice []string
@@ -461,6 +466,9 @@ func sysDiskIoReadRow[
 	if u8ArrayBusyPercentSlice != nil {
 		row.BusyPercent = u8ArrayBusyPercentSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return SysDiskIo{}, false, nil
 	}
 	return
 }

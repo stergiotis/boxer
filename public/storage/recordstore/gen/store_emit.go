@@ -63,7 +63,8 @@ type emitter struct {
 	stampLaneAsData bool
 	// cas is the in-place-rewritable component set of an Input.Cas store,
 	// nil otherwise.
-	cas []casComponent
+	cas      []casComponent
+	casPlain []casPlainField
 	// registryIds is set when the configured wrapper's ids are globally
 	// unique (a caller-assigned registry snapshot) rather than per-plan
 	// declaration order — it selects the emitted <Store>MembershipIds doc
@@ -154,6 +155,7 @@ type storeComponent struct {
 	presence   string
 	validator  string
 	projection string
+	fields     []readback.FieldExpr
 	// bag marks a component with a tuple field (ADR-0326). Its Filter
 	// renders the tuple by ReadRow's claim rule, so it has Scan verbs; it
 	// has no Projection, so it stays out of the componentsql Set, and no
@@ -384,11 +386,20 @@ func (inst Input) emitStore(ir *common.IntermediateTableRepresentation, conv com
 	}
 
 	var cas []casComponent
+	var casPlain []casPlainField
 	if inst.Cas {
-		cas, err = inst.casComponents(comps, info)
+		if inst.CasModePlain {
+			casPlain, err = inst.casPlainFields(model)
+		} else {
+			cas, err = inst.casComponents(comps, info)
+		}
 		if err != nil {
 			return
 		}
+	}
+	views, err := inst.resolveViews(comps, model)
+	if err != nil {
+		return
 	}
 	for _, sc := range comps {
 		if len(sc.ids) == 0 {
@@ -399,7 +410,7 @@ func (inst Input) emitStore(ir *common.IntermediateTableRepresentation, conv com
 		}
 		vocab[sc.Kind] = sc.ids
 	}
-	em := emitter{Input: inst, keyGoType: model.key.goType, orderGoType: model.order.goType, cas: cas,
+	em := emitter{Input: inst, keyGoType: model.key.goType, orderGoType: model.order.goType, cas: cas, casPlain: casPlain,
 		model: model, hasComps: len(comps) > 0,
 		stampLane: stampLane, stampLaneAsData: stampLaneAsData,
 		registryIds: hasIdSrc && idSrc.GloballyUniqueIds(), comps: comps, vaultPlans: vaultPlans}
@@ -421,9 +432,10 @@ func (inst Input) emitStore(ir *common.IntermediateTableRepresentation, conv com
 		em.emitMintKey(&sb)
 	}
 	if inst.Cas {
-		em.emitCas(&sb, cas)
+		em.emitCas(&sb, cas, casPlain)
 	}
 	em.emitComponentSQL(&sb, comps)
+	em.emitViews(&sb, views)
 	em.emitDecode(&sb, comps, stateView)
 
 	raw := []byte(sb.String())
@@ -743,7 +755,9 @@ func (inst emitter) dmlChain(lifecycleExpr, envVar string) string {
 // FullCodecs needs the exported control set for <Kind>BuildEntities, so
 // either one keeps the control surface exported and the store drives it by
 // plain method calls.
-func (inst Input) privateControl() bool { return !inst.Flat && !inst.FullCodecs }
+func (inst Input) privateControl() bool {
+	return !inst.Flat && !inst.FullCodecs && inst.SharedDML == nil
+}
 
 // ctrlCall renders a call to an entity control method (frame lifecycle,
 // record drain, plain setters): a plain method call when the control
@@ -893,6 +907,7 @@ func classifyComponent(plan *mappingplan.Plan, info *readback.InformationRetriev
 	sc.presence = artefacts.Presence
 	sc.validator = artefacts.Validator
 	sc.projection = artefacts.Projection
+	sc.fields = artefacts.Fields
 	return
 }
 
@@ -989,7 +1004,14 @@ func sortedIdNames(ids map[string]uint64) []string {
 
 // --- emission helpers. The emitted shapes mirror example/device_store.go. ---
 
-func (inst Input) dmlType() string { return "InEntity" + upperFirst(inst.TableName) + "Table" }
+func (inst Input) dmlStylable() string {
+	if inst.SharedDML != nil {
+		return upperFirst(inst.SharedDML.Stylable)
+	}
+	return upperFirst(inst.TableName) + "Table"
+}
+
+func (inst Input) dmlType() string { return "InEntity" + inst.dmlStylable() }
 
 // raPrefix is the generated read-access class prefix. It encodes the
 // StylableName the RA package was generated under — this generator's own
@@ -1013,6 +1035,14 @@ func (inst Input) builderType() string     { return inst.StoreName + "EntityBuil
 func (inst Input) cacheType() string       { return inst.StoreName + "Cache" }
 func (inst Input) cacheConfigType() string { return inst.StoreName + "CacheConfig" }
 
+// needsLowlevel reports whether the store emits any file under internal/lowlevel.
+func (inst Input) needsLowlevel() bool {
+	if inst.Flat {
+		return false
+	}
+	return inst.SharedDML == nil || inst.SharedRA == nil
+}
+
 // lowQ qualifies emitted-scaffolding references from the store file:
 // empty in the Flat layout, "lowlevel." otherwise.
 func (inst Input) lowQ() string {
@@ -1020,6 +1050,15 @@ func (inst Input) lowQ() string {
 		return ""
 	}
 	return "lowlevel."
+}
+
+// dmlQ qualifies DML references, which part company with lowQ once SharedDML
+// binds a package of their own.
+func (inst Input) dmlQ() string {
+	if inst.SharedDML != nil {
+		return inst.SharedDML.Package + "."
+	}
+	return inst.lowQ()
 }
 
 // raQ qualifies read-access references, which part company with lowQ once
@@ -1061,7 +1100,7 @@ func (inst emitter) emitStoreHeader(sb *strings.Builder, key, order, lifecycle e
 	if inst.CanonWire {
 		p("\t%q", "io")
 	}
-	if casNeedsHex(inst.cas) {
+	if casNeedsHex(inst.cas, inst.casPlain) {
 		p("\t%q", "encoding/hex")
 	}
 	if !inst.ExternallyProvisioned {
@@ -1082,7 +1121,7 @@ func (inst emitter) emitStoreHeader(sb *strings.Builder, key, order, lifecycle e
 	p("\t%q", "github.com/apache/arrow-go/v18/arrow/memory")
 	p("\t%q", "github.com/rs/zerolog/log")
 	p("\t%q", "github.com/stergiotis/boxer/public/caching")
-	if inst.keyGoType == "string" || casNeedsMarshalling(inst.cas) {
+	if inst.keyGoType == "string" || casNeedsMarshalling(inst.cas, inst.casPlain) {
 		p("\t%q", "github.com/stergiotis/boxer/public/db/clickhouse/dsl/marshalling")
 	}
 	p("\t%q", "github.com/stergiotis/boxer/public/functional")
@@ -1102,9 +1141,6 @@ func (inst emitter) emitStoreHeader(sb *strings.Builder, key, order, lifecycle e
 	// The entity builder always holds the deferred buffer: Commit flushes it
 	// and Raw marks it, whether or not any component is bound.
 	p("\tdmlruntime %q", "github.com/stergiotis/boxer/public/semistructured/leeway/dml/runtime")
-	if inst.CanonWire {
-		p("\traruntime %q", "github.com/stergiotis/boxer/public/semistructured/leeway/readaccess/runtime")
-	}
 	p("\t%q", "github.com/stergiotis/boxer/public/storage/recordstore")
 	if inst.evidenceVerbs() {
 		p("\t%q", "github.com/stergiotis/boxer/public/storage/recordstore/evidence")
@@ -1112,10 +1148,13 @@ func (inst emitter) emitStoreHeader(sb *strings.Builder, key, order, lifecycle e
 	if inst.Cas {
 		p("\t%q", "github.com/stergiotis/boxer/public/storage/recordstore/rowcas")
 	}
-	if !inst.Flat {
+	if inst.needsLowlevel() {
 		p("\t%q", inst.ImportPath+"/internal/lowlevel")
 	}
-	if inst.SharedRA != nil {
+	if inst.SharedDML != nil {
+		p("\t%q", inst.SharedDML.ImportPath)
+	}
+	if inst.SharedRA != nil && (inst.SharedDML == nil || inst.SharedRA.ImportPath != inst.SharedDML.ImportPath) {
 		p("\t%q", inst.SharedRA.ImportPath)
 	}
 	if inst.ReadTableDefault != nil {
@@ -1149,7 +1188,7 @@ func (inst emitter) emitStoreHeader(sb *strings.Builder, key, order, lifecycle e
 	if inst.model.revision != nil {
 		p("\t%sColRevision = `\"%s\"`", inst.StoreName, inst.model.revision.physical)
 	}
-	if inst.passthroughCols {
+	if inst.passthroughCols || (inst.Cas && inst.CasModePlain) {
 		for _, c := range inst.model.passthrough {
 			if c.revision {
 				continue
@@ -1172,7 +1211,7 @@ func (inst emitter) emitStoreHeader(sb *strings.Builder, key, order, lifecycle e
 	// the result's columns by name rather than by position.
 	p("// %sReadSchema is the generated Arrow schema the read-access readers", inst.TableName)
 	p("// were built against; their default column indices are positions in it.")
-	p("var %sReadSchema = %sCreateSchema%sTable()", inst.TableName, inst.lowQ(), upperFirst(inst.TableName))
+	p("var %sReadSchema = %sCreateSchema%s()", inst.TableName, inst.dmlQ(), inst.dmlStylable())
 	p("")
 	p("// %sRecordSchema is the Arrow schema of this store's records: the one", inst.StoreName)
 	p("// a Flush hands an executor, and the one Decode%sRecord's readers", inst.StoreName)
@@ -1328,6 +1367,12 @@ func (inst emitter) emitStoreType(sb *strings.Builder) {
 		p("\t// CREATE TABLE at EnsureTable time — the escape hatch for clauses")
 		p("\t// the generation-time table options do not carry.")
 		p("\tDDLTail string")
+		p("\t// TableClauses is an optional intra-CREATE TABLE suffix placed ahead")
+		p("\t// of the schema-stamp COMMENT clause at EnsureTable time.")
+		p("\tTableClauses string")
+		p("\t// PostCreateStatements are standalone DDL statements (views,")
+		p("\t// dictionaries, etc.) executed one-by-one after CREATE TABLE.")
+		p("\tPostCreateStatements []string")
 	}
 	// Stamping is ADR-0112 M1; the lane-hygiene panic is its SD2, the
 	// ordered flush its SD5.
@@ -1420,7 +1465,7 @@ func (inst emitter) emitStoreType(sb *strings.Builder) {
 	p("\texec recordstore.ExecutorI")
 	p("\talloc memory.Allocator")
 	p("\tcfg %sStoreConfig", inst.StoreName)
-	p("\tdml *%s%s", inst.lowQ(), inst.dmlType())
+	p("\tdml *%s%s", inst.dmlQ(), inst.dmlType())
 	p("\tbuffered int")
 	p("\t// pending holds the transferred inserts the server has not")
 	p("\t// acknowledged, oldest first; Flush ships them in order, each alone")
@@ -1522,7 +1567,7 @@ func (inst emitter) emitStoreType(sb *strings.Builder) {
 	p("\tif alloc == nil {")
 	p("\t\talloc = memory.NewGoAllocator()")
 	p("\t}")
-	p("\tinst = &%s{exec: exec, alloc: alloc, cfg: cfg, dml: %sNew%s(alloc, 64), dirty: make(map[%s]struct{}), stampers: cfg.Stampers}", inst.storeType(), inst.lowQ(), inst.dmlType(), inst.keyGoType)
+	p("\tinst = &%s{exec: exec, alloc: alloc, cfg: cfg, dml: %sNew%s(alloc, 64), dirty: make(map[%s]struct{}), stampers: cfg.Stampers}", inst.storeType(), inst.dmlQ(), inst.dmlType(), inst.keyGoType)
 	p("\treturn")
 	p("}")
 	p("")
@@ -1649,8 +1694,9 @@ func (inst emitter) emitStoreType(sb *strings.Builder) {
 		p("\t\terr = eh.Errorf(\"ensure table %%s: %%w\", inst.writeTable(), err)")
 		p("\t\treturn")
 		p("\t}")
-		p("\t// The tail goes in ahead of the stamp's COMMENT clause, which")
+		p("\t// Intra-table clauses go ahead of the stamp's COMMENT clause, which")
 		p("\t// ClickHouse wants last.")
+		p("\tstmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)")
 		p("\tstmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)")
 		if inst.Cas {
 			p("\t// A table created before the block-position settings gains them;")
@@ -1658,6 +1704,11 @@ func (inst emitter) emitStoreType(sb *strings.Builder) {
 			p("\t// table admits (rowcas).")
 			p("\tstmts = append(stmts, rowcas.AlterTableSettingsSQL(inst.writeTable()))")
 		}
+		p("\tfor _, post := range inst.cfg.PostCreateStatements {")
+		p("\t\tif post != \"\" {")
+		p("\t\t\tstmts = append(stmts, post)")
+		p("\t\t}")
+		p("\t}")
 		p("\tfor _, sql := range stmts {")
 		p("\t\terr = inst.exec.Exec(ctx, sql)")
 		p("\t\tif err != nil {")
@@ -1922,14 +1973,20 @@ func (inst emitter) emitBuilder(sb *strings.Builder, comps []storeComponent, sta
 	if inst.Contributions {
 		inst.emitContributions(p)
 	}
-	p("// Raw exposes the underlying DML entity for direct attribute")
-	p("// manipulation within the same entity frame.%s", map[bool]string{true: "", false: " The type lives in"}[inst.Flat])
-	if !inst.Flat {
-		p("// internal/lowlevel: callers outside the generated package hold the")
-		p("// returned value by inference (raw := b.Raw()) and chain its")
-		p("// methods, but cannot name the type in their own signatures.")
+	if inst.SharedDML != nil {
+		p("// Raw exposes the underlying shared DML entity for direct attribute")
+		p("// manipulation within the same entity frame. Entity-frame control")
+		p("// methods on the shared builder are guarded by gov codelint (CS022).")
+	} else {
+		p("// Raw exposes the underlying DML entity for direct attribute")
+		p("// manipulation within the same entity frame.%s", map[bool]string{true: "", false: " The type lives in"}[inst.Flat])
+		if !inst.Flat {
+			p("// internal/lowlevel: callers outside the generated package hold the")
+			p("// returned value by inference (raw := b.Raw()) and chain its")
+			p("// methods, but cannot name the type in their own signatures.")
+		}
 	}
-	p("func (inst *%s) Raw() *%s%s {", inst.builderType(), inst.lowQ(), inst.dmlType())
+	p("func (inst *%s) Raw() *%s%s {", inst.builderType(), inst.dmlQ(), inst.dmlType())
 	p("\tif err := inst.buf.MarkRaw(); err != nil {")
 	p("\t\tinst.store.dml.AppendError(err)")
 	p("\t}")
@@ -2590,6 +2647,7 @@ func (inst emitter) emitQueryVerbs(sb *strings.Builder, comps []storeComponent, 
 	p("const (")
 	for _, c := range comps {
 		p("\t%sScan%sFilter = %q", inst.TableName, c.Kind, c.filter)
+		p("\t%sScan%sFilter = %sScan%sFilter", inst.StoreName, c.Kind, inst.TableName, c.Kind)
 	}
 	p(")")
 	p("")
@@ -2965,6 +3023,13 @@ func (inst emitter) emitComponentSQL(sb *strings.Builder, comps []storeComponent
 		p("\t\t\tValidator:  %q,", c.validator)
 		p("\t\t\tFilter:     %sScan%sFilter,", inst.TableName, c.Kind)
 		p("\t\t\tProjection: %q,", c.projection)
+		if len(c.fields) > 0 {
+			p("\t\t\tFields: []componentsql.FieldExpr{")
+			for _, f := range c.fields {
+				p("\t\t\t\t{GoField: %q, SQLType: %q, Expr: %q, Nullable: %t},", f.GoField, f.SQLType, f.Expr, f.Nullable)
+			}
+			p("\t\t\t},")
+		}
 		p("\t\t},")
 	}
 	p("\t},")
@@ -3426,7 +3491,7 @@ func (inst emitter) emitContributions(p func(string, ...any)) {
 		p("// Contribute%s has fn write kind's attributes into the open entity's", method)
 		p("// %s section when Commit flushes it, with the section's frame open and", name)
 		p("// shared with the components; fn must not close the section.")
-		p("func (inst *%s) Contribute%s(kind string, fn func(sec *%sInEntity%sTableSection%s) error) *%s {", inst.builderType(), method, inst.lowQ(), upperFirst(inst.TableName), method, inst.builderType())
+		p("func (inst *%s) Contribute%s(kind string, fn func(sec *%s%sSection%s) error) *%s {", inst.builderType(), method, inst.dmlQ(), inst.dmlType(), method, inst.builderType())
 		p("\tinst.buf.Enqueue(%q, kind, func() error { return fn(inst.store.dml.GetSection%s()) })", name, method)
 		p("\treturn inst")
 		p("}")

@@ -28,6 +28,10 @@ func (inst *Service) mark(msg *app.Msg) (rep wireCallReply) {
 	}
 	rep.Ok = true
 	verb := strings.TrimPrefix(msg.Subject, SubjectPrefix)
+	if why := inst.verifyIntentFields(string(msg.Sender), req.ModelCall, req.Journal, req.Key); why != "" {
+		rep.Outcome = wireOutcomeOf(phaseOutcome(opwire.PhaseRefused, why), "", "")
+		return
+	}
 	inst.mu.Lock()
 	t, out, ok := inst.resolve(req.Handle, msg)
 	if !ok {

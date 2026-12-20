@@ -17,6 +17,8 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+const maxEstimatedLOC = 10_000_000
+
 func NewCliCommands() []*cli.Command {
 	var universal *cli2.UniversalCliFormatter
 	{
@@ -34,7 +36,7 @@ func NewCliCommands() []*cli.Command {
 			Commands: []*cli.Command{
 				{
 					Name:  "codelocations",
-					Usage: "read text from stdin and list the distinct file:line code locations it mentions",
+					Usage: "read a Go execution trace from stdin and list the distinct file:line code locations it mentions",
 					Flags: slices.Concat(universalFlags, []cli.Flag{
 						&cli.BoolFlag{
 							Name: "sort",
@@ -53,14 +55,37 @@ func NewCliCommands() []*cli.Command {
 						},
 					}),
 					Action: func(ctx context.Context, cmd *cli.Command) error {
-						estLoc := int(cmd.Uint64("estimatedLOC"))
-						u := NewTraceUtils()
+						rawEst := cmd.Uint64("estimatedLOC")
+						if rawEst > maxEstimatedLOC {
+							rawEst = maxEstimatedLOC
+						}
+						estLoc := int(rawEst)
 						files := make([]string, 0, estLoc)
 						lines := make([]uint64, 0, estLoc)
 						dedup := containers.NewHashSet[string](estLoc)
-						for file, line := range u.IterateCodeLocations(os.Stdin, dedup) {
-							files = append(files, file)
-							lines = append(lines, line)
+						for loc, err := range IterateCodeLocations(os.Stdin, dedup) {
+							if err != nil {
+								return eh.Errorf("unable to read execution trace: %w", err)
+							}
+							files = append(files, loc.File)
+							lines = append(lines, loc.Line)
+						}
+						if cmd.Bool("relativePath") {
+							basePath := cmd.String("relativePathBase")
+							if basePath == "" {
+								var err error
+								basePath, err = os.Getwd()
+								if err != nil {
+									return eh.Errorf("unable to determine current work directory: %w", err)
+								}
+							}
+							for i, p := range files {
+								t, err := filepath.Rel(basePath, p)
+								if err != nil {
+									return eb.Build().Str("path", p).Str("basePath", basePath).Errorf("unable to make path relative to supplied base path: %w", err)
+								}
+								files[i] = t
+							}
 						}
 						if cmd.Bool("sort") {
 							co.SortUnstable(len(files),
@@ -76,23 +101,6 @@ func NewCliCommands() []*cli.Command {
 									lines[j], lines[i] = lines[i], lines[j]
 								},
 							)
-						}
-						if cmd.Bool("relativePath") {
-							basePath := cmd.String("relativePathBase")
-							if basePath == "" {
-								var err error
-								basePath, err = os.Getwd()
-								if err != nil {
-									return eh.Errorf("unable to determine current work directory")
-								}
-							}
-							for i, p := range files {
-								t, err := filepath.Rel(basePath, p)
-								if err != nil {
-									return eb.Build().Str("path", p).Str("basePath", basePath).Errorf("unable to make path relative to supplied base path")
-								}
-								files[i] = t
-							}
 						}
 						log.Info().Int("linesOfCode", len(lines)).Msg("code locations")
 						return universal.FormatValue(ctx, cmd, struct {

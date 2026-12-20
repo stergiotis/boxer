@@ -81,18 +81,14 @@ func TestInferTableDescPlainOpaque(t *testing.T) {
 	td := inferOpaqueTableDesc(schema.Fields())
 	require.NotNil(t, td)
 	require.Empty(t, td.TaggedValuesSections)
-	require.Len(t, td.PlainValuesNames, 3)
-	require.Len(t, td.PlainValuesTypes, 3)
-	require.Len(t, td.PlainValuesItemTypes, 3)
-	require.Len(t, td.PlainValuesEncodingHints, 3)
-	require.Len(t, td.PlainValuesValueSemantics, 3)
+	require.Len(t, td.PlainColumns, 3)
 
-	for i, it := range td.PlainValuesItemTypes {
-		require.Equalf(t, common.PlainItemTypeOpaque, it, "column %d should be opaque", i)
+	for i, c := range td.PlainColumns {
+		require.Equalf(t, common.PlainItemTypeOpaque, c.ItemType, "column %d should be opaque", i)
 	}
-	require.True(t, td.PlainValuesEncodingHints[0].IsEmptySet(), "id has no encoding hint")
-	require.True(t, td.PlainValuesEncodingHints[1].IsEmptySet(), "name has no encoding hint")
-	require.True(t, td.PlainValuesEncodingHints[2].Contains(encodingaspects.AspectInterRecordLowCardinality), "kind is low-cardinality")
+	require.True(t, td.PlainColumns[0].EncodingHints.IsEmptySet(), "id has no encoding hint")
+	require.True(t, td.PlainColumns[1].EncodingHints.IsEmptySet(), "name has no encoding hint")
+	require.True(t, td.PlainColumns[2].EncodingHints.Contains(encodingaspects.AspectInterRecordLowCardinality), "kind is low-cardinality")
 }
 
 // TestInferTableDescVerbatimNames: non-leeway result column names come from
@@ -103,15 +99,15 @@ func TestInferTableDescVerbatimNames(t *testing.T) {
 		arrow.Field{Name: "count()", Type: arrow.PrimitiveTypes.Uint64},
 		arrow.Field{Name: "a + b", Type: arrow.PrimitiveTypes.Float64},
 	).Fields())
-	require.Equal(t, "count()", td.PlainValuesNames[0].String())
-	require.Equal(t, "a + b", td.PlainValuesNames[1].String())
+	require.Equal(t, "count()", td.PlainColumns[0].Name.String())
+	require.Equal(t, "a + b", td.PlainColumns[1].Name.String())
 }
 
 // TestInferOpaqueTableDescEmpty: no fields yields an empty (non-nil) TableDesc.
 func TestInferOpaqueTableDescEmpty(t *testing.T) {
 	td := inferOpaqueTableDesc(nil)
 	require.NotNil(t, td)
-	require.Empty(t, td.PlainValuesNames)
+	require.Empty(t, td.PlainColumns)
 	require.Empty(t, td.TaggedValuesSections)
 }
 

@@ -169,6 +169,7 @@ func evidenceOpeningReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceOpening, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -194,6 +195,8 @@ func evidenceOpeningReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayOpeningVal string
@@ -224,6 +227,11 @@ func evidenceOpeningReadRow[
 	if stringArrayOpeningCount == 1 {
 		row.Opening = stringArrayOpeningVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return EvidenceOpening{}, false, nil
 	}
 	return
 }

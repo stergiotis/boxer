@@ -88,7 +88,7 @@ var Rules = []Rule{
 	{Name: RuleOutcome, Description: "a denied, failed, timeout or error outcome",
 		Predicate: "{status} IN " + sqlList(audit.OutcomeDenied, audit.OutcomeFailed, audit.OutcomeTimeout, audit.OutcomeError),
 		Reason:    "concat({kind}, ' status ', {status})"},
-	{Name: RuleModelRefused, Description: "a model call the provider refused",
+	{Name: RuleModelRefused, Description: "a model call the host refused before it left (policy, admission, journal, or canary wall)",
 		Predicate: "{kind} = 'llmCall' AND {status} = 'refused'",
 		Reason:    "concat('model call ', {subject}, ' refused')"},
 	{Name: RuleGrantWidened, Description: "a grant widened during its task",
@@ -100,8 +100,8 @@ var Rules = []Rule{
 			audit.TrailDomain+"."+audit.ActionAuditConfig, audit.TrailDomain+"."+audit.ActionAuditDitch,
 			audit.TrailDomain+"."+audit.ActionAuditHeld),
 		Reason: "concat({subject}, ' row')"},
-	{Name: RuleUnsealed, Description: "a row of a writer run whose chain is broken, forks, or has rows no seal names",
-		Held: "the row's writer run reads broken, fork or gap on the evidence line; computed from the verdict lines the window holds"},
+	{Name: RuleUnsealed, Description: "a row of a writer run whose chain is broken, forks, has rows no seal names, or has broken anchors",
+		Held: "the row's writer run reads broken, fork, gap, or unanchored on the evidence line; computed from the verdict lines the window holds"},
 	{Name: RuleNovelAction, Description: "a domain.action not seen in the look-back before the window",
 		Predicate: "{kind} = " + sqlString(kindAuditEvent) + " AND {id} IN (SELECT {ae.id} FROM {ae} WHERE {ae.ts} >= {from} AND {ae.ts} < {to}" +
 			" AND ({ae.domain}, {ae.action}) NOT IN (SELECT DISTINCT {ae.domain}, {ae.action} FROM {ae} WHERE {ae.ts} < {from} AND {ae.ts} >= {since}))",
@@ -330,7 +330,7 @@ type exceptionSet struct {
 // unsealedStates are the verdicts the unsealed rule raises a run's rows
 // for.
 func unsealed(l verdict.Line) bool {
-	return l.State == verdict.StateBroken || l.State == verdict.StateFork || l.State == verdict.StateGap
+	return l.State == verdict.StateBroken || l.State == verdict.StateFork || l.State == verdict.StateGap || l.State == verdict.StateUnanchored
 }
 
 // evaluateExceptions applies the rules to rows: the SQL rules' raised

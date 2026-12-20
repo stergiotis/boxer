@@ -39,6 +39,7 @@ func SetCurrentFffiVar(fffi *runtime.Fffi2[*runtime.Unmarshaller]) {
 	}
 	currentFffiVar = fffi
 }
+
 func GetCurrentFffiVar() (fffi *runtime.Fffi2[*runtime.Unmarshaller]) {
 	fffi = currentFffiVar
 	return

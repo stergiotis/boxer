@@ -346,6 +346,7 @@ func eventReadRow[
 	eventNoteAttrs EventNoteAttrs,
 	eventNoteMembs EventNoteMembs,
 ) (row Event, present bool, err error) {
+	mandatoryAbsent := false
 	// --- eventState. ---
 	var eventStateStateVal string
 	var eventStateStateCount int
@@ -371,6 +372,8 @@ func eventReadRow[
 	if eventStateStateCount == 1 {
 		row.State = eventStateStateVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- eventAttempt. ---
 	var eventAttemptAttemptVal uint32
@@ -397,6 +400,8 @@ func eventReadRow[
 	if eventAttemptAttemptCount == 1 {
 		row.Attempt = eventAttemptAttemptVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- eventWorkerRun. ---
 	var eventWorkerRunWorkerRunVal string
@@ -423,6 +428,8 @@ func eventReadRow[
 	if eventWorkerRunWorkerRunCount == 1 {
 		row.WorkerRun = eventWorkerRunWorkerRunVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- eventError. ---
 	var eventErrorErrorVal []byte
@@ -451,6 +458,8 @@ func eventReadRow[
 	if eventErrorErrorCount == 1 {
 		row.Error = eventErrorErrorVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- eventNote. ---
 	var eventNoteNoteVal string
@@ -477,6 +486,11 @@ func eventReadRow[
 	if eventNoteNoteCount == 1 {
 		row.Note = eventNoteNoteVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Event{}, false, nil
 	}
 	return
 }

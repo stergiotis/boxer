@@ -47,7 +47,10 @@ func (inst *evaluator) readCtes(ctx context.Context, su *grammar1.SelectUnionStm
 	if c == nil {
 		return nil
 	}
-	cc := c.(*grammar1.CtesContext)
+	cc, ok := c.(*grammar1.CtesContext)
+	if !ok || cc == nil {
+		return refuse("unsupported WITH clause")
+	}
 	if cc.RECURSIVE() != nil {
 		return refuse("WITH RECURSIVE")
 	}
@@ -57,20 +60,33 @@ func (inst *evaluator) readCtes(ctx context.Context, su *grammar1.SelectUnionStm
 	for _, wi := range cc.AllWithItem() {
 		nq, ok := wi.(*grammar1.WithItemNamedQueryContext)
 		if !ok {
-			if col, isCol := wi.(*grammar1.WithItemColumnsExprContext).ColumnsExpr().(*grammar1.ColumnsExprColumnContext); !isCol || !isAliased(col.ColumnExpr()) {
+			wc, isWc := wi.(*grammar1.WithItemColumnsExprContext)
+			if !isWc || wc == nil {
+				return refuse("unsupported WITH item (" + wi.GetText() + ")")
+			}
+			if col, isCol := wc.ColumnsExpr().(*grammar1.ColumnsExprColumnContext); !isCol || !isAliased(col.ColumnExpr()) {
 				return refuse("a WITH item without AS (" + wi.GetText() + ")")
 			}
 			continue
 		}
-		named := nq.NamedQuery().(*grammar1.NamedQueryContext)
+		named, ok := nq.NamedQuery().(*grammar1.NamedQueryContext)
+		if !ok || named == nil {
+			return refuse("unsupported WITH query")
+		}
 		if named.ColumnAliases() != nil {
 			return refuse("WITH column aliases")
 		}
-		inner := named.Query().(*grammar1.QueryContext)
+		inner, ok := named.Query().(*grammar1.QueryContext)
+		if !ok || inner == nil {
+			return refuse("unsupported WITH query")
+		}
 		if len(inner.AllSetStmt()) > 0 {
 			return refuse("SET inside WITH")
 		}
-		isu := inner.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
+		isu, ok := inner.SelectUnionStmt().(*grammar1.SelectUnionStmtContext)
+		if !ok || isu == nil {
+			return refuse("non-SELECT inside WITH")
+		}
 		if isu.Ctes() != nil {
 			return refuse("a nested WITH")
 		}
@@ -106,7 +122,10 @@ func single(su *grammar1.SelectUnionStmtContext) (sel *grammar1.SelectStmtContex
 	if len(su.AllSelectUnionStmtItem()) > 0 {
 		return nil, refuse("UNION, EXCEPT or INTERSECT")
 	}
-	sp := su.SelectStmtWithParens().(*grammar1.SelectStmtWithParensContext)
+	sp, ok := su.SelectStmtWithParens().(*grammar1.SelectStmtWithParensContext)
+	if !ok || sp == nil {
+		return nil, refuse("not a SELECT")
+	}
 	s, ok := sp.SelectStmt().(*grammar1.SelectStmtContext)
 	if !ok || s == nil {
 		return nil, refuse("a parenthesised SELECT")

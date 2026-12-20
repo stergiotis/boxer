@@ -166,7 +166,7 @@ func demoCardgrid(ids *c.WidgetIdStack, st *cardgridDemoState) {
 				return cardgrid.Block{Reason: h.reason}, true
 			case h.control:
 				return cardgrid.Block{W: 120, H: 28, Render: func() bool {
-					if c.Button(ids.PrepareStr("play"), c.Atoms().Text(icons.PhPlay+" play").Keep()).
+					if c.Button(ids.PrepareStr("play"), c.Atoms().Text(icons.PhPlay+" Play").Keep()).
 						SendResp().HasPrimaryClicked() {
 						st.presses++
 					}

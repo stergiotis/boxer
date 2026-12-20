@@ -5,11 +5,11 @@ package nvml
 import (
 	"errors"
 	"sync"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
 // NVML return codes (subset; see nvml.h NVML_SUCCESS, NVML_ERROR_*).
@@ -19,10 +19,9 @@ const (
 
 // NVML clock and sensor type constants. Matches nvml.h enums.
 const (
-	nvmlClockGraphics   uint32 = 0
-	nvmlTemperatureGPU  uint32 = 0
-	nvmlSensorTempCount uint32 = 1
-	nvmlNameBufferSize         = 96 // generous; nvmlDeviceGetName uses NVML_DEVICE_NAME_V2_BUFFER_SIZE = 96
+	nvmlClockGraphics  uint32 = 0
+	nvmlTemperatureGPU uint32 = 0
+	nvmlNameBufferSize        = 96 // generous; nvmlDeviceGetName uses NVML_DEVICE_NAME_V2_BUFFER_SIZE = 96
 )
 
 // nvmlPciInfo mirrors the binary layout of nvmlPciInfo_t through the
@@ -74,17 +73,31 @@ type realNVML struct {
 	handles     []uintptr
 }
 
-// candidateLibs lists the dlopen targets in priority order; matches
-// btop_collect.cpp:1235-1238 (libNvAlts).
+// candidateLibs lists the dlopen targets in priority order.
 var candidateLibs = []string{"libnvidia-ml.so.1", "libnvidia-ml.so"}
 
-// DefaultLoader opens libnvidia-ml.so via purego, registers the symbol
-// set we need, calls nvmlInit_v2, and caches per-device handles.
+// bindSymbol resolves the first available symbol name via purego.Dlsym and
+// binds it to fnPtr without panicking when a symbol is absent.
+func bindSymbol(handle uintptr, fnPtr any, names ...string) (err error) {
+	var lastErr error
+	for _, name := range names {
+		sym, serr := purego.Dlsym(handle, name)
+		if serr == nil {
+			purego.RegisterFunc(fnPtr, sym)
+			return nil
+		}
+		lastErr = serr
+	}
+	return eb.Build().Strs("symbols", names).Errorf("unable to resolve NVML symbol: %w", lastErr)
+}
+
+// DefaultLoader opens libnvidia-ml.so via purego, resolves the symbol set
+// safely, calls nvmlInit_v2, and caches per-device handles.
 func DefaultLoader() (nvml NVMLI, err error) {
 	var handle uintptr
 	var lastErr error
 	for _, lib := range candidateLibs {
-		h, derr := purego.Dlopen(lib, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		h, derr := purego.Dlopen(lib, purego.RTLD_NOW|purego.RTLD_LOCAL)
 		if derr == nil {
 			handle = h
 			break
@@ -92,33 +105,44 @@ func DefaultLoader() (nvml NVMLI, err error) {
 		lastErr = derr
 	}
 	if handle == 0 {
-		err = eh.Errorf("dlopen %v: %w", candidateLibs, lastErr)
+		err = eb.Build().Strs("candidateLibs", candidateLibs).Errorf("unable to dlopen NVML library: %w", lastErr)
 		return
 	}
 
 	r := &realNVML{handle: handle}
-	purego.RegisterLibFunc(&r.nvmlInit, handle, "nvmlInit_v2")
-	purego.RegisterLibFunc(&r.nvmlShutdown, handle, "nvmlShutdown")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetCount, handle, "nvmlDeviceGetCount_v2")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetHandleByIdx, handle, "nvmlDeviceGetHandleByIndex_v2")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetName, handle, "nvmlDeviceGetName")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetUtilization, handle, "nvmlDeviceGetUtilizationRates")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetMemoryInfo, handle, "nvmlDeviceGetMemoryInfo")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetPowerUsage, handle, "nvmlDeviceGetPowerUsage")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetTemperature, handle, "nvmlDeviceGetTemperature")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetClockInfo, handle, "nvmlDeviceGetClockInfo")
-	purego.RegisterLibFunc(&r.nvmlDeviceGetPciInfo, handle, "nvmlDeviceGetPciInfo_v3")
+	bindings := []struct {
+		fn    any
+		names []string
+	}{
+		{&r.nvmlInit, []string{"nvmlInit_v2", "nvmlInit"}},
+		{&r.nvmlShutdown, []string{"nvmlShutdown"}},
+		{&r.nvmlDeviceGetCount, []string{"nvmlDeviceGetCount_v2", "nvmlDeviceGetCount"}},
+		{&r.nvmlDeviceGetHandleByIdx, []string{"nvmlDeviceGetHandleByIndex_v2", "nvmlDeviceGetHandleByIndex"}},
+		{&r.nvmlDeviceGetName, []string{"nvmlDeviceGetName"}},
+		{&r.nvmlDeviceGetUtilization, []string{"nvmlDeviceGetUtilizationRates"}},
+		{&r.nvmlDeviceGetMemoryInfo, []string{"nvmlDeviceGetMemoryInfo"}},
+		{&r.nvmlDeviceGetPowerUsage, []string{"nvmlDeviceGetPowerUsage"}},
+		{&r.nvmlDeviceGetTemperature, []string{"nvmlDeviceGetTemperature"}},
+		{&r.nvmlDeviceGetClockInfo, []string{"nvmlDeviceGetClockInfo"}},
+		{&r.nvmlDeviceGetPciInfo, []string{"nvmlDeviceGetPciInfo_v3", "nvmlDeviceGetPciInfo_v2", "nvmlDeviceGetPciInfo"}},
+	}
+	for _, b := range bindings {
+		if berr := bindSymbol(handle, b.fn, b.names...); berr != nil {
+			_ = purego.Dlclose(handle)
+			return nil, berr
+		}
+	}
 
 	if rc := r.nvmlInit(); rc != nvmlSuccess {
 		_ = purego.Dlclose(handle)
-		err = eh.Errorf("nvmlInit_v2: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlInit_v2 failed")
 		return
 	}
 
 	if rc := r.nvmlDeviceGetCount(&r.deviceCount); rc != nvmlSuccess {
 		_ = r.nvmlShutdown()
 		_ = purego.Dlclose(handle)
-		err = eh.Errorf("nvmlDeviceGetCount: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetCount failed")
 		return
 	}
 	r.handles = make([]uintptr, r.deviceCount)
@@ -126,7 +150,7 @@ func DefaultLoader() (nvml NVMLI, err error) {
 		if rc := r.nvmlDeviceGetHandleByIdx(i, &r.handles[i]); rc != nvmlSuccess {
 			_ = r.nvmlShutdown()
 			_ = purego.Dlclose(handle)
-			err = eh.Errorf("nvmlDeviceGetHandleByIndex(%d): rc=%d", i, rc)
+			err = eb.Build().Uint32("index", i).Uint32("rc", rc).Errorf("nvmlDeviceGetHandleByIndex failed")
 			return
 		}
 	}
@@ -139,7 +163,7 @@ func (r *realNVML) DeviceCount() (count uint32, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		err = errors.New("nvml: closed")
+		err = eh.Errorf("nvml handle is closed")
 		return
 	}
 	return r.deviceCount, nil
@@ -147,11 +171,11 @@ func (r *realNVML) DeviceCount() (count uint32, err error) {
 
 func (r *realNVML) handleFor(idx uint32) (h uintptr, err error) {
 	if r.closed {
-		err = errors.New("nvml: closed")
+		err = eh.Errorf("nvml handle is closed")
 		return
 	}
 	if idx >= r.deviceCount {
-		err = eh.Errorf("device index %d out of range (count=%d)", idx, r.deviceCount)
+		err = eb.Build().Uint32("index", idx).Uint32("count", r.deviceCount).Errorf("device index out of range")
 		return
 	}
 	return r.handles[idx], nil
@@ -167,7 +191,7 @@ func (r *realNVML) DeviceName(idx uint32) (name string, err error) {
 	}
 	var buf [nvmlNameBufferSize]byte
 	if rc := r.nvmlDeviceGetName(h, &buf[0], nvmlNameBufferSize); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetName: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetName failed")
 		return
 	}
 	// NUL-terminate.
@@ -189,11 +213,10 @@ func (r *realNVML) DevicePCIID(idx uint32) (pciID string, err error) {
 	}
 	var info nvmlPciInfo
 	if rc := r.nvmlDeviceGetPciInfo(h, &info); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetPciInfo_v3: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetPciInfo failed")
 		return
 	}
 	pciID = formatPCIDevice(info.PciDeviceID)
-	_ = unsafe.Sizeof(info) // keep unsafe import live
 	return
 }
 
@@ -207,7 +230,7 @@ func (r *realNVML) DeviceUtilization(idx uint32) (gpuPct, memPct uint32, err err
 	}
 	var u nvmlUtilization
 	if rc := r.nvmlDeviceGetUtilization(h, &u); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetUtilizationRates: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetUtilizationRates failed")
 		return
 	}
 	gpuPct = u.GPU
@@ -225,7 +248,7 @@ func (r *realNVML) DeviceMemory(idx uint32) (total, free, used uint64, err error
 	}
 	var m nvmlMemory
 	if rc := r.nvmlDeviceGetMemoryInfo(h, &m); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetMemoryInfo: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetMemoryInfo failed")
 		return
 	}
 	total = m.Total
@@ -243,7 +266,7 @@ func (r *realNVML) DevicePowerMilliWatts(idx uint32) (mw uint32, err error) {
 		return
 	}
 	if rc := r.nvmlDeviceGetPowerUsage(h, &mw); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetPowerUsage: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetPowerUsage failed")
 		return
 	}
 	return
@@ -258,7 +281,7 @@ func (r *realNVML) DeviceTempC(idx uint32) (c uint32, err error) {
 		return
 	}
 	if rc := r.nvmlDeviceGetTemperature(h, nvmlTemperatureGPU, &c); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetTemperature: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetTemperature failed")
 		return
 	}
 	return
@@ -273,7 +296,7 @@ func (r *realNVML) DeviceGraphicsClockMHz(idx uint32) (mhz uint32, err error) {
 		return
 	}
 	if rc := r.nvmlDeviceGetClockInfo(h, nvmlClockGraphics, &mhz); rc != nvmlSuccess {
-		err = eh.Errorf("nvmlDeviceGetClockInfo: rc=%d", rc)
+		err = eb.Build().Uint32("rc", rc).Errorf("nvmlDeviceGetClockInfo failed")
 		return
 	}
 	return
@@ -290,7 +313,7 @@ func (r *realNVML) Close() (err error) {
 	var errs []error
 	if r.nvmlShutdown != nil {
 		if rc := r.nvmlShutdown(); rc != nvmlSuccess {
-			errs = append(errs, eh.Errorf("nvmlShutdown: rc=%d", rc))
+			errs = append(errs, eb.Build().Uint32("rc", rc).Errorf("nvmlShutdown failed"))
 		}
 	}
 	if r.handle != 0 {

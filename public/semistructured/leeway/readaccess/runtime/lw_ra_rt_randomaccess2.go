@@ -114,10 +114,10 @@ func (inst *RandomAccessTwoLevelLookupAccel[F, B, I, I2]) Release() {
 	}
 }
 func (inst *RandomAccessTwoLevelLookupAccel[F, B, I, I2]) Reset() {
+	inst.Release()
 	inst.accel.Reset()
-	inst.cards = inst.cards[:0]
+	inst.cards = nil
 	inst.ranger = nil
-	inst.releaser = nil
 	inst.loaded = false
 	inst.empty = false
 }

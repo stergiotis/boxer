@@ -197,7 +197,7 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 		steps = append(steps, more...)
 	}
 
-	c, err := carrierclient.Connect(carrierclient.Config{
+	c, err := carrierclient.ConnectContext(ctx, carrierclient.Config{
 		URL:         cmd.String(flagURL),
 		Label:       cmd.String(flagLabel),
 		DialTimeout: cmd.Duration(flagTimeout),

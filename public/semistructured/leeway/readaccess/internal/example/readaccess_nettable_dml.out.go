@@ -27,7 +27,7 @@ const _ = runtime.GeneratedABI1
 func CreateSchemaNetTable() (schema *arrow.Schema) {
 	schema = arrow.NewSchema([]arrow.Field{
 		/* 000 */ arrow.Field{Name: "id:id:u64:47::0:", Nullable: false, Type: arrow.PrimitiveTypes.Uint64},
-		/* 001 */ arrow.Field{Name: "ts:ts:z32:47::0:", Nullable: false, Type: &arrow.TimestampType{Unit: arrow.Millisecond}},
+		/* 001 */ arrow.Field{Name: "ts:ts:z32:47::0:", Nullable: false, Type: &arrow.TimestampType{Unit: arrow.Second}},
 		/* 002 */ arrow.Field{Name: "tv:net:ipv4:val:v::::0::", Nullable: false, Type: arrow.ListOfNonNullable(arrow.PrimitiveTypes.Uint32)},
 		/* 003 */ arrow.Field{Name: "tv:net:ipv6:val:w::::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.FixedSizeBinaryType{ByteWidth: 16})},
 		/* 004 */ arrow.Field{Name: "tv:net:ipv4_cidr:val:vc::::0::", Nullable: false, Type: arrow.ListOfNonNullable(&arrow.FixedSizeBinaryType{ByteWidth: 5})},
@@ -176,7 +176,7 @@ func (inst *InEntityNetTable) ClearMembershipsHighCardRef() {
 func (inst *InEntityNetTable) appendPlainValues() {
 	inst.scalarFieldBuilder000.Append(inst.plainId0)
 
-	inst.scalarFieldBuilder001.Append(arrow.Timestamp(inst.plainTs1.UnixMilli()))
+	inst.scalarFieldBuilder001.Append(arrow.Timestamp(inst.plainTs1.Unix()))
 }
 func (inst *InEntityNetTable) resetPlainValues() {
 	inst.plainId0 = uint64(0)
@@ -243,8 +243,14 @@ func (inst *InEntityNetTable) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntityNetTable) RollbackEntity() (err error) {
@@ -257,8 +263,8 @@ func (inst *InEntityNetTable) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()

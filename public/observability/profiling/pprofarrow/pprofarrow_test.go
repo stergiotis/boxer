@@ -13,6 +13,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/google/pprof/profile"
 )
 
@@ -686,4 +687,72 @@ func TestRegenFixtures(t *testing.T) {
 	if err = heapF.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestPkgOf_GenericsAndReceivers(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+	}{
+		{"main.main", "main"},
+		{"github.com/acme/mod/pkga.Work", "github.com/acme/mod/pkga"},
+		{"github.com/acme/mod/pkga.(*Svc).Run", "github.com/acme/mod/pkga"},
+		{"github.com/acme/mod/pkga.Fn[github.com/other/p.T]", "github.com/acme/mod/pkga"},
+		{"github.com/acme/mod/pkga.(*Set[github.com/other/p.K,int]).Add", "github.com/acme/mod/pkga"},
+		{"0x1234", ""},
+		{"(no stack)", ""},
+	}
+	for _, tc := range cases {
+		if got := pkgOf(tc.name); got != tc.want {
+			t.Errorf("pkgOf(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestEmit_CheckedAllocatorNoLeaks(t *testing.T) {
+	fns, byId := buildFunctions(
+		fnSpec{1, "main.main"},
+		fnSpec{2, "github.com/acme/mod/pkga.Fn[github.com/other/p.T]"},
+	)
+	lMain := loc(1, byId, 1)
+	lWork := loc(2, byId, 2)
+	p := &profile.Profile{
+		SampleType: cpuValueTypes(),
+		Function:   fns,
+		Location:   []*profile.Location{lMain, lWork},
+		Sample: []*profile.Sample{
+			{
+				Location: []*profile.Location{lWork, lMain},
+				Value:    []int64{1, 10},
+				Label:    map[string][]string{"k": {"v\x01x"}},
+			},
+			{
+				Location: []*profile.Location{lWork, lMain},
+				Value:    []int64{2, 20},
+				Label:    map[string][]string{"k\x02v": {"x"}},
+			},
+		},
+	}
+	rows, err := aggregate(p)
+	if err != nil {
+		t.Fatalf("aggregate: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 distinct rows for control-char labels, got %d", len(rows))
+	}
+	checked := memory.NewCheckedAllocator(memory.NewGoAllocator())
+	res := Result{
+		Kind:         "cpu",
+		DefaultType:  "cpu/nanoseconds",
+		ExtraColumns: []string{"samples"},
+		ExtraTypes:   []string{"samples/count"},
+	}
+	stream, err := emitWithAllocator(checked, p, rows, 1, res)
+	if err != nil {
+		t.Fatalf("emitWithAllocator: %v", err)
+	}
+	if len(stream) == 0 {
+		t.Fatal("empty IPC stream")
+	}
+	checked.AssertSize(t, 0)
 }

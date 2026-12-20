@@ -76,7 +76,7 @@ func (inst *axisStatWorker) Row(b *Band, y int, out [][]float64) {
 	for x := range dst {
 		v := inst.valid[:0]
 		for _, r := range inst.rows {
-			if s := r[x]; s == s {
+			if s := r[x]; s-s == 0 {
 				v = append(v, s)
 			}
 		}
@@ -108,7 +108,24 @@ func axisStat(stat string, v []float64) float64 {
 			d := s - m
 			ss += d * d
 		}
-		return math.Sqrt(ss / float64(len(v)))
+		if ss-ss == 0 {
+			return math.Sqrt(ss / float64(len(v)))
+		}
+		maxAbs := 0.0
+		for _, s := range v {
+			if a := math.Abs(s - m); a > maxAbs {
+				maxAbs = a
+			}
+		}
+		if maxAbs == 0 {
+			return 0
+		}
+		ss = 0
+		for _, s := range v {
+			d := (s - m) / maxAbs
+			ss += d * d
+		}
+		return maxAbs * math.Sqrt(ss/float64(len(v)))
 	case statMedian:
 		slices.Sort(v)
 		return v[(len(v)-1)/2]
@@ -121,5 +138,14 @@ func meanOf(v []float64) float64 {
 	for _, s := range v {
 		sum += s
 	}
-	return sum / float64(len(v))
+	m := sum / float64(len(v))
+	if m-m == 0 {
+		return m
+	}
+	// Fallback to Welford running mean when sum overflows near math.MaxFloat64.
+	var mean float64
+	for i, s := range v {
+		mean += (s - mean) / float64(i+1)
+	}
+	return mean
 }

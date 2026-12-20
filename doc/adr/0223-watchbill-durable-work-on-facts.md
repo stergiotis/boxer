@@ -542,6 +542,24 @@ duration, at least every ten minutes (`expireEvery`), so a finished row may
 outlive `KEELSON_WATCHBILL_KEEP` by that much. Cancels, the sweep and
 claims still run on every poll.
 
+### 2026-12-18 — pre-state guard checks, attempt fencing, and re-claim recognition
+
+`MemStore.Claim` and `MemStore.Transition` now report whether the call itself
+performed the state change rather than re-checking post-state equality, so a
+duplicate `Claim` by the holding worker or a second `RequestCancel` on an
+already-`cancel` row returns `false`. `SqlStore.Claim` reads the row before
+updating and requires `Attempt == before.Attempt + 1`, preventing double-claim
+false positives. `SqlStore.Transition` checks the pre-state under `SqlStore.mu`
+and, for transitions to `StateQueued` (`settle`, `abandon`, `Retry`), accepts
+a read-back that shows a strictly higher `Attempt` (or a non-final `Attempt >= 1`
+after `ResetAttempts`) as proof that the re-queue landed before another worker
+claimed the row.
+
+Caveat: two separate processes calling `RequestCancel` concurrently on the same
+`running` job still share `Actor = job.WorkerRun` and can both observe
+`State == StateCancel` on read-back; distinguishing them across processes would
+require adding a per-transition fence column to `watchbillstore.Job`.
+
 ## References
 
 - [ADR-0038](./0038-keelson-background-task-primitive.md) — the task primitive; the Update of 2026-06-22 this ADR withdraws.

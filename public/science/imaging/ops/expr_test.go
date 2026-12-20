@@ -126,7 +126,11 @@ func TestExpressionSemantics(t *testing.T) {
 		{"a / b", 0, 0, nan},
 		{"isvalid(a / b)", 1, 0, 0},
 		{"isvalid(a)", nan, 0, 0},
-		{"isvalid(a)", inf, 0, 1},
+		{"isvalid(a)", inf, 0, 0},
+		{"isvalid(max(a, 5))", inf, 0, 0},
+		{"max(a, 5)", inf, 0, nan},
+		{"min(a, 5)", math.Inf(-1), 0, nan},
+		{"clamp(a, 0, 1)", inf, 0, nan},
 		{"a + 0", inf, 0, nan},
 		{"-a", inf, 0, nan},
 		{"a * 1e300 * 1e300", 1, 0, nan},
@@ -230,4 +234,33 @@ func FuzzExpression(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestExpressionTrigRoundingModConstantsAndInf(t *testing.T) {
+	require.False(t, IsInputName("pi"))
+	require.False(t, IsInputName("e"))
+	require.Equal(t, []string{"e", "pi"}, ExpressionConstants())
+
+	e, err := ParseExpression("sin(pi/2)+cos(0)+tan(0)+atan2(a,b)+floor(1.9)+ceil(1.1)+round(2.6)+(a%b)+log(e)")
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b"}, e.Names())
+	canon := e.String()
+	again, err := ParseExpression(canon)
+	require.NoError(t, err)
+	require.Equal(t, canon, again.String())
+
+	names := []string{"a", "b"}
+	require.InDelta(t, 1.0, evalOne(t, "sin(pi / 2)", names, 0, 0), 1e-15)
+	require.InDelta(t, -1.0, evalOne(t, "cos(pi)", names, 0, 0), 1e-15)
+	require.InDelta(t, 1.0, evalOne(t, "tan(pi / 4)", names, 0, 0), 1e-15)
+	require.InDelta(t, math.Pi/4, evalOne(t, "atan2(a, b)", names, 1, 1), 1e-15)
+	require.Equal(t, 1.0, evalOne(t, "floor(a)", names, 1.9, 0))
+	require.Equal(t, 2.0, evalOne(t, "ceil(a)", names, 1.1, 0))
+	require.Equal(t, 3.0, evalOne(t, "round(a)", names, 2.6, 0))
+	require.InDelta(t, 1.5, evalOne(t, "a % b", names, 7.5, 3), 1e-15)
+	require.InDelta(t, 1.0, evalOne(t, "log(e)", names, 0, 0), 1e-15)
+	require.True(t, math.IsNaN(evalOne(t, "a % b", names, 5, 0)), "mod by zero must be invalid")
+	require.True(t, math.IsNaN(evalOne(t, "!a", names, math.Inf(1), 0)), "!+Inf must be invalid")
+	require.True(t, math.IsNaN(evalOne(t, "a / b", names, 1, math.Inf(1))), "1/+Inf must be invalid")
+	require.True(t, math.IsNaN(evalOne(t, "sin(a)", names, math.Inf(1), 0)), "sin(+Inf) must be invalid")
 }

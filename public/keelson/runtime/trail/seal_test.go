@@ -70,3 +70,68 @@ func TestEveryDurableFlushIsSealedOnce(t *testing.T) {
 	assert.NotEmpty(t, rows[1].Head.Digest)
 	assert.NotEqual(t, first.Digest, rows[1].Head.Digest)
 }
+
+// Ditching erasable message bodies leaves L34 canonical row digests unchanged
+// because LlmMessageBody is excluded from the sealed preimage (D1).
+func TestLlmMessageBodyExcludedFromSealedCanonicalItem(t *testing.T) {
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	st := NewTrailStore(nil, nil, TrailStoreConfig{})
+	defer st.Close()
+	build := func(withBody bool) []byte {
+		b := st.Begin(t.Context(), 42, at, TrailEnvelope{NaturalKey: []byte("msg-1")})
+		b.AddOrigin(Origin{Id: 42, Run: "run-1", App: "app.chat", Instance: 1})
+		b.AddLlmMessage(LlmMessage{Id: 42, Kind: "llmMessage", CallId: "c1", Ordinal: 0, Role: "user", Sensitivity: "ordinary", Bytes: 5, Digest: "abc"})
+		if withBody {
+			b.AddLlmMessageBody(LlmMessageBody{Id: 42, Content: "hello"})
+		}
+		ent, _ := b.Entity()
+		require.NoError(t, b.Commit())
+		var item []byte
+		err := (&auditStore{read: st}).sealedCanonicalItems([]*TrailEntity{&ent}, func(_ int, it []byte) error {
+			item = append([]byte(nil), it...)
+			return nil
+		})
+		require.NoError(t, err)
+		return item
+	}
+	withBody := build(true)
+	withoutBody := build(false)
+	assert.Equal(t, TrailSealScheme.RowDigest(withoutBody), TrailSealScheme.RowDigest(withBody),
+		"body presence must not alter L34 sealed digest")
+	st.DiscardPending()
+}
+
+// Under BOXER_TRAIL_REQUIRED, Admit fails closed once a background flush fails
+// and recovers once a subsequent flush succeeds.
+func TestAdmitFailsClosedAfterFlushError(t *testing.T) {
+	exec := &gateExec{open: false}
+	rec := NewRecorder(exec, "run-admit", zerolog.Nop())
+	rec.required = true
+	defer rec.Close()
+	ctx := context.Background()
+	assert.NoError(t, rec.Admit(), "healthy before first failed flush")
+	require.NoError(t, rec.Event(ctx, time.Now(), Context{}, event()))
+	require.Error(t, rec.Flush(ctx))
+	assert.False(t, rec.Healthy())
+	assert.Error(t, rec.Admit(), "unhealthy trail must refuse under BOXER_TRAIL_REQUIRED")
+
+	exec.mu.Lock()
+	exec.open = true
+	exec.mu.Unlock()
+	require.NoError(t, rec.Flush(ctx))
+	assert.True(t, rec.Healthy())
+	assert.NoError(t, rec.Admit(), "recovers after flush succeeds")
+}
+
+// WithCell propagates the host cell identifier onto anchored seal heads.
+func TestWithCellStampsAnchoredSeals(t *testing.T) {
+	exec := &gateExec{open: true}
+	anchors := anchor.NewMemStore()
+	rec := NewRecorder(exec, "run-cell", zerolog.Nop(), WithAnchors(anchors), WithCell("workstation-1"))
+	defer rec.Close()
+	require.NoError(t, rec.Event(context.Background(), time.Now(), Context{}, event()))
+	require.NoError(t, rec.Flush(context.Background()))
+	rows := anchors.All(t.Context())
+	require.Len(t, rows, 1)
+	assert.Equal(t, "workstation-1", rows[0].Head.Cell)
+}

@@ -2,61 +2,32 @@ package logging
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
-	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
-	gonanoid "github.com/matoous/go-nanoid/v2"
 	"github.com/mattn/go-isatty"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/stergiotis/boxer/public/extbin"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/vcs"
-	"github.com/yassinebenaid/godump"
-
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
-	"github.com/stergiotis/boxer/public/config/env/envcli"
 	"github.com/urfave/cli/v3"
-	"sync"
 )
-
-func getBuildTags(info *debug.BuildInfo) []string {
-	for _, v := range info.Settings {
-		if v.Key == "-tags" {
-			return strings.Split(v.Value, " ")
-		}
-	}
-	return []string{}
-}
-
-func checkZeroLogCborBuild() {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		panic("unable to read build info: can not verify that cbor logging is available")
-	}
-	tags := getBuildTags(info)
-	for _, ts := range tags {
-		u := strings.SplitSeq(ts, ",")
-		for t := range u {
-			if strings.Trim(t, " \t\n\r") == "binary_log" {
-				return
-			}
-		}
-	}
-	panic("cbor logging unavailable, build did not include the `binary_log` build tag")
-}
 
 type cborConsolePrinter struct {
 	decMode   cbor.DecMode
 	diagMode  cbor.DiagMode
-	dumper    *godump.Dumper
-	treshhold int
+	threshold int
 }
 
 func newCborConsolePrinter(threshold int) (inst *cborConsolePrinter, err error) {
@@ -82,17 +53,10 @@ func newCborConsolePrinter(threshold int) (inst *cborConsolePrinter, err error) 
 		err = eh.Errorf("unable to create cbor diag mode: %w", err)
 		return
 	}
-	dumper := &godump.Dumper{
-		Indentation:             "  ",
-		ShowPrimitiveNamedTypes: false,
-		HidePrivateFields:       false,
-		Theme:                   godump.DefaultTheme,
-	}
 	inst = &cborConsolePrinter{
 		decMode:   decMode,
 		diagMode:  diagMode,
-		dumper:    dumper,
-		treshhold: threshold,
+		threshold: threshold,
 	}
 	return
 }
@@ -102,17 +66,29 @@ func (inst *cborConsolePrinter) prettyPrintToString(cbor []byte) (s string, err 
 	if err != nil {
 		return
 	}
-	if inst.treshhold > 0 && len(s) > inst.treshhold {
+	if inst.threshold > 0 && len(s) > inst.threshold {
 		var a any
 		err = inst.decMode.Unmarshal(cbor, &a)
 		if err != nil {
 			return
 		}
-		s = inst.dumper.Sprint(a)
+		b, jerr := json.Marshal(a,
+			json.DefaultOptionsV2(),
+			jsontext.Multiline(true),
+			jsontext.WithIndent("  "),
+			jsontext.EscapeForHTML(false),
+			jsontext.EscapeForJS(false),
+		)
+		if jerr == nil {
+			s = string(b)
+		} else {
+			s = fmt.Sprintf("%#v", a)
+		}
 		return
 	}
 	return
 }
+
 func formatFieldValue(i any, pp *cborConsolePrinter) (s string) {
 	var err error
 	switch it := i.(type) {
@@ -122,14 +98,15 @@ func formatFieldValue(i any, pp *cborConsolePrinter) (s string) {
 			var b []byte
 			b, err = unpackEmbeddedCborJson(ss)
 			if err != nil {
-				break
+				return ss
 			}
 			s, err = pp.prettyPrintToString(b)
 			if err != nil {
-				break
+				return ss
 			}
 			return s
 		}
+		return ss
 	case string:
 		if containsEmbeddedCbor(it) {
 			var b []byte
@@ -146,37 +123,19 @@ func formatFieldValue(i any, pp *cborConsolePrinter) (s string) {
 		return it
 	}
 
-	return fmt.Sprintf("%s", i)
+	return fmt.Sprintf("%v", i)
 }
 
 // consoleCborThreshold bounds the CBOR-diagnostic pretty-printer used by
 // the console writer: a diagnosis shorter than this prints inline, a
-// longer one falls back to a godump tree (see cborConsolePrinter). It is
-// shared by every console writer so rendering stays identical across the
-// primary logger and any passthrough that mirrors it.
+// longer one falls back to indented JSON (see cborConsolePrinter).
 const consoleCborThreshold = 70
 
 // NewConsoleWriter builds the human-readable zerolog ConsoleWriter used
-// for --logFormat=console. It is the single source of truth for that
-// writer's configuration: every console writer in the process — notably
-// the facts-log-bridge operator passthrough (thestack/cmd/imzero2) —
-// must obtain its writer here rather than hand-rolling a
-// zerolog.ConsoleWriter.
-//
-// Why a shared constructor and not a copied struct literal:
-// SetupConsoleLogger installs a process-global InterfaceMarshalFunc
-// (embeddAsCbor) that CBOR-embeds every value zerolog's console writer
-// routes through the marshaler — which, per zerolog console.go
-// writeFields, is every field that is neither a string nor a
-// json.Number (bool, nil, slices, structs via .Interface). Only the
-// FormatFieldValue installed here expands those embedded
-// `data:application/cbor;base64,…` blobs back to a scalar. A console
-// writer that omits FormatFieldValue therefore prints the raw blob for
-// every bool. The marshal half and the format half are two ends of one
-// codec; this constructor keeps them coupled so they cannot drift.
-//
-// Under binary_log the writer also decodes each CBOR event itself before
-// zerolog sees it (see ConsoleWriter).
+// for --logFormat=console. Under binary_log the writer decodes each CBOR
+// event itself via zerologCborToJson before zerolog sees it, and expands
+// embedded `data:application/cbor;base64,…` blobs (from RawCBOR fields)
+// back into readable diagnostic or indented JSON text.
 func NewConsoleWriter(out io.Writer, noColor bool) (cw ConsoleWriter, err error) {
 	var pp *cborConsolePrinter
 	pp, err = newCborConsolePrinter(consoleCborThreshold)
@@ -193,7 +152,7 @@ func NewConsoleWriter(out io.Writer, noColor bool) (cw ConsoleWriter, err error)
 		FormatFieldValue:    fv,
 		FormatErrFieldValue: fv,
 		FieldsExclude:       []string{zerolog.ErrorFieldName},
-		FormatExtra:         eh.ConsoleFormatErrorExtra(true),
+		FormatExtra:         eh.ConsoleFormatErrorExtra(!noColor),
 		TimeFormat:          time.RFC3339,
 	}}
 	return
@@ -226,27 +185,13 @@ func (inst ConsoleWriter) Write(p []byte) (n int, err error) {
 var _ io.Writer = ConsoleWriter{}
 
 // NewFormatWriter builds the operator-facing writer for `format`,
-// wrapping `out`. It is the single source of truth for translating
-// --logFormat into a concrete io.Writer, shared by applyWriter (the
-// primary logger) and — via OperatorWriter — the facts-log-bridge
-// passthrough, so both render identically and honor --logFile/--logColor.
-//
-// Each non-raw format writer decodes the zerolog wire and reformats it,
-// which is exactly what lets the bridge reuse the same writer over its
-// own wire payload. "cbor" and "default" return `out` unchanged (raw
-// wire bytes); "cbor" additionally requires the binary_log build tag,
-// which the caller verifies (applyWriter calls checkZeroLogCborBuild).
-// The console writer carries the CBOR field-expansion formatter
-// (NewConsoleWriter); installing its process-global marshalers is the
-// caller's job (installConsoleCborMarshalers).
+// wrapping `out`.
 func NewFormatWriter(format string, out io.Writer, noColor bool) (w io.Writer, err error) {
 	switch format {
 	case "console":
 		return NewConsoleWriter(out, noColor)
 	case "diag":
 		return NewCborDiagLogger(asStringWriter(out)), nil
-	case "godump":
-		return NewCborGodumpLogger(out), nil
 	case "json":
 		l := NewJsonIndentLogger(out)
 		l.Indent = ""
@@ -260,15 +205,10 @@ func NewFormatWriter(format string, out io.Writer, noColor bool) (w io.Writer, e
 	case "cbor", "default":
 		return out, nil
 	default:
-		// Defense-in-depth: categorial validation rejects out-of-set
-		// values upstream. A reachable default signals Allowed/switch drift.
 		return nil, eb.Build().Str("format", format).Errorf("unhandled log format (Allowed/switch drift)")
 	}
 }
 
-// asStringWriter adapts an io.Writer to io.StringWriter for the CBOR-diag
-// logger. The real destinations (*os.File) already implement it; the
-// adapter only covers in-memory writers used in tests.
 func asStringWriter(w io.Writer) io.StringWriter {
 	if sw, ok := w.(io.StringWriter); ok {
 		return sw
@@ -282,79 +222,67 @@ func (s stringWriterAdapter) WriteString(str string) (int, error) {
 	return s.w.Write([]byte(str))
 }
 
-// operatorWriter is the fully-configured operator-facing writer that
-// applyWriter built from --logFormat/--logFile/--logColor. It is set once
-// during Apply (urfave/cli App.Before) and read once during the
-// facts-log-bridge install (a subcommand Before), on the same goroutine,
-// so it needs no synchronization.
-var operatorWriter io.Writer
+var operatorWriter atomic.Pointer[io.Writer]
 
-func setOperatorWriter(w io.Writer) { operatorWriter = w }
+func setOperatorWriter(w io.Writer) {
+	if w == nil {
+		operatorWriter.Store(nil)
+		return
+	}
+	operatorWriter.Store(&w)
+}
 
 // OperatorWriter returns the writer Apply configured for operator-facing
 // output: the same --logFormat, --logFile destination, and --logColor as
-// the primary logger. The facts-log-bridge reuses it as its passthrough
-// so the operator stream honors the full logger config instead of
-// re-deriving a stderr console writer (which silently dropped --logFile
-// and every non-console format). Returns nil if Apply has not run.
-func OperatorWriter() io.Writer { return operatorWriter }
-
-// installConsoleCborMarshalers wires the process-global zerolog
-// marshalers the console format depends on: InterfaceMarshalFunc embeds
-// any non-string/number field value as a CBOR data URI (which
-// NewConsoleWriter's FormatFieldValue expands back to a scalar), and
-// ErrorMarshalFunc renders boxer error chains human-readably. Safe to
-// call from both SetupConsoleLogger and applyWriter.
-func installConsoleCborMarshalers() (err error) {
-	var cborEncMode cbor.EncMode
-	cborEncMode, err = cbor.CanonicalEncOptions().EncMode()
-	if err != nil {
-		return eh.Errorf("unable to create cbor encoding mode: %w", err)
+// the primary logger. Returns nil if Apply has not run.
+func OperatorWriter() io.Writer {
+	p := operatorWriter.Load()
+	if p == nil {
+		return nil
 	}
-	zerolog.ErrorMarshalFunc = eh.ErrorMarshalFuncHuman
-	zerolog.InterfaceMarshalFunc = func(v any) (b []byte, err error) {
-		var se string
-		se, err = embeddAsCbor(cborEncMode, v)
-		if err != nil {
-			return nil, err
-		}
-		return []byte(se), nil
+	return *p
+}
+
+var (
+	logFileMu   sync.Mutex
+	openLogFile *os.File
+)
+
+func replaceOpenLogFile(f *os.File) {
+	logFileMu.Lock()
+	prev := openLogFile
+	openLogFile = f
+	logFileMu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
+	}
+}
+
+// Close closes the log file opened by Apply (if any) and resets the tracked
+// handle. Safe to call multiple times or when logging routes to stderr.
+//
+// Call it after the last log line, which in a cli program is after Run
+// returned and its error was logged: an After hook runs before that, and a
+// file closed there loses the line that says why the program failed.
+func Close() (err error) {
+	logFileMu.Lock()
+	f := openLogFile
+	openLogFile = nil
+	logFileMu.Unlock()
+	if f != nil {
+		err = f.Close()
 	}
 	return
 }
 
 func SetupConsoleLogger(w io.Writer) (err error) {
-	if err = installConsoleCborMarshalers(); err != nil {
-		return
-	}
+	zerolog.ErrorMarshalFunc = eh.ErrorMarshalFuncHuman
 	var cw ConsoleWriter
 	cw, err = NewConsoleWriter(w, false)
 	if err != nil {
 		return
 	}
 	log.Logger = log.Output(cw)
-	return
-}
-func SetupCborDiagLogger(w io.StringWriter) (err error) {
-	log.Logger = log.Output(NewCborDiagLogger(w))
-	return
-}
-func SetupGoDumpLogger(w io.Writer) (err error) {
-	log.Logger = log.Output(NewCborGodumpLogger(w))
-	return
-}
-func SetupJsonLogger(w io.Writer) (err error) {
-	l := NewJsonIndentLogger(w)
-	l.Indent = ""
-	l.Prefix = ""
-	log.Logger = log.Output(l)
-	return
-}
-func SetupJsonIndentLogger(w io.Writer) (err error) {
-	l := NewJsonIndentLogger(w)
-	l.Indent = "  "
-	l.Prefix = ""
-	log.Logger = log.Output(l)
 	return
 }
 
@@ -410,8 +338,6 @@ var (
 	})
 
 	// LogModuleInfoOnStart is the BOXER_LOG_MODULE_INFO_ON_START env-var spec.
-	// Renamed from BOXER_LOG_MODULE_INFO_IN_START in passing per ADR-0009 §6
-	// (the four sibling flags use _ON_START).
 	LogModuleInfoOnStart = env.NewBool(env.Spec{
 		Name:        "BOXER_LOG_MODULE_INFO_ON_START",
 		Description: "log the Go module info on application startup",
@@ -422,7 +348,7 @@ var (
 	// LogCorrelationId is the BOXER_LOG_CORRELATION_ID env-var spec.
 	LogCorrelationId = env.NewString(env.Spec{
 		Name:        "BOXER_LOG_CORRELATION_ID",
-		Description: "correlation id for log records; empty seeds a nanoid(21)",
+		Description: "optional external correlation id attached to log records (empty omits the field)",
 		Category:    env.CategoryObservability,
 		CliFlagName: "logCorrelationId",
 	})
@@ -443,12 +369,9 @@ var (
 		Description: "log output format",
 		Category:    env.CategoryObservability,
 		CliFlagName: "logFormat",
-	}, []string{"default", "console", "diag", "godump", "json", "json-indent", "cbor"})
+	}, []string{"default", "console", "diag", "json", "json-indent", "cbor"})
 
-	// LogColor is the BOXER_LOG_COLOR env-var spec. Honored by the
-	// console format. An explicit value wins; otherwise color auto-detects
-	// from whether stderr is a terminal, and a --logFile destination
-	// always disables it (ANSI escapes in a log file are noise).
+	// LogColor is the BOXER_LOG_COLOR env-var spec.
 	LogColor = env.NewBool(env.Spec{
 		Name:        "BOXER_LOG_COLOR",
 		Default:     "true",
@@ -480,11 +403,23 @@ func NewLoggingFlags() []cli.Flag {
 	}
 }
 
+func resolveBoolFlag(cmd *cli.Command, name string, v *env.BoolVar) bool {
+	if cmd != nil && cmd.IsSet(name) {
+		return cmd.Bool(name)
+	}
+	return v.Get()
+}
+
+func resolveStringFlag(cmd *cli.Command, name string, v *env.StringVar) string {
+	if cmd != nil && cmd.IsSet(name) {
+		return cmd.String(name)
+	}
+	return v.Get()
+}
+
 // Apply configures zerolog from the parsed command line. Wire it as the
 // root cli.Command's Before so it runs for every invocation regardless of which
-// flags the user supplied — flag-level Action closures only fire when
-// the flag is explicitly set, which silently swallowed startup-info
-// logging before this refactor.
+// flags the user supplied.
 //
 // Order of effects: writer → global level → caller frame → correlation
 // id → "application startup" record. The startup record is emitted
@@ -499,7 +434,7 @@ func Apply(ctx context.Context, cmd *cli.Command) (ctxOut context.Context, err e
 	if err = applyLevel(ctx, cmd); err != nil {
 		return
 	}
-	if cmd.Bool("logCaller") {
+	if resolveBoolFlag(cmd, "logCaller", LogCaller) {
 		log.Logger = log.Logger.With().Caller().Logger()
 	}
 	applyCorrelationId(ctx, cmd)
@@ -512,14 +447,6 @@ func Apply(ctx context.Context, cmd *cli.Command) (ctxOut context.Context, err e
 
 var registrationOnce sync.Once
 
-// warnEnviron warns, once per process, about each set variable the env
-// registry retired — naming its replacement — and each set variable in a
-// boxer namespace that nothing declares (env.CheckEnviron), and reports
-// conflicting declarations of one variable (env.RegistrationErrors) and
-// external programs that name a variable nothing declares
-// (extbin.DeclarationErrors). Apply
-// is the hook every binary's root command runs, after the writer is in
-// place, which is why the check lives here rather than in the registry.
 func warnEnviron() {
 	registrationOnce.Do(func() {
 		if regErr := env.RegistrationErrors(); regErr != nil {
@@ -545,17 +472,10 @@ func warnEnviron() {
 }
 
 func applyWriter(ctx context.Context, cmd *cli.Command) (err error) {
-	// Resolve format: prefer the CLI/env-bound flag value, fall back
-	// to LogFormat.Get() when the flag is absent from the app. A
-	// non-empty ctx.String reliably means the flag is present (no
-	// allowed value is the empty string), so an empty result here
-	// distinguishes "flag not on app" from "flag on app, defaulted".
-	// This lets smaller mains wire Before: logging.Apply without
-	// having to also list LoggingFlags. urfave/cli runs Before before
-	// flag Actions, so the categorial Action envcli.Flag derives
-	// fires too late to catch invalid CLI values before Apply runs —
-	// we re-validate here.
-	format := cmd.String("logFormat")
+	format := ""
+	if cmd != nil {
+		format = cmd.String("logFormat")
+	}
 	if format == "" {
 		format = LogFormat.Get()
 	} else if !LogFormat.IsAllowed(format) {
@@ -563,8 +483,13 @@ func applyWriter(ctx context.Context, cmd *cli.Command) (err error) {
 			Errorf("invalid --logFormat value")
 	}
 
-	logFile := cmd.String("logFile")
+	if format == "cbor" && !hasBinaryLog {
+		return eb.Build().Str("format", format).Errorf("cbor logging unavailable: build did not include the binary_log build tag")
+	}
+
+	logFile := resolveStringFlag(cmd, "logFile", LogFile)
 	var dest io.Writer
+	var openedFile *os.File
 	destIsFile := false
 	if logFile == "" || logFile == "-" {
 		dest = os.Stderr
@@ -575,53 +500,47 @@ func applyWriter(ctx context.Context, cmd *cli.Command) (err error) {
 			return eb.Build().Str("logFile", logFile).Errorf("unable to open log file: %w", err)
 		}
 		dest = f
+		openedFile = f
 		destIsFile = true
 	}
 
 	noColor := resolveNoColor(ctx, cmd, destIsFile)
 
-	if format == "cbor" {
-		checkZeroLogCborBuild()
-	}
 	var w io.Writer
 	w, err = NewFormatWriter(format, dest, noColor)
 	if err != nil {
+		if openedFile != nil {
+			_ = openedFile.Close()
+		}
 		return eb.Build().Str("logger", format).Errorf("unable to setup logger: %w", err)
 	}
-	// The console format couples to a process-global CBOR field codec
-	// (see NewConsoleWriter / installConsoleCborMarshalers); install the
-	// marshalers before any event is emitted.
 	if format == "console" {
-		if err = installConsoleCborMarshalers(); err != nil {
-			return eb.Build().Str("logger", format).Errorf("unable to setup logger: %w", err)
-		}
+		zerolog.ErrorMarshalFunc = eh.ErrorMarshalFuncHuman
 	}
+	replaceOpenLogFile(openedFile)
 	log.Logger = log.Output(w)
-	// Remember the resolved writer so the facts-log-bridge passthrough
-	// (OperatorWriter) renders exactly like the primary logger — same
-	// format, --logFile destination, and color.
 	setOperatorWriter(w)
 	return
 }
 
-// resolveNoColor decides whether the console writer should suppress ANSI
-// color. An explicit --logColor / BOXER_LOG_COLOR wins; otherwise color
-// auto-detects from whether stderr is a terminal. A file destination
-// always forces no-color — color escapes in a log file are noise — which
-// also keeps piped/redirected output clean by default.
 func resolveNoColor(ctx context.Context, cmd *cli.Command, destIsFile bool) bool {
 	if destIsFile {
 		return true
 	}
-	if cmd.IsSet("logColor") {
+	if cmd != nil && cmd.IsSet("logColor") {
 		return !cmd.Bool("logColor")
+	}
+	if _, set := LogColor.Lookup(); set {
+		return !LogColor.Get()
 	}
 	return !isatty.IsTerminal(os.Stderr.Fd())
 }
 
 func applyLevel(ctx context.Context, cmd *cli.Command) (err error) {
-	// See applyWriter for the empty-string fallback rationale.
-	level := cmd.String("logLevel")
+	level := ""
+	if cmd != nil {
+		level = cmd.String("logLevel")
+	}
 	if level == "" {
 		level = LogLevel.Get()
 	} else if !LogLevel.IsAllowed(level) {
@@ -652,25 +571,17 @@ func applyLevel(ctx context.Context, cmd *cli.Command) (err error) {
 }
 
 func applyCorrelationId(ctx context.Context, cmd *cli.Command) {
-	if !cmd.IsSet("logCorrelationId") {
+	id := resolveStringFlag(cmd, "logCorrelationId", LogCorrelationId)
+	if id == "" {
 		return
 	}
-	runInstanceId := cmd.String("logCorrelationId")
-	if runInstanceId == "" {
-		runInstanceId = gonanoid.Must(21)
-	}
-	// correlationId is added as a top-level field on the persistent
-	// logger context rather than nested under "boxer". Before the
-	// refactor it shared the "boxer" namespace with the startup
-	// record, which produced a duplicate "boxer" JSON key when both
-	// fired in the same invocation (jsontext rejects duplicates).
-	log.Logger = log.Logger.With().Str("correlationId", runInstanceId).Logger()
+	log.Logger = log.Logger.With().Str("correlationId", id).Logger()
 }
 
 func emitStartupRecord(ctx context.Context, cmd *cli.Command) (err error) {
 	o := zerolog.Dict()
 	any := false
-	if cmd.Bool("logOsHostOnStart") {
+	if resolveBoolFlag(cmd, "logOsHostOnStart", LogOsHostOnStart) {
 		var host string
 		host, err = os.Hostname()
 		if err != nil {
@@ -679,15 +590,15 @@ func emitStartupRecord(ctx context.Context, cmd *cli.Command) (err error) {
 		o = o.Str("host", host)
 		any = true
 	}
-	if cmd.Bool("logOsPidOnStart") {
+	if resolveBoolFlag(cmd, "logOsPidOnStart", LogOsPidOnStart) {
 		o = o.Int("pid", os.Getpid())
 		any = true
 	}
-	if cmd.Bool("logOsArgsOnStart") {
+	if resolveBoolFlag(cmd, "logOsArgsOnStart", LogOsArgsOnStart) {
 		o = o.Strs("args", os.Args)
 		any = true
 	}
-	if cmd.Bool("logVcsRevisionOnStart") {
+	if resolveBoolFlag(cmd, "logVcsRevisionOnStart", LogVcsRevisionOnStart) {
 		var rev string
 		var mod bool
 		rev, mod, err = vcs.GetVcsRevision()
@@ -697,7 +608,7 @@ func emitStartupRecord(ctx context.Context, cmd *cli.Command) (err error) {
 		o = o.Str("vcsRevision", rev).Bool("vcsModified", mod)
 		any = true
 	}
-	if cmd.Bool("logModuleInfoOnStart") {
+	if resolveBoolFlag(cmd, "logModuleInfoOnStart", LogModuleInfoOnStart) {
 		mod := vcs.ModuleInfo()
 		if mod == vcs.NoBuildInfo {
 			return eb.Build().Errorf("unable to use -logModuleInfoOnStart: no build information available")

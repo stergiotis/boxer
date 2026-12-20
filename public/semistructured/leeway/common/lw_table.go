@@ -3,7 +3,6 @@ package common
 import (
 	"slices"
 
-	"github.com/stergiotis/boxer/public/containers/co"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	canonicaltypes3 "github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
@@ -21,19 +20,16 @@ func NewTableDesc() *TableDesc {
 	return inst
 }
 func (inst *TableDesc) CountStructuredItemsByType(itemType PlainItemTypeE) (n int) {
-	for _, t := range inst.PlainValuesItemTypes {
-		if itemType == t {
+	for _, col := range inst.PlainColumns {
+		if itemType == col.ItemType {
 			n++
 		}
 	}
 	return
 }
 func (inst *TableDesc) Reset() {
-	inst.PlainValuesNames = initSlice(inst.PlainValuesNames, plainItemEst)
-	inst.PlainValuesTypes = initSlice(inst.PlainValuesTypes, plainItemEst)
-	inst.PlainValuesEncodingHints = initSlice(inst.PlainValuesEncodingHints, plainItemEst)
-	inst.PlainValuesItemTypes = initSlice(inst.PlainValuesItemTypes, plainItemEst)
-	inst.PlainValuesValueSemantics = initSlice(inst.PlainValuesValueSemantics, plainItemEst)
+	clear(inst.PlainColumns)
+	inst.PlainColumns = initSlice(inst.PlainColumns, plainItemEst)
 
 	inst.DictionaryEntry.Name = ""
 	inst.DictionaryEntry.Comment = ""
@@ -50,42 +46,59 @@ func (inst *TableDesc) AddPlainColumns(itemType PlainItemTypeE, names []naming.S
 	if l == 0 {
 		return
 	}
-	inst.PlainValuesNames = append(inst.PlainValuesNames, names...)
-	inst.PlainValuesEncodingHints = append(inst.PlainValuesEncodingHints, encodingHints...)
 	p := canonicaltypes3.NewParser()
-	inst.PlainValuesTypes, err = parseAndCopyTypes(p, inst.PlainValuesTypes, canonicalTypes)
+	var parsed []canonicaltypes3.PrimitiveAstNodeI
+	parsed, err = parseAndCopyTypes(p, nil, canonicalTypes)
 	if err != nil {
 		err = eh.Errorf("unable to parse canonical types: %w", err)
 		return
 	}
-	inst.PlainValuesItemTypes = slices.Grow(inst.PlainValuesItemTypes, l)
-	for range l {
-		inst.PlainValuesItemTypes = append(inst.PlainValuesItemTypes, itemType)
+	inst.PlainColumns = slices.Grow(inst.PlainColumns, l)
+	for i := range l {
+		inst.PlainColumns = append(inst.PlainColumns, PlainColumnDesc{
+			ItemType:       itemType,
+			Name:           names[i],
+			CanonicalType:  parsed[i],
+			EncodingHints:  encodingHints[i],
+			ValueSemantics: valueSemantics[i],
+		})
 	}
-	inst.PlainValuesValueSemantics = append(inst.PlainValuesValueSemantics, valueSemantics...)
-
 	return
 }
 func (inst *TableDesc) AddTaggedValuesSections(secs []TaggedValuesSectionDto) (err error) {
 	p := canonicaltypes3.NewParser()
 	inst.TaggedValuesSections = slices.Grow(inst.TaggedValuesSections, len(secs))
 	for _, sec := range secs {
+		l := len(sec.ValueColumnNames)
+		if l != len(sec.ValueColumnTypes) || l != len(sec.ValueColumnEncodingHints) || l != len(sec.ValueSemantics) {
+			err = eb.Build().Stringer("section", sec.Name).Errorf("invalid arguments: all section slices must be co-slices")
+			return
+		}
 		var types []canonicaltypes3.PrimitiveAstNodeI
 		types, err = parseAndCopyTypes(p, nil, sec.ValueColumnTypes)
 		if err != nil {
-			err = eh.Errorf("unable to copy entity id types: %w", err)
+			err = eh.Errorf("unable to copy section column types: %w", err)
 			return
 		}
+		cols := make([]TaggedColumnDesc, l)
+		for i := range l {
+			cols[i] = TaggedColumnDesc{
+				Name:           sec.ValueColumnNames[i],
+				CanonicalType:  types[i],
+				EncodingHints:  sec.ValueColumnEncodingHints[i],
+				ValueSemantics: sec.ValueSemantics[i],
+			}
+		}
+		descUseAspects, singleMembership, paramsCodec := SplitStructuralUseAspects(sec.UseAspects)
 		inst.TaggedValuesSections = append(inst.TaggedValuesSections, TaggedValuesSection{
-			Name:               sec.Name,
-			MembershipSpec:     sec.MembershipSpec,
-			ValueColumnNames:   sec.ValueColumnNames,
-			ValueColumnTypes:   types,
-			ValueEncodingHints: sec.ValueColumnEncodingHints,
-			ValueSemantics:     sec.ValueSemantics,
-			UseAspects:         sec.UseAspects,
-			CoSectionGroup:     sec.CoSectionGroup,
-			StreamingGroup:     sec.StreamingGroup,
+			Name:             sec.Name,
+			MembershipSpec:   sec.MembershipSpec,
+			SingleMembership: singleMembership,
+			ParamsCodec:      paramsCodec,
+			Columns:          cols,
+			UseAspects:       descUseAspects,
+			CoSectionGroup:   sec.CoSectionGroup,
+			StreamingGroup:   sec.StreamingGroup,
 		})
 	}
 	return
@@ -172,22 +185,29 @@ func (inst *TableDesc) LoadTo(dto *TableDescDto) (err error) {
 
 	dto.TaggedValuesSections = slices.Grow(dto.TaggedValuesSections, len(inst.TaggedValuesSections))
 	for _, sec := range inst.TaggedValuesSections {
-		types := make([]string, 0, len(sec.ValueColumnNames))
-		for _, t := range sec.ValueColumnTypes {
-			if !t.IsValid() {
+		nCols := len(sec.Columns)
+		names := make([]naming.StylableName, nCols)
+		types := make([]string, nCols)
+		hints := make([]encodingaspects.AspectSet, nCols)
+		sems := make([]valueaspects.AspectSet, nCols)
+		for i, col := range sec.Columns {
+			if col.CanonicalType == nil || !col.CanonicalType.IsValid() {
 				err = eb.Build().Stringer("section", sec.Name).Errorf("encountered invalid canonical type")
 				return
 			}
-			types = append(types, t.String())
+			names[i] = col.Name
+			types[i] = col.CanonicalType.String()
+			hints[i] = col.EncodingHints
+			sems[i] = col.ValueSemantics
 		}
 		dto.TaggedValuesSections = append(dto.TaggedValuesSections, TaggedValuesSectionDto{
 			Name:                     sec.Name,
 			MembershipSpec:           sec.MembershipSpec,
-			ValueColumnNames:         slices.Clone(sec.ValueColumnNames),
+			ValueColumnNames:         names,
 			ValueColumnTypes:         types,
-			ValueColumnEncodingHints: slices.Clone(sec.ValueEncodingHints),
-			ValueSemantics:           slices.Clone(sec.ValueSemantics),
-			UseAspects:               sec.UseAspects,
+			ValueColumnEncodingHints: hints,
+			ValueSemantics:           sems,
+			UseAspects:               MergeStructuralUseAspects(sec.UseAspects, sec.SingleMembership, sec.ParamsCodec),
 			CoSectionGroup:           sec.CoSectionGroup,
 			StreamingGroup:           sec.StreamingGroup,
 		})
@@ -198,20 +218,18 @@ func (inst *TableDesc) LoadTo(dto *TableDescDto) (err error) {
 // checkTypes reports the first invalid canonical type among the plain
 // items and the tagged-value sections.
 func (inst *TableDesc) checkTypes() (err error) {
-	for _, t := range AllPlainItemTypes {
-		if t == PlainItemTypeNone {
+	for _, col := range inst.PlainColumns {
+		if col.ItemType == PlainItemTypeNone {
 			continue
 		}
-		for _, ct := range co.CoIterateFilter(inst.PlainValuesItemTypes, t, inst.PlainValuesTypes) {
-			if !ct.IsValid() {
-				err = eb.Build().Stringer("plainItemType", t).Errorf("unable to copy types: %w", ErrInvalidType)
-				return
-			}
+		if col.CanonicalType == nil || !col.CanonicalType.IsValid() {
+			err = eb.Build().Stringer("plainItemType", col.ItemType).Errorf("unable to copy types: %w", ErrInvalidType)
+			return
 		}
 	}
 	for _, sec := range inst.TaggedValuesSections {
-		for _, ct := range sec.ValueColumnTypes {
-			if !ct.IsValid() {
+		for _, col := range sec.Columns {
+			if col.CanonicalType == nil || !col.CanonicalType.IsValid() {
 				err = eb.Build().Stringer("section", sec.Name).Errorf("encountered invalid canonical type")
 				return
 			}
@@ -222,46 +240,61 @@ func (inst *TableDesc) checkTypes() (err error) {
 
 func (inst *TableDesc) serializeAndCopyStructuredTypes(itemType PlainItemTypeE, in []string) (out []string, err error) {
 	out = in
-	for _, t := range co.CoIterateFilter(inst.PlainValuesItemTypes, itemType, inst.PlainValuesTypes) {
-		if !t.IsValid() {
+	for _, col := range inst.PlainColumns {
+		if col.ItemType != itemType {
+			continue
+		}
+		if col.CanonicalType == nil || !col.CanonicalType.IsValid() {
 			err = ErrInvalidType
 			return
 		}
-		out = append(out, t.String())
+		out = append(out, col.CanonicalType.String())
 	}
 	return
 }
 func (inst *TableDesc) copyPlainItemNames(itemType PlainItemTypeE, in []naming.StylableName) (out []naming.StylableName) {
 	out = in
-	for _, n := range co.CoIterateFilter(inst.PlainValuesItemTypes, itemType, inst.PlainValuesNames) {
-		out = append(out, n)
+	for _, col := range inst.PlainColumns {
+		if col.ItemType == itemType {
+			out = append(out, col.Name)
+		}
 	}
 	return
 }
 func (inst *TableDesc) copyPlainItemEncodingHints(itemType PlainItemTypeE, in []encodingaspects.AspectSet) (out []encodingaspects.AspectSet) {
 	out = in
-	for _, n := range co.CoIterateFilter(inst.PlainValuesItemTypes, itemType, inst.PlainValuesEncodingHints) {
-		out = append(out, n)
+	for _, col := range inst.PlainColumns {
+		if col.ItemType == itemType {
+			out = append(out, col.EncodingHints)
+		}
 	}
 	return
 }
 func (inst *TableDesc) copyPlainItemValueSemantics(itemType PlainItemTypeE, in []valueaspects.AspectSet) (out []valueaspects.AspectSet) {
 	out = in
-	for _, n := range co.CoIterateFilter(inst.PlainValuesItemTypes, itemType, inst.PlainValuesValueSemantics) {
-		out = append(out, n)
+	for _, col := range inst.PlainColumns {
+		if col.ItemType == itemType {
+			out = append(out, col.ValueSemantics)
+		}
 	}
 	return
 }
 func (inst *TableDesc) copyPlainItemTypes(itemType PlainItemTypeE, in []canonicaltypes3.AstNodeI) (out []canonicaltypes3.AstNodeI) {
 	out = in
-	for _, n := range co.CoIterateFilter(inst.PlainValuesItemTypes, itemType, inst.PlainValuesTypes) {
-		out = append(out, n)
+	for _, col := range inst.PlainColumns {
+		if col.ItemType == itemType {
+			out = append(out, col.CanonicalType)
+		}
 	}
 	return
 }
 func parseAndCopyTypes(p *canonicaltypes3.Parser, in []canonicaltypes3.PrimitiveAstNodeI, types []string) (out []canonicaltypes3.PrimitiveAstNodeI, err error) {
 	if len(types) == 0 {
-		out = []canonicaltypes3.PrimitiveAstNodeI{}
+		if in == nil {
+			out = []canonicaltypes3.PrimitiveAstNodeI{}
+		} else {
+			out = in
+		}
 		return
 	}
 	out = slices.Grow(in, len(types))

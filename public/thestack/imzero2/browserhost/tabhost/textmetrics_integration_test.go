@@ -72,7 +72,7 @@ func TestTabMeasuresTextAsItsHostDraws(t *testing.T) {
 		require.NoError(t, copyFile(filepath.Join(assets, file), filepath.Join(fonts, slot+".ttf")))
 	}
 	bundleDir := t.TempDir()
-	require.NoError(t, writeBundle(bundleSpec{
+	require.NoError(t, writeBundle(t.Context(), bundleSpec{
 		out:      bundleDir,
 		pkg:      boxerModule + "/public/thestack/cmd/imzero2tab",
 		hostFrom: hostFromSource,
@@ -108,8 +108,7 @@ func TestTabMeasuresTextAsItsHostDraws(t *testing.T) {
 		t.Fatal("the server did not listen within 30 s")
 	}
 
-	worker := "worker.mjs?log=1&arg=" + url.QueryEscape("--logLevel=info") +
-		"&app=" + url.QueryEscape(boxerModule+"/apps/play") +
+	worker := "worker.mjs?log=1&app=" + url.QueryEscape(boxerModule+"/apps/play") +
 		"&env=" + url.QueryEscape("CLICKHOUSE_URL="+KeelsonSQLURL)
 	page := "http://" + addr.String() + "/index.html?worker=" + url.QueryEscape(worker)
 
@@ -131,7 +130,7 @@ func TestTabMeasuresTextAsItsHostDraws(t *testing.T) {
 				line = line[:end]
 			}
 			t.Log(line)
-			require.Contains(t, line, `texts\":16`, "every probe was measured in the faces handed over")
+			require.Contains(t, line, `texts\":20`, "every probe was measured in the faces handed over")
 			return
 		}
 		require.NotContains(t, logged, "differs from the host's", "the tab's shaper and its host disagree")

@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -445,7 +445,7 @@ func DialogReplyFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- bool. ---
 		var boolApprovedVal bool
 		var boolApprovedCount int
@@ -570,6 +570,7 @@ func DialogReplyReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row DialogReply, present bool, err error) {
+	mandatoryAbsent := false
 	// --- bool. ---
 	var boolApprovedVal bool
 	var boolApprovedCount int
@@ -595,6 +596,8 @@ func DialogReplyReadRow[
 	if boolApprovedCount == 1 {
 		row.Approved = boolApprovedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayHandleSubjectPrefixVal string
@@ -639,6 +642,8 @@ func DialogReplyReadRow[
 	if stringArrayHandleSubjectPrefixCount == 1 {
 		row.HandleSubjectPrefix = stringArrayHandleSubjectPrefixVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayDisplayNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "dialogDisplayName").Int("got", stringArrayDisplayNameCount).Errorf("slot stringArray@dialogDisplayName (field DisplayName) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayDisplayNameCount)
@@ -647,6 +652,8 @@ func DialogReplyReadRow[
 	if stringArrayDisplayNameCount == 1 {
 		row.DisplayName = stringArrayDisplayNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -677,6 +684,11 @@ func DialogReplyReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return DialogReply{}, false, nil
 	}
 	return
 }

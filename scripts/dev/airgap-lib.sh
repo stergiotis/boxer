@@ -439,11 +439,11 @@ airgap_cargo_env_lines() {  # <rust_tc_bin_parent> <cargo_home>
 # offline verify and the go-only prebuilt both use this variable), so an override
 # is verified rather than merely declared.
 # NOTE the default here is only a conservative fallback. Each bundler DECLARES its
-# own, because the two repos genuinely build different heads: boxer's
+# own, because different repos can build different heads: boxer's
 # `rust/imzero2/build_rust_dist.sh headless` — which its unbundler runs in both scopes —
-# builds `headless_wgpu`, while hackathon's flow builds `headless`.
+# builds `headless_soft`, while lean mesh bundles build `headless`.
 # Getting this wrong is not cosmetic: it decides whether the operator is told to
-# supply a Vulkan ICD and a C compiler.
+# supply ffmpeg at runtime.
 AIRGAP_IMZERO2_FEATURES="${AIRGAP_IMZERO2_FEATURES:-headless}"
 
 # The render heads a bundle DECLARES it can build on the airgapped side — the
@@ -465,7 +465,7 @@ AIRGAP_IMZERO2_FEATURES="${AIRGAP_IMZERO2_FEATURES:-headless}"
 #
 # Only meaningful for a bundle that ships toolchain + vendor. One that ships a
 # prebuilt head offers exactly that head and no choice.
-AIRGAP_IMZERO2_HEADS="${AIRGAP_IMZERO2_HEADS:-headless headless_soft headless_wgpu}"
+AIRGAP_IMZERO2_HEADS="${AIRGAP_IMZERO2_HEADS:-headless headless_soft}"
 
 # Capabilities a feature set implies, as space-separated words. This is the whole
 # of the mapping from "what was built" to "what the target must supply". The three
@@ -493,19 +493,17 @@ AIRGAP_IMZERO2_HEADS="${AIRGAP_IMZERO2_HEADS:-headless headless_soft headless_wg
 #   feature set     crates  wgpu  builds w/o cc  libvulkan  ffmpeg
 #   headless           161   no        yes          no      unused (mesh lane)
 #   headless_soft      166   no        yes          no      REQUIRED
-#   headless_wgpu      199  yes         -          yes      REQUIRED
 #
-# The lean pair's only -sys crate is `linux-raw-sys` (pure Rust); headless_wgpu
-# adds `wayland-sys` and `renderdoc-sys`. An unrecognised feature set yields
-# `unknown`, and the preflight then checks EVERYTHING rather than quietly telling
-# an operator they need nothing.
+# The lean pair's only -sys crate is `linux-raw-sys` (pure Rust). An
+# unrecognised feature set yields `unknown`, and the preflight then checks
+# EVERYTHING rather than quietly telling an operator they need nothing.
 airgap_render_head_caps() {  # <feature-string>
     local f=",${1//[[:space:]]/,}," caps="" known=0
-    case "$f" in *,headless_soft,*|*,headless_wgpu,*|*,headless_raster,*)
+    case "$f" in *,headless_soft,*|*,headless_raster,*)
         caps="raster"; known=1 ;; esac
-    case "$f" in *,headless_wgpu,*|*,desktop,*|*,default,*)
+    case "$f" in *,desktop,*|*,default,*)
         caps="$caps wgpu"; known=1 ;; esac
-    case "$f" in *,headless_wgpu,*|*,desktop,*|*,default,*)
+    case "$f" in *,desktop,*|*,default,*)
         caps="$caps cc"; known=1 ;; esac
     # Bare `headless` implies none of the three, but it IS a known set — so it
     # must not fall through to `unknown`.

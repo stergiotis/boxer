@@ -208,6 +208,7 @@ type Recorder[B BatchI] struct {
 	cappedAt time.Time
 
 	buffered, written, dropped, invalid, seals, forwarded, forwardDropped atomic.Uint64
+	flushFailed                                                           atomic.Bool
 
 	// readMu serialises the store's scans; stClosed, under it, is set once
 	// Close released the store.
@@ -320,6 +321,12 @@ func (inst *Recorder[B]) Durable() (durable bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	return inst.open && !inst.closed && !inst.held
+}
+
+// Healthy says the recorder is durable and its most recent flush landed
+// cleanly without leaving a failing backlog.
+func (inst *Recorder[B]) Healthy() (healthy bool) {
+	return inst.Durable() && !inst.flushFailed.Load()
 }
 
 // Held says the recorder keeps its rows for a store it has not reached
@@ -566,6 +573,7 @@ func (inst *Recorder[B]) Flush(ctx context.Context) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, inst.cfg.flushTimeout)
 	defer cancel()
 	err = inst.drain(ctx)
+	inst.flushFailed.Store(err != nil)
 	inst.capBacklog()
 	if err == nil && inst.gap.rows > 0 {
 		inst.writeGap()
@@ -575,6 +583,7 @@ func (inst *Recorder[B]) Flush(ctx context.Context) (err error) {
 		}
 		inst.mu.Unlock()
 		err = inst.drain(ctx)
+		inst.flushFailed.Store(err != nil)
 	}
 	return
 }
@@ -620,7 +629,9 @@ func (inst *Recorder[B]) drain(ctx context.Context) (err error) {
 		inst.lastSeal = evidence.SealedRow{Id: b.sealId, Digest: b.sealDigest}
 		inst.forwardPrompt(b.events)
 		inst.backlog = inst.backlog[1:]
-		inst.anchorSeal(ctx, n, b.sealDigest)
+		actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), inst.cfg.flushTimeout)
+		inst.anchorSeal(actx, n, b.sealDigest)
+		acancel()
 	}
 	return
 }

@@ -95,3 +95,14 @@ func TestTheToolsArePublished(t *testing.T) {
 		assert.NotEqual(t, "unspecified", r.Group, "%s has a group the table names", r.Name)
 	}
 }
+
+// A prompt prose edit moves ProseDigest without moving the structural
+// compatibility Fingerprint: resuming a run started under an older prose
+// digest continues normally and records an informational note instead of
+// stranding the conversation (ADR-0308/ADR-0310 Update).
+func TestProseDigestDriftInformsWithoutStranding(t *testing.T) {
+	p := defaultProfile()
+	assert.NotEmpty(t, p.ProseDigest())
+	assert.Equal(t, p.ProseDigest(), p.fields()["prose_digest"])
+	assert.NotEqual(t, p.Fingerprint(), p.ProseDigest())
+}

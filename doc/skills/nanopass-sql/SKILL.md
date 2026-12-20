@@ -17,7 +17,7 @@ Authoritative design records — read these before changing the substrate:
 - **[ADR-0002](../../adr/0002-nanopass-discipline.md)** — the substrate:
   stateless passes on the CST + a centralised `SelectScope`. No AST.
 - **[ADR-0006](../../adr/0006-nanopass-environment-and-first-class-pass.md)** —
-  the `Pass` struct + `PassProperties` and the `env` package.
+  the `Pass` struct + `PassProperties` and the `grammarenv` package.
 - **[ADR-0084](../../adr/0084-nanopass-antlr-dfa-cache-bounding.md)** — the
   bounded process-local DFA cache that makes long-running parsing memory-safe.
 
@@ -30,8 +30,7 @@ is kept current and is the next stop after this skill.
 1. **A pass is a `nanopass.Pass` struct, not a function.** `Pass{Name, Apply,
    Properties}` where `Apply` is `func(e *grammarenv.Environment, body string) (string,
    error)`. There is no `func(sql) (sql, error)` pass type and no `Pipeline()` —
-   compose with `Sequence`, run with `.Run(sql)`. (Pre-ADR-0006 `Pipeline`,
-   `FixedPointPipeline`, and the function alias were removed.)
+   compose with `Sequence`, run with `.Run(sql)`.
 2. **Every pass re-parses from scratch.** `Apply` receives a `body` string and
    returns a `body` string. Never share a `*ParseResult` or
    `*antlr.TokenStreamRewriter` across passes. This is what keeps passes
@@ -86,7 +85,7 @@ query sizes; `Parse` is the dominant per-pass cost).
 
 ```
 github.com/stergiotis/boxer/public/db/clickhouse/dsl/
-├── env/                          # the SELECT-statement environment (ADR-0006)
+├── grammarenv/                   # the SELECT-statement environment (ADR-0006)
 │   ├── env_environment.go        # Environment, Setting, Param, NewEnvironment
 │   ├── env_extract.go            # Extract(sql) → (*Environment, body, err)
 │   └── env_integrate.go          # (*Environment).Integrate(body) → (sql, err)
@@ -129,10 +128,9 @@ import (
 )
 ```
 
-Build tags are mandatory for every `go build/test/vet` in this repo — pass
-`-tags="$(cat ./tags)"` (and export `GOFLAGS=-tags=…` so gopls/`go doc` resolve
-symbols). Without them, packages fail to compile with misleading "undefined"
-errors.
+Pass `-tags="$(cat ./tags)"` to every `go build/test/vet` in this repo. The file
+is empty; reading it keeps local commands aligned with CI if a default tag is
+added (see AGENTS.md).
 
 ## Coding Standards (Mandatory)
 
@@ -199,7 +197,7 @@ execution and therefore *clear* `NeedsFixedPoint` on the wrapper (no double
 loop). `FixedPoint` preserves the wrapped properties, clears `NeedsFixedPoint`,
 and declares `Idempotent`.
 
-## The Environment (`dsl/env`)
+## The Environment (`dsl/grammarenv`)
 
 ```go
 type Environment struct {
@@ -357,7 +355,7 @@ var MyEnvPass = nanopass.Pass{
 
 ### Template: scope-aware pass (tables / WHERE / UNION ALL)
 
-`BuildScopes` returns one root scope per top-level UNION member and now returns
+`BuildScopes` returns one root scope per top-level UNION member and returns
 an **error** for unexpected tree shapes — handle it. Iterate the whole tree with
 `FlattenScopes`.
 
@@ -527,7 +525,7 @@ Build the corpus from the shared `testdata` and feed it to every pass. For a
 <!-- boxer:lint disable=DL013 reason="MyPass is the reader's own pass" -->
 ```go
 import (
-    "github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+    "github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/nanopasstest"
     "github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
     "github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/testdata"
     "github.com/stretchr/testify/require"
@@ -540,7 +538,7 @@ func TestMyPassProperties(t *testing.T) {
     for _, e := range entries {
         corpus = append(corpus, e.SQL)   // CorpusEntry{Name, SQL}
     }
-    nanopass.AssertProperties(t, passes.MyPass, corpus)
+    nanopasstest.AssertProperties(t, passes.MyPass, corpus)
 }
 ```
 
@@ -705,7 +703,7 @@ the connection default; there is no ambient inheritance from sibling tables.
 | `WriteSettings(map)` / `ModifySettings(fn)` | set / read-modify-write the SETTINGS clause; mirror into `env.StatementSettings` | Idempotent / factory |
 | `ExtractLiterals(config)` | replace literals with `{name: Type}` slots; write Raw to `env.Params` | factory |
 | `InjectParamsAsCTE(prefix, predicate, mapper)` | turn selected params into WITH-clause CTE defs | Idempotent |
-| `InjectNamedParamsAsCTE(accept)` / `InjectNamedParamsAsCastCTE(accept)` | any-named param with a SET value and a slot → `value AS name` (or `CAST(value, 'Type') AS name`) on the outermost WITH, slots → the name; the value is never parsed, so run it last | Idempotent |
+| `InjectNamedParamsAsCTE(accept, bareNames...)` / `InjectNamedParamsAsCastCTE(accept, bareNames...)` | any-named param with a SET value and a slot → `value AS name` (or `CAST(value, 'Type') AS name`) on the outermost WITH, slots → the name; a column written by the bare name is refused unless `bareNames` lists it as meaning the parameter; the value is never parsed, so run it last | Idempotent |
 | `PruneUnreferencedParams(prefix)` | drop `env.Params` entries no longer referenced by body | Idempotent |
 | `ValidateColumnNames(pattern)` | error if any projected column name fails a regex | Idempotent |
 | `MacroExpander.Pass()` | expand registered string macros (literal args) | NeedsFixedPoint |
@@ -880,7 +878,7 @@ process-local cache: `MaxDFAStates` (8192, ≈40–90 MB/grammar) triggers a reb
 checked every `DFACheckInterval` (256) parses. `nanopass.DFACacheStats()` returns
 per-grammar `DFACacheStat{States, Resets}` — a rising `Resets` count means the
 workload's structural diversity exceeds the cap and the cache is sawtoothing.
-The holder now lives in the `grammar1`/`grammar2` packages as `SharedDFA`, so
+The holder lives in the `grammar1`/`grammar2` packages as `SharedDFA`, so
 every seam that parses (including `grammarenv.Extract`'s body scan and play's
 syntax-error probe) shares one cache per grammar (ADR-0196 §SD3).
 
@@ -917,7 +915,7 @@ has become worth its cost. If you add a new parse seam, route it through
    right operand.
 7. **Don't `FindAll` `TableIdentifierContext`** to locate tables — it also
    matches column qualifiers (`t1.id`). Use `BuildScopes`.
-8. **`BuildScopes` returns an error now** — handle it; an error means the tree
+8. **`BuildScopes` returns an error** — handle it; an error means the tree
    shape was not produced by `Parse`.
 9. **Iterate scopes with `FlattenScopes`**, not per-root `AllScopes` — CTE defs
    are shared between UNION members and would be visited once per member.
@@ -925,8 +923,8 @@ has become worth its cost. If you add a new parse seam, route it through
     Use `TrackedRewriter` while developing to surface them at the offending call.
 11. **The token stream includes hidden-channel tokens and EOF.** Check
     `tok.GetTokenType() == antlr.TokenEOF` (`-1`) when iterating.
-12. **`go doc`/build need the repo build tags** (`GOFLAGS=-tags="$(cat ./tags)"`)
-    or symbols read as "undefined".
+12. **Pass the repo build tags** (`-tags="$(cat ./tags)"`), even while the file
+    is empty.
 13. **`SETTINGS` values are not `columnExpr`.** They parse as `settingValue`,
     with their own node types (`SettingTupleContext`, `SettingArrayContext`,
     `SettingFunctionContext`, `SettingLiteralContext`). A pass that rewrites

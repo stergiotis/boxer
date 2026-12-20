@@ -257,9 +257,10 @@ func (inst *Collector) collectAll(ctx context.Context) (infos []sysmsnap.ProcInf
 
 	now := inst.nowFn()
 
-	uptimeSec, _ := inst.readUptime()
-	bootTime := now
-	if uptimeSec > 0 {
+	uptimeSec, uptimeErr := inst.readUptime()
+	uptimeOK := uptimeErr == nil && uptimeSec > 0
+	var bootTime time.Time
+	if uptimeOK {
 		bootTime = now.Add(-time.Duration(uptimeSec * float64(time.Second)))
 	}
 
@@ -276,6 +277,7 @@ func (inst *Collector) collectAll(ctx context.Context) (infos []sysmsnap.ProcInf
 	}
 
 	infos = make([]sysmsnap.ProcInfo, 0, len(pids))
+	nextPrev := make(map[uint32]procTick, len(pids))
 	seen := make(map[uint32]struct{}, len(pids))
 
 	var deltaGlobal uint64
@@ -300,10 +302,11 @@ func (inst *Collector) collectAll(ctx context.Context) (infos []sysmsnap.ProcInf
 		default:
 		}
 		seen[pid] = struct{}{}
-		info, ok := inst.readBasicPID(pid, bootTime, deltaGlobal, elapsedSec)
+		info, tick, ok := inst.readBasicPID(pid, bootTime, uptimeOK, deltaGlobal, elapsedSec)
 		if !ok {
 			continue
 		}
+		nextPrev[pid] = tick
 		if !inst.includeKernel && info.KernelThread {
 			continue
 		}
@@ -313,23 +316,16 @@ func (inst *Collector) collectAll(ctx context.Context) (infos []sysmsnap.ProcInf
 	// Phase 2: cap by CPU% desc, RSS desc tiebreak. The tiebreak keeps a
 	// freshly-spawned heavyweight visible even when its first sample has
 	// no prior tick to delta against (CPUPercent==0 on first sighting).
-	// Component-marked processes are cap-exempt (ADR-0126): an idle
-	// appliance daemon must not vanish from the table by CPU rank. The
-	// top MaxProcs by I/O rate are kept as well, so a process blocked on
-	// disk — little CPU, most of the I/O — is not cut by CPU rank.
+	// Component-marked processes are cap-exempt: an idle appliance daemon
+	// must not vanish from the table by CPU rank. The top MaxProcs by I/O
+	// rate are kept as well, so a process blocked on disk — little CPU,
+	// most of the I/O — is not cut by CPU rank.
 	if inst.maxProcs > 0 && uint32(len(infos)) > inst.maxProcs {
 		slices.SortFunc(infos, func(a, b sysmsnap.ProcInfo) int {
-			switch {
-			case a.CPUPercent > b.CPUPercent:
-				return -1
-			case a.CPUPercent < b.CPUPercent:
-				return 1
-			case a.RSSBytes > b.RSSBytes:
-				return -1
-			case a.RSSBytes < b.RSSBytes:
-				return 1
+			if c := cmp.Compare(b.CPUPercent, a.CPUPercent); c != 0 {
+				return c
 			}
-			return 0
+			return cmp.Compare(b.RSSBytes, a.RSSBytes)
 		})
 		keep := make([]bool, len(infos))
 		var unmarked uint32
@@ -367,15 +363,11 @@ func (inst *Collector) collectAll(ctx context.Context) (infos []sysmsnap.ProcInf
 		inst.enrichDetailPID(&infos[i])
 	}
 
-	// Update global state and prune stale per-pid state.
+	// Commit delta state atomically after the pass completes without cancellation.
 	inst.prevGlobal = globalCPU
 	inst.prevNow = now
 	inst.primed = true
-	for k := range inst.prev {
-		if _, ok := seen[k]; !ok {
-			delete(inst.prev, k)
-		}
-	}
+	inst.prev = nextPrev
 	for k := range inst.identCache {
 		if _, ok := seen[k]; !ok {
 			delete(inst.identCache, k)
@@ -383,23 +375,17 @@ func (inst *Collector) collectAll(ctx context.Context) (infos []sysmsnap.ProcInf
 	}
 
 	slices.SortFunc(infos, func(a, b sysmsnap.ProcInfo) int {
-		switch {
-		case a.PID < b.PID:
-			return -1
-		case a.PID > b.PID:
-			return 1
-		}
-		return 0
+		return cmp.Compare(a.PID, b.PID)
 	})
 	return
 }
 
 // readBasicPID reads /proc/[pid]/{comm,stat,io} and fills every Info
-// field that does not require /proc/[pid]/{cmdline,status}. The CPU% and
-// I/O delta map is also updated here — phase 2's cap relies on a single
-// linear scan to set the sort keys. Returns ok=false on dead-pid race
-// (ENOENT on comm), missing stat, or malformed stat.
-func (inst *Collector) readBasicPID(pid uint32, bootTime time.Time, deltaGlobal uint64, elapsedSec float64) (info sysmsnap.ProcInfo, ok bool) {
+// field that does not require /proc/[pid]/{cmdline,status}. Returns the
+// process's tick for the caller to commit atomically once the full pass
+// completes. Returns ok=false on dead-pid race (ENOENT), missing stat,
+// or malformed stat.
+func (inst *Collector) readBasicPID(pid uint32, bootTime time.Time, uptimeOK bool, deltaGlobal uint64, elapsedSec float64) (info sysmsnap.ProcInfo, tick procTick, ok bool) {
 	dir := strconv.FormatUint(uint64(pid), 10)
 	info.PID = pid
 
@@ -420,6 +406,9 @@ func (inst *Collector) readBasicPID(pid uint32, bootTime time.Time, deltaGlobal 
 	if perr != nil {
 		return
 	}
+	if info.Name == "" {
+		info.Name = parsed.comm
+	}
 	info.PPID = parsed.ppid
 	info.State = parsed.state
 	info.NumThreads = parsed.numThreads
@@ -429,16 +418,15 @@ func (inst *Collector) readBasicPID(pid uint32, bootTime time.Time, deltaGlobal 
 	info.VMSizeBytes = parsed.vsize
 	info.KernelThread = parsed.ppid == KernelThreadDaemonPID || pid == KernelThreadDaemonPID
 
-	if inst.clkTck > 0 {
+	if uptimeOK && inst.clkTck > 0 {
 		startSec := float64(parsed.starttimeTicks) / float64(inst.clkTck)
 		info.StartedAtUnixMs = bootTime.Add(time.Duration(startSec * float64(time.Second))).UnixMilli()
 	}
 
-	// Identity (ADR-0126): the topology mark from environ and the owning
-	// unit from cgroup. Read here in phase 1 — not the phase-3 detail
-	// pass — because the phase-2 cap exemption needs Component before
-	// capping, and the once-per-instance cache keeps the added cost to
-	// first sightings. Kernel threads carry neither.
+	// Identity: the topology mark from environ and the owning unit from cgroup.
+	// Read here in phase 1 — not the phase-3 detail pass — because the phase-2
+	// cap exemption needs Component before capping, and the once-per-instance
+	// cache keeps the added cost to first sightings. Kernel threads carry neither.
 	if !info.KernelThread {
 		ident := inst.identFor(pid, parsed.starttimeTicks, dir)
 		info.Component = ident.component
@@ -446,22 +434,23 @@ func (inst *Collector) readBasicPID(pid uint32, bootTime time.Time, deltaGlobal 
 	}
 
 	cpuTotal := parsed.utime + parsed.stime
-	if prev, primedPid := inst.prev[pid]; primedPid && deltaGlobal > 0 && cpuTotal >= prev.cpuTotal {
+	if prev, primedPid := inst.prev[pid]; primedPid &&
+		prev.starttimeTicks == parsed.starttimeTicks &&
+		deltaGlobal > 0 && cpuTotal >= prev.cpuTotal {
 		// Per-CPU view: pct = deltaPid * 100 * N / deltaGlobal.
-		// Provenance: btop src/linux/btop_collect.cpp:3250.
 		dPid := cpuTotal - prev.cpuTotal
 		pct := float64(dPid) * 100 * float64(inst.numCPUs) / float64(deltaGlobal)
-		max := 100 * float64(inst.numCPUs)
+		maxPct := 100 * float64(inst.numCPUs)
 		switch {
 		case pct < 0:
 			info.CPUPercent = 0
-		case pct > max:
-			info.CPUPercent = float32(max)
+		case pct > maxPct:
+			info.CPUPercent = float32(maxPct)
 		default:
 			info.CPUPercent = float32(pct)
 		}
 	}
-	tick := procTick{cpuTotal: cpuTotal, starttimeTicks: parsed.starttimeTicks}
+	tick = procTick{cpuTotal: cpuTotal, starttimeTicks: parsed.starttimeTicks}
 
 	// /proc/[pid]/io is ptrace-gated: another user's process reads EACCES
 	// without CAP_SYS_PTRACE, and kernels built without task I/O
@@ -477,7 +466,6 @@ func (inst *Collector) readBasicPID(pid uint32, bootTime time.Time, deltaGlobal 
 		info.IOWriteBytesPerSec = uint64(float64(tick.ioWrite-prev.ioWrite) / elapsedSec)
 		info.IOKnown = true
 	}
-	inst.prev[pid] = tick
 
 	ok = true
 	return
@@ -555,26 +543,19 @@ func scanEnvironValue(content []byte, prefix []byte) (value string) {
 // parse allocates only the returned unit string.
 var (
 	cgroupV2Prefix = []byte("0::")
-	cgroupColon    = []byte(":")
 	suffixService  = []byte(".service")
 	suffixScope    = []byte(".scope")
 )
 
 // parseCgroupUnit extracts the owning systemd unit from /proc/[pid]/cgroup
 // content: the nearest ancestor path element with a .service or .scope
-// suffix (ADR-0126 §SD3). The v2 entry ("0::<path>") wins over v1-hybrid
-// controller lines; empty when no unit-shaped ancestor exists.
+// suffix. The v2 entry ("0::<path>") wins over v1-hybrid controller lines;
+// empty when no unit-shaped ancestor exists.
 func parseCgroupUnit(content []byte) (unit string) {
 	var chosen []byte
 	for line := range procfs.IterLines(content) {
-		// hierarchy-id:controller-list:path — the path may itself
-		// contain ':', so split on the first two colons only.
-		_, rest, ok1 := bytes.Cut(line, cgroupColon)
-		if !ok1 {
-			continue
-		}
-		_, path, ok2 := bytes.Cut(rest, cgroupColon)
-		if !ok2 {
+		path, ok := procfs.CgroupLinePath(line)
+		if !ok {
 			continue
 		}
 		if len(chosen) == 0 {
@@ -618,15 +599,12 @@ func defaultUserLookup(uid uint32) (name string) {
 }
 
 func (inst *Collector) listPIDs() (pids []uint32, err error) {
-	root := inst.proc.Root()
-	entries, derr := os.ReadDir(root)
+	names, derr := inst.proc.ListDir("")
 	if derr != nil {
-		err = eb.Build().Str("path", root).Errorf("read /proc dir: %w", derr)
-		return
+		return nil, derr
 	}
-	pids = make([]uint32, 0, len(entries))
-	for _, e := range entries {
-		name := e.Name()
+	pids = make([]uint32, 0, len(names))
+	for _, name := range names {
 		if len(name) == 0 || name[0] < '0' || name[0] > '9' {
 			continue
 		}
@@ -674,8 +652,7 @@ func (inst *Collector) readGlobalCPUTicks() (total uint64, err error) {
 				continue
 			}
 			if idx > 9 {
-				// Stop before guest fields (already counted in user, per
-				// btop's "i < 8" loop at btop_collect.cpp:3073).
+				// Stop before guest fields (already counted in user).
 				break
 			}
 			v, perr := strconv.ParseUint(string(f), 10, 64)
@@ -692,6 +669,7 @@ func (inst *Collector) readGlobalCPUTicks() (total uint64, err error) {
 
 // statFields is the subset of /proc/[pid]/stat fields we expose.
 type statFields struct {
+	comm           string
 	state          byte
 	ppid           uint32
 	utime          uint64
@@ -707,8 +685,6 @@ type statFields struct {
 // parseStat parses /proc/[pid]/stat. The comm field can contain spaces
 // and (matched/unmatched) parentheses; we anchor on the LAST ')' to get
 // past it.
-//
-// provenance: btop src/linux/btop_collect.cpp:3171-3247.
 func parseStat(content []byte) (out statFields, err error) {
 	open := bytes.IndexByte(content, '(')
 	closeP := bytes.LastIndexByte(content, ')')
@@ -716,11 +692,22 @@ func parseStat(content []byte) (out statFields, err error) {
 		err = eb.Build().Errorf("malformed /proc/pid/stat: no paren-delimited comm")
 		return
 	}
-	rest := bytes.TrimLeft(content[closeP+1:], " ")
-	fields := bytes.Fields(rest)
+	out.comm = string(content[open+1 : closeP])
+	rest := bytes.TrimRight(content[closeP+1:], "\r\n")
+	var fields [22][]byte
+	n := 0
+	for f := range procfs.IterFields(rest) {
+		if n < len(fields) {
+			fields[n] = f
+		}
+		n++
+		if n == len(fields) {
+			break
+		}
+	}
 	// Need at least 22 fields after comm to cover state..rss.
-	if len(fields) < 22 {
-		err = eb.Build().Int("fields", len(fields)).Errorf("malformed /proc/pid/stat: too few fields after comm")
+	if n < 22 {
+		err = eb.Build().Int("fields", n).Errorf("malformed /proc/pid/stat: too few fields after comm")
 		return
 	}
 	if len(fields[0]) > 0 {

@@ -3,8 +3,7 @@ package finddivisions
 import (
 	"iter"
 	"math"
-
-	"github.com/stergiotis/boxer/public/containers/ragged"
+	"strconv"
 )
 
 // AxisLayout is the generalized result of any labeling algorithm.
@@ -38,13 +37,24 @@ type AxisLayout struct {
 	// axis through it. The zero value writes plain digits.
 	Notation Notation
 	// Lead is the leading number of Step — 2 for a step of 0.02 — where the
-	// search knows it (Viewport). MinorParts reads it.
+	// search knows it (Viewport, Talbot). MinorParts reads it.
 	Lead float64
 }
 
 func (inst AxisLayout) IterateTicks(fallbackFormatter func(tick float64) string) iter.Seq2[float64, string] {
 	if len(inst.TickLabels) == len(inst.TickValues) {
-		return ragged.Zip2(inst.TickValues, inst.TickLabels)
+		return func(yield func(float64, string) bool) {
+			for i, t := range inst.TickValues {
+				if !yield(t, inst.TickLabels[i]) {
+					break
+				}
+			}
+		}
+	}
+	if fallbackFormatter == nil {
+		fallbackFormatter = func(tick float64) string {
+			return strconv.FormatFloat(tick, 'g', -1, 64)
+		}
 	}
 	return func(yield func(float64, string) bool) {
 		for _, t := range inst.TickValues {
@@ -56,33 +66,16 @@ func (inst AxisLayout) IterateTicks(fallbackFormatter func(tick float64) string)
 }
 
 // MapToScreen converts a data value to a pixel coordinate.
-// This helper proves why we don't store visual coords in the Tick struct.
+// Returns axisStartPx for a degenerate view (ViewMax == ViewMin or NaN).
 func (inst AxisLayout) MapToScreen(value, axisStartPx, axisEndPx float64) float64 {
-	// Normalize value 0..1 relative to the View
-	t := (value - inst.ViewMin) / (inst.ViewMax - inst.ViewMin)
-
-	// Interpolate to screen pixels
+	span := inst.ViewMax - inst.ViewMin
+	if !(span > 0) && !(span < 0) {
+		return axisStartPx
+	}
+	t := (value - inst.ViewMin) / span
 	return axisStartPx + t*(axisEndPx-axisStartPx)
 }
 
-// GenerateTicksNaive mimics R's seq function. It ends early where a step no
-// longer advances the tick: a step that is not positive, or one lost in the
-// magnitude of the range.
-func GenerateTicksNaive(min, max, step float64) []float64 {
-	const eps = 1.0e-10
-	const scale = 1.0e12
-	var ticks []float64
-	// Adding epsilon to handle floating point errors at the upper bound
-	for t := min; t <= max+step*eps; t += step {
-		// Round to remove noise (optional but good for display)
-		val := math.Round(t*scale) / scale
-		ticks = append(ticks, val)
-		if !(t+step > t) {
-			break
-		}
-	}
-	return ticks
-}
 func GenerateTicks(min, max, step float64) []float64 {
 	return GenerateTicksRobust(min, max, step)
 }

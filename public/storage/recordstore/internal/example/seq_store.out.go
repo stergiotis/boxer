@@ -163,6 +163,12 @@ type SeqStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -395,9 +401,15 @@ func (inst *SeqStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1088,6 +1100,7 @@ func (inst *seqFetcher) FetchItemSinglePartition(ctx context.Context, partition 
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	seqScanSeqReadingFilter = "has(\"tv:measure:lv:lv:y:124:::0::data\", 'reading') AND countEqual(\"tv:measure:lv:lv:y:124:::0::data\", 'reading') = 1"
+	SeqScanSeqReadingFilter = seqScanSeqReadingFilter
 )
 
 // ScanSeqReading iterates the entities whose rows carry a conforming SeqReading
@@ -1284,6 +1297,10 @@ var SeqComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:measure:lv:lv:y:124:::0::data\", 'reading') = 1",
 			Filter:     seqScanSeqReadingFilter,
 			Projection: "CAST(tuple(\"id:id:u64:47::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:measure:value:val:u64:4:::0::data\", \"tv:measure:lv:lv:y:124:::0::data\", 'reading', LW_RAGGED_PARENT_IDS(\"tv:measure:lvcard:lvcard:u64:4E:::0::data\"))), 'Tuple(ID UInt64, Value UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "UInt64", Expr: "\"id:id:u64:47::0:\"", Nullable: false},
+				{GoField: "Value", SQLType: "UInt64", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:measure:value:val:u64:4:::0::data\", \"tv:measure:lv:lv:y:124:::0::data\", 'reading', LW_RAGGED_PARENT_IDS(\"tv:measure:lvcard:lvcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 	},
 }

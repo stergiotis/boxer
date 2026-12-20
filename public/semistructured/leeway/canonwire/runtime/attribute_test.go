@@ -308,11 +308,10 @@ func TestDeriveCardinality(t *testing.T) {
 		}
 		sw.Flush(cw)
 	})
-	// The set kept its duplicate, so its cardinality is the number of elements
-	// offered — which is what makes it a co-container of the section's arrays.
+	// The set deduplicates [5, 1, 5] to [1, 5], so its cardinality is 2.
 	got, err := DeriveCardinality(set)
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), got)
+	require.Equal(t, uint64(2), got)
 
 	_, err = DeriveCardinality(nil)
 	require.Error(t, err)

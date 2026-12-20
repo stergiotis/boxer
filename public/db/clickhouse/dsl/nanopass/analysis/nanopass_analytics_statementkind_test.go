@@ -19,7 +19,9 @@ func TestClassifyStatementKind(t *testing.T) {
 		{"with select", "WITH x AS (SELECT 1) SELECT * FROM x", KindReadOnly},
 		{"union", "SELECT 1 UNION ALL SELECT 2", KindReadOnly},
 		{"keelson macro", "SELECT * FROM keelson('env')", KindReadOnly},
-		{"settings prelude configures the read", "SET max_threads=1; SELECT 1", KindReadOnly},
+		{"settings prelude mutates session", "SET max_threads=1; SELECT 1", KindMutating},
+		{"state-changing scalar mutates", "SELECT generateSerialID('s')", KindMutating},
+		{"lone cr comment cannot hide into outfile", "SELECT 1 -- 1\r AS \"\n INTO OUTFILE '/tmp/pwn' --\"", KindUnknown},
 		{"param prelude", "SET param_a=1; SELECT {a:UInt64}", KindReadOnly},
 		{"leading comment", "-- why\nSELECT 1", KindReadOnly},
 
@@ -37,7 +39,16 @@ func TestClassifyStatementKind(t *testing.T) {
 		{"trailing semicolon", "SHOW TABLES;", KindReadOnly},
 		{"comment after the semicolon", "SHOW TABLES; -- done", KindReadOnly},
 		{"semicolon in a string", "EXPLAIN SELECT splitByChar(';', s) FROM t", KindReadOnly},
-		{"mysql comment without a semicolon", "SHOW TABLES # why", KindReadOnly},
+		// ClickHouse accepts `#` as a MySQL single-line comment, which boxer's
+		// lexer does not tokenise: fail closed whenever `#` appears in the
+		// unparsed fallback so `# SHOW\nDROP TABLE t` cannot spoof LT(1).
+		{"mysql comment without a semicolon", "SHOW TABLES # why", KindUnknown},
+		{"leading mysql comment hiding drop", "# SHOW\nDROP TABLE t", KindUnknown},
+		{"leading mysql comment hiding insert", "# SELECT 1\nINSERT INTO t VALUES (1)", KindUnknown},
+		{"leading mysql comment hiding alter", "# EXPLAIN SELECT 1\nALTER TABLE t DELETE WHERE 1", KindUnknown},
+		{"show into outfile", "SHOW TABLES INTO OUTFILE '/tmp/pwn'", KindMutating},
+		{"describe into outfile", "DESCRIBE TABLE t INTO OUTFILE '/tmp/pwn'", KindMutating},
+		{"explain into outfile", "EXPLAIN SELECT 1 INTO OUTFILE '/tmp/pwn'", KindMutating},
 
 		// A read keyword speaks for one statement.
 		{"show then drop", "SHOW TABLES; DROP TABLE t", KindUnknown},

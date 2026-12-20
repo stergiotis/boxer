@@ -1,9 +1,10 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"maps"
-	"sort"
+	"slices"
 	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -62,11 +63,11 @@ func PublishedProfiles() (rows []ProfileRow) {
 		p.Fields = maps.Clone(p.Fields)
 		rows = append(rows, p)
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].App != rows[j].App {
-			return rows[i].App < rows[j].App
+	slices.SortStableFunc(rows, func(a, b ProfileRow) int {
+		if c := cmp.Compare(a.App, b.App); c != 0 {
+			return c
 		}
-		return rows[i].Id < rows[j].Id
+		return cmp.Compare(a.Id, b.Id)
 	})
 	return
 }
@@ -95,11 +96,7 @@ type profileField struct {
 func (profilesProvider) Snapshot(ctx context.Context, proj introspect.Projection) (rec arrow.RecordBatch, err error) {
 	var rows []profileField
 	for _, p := range PublishedProfiles() {
-		names := make([]string, 0, len(p.Fields))
-		for k := range p.Fields {
-			names = append(names, k)
-		}
-		sort.Strings(names)
+		names := slices.Sorted(maps.Keys(p.Fields))
 		for _, k := range names {
 			rows = append(rows, profileField{app: p.App, id: p.Id, fingerprint: p.Fingerprint, field: k, value: p.Fields[k]})
 		}

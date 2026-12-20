@@ -48,6 +48,11 @@ type askQuestion struct {
 	// the click: for the harness's own yes-or-no questions, which need no
 	// note and no answer of the person's own. Never the model's to set.
 	Buttons bool `json:"-"`
+	// RequiredNoteFor names an option label that requires a non-empty note
+	// (or Other text) before the form can be submitted; NoteHint customises
+	// the note placeholder for that question. Never the model's to set.
+	RequiredNoteFor string `json:"-"`
+	NoteHint        string `json:"-"`
 }
 
 // parseQuestions reads ask_user's arguments; reason, when not empty, says
@@ -286,6 +291,22 @@ func (inst *askForm) reply(qs []askQuestion) (r askReply, ok bool) {
 		r.Answers = append(r.Answers, a)
 	}
 	return
+}
+
+// missingRequiredNote reports whether a chosen option marked RequiredNoteFor
+// lacks a justification note (or Other text) in the UI form.
+func (inst *askForm) missingRequiredNote(qs []askQuestion) bool {
+	for i, q := range qs {
+		if q.RequiredNoteFor == "" || strings.TrimSpace(inst.other[i]) != "" {
+			continue
+		}
+		for j, o := range q.Options {
+			if inst.chosen[i][j] && o.Label == q.RequiredNoteFor && strings.TrimSpace(inst.notes[i][j]) == "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // submit sends the form once it answers every question.

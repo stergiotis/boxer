@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -312,7 +312,7 @@ func NotebookDraftFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- textArray. ---
 		var textArrayTextVal string
 		var textArrayTextCount int
@@ -398,6 +398,7 @@ func NotebookDraftReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row NotebookDraft, present bool, err error) {
+	mandatoryAbsent := false
 	// --- textArray. ---
 	var textArrayTextVal string
 	var textArrayTextCount int
@@ -455,6 +456,8 @@ func NotebookDraftReadRow[
 	if textArrayTextCount == 1 {
 		row.Text = textArrayTextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayNameCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookDraftName").Int("got", textArrayNameCount).Errorf("slot textArray@notebookDraftName (field Name) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayNameCount)
@@ -463,6 +466,8 @@ func NotebookDraftReadRow[
 	if textArrayNameCount == 1 {
 		row.Name = textArrayNameVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if textArrayHistoryCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookDraftHistory").Int("got", textArrayHistoryCount).Errorf("slot textArray@notebookDraftHistory (field History) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayHistoryCount)
@@ -471,6 +476,11 @@ func NotebookDraftReadRow[
 	if textArrayHistoryCount == 1 {
 		row.History = textArrayHistoryVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return NotebookDraft{}, false, nil
 	}
 	return
 }

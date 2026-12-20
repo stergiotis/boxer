@@ -31,7 +31,6 @@
 #                --strict-skips, against a ClickHouse server, then the drift
 #                check
 #   bench        gobench.sh smoke
-#   viewer       viewer_test.sh
 #   watermark    watermark_test.sh
 #
 # ClickHouse: from the start of the run CLICKHOUSE_ENDPOINT and CLICKHOUSE_URL
@@ -62,7 +61,7 @@ here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 repo=$(readlink -f "$here/../..")
 export GOWORK=off
 
-all_steps=(module gotest binary-log lint integration bench viewer watermark)
+all_steps=(module gotest binary-log lint integration bench watermark)
 lint_steps=(gofmt go-vet staticcheck errcheck gov-gate designlint packageprops fetcher-discipline contracts idl-check)
 
 fetch=1
@@ -97,7 +96,20 @@ fi
 want() { [ -n "${selected[$1]:-}" ]; }
 
 if [ "$fetch" = 1 ]; then
-    git -C "$repo" fetch --quiet origin
+    # A timer that was due while the machine slept fires as it wakes, before
+    # the network is up, so a failed fetch is tried again for about five
+    # minutes.
+    for wait in 10 20 30 60 60 120 0; do
+        if git -C "$repo" fetch --quiet origin; then
+            break
+        fi
+        if [ "$wait" = 0 ]; then
+            echo "nightly: could not fetch origin; nothing was tested" >&2
+            exit 1
+        fi
+        echo "nightly: could not fetch origin; trying again in ${wait}s" >&2
+        sleep "$wait"
+    done
 fi
 sha=$(git -C "$repo" rev-parse --verify "$rev^{commit}")
 short=$(git -C "$repo" rev-parse --short "$sha")
@@ -164,9 +176,6 @@ if want integration; then
 fi
 if want bench; then
     gate "bench smoke" env BOXER_BENCH_OUT="$run/bench" scripts/ci/gobench.sh smoke
-fi
-if want viewer; then
-    gate "viewer" scripts/ci/viewer_test.sh
 fi
 if want watermark; then
     gate "watermark" scripts/ci/watermark_test.sh

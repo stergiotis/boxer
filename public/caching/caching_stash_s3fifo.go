@@ -34,10 +34,11 @@ type S3FIFOStash[K comparable, V any] struct {
 	nodes     map[K]*s3Node[K, V]
 	small     s3List[K, V] // probationary FIFO (new keys)
 	main      s3List[K, V] // returning keys (ghost hits)
-	ghost     map[K]struct{}
+	ghost     map[K]int    // key → slot index in ghostFifo
 	ghostFifo []K
 	ghostPtr  int
 	capacity  int
+	smallCap  int // target probationary share (10%, min 1)
 }
 
 // s3List is a minimal intrusive deque with sentinel-free head/tail.
@@ -80,9 +81,10 @@ func NewS3FIFOStash[K comparable, V any](capacity int) *S3FIFOStash[K, V] {
 	}
 	return &S3FIFOStash[K, V]{
 		nodes:     make(map[K]*s3Node[K, V], capacity),
-		ghost:     make(map[K]struct{}, capacity),
+		ghost:     make(map[K]int, capacity),
 		ghostFifo: make([]K, 0, capacity),
 		capacity:  capacity,
+		smallCap:  max(1, capacity/10),
 	}
 }
 
@@ -108,21 +110,30 @@ func (s *S3FIFOStash[K, V]) ghostAdd(key K) {
 	if _, in := s.ghost[key]; in {
 		return
 	}
+	var slot int
 	if len(s.ghostFifo) < s.capacity {
+		slot = len(s.ghostFifo)
 		s.ghostFifo = append(s.ghostFifo, key)
 	} else {
-		delete(s.ghost, s.ghostFifo[s.ghostPtr])
-		s.ghostFifo[s.ghostPtr] = key
+		slot = s.ghostPtr
+		old := s.ghostFifo[slot]
+		// Only evict old from the ghost map if it still owns this slot;
+		// earlier readmission or Delete may have invalidated it and a later
+		// ghostAdd may have placed the same key in a newer slot.
+		if curSlot, ok := s.ghost[old]; ok && curSlot == slot {
+			delete(s.ghost, old)
+		}
+		s.ghostFifo[slot] = key
 		s.ghostPtr = (s.ghostPtr + 1) % s.capacity
 	}
-	s.ghost[key] = struct{}{}
+	s.ghost[key] = slot
 }
 
-// evictOne drops exactly one resident entry: the probationary tail when
-// the small queue is non-empty (its key ghosts — a return earns main
-// residency), otherwise the main tail.
+// evictOne drops exactly one resident entry: from the probationary small
+// queue when it is at or above its target share (or main is empty),
+// otherwise from the main tail so main cannot starve small to a single slot.
 func (s *S3FIFOStash[K, V]) evictOne() {
-	if s.small.tail != nil {
+	if s.small.tail != nil && (s.small.n >= s.smallCap || s.main.tail == nil) {
 		victim := s.small.tail
 		s.small.unlink(victim)
 		delete(s.nodes, victim.key)
@@ -179,6 +190,7 @@ func (s *S3FIFOStash[K, V]) Clear() {
 	clear(s.ghost)
 	s.small = s3List[K, V]{}
 	s.main = s3List[K, V]{}
+	clear(s.ghostFifo)
 	s.ghostFifo = s.ghostFifo[:0]
 	s.ghostPtr = 0
 }

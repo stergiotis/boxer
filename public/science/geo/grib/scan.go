@@ -223,9 +223,11 @@ func readMessage(src sourceI, off int64) (m *Message, length int64, err error) {
 		err = eb.Build().Int64("offset", off).Int64("length", length).Str("found", string(raw[length-4:])).Errorf("message does not end in 7777: %w", ErrMalformed)
 		return
 	}
-	// Own the bytes: a ReaderAt source hands out fresh slices, a bytes
-	// source aliases the caller's buffer, and a Message outlives the scan.
-	raw = bytes.Clone(raw)
+	// Own the bytes: a ReaderAt source already hands out fresh slices, while
+	// a bytes source aliases the caller's buffer and a Message outlives the scan.
+	if _, ok := src.(bytesSource); ok {
+		raw = bytes.Clone(raw)
+	}
 	m = &Message{Offset: off, Length: length, Edition: edition, raw: raw}
 	switch edition {
 	case 1:
@@ -258,6 +260,10 @@ func grib1Length(src sourceI, off int64, head []byte) (length int64, err error) 
 	pos := off + 8
 	pds, err := grib1SectionLength(src, pos)
 	if err != nil {
+		return
+	}
+	if pds < 8 {
+		err = eb.Build().Int64("offset", pos).Int64("length", pds).Errorf("grib1 product definition section too short: %w", ErrMalformed)
 		return
 	}
 	flagsB, err := src.slice(pos+7, 1)

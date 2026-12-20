@@ -22,8 +22,8 @@
 # server without it, so they cannot run against a server that holds data.
 #
 # Tests reach the server through CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL as the
-# default user with no password, and read system.query_log; `clickhouse local`
-# covers the rest of the tree. The version is pinned at or above the README's
+# default user with no password, and read system.query_log and
+# system.text_log; `clickhouse local` covers the rest of the tree. The version is pinned at or above the README's
 # floor (26.8), and the download is pinned by its SHA-256 as well as its
 # version: the static build's tarball, of which only usr/bin/clickhouse is
 # kept. Everything the server writes — data, logs, the pid file — stays under
@@ -102,6 +102,12 @@ start() {
         <table>query_log</table>
         <flush_interval_milliseconds>1000</flush_interval_milliseconds>
     </query_log>
+    <text_log>
+        <database>system</database>
+        <table>text_log</table>
+        <level>debug</level>
+        <flush_interval_milliseconds>1000</flush_interval_milliseconds>
+    </text_log>
     <asynchronous_metric_log>
         <database>system</database>
         <table>asynchronous_metric_log</table>

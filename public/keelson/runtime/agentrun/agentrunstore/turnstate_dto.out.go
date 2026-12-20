@@ -169,6 +169,7 @@ func turnStateReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row TurnState, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolStateVal string
 	var symbolStateCount int
@@ -194,6 +195,8 @@ func turnStateReadRow[
 	if symbolStateCount == 1 {
 		row.State = symbolStateVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayReasonVal string
@@ -224,6 +227,11 @@ func turnStateReadRow[
 	if stringArrayReasonCount == 1 {
 		row.Reason = stringArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return TurnState{}, false, nil
 	}
 	return
 }

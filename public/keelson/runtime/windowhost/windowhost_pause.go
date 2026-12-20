@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/observability/ph"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
@@ -139,8 +140,15 @@ func (inst *Inst) applyPause(w *window, pause bool, from string, now time.Time) 
 	inst.frameTimes.resetSlow(w.key)
 	if p, ok := w.appInst.(app.PausableAppI); ok && tell {
 		w.setLabels()
-		p.SetPaused(paused)
+		pErr := ph.Guard(func() error {
+			p.SetPaused(paused)
+			return nil
+		})
 		pprof.SetGoroutineLabels(context.Background())
+		if pErr != nil {
+			inst.logger.Warn().Err(pErr).Str("id", string(w.manifest.Id)).Uint64("windowKey", uint64(w.key)).Bool("paused", paused).
+				Msg("windowhost: SetPaused panicked")
+		}
 	}
 
 	ev := PauseEvent{Key: w.key, AppId: w.manifest.Id, Paused: pause, From: from, At: now}

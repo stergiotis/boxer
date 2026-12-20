@@ -123,7 +123,7 @@ func TestTopologyBookQueriesExecute(t *testing.T) {
 			{PID: 9100, PPID: 1, Name: "rogue", Component: "rogue-svc", State: 'S'},
 		},
 		Sockets: &sysmsnap.SocketsSnapshot{
-			CollectedAtUnixMs: 41_500,
+			SampledAtUnixMs: 41_500,
 			Sockets: []sysmsnap.SocketInfo{
 				{Proto: sysmsnap.SocketProtoTCP, Addr: "127.0.0.1", Port: 8089, Inode: 777, PID: 4711},
 				{Proto: sysmsnap.SocketProtoTCP, Addr: "0.0.0.0", Port: 4222, Inode: 900, PID: 0},

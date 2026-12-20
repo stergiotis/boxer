@@ -429,6 +429,7 @@ func copyRecordReadRow[
 	u32ArrayAttrs U32ArrayAttrs,
 	u32ArrayMembs U32ArrayMembs,
 ) (row CopyRecord, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayDigestVal string
 	var stringArrayDigestCount int
@@ -486,6 +487,8 @@ func copyRecordReadRow[
 	if stringArrayDigestCount == 1 {
 		row.Digest = stringArrayDigestVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayHandleCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunCopyHandle").Int("got", stringArrayHandleCount).Errorf("slot stringArray@agentrunCopyHandle (field Handle) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayHandleCount)
@@ -494,6 +497,8 @@ func copyRecordReadRow[
 	if stringArrayHandleCount == 1 {
 		row.Handle = stringArrayHandleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayApprovalCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "agentrunCopyApproval").Int("got", stringArrayApprovalCount).Errorf("slot stringArray@agentrunCopyApproval (field Approval) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayApprovalCount)
@@ -502,6 +507,8 @@ func copyRecordReadRow[
 	if stringArrayApprovalCount == 1 {
 		row.Approval = stringArrayApprovalVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u8Array. ---
 	var u8ArrayLevelVal uint8
@@ -546,6 +553,8 @@ func copyRecordReadRow[
 	if u8ArrayLevelCount == 1 {
 		row.Level = u8ArrayLevelVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if u8ArrayTierCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "u8Array").Str("membership", "agentrunCopyTier").Int("got", u8ArrayTierCount).Errorf("slot u8Array@agentrunCopyTier (field Tier) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u8ArrayTierCount)
@@ -554,6 +563,8 @@ func copyRecordReadRow[
 	if u8ArrayTierCount == 1 {
 		row.Tier = u8ArrayTierVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolSourceVal string
@@ -580,6 +591,8 @@ func copyRecordReadRow[
 	if symbolSourceCount == 1 {
 		row.Source = symbolSourceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolPlaintextVal bool
@@ -636,6 +649,8 @@ func copyRecordReadRow[
 	if boolPlaintextCount == 1 {
 		row.Plaintext = boolPlaintextVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolRecordedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunCopyRecorded").Int("got", boolRecordedCount).Errorf("slot bool@agentrunCopyRecorded (field Recorded) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRecordedCount)
@@ -644,6 +659,8 @@ func copyRecordReadRow[
 	if boolRecordedCount == 1 {
 		row.Recorded = boolRecordedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolRawCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunCopyRaw").Int("got", boolRawCount).Errorf("slot bool@agentrunCopyRaw (field Raw) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRawCount)
@@ -652,6 +669,8 @@ func copyRecordReadRow[
 	if boolRawCount == 1 {
 		row.Raw = boolRawVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if boolRefusedCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "bool").Str("membership", "agentrunCopyRefused").Int("got", boolRefusedCount).Errorf("slot bool@agentrunCopyRefused (field Refused) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", boolRefusedCount)
@@ -660,6 +679,8 @@ func copyRecordReadRow[
 	if boolRefusedCount == 1 {
 		row.Refused = boolRefusedVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayReasonVal string
@@ -690,6 +711,8 @@ func copyRecordReadRow[
 	if textArrayReasonCount == 1 {
 		row.Reason = textArrayReasonVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayBytesVal uint32
@@ -720,6 +743,11 @@ func copyRecordReadRow[
 	if u32ArrayBytesCount == 1 {
 		row.Bytes = u32ArrayBytesVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return CopyRecord{}, false, nil
 	}
 	return
 }

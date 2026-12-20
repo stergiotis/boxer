@@ -54,7 +54,7 @@ type tableFunctionInfo struct {
 }
 
 // tableFunctionSpellings is every table function of the server's
-// `system.table_functions` (26.9), plus boxer's macros, by how far it
+// `system.table_functions` (26.11), plus boxer's macros, by how far it
 // reaches. A name the server lists and this table does not fails the
 // catalog check of the integration lane, so an upgrade that adds a table
 // function is classified before it is trusted; meanwhile an unlisted name is
@@ -78,7 +78,8 @@ var tableFunctionSpellings = map[string]tableFunctionInfo{
 	"mergeTreeIndex":  {}, "mergeTreeProjection": {}, "mergeTreeTextIndex": {},
 	"mergeTreeCodecBlockCounts": {}, "mergeTreeAnalyzeIndexes": {}, "mergeTreeAnalyzeIndexesUUID": {},
 	"timeSeriesData": {}, "timeSeriesMetrics": {}, "timeSeriesMetricFamilies": {}, "timeSeriesSamples": {},
-	"timeSeriesSelector": {}, "timeSeriesTags": {},
+	"timeSeriesSelector": {}, "timeSeriesTags": {}, "timeSeriesTimeRanges": {},
+	"obfuscate":       {}, // over the query in its argument, which is read like any other
 	"prometheusQuery": {}, "prometheusQueryRange": {},
 
 	// boxer's macros, classified before expansion (ADR-0132 §SD5): the
@@ -94,6 +95,9 @@ var tableFunctionSpellings = map[string]tableFunctionInfo{
 	"remoteSecure":       {reach: SecurityReachOtherServers, takesTable: true},
 	"cluster":            {reach: SecurityReachOtherServers, takesTable: true},
 	"clusterAllReplicas": {reach: SecurityReachOtherServers, takesTable: true},
+
+	// The span log, of every replica of a cluster when its argument names one.
+	"traceView": {reach: SecurityReachOtherServers},
 
 	// The server's files, or a program it runs.
 	"file": {reach: SecurityReachServerFiles}, "fileCluster": {reach: SecurityReachServerFiles},
@@ -124,7 +128,7 @@ var tableFunctionSpellings = map[string]tableFunctionInfo{
 	"mongodb": {reach: SecurityReachExternal}, "redis": {reach: SecurityReachExternal},
 	"jdbc": {reach: SecurityReachExternal}, "odbc": {reach: SecurityReachExternal},
 	"bigquery": {reach: SecurityReachExternal}, "arrowFlight": {reach: SecurityReachExternal},
-	"ytsaurus": {reach: SecurityReachExternal},
+	"ytsaurus": {reach: SecurityReachExternal}, "elasticsearch": {reach: SecurityReachExternal},
 
 	// eval() runs a query its argument builds at run time.
 	"eval": {reach: SecurityReachRunTime},

@@ -2,7 +2,6 @@ package eh
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -423,36 +422,18 @@ func TestIsSubStack_False_DifferentContent(t *testing.T) {
 // zerolog.go tests - frameContainer
 // =============================================================================
 
-func TestFrameContainer_CleanupAndResolveType_Idempotent(t *testing.T) {
-	fc := &frameContainer{
-		File: "/some/path/file.go",
-		Type: FrameTypeOther,
-	}
-	fc.CleanupAndResolveType()
-	// Type already set, should not change
-	if fc.Type != FrameTypeOther {
-		t.Fatal("should not change already-resolved type")
-	}
-	if fc.File != "/some/path/file.go" {
-		t.Fatal("should not modify file when type already set")
-	}
-}
-
 func TestFrameContainer_MarshalZerologObject(t *testing.T) {
 	var buf bytes.Buffer
 	logger := zerolog.New(&buf)
 
 	fc := &frameContainer{
 		File:     "main.go",
-		Line:     "42",
+		Line:     42,
 		Function: "main.Run",
 	}
 	logger.Log().Object("frame", fc).Send()
 
-	var result map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	result := decodeZerologRecord(t, buf.Bytes())
 	frame, ok := result["frame"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected frame object, got %v", result)
@@ -475,10 +456,7 @@ func TestFrameContainer_MarshalZerologObject_EmptyFields(t *testing.T) {
 	fc := &frameContainer{}
 	logger.Log().Object("frame", fc).Send()
 
-	var result map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	result := decodeZerologRecord(t, buf.Bytes())
 	frame, ok := result["frame"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected frame object, got %v", result)
@@ -486,82 +464,6 @@ func TestFrameContainer_MarshalZerologObject_EmptyFields(t *testing.T) {
 	// Empty fields should be omitted
 	if _, exists := frame[StackSourceFileName]; exists {
 		t.Fatal("empty file should be omitted")
-	}
-}
-
-// =============================================================================
-// zerolog.go tests - errorContainer & longestCommonPathPrefix
-// =============================================================================
-
-func TestLongestCommonPathPrefix_SameDir(t *testing.T) {
-	ec := &errorContainer{
-		Facts: []*errorFact{
-			{Frame: &frameContainer{File: "/home/user/project/pkg/a.go", Type: FrameTypeOther}},
-			{Frame: &frameContainer{File: "/home/user/project/pkg/b.go", Type: FrameTypeOther}},
-		},
-	}
-	pfx, pfxLen := ec.longestCommonPathPrefix()
-	if pfxLen == 0 {
-		t.Fatal("expected non-zero prefix")
-	}
-	if !strings.HasPrefix("/home/user/project/pkg/a.go", pfx) {
-		t.Fatalf("prefix %q should be prefix of the paths", pfx)
-	}
-}
-
-func TestLongestCommonPathPrefix_DifferentDirs(t *testing.T) {
-	ec := &errorContainer{
-		Facts: []*errorFact{
-			{Frame: &frameContainer{File: "/home/user/project/pkg/a.go", Type: FrameTypeOther}},
-			{Frame: &frameContainer{File: "/home/user/project/cmd/b.go", Type: FrameTypeOther}},
-		},
-	}
-	pfx, pfxLen := ec.longestCommonPathPrefix()
-	if pfxLen == 0 {
-		t.Fatal("expected non-zero prefix")
-	}
-	// Should find /home/user/project/
-	if !strings.HasSuffix(pfx, "project/") {
-		t.Fatalf("expected prefix ending with 'project/', got %q", pfx)
-	}
-}
-
-func TestLongestCommonPathPrefix_NonOtherSkipped(t *testing.T) {
-	ec := &errorContainer{
-		Facts: []*errorFact{
-			{Frame: &frameContainer{File: "/usr/local/go/src/runtime/proc.go", Type: FrameTypeGoRoot}},
-			{Frame: &frameContainer{File: "/home/user/project/main.go", Type: FrameTypeOther}},
-		},
-	}
-	pfx, _ := ec.longestCommonPathPrefix()
-	// Only one FrameTypeOther, so min == max
-	// With a single path, longestCommonPathPrefix still returns something
-	if strings.Contains(pfx, "runtime") {
-		t.Fatal("should not include GoRoot paths in prefix calculation")
-	}
-}
-
-func TestLongestCommonPathPrefix_Empty(t *testing.T) {
-	ec := &errorContainer{Facts: []*errorFact{}}
-	pfx, pfxLen := ec.longestCommonPathPrefix()
-	if pfx != "" || pfxLen != 0 {
-		t.Fatal("expected empty prefix for no facts")
-	}
-}
-
-func TestErrorContainer_CompactStackTrace(t *testing.T) {
-	ec := &errorContainer{
-		Facts: []*errorFact{
-			{Frame: &frameContainer{File: "/home/user/project/pkg/a.go", Type: FrameTypeOther}},
-			{Frame: &frameContainer{File: "/home/user/project/pkg/b.go", Type: FrameTypeOther}},
-		},
-	}
-	ec.CompactStackTrace()
-	// Files should be shortened
-	for _, f := range ec.Facts {
-		if strings.HasPrefix(f.Frame.File, "/home/user/project/") {
-			t.Fatalf("expected path to be compacted, still has full prefix: %q", f.Frame.File)
-		}
 	}
 }
 
@@ -580,10 +482,7 @@ func TestErrorFact_MarshalZerologObject(t *testing.T) {
 	}
 	logger.Log().Object("fact", fact).Send()
 
-	var result map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	result := decodeZerologRecord(t, buf.Bytes())
 	f := result["fact"].(map[string]any)
 	if f["msg"] != "something broke" {
 		t.Fatal("wrong msg")
@@ -607,10 +506,7 @@ func TestErrorFact_MarshalZerologObject_SameIdParent(t *testing.T) {
 	}
 	logger.Log().Object("fact", fact).Send()
 
-	var result map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	result := decodeZerologRecord(t, buf.Bytes())
 	f := result["fact"].(map[string]any)
 	// When Id == ParentId, parentId should be omitted
 	if _, exists := f["parentId"]; exists {
@@ -630,10 +526,7 @@ func TestErrorFact_WithCBORData(t *testing.T) {
 	}
 	logger.Log().Object("fact", fact).Send()
 
-	var result map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	result := decodeZerologRecord(t, buf.Bytes())
 	f := result["fact"].(map[string]any)
 	if _, exists := f["dataDiag"]; !exists {
 		t.Fatal("expected dataDiag field for valid CBOR")
@@ -661,7 +554,7 @@ func TestNewGatherFactsAndStacks(t *testing.T) {
 	if g.materialized {
 		t.Fatal("should not be materialized initially")
 	}
-	if g.hasStacks() {
+	if len(g.stacks) > 1 {
 		t.Fatal("should not have stacks initially")
 	}
 }
@@ -676,7 +569,7 @@ func TestGatherFactsAndStacks_SimpleError(t *testing.T) {
 	if g.nextId != 1 {
 		t.Fatalf("expected nextId=1, got %d", g.nextId)
 	}
-	if !g.hasStacks() {
+	if !(len(g.stacks) > 1) {
 		t.Fatal("should have stacks after adding error with stack trace")
 	}
 }
@@ -689,7 +582,7 @@ func TestGatherFactsAndStacks_ErrorWithoutStack(t *testing.T) {
 		t.Fatal(addErr)
 	}
 	// Should land in the stackless slot (index 0)
-	if g.hasStacks() {
+	if len(g.stacks) > 1 {
 		t.Fatal("plain error should not create a stack entry")
 	}
 	if !g.hasStacklessStream() {
@@ -947,7 +840,7 @@ func TestFindStack_OverlappingStacks(t *testing.T) {
 	// and ideally be merged into a single stack
 	// We can't assert the exact count since it depends on stack merging,
 	// but we should have at least 1 real stack
-	if !g.hasStacks() {
+	if !(len(g.stacks) > 1) {
 		t.Fatal("expected stacks")
 	}
 }
@@ -1002,9 +895,11 @@ func TestErrorFactsLogger_Facts2(t *testing.T) {
 	}
 	logger.Log().Object("x", efl).Send()
 
-	output := buf.String()
-	if !strings.Contains(output, `"a"`) || !strings.Contains(output, `"b"`) {
-		t.Fatalf("expected both messages: %s", output)
+	rec := decodeZerologRecord(t, buf.Bytes())
+	xObj, _ := rec["x"].(map[string]any)
+	nested, _ := xObj["nested"].([]any)
+	if len(nested) != 2 || nested[0].(map[string]any)["msg"] != "a" || nested[1].(map[string]any)["msg"] != "b" {
+		t.Fatalf("expected both messages: %v", rec)
 	}
 }
 
@@ -1061,10 +956,10 @@ func TestFullRoundTrip_ComplexErrorTree(t *testing.T) {
 
 	output := buf.String()
 
-	// Validate JSON parseable
-	var parsed map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
-		t.Fatalf("output is not valid JSON: %v\nOutput: %s", err, output)
+	// Validate record is parseable under both JSON and binary_log CBOR.
+	parsed := decodeZerologRecord(t, buf.Bytes())
+	if _, ok := parsed["error"].(map[string]any); !ok {
+		t.Fatalf("expected error map in parsed output: %v", parsed)
 	}
 
 	// Check all messages appear
@@ -1083,8 +978,6 @@ func TestFullRoundTrip_ComplexErrorTree(t *testing.T) {
 	if !strings.Contains(output, "dataDiag") {
 		t.Fatalf("expected CBOR diagnostic in output: %s", output)
 	}
-
-	t.Logf("Full output:\n%s", output)
 }
 
 // =============================================================================
@@ -1213,44 +1106,5 @@ func TestErrorfWithData_MultiWrapped_AllMethods(t *testing.T) {
 	output := buf.String()
 	if !strings.Contains(output, "multi") {
 		t.Fatalf("expected 'multi' in output: %s", output)
-	}
-}
-
-func TestFrameContainer_CleanupAndResolveType_GoRoot(t *testing.T) {
-	fc := &frameContainer{
-		File: "/usr/lib/go-1.22/src/runtime/proc.go",
-		Type: FrameTypeNil,
-	}
-	fc.CleanupAndResolveType()
-	// May be GoRoot or Other depending on GOROOT value
-	if fc.Type == FrameTypeNil {
-		t.Fatal("type should have been resolved")
-	}
-}
-
-func TestFrameContainer_CleanupAndResolveType_Other(t *testing.T) {
-	fc := &frameContainer{
-		File: "/home/user/myproject/main.go",
-		Type: FrameTypeNil,
-	}
-	fc.CleanupAndResolveType()
-	if fc.Type != FrameTypeOther {
-		t.Fatalf("expected FrameTypeOther, got %d", fc.Type)
-	}
-}
-
-func TestErrorContainer_MarshalZerologObject(t *testing.T) {
-	ec := &errorContainer{
-		Facts: []*errorFact{
-			{Msg: "test", Id: 0, ParentId: 0},
-		},
-	}
-	var buf bytes.Buffer
-	logger := zerolog.New(&buf)
-	logger.Log().Object("ec", ec).Send()
-
-	output := buf.String()
-	if !strings.Contains(output, "perStackFacts") {
-		t.Fatalf("expected perStackFacts key: %s", output)
 	}
 }

@@ -659,6 +659,7 @@ func sysProcReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row SysProc, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -694,6 +695,8 @@ func sysProcReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolHostCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "sysmProcHost").Int("got", symbolHostCount).Errorf("slot symbol@sysmProcHost (field Host) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolHostCount)
@@ -702,6 +705,8 @@ func sysProcReadRow[
 	if symbolHostCount == 1 {
 		row.Host = symbolHostVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u32Array. ---
 	var u32ArrayPidSlice []uint32
@@ -1081,6 +1086,9 @@ func sysProcReadRow[
 	if i64ArrayStartedAtUnixMsSlice != nil {
 		row.StartedAtUnixMs = i64ArrayStartedAtUnixMsSlice
 		present = true
+	}
+	if mandatoryAbsent {
+		return SysProc{}, false, nil
 	}
 	return
 }

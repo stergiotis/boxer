@@ -314,7 +314,7 @@ func classifyColumns(names []string) (infos []columnInfo, meta tableMeta, single
 	meta.tableRowConfig = trc
 	singles = make(map[string]common.MembershipSpecE, len(table.TaggedValuesSections))
 	for _, sec := range table.TaggedValuesSections {
-		if m := common.SingleMembershipSpecs(sec.UseAspects); m != 0 {
+		if m := sec.SingleMembership | common.SingleMembershipSpecs(sec.UseAspects); m != 0 {
 			singles[fold(string(sec.Name))] = m
 		}
 	}
@@ -323,8 +323,8 @@ func classifyColumns(names []string) (infos []columnInfo, meta tableMeta, single
 	valueCols := make(map[string]struct{}, len(table.TaggedValuesSections))
 	for _, sec := range table.TaggedValuesSections {
 		fs := fold(string(sec.Name))
-		for _, vcn := range sec.ValueColumnNames {
-			valueCols[fs+"\x00"+fold(string(vcn))] = struct{}{}
+		for _, col := range sec.Columns {
+			valueCols[fs+"\x00"+fold(string(col.Name))] = struct{}{}
 		}
 	}
 	infos = make([]columnInfo, 0, len(phys))
@@ -412,7 +412,6 @@ func detectSeparator(names []string) string {
 		if strings.ContainsRune(n, ':') {
 			return ":"
 		}
-		break
 	}
 	return "_"
 }

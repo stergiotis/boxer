@@ -678,14 +678,17 @@ affirmative primary, the same in every question ([keelson-ux](../keelson-ux/SKIL
 
 **L3 — Familiar vocabulary, consistent verbs.** *Open in play*, *Send to
 play*, *Cancel*, *Retry*, *Refresh*, *Pause*, *Resume*, *Freeze*, *Go
-live* (W6): use the verb the rest of the desktop uses for the same act. Sentence case on labels, no
+live* (W6): use the verb the rest of the desktop uses for the same act. Sentence case on
+every label, buttons and window titles included (lint L1), no
 trailing periods on controls, units on numbers. The register of in-window
 text is the register of the repo's prose: descriptive, no praise, the
 caveat first ([DOCUMENTATION_STANDARD § Voice](../../DOCUMENTATION_STANDARD.md#voice-and-tone)).
 
-**L4 — Empty states say which of the three things happened.** Nothing to
+**L4 — Empty states say which thing happened.** Nothing to
 show, the read was refused, or there is no bus on this host are different
-sentences with different remedies ([empty-states pattern](../../design-system/patterns/empty-states.md),
+sentences with different remedies. The
+[empty-states pattern](../../design-system/patterns/empty-states.md) has the
+full set of variants to pick from (see also
 [ADR-0260](../../adr/0260-app-center-one-page-per-app.md) §SD3). A pane
 that is loading says so and names what it waits on.
 

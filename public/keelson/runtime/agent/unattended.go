@@ -28,8 +28,9 @@ func (inst *Service) Unattended() (on bool) {
 // autoDecides reports whether the host approves request r in the person's
 // place. Only under a ceiling: without one nothing bounds what the request
 // may hold. A task past its deadline and a spent budget are the person's:
-// an approval would move the bound the mode runs inside. The caller holds
-// mu.
+// an approval would move the bound the mode runs inside. A destination that
+// carries consent for consequential commands (publish:, git:, expose:) is
+// decided as any other, within the ceiling. The caller holds mu.
 func (inst *Service) autoDecides(r *request) (yes bool) {
 	if !inst.Unattended() || r.state != reqStatePending {
 		return false

@@ -173,6 +173,10 @@ func (inst *Sink) addValue(a *Attribute) {
 	}
 	if inst.shape == ShapeSet {
 		sortItems(inst.items, itemType(inst.colType))
+		if len(inst.items) > inst.opts.MaxItems {
+			inst.more += len(inst.items) - inst.opts.MaxItems
+			inst.items = inst.items[:inst.opts.MaxItems]
+		}
 	}
 	v := Value{Column: inst.col, HandleColumn: inst.colPhys, Shape: inst.shape, Items: inst.items, More: inst.more, ArrowIdx: inst.colIdx}
 	if t := itemType(inst.colType); t != nil {
@@ -206,7 +210,7 @@ func (inst *Sink) BeginSetValue(int)             { inst.shape = ShapeSet }
 func (inst *Sink) EndSetValue()                  {}
 func (inst *Sink) BeginValueItem(int)            { inst.text.Reset() }
 func (inst *Sink) EndValueItem() {
-	if len(inst.items) >= inst.opts.MaxItems {
+	if inst.shape != ShapeSet && len(inst.items) >= inst.opts.MaxItems {
 		inst.more++
 		return
 	}

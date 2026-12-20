@@ -57,7 +57,7 @@ emilk/egui#8577 (bidi runs, visual row order, direction-aware caret).
 {"do":"type","role":"text_input","text":"right-to-left"}
 {"do":"wait","contains":"right-to-left text","settleMs":400}
 {"do":"click","contains":"right-to-left text"}
-{"do":"wait","name":"reset","settleMs":600}
+{"do":"wait","name":"Reset","settleMs":600}
 {"do":"capture","text":"rtl-text","sidecars":["svg","tree"]}
 
 {"do":"note","text":"--- emilk/egui#8576's repro: End, ArrowLeft x3, type. Correct: x at index 10 (عدد 123 مرxحبا) ---"}
@@ -71,7 +71,7 @@ emilk/egui#8577 (bidi runs, visual row order, direction-aware caret).
 {"do":"expect","of":"endLeft3","is":"عدد 123 مرحباx","comment":"pinned: the caret did not leave the end"}
 
 {"do":"note","text":"--- the surplus: seven presses are the first to move the caret, i.e. End sat 6 glyphs past 13 characters. Correct: 1 press, x at 12 ---"}
-{"do":"click","name":"reset"}
+{"do":"click","name":"Reset"}
 {"do":"click","id":3895437918154282393}
 {"do":"key","text":"End"}
 {"do":"key","text":"ArrowLeft"}
@@ -83,7 +83,7 @@ emilk/egui#8577 (bidi runs, visual row order, direction-aware caret).
 {"do":"type","id":3895437918154282393,"text":"6"}
 {"do":"read","id":3895437918154282393,"pattern":"^(?P<endLeft6>.*)$"}
 {"do":"expect","of":"endLeft6","is":"عدد 123 مرحبا6","comment":"pinned: six presses still at the end"}
-{"do":"click","name":"reset"}
+{"do":"click","name":"Reset"}
 {"do":"click","id":3895437918154282393}
 {"do":"key","text":"End"}
 {"do":"key","text":"ArrowLeft"}
@@ -98,7 +98,7 @@ emilk/egui#8577 (bidi runs, visual row order, direction-aware caret).
 {"do":"expect","of":"endLeft7","is":"عدد 123 مرحب7ا","comment":"pinned: the seventh press is the first to move"}
 
 {"do":"note","text":"--- emilk/egui#8698: a word jump from the end. Correct: y before the last word (عدد 123 yمرحبا) ---"}
-{"do":"click","name":"reset"}
+{"do":"click","name":"Reset"}
 {"do":"click","id":3895437918154282393}
 {"do":"key","text":"End"}
 {"do":"key","text":"ArrowLeft","modifiers":18,"comment":"ctrl | command"}
@@ -107,7 +107,7 @@ emilk/egui#8577 (bidi runs, visual row order, direction-aware caret).
 {"do":"expect","of":"endWordLeft","is":"yعدد 123 مرحبا","comment":"pinned: the jump lands at the start"}
 
 {"do":"note","text":"--- control: from the start the caret counts characters ---"}
-{"do":"click","name":"reset"}
+{"do":"click","name":"Reset"}
 {"do":"click","id":3895437918154282393}
 {"do":"key","text":"Home"}
 {"do":"key","text":"ArrowRight"}

@@ -63,6 +63,15 @@ func authorOfEntry(e *entry) applink.Author {
 // journal labels the artefact's head.
 var artefactAuthor = applink.Author{Level: applink.LevelOwnModel}
 
+func (inst *App) authorWithTier(author applink.Author) applink.Author {
+	if inst.coord != nil {
+		if tier := uint8(inst.coord.labelFacts().tier); tier > author.Tier {
+			author.Tier = tier
+		}
+	}
+	return author
+}
+
 // followLinks follows every claimed link clicked in a rendered document
 // this frame.
 func (inst *App) followLinks(res markdown.Result, author applink.Author) {
@@ -74,6 +83,7 @@ func (inst *App) followLinks(res markdown.Result, author applink.Author) {
 // followLink follows one link, off the render thread, reporting on the
 // action line.
 func (inst *App) followLink(link string, author applink.Author) {
+	author = inst.authorWithTier(author)
 	bus := inst.bus
 	inst.runAction("chat-follow-link", "follow a link", func(ctx context.Context) (note string, err error) {
 		rep, err := applink.Follow(ctx, bus, link, author)

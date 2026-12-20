@@ -2,6 +2,8 @@ package colwidth
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -718,4 +720,88 @@ func TestInstanceOnly_ADragDoesNotReachAnotherTable(t *testing.T) {
 	require.NoError(t, store.WriteColumnWidth(t.Context(), statestore.ColumnWidthRow{AppId: "play", Tier: statestore.ColWidthTierColumn, ColumnKey: colA.Key(), Points: 99}))
 	require.NoError(t, r.Load())
 	assert.Equal(t, 50.0, r.Resolve("two", cols, 12, []float64{50})[0], "a stored column-tier row is not read")
+}
+
+func TestNew_RejectsNaNInfAndNegativeBounds(t *testing.T) {
+	store := statestore.NewMemory()
+	for _, tc := range []Opts{
+		{AppId: "play", MinPoints: math.NaN()},
+		{AppId: "play", MaxPoints: math.NaN()},
+		{AppId: "play", MinPoints: math.Inf(1)},
+		{AppId: "play", MaxPoints: math.Inf(1)},
+		{AppId: "play", MinPoints: -1},
+		{AppId: "play", MaxPoints: -1},
+	} {
+		_, err := New(t.Context(), store, tc)
+		require.Error(t, err, "opts %+v must be rejected", tc)
+	}
+}
+
+func TestResolve_PreservesAutofitZeroWithMinPoints(t *testing.T) {
+	store := statestore.NewMemory()
+	r, err := New(t.Context(), store, Opts{AppId: "play", MinPoints: 24, MaxPoints: 200})
+	require.NoError(t, err)
+	got := r.Resolve("tbl", []Column{colA, colB}, 12, []float64{0, 10})
+	assert.Equal(t, []float64{0, 24}, got, "0 autofit sentinel must survive MinPoints clamping")
+}
+
+func TestResolve_DuplicateColumnsDoNotBumpEpochForever(t *testing.T) {
+	r, _ := newResolver(t)
+	dupCols := []Column{colA, colA}
+	got1 := r.Resolve("tbl", dupCols, 12, []float64{50, 90})
+	assert.Equal(t, []float64{50, 90}, got1)
+	e1 := r.Epoch("tbl")
+
+	got2 := r.Resolve("tbl", dupCols, 12, []float64{50, 90})
+	assert.Equal(t, []float64{50, 90}, got2)
+	assert.Equal(t, e1, r.Epoch("tbl"), "duplicate column names must not continuously bump epoch")
+}
+
+func TestClear_EvictsShapeTierAndIsAtomicOnStoreError(t *testing.T) {
+	mem := statestore.NewMemory()
+	fstore := &failingDeleteStore{Memory: mem, failFor: colA.Key()}
+	r, err := New(t.Context(), fstore, Opts{AppId: "play"})
+	require.NoError(t, err)
+
+	cols := []Column{colA, colB}
+	require.NoError(t, mem.WriteColumnWidth(t.Context(), statestore.ColumnWidthRow{
+		AppId: "play", Tier: statestore.ColWidthTierShape, Scope: ShapeHash(cols), ColumnKey: colA.Key(), Points: 120,
+	}))
+	require.NoError(t, mem.WriteColumnWidth(t.Context(), statestore.ColumnWidthRow{
+		AppId: "play", Tier: statestore.ColWidthTierShape, Scope: ShapeHash(cols), ColumnKey: colB.Key(), Points: 80,
+	}))
+	require.NoError(t, r.Load())
+
+	// Store failure must leave in-memory entry intact.
+	require.Error(t, r.Clear("tbl", colA))
+	assert.Equal(t, 120.0, r.Resolve("tbl", cols, 12, []float64{40, 40})[0])
+
+	// Succeeding delete must evict the shape tier too.
+	require.NoError(t, r.Clear("tbl", colB))
+	assert.Equal(t, 40.0, r.Resolve("tbl", cols, 12, []float64{40, 40})[1])
+}
+
+func TestDeleteTableAndTablesLRUCap(t *testing.T) {
+	store := statestore.NewMemory()
+	r, err := New(t.Context(), store, Opts{AppId: "play", MaxEntries: 64})
+	require.NoError(t, err)
+
+	for i := range 80 {
+		tag := fmt.Sprintf("tbl-%03d", i)
+		r.Resolve(tag, []Column{colA}, 12, []float64{50})
+	}
+	assert.LessOrEqual(t, len(r.tables), 64, "Resolver.tables must stay bounded by LRU cap")
+
+	assert.Contains(t, r.tables, "tbl-079", "the table asked for last must be tracked")
+	assert.NotContains(t, r.tables, "tbl-000", "the one used longest ago goes")
+
+	before := r.Epoch("tbl-079")
+	r.DeleteTable("tbl-079")
+	_, exists := r.tables["tbl-079"]
+	assert.False(t, exists, "DeleteTable must remove the table entry")
+
+	// The client holds the last epoch it applied, so a table that comes back
+	// with other widths must not show the same one.
+	r.Resolve("tbl-079", []Column{colA}, 12, []float64{99})
+	assert.Greater(t, r.Epoch("tbl-079"), before)
 }

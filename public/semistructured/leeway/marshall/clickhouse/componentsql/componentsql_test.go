@@ -168,3 +168,20 @@ func TestElementsRefusesAnUnreadableProjection(t *testing.T) {
 		})
 	}
 }
+
+func TestElementsReadsStructuredFields(t *testing.T) {
+	a := componentsql.Artefacts{
+		Projection: "not-even-a-cast-literal",
+		Fields: []componentsql.FieldExpr{
+			{GoField: "Id", SQLType: "UInt64", Expr: `"id"`},
+			{GoField: "Watts", SQLType: "Nullable(Float32)", Expr: `"w"`, Nullable: true},
+		},
+	}
+	elems, err := a.Elements()
+	require.NoError(t, err)
+	require.Len(t, elems, 2)
+	assert.Equal(t, "Id", elems[0].Name)
+	assert.Equal(t, "UInt64", elems[0].Type.String())
+	assert.Equal(t, "Watts", elems[1].Name)
+	assert.Equal(t, "Nullable(Float32)", elems[1].Type.String())
+}

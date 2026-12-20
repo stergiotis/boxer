@@ -238,8 +238,29 @@ func (inst *App) listRoster() {
 	})
 }
 
+// rosterPoll is the lightweight background poll used while the Conversations
+// tab is closed: host notices for the top-bar "N elsewhere" indicator and
+// open windows so composer controls like Edit in mdedit appear only when
+// relevant.
+type rosterPoll struct {
+	notices   []attention.Notice
+	hasWindow bool
+	windows   []rosterWindow
+}
+
+// hasMdeditWindow reports whether the host currently has an mdedit window open.
+func (inst *App) hasMdeditWindow() bool {
+	for _, w := range inst.roster.windows {
+		if w.AppId == "mdedit" {
+			return true
+		}
+	}
+	return false
+}
+
 // syncRoster takes a finished read and starts the next while the panel is
-// open.
+// open; when Conversations is closed, a lightweight notices poll keeps the
+// top bar's "N elsewhere" highlight indicator and open-window checks current.
 func (inst *App) syncRoster() {
 	if got, _, ok := inst.rosterJob.TakeResult(); ok && got != nil {
 		inst.roster = *got
@@ -250,10 +271,42 @@ func (inst *App) syncRoster() {
 			inst.runs = got.runs
 		}
 	}
-	if !inst.tabShown(tabConversations) || inst.rosterJob.Snapshot().State == bgjob.StateRunning || time.Since(inst.rosterAt) < rosterRefresh {
+	if got, _, ok := inst.noticesJob.TakeResult(); ok && got != nil {
+		if got.notices != nil {
+			inst.roster.notices = got.notices
+		}
+		if got.hasWindow {
+			inst.roster.windows = got.windows
+		}
+	}
+	if inst.tabShown(tabConversations) {
+		if inst.rosterJob.Snapshot().State != bgjob.StateRunning && time.Since(inst.rosterAt) >= rosterRefresh {
+			inst.listRoster()
+		}
 		return
 	}
-	inst.listRoster()
+	wantWindows := inst.appsOn() && inst.kq != nil
+	if (inst.bus == nil && !wantWindows) || inst.compact() || inst.noticesJob.Snapshot().State == bgjob.StateRunning || time.Since(inst.noticesAt) < rosterRefresh {
+		return
+	}
+	inst.noticesAt = time.Now()
+	bus, kq := inst.bus, inst.kq
+	inst.noticesJob.Start(nil, bgjob.Spec{Kind: "chat-notices", Title: "notices"}, func(ctx context.Context) (out *rosterPoll, err error) {
+		var p rosterPoll
+		if bus != nil {
+			if ns, nerr := attention.FetchNotices(ctx, bus); nerr == nil {
+				p.notices = ns
+			}
+		}
+		if wantWindows {
+			if ws, werr := queryRows[rosterWindow](ctx, kq, providersgui.TableWindows,
+				"SELECT toString(key) AS key, app_id, display, agent_tasks FROM keelson('windows')"); werr == nil {
+				p.hasWindow = true
+				p.windows = ws
+			}
+		}
+		return &p, nil
+	})
 }
 
 // renderRoster draws the panel's groups.
@@ -301,7 +354,7 @@ func conversationSwatch(conversation string) {
 	}
 }
 
-const tipRosterStranded = "A run is stranded when the code now running differs from the code that wrote it (ADR-0308): " +
+const tipRosterStranded = "A run is stranded when the code now running differs from the code that wrote it: " +
 	"its transcript opens, but the conversation does not continue."
 
 const tipRosterPace = "The bars are the steps the conversation wrote in each of the last five minutes, newest last, read off its journal while this tab is in front. " +
@@ -425,13 +478,35 @@ func (inst *App) renderRosterRow(key string, row *rosterRow) {
 					}
 				}
 				if row.group != rosterLive && r.Conversation != inst.conv.id {
-					if c.Button(inst.ids.PrepareStr("resume"), c.Atoms().Text("Resume").Keep()).Small().SendResp().HasPrimaryClicked() {
-						inst.resumeRun(r.Conversation)
+					why := resumesHere(inst.launchLane, r)
+					resume := func() {
+						for range c.EnabledUi(why == "").KeepIter() {
+							if c.Button(inst.ids.PrepareStr("resume"), c.Atoms().Text("Resume").Keep()).Small().SendResp().HasPrimaryClicked() && why == "" {
+								inst.resumeRun(r.Conversation)
+							}
+						}
+					}
+					if why == "" {
+						resume()
+					} else {
+						for range c.HoverText("Not here: " + why + ".").KeepIter() {
+							resume()
+						}
 					}
 				}
 				if row.group != rosterLive {
-					if c.Button(inst.ids.PrepareStr("delete"), c.Atoms().Text("Delete").Keep()).Small().SendResp().HasPrimaryClicked() {
-						inst.deleteRun(r.Conversation)
+					if inst.confirmDelete == r.Conversation {
+						if c.Button(inst.ids.PrepareStr("delete-confirm"), c.Atoms().Text("Confirm delete").Keep()).Kind(c.ButtonKindDanger).Small().SendResp().HasPrimaryClicked() {
+							inst.confirmDelete = ""
+							inst.deleteRun(r.Conversation)
+						}
+						if c.Button(inst.ids.PrepareStr("delete-cancel"), c.Atoms().Text("Cancel").Keep()).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+							inst.confirmDelete = ""
+						}
+					} else {
+						if c.Button(inst.ids.PrepareStr("delete"), c.Atoms().Text("Delete").Keep()).Kind(c.ButtonKindDanger).Small().SendResp().HasPrimaryClicked() {
+							inst.confirmDelete = r.Conversation
+						}
 					}
 				}
 			}
@@ -440,7 +515,7 @@ func (inst *App) renderRosterRow(key string, row *rosterRow) {
 	}
 }
 
-const tipRosterUntrusted = "This conversation has read content an attacker could influence — a window's text, a file, a capture (ADR-0269 §SD7). " +
+const tipRosterUntrusted = "This conversation has read content an attacker could influence — a window's text, a file, a capture. " +
 	"What its model writes, and asks you, may have been steered by it. Known for the conversations a chat window holds."
 
 // rosterTainted is whether a live conversation has read untrusted content,

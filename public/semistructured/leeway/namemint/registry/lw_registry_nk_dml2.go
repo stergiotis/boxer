@@ -39,7 +39,7 @@ func (inst RegisteredNaturalKeyVirtualDml) AddParents(parents ...RegisteredNatur
 			return
 		}
 		ps.UpsertBatch(parent.id, parent)
-		parent.children.UpsertBatch(inst.w.id, inst.w)
+		parent.childrenVirtual.UpsertBatch(inst.w.id, RegisteredNaturalKeyVirtual(inst))
 	}
 	r.w.register(r.w)
 	return
@@ -58,7 +58,7 @@ func (inst RegisteredNaturalKeyVirtualDml) AddParentsVirtual(parents ...Register
 			return
 		}
 		ps.UpsertBatch(parent.w.id, parent)
-		parent.w.children.UpsertBatch(inst.w.id, inst.w)
+		parent.w.childrenVirtual.UpsertBatch(inst.w.id, RegisteredNaturalKeyVirtual(inst))
 	}
 	r.w.register(r.w)
 	return

@@ -358,6 +358,12 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		return
 	}
 
+	if req.Format != "" && !chlocalpool.ValidFormat(req.Format) {
+		aud.errMsg = "invalid output format"
+		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		return
+	}
+
 	// Validate input table names up front (ADR-0094 §SD5): a bad name
 	// must never reach the cache-key fold or the SQL prelude.
 	aud.inputTables = len(req.InputTables)
@@ -383,6 +389,15 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			inst.sendError(msg.Reply, aud.errMsg, "", 0)
 			return
 		}
+	}
+
+	// Validate and prepare any allowlisted ClickHouse settings up front so
+	// unsupported settings fail fast rather than being hashed and ignored.
+	settingsSQL, serr := settingsPrelude(req.Settings)
+	if serr != nil {
+		aud.errMsg = serr.Error()
+		inst.sendError(msg.Reply, aud.errMsg, "", 0)
+		return
 	}
 
 	// Compute sql_blake3 once; reused as cache key when cacheable.
@@ -464,6 +479,12 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 		}
 		preludes = append(preludes, prelude)
 	}
+	// Apply validated settings after CREATE TEMPORARY TABLE statements so
+	// readonly=1/2 applies to the caller's statement without blocking the
+	// broker's own input-table materialisation.
+	if settingsSQL != "" {
+		preludes = append(preludes, settingsSQL)
+	}
 
 	// The prelude is the broker's own text and the request's statement is
 	// the caller's, so the worker leads them apart and the statement under
@@ -471,7 +492,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	if err = w.WriteStatement(fairlead.WithTask(ctx, req.Task), strings.Join(preludes, ""), req.SQL, req.Format); err != nil {
 		aud.errMsg = "write sql: " + err.Error()
 		aud.stderrTail = string(w.StderrTail())
-		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, 0)
+		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, exitCodeOf(err))
 		return
 	}
 
@@ -485,7 +506,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			aud.errMsg = "killed by cancellation: " + ctxErr.Error()
 		}
 		aud.stderrTail = string(w.StderrTail())
-		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, 0)
+		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, exitCodeOf(err))
 		return
 	}
 	if int64(len(bb.B)) > maxResult {
@@ -502,7 +523,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 			aud.errMsg = "killed by cancellation: " + ctxErr.Error() + ": " + aud.errMsg
 		}
 		aud.stderrTail = string(w.StderrTail())
-		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, 0)
+		inst.sendError(msg.Reply, aud.errMsg, aud.stderrTail, exitCodeOf(waitErr))
 		return
 	}
 

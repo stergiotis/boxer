@@ -182,6 +182,9 @@ type Input struct {
 	// Evidence is the evidence profile (ADR-0327 §SD2). Its
 	// components' memberships must be in Ids, like every other component's.
 	Evidence *gen.Evidence
+	// Views declares optional flat current-state SQL views and materialized
+	// projection tables emitted via recordstore/gen.ViewSpec.
+	Views []gen.ViewSpec
 	// Contributions and InsertSettings are gen.Input's, passed through.
 	Contributions  bool
 	InsertSettings recordstore.InsertSettings
@@ -213,6 +216,16 @@ var sharedRA = gen.Scaffold{
 	// The package carries the canonical wire encoder too
 	// (codegen.GenerateCanonWire), so a store may bind it.
 	CanonWire: true,
+}
+
+// sharedDML binds the canonical `factsschema/dml` package so facts-bound
+// stores do not each emit a ~7,000-line copy under internal/lowlevel.
+// Entity-frame control isolation on `factsschema/dml.InEntityFacts` is
+// enforced by `gov codelint` rule CS022.
+var sharedDML = gen.Scaffold{
+	ImportPath: "github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml",
+	Package:    "dml",
+	Stylable:   factsschema.TableName,
 }
 
 // readTableDefault is what a store over the facts table asks for its read
@@ -289,12 +302,14 @@ func (inst Input) Generate() (err error) {
 		ImportPath:     inst.ImportPath,
 		Wrapper:        marshallgen.FixedIdsWrapper{Ids: inst.Ids},
 		SharedRA:       &sharedRA,
+		SharedDML:      &sharedDML,
 		// A store over the facts table reads the relation a deployment
 		// names (ADR-0402 §SD3) unless its caller names one.
 		ReadTableDefault: &readTableDefault,
 		DDL:              factsLayout(inst.DDL),
 		CanonWire:        inst.CanonWire,
 		Evidence:         inst.Evidence,
+		Views:            inst.Views,
 		Contributions:    inst.Contributions,
 		InsertSettings:   inst.InsertSettings,
 		// Not a parameter — see the externallyProvisioned doc.

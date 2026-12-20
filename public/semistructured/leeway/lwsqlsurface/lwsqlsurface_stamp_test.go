@@ -16,10 +16,10 @@ import (
 // below then fails until Version is bumped and this literal updated — so two
 // builds of one generation never carry different bodies, which is what lets
 // the generation alone decide which of two builds is newer.
-const surfaceDigestGolden = "03035520cc49984c4126c7f71940bb82472cb6bd1d50b90e0af0c24ef252da94"
+const surfaceDigestGolden = "db83754f932c3a0438ea459a34c90d96ab264b1c0a4ece3c1cbfbe446aba5613"
 
 // surfaceDigestGeneration is the Version the golden digest belongs to.
-const surfaceDigestGeneration = 3
+const surfaceDigestGeneration = 4
 
 func TestSurfaceDigestPinned(t *testing.T) {
 	if lwsqlsurface.Digest() != surfaceDigestGolden || lwsqlsurface.Version != surfaceDigestGeneration {

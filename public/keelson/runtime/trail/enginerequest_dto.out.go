@@ -511,6 +511,7 @@ func engineRequestReadRow[
 	textArrayAttrs TextArrayAttrs,
 	textArrayMembs TextArrayMembs,
 ) (row EngineRequest, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -596,6 +597,8 @@ func engineRequestReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolFileCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRequestFile").Int("got", symbolFileCount).Errorf("slot symbol@engineRequestFile (field File) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolFileCount)
@@ -604,6 +607,8 @@ func engineRequestReadRow[
 	if symbolFileCount == 1 {
 		row.File = symbolFileVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolOutcomeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "engineRequestOutcome").Int("got", symbolOutcomeCount).Errorf("slot symbol@engineRequestOutcome (field Outcome) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolOutcomeCount)
@@ -679,6 +684,8 @@ func engineRequestReadRow[
 	if u64ArrayOffsetCount == 1 {
 		row.Offset = u64ArrayOffsetVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayResponseIdVal string
@@ -1055,6 +1062,11 @@ func engineRequestReadRow[
 	if textArrayLineCount == 1 {
 		row.Line = textArrayLineVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return EngineRequest{}, false, nil
 	}
 	return
 }

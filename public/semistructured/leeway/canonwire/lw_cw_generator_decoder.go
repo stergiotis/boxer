@@ -56,20 +56,33 @@ func planDecoder(plan *tablePlan, tblDesc *common.TableDesc, slots *SlotTable, c
 		for g := range sp.sections {
 			sec := &sp.sections[g]
 			slotSec := &src.Sections[g]
-			desc := &tblDesc.TaggedValuesSections[slotSec.SectionIdx]
 			sec.dmlGetter = "GetSection" + sec.name.Convert(naming.UpperCamelCase).String()
 			sec.keyBase = keyBase
-			sec.scalarArgs, sec.containerArgs, err = dmlArgOrder(desc.ValueColumnTypes, slotSec.ColumnOrder, keyBase)
+			sec.scalarArgs, sec.haContainerArgs, sec.setContainerArgs, err = dmlArgOrder(slotSec.ValueColumnTypes, slotSec.ColumnOrder, keyBase)
 			if err != nil {
 				err = eb.Build().Stringer("section", sec.name).Errorf("unable to order the dml arguments: %w", err)
 				return
 			}
-			switch len(sec.containerArgs) {
-			case 0:
-			case 1:
-				sec.containerAdd = "AddToContainerP"
-			default:
-				sec.containerAdd = "AddToCoContainersP"
+			switch {
+			case len(sec.haContainerArgs) > 0 && len(sec.setContainerArgs) > 0:
+				if len(sec.haContainerArgs) == 1 {
+					sec.haContainerAdd = "AddToArrayP"
+				} else {
+					sec.haContainerAdd = "AddToCoArraysP"
+				}
+				if len(sec.setContainerArgs) == 1 {
+					sec.setContainerAdd = "AddToSetP"
+				} else {
+					sec.setContainerAdd = "AddToCoSetsP"
+				}
+			case len(sec.haContainerArgs) == 1:
+				sec.haContainerAdd = "AddToContainerP"
+			case len(sec.haContainerArgs) > 1:
+				sec.haContainerAdd = "AddToCoContainersP"
+			case len(sec.setContainerArgs) == 1:
+				sec.setContainerAdd = "AddToContainerP"
+			case len(sec.setContainerArgs) > 1:
+				sec.setContainerAdd = "AddToCoContainersP"
 			}
 			sec.acceptMask = channelMask(slotSec.MembershipSpec)
 			keyBase += len(sec.columns)
@@ -133,11 +146,13 @@ func planDecoder(plan *tablePlan, tblDesc *common.TableDesc, slots *SlotTable, c
 			err = eb.Build().Stringer("plainItemType", pp.itemType).Errorf("plain item type has no dml setter")
 			return
 		}
-		pp.scalarArgs, pp.containerArgs, err = dmlArgOrder(src.ColumnTypes, src.ColumnOrder, 0)
+		var haArgs, setArgs []int
+		pp.scalarArgs, haArgs, setArgs, err = dmlArgOrder(src.ColumnTypes, src.ColumnOrder, 0)
 		if err != nil {
 			err = eb.Build().Stringer("plainItemType", pp.itemType).Errorf("unable to order the dml arguments: %w", err)
 			return
 		}
+		pp.containerArgs = append(haArgs, setArgs...)
 		for k := range pp.columns {
 			col := &pp.columns[k]
 			if col.subType == common.IntermediateColumnsSubTypeScalar {
@@ -192,19 +207,11 @@ func plainSetterName(itemType common.PlainItemTypeE) string {
 }
 
 // dmlArgOrder maps a section's value columns onto the order the generated dml
-// takes them, as key positions.
-//
-// The dml groups a section's columns by subtype before it emits an argument
-// list — the scalars, then the `h` arrays, then the `m` sets, each in
-// declaration order — because that is the order the intermediate
-// representation holds them in. The wire holds them in key order, which is the
-// canonical types sorted. cts is in declaration order and columnOrder maps a
-// key position, relative to keyBase, to an index into it.
-//
-// A set is a co-container in the dml exactly as an array is: one element is
-// appended to every container column of the section at once, so containers
-// comes back as one list and not two.
-func dmlArgOrder(cts []canonicaltypes.PrimitiveAstNodeI, columnOrder []int, keyBase int) (scalars []int, containers []int, err error) {
+// takes them, as key positions: scalars for BeginAttribute, arrays (h) and
+// sets (m) for AddTo(Co)Container(s), or, in a section with both, arrays for
+// AddTo(Co)Array(s) and sets for AddTo(Co)Set(s), since a set may be shorter
+// on the wire than the array beside it.
+func dmlArgOrder(cts []canonicaltypes.PrimitiveAstNodeI, columnOrder []int, keyBase int) (scalars []int, arrays []int, sets []int, err error) {
 	keyOf := make([]int, len(cts))
 	for k, d := range columnOrder {
 		if d < 0 || d >= len(cts) {
@@ -213,14 +220,14 @@ func dmlArgOrder(cts []canonicaltypes.PrimitiveAstNodeI, columnOrder []int, keyB
 		}
 		keyOf[d] = keyBase + k
 	}
-	arrays := make([]int, 0, len(cts))
-	sets := make([]int, 0, len(cts))
+	arrays = make([]int, 0, len(cts))
+	sets = make([]int, 0, len(cts))
 	scalars = make([]int, 0, len(cts))
 	for d, ct := range cts {
 		var sm canonicaltypes.ScalarModifierE
 		sm, err = common.ExtractScalarModifier(ct)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		switch sm {
 		case canonicaltypes.ScalarModifierNone:
@@ -231,10 +238,9 @@ func dmlArgOrder(cts []canonicaltypes.PrimitiveAstNodeI, columnOrder []int, keyB
 			sets = append(sets, keyOf[d])
 		default:
 			err = eb.Build().Stringer("scalarModifier", sm).Stringer("ct", ct).Errorf("unhandled scalar modifier")
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	containers = append(arrays, sets...)
 	return
 }
 

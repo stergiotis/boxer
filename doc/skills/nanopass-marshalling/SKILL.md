@@ -252,9 +252,14 @@ config := passes.NewExtractLiteralsConfig(1)
 config.SetMapTypeToCanonical(func(ch string) (canonicaltypes.PrimitiveAstNodeI, error) {
     return marshalling.MapClickHouseToCanonicalType(ch)
 })
-extracted, _ := passes.ExtractLiterals(config)(sql)
+extracted, _ := passes.ExtractLiterals(config).Run(sql)
 
-for _, info := range passes.IterateExtractedParams(extracted, "") {
+env, _, _ := grammarenv.Extract(extracted) // the values are in env.Params, keyed param_<slot>
+for name, p := range env.Params {
+    info, err := passes.NewExtractedParamInfo(name, p.Raw, "")
+    if err != nil {
+        continue // a parameter the pass did not make
+    }
     val, _ := info.Value()         // returns TypedLiteral
     goVal, _ := val.ToAny()        // bridge to any
     sql, _ := marshalling.MarshalTypedLiteralToSQL(val)  // back to SQL

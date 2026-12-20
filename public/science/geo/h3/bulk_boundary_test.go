@@ -96,16 +96,40 @@ func TestCellsToBoundaries_GrowProtocol(t *testing.T) {
 	require.NoError(t, err)
 	defer h.Release()
 
-	lats := []float64{37.7749, 48.8566}
-	lngs := []float64{-122.4194, 2.3522}
-	cells, _, err := h.LatLngsToCells(ctx, ResolutionR5, lats, lngs, nil, nil)
+	// Find a class-III cell whose boundary crosses an icosahedron edge (> 6 vertices)
+	// so a single-cell call exceeds the 6*n initial heuristic cap and triggers a retry.
+	var gridLats, gridLngs []float64
+	for lat := -80.0; lat <= 80.0; lat += 10.0 {
+		for lng := -180.0; lng < 180.0; lng += 10.0 {
+			gridLats = append(gridLats, lat)
+			gridLngs = append(gridLngs, lng)
+		}
+	}
+	cells, _, err := h.LatLngsToCells(ctx, ResolutionR1, gridLats, gridLngs, nil, nil)
 	require.NoError(t, err)
+	_, _, offsets, _, err := h.CellsToBoundaries(ctx, cells, nil, nil, nil, nil)
+	require.NoError(t, err)
+
+	var distorted uint64
+	var wantVerts int
+	for i := range cells {
+		if v := int(offsets[i+1] - offsets[i]); v > 6 {
+			distorted = cells[i]
+			wantVerts = v
+			break
+		}
+	}
+	require.NotZero(t, distorted, "expected at least one res-1 cell with > 6 boundary vertices")
+
+	before := h.growRetries
 	undersizedLat := make([]float64, 0, 1)
 	undersizedLng := make([]float64, 0, 1)
-	outLats, outLngs, offsets, _, err := h.CellsToBoundaries(ctx, cells,
+	outLats, outLngs, outOffsets, status, err := h.CellsToBoundaries(ctx, []uint64{distorted},
 		undersizedLat, undersizedLng, nil, nil)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(outLats), 10)
+	require.Equal(t, before+1, h.growRetries, "expected GROW_NEED_MORE retry")
+	require.Equal(t, StatusOk, status[0])
+	require.Equal(t, wantVerts, len(outLats))
 	require.Equal(t, len(outLats), len(outLngs))
-	require.Equal(t, int32(len(outLats)), offsets[len(cells)])
+	require.Equal(t, int32(wantVerts), outOffsets[1])
 }

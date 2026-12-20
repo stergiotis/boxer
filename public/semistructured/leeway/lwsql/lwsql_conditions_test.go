@@ -79,9 +79,9 @@ func TestNameConditions_DeclaredSection(t *testing.T) {
 			continue
 		}
 		found = true
-		cols := make([]string, 0, len(sec.ValueColumnNames))
-		for _, c := range sec.ValueColumnNames {
-			cols = append(cols, string(c))
+		cols := make([]string, 0, len(sec.Columns))
+		for _, c := range sec.Columns {
+			cols = append(cols, string(c.Name))
 		}
 		require.Equal(t, []string{"c1", "c2"}, cols)
 	}

@@ -6,6 +6,7 @@ import (
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
 // CanonicalizeSugar converts SQL syntactic sugar to canonical function call form.
@@ -24,6 +25,11 @@ import (
 //	f(DISTINCT args) FILTER (WHERE c)     → fDistinctIf(args, c)
 //	f(args) FILTER (WHERE c) OVER …       → fIf(args, c) OVER …
 //	EXISTS (query), exists(query)         → "exists"((query))
+//	dateAdd(DAY, n, d), date_sub(…), …    → plus(d, toIntervalDay(n)), minus(…)
+//	dateDiff(DAY, a, b[, tz]), …          → dateDiff('day', a, b[, tz])
+//
+// DISTINCT ON (a) is refused: the grammar reads it as a call of a function
+// named ON, and what it stands for is written LIMIT 1 BY a.
 //
 // The target functions are the server's own canonical rewrites (verified
 // against `clickhouse format`, ClickHouse 26.x). In particular
@@ -47,8 +53,11 @@ import (
 var CanonicalizeSugar = nanopass.LiftBodyPass(
 	"CanonicalizeSugar",
 	func(sql string) (string, error) {
+		if err := refuseDistinctOn(sql); err != nil {
+			return "", err
+		}
 		return rewriteNodes(sql, "CanonicalizeSugar",
-			sugarDateRule, sugarTimestampRule, sugarExtractRule, sugarSubstringRule, sugarTrimRule, sugarFilterRule, sugarExistsRule)
+			sugarDateRule, sugarTimestampRule, sugarExtractRule, sugarSubstringRule, sugarTrimRule, sugarFilterRule, sugarExistsRule, sugarDateUnitRule)
 	},
 	nanopass.PassProperties{
 		NeedsFixedPoint: true,
@@ -56,6 +65,88 @@ var CanonicalizeSugar = nanopass.LiftBodyPass(
 		Writes:          nanopass.RegionBody,
 	},
 )
+
+// refuseDistinctOn reports a DISTINCT ON (…) in sql.
+func refuseDistinctOn(sql string) (err error) {
+	pr, err := nanopass.Parse(sql)
+	if err != nil {
+		return eh.Errorf("CanonicalizeSugar: %w", err)
+	}
+	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
+		proj, ok := ctx.(*grammar1.ProjectionClauseContext)
+		if !ok || proj.DISTINCT() == nil || proj.TopClause() != nil || proj.ColumnExprList() == nil {
+			return err == nil
+		}
+		first := proj.ColumnExprList().GetStart()
+		if first.GetTokenType() != grammar1.ClickHouseLexerON {
+			return err == nil
+		}
+		for i := first.GetTokenIndex() + 1; i < pr.TokenStream.Size(); i++ {
+			tok := pr.TokenStream.Get(i)
+			if tok.GetChannel() != antlr.TokenDefaultChannel {
+				continue
+			}
+			if tok.GetTokenType() == grammar1.ClickHouseLexerLPAREN {
+				err = eh.Errorf("DISTINCT ON (…) is not supported; write LIMIT 1 BY … after the ORDER BY instead")
+			}
+			break
+		}
+		return err == nil
+	})
+	return
+}
+
+// dateUnitNames maps the bare words ClickHouse reads as a unit in the first
+// argument of the date functions below to the unit (26.11, by
+// formatQuery). SQL_TSI_ goes ahead of the singular only.
+var dateUnitNames = func() (names map[string]string) {
+	names = make(map[string]string, 64)
+	for unit, short := range map[string][]string{
+		"Nanosecond": {"ns"}, "Microsecond": nil, "Millisecond": {"ms"},
+		"Second": {"s", "ss"}, "Minute": {"mi", "n"}, "Hour": {"h", "hh"},
+		"Day": {"d", "dd"}, "Week": {"wk", "ww"}, "Month": {"m", "mm"},
+		"Quarter": {"q", "qq"}, "Year": {"yy", "yyyy"},
+	} {
+		word := strings.ToLower(unit)
+		for _, name := range append(short, word, word+"s", "sql_tsi_"+word) {
+			names[name] = unit
+		}
+	}
+	return
+}()
+
+// dateAdd(DAY, n, d) → plus(d, toIntervalDay(n)), dateDiff(DAY, a, b) →
+// dateDiff('day', a, b), under each of the names the server gives them. The
+// unit is a word of the server's syntax there, not a column, so quoting it as
+// a name would change what it says. Any other first argument leaves the call
+// alone.
+func sugarDateUnitRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
+	c, ok := node.(*grammar1.ColumnExprFunctionContext)
+	if !ok || c.Identifier() == nil || c.ColumnExprList() != nil || c.DISTINCT() != nil || c.FilterClause() != nil {
+		return "", false
+	}
+	args := extractFunctionArgs(pr, c)
+	if len(args) < 3 {
+		return "", false
+	}
+	unit, ok := dateUnitNames[strings.ToLower(args[0])]
+	if !ok {
+		return "", false
+	}
+	op := ""
+	switch strings.ToLower(nanopass.DecodeIdentifier(c.Identifier().GetText())) {
+	case "dateadd", "date_add", "timestampadd", "timestamp_add":
+		op = "plus"
+	case "datesub", "date_sub", "timestampsub", "timestamp_sub":
+		op = "minus"
+	case "datediff", "date_diff", "timestampdiff", "timestamp_diff":
+		return callForm("dateDiff", append([]string{"'" + strings.ToLower(unit) + "'"}, args[1:]...)...), true
+	}
+	if op == "" || len(args) != 3 {
+		return "", false
+	}
+	return callForm(op, args[2], callForm("toInterval"+unit, args[1])), true
+}
 
 // DATE 'str' → toDate('str')
 func sugarDateRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, bool) {
@@ -83,17 +174,18 @@ func sugarTimestampRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) 
 	return callForm("toDateTime", lit), true
 }
 
-// extractUnitFunction maps an EXTRACT unit to the ClickHouse function the
-// server itself lowers it to (per `clickhouse format`).
-var extractUnitFunction = map[string]string{
-	"SECOND":  "toSecond",
-	"MINUTE":  "toMinute",
-	"HOUR":    "toHour",
-	"DAY":     "toDayOfMonth",
-	"WEEK":    "toISOWeek",
-	"MONTH":   "toMonth",
-	"QUARTER": "toQuarter",
-	"YEAR":    "toYear",
+// extractUnitFunction maps an EXTRACT interval token type to the ClickHouse
+// function the server itself lowers it to (per `clickhouse format`). Keying on
+// token type covers lexer aliases such as YYYY/YY for YEAR and MM for MONTH.
+var extractUnitFunction = map[int]string{
+	grammar1.ClickHouseLexerSECOND:  "toSecond",
+	grammar1.ClickHouseLexerMINUTE:  "toMinute",
+	grammar1.ClickHouseLexerHOUR:    "toHour",
+	grammar1.ClickHouseLexerDAY:     "toDayOfMonth",
+	grammar1.ClickHouseLexerWEEK:    "toISOWeek",
+	grammar1.ClickHouseLexerMONTH:   "toMonth",
+	grammar1.ClickHouseLexerQUARTER: "toQuarter",
+	grammar1.ClickHouseLexerYEAR:    "toYear",
 }
 
 // EXTRACT(unit FROM expr) → <unitFunction>(expr)
@@ -103,17 +195,18 @@ func sugarExtractRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (s
 	if !ok {
 		return "", false
 	}
-	var unit, expr string
+	unitType := -1
+	var expr string
 	for i := 0; i < c.GetChildCount(); i++ {
 		child := c.GetChild(i)
-		if iv, ok := child.(*grammar1.IntervalContext); ok {
-			unit = strings.ToUpper(iv.GetText())
+		if iv, ok := child.(*grammar1.IntervalContext); ok && iv.GetStart() != nil {
+			unitType = iv.GetStart().GetTokenType()
 		}
 		if ce, ok := child.(grammar1.IColumnExprContext); ok {
 			expr = spanOf(pr, ce.(antlr.ParserRuleContext))
 		}
 	}
-	fn, known := extractUnitFunction[unit]
+	fn, known := extractUnitFunction[unitType]
 	if !known {
 		// Unknown unit — leave the sugar in place rather than invent a call.
 		return "", false
@@ -166,6 +259,13 @@ func sugarTrimRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (stri
 	return callForm(funcName, expr, strLit), true
 }
 
+func tokenRangeText(pr *nanopass.ParseResult, start, stop int) string {
+	if start > stop {
+		return ""
+	}
+	return pr.TokenStream.GetTextFromInterval(antlr.NewInterval(start, stop))
+}
+
 // f(args) FILTER (WHERE c) → fIf(args, c), as ClickHouse's parser rewrites it.
 // Grammar: the filterClause of a ColumnExprFunction, ColumnExprWinFunction or
 // ColumnExprWinFunctionTarget, between the call and OVER.
@@ -206,12 +306,6 @@ func sugarFilterRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (st
 	}
 	identCtx := ident.(antlr.ParserRuleContext)
 	name := nanopass.DecodeIdentifier(spanOf(pr, identCtx))
-	text := func(start, stop int) string {
-		if start > stop {
-			return ""
-		}
-		return pr.TokenStream.GetTextFromInterval(antlr.NewInterval(start, stop))
-	}
 	kept := make([]string, 0, len(args))
 	for _, a := range args {
 		if name == "count" && distinct == nil && isAsteriskArg(a) {
@@ -225,7 +319,7 @@ func sugarFilterRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (st
 	case distinct != nil && len(args) == 0:
 		// `count(DISTINCT)` names a column called DISTINCT.
 		b.WriteString(filterCallName(name + "If"))
-		b.WriteString(text(identStop+1, argsOpen.GetSymbol().GetTokenIndex()))
+		b.WriteString(tokenRangeText(pr, identStop+1, argsOpen.GetSymbol().GetTokenIndex()))
 		kept = append(kept, nanopass.QuoteIdentifier(distinct.GetText()))
 		b.WriteString(strings.Join(kept, ", "))
 	case distinct != nil || len(kept) != len(args):
@@ -234,18 +328,18 @@ func sugarFilterRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (st
 			suffix = "DistinctIf"
 		}
 		b.WriteString(filterCallName(name + suffix))
-		b.WriteString(text(identStop+1, argsOpen.GetSymbol().GetTokenIndex()))
+		b.WriteString(tokenRangeText(pr, identStop+1, argsOpen.GetSymbol().GetTokenIndex()))
 		b.WriteString(strings.Join(kept, ", "))
 	default:
 		b.WriteString(filterCallName(name + "If"))
-		b.WriteString(text(identStop+1, argsClose.GetSymbol().GetTokenIndex()-1))
+		b.WriteString(tokenRangeText(pr, identStop+1, argsClose.GetSymbol().GetTokenIndex()-1))
 	}
 	if len(kept) > 0 {
 		b.WriteString(", ")
 	}
 	b.WriteString(spanOf(pr, fc.ColumnExpr().(antlr.ParserRuleContext)))
 	b.WriteString(")")
-	b.WriteString(text(fc.GetStop().GetTokenIndex()+1, node.GetStop().GetTokenIndex()))
+	b.WriteString(tokenRangeText(pr, fc.GetStop().GetTokenIndex()+1, node.GetStop().GetTokenIndex()))
 	return b.String(), true
 }
 
@@ -263,18 +357,12 @@ func sugarExistsRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (st
 	if !ok || c.EXISTS() == nil || c.LPAREN() == nil || c.RPAREN() == nil {
 		return "", false
 	}
-	text := func(start, stop int) string {
-		if start > stop {
-			return ""
-		}
-		return pr.TokenStream.GetTextFromInterval(antlr.NewInterval(start, stop))
-	}
 	open, shut := c.LPAREN().GetSymbol().GetTokenIndex(), c.RPAREN().GetSymbol().GetTokenIndex()
-	gap := text(c.EXISTS().GetSymbol().GetTokenIndex()+1, open-1)
+	gap := tokenRangeText(pr, c.EXISTS().GetSymbol().GetTokenIndex()+1, open-1)
 	if strings.TrimSpace(gap) == "" {
 		gap = ""
 	}
-	query := text(open+1, shut-1)
+	query := tokenRangeText(pr, open+1, shut-1)
 	if !isParenthesisedQuery(union) {
 		query = "(" + query + ")"
 	}

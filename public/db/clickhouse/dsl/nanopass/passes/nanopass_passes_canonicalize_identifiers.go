@@ -99,6 +99,20 @@ func canonicalizeIdentifiersImpl(sql string) (result string, err error) {
 				}
 			}
 			return true
+		case *grammar1.TableArgExprContext:
+			// A bare true or false among a table function's arguments —
+			// `values('b Bool', true)`, or inside the tuple(1, true) that
+			// CanonicalizeConstructors writes for a row — parses as a name,
+			// since the name alternative comes before the literal one. The
+			// server reads the bare word as the boolean; quoted, it is an
+			// unknown column.
+			if n := c.NestedIdentifier(); n != nil && n.GetStart().GetTokenIndex() == n.GetStop().GetTokenIndex() {
+				switch n.GetStart().GetTokenType() {
+				case grammar1.ClickHouseLexerJSON_TRUE, grammar1.ClickHouseLexerJSON_FALSE:
+					return false
+				}
+			}
+			return true
 		case *grammar1.ParamSlotContext:
 			// {name: Type} — ClickHouse parameter syntax takes a bare name
 			// and a bare type; quoting either breaks the slot.
@@ -133,8 +147,9 @@ func canonicalizeIdentifiersImpl(sql string) (result string, err error) {
 // rewritten in this walk (every rewrite here ends with ") or spelled
 // quoted in the source — the replacement gets a separating space.
 type fusionGuard struct {
-	pr        *nanopass.ParseResult
-	processed map[int]bool
+	pr            *nanopass.ParseResult
+	processed     map[int]bool
+	trailingSpace map[int]bool
 }
 
 func (inst *fusionGuard) replacement(tok antlr.Token, quoted string) string {
@@ -142,12 +157,13 @@ func (inst *fusionGuard) replacement(tok antlr.Token, quoted string) string {
 	if idx > 0 {
 		prev := inst.pr.TokenStream.Get(idx - 1)
 		if prev.GetStop()+1 == tok.GetStart() {
+			prevIdx := prev.GetTokenIndex()
 			prevText := prev.GetText()
 			prevEndsQuote := len(prevText) > 0 && prevText[len(prevText)-1] == '"'
 			// Every rewrite in this pass ends with a double quote, so a
-			// processed contiguous predecessor is a fusion risk even when
-			// its own spelling was left unchanged.
-			if inst.processed[prev.GetTokenIndex()] || prevEndsQuote {
+			// processed contiguous predecessor is a fusion risk unless that
+			// predecessor already emitted a trailing separator space.
+			if (inst.processed[prevIdx] || prevEndsQuote) && !inst.trailingSpace[prevIdx] {
 				quoted = " " + quoted
 			}
 		}
@@ -157,11 +173,14 @@ func (inst *fusionGuard) replacement(tok antlr.Token, quoted string) string {
 		if tok.GetStop()+1 == next.GetStart() {
 			nextText := next.GetText()
 			// A contiguous successor that starts with a double quote fuses
-			// with this replacement's closing quote; if the successor is
-			// itself rewritten later it prepends its own space (a doubled
-			// space is harmless).
+			// with this replacement's closing quote; record trailingSpace so
+			// the successor does not also prepend a second space.
 			if len(nextText) > 0 && nextText[0] == '"' {
 				quoted = quoted + " "
+				if inst.trailingSpace == nil {
+					inst.trailingSpace = make(map[int]bool, 4)
+				}
+				inst.trailingSpace[idx] = true
 			}
 		}
 	}
@@ -220,15 +239,6 @@ func quoteIdentifierCtx(rw nanopass.RewriterI, ctx *grammar1.IdentifierContext, 
 	guard.processed[idx] = true
 
 	tt := tok.GetTokenType()
-
-	// Skip boolean literals — they appear in IdentifierContext via
-	// identifier → keyword → JSON_TRUE/JSON_FALSE, but they are boolean
-	// values, not names. Grammar2 handles them via the literal rule.
-	if tt == grammar1.ClickHouseLexerJSON_TRUE || tt == grammar1.ClickHouseLexerJSON_FALSE {
-		guard.processed[idx] = false
-		return
-	}
-
 	text := tok.GetText()
 
 	if tt == grammar1.ClickHouseLexerIDENTIFIER {
@@ -238,13 +248,15 @@ func quoteIdentifierCtx(rw nanopass.RewriterI, ctx *grammar1.IdentifierContext, 
 			nanopass.ReplaceToken(rw, idx, guard.replacement(tok, quoted))
 		}
 	} else {
-		// Keyword or interval token used as name → quote it
+		// Keyword or interval token (including true/false in name positions
+		// such as `AS true`, `FROM true`, `t.true` — expression booleans parse
+		// under the literal rule) → quote it.
 		nanopass.ReplaceToken(rw, idx, guard.replacement(tok, nanopass.QuoteIdentifier(text)))
 	}
 }
 
 func quoteAliasCtx(rw nanopass.RewriterI, ctx *grammar1.AliasContext, guard *fusionGuard) {
-	// In Grammar1, alias: IDENTIFIER — always an IDENTIFIER token.
+	// In Grammar1, alias: IDENTIFIER | FILTER.
 	tok := ctx.GetStart()
 	idx := tok.GetTokenIndex()
 	if guard.processed[idx] {

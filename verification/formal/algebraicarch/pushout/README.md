@@ -61,30 +61,32 @@ Three kinds of check appear below, in decreasing strength:
 
 Timings are from one run on 2026-09-01 (AMD Custom APU 0932, 8 threads,
 Quint 0.32.0, Apalache 0.56.1, TLC from tla2tools v1.8.0, OpenJDK 23); CI
-runs the same scripts on `ubuntu-24.04`.
+runs the same scripts on `ubuntu-24.04`. The Apalache rows are from a later
+run on 2026-12-17 (32 threads, Quint 0.35.0, Apalache 0.62.4, OpenJDK 21).
 
 | File | Models | Property | Tool | Depth / samples | Result | Script |
 |------|--------|----------|------|-----------------|--------|--------|
-| `pushout_exchange.qnt` | record / offer / deliverApply / unrecord / sweep / drop over a lossy carrier | `Safety` (= `DependencyClosure` ∧ `AppliedSubsetSeen` ∧ `PurgedSubsetApplied` ∧ `EnvelopeAvailable`) | Apalache | depth 6 | `NoError`, 168 s | `verify:exchange` |
+| `pushout_exchange.qnt` | record / offer / deliverApply / unrecord / sweep / drop over a lossy carrier | `Safety` (= `DependencyClosure` ∧ `AppliedSubsetSeen` ∧ `PurgedSubsetApplied` ∧ `EnvelopeAvailable`) | Apalache | depth 6 | `NoError`, 17 s | `verify:exchange` |
 | | | `Safety` | simulation | 20 000 × depth 12 | no violation, 3 s | `sweep` |
 | | | `ErasureComplete` | simulation | depth 8 | **violated** (expected) | `findings` |
 | | | 3 witness runs | `quint test` | — | pass | `test` |
 | `erasure_dilemma.qnt` | 2 nodes, 2 patches, erasure that destroys the envelope | `EnvelopeAvailable` | simulation | depth 6 | **violated** (expected) | `findings` |
-| `erasure_vault.qnt` | vault-by-design (ADR-0025): values in a non-propagated vault, patches carry references | `Safe` (= `EnvelopeAvailable` ∧ `PersonalDataErased`) | Apalache | depth 10 | `NoError`, 35 s | `verify:vault` |
+| `erasure_vault.qnt` | vault-by-design (ADR-0025): values in a non-propagated vault, patches carry references | `Safe` (= `EnvelopeAvailable` ∧ `PersonalDataErased`) | Apalache | depth 10 | `NoError`, 19 s | `verify:vault` |
 | | | `Safe` | simulation | 20 000 × depth 12 | no violation, 2 s | `sweep` |
 | `crash_recovery.qnt` | one repo's record + unrecord + sweep write orderings, `Open` recovery, crash between any two steps; a const-parameterised core instantiated with both purge carriers (ledger + snapshots) | `Safety` (9 invariants, see below) | simulation | depth 14 | `[ok]` | `sweep` |
 | `crash_recovery.qnt` (`--main=crash_recovery_ledger_only`) | the same core with snapshots off — the append-only / structured store shape | `Safety` | simulation | depth 14 | `[ok]` | `sweep` |
+| | | `Safety` | Apalache | depth 11 | `NoError`, 373 s | `verify:crash` |
 | | | `Safety` | simulation | 20 000 × depth 14 | no violation, 3 s | `sweep` |
 | | | 5 witness runs (crash windows) | `quint test` | — | pass | `test` |
 | `crash_recovery_unsafe.qnt` | counterfactual: record's writes swapped (append before put) | `NoCorruption` | simulation | depth 6 | **violated** (expected) | `findings` |
 | `crash_recovery_unsafe_snapshot.qnt` | counterfactual: snapshot trusted and the log's positional suffix replayed, instead of coverage-based replay | `RecoveryCorrect` | simulation | depth 6 | **violated** (expected) | `findings` |
 | `crash_recovery_unsafe_purge.qnt` | counterfactual: the core with neither purge carrier (no ledger, no snapshots) — a returned `Sweep` is undone by recovery | `PurgeDurable` | simulation | depth 6 | **violated** (expected) | `findings` |
-| `convergence.qnt` | record / offer / deliver over a reliable carrier | `DepClosed` | Apalache | depth 12 | `NoError`, 85 s | `verify:convergence` |
+| `convergence.qnt` | record / offer / deliver over a reliable carrier | `DepClosed` | Apalache | depth 12 | `NoError`, 22 s | `verify:convergence` |
 | | | `DepClosed` | simulation | 20 000 × depth 18 | no violation, 6 s | `sweep` |
 | | | bounded liveness witness | `quint test` | — | pass | `test` |
 | `convergence.tla` + `convergence.cfg` | the same model, TLA⁺ for TLC, weak fairness on every action | `Convergence` = `<>[]FullyReplicated`, `DepClosed` | TLC | complete state space (133 distinct states) | holds, 3 s | `liveness` |
 | `convergence.tla` + `convergence_nofair.cfg` | the same model without fairness | `Convergence` | TLC | complete state space (133 distinct states) | **violated** (expected: a stuttering counterexample) | `liveness:nofair` |
-| `frontier_reconcile.qnt` | frontier (DAG-head) exchange + dependency walk (ADR-0079 OQ-1) | `Safety` (= `DepClosed` ∧ `FrontierComplete` ∧ `FrontierEqualsFull` ∧ `FrontierCompact`) | Apalache | depth 5 | `NoError`, 152 s | `verify:frontier` |
+| `frontier_reconcile.qnt` | frontier (DAG-head) exchange + dependency walk (ADR-0079 OQ-1) | `Safety` (= `DepClosed` ∧ `FrontierComplete` ∧ `FrontierEqualsFull` ∧ `FrontierCompact`) | Apalache | depth 5 | `NoError`, 64 s | `verify:frontier` |
 | | | `FrontierComplete`, `FrontierCompact` (state-independent, quantified over all 16 subsets) | simulation, one evaluation | depth 0 × 1 | no violation | `theorem` |
 | | | `Safety` | simulation | 20 000 × depth 14 | no violation, 16 s | `sweep` |
 | | | 2 witness runs | `quint test` | — | pass | `test` |
@@ -101,8 +103,10 @@ which would mean the property it refutes had silently become true (or the
 counterfactual spec had drifted).
 
 Depth is the only caveat on the Apalache rows: each bound was chosen as the
-largest that finished within roughly five minutes on the machine above. An
-earlier, undated attempt at `pushout_exchange.qnt` depth 10 did not finish
+largest that finished within roughly five minutes on the machine above.
+`crash_recovery.qnt` is bounded at depth 11 for that reason: with Apalache
+0.62.4, depth 12 also reports `NoError`, but took 48 minutes in one run and
+over two hours in another, nearly all of it in the last step. An earlier, undated attempt at `pushout_exchange.qnt` depth 10 did not finish
 inside eight minutes; push a bound further with more time, a tighter `step`,
 or Apalache tuning.
 
@@ -212,7 +216,7 @@ applied set), then replaying only the log entries the snapshot does not hold,
 in log order; otherwise it discards the snapshot and replays the whole log
 from empty. A log listing a patch twice is `ErrCorruptStore`.
 
-Checked with Apalache to depth 12 (`verify:crash`, `NoError`):
+Checked with Apalache to depth 11 (`verify:crash`, `NoError`):
 
 | Invariant | Meaning |
 |-----------|---------|
@@ -339,7 +343,7 @@ invariant is what licenses the optimization. Two counterfactuals in
 npm ci                   # pins quint locally (package-lock.json is tracked)
 npm run check            # typecheck + test + sweep + theorem + verify:all + liveness:all
 npm run findings         # the expected violations: exit 0 only if every counterexample is found
-npm run verify:all       # only the Apalache bounded verifies (slowest part; ~11 min total)
+npm run verify:all       # only the Apalache bounded verifies (slowest part; ~8 min total)
                          # (first unpacks Apalache with ../../install-apalache.sh;
                          # run that once before a single verify:<name>)
 npm run liveness:all     # only the two TLC runs
@@ -366,14 +370,14 @@ runs `npm run check` and `npm run findings` on manual dispatch and on `v*`
 tags (the trigger every lane in this repo uses; nothing runs on an ordinary
 push), caching `~/.quint` and `tla2tools.jar`. No
 verify is skipped in CI: the whole lane is budgeted at 45 minutes and the
-Apalache steps sum to roughly eleven minutes on the machine above.
+Apalache steps sum to roughly eight minutes on the machine above.
 
 ## Not yet modelled (next increments)
 
 - ✓ **Crash-recovery ack-ordering + unrecord atomicity** — modelled in
   `crash_recovery.qnt` (+ the two `_unsafe` counterfactuals); see the section
   above. `RecoveryCorrect` establishes each verb is all-or-nothing across any
-  crash, to depth 12.
+  crash, to depth 11.
 - ✓ **Liveness / convergence under fairness** — modelled in `convergence.qnt`
   and checked with TLC (`convergence.tla`): `<>[]FullyReplicated` holds under
   weak fairness, fails without it. See the section above.

@@ -108,7 +108,9 @@ func appendPadded(b []byte, v int64, width int) []byte {
 // cueText is a segment's text with blank lines removed: a blank line ends
 // a cue in both formats.
 func cueText(s string) string {
-	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.TrimSpace(s)
 	for strings.Contains(s, "\n\n") {
 		s = strings.ReplaceAll(s, "\n\n", "\n")
 	}
@@ -116,9 +118,9 @@ func cueText(s string) string {
 }
 
 // cueLabel is a speaker label on one line: the server's labels are its
-// own, and a line break in one would end the cue.
+// own, and a line break or timing arrow in one would corrupt the cue.
 func cueLabel(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "-->", "->")
 }
 
 func vttEscape(s string) string {

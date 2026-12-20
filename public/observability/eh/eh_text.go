@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/fxamacker/cbor/v2"
 )
 
 // Text renders err as one line for a reader that sees only text: its message
@@ -25,7 +23,8 @@ func Text(err error) string {
 		return ""
 	}
 	facts := map[string]any{}
-	collectFacts(err, facts, map[error]struct{}{})
+	var seen errorSet
+	collectFacts(err, facts, &seen)
 	msg := err.Error()
 	if len(facts) == 0 {
 		return msg
@@ -52,18 +51,14 @@ func Text(err error) string {
 
 // collectFacts adds the decoded facts of err and of the errors it wraps to
 // facts, keeping a key's first, outermost value.
-func collectFacts(err error, facts map[string]any, seen map[error]struct{}) {
-	if err == nil {
+func collectFacts(err error, facts map[string]any, seen *errorSet) {
+	if err == nil || !seen.add(err) {
 		return
 	}
-	if _, dup := seen[err]; dup {
-		return
-	}
-	seen[err] = struct{}{}
 	if esd, ok := err.(ErrorWithStructuredDataI); ok {
 		if data := esd.GetCBORStructuredData(); len(data) > 0 {
 			var level map[string]any
-			if cbor.Unmarshal(data, &level) == nil {
+			if factDecMode.Unmarshal(data, &level) == nil {
 				for k, v := range level {
 					if _, have := facts[k]; !have {
 						facts[k] = v
@@ -72,13 +67,8 @@ func collectFacts(err error, facts map[string]any, seen map[error]struct{}) {
 			}
 		}
 	}
-	switch u := err.(type) {
-	case unwrapableMulti:
-		for _, child := range u.Unwrap() {
-			collectFacts(child, facts, seen)
-		}
-	case unwrapableSingle:
-		collectFacts(u.Unwrap(), facts, seen)
+	for _, child := range unwrapChildren(err) {
+		collectFacts(child, facts, seen)
 	}
 }
 

@@ -12,7 +12,7 @@ BeginBatch()
 U0VOUy1aUk0tMQ==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -151,7 +151,7 @@ w1KslPKBbWhzvRcubz+mGdfbWTJQgq0Cv8jCe5IcI8E=
 U0VOUy1aUk0tMg==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -290,7 +290,7 @@ sca1hg6EoSLDO9VlLdMd0anE5eNrsSDdvR0d5o0yeEk=
 U0VOUy1aUk0tMw==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -472,7 +472,7 @@ Of668jGlOKAiyoor3NMM+OuXG31UwGYdlxLKr2Gj1/8=
 U0VOUy1aUk0tNA==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -611,7 +611,7 @@ HEARTBEAT
 U0VOUy1aUk0tNQ==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -750,7 +750,7 @@ cXiXRCaEqeoEB4w3EFM15SEnUycBGQ1pswy3TXY5vkU=
 U0VOUy1aUk0tNg==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -932,7 +932,7 @@ SNOW_SHIFT
 U0VOUy1aUk0tNw==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -1137,7 +1137,7 @@ avalanche
 U0VOUy1aUk0tOA==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -1276,7 +1276,7 @@ HEARTBEAT
 U0VOUy1aUk0tOQ==
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -1458,7 +1458,7 @@ SNOW_SHIFT
 U0VOUy1aUk0tMTA=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -1597,7 +1597,7 @@ M3AJoXG3Kwz/7geTTMvNig2IRuqiyc+OQ2Sadkwt8N8=
 U0VOUy1aUk0tMTE=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -1736,7 +1736,7 @@ TvaM6nvsKnOKAtOXBLm/+SomtS2+IJuRfXxd6cKDHqA=
 U0VOUy1aUk0tMTI=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -1918,7 +1918,7 @@ SNOW_SHIFT
 U0VOUy1aUk0tMTM=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -2057,7 +2057,7 @@ HEARTBEAT
 U0VOUy1aUk0tMTQ=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -2262,7 +2262,7 @@ avalanche
 U0VOUy1aUk0tMTU=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -2444,7 +2444,7 @@ Vek16udnQT+zB/8bdhx42onCQgUIhqEGSgMv7HC9IGU=
 U0VOUy1aUk0tMTY=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -2583,7 +2583,7 @@ HEARTBEAT
 U0VOUy1aUk0tMTc=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -2722,7 +2722,7 @@ nocQO6dI5mG8iwMYp6krvtrIrStvFr6mPXAoLEkbPNM=
 U0VOUy1aUk0tMTg=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -2904,7 +2904,7 @@ lpzRLp+2Iwn6gx9VaqTHh4/yItUqKGP+Mh1mQOqPamM=
 U0VOUy1aUk0tMTk=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)
@@ -3043,7 +3043,7 @@ HM3eYQLf+ZzAdR+dKlgfXMpsSouDN9TqWgeWgQSpPeY=
 U0VOUy1aUk0tMjA=
 							EndScalarValue()
 						EndColumn()
-				EndTaggedValue()
+				EndPlainValue()
 		EndPlainSection()
 		BeginTaggedSections()
 				BeginSection(name="foreignKey",valueNames=["value"],valueCanonicalTypes=["u64"],useAspects="M",nAttrs=0)

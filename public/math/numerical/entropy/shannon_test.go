@@ -202,7 +202,83 @@ func TestShannonMaximumAtUniform(t *testing.T) {
 	}
 }
 
-// Benchmark to verify there's no significant overhead from Kahan summation.
+func TestShannonPositiveZero(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		got  float64
+	}{
+		{"bits empty", Shannon(slices.Values([]float64{}))},
+		{"bits certainty", Shannon(slices.Values([]float64{1.0}))},
+		{"nats empty", ShannonNats(slices.Values([]float64{}))},
+		{"nats certainty", ShannonNats(slices.Values([]float64{1.0}))},
+		{"logprobs empty", ShannonFromLogProbs(slices.Values([]float64{}))},
+		{"logprobs certainty", ShannonFromLogProbs(slices.Values([]float64{0.0}))},
+		{"counts empty", ShannonFromCounts(slices.Values([]int{}))},
+		{"counts single", ShannonFromCounts(slices.Values([]int{42}))},
+	} {
+		if tc.got != 0 || math.Signbit(tc.got) {
+			t.Errorf("%s: got %v (signbit=%v), want +0.0", tc.name, tc.got, math.Signbit(tc.got))
+		}
+	}
+}
+
+func TestShannonNegativeReturnsNaN(t *testing.T) {
+	if !math.IsNaN(Shannon(slices.Values([]float64{0.5, -0.1, 0.6}))) {
+		t.Errorf("Shannon with negative probability must return NaN")
+	}
+	if !math.IsNaN(ShannonNats(slices.Values([]float64{0.5, -0.1, 0.6}))) {
+		t.Errorf("ShannonNats with negative probability must return NaN")
+	}
+	if !math.IsNaN(ShannonFromLogProbs(slices.Values([]float64{math.Inf(1)}))) {
+		t.Errorf("ShannonFromLogProbs with +Inf must return NaN")
+	}
+	if !math.IsNaN(ShannonFromCounts(slices.Values([]int{5, -1}))) {
+		t.Errorf("ShannonFromCounts with negative count must return NaN")
+	}
+}
+
+func TestShannonNeumaierTailBeforeMode(t *testing.T) {
+	// Many tiny tail probabilities followed by a single large mode exercises
+	// the |x| > |sum| branch of Neumaier summation.
+	const tailN = 100_000
+	const tailMass = 0.5
+	p := make([]float64, tailN+1)
+	for i := range tailN {
+		p[i] = tailMass / tailN
+	}
+	p[tailN] = 0.5
+	want := -tailMass*math.Log2(tailMass/tailN) - 0.5*math.Log2(0.5)
+	got := Shannon(slices.Values(p))
+	if math.Abs(got-want) > 1e-11 {
+		t.Errorf("tail-before-mode: got %.15f, want %.15f, err=%e", got, want, math.Abs(got-want))
+	}
+}
+
+func TestShannonFromCounts(t *testing.T) {
+	// {4, 2, 1, 1} normalizes to {1/2, 1/4, 1/8, 1/8} → 1.75 bits exactly.
+	counts := []int{4, 2, 1, 1}
+	gotBits := ShannonFromCounts(slices.Values(counts))
+	if math.Abs(gotBits-1.75) > tol {
+		t.Errorf("ShannonFromCounts({4,2,1,1}): got %.15f, want 1.75", gotBits)
+	}
+	gotNats := ShannonNatsFromCounts(slices.Values(counts))
+	wantNats := 1.75 * math.Ln2
+	if math.Abs(gotNats-wantNats) > tol {
+		t.Errorf("ShannonNatsFromCounts({4,2,1,1}): got %.15f, want %.15f", gotNats, wantNats)
+	}
+	// Uniform counts {10, 10, 10, 10} → ln(4) nats, exp(H) = 4.
+	gotUniform := ShannonNatsFromCounts(slices.Values([]int{10, 10, 10, 10}))
+	if math.Abs(math.Exp(gotUniform)-4.0) > tol {
+		t.Errorf("exp(H({10,10,10,10})): got %.15f, want 4.0", math.Exp(gotUniform))
+	}
+	// Zeros are ignored.
+	gotWithZeros := ShannonFromCounts(slices.Values([]int{0, 5, 0, 5, 0}))
+	if math.Abs(gotWithZeros-1.0) > tol {
+		t.Errorf("ShannonFromCounts({0,5,0,5,0}): got %.15f, want 1.0", gotWithZeros)
+	}
+}
+
+// Benchmark to verify there's no significant overhead from compensated summation.
 func BenchmarkShannon1M(b *testing.B) {
 	const n = 1_000_000
 	p := make([]float64, n)

@@ -40,9 +40,9 @@ You define the API boundary in Go using AST nodes. There are three primary node 
 package main
 
 import (
-	"fffi2/ir"
-	"fffi2/ir/idl"
-	"fffi2/canonicaltypes/ctabb"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/ir/idl"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
 )
 
 func define3DEngineAPI() []ir.NodeI {
@@ -90,9 +90,9 @@ Pass the defined AST nodes into the FFFI2 compile-time generators.
 
 ```go
 import (
-    "fffi2/compiletime"
-    "fffi2/compiletime/goserver"
-    "fffi2/compiletime/rustclient"
+    "github.com/stergiotis/boxer/public/thestack/fffi2/compiletime"
+    "github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/goserver"
+    "github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/rustclient"
 )
 
 // Generate Go Server (Client/Logic) bindings
@@ -161,7 +161,7 @@ Because an OS pipe cannot transfer a function pointer, closures are represented 
 To achieve maximum speed, Go must avoid allocating slices when reading massive arrays of state (e.g., 10,000 particle positions) from the Rust IPC pipe.
 *   FFFI2 uses Go generics (`T ~uint64`) and iterators (`iter.Seq`).
 *   Instead of `ReadUint64Slice()[]uint64`, it uses `IterateUint64SliceRetr() iter.Seq[uint64]`. This yields directly from the `bufio.Reader` connected to the OS Pipe, bypassing the Go Garbage Collector entirely.
-*   **Rule:** Always prefer `FetcherNode` for state retrieval, and utilize the generated iterator methods to update Go's logic state at the top of the frame loop.
+*   **Rule:** Always prefer `FetcherNode` for state retrieval, and drain the generated iterators in the one place the frame loop reserves for fetches, never from widget or block-body code. In imzero2 that place is `StateManager.Sync()` at frame end, and a fetch anywhere else deadlocks the render loop (see the [imzero2-fetchers](../imzero2-fetchers/SKILL.md) skill).
 
 ### D. Slice Arguments Are Written in One Call
 A homogeneous slice argument (`F32h`, `U32h`, …) is a `u32` length and then the elements in the wire's byte order. The generated factories encode it through `runtime.Put*SliceArg`, which hands the whole slice to the writer's bulk half, `runtime.MarshallSliceWriterI`, when the writer has one — `Marshaller` and `RetainedFffiBuilder` both do. Where the wire's byte order is the machine's the slice's memory is written as it is, in one `Write`; where it is not, it is encoded in chunks. The bytes are exactly those of writing element by element, which is what a writer without the bulk half still gets.

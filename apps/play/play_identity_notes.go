@@ -311,8 +311,8 @@ func (inst *identityNotes) sectionColumns(idx int) (out []string) {
 	if inst.tbl == nil || idx < 0 || idx >= len(inst.tbl.TaggedValuesSections) {
 		return nil
 	}
-	for _, n := range inst.tbl.TaggedValuesSections[idx].ValueColumnNames {
-		out = append(out, n.String())
+	for _, c := range inst.tbl.TaggedValuesSections[idx].Columns {
+		out = append(out, c.Name.String())
 	}
 	return
 }

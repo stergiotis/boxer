@@ -15,6 +15,7 @@ import (
 // canonicalises the inner one.
 //
 //	expr::Type            → CAST(expr, 'Type')
+//	1.50::Type            → CAST('1.50', 'Type'), as the server reads it
 //	CAST(expr AS Type)    → CAST(expr, 'Type')
 //	CAST(expr, 'Type')    → CAST(expr, 'Type') (unchanged: function form, no columnTypeExpr child)
 var CanonicalizeCasts = nanopass.LiftBodyPass(
@@ -64,7 +65,30 @@ func castRule(pr *nanopass.ParseResult, node antlr.ParserRuleContext) (string, b
 	// Enum types carry single-quoted member names (Enum8('a' = 1)), possibly
 	// with their own escapes — escape the whole text, backslashes included, for
 	// the single-quoted type string.
-	return callForm("CAST", spanOf(pr, exprNode), marshalling.EscapeString(typeText)), true
+	operand := spanOf(pr, exprNode)
+	if c.DOUBLE_COLON() != nil {
+		if text, isText := castLiteralText(exprNode); isText {
+			operand = marshalling.EscapeString(text)
+		}
+	}
+	return callForm("CAST", operand, marshalling.EscapeString(typeText)), true
+}
+
+// castLiteralText returns the text ClickHouse casts for a number written
+// directly before `::`, where casting the number instead gives another
+// result: `1.50::String` is 1.50 and CAST(1.50, 'String') is 1.5. That is a
+// number with a fraction or an exponent; a plain integer casts alike both
+// ways and keeps its number form.
+func castLiteralText(expr antlr.ParserRuleContext) (text string, isText bool) {
+	lit, ok := expr.(*grammar1.ColumnExprLiteralContext)
+	if !ok || lit.Literal() == nil {
+		return "", false
+	}
+	num := lit.Literal().NumberLiteral()
+	if num == nil || num.FloatingLiteral() == nil {
+		return "", false
+	}
+	return strings.TrimPrefix(num.GetText(), "+"), true
 }
 
 // typeTextOf renders a columnTypeExpr as compact type text: its default-channel
@@ -99,20 +123,5 @@ func typeTextOf(pr *nanopass.ParseResult, node antlr.ParserRuleContext) string {
 }
 
 func isTypeWordByte(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
-}
-
-// isColumnTypeExprNode reports whether the node is any alternative of the
-// columnTypeExpr rule — simple (UInt64), complex (Nullable(String)), parametric
-// (FixedString(16), DateTime64(3)), nested, or enum.
-func isColumnTypeExprNode(ctx antlr.ParserRuleContext) bool {
-	switch ctx.(type) {
-	case *grammar1.ColumnTypeExprSimpleContext,
-		*grammar1.ColumnTypeExprComplexContext,
-		*grammar1.ColumnTypeExprParamContext,
-		*grammar1.ColumnTypeExprNestedContext,
-		*grammar1.ColumnTypeExprEnumContext:
-		return true
-	}
-	return false
+	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }

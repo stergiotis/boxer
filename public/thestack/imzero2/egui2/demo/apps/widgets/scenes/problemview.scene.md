@@ -28,13 +28,13 @@ the table.
 {"do":"type","role":"text_input","text":"problemview"}
 {"do":"wait","contains":"problemview","settleMs":400}
 {"do":"click","contains":"problemview"}
-{"do":"wait","name":"and 3 more","role":"button","settleMs":600}
+{"do":"wait","name":"And 3 more","role":"button","settleMs":600}
 {"do":"wait","valueContains":"37 of 1000 rows were skipped","role":"label"}
 {"do":"wait","valueContains":"3 times","role":"label"}
 {"do":"capture","text":"problemview","sidecars":["tree"]}
 
 {"do":"note","text":"--- the chip opens every record in a window of its own ---"}
-{"do":"click","name":"and 3 more","role":"button","comment":"the named control beside the chip"}
+{"do":"click","name":"And 3 more","role":"button","comment":"the named control beside the chip"}
 {"do":"wait","contains":"Problems · 4","role":"window","settleMs":600}
 {"do":"capture","text":"problemview-open"}
 ```

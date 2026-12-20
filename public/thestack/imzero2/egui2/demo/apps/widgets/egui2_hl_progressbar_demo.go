@@ -257,15 +257,15 @@ func demoProgressBar(ids *c.WidgetIdStack, st *progressBarDemoState) {
 	c.AddSpace(padInner())
 	c.Label("One-shot rate perturbations (show damping behaviour)").Send()
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareSeq(0xb0a05300), c.Atoms().Text("spike x3").Keep()).
+		if c.Button(ids.PrepareSeq(0xb0a05300), c.Atoms().Text("Spike x3").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.rateMult = 3.0
 		}
-		if c.Button(ids.PrepareSeq(0xb0a05301), c.Atoms().Text("slowdown x0.3").Keep()).
+		if c.Button(ids.PrepareSeq(0xb0a05301), c.Atoms().Text("Slowdown x0.3").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.rateMult = 0.3
 		}
-		if c.Button(ids.PrepareSeq(0xb0a05302), c.Atoms().Text("restore x1").Keep()).
+		if c.Button(ids.PrepareSeq(0xb0a05302), c.Atoms().Text("Restore x1").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.rateMult = 1.0
 		}

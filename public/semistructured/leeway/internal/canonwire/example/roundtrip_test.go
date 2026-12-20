@@ -98,19 +98,6 @@ func seqOrdered[T any](seq iter.Seq[T]) (line string) {
 	return fmt.Sprintf("%v", parts)
 }
 
-// seqMultiset renders an `m` column: sorted, duplicates kept. The form sorts a
-// set's elements bytewise and keeps its length (ADR-0210 SD3), so what survives
-// the round trip is the multiset, not the stored order — and not the pairing
-// with the co-container `h` column beside it either.
-func seqMultiset[T any](seq iter.Seq[T]) (line string) {
-	parts := make([]string, 0, 4)
-	for v := range seq {
-		parts = append(parts, fmt.Sprintf("%v", v))
-	}
-	slices.Sort(parts)
-	return fmt.Sprintf("%v", parts)
-}
-
 // transfer drains a builder into one record batch and loads it into ra.
 func transfer(t *testing.T, records func([]arrow.RecordBatch) ([]arrow.RecordBatch, error), load func(rartime.RecordI) error) {
 	t.Helper()
@@ -365,9 +352,12 @@ func placeLines(ra *ReadAccessPlace) (perEntity []string) {
 		tags := make([]string, 0, 4)
 		for a := range int(ra.Tags.Attributes.GetNumberOfAttributes(idx)) {
 			ai := rartime.AttributeIdx(a)
-			tags = append(tags, fmt.Sprintf("tag=%s tagId=%s lv=%v",
+			tagIds := slices.Collect(ra.Tags.Attributes.GetAttrValueTagId(idx, ai))
+			slices.Sort(tagIds)
+			tagIds = slices.Compact(tagIds)
+			tags = append(tags, fmt.Sprintf("tag=%s tagId=%v lv=%v",
 				seqOrdered(ra.Tags.Attributes.GetAttrValueTag(idx, ai)),
-				seqMultiset(ra.Tags.Attributes.GetAttrValueTagId(idx, ai)),
+				tagIds,
 				seqLines(ra.Tags.Memberships.GetMembValueLowCardVerbatim(idx, ai))))
 		}
 		slices.Sort(tags)
@@ -380,8 +370,7 @@ func placeLines(ra *ReadAccessPlace) (perEntity []string) {
 // writePlace drives the co-section table: geo and h3 in step, so their
 // attribute counts agree, plus a standalone section whose two co-containers —
 // one `h`, one `m` — are written at length 0, 1 and 3, the set carrying a
-// duplicate at length 3 so the form's "sorted, duplicates kept" rule is what
-// keeps the two columns the same length.
+// duplicate at length 3, so it reads back shorter than the array beside it.
 func writePlace(t *testing.T, dml *InEntityPlace) {
 	t.Helper()
 	secGeo := dml.GetSectionGeo()
@@ -407,18 +396,22 @@ func writePlace(t *testing.T, dml *InEntityPlace) {
 		}
 		switch i % 3 {
 		case 0:
-			// The set carries 7 twice: a deduplicating set rule would write
-			// two elements where the `h` column beside it has three, and the
-			// decoder could not rebuild the attribute at all.
+			// The `h` column carries 3 tags while the `m` set beside it carries
+			// [7, 3, 7], which deduplicates to [3, 7] (2 elements) on the wire —
+			// exercising independent h and m container lengths (Q1).
 			secTags.BeginAttribute().
-				AddToCoContainers("alpha", 7).
-				AddToCoContainers("beta", 3).
-				AddToCoContainers("gamma", 7).
+				AddToArray("alpha").
+				AddToArray("beta").
+				AddToArray("gamma").
+				AddToSet(7).
+				AddToSet(3).
+				AddToSet(7).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()
 		case 1:
 			secTags.BeginAttribute().
-				AddToCoContainers("only", 1).
+				AddToArray("only").
+				AddToSet(1).
 				AddMembershipLowCardVerbatim([]byte("kind")).
 				EndAttribute()
 		default:

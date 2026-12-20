@@ -12,8 +12,7 @@ status: draft
 
 This recipe makes an app, windowed or headless, send a notification that a
 chat conversation hears without having asked:
-[ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)
-(proposed). It does not cover answering a question the model asked, which is
+[ADR-0411](../adr/0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md). It does not cover answering a question the model asked, which is
 an operation ([ADR-0269](../adr/0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md)),
 or long work a call started, which is an `Async` command
 ([ADR-0358](../adr/0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md)).

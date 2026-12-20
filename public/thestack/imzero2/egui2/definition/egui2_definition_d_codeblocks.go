@@ -12,16 +12,9 @@ const (
 )
 
 func applyCodeWidget(hasId bool) ir.CodeHolder {
-	if hasId {
-		return ir.CodeHolder{
-			CodeClientRust: applyCodeWidgetRust(hasId),
-			CodeServerGo:   ir.DefaultCode,
-		}
-	} else {
-		return ir.CodeHolder{
-			CodeClientRust: applyCodeWidgetRust(hasId),
-			CodeServerGo:   ir.DefaultCode,
-		}
+	return ir.CodeHolder{
+		CodeClientRust: applyCodeWidgetRust(hasId),
+		CodeServerGo:   ir.DefaultCode,
 	}
 }
 func applyCodeWidgetRust(hasId bool) ir.VerbatimCodeI {

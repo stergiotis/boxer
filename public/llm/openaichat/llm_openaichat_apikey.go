@@ -43,6 +43,11 @@ func LoadGeminiApiKey() (key string, err error) {
 		return
 	}
 	keyPath := filepath.Join(homeDir, ".config", "gemini", "api_key")
+	if info, serr := os.Stat(keyPath); serr == nil && info.Mode().Perm()&0o077 != 0 {
+		err = eb.Build().Str("path", keyPath).Str("mode", info.Mode().Perm().String()).
+			Errorf("gemini api key file permissions are too open (expected 0600)")
+		return
+	}
 	var raw []byte
 	raw, err = os.ReadFile(keyPath)
 	if err != nil {
@@ -51,6 +56,7 @@ func LoadGeminiApiKey() (key string, err error) {
 			Errorf("gemini api key not found in env (GEMINI_API_KEY) nor in file: %w", err)
 		return
 	}
+	defer clear(raw)
 	key = strings.TrimSpace(string(raw))
 	if key == "" {
 		err = eb.Build().Str("path", keyPath).Errorf("gemini api key file is empty")

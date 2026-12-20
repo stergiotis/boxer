@@ -21,8 +21,8 @@ File browser widget (ADR-0200 §SD2) — the gallery demo over an in-memory io/f
 {"do":"type","role":"text_input","text":"file browser","comment":"narrow the gallery to the one demo"}
 {"do":"wait","contains":"file browser","settleMs":400}
 {"do":"click","contains":"file browser","comment":"expand the demo's section"}
-{"do":"wait","name":"clear selection","settleMs":400,"comment":"the demo body is up"}
-{"do":"scroll_into_view","name":"clear selection","settleMs":600}
+{"do":"wait","name":"Clear selection","settleMs":400,"comment":"the demo body is up"}
+{"do":"scroll_into_view","name":"Clear selection","settleMs":600}
 {"do":"note","text":"--- baseline: the root directory, nothing selected ---"}
 {"do":"wait","value":"dir: .","role":"label"}
 {"do":"wait","value":"selected: (nothing)","role":"label"}
@@ -40,7 +40,7 @@ File browser widget (ADR-0200 §SD2) — the gallery demo over an in-memory io/f
 {"do":"key","text":"Backspace"}
 {"do":"wait","value":"dir: .","role":"label","settleMs":300}
 {"do":"note","text":"--- the outline mode renders the same tree as an outline ---"}
-{"do":"click","contains":"outline","role":"button"}
+{"do":"click","contains":"Outline","role":"button"}
 {"do":"wait","value":"last action: mode outline","role":"label","settleMs":400}
 {"do":"capture","text":"34_fsbrowser_outline","comment":"outline mode: unread directories carry a disclosure control"}
 ```

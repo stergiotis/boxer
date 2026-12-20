@@ -14,10 +14,11 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/stergiotis/boxer/public/extbin"
-	"github.com/stergiotis/boxer/public/keelson/runtime/loopback"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/hostfonts"
 )
 
 // hostProgram is the imzero2 host a scene launches: this executable for the
@@ -67,6 +68,17 @@ type Options struct {
 	// Out receives what `tree` steps print; nil means os.Stdout.
 	Out    io.Writer
 	Logger zerolog.Logger
+	// Ctx ends the session when it is cancelled: launching, the wait for the
+	// carrier and a running trace stop, and report its error. Close is still
+	// the caller's. Nil means context.Background.
+	Ctx context.Context
+}
+
+func (inst Options) ctx() context.Context {
+	if inst.Ctx != nil {
+		return inst.Ctx
+	}
+	return context.Background()
 }
 
 // Session is a launched host with a connected driver.
@@ -83,6 +95,25 @@ type Session struct {
 	exited   chan struct{}
 	hostLog  *os.File
 	services []*service
+	// unwatch stops watching the context the session ends with.
+	unwatch func() bool
+}
+
+// watch closes the driver's connection when ctx is cancelled, which ends
+// whatever the session is waiting for.
+func (inst *Session) watch(ctx context.Context) {
+	client := inst.Client
+	inst.unwatch = context.AfterFunc(ctx, func() { _ = client.Close() })
+}
+
+// cause is err, or the cancellation that led to it.
+func (inst *Session) cause(err error) error {
+	if err != nil {
+		if e := inst.opts.ctx().Err(); e != nil {
+			return eh.Errorf("the scene was stopped: %w", e)
+		}
+	}
+	return err
 }
 
 // freePortPair finds p with p and p+1 both free: the carrier takes the
@@ -107,14 +138,8 @@ func freePortPair() (port int, err error) {
 
 // hostEnv builds the child's environment: this process's, without a display,
 // plus the carrier's knobs, the services' exports and the scene's own — in
-// that order, so a scene can override anything.
+// that order, so a scene can override anything without leaving duplicate keys.
 func hostEnv(spec Spec, opts Options, port int, w, h int, exported map[string]string) (env []string) {
-	drop := map[string]bool{"DISPLAY": true, "WAYLAND_DISPLAY": true}
-	for _, kv := range os.Environ() { //boxer:lint disable=CS011 reason="forwards the ambient process environment into the host it launches, minus the display"
-		if name, _, _ := strings.Cut(kv, "="); !drop[name] {
-			env = append(env, kv)
-		}
-	}
 	fps := spec.FPS
 	if fps <= 0 {
 		fps = DefaultFPS
@@ -147,6 +172,17 @@ func hostEnv(spec Spec, opts Options, port int, w, h int, exported map[string]st
 	for k, v := range spec.Env {
 		set[k] = v
 	}
+	drop := map[string]bool{"DISPLAY": true, "WAYLAND_DISPLAY": true}
+	for _, kv := range os.Environ() { //boxer:lint disable=CS011 reason="forwards the ambient process environment into the host it launches, minus the display and overridden keys"
+		name, _, _ := strings.Cut(kv, "=")
+		if drop[name] {
+			continue
+		}
+		if _, overridden := set[name]; overridden {
+			continue
+		}
+		env = append(env, kv)
+	}
 	keys := make([]string, 0, len(set))
 	for k := range set {
 		keys = append(keys, k)
@@ -162,6 +198,10 @@ func hostEnv(spec Spec, opts Options, port int, w, h int, exported map[string]st
 // carrier, and connects a driver. The caller owns the Session and must Close
 // it; on error everything started so far has already been torn down.
 func Launch(spec Spec, opts Options) (s *Session, err error) {
+	ctx := opts.ctx()
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 60 * time.Second
 	}
@@ -235,7 +275,7 @@ func Launch(spec Spec, opts Options) (s *Session, err error) {
 	for _, f := range []struct{ flag, path string }{
 		{"--mainFontTTF", fonts.Main},
 		{"--monoFontTTF", fonts.Mono},
-		{"--phosphorFontTTF", filepath.Join(opts.RepoRoot, "rust", "imzero2", "assets", "fonts", "phosphor", "Phosphor.ttf")},
+		{"--phosphorFontTTF", hostfonts.PhosphorFontPath(opts.RepoRoot)},
 		// Without a fallback a codepoint the main font lacks renders as a
 		// different glyph than on a desktop launch, at a different size.
 		{"--fallbackFontTTF", fallback},
@@ -273,35 +313,43 @@ func Launch(spec Spec, opts Options) (s *Session, err error) {
 	}
 	go func() { _ = s.cmd.Wait(); close(s.exited) }()
 
-	if err = s.awaitCarrier(port); err != nil {
+	if err = s.awaitCarrier(ctx, port); err != nil {
 		return s, err
 	}
-	s.Client, err = carrierclient.Connect(carrierclient.Config{
+	s.Client, err = carrierclient.ConnectContext(ctx, carrierclient.Config{
 		URL: s.URL, Label: "scene-" + opts.Name, DialTimeout: opts.Timeout, Logger: opts.Logger,
 	})
 	if err != nil {
 		return s, err
 	}
+	s.watch(ctx)
 	if spec.SettleMs > 0 {
 		if err = s.Client.Idle(time.Duration(spec.SettleMs) * time.Millisecond); err != nil {
-			return s, err
+			return s, s.cause(err)
 		}
 	}
 	return s, nil
 }
 
 // awaitCarrier waits for the carrier's port, and gives up at once when the
-// host dies first — the log says why, and waiting out the timeout hides that.
-func (inst *Session) awaitCarrier(port int) (err error) {
+// host dies first or ctx is cancelled — the log says why, and waiting out the
+// timeout hides that.
+func (inst *Session) awaitCarrier(ctx context.Context, port int) (err error) {
 	deadline := time.Now().Add(inst.opts.Timeout)
 	addr := "127.0.0.1:" + strconv.Itoa(port)
+	dialer := net.Dialer{Timeout: 250 * time.Millisecond}
 	for {
-		conn, e := net.DialTimeout("tcp", addr, 250*time.Millisecond)
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		conn, e := dialer.DialContext(ctx, "tcp", addr)
 		if e == nil {
 			_ = conn.Close()
 			return nil
 		}
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-inst.exited:
 			return eb.Build().Str("log", inst.hostLog.Name()).Errorf("the host exited before its carrier came up")
 		default:
@@ -310,7 +358,13 @@ func (inst *Session) awaitCarrier(port int) (err error) {
 			return eb.Build().Str("log", inst.hostLog.Name()).Stringer("timeout", inst.opts.Timeout).
 				Errorf("the carrier did not come up")
 		}
-		time.Sleep(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-inst.exited:
+			return eb.Build().Str("log", inst.hostLog.Name()).Errorf("the host exited before its carrier came up")
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 }
 
@@ -323,14 +377,14 @@ func (inst *Session) OutDir() string { return inst.opts.OutDir }
 
 // Run executes steps against the session. Bindings persist across calls.
 func (inst *Session) Run(steps []carrierclient.Step) (err error) {
-	return carrierclient.RunTrace(inst.Client, steps, carrierclient.RunOptions{
+	return inst.cause(carrierclient.RunTrace(inst.Client, steps, carrierclient.RunOptions{
 		Timeout:  inst.opts.Timeout,
 		SettleMs: inst.opts.SettleMs,
 		DryRun:   inst.opts.DryRun,
 		Out:      inst.opts.Out,
 		Vars:     inst.Vars,
 		Logger:   inst.opts.Logger,
-	})
+	}))
 }
 
 // RunJSONL is Run for steps written as a trace: one JSON object per line.
@@ -343,25 +397,33 @@ func (inst *Session) RunJSONL(trace string) (err error) {
 }
 
 // Close tears everything down: the driver, the host with its client, the
-// services. It is safe on a half-built session and safe to call twice.
+// services, and the periodic dump's initial frame. It is safe on a half-built
+// session and safe to call twice.
 func (inst *Session) Close() (err error) {
 	if inst == nil {
 		return nil
+	}
+	if inst.unwatch != nil {
+		inst.unwatch()
 	}
 	if inst.Client != nil {
 		_ = inst.Client.Close()
 		inst.Client = nil
 	}
 	if inst.cmd != nil {
-		terminateGroup(inst.cmd)
 		select {
 		case <-inst.exited:
-		case <-time.After(10 * time.Second):
-			killGroup(inst.cmd)
-			<-inst.exited
+		default:
+			terminateGroup(inst.cmd)
+			select {
+			case <-inst.exited:
+			case <-time.After(10 * time.Second):
+				killGroup(inst.cmd)
+				<-inst.exited
+			}
 		}
-		// The Rust client owns the carrier socket and can outlive the Go host
-		// by a moment; make sure the group is gone before the port is reused.
+		// Reap any orphaned child still in the process group (e.g. a Rust
+		// client left behind if the Go host died early).
 		killGroup(inst.cmd)
 		inst.cmd = nil
 	}
@@ -373,5 +435,9 @@ func (inst *Session) Close() (err error) {
 		svc.stop()
 	}
 	inst.services = nil
+	if inst.opts.OutDir != "" {
+		// The host's periodic dump sink always writes its first frame.
+		_ = os.Remove(filepath.Join(inst.opts.OutDir, "frame_000000.png"))
+	}
 	return nil
 }

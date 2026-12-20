@@ -2,6 +2,7 @@ package browserhost
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/rs/zerolog"
 
@@ -21,10 +22,12 @@ const instanceSalt = "browserhost"
 // Mounted is one registered app running in the tab: mounted once, framed
 // per tick, unmounted on close.
 type Mounted struct {
-	inst  app.AppI
-	mount *app.StaticMountContext
-	frame *app.StaticFrameContext
-	stop  chan struct{}
+	inst        app.AppI
+	mount       *app.StaticMountContext
+	frame       *app.StaticFrameContext
+	stop        chan struct{}
+	unmountOnce sync.Once
+	unmountErr  error
 }
 
 // Mount looks id up in the default registry, mints an in-process bus client
@@ -71,7 +74,11 @@ func (inst *Mounted) Frame(ids *c.WidgetIdStack) {
 }
 
 // Unmount closes the mount context's stop channel and unmounts the app.
+// Safe to call more than once.
 func (inst *Mounted) Unmount() (err error) {
-	close(inst.stop)
-	return inst.inst.Unmount(inst.mount)
+	inst.unmountOnce.Do(func() {
+		close(inst.stop)
+		inst.unmountErr = inst.inst.Unmount(inst.mount)
+	})
+	return inst.unmountErr
 }

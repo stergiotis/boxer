@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -434,7 +434,7 @@ func LaunchRequestFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayTargetAppIdVal string
 		var stringArrayTargetAppIdCount int
@@ -542,6 +542,7 @@ func LaunchRequestReadRow[
 	blobArrayAttrs BlobArrayAttrs,
 	blobArrayMembs BlobArrayMembs,
 ) (row LaunchRequest, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayTargetAppIdVal string
 	var stringArrayTargetAppIdCount int
@@ -571,6 +572,8 @@ func LaunchRequestReadRow[
 	if stringArrayTargetAppIdCount == 1 {
 		row.TargetAppId = stringArrayTargetAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolConfigKindVal string
@@ -597,6 +600,8 @@ func LaunchRequestReadRow[
 	if symbolConfigKindCount == 1 {
 		row.ConfigKind = symbolConfigKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- blobArray. ---
 	var blobArrayConfigVal []byte
@@ -629,6 +634,11 @@ func LaunchRequestReadRow[
 	if blobArrayConfigCount == 1 {
 		row.Config = blobArrayConfigVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return LaunchRequest{}, false, nil
 	}
 	return
 }

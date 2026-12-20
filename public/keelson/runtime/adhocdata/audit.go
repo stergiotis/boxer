@@ -130,7 +130,7 @@ func (inst *Service) audit(ctx context.Context, r AuditRecord) {
 // and wakes the flusher; without a durable trail it does nothing.
 func (inst *Service) persistAudit(ctx context.Context, r AuditRecord) {
 	rec := inst.trail
-	if !rec.Durable() {
+	if !rec.Keeps() {
 		return
 	}
 	by := r.By

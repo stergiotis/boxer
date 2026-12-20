@@ -25,7 +25,7 @@ func ArrowTypeToGoType(ct canonicaltypes2.PrimitiveAstNodeI, hints encodingaspec
 		var unit string
 		switch ctt.Width {
 		case 32:
-			unit = "Millisecond"
+			unit = "Second"
 		case 64:
 			unit = "Nanosecond"
 		default:
@@ -144,7 +144,7 @@ func GoTypeToArrowType(ct canonicaltypes2.PrimitiveAstNodeI, hints encodingaspec
 		var unit string
 		switch ctt.Width {
 		case 32:
-			unit = ".UnixMilli()"
+			unit = ".Unix()"
 		case 64:
 			unit = ".UnixNano()"
 		default:

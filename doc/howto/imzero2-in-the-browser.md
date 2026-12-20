@@ -100,8 +100,8 @@ trial, not this page.
    The worker's parameters: `app=<id>` (a registered app the tab binary
    links in: play, mdedit, taskdemo, fibscope and the committed SQL applets,
    each under `github.com/stergiotis/boxer/apps/sqlapplet/<slug>`), `env=NAME=value`
-   (repeatable; `CLICKHOUSE_URL` defaults to the page's `/ch/`), `arg=`
-   for further module flags, `stage=WxH` for the initial viewport,
+   (repeatable; `CLICKHOUSE_URL` defaults to the page's `/ch/`),
+   `stage=WxH` for the initial viewport,
    `<slot>Font=<url>` for a font, `cadence=continuous` to tick at `fps`
    instead of on demand, and `log=1` to forward the module's stderr to the
    server's output. play's own seed variables (`BOXER_PLAY_SQL`,

@@ -64,4 +64,25 @@ func TestEdgeCasesGo(t *testing.T) {
 	if res.Step == 0 {
 		t.Error("Zero range should produce non-zero step")
 	}
+
+	// Ticks sit on nice multiples, not shifted by half a step.
+	nice := Nelder(0, 10, 5, nil)
+	if nice.Step != 2.5 || len(nice.TickValues) == 0 || nice.TickValues[0] != 0 || nice.TickValues[len(nice.TickValues)-1] != 10 {
+		t.Errorf("Nelder(0, 10, 5): step=%v ticks=%v, want [0, 2.5, 5, 7.5, 10]", nice.Step, nice.TickValues)
+	}
+
+	// Invalid / non-finite / huge-equal inputs must terminate immediately without hanging.
+	for _, tc := range []struct {
+		min, max float64
+		n        int
+	}{
+		{0, 10, 1},
+		{0, 10, 0},
+		{0, 10, -3},
+		{math.NaN(), 10, 5},
+		{0, math.Inf(1), 5},
+		{1e17, 1e17, 5},
+	} {
+		_ = Nelder(tc.min, tc.max, tc.n, nil)
+	}
 }

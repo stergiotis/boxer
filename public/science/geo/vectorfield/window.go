@@ -53,13 +53,19 @@ func (inst *Window) LatAt(row int) (lat float64) {
 	return inst.North - float64(row)*inst.DLat
 }
 
-// East is the longitude of the last column.
+// East is the longitude of the last column, or West when the window is empty.
 func (inst *Window) East() (lon float64) {
+	if inst.Cols <= 0 {
+		return inst.West
+	}
 	return inst.LonAt(inst.Cols - 1)
 }
 
-// South is the latitude of the last row.
+// South is the latitude of the last row, or North when the window is empty.
 func (inst *Window) South() (lat float64) {
+	if inst.Rows <= 0 {
+		return inst.North
+	}
 	return inst.LatAt(inst.Rows - 1)
 }
 
@@ -119,8 +125,11 @@ func (inst *Window) Sample(lon, lat float64) (u, v, speed float32, ok bool) {
 	i01 := i00 + inst.Cols
 	i11 := i01 + 1
 	u00, u10, u01, u11 := inst.U[i00], inst.U[i10], inst.U[i01], inst.U[i11]
-	// NaN in one plane is NaN in all three, so one plane decides.
-	if u00 != u00 || u10 != u10 || u01 != u01 || u11 != u11 {
+	v00, v10, v01, v11 := inst.V[i00], inst.V[i10], inst.V[i01], inst.V[i11]
+	s00, s10, s01, s11 := inst.Speed[i00], inst.Speed[i10], inst.Speed[i01], inst.Speed[i11]
+	if u00 != u00 || u10 != u10 || u01 != u01 || u11 != u11 ||
+		v00 != v00 || v10 != v10 || v01 != v01 || v11 != v11 ||
+		s00 != s00 || s10 != s10 || s01 != s01 || s11 != s11 {
 		return
 	}
 	w00 := float32((1 - fx) * (1 - fy))
@@ -128,20 +137,81 @@ func (inst *Window) Sample(lon, lat float64) (u, v, speed float32, ok bool) {
 	w01 := float32((1 - fx) * fy)
 	w11 := float32(fx * fy)
 	u = w00*u00 + w10*u10 + w01*u01 + w11*u11
-	v = w00*inst.V[i00] + w10*inst.V[i10] + w01*inst.V[i01] + w11*inst.V[i11]
-	speed = w00*inst.Speed[i00] + w10*inst.Speed[i10] + w01*inst.Speed[i01] + w11*inst.Speed[i11]
+	v = w00*v00 + w10*v10 + w01*v01 + w11*v11
+	speed = w00*s00 + w10*s10 + w01*s01 + w11*s11
 	ok = true
 	return
 }
 
 // Constancy is the ratio of the vector mean's length to the scalar mean at a
 // sample: 1 where everything the sample covers points one way, toward 0 where
-// it does not. NaN for a missing or calm sample.
+// it does not. NaN for a missing, calm, or out-of-bounds sample.
 func (inst *Window) Constancy(col, row int) (constancy float32) {
+	if col < 0 || col >= inst.Cols || row < 0 || row >= inst.Rows {
+		return float32(math.NaN())
+	}
 	i := row*inst.Cols + col
+	if i >= len(inst.Speed) || i >= len(inst.U) || i >= len(inst.V) {
+		return float32(math.NaN())
+	}
 	s := inst.Speed[i]
 	if !(s > 0) {
 		return float32(math.NaN())
 	}
 	return float32(math.Hypot(float64(inst.U[i]), float64(inst.V[i]))) / s
+}
+
+// PeriodTolerance is the slack, in cells, within which a grid's longitude
+// width is taken to close the full 360° circle.
+const PeriodTolerance = 1e-3
+
+// IsFullCircleLon reports whether cols columns spaced by dLon close the full
+// 360° circle within [PeriodTolerance].
+func IsFullCircleLon(cols int, dLon float64) (periodic bool) {
+	if cols < 2 || !(dLon > 0) {
+		return false
+	}
+	return math.Abs(float64(cols)*dLon-360) <= PeriodTolerance*dLon
+}
+
+// RegionalLonShift returns the multiple of 360° to add to a request's
+// longitude bounds so they align with a non-periodic grid spanning
+// [gridWest, gridEast]. It chooses the shift that maximizes overlap with the
+// grid (preferring zero shift on ties), and when no shift strictly overlaps it
+// chooses the shift whose bounds sit closest to the grid so edge gutters work.
+func RegionalLonShift(gridWest, gridEast, reqWest, reqEast float64) (shift float64) {
+	kMid := math.Round(((gridWest+gridEast)/2 - (reqWest+reqEast)/2) / 360)
+	candidates := [4]float64{0, kMid, kMid - 1, kMid + 1}
+	bestK := 0.0
+	bestOv := -1.0
+	for _, k := range candidates {
+		s := 360 * k
+		ov := min(gridEast, reqEast+s) - max(gridWest, reqWest+s)
+		if ov < 0 {
+			ov = 0
+		}
+		if ov > bestOv || (ov == bestOv && math.Abs(k) < math.Abs(bestK)) {
+			bestOv = ov
+			bestK = k
+		}
+	}
+	if bestOv > 0 {
+		return 360 * bestK
+	}
+	bestDist := math.Inf(1)
+	bestK = 0
+	for _, k := range candidates {
+		s := 360 * k
+		var dist float64
+		if reqEast+s < gridWest {
+			dist = gridWest - (reqEast + s)
+		} else if reqWest+s > gridEast {
+			dist = (reqWest + s) - gridEast
+		}
+		if dist < bestDist || (dist == bestDist && math.Abs(k) < math.Abs(bestK)) {
+			bestDist = dist
+			bestK = k
+		}
+	}
+	return 360 * bestK
 }

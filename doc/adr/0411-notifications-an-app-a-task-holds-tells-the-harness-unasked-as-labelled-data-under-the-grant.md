@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-28
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0411: Notifications — an app a task holds tells the harness something unasked, as labelled data under the grant
 
@@ -62,18 +60,17 @@ arrival, and tells the model in a note at the next round boundary. A waiting
 note wakes a turn by the path completions already use, within the same
 limits.
 
-### SD1 — A notification is declared
+### SD1 — A notification is declared ✓
 
 `app.Manifest` gains `Notifications`, a list of `app.NotificationSpec`. The
-list sits beside the operations catalog, not in it (2026-11-28, found in
-building): the host and the dispatcher read a non-nil catalog as an app that
-serves operations through an engine bound after mount, which a headless app
-never has. Each spec has a name, a version, a summary, a payload
-type (`reflect.Type`), and three flags:
+list sits beside the operations catalog, not in it, because the host and the
+dispatcher treat a non-nil catalog as an app that serves operations through
+an engine bound after mount, which a headless app never has. Each spec has a
+name, a version, a summary, a payload type (`reflect.Type`), and three flags:
 
 - `Untrusted`: marks the payload the way an operation's result is marked.
-- `Coalesce`: a newer notification of the same name from the same instance
-  replaces an older one the model has not read.
+- `Coalesce`: when a task's unread queue is full (SD4), a newer notification
+  of the same name from the same instance replaces the oldest unread one.
 - `Wakes`: an arrival may start a turn. Without it, the notification waits for
   the next turn.
 
@@ -89,13 +86,13 @@ A headless manifest declares notifications with no catalog at all.
 the destination that admits it (SD2). The listing appears only in the answer
 for an app that declares notifications.
 
-### SD2 — What admits a notification: a destination the person approved
+### SD2 — What admits a notification: a destination the person approved ✓
 
 A grant admits notifications from an app only through a destination,
 `notify:<app id>`. The model asks for it in `request_access`'s `destinations`,
 as it asks for any destination, or the person adds it. The person's dialog
-shows it as "may notify this conversation", with the app and its notification
-names.
+shows it as "let `<app id>` notify this conversation"
+([`destinationText`](../../public/keelson/runtime/agent/chrome.go)).
 
 - **A windowed app** notifies only from instances that are entries of the
   task. Hearing from a window takes holding it.
@@ -127,7 +124,7 @@ new grant shape: the dialog and `keelson('agent_grants')` already show
 destinations. A mode would mean nothing for a service, since modes rank
 operations and a service serves none.
 
-### SD3 — Sending is a host service, not a frame hook
+### SD3 — Sending is a host service, not a frame hook ✓
 
 `runtime.agent.notify` is a request and reply. It carries the notification's
 name, its payload as CBOR of the declared type, and the sender's declared
@@ -148,10 +145,11 @@ id and the instance, and checks four things:
 The reply says how many tasks received the notification, and why it went to
 none if it did. It names no task.
 
-Nothing here runs on a frame. A window's app calls it from its own goroutine,
-and a service calls it from its work.
+Nothing here runs on a frame: a sender calls from its own goroutine, and the
+dispatcher refuses a request made on the render goroutine, as it does every
+other bus request.
 
-### SD4 — Bounds at the host
+### SD4 — Bounds at the host ✓
 
 - **Per sender instance**, a rate: `BOXER_AGENT_NOTIFY_RATE` notifications a
   minute, a starting value of 30, to be set by measurement.
@@ -160,12 +158,15 @@ and a service calls it from its work.
 
 When the queue is full, a `Coalesce` notification replaces the oldest unread
 one of its name from its instance. Any other is refused, and the sender is told
-the queue is full. Every decision is an action row (`keelson('agent_actions')`)
-and a trail row, with the decision `notify` and the phase `delivered`,
-`coalesced` or `refused`. An epoch bump discards what the task holds. A Stop,
-the deadline and closing the coordinator all bump the epoch.
+the queue is full. If the dispatcher's event queue cannot accept the
+announcement, the host rolls back the stored content and unread slot, records
+the decision as refused, and tells the sender so it may retry. Every decision
+is an action row (`keelson('agent_actions')`) and a trail row, with the
+decision `notify` and the phase `delivered`, `coalesced` or `refused`. An
+epoch bump discards what the task holds. A Stop, the deadline and closing the
+coordinator all bump the epoch.
 
-### SD5 — Labels, marks, and no widening
+### SD5 — Labels, marks, and no widening ✓
 
 The host keeps the content as a result reference of the task, as it keeps a
 call's result, and the label follows the rules for outcomes:
@@ -181,16 +182,18 @@ reported, under the prompt's existing rule that untrusted content is data. A
 notification therefore cannot widen a grant. All it can do is put labelled
 data in front of the model, as a query result does.
 
-### SD6 — Delivery: an event without content, then a read
+### SD6 — Delivery: an event without content, then a read ✓
 
 The task's event subject gains an event kind, `notification`. It carries the
-instance, the notification's name, a sequence number and the reference, and no
-content, so ADR-0269 §SD3's rule stands. `agent.Event` gains the kind, the name
-and the reference. A coordinator subscribes to its task's events and reads each
-notification's reference through `read`, which applies the labels, the byte
-budgets and the untrusted wrapping that every read does.
+instance, sender app id, notification name, reference, declared tier,
+`Confined`, `Untrusted`, `Coalesce`, and `Wakes`, with no payload content
+(and no resource-change sequence number), so ADR-0269 §SD3's content-free
+rule stands while carrying the tier metadata that `read` does not return.
+A coordinator subscribes to its task's events and reads each notification's
+reference through `read` (handling `DataHandle` when payloads exceed inline
+budgets), which applies the labels, byte budgets, and untrusted wrapping.
 
-### SD7 — Journal first: a `notified` entry, then a note
+### SD7 — Journal first: a `notified` entry, then a note ✓
 
 A new entry kind, `notified`, takes the next ordinal of the closed enum. The
 kind golden pins it, and the journal views name it. The coordinator writes it
@@ -218,7 +221,7 @@ fold and by the laws as the settlement of a call that never existed. One law
 is added: every `notification` note has an earlier `notified` entry with the
 same key and label.
 
-### SD8 — One wake path
+### SD8 — One wake path ✓
 
 A waiting notification note is one more item in the coordinator's inbox,
 beside completions. It wakes a turn exactly when a completion would (ADR-0358
@@ -234,31 +237,34 @@ beside completions. It wakes a turn exactly when a completion would (ADR-0358
   §SD4).
 
 A notification declared without `Wakes` never starts a turn and is read at the
-next one. The woken turn's line, which is the host's, names the notifications
-it carries.
+next one. When notifications wake a turn, the host's transcript line reports
+the count of notifications and wakes since the person last spoke.
 
-### SD9 — An ended task, a closed conversation, a restart
+### SD9 — An ended task, a closed conversation, a restart ✓
 
 - **No task.** With no task listening, the host refuses the notification and
   tells the sender why. Nothing is queued for a task that does not exist.
 - **A retiring conversation.** A task ends with its conversation's window, so
-  arrivals after retirement reach no task. Any read still in flight is
-  dropped, and the action record keeps the delivery.
+  arrivals after retirement reach no task; retiring closes the listener and
+  cancels any late subscription immediately
+  ([`chat_notify.go`](../../apps/chat/chat_notify.go)). Any read still in
+  flight is dropped, and the action record keeps the delivery.
 - **A resume.** A `notified` entry with no note is told to the model, marked
   as having arrived before the host stopped, as a completion left untold is.
   The host's references are volatile and do not survive a restart. The
   journal's copy is the record.
 
-### SD10 — What the moderator, the stops and the person see
+### SD10 — What the moderator, the stops and the person see ✓
 
 - **The moderator** sees the model calls of woken turns as calls. It has no
   new signal. A flood of notifications shows up as wakes, bounded by
   `BOXER_CHAT_WAKES_MAX`, and as call rates its rules already cover.
 - **Stops** are checked at their fixed points in a woken turn. Their `journal`
   relation includes `notified` entries, so a stop can match on what arrived.
-- **The person** sees the `notify:` destinations in the task's row, each
-  arrival as a host line in the transcript, and every decision in
-  `keelson('agent_actions')`.
+- **The person** sees the `notify:` destinations in the task's row, a host
+  transcript line whenever notifications wake a turn (quiet notifications
+  enter the journal and next turn's notes without a separate transcript line),
+  and every decision in `keelson('agent_actions')`.
 
 ## Surfaces — Tier 1
 
@@ -266,12 +272,12 @@ it carries.
 | --- | --- | --- |
 | `app.Manifest.Notifications`, `app.NotificationSpec` | added beside the catalog | manifest validation |
 | `runtime.agent.notify`, `agent.Notifier`, `agent.NotifyCaps` | added | the capability cross-check (ADR-0026 §SD10) |
-| task events, `agent.Event` | the `notification` kind; kind, name, ref fields | coordinators that subscribe to events |
-| `agent.Config` | a source of the service host's instances | hostboot's wiring |
+| task events, `agent.Event` | the `notification` kind; `Kind`, `App`, `Name`, `Ref`, `Tier`, `Confined`, `Untrusted`, `Coalesce`, `Wakes` | coordinators that subscribe to events |
+| `agent.Config`, `agent.Service.SetServices` | a source of the service host's instances | hostboot's wiring |
 | grant destinations | `notify:<app id>` | the dialog; `keelson('agent_grants')` |
 | `agent.ReachOf` | `notify:` classed as host reach | a chatlet's `reach` admits it |
-| `agentrun` kinds | `notified` at the next ordinal | the kind golden; journal views; the law set |
-| ADR-0009 registry | `BOXER_AGENT_NOTIFY_RATE`, `BOXER_AGENT_NOTIFY_QUEUE` | `doc/env-vars.md` |
+| `agentrun` kinds | `notified` at ordinal 28 | the kind golden; journal views; law L40 |
+| ADR-0009 registry | `BOXER_AGENT_NOTIFY_RATE`, `BOXER_AGENT_NOTIFY_QUEUE` | [doc/env-vars.md](../env-vars.md) |
 | `describe_app` result | a notifications member for apps that declare some | none for apps that declare none |
 
 ## Alternatives
@@ -343,7 +349,7 @@ it carries.
     at the round boundary. Every condition that withholds a wake withholds
     one. A spec without `Wakes` never wakes. A resume tells an untold
     notification.
-  - The kind golden gains `notified` at its ordinal. The new law holds over
+  - The kind golden gains `notified` at its ordinal. Law L40 holds over
     the preservation corpus.
   - The preservation golden is unchanged, since no app in its corpus declares
     a notification.
@@ -355,10 +361,9 @@ it carries.
 
 ## Deferred
 
-- `keelson('app_notifications')`, the specs as an introspection table;
-  `describe_app` lists them meanwhile.
+- `keelson('app_notifications')`, the specs as an introspection table
+  (`describe_app` lists them per app).
 - Coalescing notes in the coordinator (SD7).
-
 - Notifications to a conversation with no window. That is ADR-0308 §SD11's
   window-less run.
 - A person's control to mute one app's notifications without removing the
@@ -368,37 +373,16 @@ it carries.
 
 ## Updates to accepted records
 
-Applied on 2026-11-28 with the stage that built this record, each as a dated
-entry under the record's `## Updates`.
-
-- **ADR-0269 — §SD3 and §SD6: a host service an app calls, and a destination
-  that admits it.** "`runtime.agent.notify` lets an app tell the tasks that
-  hold it something unasked (ADR-0411). A grant admits it only by a
-  `notify:<app>` destination. Task events gain a content-free `notification`
-  kind. A headless app's running instance can be heard under that
-  destination, and is never an entry."
-- **ADR-0358 — Deferred: subscriptions.** "Subscriptions are taken by ADR-0411
-  for apps under a live grant. A notification note joins the inbox, and §SD5's
-  wake limits govern both kinds of note."
-- **ADR-0308 — §SD2: a kind added.** "`notified` records an app's
-  notification on arrival. It does not move the projection, and the note that
-  tells the model carries its key."
-- **ADR-0352 — §SD1: a service may be heard.** "A headless app may declare
-  notifications on its manifest, with no operations catalog (ADR-0411), and
-  a task whose grant names it hears them."
+Applied on 2026-11-28 as dated `## Updates` entries in
+[ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md),
+[ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md),
+[ADR-0352](./0352-services-headless-apps-a-service-host-runs-at-boot-under-a-predicate-composed-with-the-launch-limit.md),
+and [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md).
 
 ## Status
 
-Proposed — awaiting review by the code owner. SD1–SD10 are built
-(2026-11-28) as the sections above describe, against scripted models only;
-no running host or window was exercised. The event that announces a
-notification also names the sender's app and its declared tier, since read
-returns the confined bit and not the tier. A sender calls from a goroutine of
-its own: the dispatcher refuses a request from the render goroutine, as it
-does every other. A notification whose announcement the dispatcher's event
-queue cannot take is not a delivery: the host takes the content and its
-unread slot back, records the decision as refused, and tells the sender it
-could not announce it now, so the sender may send it again.
+Accepted 2026-12-17. SD1–SD10 are built and tested
+against scripted models (2026-11-28); no live model run has been evaluated.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -412,4 +396,4 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0352](./0352-services-headless-apps-a-service-host-runs-at-boot-under-a-predicate-composed-with-the-launch-limit.md) — services.
 - [ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) — the pending outcome, the note, the wake.
 - [ADR-0370](./0370-stops-declared-conditions-that-hold-or-end-a-conversation-each-a-query-over-its-run.md) — stops.
-- [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) — sub-runs, whose completions share the wake path.
+- [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) — sub-runs, whose completions share the wake path.

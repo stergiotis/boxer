@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/stergiotis/boxer/public/containers/slidingwindow"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmetricsbus"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -132,14 +133,14 @@ type Sampler struct {
 	// by onBundle on whichever goroutine feeds the fold.
 	historyEpoch atomic.Uint64
 
-	timeWindow *SlidingWindow[float64]
-	cpuTotal   *SlidingWindow[float64]
-	memUsed    *SlidingWindow[float64]
-	diskRead   *SlidingWindow[float64]
-	diskWrite  *SlidingWindow[float64]
-	netRx      *SlidingWindow[float64]
-	netTx      *SlidingWindow[float64]
-	batteryPct *SlidingWindow[float64]
+	timeWindow *slidingwindow.Window[float64]
+	cpuTotal   *slidingwindow.Window[float64]
+	memUsed    *slidingwindow.Window[float64]
+	diskRead   *slidingwindow.Window[float64]
+	diskWrite  *slidingwindow.Window[float64]
+	netRx      *slidingwindow.Window[float64]
+	netTx      *slidingwindow.Window[float64]
+	batteryPct *slidingwindow.Window[float64]
 
 	cpuPerCore *indexedWindowSet
 	gpuBusy    *indexedWindowSet
@@ -226,14 +227,14 @@ func newFold(opts SamplerOptions) (inst *Sampler) {
 
 	inst = &Sampler{
 		histN:       histN,
-		timeWindow:  NewSlidingWindow[float64](histN),
-		cpuTotal:    NewSlidingWindow[float64](histN),
-		memUsed:     NewSlidingWindow[float64](histN),
-		diskRead:    NewSlidingWindow[float64](histN),
-		diskWrite:   NewSlidingWindow[float64](histN),
-		netRx:       NewSlidingWindow[float64](histN),
-		netTx:       NewSlidingWindow[float64](histN),
-		batteryPct:  NewSlidingWindow[float64](histN),
+		timeWindow:  slidingwindow.New[float64](histN),
+		cpuTotal:    slidingwindow.New[float64](histN),
+		memUsed:     slidingwindow.New[float64](histN),
+		diskRead:    slidingwindow.New[float64](histN),
+		diskWrite:   slidingwindow.New[float64](histN),
+		netRx:       slidingwindow.New[float64](histN),
+		netTx:       slidingwindow.New[float64](histN),
+		batteryPct:  slidingwindow.New[float64](histN),
 		cpuPerCore:  newIndexedWindowSet(histN),
 		gpuBusy:     newIndexedWindowSet(histN),
 		diskReadBy:  newNamedWindowSet(histN),

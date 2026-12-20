@@ -259,7 +259,7 @@ func demoPortolan(ids *c.WidgetIdStack, st *portolanDemoState) {
 	if ox, oy, ok := m.CanvasOrigin(); ok {
 		c.Label(fmt.Sprintf("canvas at %.0f,%.0f · %d × %d px", ox, oy, portolanDemoW, portolanDemoH)).Send()
 	}
-	c.Label("portolan (ADR-0204): drag to pan (with inertia), wheel to zoom about the pointer, double-click to zoom in " +
+	c.Label("Portolan (ADR-0204): drag to pan (with inertia), wheel to zoom about the pointer, double-click to zoom in " +
 		"(shift: out), shift-drag a box to zoom to it, arrows to pan once the map has focus. Tiles are retained across " +
 		"levels while the new level loads; the overlays below are drawn through the projector hook.").Wrap().Send()
 
@@ -351,10 +351,10 @@ func (st *portolanDemoState) controls(ids *c.WidgetIdStack) {
 	c.SliderF64(ids.PrepareStr("heat-alpha"), st.heatAlpha, 0.05, 1.0).Text("heatmap alpha").SendRespVal(&st.heatAlpha)
 	v := st.m.View()
 	c.SliderF64(ids.PrepareStr("zoom-val"), st.zoomVal, 2, 18).Text("zoom").SendRespVal(&st.zoomVal)
-	if c.Button(ids.PrepareStr("zoom-btn"), c.Atoms().Text("set zoom (animated)").Keep()).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("zoom-btn"), c.Atoms().Text("Set zoom (animated)").Keep()).SendResp().HasPrimaryClicked() {
 		v.SetZoomAnimated(st.zoomVal, portolan.AnimateOptions{})
 	}
-	if c.Button(ids.PrepareStr("fly-btn"), c.Atoms().Text("fly to Wrocław").Keep()).SendResp().HasPrimaryClicked() {
+	if c.Button(ids.PrepareStr("fly-btn"), c.Atoms().Text("Fly to Wrocław").Keep()).SendResp().HasPrimaryClicked() { // designlint:ignore=L1 (Wrocław is a name)
 		v.FlyTo(portolan.LL(demoMapCenterLat, demoMapCenterLon), 12, portolan.FlyOptions{})
 	}
 	// The tile-server switch. A bound radio that is true but no longer

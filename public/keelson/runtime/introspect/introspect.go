@@ -18,6 +18,8 @@ package introspect
 import (
 	"context"
 	"io"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -178,4 +180,18 @@ func (p Projection) wants(name string) (ok bool) {
 	}
 	_, ok = p.cols[name]
 	return
+}
+
+// cacheKey returns a canonical string for p suitable as a map key. AllColumns
+// and empty projections share the empty key because Build treats both as all.
+func (p Projection) cacheKey() string {
+	if p.all || len(p.cols) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(p.cols))
+	for n := range p.cols {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return strings.Join(names, "\x00")
 }

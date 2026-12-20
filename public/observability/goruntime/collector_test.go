@@ -102,3 +102,23 @@ func TestCollector_SteadyStateNoAlloc(t *testing.T) {
 		t.Errorf("Read allocated %.1f times per run in steady state, want 0", allocs)
 	}
 }
+
+func TestCollector_ReuseSnapshotWithoutHeapLiveDoesNotStick(t *testing.T) {
+	c := newCollectorFromNames([]string{mAllocsBytes, mFreesBytes})
+	s := Snapshot{HeapLive: 999_999_999}
+	if err := c.Read(&s); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if s.HeapLive != s.HeapAllocNet {
+		t.Fatalf("HeapLive = %d, want HeapAllocNet = %d (stale value was not overwritten)", s.HeapLive, s.HeapAllocNet)
+	}
+	// Also test with neither mHeapLive nor alloc/free metrics: HeapLive must reset to 0.
+	cEmpty := newCollectorFromNames([]string{mGoroutines})
+	s.HeapLive = 12345
+	if err := cEmpty.Read(&s); err != nil {
+		t.Fatalf("Read empty: %v", err)
+	}
+	if s.HeapLive != 0 {
+		t.Fatalf("HeapLive = %d, want 0 when metric and fallback are absent", s.HeapLive)
+	}
+}

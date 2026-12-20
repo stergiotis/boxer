@@ -871,7 +871,7 @@ is unchanged; a window a task left says so in the menu.
 ### 2026-11-28 — a derived task for a sub-run
 
 `runtime.agent.derive` makes a child task the parent's grant contains
-([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD4): the parent's entries in observe mode, on which it may call only
+([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) §SD4): the parent's entries in observe mode, on which it may call only
 queries declared read-shared, each counted against the parent's budget too;
 every other operation and a widening is refused rather than asked, and a
 launch, capture, mark, link, window act or further derive is denied. It
@@ -880,7 +880,7 @@ ends with its parent, and `keelson('agent_grants')` names its parent.
 ### 2026-11-28 — an app tells its tasks something unasked, under a destination
 
 `runtime.agent.notify` lets an app tell the tasks that hold it something
-nobody asked for ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md) (proposed)). A grant admits it only by a `notify:<app id>`
+nobody asked for ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)). A grant admits it only by a `notify:<app id>`
 destination, of host reach; a windowed sender must also be an entry of the
 task. The task's events gain a content-free `notification` kind, and the
 content is a result reference `read` returns labelled and marked, so §SD3's
@@ -1257,6 +1257,14 @@ The services still refuse a request made from a render goroutine; they read
 the requester's goroutine from `app.Msg.RequesterGoroutine`, which the bus
 stamps, instead of the goroutine the handler runs on. A publish's handlers
 still run on the publisher's goroutine.
+
+### 2026-12-19 — a capture counts against the call budget
+
+§SD6 lists captures as a budget of their own; none is kept. A capture counts
+as one call of the task's call budget, as an operation does, and a spent
+budget holds it. A capture a model asked for also states its model call and
+its journal intent, and is checked as any other call is
+([ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md) §SD7).
 
 ## References
 

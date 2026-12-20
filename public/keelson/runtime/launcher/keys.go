@@ -142,15 +142,13 @@ func (inst *Inst) handleKeys(rows []rowT, captured []c.CapturedKey, focusId uint
 				inst.searchText = ""
 				continue
 			}
-			// Giving the focus up takes both ops, and only because of where
-			// focus lives. SurrenderFocus clears focus only when the id it
-			// names is the one holding it, and it names the Focusable-Frame id
-			// (ADR-0177 §SD7) — which the list site does hold and the field
-			// does not: a TextEdit holds focus under its own widget id
-			// (launcher.go, renderSearchBox). Taking that id and handing it
-			// straight back leaves NOTHING focused either way, which is what
-			// Escape means here — the next press reaches the window rather
-			// than the field eating Escape forever.
+			// Giving the focus up takes both ops, because either of two
+			// widgets may hold it — the list or the search field — and
+			// SurrenderFocus clears focus only when the id it names is the
+			// holder's. Taking focusId and handing it straight back leaves
+			// NOTHING focused either way, which is what Escape means here —
+			// the next press reaches the window rather than the field eating
+			// Escape forever.
 			c.RequestFocus(focusId)
 			c.SurrenderFocus(focusId)
 		}

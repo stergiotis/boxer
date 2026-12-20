@@ -93,7 +93,7 @@ else
 		echo "measure.sh: the browser host did not build; host arms skipped" >&2
 	fi
 	cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$work/wasm_exec.js"
-	cp "$here/harness/"{index.html,worker.mjs} "$work/"
+	cp "$here/harness/"{index.html,worker.mjs,trial_bridge.mjs} "$work/"
 	cp "$root/public/thestack/imzero2/browserhost/web/"bridge.mjs "$work/"
 	# the page's server for the browser arms (imzero2tab serve)
 	"$work/wasmspike_native" -dumpFetchTable "$root/public/thestack/imzero2/egui2/bindings" > "$work/fetchtable.txt"

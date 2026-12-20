@@ -1,6 +1,7 @@
 package attentionchrome
 
 import (
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/attention"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -12,9 +13,11 @@ import (
 // offers only the levels of its kind's scale (the floor, §SD2): the
 // attention scale's three first, the waiting scale's two last.
 
-const tipLevels = "How loud each kind of event is, for every conversation (ADR-0323). " +
+const tipLevels = "How loud each kind of event is, for every conversation. " +
 	"A row offers the levels of its scale only: what waits on you cannot be set below your turn, and what does not wait cannot be raised into the queue. " +
 	"A conversation's own settings, such as Watch in the chat, win over this table."
+
+const levelsMaxHeight float32 = 420
 
 // renderLevels draws the grid's window while it is open.
 func (inst *Chrome) renderLevels(ids *c.WidgetIdStack) {
@@ -25,7 +28,7 @@ func (inst *Chrome) renderLevels(ids *c.WidgetIdStack) {
 	wf := c.Window(ids.PrepareStr("attention-levels"), c.WidgetText().Text("Levels").Keep()).
 		AlwaysOnTop(true).
 		Collapsible(false).
-		Resizable(false).
+		Resizable(true).
 		TitleBar(true).
 		DefaultOpen(true).
 		DefaultPos(listX, listY)
@@ -40,21 +43,75 @@ func (inst *Chrome) renderLevels(ids *c.WidgetIdStack) {
 			}
 		}
 		table := levels.Overrides("")
-		for range c.Grid(ids.PrepareStr("attention-levels-grid")).NumColumns(uint32(2 + len(attention.AllLevels))).Striped(true).KeepIter() {
-			for _, row := range attention.GridRows() {
-				inst.renderLevelRow(row, table, ids)
-				c.EndRow()
+		var waiting, activity []attention.GridRow
+		for _, row := range attention.GridRows() {
+			if scale, _ := attention.ScaleOf(row.Key.Kind); scale == attention.ScaleWaiting {
+				waiting = append(waiting, row)
+			} else {
+				activity = append(activity, row)
+			}
+		}
+		for range c.IdScope(ids.PrepareStr("attention-levels-scroll")) {
+			for range c.ScrollArea().MaxHeight(levelsMaxHeight).KeepIter() {
+				if len(waiting) > 0 {
+					for rt := range c.RichTextLabel("Waiting on you") {
+						rt.Strong()
+					}
+					for range c.Grid(ids.PrepareStr("attention-levels-waiting")).NumColumns(uint32(2 + len(attention.AllLevels))).Striped(true).KeepIter() {
+						for _, row := range waiting {
+							inst.renderLevelRow(row, table, ids)
+							c.EndRow()
+						}
+					}
+				}
+				if len(activity) > 0 {
+					c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
+					for rt := range c.RichTextLabel("Attention & activity") {
+						rt.Strong()
+					}
+					for range c.Grid(ids.PrepareStr("attention-levels-activity")).NumColumns(uint32(2 + len(attention.AllLevels))).Striped(true).KeepIter() {
+						for _, row := range activity {
+							inst.renderLevelRow(row, table, ids)
+							c.EndRow()
+						}
+					}
+				}
 			}
 		}
 	}
 }
 
-// rowName is how the grid names a row's key.
+var levelKindLabels = map[string]string{
+	attention.KindGrantRequest:      "Task access request",
+	attention.KindWidening:          "Task widening request",
+	attention.KindConfirmation:      "Action confirmation",
+	attention.KindModeratorQuestion: "Moderator question",
+	attention.KindQuestion:          "Model question",
+	attention.KindExitApproval:      "Sensitive exit approval",
+	attention.KindUrgency:           "Urgency request",
+	attention.KindJobFailed:         "Background job failed",
+	attention.KindJobDiscarded:      "Background job discarded",
+	attention.KindJobAbandoned:      "Background job abandoned",
+	attention.KindWindowSlow:        "Slow window",
+	"asked":                         "Question asked",
+	"intent":                        "Tool call",
+	"outcome":                       "Tool outcome",
+	"reply":                         "Model reply",
+	"turn":                          "Finished turn",
+	"compact":                       "Context compaction",
+	"note":                          "Notice",
+}
+
+// rowName is how the grid names a row's key in plain words.
 func rowName(k attention.Key) string {
-	if k.Effect != 0 {
-		return k.Kind + " · " + k.Effect.String()
+	label := levelKindLabels[k.Kind]
+	if label == "" {
+		label = k.Kind
 	}
-	return k.Kind
+	if k.Effect != 0 {
+		return label + " · " + k.Effect.String()
+	}
+	return label
 }
 
 func (inst *Chrome) renderLevelRow(row attention.GridRow, table map[attention.Key]attention.LevelE, ids *c.WidgetIdStack) {

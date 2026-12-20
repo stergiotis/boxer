@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +156,7 @@ func (inst *exposure) task() (task string) {
 // service's, never before.
 type exposures struct {
 	mu       sync.Mutex
+	closed   bool
 	byId     map[string]*exposure
 	byDigest map[[32]byte]*exposure
 }
@@ -224,6 +226,10 @@ func (inst *Service) expose(in ExposeInput, cc option.Option[app.CallContext]) (
 	}
 	rec.mu.RUnlock()
 	inst.exp.mu.Lock()
+	if inst.exp.closed {
+		inst.exp.mu.Unlock()
+		return res, ErrClosed
+	}
 	if len(inst.exp.byId) >= MaxExposures {
 		inst.exp.mu.Unlock()
 		return res, eb.Build().Int("quotaCount", MaxExposures).Errorf("the host holds as many exposures as it admits; revoke one first")
@@ -369,12 +375,34 @@ func (inst *Service) infoLocked(e *exposure, rec *record, by Identity, cc option
 // introspecthttp.ExposedPathPrefix spells it there.
 const introspectExposedPath = "/exposed/"
 
-// liveFor is the dataset e serves now, or why e has lapsed: the alias holds
-// no live dataset, another publisher holds it, its columns changed, or, for
-// an exposure a task made, the live revision is no longer that task's own
-// publication at TLP:CLEAR. A task's exposure was admitted for the standing
-// of the revision it named, so it serves no revision without it: one the
-// person or another task published under the alias since ends it.
+// checkLiveLocked is why e has lapsed, empty while rec serves it: another
+// publisher holds the alias, its columns changed, or, for an exposure a task
+// made, the live revision is no longer that task's own publication at
+// TLP:CLEAR. A task's exposure was admitted for the standing of the revision
+// it named, so it serves no revision without it: one the person or another
+// task published under the alias since ends it. The caller holds rec.mu.
+func checkLiveLocked(rec *record, e *exposure) (lapsed string) {
+	switch {
+	case rec.owner != e.owner || rec.bundle != e.bundle:
+		return "another publisher holds the alias now"
+	case rec.structure != e.structure:
+		return "a republish changed its columns"
+	case !e.context.Has:
+		return ""
+	}
+	switch standingOf(rec.context, rec.derived, e.task()) {
+	case standingOwnClear:
+		return ""
+	case standingLabelled:
+		return "a republish was labelled above TLP:CLEAR"
+	case standingDerived:
+		return "a republish is not known to derive from nothing sealed"
+	default:
+		return "a republish is not the task's own publication"
+	}
+}
+
+// liveFor is the dataset e serves now, or why e has lapsed.
 func (inst *Service) liveFor(e *exposure) (rec *record, lapsed string) {
 	rec, err := inst.newest(e.alias)
 	if err != nil {
@@ -382,23 +410,28 @@ func (inst *Service) liveFor(e *exposure) (rec *record, lapsed string) {
 	}
 	rec.mu.RLock()
 	defer rec.mu.RUnlock()
-	switch {
-	case rec.owner != e.owner || rec.bundle != e.bundle:
-		return nil, "another publisher holds the alias now"
-	case rec.structure != e.structure:
-		return nil, "a republish changed its columns"
-	case !e.context.Has:
-		return
+	if lapsed = checkLiveLocked(rec, e); lapsed != "" {
+		return nil, lapsed
 	}
-	switch standingOf(rec.context, rec.derived, e.task()) {
-	case standingOwnClear:
-	case standingLabelled:
-		return nil, "a republish was labelled above TLP:CLEAR"
-	case standingDerived:
-		return nil, "a republish is not known to derive from nothing sealed"
-	default:
-		return nil, "a republish is not the task's own publication"
+	return
+}
+
+// openLiveFor validates e against the live revision and opens its sealed file
+// under one rec.mu.RLock(), so a concurrent Publish cannot swap a higher-
+// sensitivity revision between the standing check and the file open.
+func (inst *Service) openLiveFor(e *exposure) (rc io.ReadSeekCloser, revision uint64, lapsed string, err error) {
+	rec, nErr := inst.newest(e.alias)
+	if nErr != nil {
+		return nil, 0, "the dataset was retracted", nil
 	}
+	rec.mu.RLock()
+	if lapsed = checkLiveLocked(rec, e); lapsed != "" {
+		rec.mu.RUnlock()
+		return nil, 0, lapsed, nil
+	}
+	revision = rec.revision
+	rc, err = rec.file.Open()
+	rec.mu.RUnlock()
 	return
 }
 
@@ -431,13 +464,12 @@ func (inst *Service) OpenExposed(ctx context.Context, alias string, token string
 		e.open--
 		inst.exp.mu.Unlock()
 	}
-	rec, lapsed := inst.liveFor(e)
+	rc, revision, lapsed, err := inst.openLiveFor(e)
 	if lapsed != "" {
 		release()
 		inst.endExposure(ctx, e, ExposureAuditLapse, lapsed)
 		return
 	}
-	rc, revision, err := rec.Open()
 	if err != nil {
 		release()
 		return
@@ -624,6 +656,7 @@ func (inst *Service) endExposureBy(ctx context.Context, e *exposure, action stri
 // endAllExposures ends every exposure as the service closes.
 func (inst *Service) endAllExposures(ctx context.Context) {
 	inst.exp.mu.Lock()
+	inst.exp.closed = true
 	es := make([]*exposure, 0, len(inst.exp.byId))
 	for _, e := range inst.exp.byId {
 		es = append(es, e)

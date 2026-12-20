@@ -90,7 +90,7 @@ func TestProcStateLabel_RendersMissingAsEmpty(t *testing.T) {
 func TestSocketRow_TransposesAndDatesByTheCollectionStamp(t *testing.T) {
 	collected := time.Unix(1_700_000_500, 0).UTC()
 	row, err := socketRow("box1", &sysmsnap.SocketsSnapshot{
-		CollectedAtUnixMs: collected.UnixMilli(),
+		SampledAtUnixMs: collected.UnixMilli(),
 		Sockets: []sysmsnap.SocketInfo{
 			{Proto: sysmsnap.SocketProtoTCP, Addr: "0.0.0.0", Port: 8123, Inode: 111, UID: 0, PID: 42},
 			{Proto: sysmsnap.SocketProtoUnix, Addr: "@/tmp/x", Port: 0, Inode: 222, UID: 1000, PID: 0},

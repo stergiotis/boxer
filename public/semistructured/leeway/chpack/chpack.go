@@ -141,8 +141,8 @@ func Functions() (fns []Function) {
 		{
 			Name:   "LW_RAGGED_ELEM",
 			Params: sqlvocab.Exprs("vals", "card", "i", "k"),
-			Body:   "arrayElement(vals, arrayElement(arrayCumSum(card), i) - arrayElement(card, i) + k)",
-			Doc:    "k-th value of instance i (both 1-based); valid while k does not exceed the instance's cardinality",
+			Body:   "arrayElement(vals, if(i >= 1 AND i <= length(card) AND k >= 1 AND k <= arrayElement(card, i), arrayElement(arrayCumSum(card), i) - arrayElement(card, i) + k, 0))",
+			Doc:    "k-th value of instance i (both 1-based); returns the type default when i or k is out of range",
 		},
 	}
 	fns = append(fns, aspectFunctions()...)

@@ -5,6 +5,58 @@ import (
 	"github.com/stergiotis/boxer/public/science/imaging"
 )
 
+type rowBufI interface {
+	samples() int
+	add(p imaging.Plane, a, b int)
+	alloc(n int)
+	copyFrom(dst int, p imaging.Plane, src, n int)
+	take(w, h int) (imaging.Plane, error)
+}
+
+type rowBuf[T any] struct {
+	data     []T
+	planeOf  func(imaging.Plane) []T
+	newPlane func(w, h int, s []T) (imaging.Plane, error)
+}
+
+func (inst *rowBuf[T]) samples() int { return len(inst.data) }
+
+func (inst *rowBuf[T]) add(p imaging.Plane, a, b int) {
+	inst.data = append(inst.data, inst.planeOf(p)[a:b]...)
+}
+
+func (inst *rowBuf[T]) alloc(n int) {
+	inst.data = make([]T, n)
+}
+
+func (inst *rowBuf[T]) copyFrom(dst int, p imaging.Plane, src, n int) {
+	copy(inst.data[dst:dst+n], inst.planeOf(p)[src:src+n])
+}
+
+func (inst *rowBuf[T]) take(w, h int) (imaging.Plane, error) {
+	s := inst.data
+	inst.data = nil
+	return inst.newPlane(w, h, s)
+}
+
+func newRowBuf(kind imaging.SampleKindE) rowBufI {
+	switch kind {
+	case imaging.SampleKindU8:
+		return &rowBuf[uint8]{planeOf: imaging.Plane.U8, newPlane: imaging.NewPlaneU8}
+	case imaging.SampleKindU16:
+		return &rowBuf[uint16]{planeOf: imaging.Plane.U16, newPlane: imaging.NewPlaneU16}
+	case imaging.SampleKindI16:
+		return &rowBuf[int16]{planeOf: imaging.Plane.I16, newPlane: imaging.NewPlaneI16}
+	case imaging.SampleKindI32:
+		return &rowBuf[int32]{planeOf: imaging.Plane.I32, newPlane: imaging.NewPlaneI32}
+	case imaging.SampleKindF32:
+		return &rowBuf[float32]{planeOf: imaging.Plane.F32, newPlane: imaging.NewPlaneF32}
+	case imaging.SampleKindF64:
+		return &rowBuf[float64]{planeOf: imaging.Plane.F64, newPlane: imaging.NewPlaneF64}
+	}
+	return nil
+}
+
 // rows is a growing block of whole rows of one plane, of one sample kind.
 // The plane it hands over declares inv invalid when hasInv is set.
 type rows struct {
@@ -12,116 +64,44 @@ type rows struct {
 	w      int
 	inv    float64
 	hasInv bool
-	u8     []uint8
-	u16    []uint16
-	i16    []int16
-	i32    []int32
-	f32    []float32
-	f64    []float64
+	buf    rowBufI
 }
 
-// samples is the number of samples held.
+func newRows(kind imaging.SampleKindE, w int, inv float64, hasInv bool) rows {
+	return rows{kind: kind, w: w, inv: inv, hasInv: hasInv, buf: newRowBuf(kind)}
+}
+
 func (inst *rows) samples() int {
-	switch inst.kind {
-	case imaging.SampleKindU8:
-		return len(inst.u8)
-	case imaging.SampleKindU16:
-		return len(inst.u16)
-	case imaging.SampleKindI16:
-		return len(inst.i16)
-	case imaging.SampleKindI32:
-		return len(inst.i32)
-	case imaging.SampleKindF32:
-		return len(inst.f32)
-	case imaging.SampleKindF64:
-		return len(inst.f64)
+	if inst.buf == nil {
+		return 0
 	}
-	return 0
+	return inst.buf.samples()
 }
 
 func (inst *rows) count() int { return inst.samples() / inst.w }
 
 // add appends rows [y0, y1) of p, which is inst.w wide and of inst.kind.
 func (inst *rows) add(p imaging.Plane, y0, y1 int) {
-	a, b := y0*inst.w, y1*inst.w
-	switch inst.kind {
-	case imaging.SampleKindU8:
-		inst.u8 = append(inst.u8, p.U8()[a:b]...)
-	case imaging.SampleKindU16:
-		inst.u16 = append(inst.u16, p.U16()[a:b]...)
-	case imaging.SampleKindI16:
-		inst.i16 = append(inst.i16, p.I16()[a:b]...)
-	case imaging.SampleKindI32:
-		inst.i32 = append(inst.i32, p.I32()[a:b]...)
-	case imaging.SampleKindF32:
-		inst.f32 = append(inst.f32, p.F32()[a:b]...)
-	case imaging.SampleKindF64:
-		inst.f64 = append(inst.f64, p.F64()[a:b]...)
-	}
+	inst.buf.add(p, y0*inst.w, y1*inst.w)
 }
 
 // alloc sets the block to n zero samples, to be written in place.
 func (inst *rows) alloc(n int) {
-	switch inst.kind {
-	case imaging.SampleKindU8:
-		inst.u8 = make([]uint8, n)
-	case imaging.SampleKindU16:
-		inst.u16 = make([]uint16, n)
-	case imaging.SampleKindI16:
-		inst.i16 = make([]int16, n)
-	case imaging.SampleKindI32:
-		inst.i32 = make([]int32, n)
-	case imaging.SampleKindF32:
-		inst.f32 = make([]float32, n)
-	case imaging.SampleKindF64:
-		inst.f64 = make([]float64, n)
-	}
+	inst.buf.alloc(n)
 }
 
 // copyFrom copies n samples of p from src into the block at dst.
 func (inst *rows) copyFrom(dst int, p imaging.Plane, src, n int) {
-	switch inst.kind {
-	case imaging.SampleKindU8:
-		copy(inst.u8[dst:dst+n], p.U8()[src:src+n])
-	case imaging.SampleKindU16:
-		copy(inst.u16[dst:dst+n], p.U16()[src:src+n])
-	case imaging.SampleKindI16:
-		copy(inst.i16[dst:dst+n], p.I16()[src:src+n])
-	case imaging.SampleKindI32:
-		copy(inst.i32[dst:dst+n], p.I32()[src:src+n])
-	case imaging.SampleKindF32:
-		copy(inst.f32[dst:dst+n], p.F32()[src:src+n])
-	case imaging.SampleKindF64:
-		copy(inst.f64[dst:dst+n], p.F64()[src:src+n])
-	}
+	inst.buf.copyFrom(dst, p, src, n)
 }
 
 // take hands over the block as a plane, declaring the block's invalid value,
 // and starts an empty one.
 func (inst *rows) take() (p imaging.Plane, err error) {
-	h := inst.count()
-	switch inst.kind {
-	case imaging.SampleKindU8:
-		p, err = imaging.NewPlaneU8(inst.w, h, inst.u8)
-		inst.u8 = nil
-	case imaging.SampleKindU16:
-		p, err = imaging.NewPlaneU16(inst.w, h, inst.u16)
-		inst.u16 = nil
-	case imaging.SampleKindI16:
-		p, err = imaging.NewPlaneI16(inst.w, h, inst.i16)
-		inst.i16 = nil
-	case imaging.SampleKindI32:
-		p, err = imaging.NewPlaneI32(inst.w, h, inst.i32)
-		inst.i32 = nil
-	case imaging.SampleKindF32:
-		p, err = imaging.NewPlaneF32(inst.w, h, inst.f32)
-		inst.f32 = nil
-	case imaging.SampleKindF64:
-		p, err = imaging.NewPlaneF64(inst.w, h, inst.f64)
-		inst.f64 = nil
-	default:
+	if inst.buf == nil {
 		return p, eb.Build().Stringer("kind", inst.kind).Errorf("no rows of this sample kind")
 	}
+	p, err = inst.buf.take(inst.w, inst.count())
 	if err == nil && inst.hasInv {
 		p, err = p.WithInvalid(inst.inv)
 	}

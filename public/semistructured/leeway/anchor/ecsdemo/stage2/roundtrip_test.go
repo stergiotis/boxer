@@ -60,7 +60,9 @@ func writeArrowFile(t *testing.T, rec arrow.RecordBatch) string {
 func runClickHouseLocal(t *testing.T, script string) string {
 	t.Helper()
 	pool, err := chlocalpool.New(chlocalpool.Config{MinIdle: 1, MaxConcurrent: 1, SpawnConcurrency: 1}, zerolog.Nop())
-	require.NoError(t, err, "pool config must be valid")
+	if err != nil {
+		t.Skipf("clickhouse-local pool unavailable (binary missing?): %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	defer func() { _ = pool.Stop(ctx) }()

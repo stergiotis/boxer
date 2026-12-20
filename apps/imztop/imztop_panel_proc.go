@@ -332,9 +332,9 @@ func (inst *App) renderProcPanel(snap *PublishedSnapshot) {
 			inst.setProcFilter(inst.procFilterDraft)
 		}
 		c.AddSpace(inst.spaceOuter())
-		treeLabel := "tree " + icons.PhCaretRight
+		treeLabel := "Tree " + icons.PhCaretRight
 		if view.Tree {
-			treeLabel = "tree " + icons.PhCaretDown
+			treeLabel = "Tree " + icons.PhCaretDown
 		}
 		if c.Button(inst.ids.PrepareStr("proc-tree-tgl"), c.Atoms().Text(treeLabel).Keep()).
 			Selected(view.Tree).

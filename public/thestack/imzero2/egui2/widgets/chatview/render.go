@@ -114,7 +114,7 @@ func Render(in Input) (res Result) {
 			c.CaptureUiAvailableRect(contentSeq)
 			if first > 0 {
 				for range c.VerticalCentered().KeepIter() {
-					label := icons.PhArrowUp + " older (" + strconv.Itoa(first) + " more)"
+					label := icons.PhArrowUp + " Older (" + strconv.Itoa(first) + " more)"
 					if c.Button(ids.PrepareStr("older"), c.Atoms().Text(label).Keep()).Small().
 						SendResp().HasPrimaryClicked() {
 						res.OlderWanted = true
@@ -181,7 +181,7 @@ func renderHeader(ids *c.WidgetIdStack, st *State, m *Model, first int) {
 		}
 		for range c.UiWithLayout().MainDirRightToLeft().KeepIter() {
 			for range c.EnabledUi(!st.Follow()).KeepIter() {
-				if c.Button(ids.PrepareStr("newest"), c.Atoms().Text(icons.PhArrowDown+" newest").Keep()).Small().
+				if c.Button(ids.PrepareStr("newest"), c.Atoms().Text(icons.PhArrowDown+" Newest").Keep()).Small().
 					SendResp().HasPrimaryClicked() {
 					st.unfollow = false
 				}

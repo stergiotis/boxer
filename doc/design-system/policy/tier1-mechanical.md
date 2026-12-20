@@ -35,7 +35,7 @@ The `designlint` binary at `public/keelson/designsystem/lint/cmd/designlint/` sh
 
 | Rule | Status | Why |
 |---|---|---|
-| L1 — Label casing | **shipped (v1 partial)** | v1 covers the unambiguous case: `c.Label("...")` whose first non-whitespace character is a lowercase Unicode letter. Atom-builder routes (`c.Atoms().Text("...").Keep()` inside `c.Button(...)` / `c.MenuButton(...)`) and `c.WidgetText().Text("...")` titles still need a context-walker to apply per-widget-class casing; v2 expansion deferred. |
+| L1 — Label casing | **shipped** | Three shapes: `c.Label("...")` whose first non-whitespace character is a lowercase letter; a button or menu button whose label starts lowercase, a leading icon or symbol aside; and Title Case in the label of a control. The label may be a literal or a constant, as a direct argument or inside an atom or widget-text chain. Labels held in variables or returned by helpers are not seen ([ADR-0029](../../adr/0029-imzero2-design-system-and-policy-as-code.md), 2026-12-19 update). |
 | L2 — Token-only palette | **shipped** | `color.RGB(...)` / `color.RGBA(...)` is the actual Go-side constructor; syntactic detection is reliable. `color.Hex(<literal>)` and a packed `uint32` colour declaration are L16's, kept apart so they can sit at `warn` while L2 stays at `error`. Rust-side equivalents (`Color32::from_rgb`) deferred to a future Rust-side lint (clippy or custom). |
 | L3 — Token-only spacing | **shipped** | Trigger surface narrowed to `.AddSpace(N)` / `.InnerMargin(N)` / `.OuterMargin(N)` with a numeric BasicLit; hairline allowlist (0 / 0.0 / 1 / 1.0). Variable-bound args (`styletokens.PaddingDefault(d)` etc.) never trigger because they're not BasicLit nodes — the math/ratio/animation-delta false-positive concern dissolves under that scope. |
 | L4 — Token-only rounding | **shipped** | Mirrors L3 on the rounding ladder (ADR-0032 §SD3). Trigger surface: `.CornerRadius(N)` with a numeric BasicLit; sharp-corner allowlist (0 / 0.0). Variable-bound args (`styletokens.RoundingSm` etc.) never trigger because they're not BasicLit nodes. The original L4 slot ("Direct Style mutation outside tokens") was a Rust-side concern structurally out of scope for the Go AST walker; that catalogue entry has been moved to the Rust-side future-work pile and the L4 number is reused for the Go-side rounding rule that fits the same shape as L3 / L2. |
@@ -57,50 +57,44 @@ Adding any of the deferred rules is a Tier 3 decision per [tier3-human-review.md
 
 **Default severity:** `error` (graduated after M5 fleet backfill, mirroring L2 / L3 / L4 / L10 / L11).
 
-**What it catches.** String literals passed to label-bearing widget calls — `c.Button(...)`, `c.MenuItem(...)`, `c.Header(...)`, `c.SelectableLabel(...)`, `c.CollapsingHeader(...)`, `c.Window(...)`-title-style — that don't conform to the per-widget casing policy.
+**What it catches.** `c.Label("...")` starting with a lowercase letter, `c.Button` and `c.MenuButton` labels doing the same, and Title Case in the label of `c.Button`, `c.MenuButton`, `c.CollapsingHeader`, `c.Window`, `c.RadioButton`, `c.ComboBox`, `c.Checkbox` or `c.SelectableLabel`.
 
-**Rationale.** Cohesion across the fleet; consistency is the kind of thing humans tire of pointing out in review (precisely what Tier 1 catches mechanically per [ADR-0029 §Decision](../../adr/0029-imzero2-design-system-and-policy-as-code.md)).
+**Rationale.** One casing for every label, so a command reads the same as a button, a menu item and an operation title, and a capital inside a label marks a name. The reasons and the earlier per-widget policy are in the [ADR-0029](../../adr/0029-imzero2-design-system-and-policy-as-code.md) update of 2026-12-19.
 
-**Per-widget casing policy** (defaults; per-call-site override in `designlint.yaml`):
+**Policy.** Sentence case: a capital on the first word, none on later words unless they are names or acronyms. No trailing period.
 
-| Widget class | Casing | Example |
-|---|---|---|
-| Button | Title Case | `"Save Changes"` |
-| MenuItem | Sentence case | `"Save changes"` |
-| Header / Panel title | Section Case (Title Case, no trailing punctuation) | `"Recent activity"` |
-| SelectableLabel | Sentence case | `"Show advanced options"` |
-| CollapsingHeader | Section Case | `"Advanced settings"` |
-| Window title | Title Case | `"New Connection"` |
+| Widget | Example |
+|---|---|
+| Button, menu button | `"Save changes"`, `"Copy SQL"` |
+| Collapsing header | `"Advanced settings"` |
+| Window title | `"New connection"` |
+| Check box, radio button, selectable label, combo box caption | `"Show advanced options"` |
+
+A label that is data or an identifier (a column, a file, `@membership`) keeps its own spelling.
+
+A short caption directly before a control whose own options are lowercase stays lowercase and carries an ignore (ADR-0029, 2026-08-08 update).
 
 **Example violation:**
 
 ```go
-c.Button("save changes")        // L1: Button label should be Title Case
-c.MenuItem("Open File")         // L1: MenuItem label should be Sentence case
+c.Button(id, c.Atoms().Text("Save Changes").Keep()) // L1: Title Case
+c.Button(id, c.Atoms().Text("copy SQL").Keep())     // L1: starts lowercase
+c.Label("no rows").Send()                           // L1: starts lowercase
 ```
 
 **Example fix:**
 
 ```go
-c.Button("Save Changes")
-c.MenuItem("Open file")
+c.Button(id, c.Atoms().Text("Save changes").Keep())
+c.Button(id, c.Atoms().Text("Copy SQL").Keep())
+c.Label("No rows").Send()
 ```
 
-**Configuration:**
+**How Title Case is recognised.** At least two plain words, all of them capitalised. Minor words ("to", "of"), acronyms and mixed spellings ("NaN") do not count. A label made of a verb and a name ("Open Zotero") looks the same and needs an ignore.
 
-```yaml
-L1:
-  severity: warn
-  per_widget:
-    Button: title
-    MenuItem: sentence
-    Header: section
-  allowlist_strings:
-    - "OK"        # acronyms / short tokens
-    - "URL"
-```
+**Configuration.** None.
 
-**Exemption.** Line-level: `// designlint:ignore=L1 (reason)`. File-level: add the file to `L1.allowlist_files`.
+**Exemption.** `// designlint:ignore=L1 (reason)` on the line or the line above.
 
 ### L2 — Token-only palette
 
@@ -613,11 +607,6 @@ defaults:
 rules:
   L1:
     severity: error      # M5-graduated; fleet at zero, lint.sh fails on any finding
-    per_widget:
-      Button: title
-      MenuItem: sentence
-      Header: section
-    allowlist_strings: ["OK", "URL"]
   L2:
     severity: error      # M5-graduated
     allowlist_files:

@@ -1,6 +1,8 @@
 package introspect
 
 import (
+	"context"
+	"reflect"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -8,11 +10,25 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
+const (
+	staticFmtStream uint8 = 1
+	staticFmtFile   uint8 = 2
+)
+
+type staticCacheKey struct {
+	name    string
+	format  uint8
+	projKey string
+}
+
 // Registry holds introspection table providers keyed by table name.
 // The zero value is unusable; build one with NewRegistry.
 type Registry struct {
 	mu     sync.RWMutex
 	byName map[string]Provider
+	// cacheMu guards staticCache for FreshnessStatic provider snapshots.
+	cacheMu     sync.RWMutex
+	staticCache map[staticCacheKey][]byte
 	// exposures and servedAt are the exposure seam (exposed.go).
 	exposures atomic.Pointer[ExposureSourceI]
 	servedAt  atomic.Pointer[string]
@@ -20,7 +36,10 @@ type Registry struct {
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{byName: make(map[string]Provider)}
+	return &Registry{
+		byName:      make(map[string]Provider),
+		staticCache: make(map[staticCacheKey][]byte),
+	}
 }
 
 // Register adds p. The table name must be a valid identifier and unique
@@ -53,7 +72,85 @@ func (r *Registry) Unregister(name string) (removed bool) {
 		removed = true
 	}
 	r.mu.Unlock()
+	if removed {
+		r.cacheMu.Lock()
+		for k := range r.staticCache {
+			if k.name == name {
+				delete(r.staticCache, k)
+			}
+		}
+		r.cacheMu.Unlock()
+	}
 	return
+}
+
+// SnapshotStream snapshots p under proj as ArrowStream bytes, caching the
+// encoded bytes for the lifetime of the registration when p declares
+// FreshnessStatic.
+func (r *Registry) SnapshotStream(ctx context.Context, p Provider, proj Projection) (b []byte, err error) {
+	return r.snapshotCached(ctx, p, proj, staticFmtStream, SnapshotStream)
+}
+
+// SnapshotFile snapshots p under proj as Arrow IPC file bytes, caching the
+// encoded bytes for the lifetime of the registration when p declares
+// FreshnessStatic.
+func (r *Registry) SnapshotFile(ctx context.Context, p Provider, proj Projection) (b []byte, err error) {
+	return r.snapshotCached(ctx, p, proj, staticFmtFile, SnapshotFile)
+}
+
+func (r *Registry) snapshotCached(ctx context.Context, p Provider, proj Projection, format uint8, encode func(context.Context, Provider, Projection) ([]byte, error)) (b []byte, err error) {
+	if r == nil || p.Freshness() != FreshnessStatic {
+		return encode(ctx, p, proj)
+	}
+	key := staticCacheKey{name: p.Name(), format: format, projKey: proj.cacheKey()}
+	r.cacheMu.RLock()
+	cached, ok := r.staticCache[key]
+	r.cacheMu.RUnlock()
+	if ok {
+		return cached, nil
+	}
+	b, err = encode(ctx, p, proj)
+	if err != nil {
+		return nil, err
+	}
+	r.keepStatic(key, p, b)
+	return b, nil
+}
+
+// maxStaticSnapshots bounds how many encoded projections of one table are
+// kept. Readers use a few; a request naming other columns each time is
+// answered and not kept.
+const maxStaticSnapshots = 32
+
+// keepStatic caches b as the snapshot of p for key, if p is still what key's
+// name resolves to.
+func (r *Registry) keepStatic(key staticCacheKey, p Provider, b []byte) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if !sameProvider(r.byName[key.name], p) {
+		return
+	}
+	r.cacheMu.Lock()
+	defer r.cacheMu.Unlock()
+	kept := 0
+	for k := range r.staticCache {
+		if k.name == key.name {
+			kept++
+		}
+	}
+	if kept < maxStaticSnapshots {
+		r.staticCache[key] = b
+	}
+}
+
+// sameProvider reports whether a and b are the same registration. A provider
+// is any value, and one holding a slice cannot be compared: it is never taken
+// for the same, so its snapshots are not cached.
+func sameProvider(a Provider, b Provider) bool {
+	if a == nil || b == nil || !reflect.ValueOf(a).Comparable() || !reflect.ValueOf(b).Comparable() {
+		return false
+	}
+	return a == b
 }
 
 // Lookup returns the provider for table name.

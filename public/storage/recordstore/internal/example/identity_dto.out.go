@@ -116,6 +116,7 @@ func identityReadRow[
 	symbolAttrs SymbolAttrs,
 	symbolMembs SymbolMembs,
 ) (row Identity, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolStatusVal string
 	var symbolStatusCount int
@@ -151,6 +152,8 @@ func identityReadRow[
 	if symbolStatusCount == 1 {
 		row.Status = symbolStatusVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolNickCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "deviceNick").Int("got", symbolNickCount).Errorf("slot symbol@deviceNick (field Nick) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolNickCount)
@@ -160,6 +163,9 @@ func identityReadRow[
 		row.Nick.Val = symbolNickVal
 		row.Nick.Has = true
 		present = true
+	}
+	if mandatoryAbsent {
+		return Identity{}, false, nil
 	}
 	return
 }

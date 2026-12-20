@@ -751,7 +751,7 @@ func unmarshalMultiSubColumn(row reflect.Value, g goplan.SectionGroup, attrs, me
 		if !s.Val.IsValid() {
 			continue // empty container / spliced row — the field stays a nil slice
 		}
-		row.FieldByName(s.Field.GoFieldName).Set(s.Val)
+		setScalarField(row.FieldByName(s.Field.GoFieldName), s.Val)
 	}
 	return
 }
@@ -1037,14 +1037,22 @@ func sliceFromSeq(seq reflect.Value, f *mappingplan.TaggedField) reflect.Value {
 	if len(vals) == 0 {
 		return reflect.Value{}
 	}
-	out := reflect.MakeSlice(reflect.SliceOf(goTypeReflect(f.GoType())), 0, len(vals))
+	elemType := goTypeReflect(f.GoType())
+	out := reflect.MakeSlice(reflect.SliceOf(elemType), 0, len(vals))
 	copyBytes := goplan.CopyStrategy(f.GoType()) == goplan.CopyBytes
+	fixedBytes := elemType.Kind() == reflect.Array && elemType.Elem().Kind() == reflect.Uint8
 	for _, v := range vals {
 		if copyBytes {
 			src := v.Bytes()
 			cp := make([]byte, len(src))
 			copy(cp, src)
 			out = reflect.Append(out, reflect.ValueOf(cp))
+			continue
+		}
+		if fixedBytes && v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8 {
+			arr := reflect.New(elemType).Elem()
+			reflect.Copy(arr, v)
+			out = reflect.Append(out, arr)
 			continue
 		}
 		out = reflect.Append(out, v)

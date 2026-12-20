@@ -939,22 +939,45 @@ type MyDTO struct {
 
 // --- Slice C step 1: nested-section cardinality + static membership. ---
 
-// An lw.* marker field is rejected by the codegen front-end (deferred to step 2)
-// with a clear error, not a fall-through unknown-scalar failure.
-func TestParse_RejectsLwMarkerInCodegen(t *testing.T) {
-	_, err := generateMay(t, `package demo
+// lw.* value markers (lw.IPv4, lw.Single[T]), `*S` optional nested sections,
+// and named scalar types (`type Status string`, `time.Duration`) all emit
+// valid Go with conversions at the AoS/SoA and ReadRow boundaries.
+func TestEmit_LwMarkersStarNestedAndNamedScalars(t *testing.T) {
+	out := generate(t, `package demo
+import (
+	"time"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/lw"
+)
+type Status string
+type Window struct {
+	Begin time.Time `+"`lw:\"beginIncl\"`"+`
+	End   time.Time `+"`lw:\"endExcl\"`"+`
+}
 type MyDTO struct {
-	_   struct{} `+"`kind:\"my\"`"+`
-	Id  uint64   `+"`lw:\",id\"`"+`
-	Loc lw.IPv4  `+"`lw:\"loc,ipv4\"`"+`
+	_       struct{}          `+"`kind:\"my\"`"+`
+	Id      uint64            `+"`lw:\",id\"`"+`
+	Loc     lw.IPv4           `+"`lw:\"loc,ipv4\"`"+`
+	Battery lw.Single[uint64] `+"`lw:\"bat,u64Array\"`"+`
+	State   Status            `+"`lw:\"state,symbol\"`"+`
+	Elapsed time.Duration     `+"`lw:\"elapsed,i64\"`"+`
+	Win     *Window           `+"`lw:\"win,timeRange\"`"+`
 }
 `)
-	if err == nil {
-		t.Fatal("expected an lw.* marker field to be rejected by the codegen front-end")
-	}
-	if !strings.Contains(err.Error(), "codegen front-end") {
-		t.Fatalf("expected a codegen-front-end deferral error, got: %v", err)
-	}
+	parseGo(t, out)
+	mustContain(t, out, "uint32(row.Loc)")
+	mustContain(t, out, "lw.IPv4(c.Loc[i])")
+	mustContain(t, out, "row.Battery.Val")
+	mustContain(t, out, "lw.Single[uint64]{Val: c.Battery[i]}")
+	mustContain(t, out, "string(row.State)")
+	mustContain(t, out, "Status(c.State[i])")
+	mustContain(t, out, "int64(row.Elapsed)")
+	mustContain(t, out, "time.Duration(c.Elapsed[i])")
+	mustContain(t, out, "if row.Win != nil {")
+	mustContain(t, out, "row.Win = &v")
+	// Mandatory-field conformance in ReadRow (Q10.5).
+	readRow := out[indexOfReadRow(t, out):]
+	mustContain(t, readRow, "mandatoryAbsent := false")
+	mustContain(t, readRow, "if mandatoryAbsent {")
 }
 
 // A struct-valued nested field is a One-cardinality section: SoA `[]S` (one

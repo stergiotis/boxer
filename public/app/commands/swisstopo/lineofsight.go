@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	swisstopoLib "github.com/stergiotis/boxer/public/science/geo/swisstopo"
+	"github.com/stergiotis/boxer/public/storage/swisstopodem"
 	cli "github.com/urfave/cli/v3"
 )
 
@@ -94,14 +95,14 @@ func lineOfSightAction(ctx context.Context, cmd *cli.Command) (err error) {
 		Float64("to_height", toHeight).
 		Msg("line-of-sight analysis")
 
-	var sampler *swisstopoLib.ElevationSampler
-	sampler, err = swisstopoLib.NewElevationSampler(ctx, tilesDir)
+	var sampler *swisstopodem.ElevationSampler
+	sampler, err = swisstopodem.NewElevationSampler(ctx, tilesDir)
 	if err != nil {
 		err = eh.Errorf("unable to create elevation sampler: %w", err)
 		return
 	}
 
-	var result swisstopoLib.LOSResult
+	var result swisstopodem.LOSResult
 	result, err = sampler.LineOfSight(fromLV, fromHeight, toLV, toHeight)
 	if err != nil {
 		err = eh.Errorf("line-of-sight computation failed: %w", err)

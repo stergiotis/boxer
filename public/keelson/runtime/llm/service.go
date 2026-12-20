@@ -20,10 +20,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/ration"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/tokenmeter"
-	"github.com/stergiotis/boxer/public/keelson/runtime/loopback"
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -186,10 +186,12 @@ type Service struct {
 	// near and far are the lanes (ADR-0410); never nil, configured or not.
 	near *lane
 	far  *lane
-	// transcriber and speech are the transcription route's client and
-	// place (ADR-0383 §SD2); nil and zero when none is configured.
+	// transcriber, speech and speechLane are the transcription route's client,
+	// place and health tracker (ADR-0383 §SD2); nil and zero when none is
+	// configured.
 	transcriber openaichat.TranscriberI
 	speech      exitRoute
+	speechLane  *lane
 	// transcribeBroken is why a configured transcription route is not
 	// offered; empty when it is.
 	transcribeBroken string
@@ -212,7 +214,7 @@ type Service struct {
 	closed bool
 	// running holds the cancel of each completion in flight, by its
 	// sender's cancel key (runtime.llm.cancel).
-	running map[cancelKey]context.CancelFunc
+	running map[cancelKey]*cancelEntry
 	// seen remembers the calls whose rows landed, by call id, so a
 	// continuing call writes only what is new (ADR-0264 §SD3); seenOrder
 	// bounds it to KeepCalls. In-process: after a restart the first turn
@@ -249,7 +251,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
-	s = &Service{cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), seen: map[string]seen{}, running: map[cancelKey]context.CancelFunc{},
+	s = &Service{cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), seen: map[string]seen{}, running: map[cancelKey]*cancelEntry{},
 		active: map[string]activeCall{}, moderatorTasks: map[app.AppIdT]map[string]bool{}, ledger: cfg.Ledger, pending: newPendingExits()}
 	if s.ledger == nil {
 		s.ledger = ration.NewLedger()
@@ -266,18 +268,22 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		s.log.Info().Int("calls", rows).Msg("llm: the usage ledger was rebuilt from the trail")
 	}
 	if !isSessionSegment(cfg.SessionPrefix) {
+		s.cancelBase()
 		return nil, eb.Build().Str("prefix", cfg.SessionPrefix).Errorf("llm: the host's session prefix (BOXER_LLM_SESSION_PREFIX) is one segment of a name, without a slash, a comma, a space or a control character: %w", ErrSessionHeader)
 	}
 	if s.near, err = s.buildLane(RouteNear, cfg.Near()); err != nil {
+		s.cancelBase()
 		return nil, err
 	}
 	if s.far, err = s.buildLane(RouteFar, cfg.Far); err != nil {
 		s.closeLanes()
+		s.cancelBase()
 		return nil, err
 	}
 	s.near.otherConfigured, s.far.otherConfigured = s.far.cfg.Configured(), s.near.cfg.Configured()
 	if err = s.setStreams(); err != nil {
 		s.closeLanes()
+		s.cancelBase()
 		return nil, err
 	}
 	if cfg.Transcribe.Timeout <= 0 {
@@ -289,8 +295,10 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	s.cfg.Transcribe = cfg.Transcribe
 	if tc := cfg.Transcribe; tc.Configured() {
 		s.speech = exitRoute{endpoint: tc.Endpoint, host: EndpointHost(tc.Endpoint), local: isLocalEndpoint(tc.Endpoint)}
+		s.speechLane = &lane{id: VerbTranscribe, cfg: LaneConfig{Endpoint: tc.Endpoint, Model: tc.Model, Timeout: tc.Timeout}, exit: s.speech}
 		if !s.speech.local && isTrustedEndpoint(tc.Endpoint, cfg.TrustedHosts) {
 			s.speech.local, s.speech.trusted = true, true
+			s.speechLane.exit = s.speech
 			s.log.Warn().Str("host", s.speech.host).
 				Msg("llm: the transcription endpoint is not loopback but BOXER_LLM_TRUSTED_HOSTS lists it; confined recordings may be sent to it")
 		}
@@ -311,7 +319,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 			handler = s.handleRation
 		}
 		var unsub func()
-		unsub, err = s.busClient.Subscribe(pattern, handler)
+		unsub, err = s.busClient.Subscribe(pattern, s.whileOpen(handler))
 		if err != nil {
 			s.Close()
 			err = eb.Build().Str("pattern", pattern).Errorf("llm: subscribe: %w", err)
@@ -322,9 +330,28 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	return
 }
 
-// Close releases the subscription, cancels the completions in flight and
-// waits for them, then releases the bus client and the provider client.
-// Safe to call more than once.
+// whileOpen counts a handler's run as in flight, so that Close does not
+// release the clients under one that is still replying: unsubscribing does
+// not wait for a handler already running, and the bus runs a request's
+// handler on a goroutine of its own. A message that arrives once Close has
+// begun is dropped, as start drops a call.
+func (inst *Service) whileOpen(handler app.MsgHandlerFunc) app.MsgHandlerFunc {
+	return func(msg *app.Msg) {
+		inst.mu.Lock()
+		if inst.closed {
+			inst.mu.Unlock()
+			return
+		}
+		inst.inflight.Add(1)
+		inst.mu.Unlock()
+		defer inst.inflight.Done()
+		handler(msg)
+	}
+}
+
+// Close releases the subscription, cancels the completions in flight, waits
+// for them and for the handlers still running, then releases the bus client
+// and the provider client. Safe to call more than once.
 func (inst *Service) Close() {
 	for _, unsub := range inst.unsubs {
 		unsub()
@@ -449,6 +476,10 @@ type cancelKey struct {
 	key      string
 }
 
+type cancelEntry struct {
+	cancel context.CancelFunc
+}
+
 // handleCancel stops the completion the sender's key names. Unknown keys
 // are ignored: the call may already have been answered.
 func (inst *Service) handleCancel(msg *app.Msg) {
@@ -457,10 +488,10 @@ func (inst *Service) handleCancel(msg *app.Msg) {
 		return
 	}
 	inst.mu.Lock()
-	cancel := inst.running[cancelKey{sender: msg.Sender, instance: msg.SenderInstance, key: c.Key}]
+	entry := inst.running[cancelKey{sender: msg.Sender, instance: msg.SenderInstance, key: c.Key}]
 	inst.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if entry != nil && entry.cancel != nil {
+		entry.cancel()
 	}
 }
 
@@ -559,9 +590,9 @@ func (inst *Service) handleComplete(msg *app.Msg, retained bool) {
 		onBehalfTask: req.OnBehalfTask, onBehalfEpoch: req.OnBehalfEpoch, onBehalfCall: req.OnBehalfCall,
 		body: body, leaks: leakSurface(body, creq),
 		cancelKey: req.CancelKey, deadline: req.DeadlineUnixNanos, timeout: l.cfg.Timeout,
-		estimatedInput: tokenmeter.EstimateSent(req.Messages, l.cfg.Route.ReasoningReplay == openaichat.ReasoningReplayAll), maxOutput: int64(maxTokens),
+		estimatedInput: tokenmeter.EstimateSent(req.Messages, l.cfg.Route.ReasoningReplay == openaichat.ReasoningReplayAll) + tokenmeter.EstimateTools(req.Tools), maxOutput: int64(maxTokens),
 		admitted: func(d ration.Decision) {
-			if d.MaxOutput > 0 && d.MaxOutput < int64(maxTokens) {
+			if d.MaxOutput > 0 && (maxTokens <= 0 || d.MaxOutput < int64(maxTokens)) {
 				maxTokens = int32(d.MaxOutput)
 				rec.MaxTokens, creq.MaxTokens = maxTokens, maxTokens
 			}
@@ -673,6 +704,9 @@ func (inst *Service) completeMaybeStreamed(ctx context.Context, client openaicha
 	if !ok || req.StreamInbox == "" {
 		return client.Complete(ctx, creq)
 	}
+	if rc, hasRoute := client.(interface{ Route() openaichat.Route }); hasRoute && rc.Route().DisableStreaming {
+		return client.Complete(ctx, creq)
+	}
 	if !inst.busClient.InboxHeldBy(req.StreamInbox, msg.Sender, msg.SenderInstance) {
 		inst.log.Warn().Str("sender", string(msg.Sender)).Str("inbox", req.StreamInbox).Msg("llm: stream inbox not the sender's; answering without deltas")
 		return client.Complete(ctx, creq)
@@ -710,6 +744,7 @@ func (inst *Service) refuseWith(msg *app.Msg, reason string, rec CallRecord, t *
 	}
 	inst.record(context.WithoutCancel(msg.Context()), rec, t)
 	inst.log.Warn().Str("sender", string(msg.Sender)).Str("purpose", rec.Purpose).Str("reason", reason).Str("path", rep.ApprovalPath).Msg(logMsg)
+	inst.publishCall(rec, ration.Chain{App: string(rec.Sender), Instance: rec.SenderInstance, Purpose: rec.Purpose, Route: rec.Route, Task: rec.Task}, ration.ClassFocused, ration.Decision{Outcome: ration.OutcomeRefused, Reason: reason}, nil)
 	rep.ErrorKind, rep.Reason, rep.CallId = errKindRefused, reason, rec.CallId
 	inst.reply(msg.Reply, rep)
 }

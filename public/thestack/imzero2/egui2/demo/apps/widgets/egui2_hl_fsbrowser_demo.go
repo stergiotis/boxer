@@ -83,13 +83,13 @@ func demoFsbrowser(ids *c.WidgetIdStack, st *fsbrowserDemoState) {
 	stdSection("a file browser over io/fs",
 		"list or outline, breadcrumb, quick filter, selection, keyboard — the host owns the State and supplies the tree")
 	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("fb-list"), c.Atoms().Text(icons.PhListBullets+" list").Keep()).
+		if c.Button(ids.PrepareStr("fb-list"), c.Atoms().Text(icons.PhListBullets+" List").Keep()).
 			Selected(st.mode == fsbrowser.ModeList).SendResp().HasPrimaryClicked() {
 			st.mode = fsbrowser.ModeList
 			st.lastAction = "mode list"
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fb-outline"), c.Atoms().Text(icons.PhTreeStructure+" outline").Keep()).
+		if c.Button(ids.PrepareStr("fb-outline"), c.Atoms().Text(icons.PhTreeStructure+" Outline").Keep()).
 			Selected(st.mode == fsbrowser.ModeOutline).SendResp().HasPrimaryClicked() {
 			st.mode = fsbrowser.ModeOutline
 			st.lastAction = "mode outline"
@@ -97,12 +97,12 @@ func demoFsbrowser(ids *c.WidgetIdStack, st *fsbrowserDemoState) {
 		c.AddSpace(gapInline())
 		c.Checkbox(ids.PrepareStr("fb-hidden"), st.showHidden, "show hidden").SendRespVal(&st.showHidden)
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fb-root"), c.Atoms().Text("go to root").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("fb-root"), c.Atoms().Text("Go to root").Keep()).SendResp().HasPrimaryClicked() {
 			st.st.SetDir(".")
 			st.lastAction = "go to root"
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fb-clear"), c.Atoms().Text("clear selection").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("fb-clear"), c.Atoms().Text("Clear selection").Keep()).SendResp().HasPrimaryClicked() {
 			st.st.ClearSelection()
 			st.lastAction = "clear selection"
 		}

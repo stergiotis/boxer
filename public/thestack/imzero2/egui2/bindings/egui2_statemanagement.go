@@ -227,11 +227,15 @@ type StateManager struct {
 	r10Databinds         *containers.BinarySearchGrowingKV[uint64, *bool]
 	r9F64Databinds       *containers.BinarySearchGrowingKV[uint64, *float64]
 	r9U64Databinds       *containers.BinarySearchGrowingKV[uint64, *uint64]
+	r9I64Databinds       *containers.BinarySearchGrowingKV[uint64, *int64]
 	r9SDatabinds         *containers.BinarySearchGrowingKV[uint64, *string]
 	etPrefetch           *containers.BinarySearchGrowingKV[uint64, EtPrefetchValue]
+	etPrefetchLastSeen   map[uint64]uint64
 	etColWidths          *containers.BinarySearchGrowingKV[uint64, EtColWidthsValue]
+	etColWidthsLastSeen  map[uint64]uint64
 	overriddenBindingIds *containers.HashSet[uint64]
 	fetcher              *Fetcher
+	syncCount            uint64
 
 	// Per-frame inline-fetcher caches. Drained by Sync at frame-end and
 	// read by widget code on the following frame via the Get* methods.
@@ -317,9 +321,12 @@ func NewStateManager() *StateManager {
 		r10Databinds:         containers.NewBinarySearchGrowingKVOrdered[uint64, *bool](128),
 		r9F64Databinds:       containers.NewBinarySearchGrowingKVOrdered[uint64, *float64](128),
 		r9U64Databinds:       containers.NewBinarySearchGrowingKVOrdered[uint64, *uint64](128),
+		r9I64Databinds:       containers.NewBinarySearchGrowingKVOrdered[uint64, *int64](128),
 		r9SDatabinds:         containers.NewBinarySearchGrowingKVOrdered[uint64, *string](128),
 		etPrefetch:           containers.NewBinarySearchGrowingKVOrdered[uint64, EtPrefetchValue](16),
+		etPrefetchLastSeen:   make(map[uint64]uint64, 16),
 		etColWidths:          containers.NewBinarySearchGrowingKVOrdered[uint64, EtColWidthsValue](8),
+		etColWidthsLastSeen:  make(map[uint64]uint64, 8),
 		overriddenBindingIds: containers.NewHashSet[uint64](128),
 		fetcher:              NewFetcher(),
 		r21UiRects:           make(map[uint64]UiRectValue, 8),
@@ -634,6 +641,9 @@ func (inst *StateManager) AddR9F64Databinding(id uint64, ptr *float64) {
 func (inst *StateManager) AddR9U64Databinding(id uint64, ptr *uint64) {
 	inst.r9U64Databinds.UpsertBatch(id, ptr)
 }
+func (inst *StateManager) AddR9I64Databinding(id uint64, ptr *int64) {
+	inst.r9I64Databinds.UpsertBatch(id, ptr)
+}
 func (inst *StateManager) AddR9SDatabinding(id uint64, ptr *string) {
 	inst.r9SDatabinds.UpsertBatch(id, ptr)
 }
@@ -661,6 +671,38 @@ func (inst *StateManager) IterateDatabindingWidgetsByF64Ptr(ptr *float64) iter.S
 }
 func (inst *StateManager) OverrideDatabindingF64Ptr(ptr *float64) {
 	for id := range inst.IterateDatabindingWidgetsByF64Ptr(ptr) {
+		inst.overrideDatabindingRaw(id)
+	}
+}
+func (inst *StateManager) IterateDatabindingWidgetsByU64Ptr(ptr *uint64) iter.Seq[uint64] {
+	return func(yield func(uint64) bool) {
+		for id, p := range inst.r9U64Databinds.IteratePairs() {
+			if p == ptr {
+				if !yield(id) {
+					break
+				}
+			}
+		}
+	}
+}
+func (inst *StateManager) OverrideDatabindingU64Ptr(ptr *uint64) {
+	for id := range inst.IterateDatabindingWidgetsByU64Ptr(ptr) {
+		inst.overrideDatabindingRaw(id)
+	}
+}
+func (inst *StateManager) IterateDatabindingWidgetsByI64Ptr(ptr *int64) iter.Seq[uint64] {
+	return func(yield func(uint64) bool) {
+		for id, p := range inst.r9I64Databinds.IteratePairs() {
+			if p == ptr {
+				if !yield(id) {
+					break
+				}
+			}
+		}
+	}
+}
+func (inst *StateManager) OverrideDatabindingI64Ptr(ptr *int64) {
+	for id := range inst.IterateDatabindingWidgetsByI64Ptr(ptr) {
 		inst.overrideDatabindingRaw(id)
 	}
 }
@@ -765,6 +807,7 @@ func applyDataBindingsConst2[V any](blacklist *containers.HashSet[uint64], bindi
 }
 func (inst *StateManager) Sync() {
 	seenIds.Clear()
+	inst.syncCount++
 	fetcher := inst.fetcher
 
 	// Every fetch of a Sync is issued before the first reply is read, and
@@ -776,6 +819,7 @@ func (inst *StateManager) Sync() {
 	fetcher.IssueFetchR7()
 	fetcher.IssueFetchR9F64()
 	fetcher.IssueFetchR9U64()
+	fetcher.IssueFetchR9I64()
 	fetcher.IssueFetchR9S()
 	fetcher.IssueFetchR10()
 	fetcher.IssueFetchR9EtPrefetch()
@@ -815,15 +859,10 @@ func (inst *StateManager) Sync() {
 	// important: we need to consume all iterators as these directly read from the fffi channel!
 	blacklist := inst.overriddenBindingIds
 
-	applyDataBindings(blacklist, inst.r9F64Databinds, func() ([]uint64, iter.Seq[float64]) {
-		return fetcher.CollectFetchR9F64()
-	})
-	applyDataBindings(blacklist, inst.r9U64Databinds, func() ([]uint64, iter.Seq[uint64]) {
-		return fetcher.CollectFetchR9U64()
-	})
-	applyDataBindings(blacklist, inst.r9SDatabinds, func() ([]uint64, iter.Seq[string]) {
-		return fetcher.CollectFetchR9S()
-	})
+	applyDataBindings(blacklist, inst.r9F64Databinds, fetcher.CollectFetchR9F64)
+	applyDataBindings(blacklist, inst.r9U64Databinds, fetcher.CollectFetchR9U64)
+	applyDataBindings(blacklist, inst.r9I64Databinds, fetcher.CollectFetchR9I64)
+	applyDataBindings(blacklist, inst.r9SDatabinds, fetcher.CollectFetchR9S)
 	applyDataBindingsConst2(blacklist, inst.r10Databinds, fetcher.CollectFetchR10, true, false)
 
 	// ETable prefetch — packed 5×u64 per id (rowBegin, rowEnd, colBegin,
@@ -833,16 +872,20 @@ func (inst *StateManager) Sync() {
 		etIds, etVals := fetcher.CollectFetchR9EtPrefetch()
 		next, stop := iter.Pull(etVals)
 		for _, id := range etIds {
-			rb, _ := next()
-			re, _ := next()
-			cb, _ := next()
-			ce, _ := next()
-			ns, _ := next()
+			rb, ok1 := next()
+			re, ok2 := next()
+			cb, ok3 := next()
+			ce, ok4 := next()
+			ns, ok5 := next()
+			if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+				break
+			}
 			inst.etPrefetch.UpsertBatch(id, EtPrefetchValue{
 				RowBegin: rb, RowEnd: re,
 				ColBegin: uint32(cb), ColEnd: uint32(ce),
 				NumStickyCols: uint32(ns),
 			})
+			inst.etPrefetchLastSeen[id] = inst.syncCount
 		}
 		// Drain any trailing values (shouldn't happen; defensive).
 		for {
@@ -859,12 +902,14 @@ func (inst *StateManager) Sync() {
 	// ApplyWidths push here, so this is usually empty. As above, the
 	// iterator must be consumed fully even when unused or the FFI channel
 	// desynchronizes.
-	inst.applyEtColWidths(fetcher.CollectFetchR25EtColWidths())
+	{
+		cwIds, cwCounts, cwVals := fetcher.CollectFetchR25EtColWidths()
+		for _, id := range cwIds {
+			inst.etColWidthsLastSeen[id] = inst.syncCount
+		}
+		inst.applyEtColWidths(cwIds, cwCounts, cwVals)
+	}
 
-	inst.r9F64Databinds.Reset()
-	inst.r9U64Databinds.Reset()
-	inst.r9SDatabinds.Reset()
-	inst.r10Databinds.Reset()
 	blacklist.Clear()
 	{
 		x, y := fetcher.CollectFetchR16ScrollDelta()
@@ -909,13 +954,11 @@ func (inst *StateManager) Sync() {
 	}
 	{
 		seqs, minX, minY, maxX, maxYSeq := fetcher.CollectFetchR21UiRects()
-		for k := range inst.r21UiRects {
-			delete(inst.r21UiRects, k)
-		}
+		clear(inst.r21UiRects)
 		i := 0
 		for maxY := range maxYSeq {
-			if i >= len(seqs) {
-				break
+			if i >= len(seqs) || i >= len(minX) || i >= len(minY) || i >= len(maxX) {
+				continue
 			}
 			inst.r21UiRects[seqs[i]] = UiRectValue{
 				MinX: minX[i],
@@ -930,6 +973,10 @@ func (inst *StateManager) Sync() {
 		ids, minX, minY, maxX, maxY, z, collapsed, needW, needH, wMinX, wMinY, wMaxX, wMaxY := fetcher.CollectFetchR27Windows()
 		clear(inst.r27Windows)
 		for i, id := range ids {
+			if i >= len(minX) || i >= len(minY) || i >= len(maxX) || i >= len(maxY) ||
+				i >= len(needW) || i >= len(needH) || i >= len(z) || i >= len(collapsed) {
+				break
+			}
 			inst.r27Windows[id] = WindowGeomValue{
 				MinX: minX[i], MinY: minY[i], MaxX: maxX[i], MaxY: maxY[i],
 				NeedW: needW[i], NeedH: needH[i],
@@ -940,13 +987,11 @@ func (inst *StateManager) Sync() {
 	}
 	{
 		ids, scrollXs, scrollYs, zooms, hoverXs, hoverYSeq := fetcher.CollectFetchR23CanvasWheel()
-		for k := range inst.r23CanvasWheel {
-			delete(inst.r23CanvasWheel, k)
-		}
+		clear(inst.r23CanvasWheel)
 		i := 0
 		for hoverY := range hoverYSeq {
-			if i >= len(ids) {
-				break
+			if i >= len(ids) || i >= len(scrollXs) || i >= len(scrollYs) || i >= len(zooms) || i >= len(hoverXs) {
+				continue
 			}
 			inst.r23CanvasWheel[ids[i]] = CanvasWheelValue{
 				ScrollX: scrollXs[i],
@@ -960,13 +1005,11 @@ func (inst *StateManager) Sync() {
 	}
 	{
 		ids, originXs, originYs, posXs, posYs, modsSeq := fetcher.CollectFetchR24CanvasPointers()
-		for k := range inst.r24CanvasPointers {
-			delete(inst.r24CanvasPointers, k)
-		}
+		clear(inst.r24CanvasPointers)
 		i := 0
 		for mods := range modsSeq {
-			if i >= len(ids) {
-				break
+			if i >= len(ids) || i >= len(originXs) || i >= len(originYs) || i >= len(posXs) || i >= len(posYs) {
+				continue
 			}
 			inst.r24CanvasPointers[ids[i]] = CanvasCursorValue{
 				OriginX: originXs[i],
@@ -979,23 +1022,18 @@ func (inst *StateManager) Sync() {
 		}
 	}
 	{
-		// One row per captured EVENT, so a widget appears as many times as it
-		// captured. Re-grouped by id here rather than in Rust because the wire
-		// shape is four flat arrays and the grouping is what callers want.
-		//
-		// Slices are truncated and refilled instead of reallocated: a tree
-		// under held ArrowDown captures every frame, and a fresh slice per
-		// widget per frame is garbage for no benefit. The map keeps its
-		// entries for the same reason — a widget that captured once will
-		// likely capture again.
 		ids, codes, mods, edgesSeq := fetcher.CollectFetchR26KeyCaptures()
 		for k, v := range inst.r26KeyCaptures {
-			inst.r26KeyCaptures[k] = v[:0]
+			if len(v) == 0 {
+				delete(inst.r26KeyCaptures, k)
+			} else {
+				inst.r26KeyCaptures[k] = v[:0]
+			}
 		}
 		i := 0
 		for edges := range edgesSeq {
 			if i >= len(ids) || i >= len(codes) || i >= len(mods) {
-				break
+				continue
 			}
 			id := ids[i]
 			inst.r26KeyCaptures[id] = append(inst.r26KeyCaptures[id], CapturedKey{
@@ -1014,7 +1052,7 @@ func (inst *StateManager) Sync() {
 		i := 0
 		for rowCount := range rowCountsSeq {
 			if i >= len(ids) || i >= len(rows) || (i+1)*16 > len(rects) {
-				break
+				continue
 			}
 			v := rects[i*16 : (i+1)*16]
 			rect := func(k int) UiRectValue {
@@ -1054,6 +1092,73 @@ func (inst *StateManager) Sync() {
 		r.RequestId, status, r.Width, r.Height, r.Reason, r.Data, r.RefusedUploads, r.UnknownTextures = inst.fetcher.CollectFetchCaptureResult()
 		r.Status = CaptureStatusE(status)
 		inst.captureResult, inst.captureResultOk = r, r.Status != CaptureStatusNone
+	}
+	inst.sweepStaleTableCaches()
+}
+
+// sweepStaleTableCaches evicts etPrefetch and etColWidths entries for tables
+// that have not reported for 3600 frames (~60s at 60 fps), keeping the
+// BinarySearchGrowingKV maps bounded in long-lived sessions.
+func (inst *StateManager) sweepStaleTableCaches() {
+	const sweepEvery = 512
+	const retainSyncs = 3600
+	if inst.syncCount%sweepEvery != 0 {
+		return
+	}
+	now := inst.syncCount
+	if len(inst.etPrefetchLastSeen) > 0 {
+		hasStale := false
+		for id, seen := range inst.etPrefetchLastSeen {
+			if now-seen > retainSyncs {
+				delete(inst.etPrefetchLastSeen, id)
+				hasStale = true
+			}
+		}
+		if hasStale {
+			kept := make([]struct {
+				id uint64
+				v  EtPrefetchValue
+			}, 0, len(inst.etPrefetchLastSeen))
+			for id, v := range inst.etPrefetch.IteratePairs() {
+				if _, ok := inst.etPrefetchLastSeen[id]; ok {
+					kept = append(kept, struct {
+						id uint64
+						v  EtPrefetchValue
+					}{id, v})
+				}
+			}
+			inst.etPrefetch.Reset()
+			for _, kv := range kept {
+				inst.etPrefetch.UpsertBatch(kv.id, kv.v)
+			}
+		}
+	}
+	if len(inst.etColWidthsLastSeen) > 0 {
+		hasStale := false
+		for id, seen := range inst.etColWidthsLastSeen {
+			if now-seen > retainSyncs {
+				delete(inst.etColWidthsLastSeen, id)
+				hasStale = true
+			}
+		}
+		if hasStale {
+			kept := make([]struct {
+				id uint64
+				v  EtColWidthsValue
+			}, 0, len(inst.etColWidthsLastSeen))
+			for id, v := range inst.etColWidths.IteratePairs() {
+				if _, ok := inst.etColWidthsLastSeen[id]; ok {
+					kept = append(kept, struct {
+						id uint64
+						v  EtColWidthsValue
+					}{id, v})
+				}
+			}
+			inst.etColWidths.Reset()
+			for _, kv := range kept {
+				inst.etColWidths.UpsertBatch(kv.id, kv.v)
+			}
+		}
 	}
 }
 

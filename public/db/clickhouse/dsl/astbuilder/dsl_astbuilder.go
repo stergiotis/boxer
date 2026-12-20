@@ -335,6 +335,29 @@ func (inst SelectBuilder) GroupBy(exprs ...E) SelectBuilder {
 	return inst
 }
 
+func (inst SelectBuilder) GroupByAll() SelectBuilder {
+	inst.sel.GroupBy = &ast.GroupByClause{All: true}
+	return inst
+}
+
+func (inst SelectBuilder) WithRollup() SelectBuilder {
+	if inst.sel.GroupBy != nil {
+		gbCopy := *inst.sel.GroupBy
+		gbCopy.Modifier = ast.GroupByModRollup
+		inst.sel.GroupBy = &gbCopy
+	}
+	return inst
+}
+
+func (inst SelectBuilder) WithCube() SelectBuilder {
+	if inst.sel.GroupBy != nil {
+		gbCopy := *inst.sel.GroupBy
+		gbCopy.Modifier = ast.GroupByModCube
+		inst.sel.GroupBy = &gbCopy
+	}
+	return inst
+}
+
 func (inst SelectBuilder) WithTotals() SelectBuilder {
 	if inst.sel.GroupBy != nil {
 		gbCopy := *inst.sel.GroupBy
@@ -352,6 +375,11 @@ func (inst SelectBuilder) Having(cond E) SelectBuilder {
 
 func (inst SelectBuilder) OrderBy(items ...ast.OrderItem) SelectBuilder {
 	inst.sel.OrderBy = &ast.OrderByClause{Items: items}
+	return inst
+}
+
+func (inst SelectBuilder) OrderByAll(dir ast.OrderDirE, nulls ast.OrderNullsE) SelectBuilder {
+	inst.sel.OrderBy = &ast.OrderByClause{All: true, AllDir: dir, AllNulls: nulls}
 	return inst
 }
 

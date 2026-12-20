@@ -96,20 +96,19 @@ type TimeAxisLayout struct {
 // the time-axis case. Returns axisStartPx for a degenerate view; the
 // caller is responsible for clipping if t falls outside [ViewMin, ViewMax].
 //
-// Uses int64 millisecond arithmetic — not time.Time.Sub — so spans
-// wider than time.Duration's ~292-year cap (e.g. a multi-century history
-// view) still project correctly. With time.Duration the numerator and
-// denominator would both saturate to MaxDuration and every t past
-// ViewMin + 292y would map to axisEndPx, piling labels at the right edge.
+// Uses float64 second-plus-nanosecond arithmetic — not time.Time.Sub and not
+// integer milliseconds — so both sub-millisecond zooms and spans wider than
+// time.Duration's ~292-year cap project accurately without saturation or
+// quantization.
 func (inst TimeAxisLayout) MapToScreen(t time.Time, axisStartPx, axisEndPx float64) (px float64) {
-	minMS := inst.ViewMin.UnixMilli()
-	spanMS := inst.ViewMax.UnixMilli() - minMS
-	if spanMS <= 0 {
+	minS, minNS := inst.ViewMin.Unix(), inst.ViewMin.Nanosecond()
+	span := float64(inst.ViewMax.Unix()-minS) + float64(inst.ViewMax.Nanosecond()-minNS)*1e-9
+	if !(span > 0) {
 		px = axisStartPx
 		return
 	}
-	norm := float64(t.UnixMilli()-minMS) / float64(spanMS)
-	px = axisStartPx + norm*(axisEndPx-axisStartPx)
+	offset := float64(t.Unix()-minS) + float64(t.Nanosecond()-minNS)*1e-9
+	px = axisStartPx + (offset/span)*(axisEndPx-axisStartPx)
 	return
 }
 

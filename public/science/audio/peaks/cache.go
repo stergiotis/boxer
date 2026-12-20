@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -30,16 +31,10 @@ const (
 	ioChunkBytes = 1 << 16
 )
 
-// Identity names the source a peaks file was built from. This package does
-// not compute it — ADR-0208 §SD4 keys the cache on a hash of the file's
-// size, modification time and head/tail bytes, which is the caller's
-// business — it stores the value verbatim and compares it on load, so a
-// cache that belongs to another file is rejected instead of drawn.
-type Identity struct {
-	Hash            [32]byte
-	SizeBytes       int64
-	ModTimeUnixNano int64
-}
+// Identity names the source a peaks file was built from. It aliases
+// [pcm.Identity] so decoders can fingerprint recordings without depending on
+// peaks while existing callers keep using peaks.Identity unchanged.
+type Identity = pcm.Identity //boxer:lint disable=CS008 reason="deliberate re-export alias of pcm.Identity; keeps peaks.Identity source-compatible across existing call sites while cutting the decode -> peaks dependency"
 
 // WriteTo serialises a complete pyramid: the header, then the level arrays
 // verbatim (ADR-0208 §SD12 — peaks and nothing else). An incomplete
@@ -176,6 +171,20 @@ func ReadFrom(r io.Reader, want Identity) (inst *Pyramid, err error) {
 		}
 	}
 
+	var extra [1]byte
+	_, err = io.ReadFull(r, extra[:])
+	if err == nil {
+		return nil, eb.Build().Int("bodyBytes", len(body)).Errorf("trailing bytes after peaks body")
+	}
+	if !errors.Is(err, io.EOF) {
+		return nil, eb.Build().Int("bodyBytes", len(body)).Errorf("unable to verify end of peaks file: %w", err)
+	}
+
+	err = inst.validateBins()
+	if err != nil {
+		return nil, err
+	}
+
 	copy(inst.storedBins, inst.binCounts)
 	inst.folded = frames
 	inst.peak = inst.computePeak()
@@ -183,6 +192,59 @@ func ReadFrom(r io.Reader, want Identity) (inst *Pyramid, err error) {
 	inst.built.Store(frames)
 	inst.complete.Store(true)
 	return inst, nil
+}
+
+// validateBins checks that every loaded bin has min <= max and every parent
+// bin is the exact min/max of its children, rejecting corrupt cache bodies.
+func (inst *Pyramid) validateBins() (err error) {
+	channels := int(inst.format.Channels)
+	for level := int32(0); level < inst.levels; level++ {
+		n := inst.binCounts[level]
+		row := int(level) * channels
+		for c := range channels {
+			mins := inst.mins[row+c]
+			maxs := inst.maxs[row+c]
+			for b := range n {
+				if mins[b] > maxs[b] {
+					return eb.Build().
+						Int32("level", level).
+						Int("channel", c).
+						Int64("bin", b).
+						Int8("min", mins[b]).
+						Int8("max", maxs[b]).
+						Errorf("corrupt peaks bin: min exceeds max")
+				}
+			}
+		}
+	}
+	for level := int32(0); level+1 < inst.levels; level++ {
+		childN := inst.binCounts[level]
+		parentN := inst.binCounts[level+1]
+		childRow := int(level) * channels
+		parentRow := int(level+1) * channels
+		for c := range channels {
+			cMin := inst.mins[childRow+c]
+			cMax := inst.maxs[childRow+c]
+			pMin := inst.mins[parentRow+c]
+			pMax := inst.maxs[parentRow+c]
+			for b := range parentN {
+				lo := cMin[2*b]
+				hi := cMax[2*b]
+				if 2*b+1 < childN {
+					lo = min(lo, cMin[2*b+1])
+					hi = max(hi, cMax[2*b+1])
+				}
+				if pMin[b] != lo || pMax[b] != hi {
+					return eb.Build().
+						Int32("level", level+1).
+						Int("channel", c).
+						Int64("bin", b).
+						Errorf("corrupt peaks pyramid: parent bin disagrees with children")
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // computePeak derives the global peak from the top level, whose bins

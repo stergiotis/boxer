@@ -155,9 +155,9 @@ func (inst *componentState) expandCall(name string, spelled string, funcExpr *gr
 		err = inst.errCall(spelled, funcExpr).Errorf("%w", err)
 		return
 	}
-	if len(args) != 1 {
+	if len(args) < 1 || len(args) > 2 {
 		err = inst.errCall(spelled, funcExpr).Int("args", len(args)).
-			Errorf("a component call takes exactly one argument: the component kind")
+			Errorf("a component call takes one argument (the component kind) or two (kind, table alias for JOINs)")
 		return
 	}
 	kind, numeric, err := membershipArg(args[0])
@@ -169,6 +169,16 @@ func (inst *componentState) expandCall(name string, spelled string, funcExpr *gr
 		err = inst.errCall(spelled, funcExpr).
 			Errorf("a component kind is a quoted name, not a number")
 		return
+	}
+	var qualifier string
+	if len(args) == 2 {
+		qualifier = strings.TrimSpace(args[1].GetText())
+		qualifier = strings.Trim(qualifier, "\"'`")
+		if qualifier == "" {
+			err = inst.errCall(spelled, funcExpr).Str("kind", kind).
+				Errorf("table alias qualifier must be non-empty")
+			return
+		}
 	}
 
 	b, found := inst.comps.Lookup(kind)
@@ -190,44 +200,141 @@ func (inst *componentState) expandCall(name string, spelled string, funcExpr *gr
 			Errorf("a component call must sit inside a SELECT; there is no FROM to bind its columns to")
 		return
 	}
-	err = inst.checkBinding(scope, b, spelled, funcExpr)
+	err = inst.checkBinding(scope, b, qualifier, spelled, funcExpr)
 	if err != nil {
 		return
 	}
 
+	proj := b.Projection
+	filt := b.Filter
+	needKey := kind
+	if qualifier != "" {
+		proj = qualifyPhysicalColumns(proj, qualifier)
+		filt = qualifyPhysicalColumns(filt, qualifier)
+		needKey = kind + "\x00" + qualifier
+	}
+
 	switch name {
 	case nanopass.NormalizeCallName(NameComponent):
-		nanopass.ReplaceNode(inst.rw, funcExpr, b.Projection)
-		inst.needFor(scope).projected[kind] = b
+		nanopass.ReplaceNode(inst.rw, funcExpr, proj)
+		bQual := b
+		bQual.Filter = filt
+		bQual.Projection = proj
+		inst.needFor(scope).projected[needKey] = bQual
 	case nanopass.NormalizeCallName(NameComponentFilter):
-		nanopass.ReplaceNode(inst.rw, funcExpr, parenthesise(b.Filter))
+		nanopass.ReplaceNode(inst.rw, funcExpr, parenthesise(filt))
 		// Only a filter that actually restricts the row set discharges the
 		// injection. The same call in a projection list computes a boolean per
 		// row and filters nothing, so treating it as satisfying the kind would
 		// hand back first-match semantics — the exact trap SD4 exists to close.
 		if inWhereClause(funcExpr) {
-			inst.needFor(scope).filtered[kind] = true
+			inst.needFor(scope).filtered[needKey] = true
 		}
 	}
 	return
 }
 
-// checkBinding enforces ADR-0189 §SD5/§SD6: the artefacts carry unqualified
-// column names, so the scope must name the kind's table and nothing else.
-func (inst *componentState) checkBinding(scope *nanopass.SelectScope, b componentsql.Binding, spelled string, funcExpr *grammar1.ColumnExprFunctionContext) (err error) {
+// qualifyPhysicalColumns prefixes every top-level double-quoted physical
+// column identifier in expr with "<qualifier>." while skipping single-quoted
+// string literals verbatim.
+func qualifyPhysicalColumns(expr, qualifier string) string {
+	var sb strings.Builder
+	sb.Grow(len(expr) + 64)
+	for i := 0; i < len(expr); i++ {
+		switch expr[i] {
+		case '\'':
+			sb.WriteByte('\'')
+			i++
+			for i < len(expr) {
+				if expr[i] == '\\' && i+1 < len(expr) {
+					sb.WriteByte(expr[i])
+					sb.WriteByte(expr[i+1])
+					i += 2
+					continue
+				}
+				sb.WriteByte(expr[i])
+				if expr[i] == '\'' {
+					if i+1 < len(expr) && expr[i+1] == '\'' {
+						i++
+						sb.WriteByte(expr[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		case '"':
+			sb.WriteString(qualifier)
+			sb.WriteByte('.')
+			sb.WriteByte('"')
+			i++
+			for i < len(expr) {
+				if expr[i] == '\\' && i+1 < len(expr) {
+					sb.WriteByte(expr[i])
+					sb.WriteByte(expr[i+1])
+					i += 2
+					continue
+				}
+				sb.WriteByte(expr[i])
+				if expr[i] == '"' {
+					if i+1 < len(expr) && expr[i+1] == '"' {
+						i++
+						sb.WriteByte(expr[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+		default:
+			sb.WriteByte(expr[i])
+		}
+	}
+	return sb.String()
+}
+
+// checkBinding enforces ADR-0189 §SD5/§SD6: unqualified calls require a
+// single-table scope; 2-argument qualified calls resolve the named table/alias
+// in a multi-table (JOIN) scope and verify it reads the kind's bound table.
+func (inst *componentState) checkBinding(scope *nanopass.SelectScope, b componentsql.Binding, qualifier string, spelled string, funcExpr *grammar1.ColumnExprFunctionContext) (err error) {
 	db, table := splitQualifiedTable(b.Table)
 
-	if len(scope.Tables) != 1 {
-		// A join is refused rather than emitted with bare column names that
-		// would bind by whatever the server resolves them to. Lifting this
-		// needs the artefacts emitted qualifiable, which is a change to
-		// ADR-0066's output shape (ADR-0189 §SD6).
-		err = inst.errCall(spelled, funcExpr).Str("kind", b.Kind).Str("wants", b.Table).
-			Int("tablesInScope", len(scope.Tables)).
-			Errorf("a component reads unqualified columns, so its SELECT must name exactly one table")
-		return
+	var ts nanopass.TableSource
+	if qualifier != "" {
+		found := false
+		for _, cand := range scope.Tables {
+			name := cand.Alias
+			if name == "" {
+				name = cand.Table
+			}
+			if name == qualifier {
+				if found {
+					err = inst.errCall(spelled, funcExpr).Str("kind", b.Kind).Str("qualifier", qualifier).
+						Errorf("table alias qualifier is ambiguous in this SELECT")
+					return
+				}
+				ts = cand
+				found = true
+			}
+		}
+		if !found {
+			err = inst.errCall(spelled, funcExpr).Str("kind", b.Kind).Str("qualifier", qualifier).
+				Errorf("table alias qualifier does not match any table in this SELECT")
+			return
+		}
+	} else {
+		if len(scope.Tables) != 1 {
+			// A join without an explicit table alias is refused rather than
+			// emitted with bare column names that would bind ambiguously.
+			err = inst.errCall(spelled, funcExpr).Str("kind", b.Kind).Str("wants", b.Table).
+				Int("tablesInScope", len(scope.Tables)).
+				Errorf("a component reads unqualified columns, so its SELECT must name exactly one table (or pass a table alias as the second argument)")
+			return
+		}
+		ts = scope.Tables[0]
 	}
-	ts := scope.Tables[0]
 	if ts.IsFunction {
 		err = inst.errCall(spelled, funcExpr).Str("kind", b.Kind).Str("wants", b.Table).
 			Str("found", ts.Table).
@@ -432,10 +539,12 @@ func whereAnchor(sel *grammar1.SelectStmtContext) (anchor antlr.ParserRuleContex
 // than anywhere else in the statement.
 func inWhereClause(node antlr.ParserRuleContext) bool {
 	for p := node.GetParent(); p != nil; p = p.GetParent() {
-		if _, isWhere := p.(*grammar1.WhereClauseContext); isWhere {
+		switch p.(type) {
+		case *grammar1.ColumnExprOrContext, *grammar1.ColumnExprNotContext:
+			return false
+		case *grammar1.WhereClauseContext:
 			return true
-		}
-		if _, isSelect := p.(*grammar1.SelectStmtContext); isSelect {
+		case *grammar1.SelectStmtContext:
 			return false
 		}
 	}

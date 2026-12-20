@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm/ration"
 	"github.com/stergiotis/boxer/public/keelson/runtime/trail"
 	"github.com/stergiotis/boxer/public/llm/openaichat"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 )
 
@@ -129,6 +130,9 @@ func usageOfRecord(rec CallRecord) (u ration.Usage) {
 		ration.QuantityCalls: 1, ration.QuantityInputTokens: int64(rec.InputTokens), ration.QuantityOutputTokens: int64(rec.OutputTokens),
 		ration.QuantityWallMs: rec.Elapsed.Milliseconds(),
 	}
+	if rec.PromptBytes > 0 && rec.EndpointHost != "" && !loopback.IsHost(rec.EndpointHost) {
+		u[ration.QuantityBytesSent] = int64(rec.PromptBytes)
+	}
 	if rec.CachedInputTokens.Has {
 		u[ration.QuantityCachedInputTokens] = int64(rec.CachedInputTokens.Val)
 	}
@@ -138,7 +142,7 @@ func usageOfRecord(rec CallRecord) (u ration.Usage) {
 	if rec.AudioMs.Has {
 		u[ration.QuantityAudioMs] = rec.AudioMs.Val
 	}
-	return
+	return u.WithTotal()
 }
 
 func (inst *Service) track(callId string, a activeCall) {
@@ -193,6 +197,26 @@ func (inst *Service) publishThresholds(events []ration.Event) {
 	for _, e := range events {
 		inst.publish(SubjectEventThreshold, wireThresholdEvent{V: wireVersion, Rule: e.Rule, AccountKind: e.Account.Kind.String(),
 			AccountKey: e.Account.Key, Quantity: string(e.Quantity), Used: e.Used, Limit: e.Limit, Percent: e.Percent})
+		if inst.cfg.Trail.Keeps() {
+			row := trail.AuditEvent{
+				Domain:    "llm",
+				Action:    "ration-threshold",
+				Outcome:   trail.OutcomeOk,
+				Retention: trail.RetentionTrail,
+				RefTypes:  []string{"ration-rule"},
+				RefValues: []string{trail.Bounded(e.Rule)},
+				AttrKeys:  []string{"account-kind", "account-key", "quantity", "used", "limit", "percent"},
+				AttrValues: []string{
+					e.Account.Kind.String(), trail.Bounded(e.Account.Key), string(e.Quantity),
+					strconv.FormatInt(e.Used, 10), strconv.FormatInt(e.Limit, 10), strconv.Itoa(int(e.Percent)),
+				},
+			}
+			c := trail.Context{Origin: inst.cfg.Trail.OriginOf(ServiceAppId, 0)}
+			if err := inst.cfg.Trail.Event(inst.base, time.Now().UTC(), c, row); err != nil {
+				inst.log.Warn().Err(err).Str("rule", e.Rule).Msg("llm: write ration-threshold audit event")
+			}
+			inst.cfg.Trail.FlushSoon()
+		}
 	}
 }
 
@@ -337,7 +361,7 @@ func (inst *Service) rationSet(msg *app.Msg) (rep wireRationReply) {
 func (inst *Service) affectsSelf(msg *app.Msg, sel ration.Selector) (yes bool) {
 	self := string(msg.Sender)
 	switch sel.Kind {
-	case ration.AccountKindRun:
+	case ration.AccountKindRun, ration.AccountKindRoute:
 		return true
 	case ration.AccountKindApp:
 		return sel.Key == "" || sel.Key == self
@@ -426,18 +450,9 @@ func (inst *Service) rationCancel(msg *app.Msg) (rep wireRationReply) {
 // startAsk waits for the person off the requester's goroutine, as
 // startComplete does.
 func (inst *Service) startAsk(msg *app.Msg) {
-	m := *msg
-	inst.mu.Lock()
-	if inst.closed {
-		inst.mu.Unlock()
-		return
-	}
-	inst.inflight.Add(1)
-	inst.mu.Unlock()
-	go func() {
-		defer inst.inflight.Done()
-		inst.reply(m.Reply, inst.rationAsk(&m))
-	}()
+	inst.start(msg, func(m *app.Msg) {
+		inst.reply(m.Reply, inst.rationAsk(m))
+	})
 }
 
 func (inst *Service) rationAsk(msg *app.Msg) (rep wireRationReply) {

@@ -314,6 +314,7 @@ func (inst *WidgetIdStack) PopIdFromStackChecked(expectedId uint64) {
 	if err != nil {
 		log.Warn().Caller(3).Msg("nesting id stack is empty (incorrect nesting/id handling)")
 		reportIdViolation("nesting id stack is empty", 0)
+		return
 	}
 	if id2 != expectedId {
 		log.Warn().Caller(3).Uint64("expectedId", expectedId).Uint64("poppedId", id2).Msg("popped id does not match expected id")
@@ -328,6 +329,9 @@ func (inst *WidgetIdStack) Depth() int {
 }
 func (inst *WidgetIdStack) Reset() {
 	inst.idStack.Reset()
+	inst.currentName = ""
+	inst.currentId = 0
+	inst.state = WidgetIdStackInitial
 }
 
 // IdScope pushes id onto the widget id stack for the duration of the

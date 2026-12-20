@@ -29,11 +29,11 @@ lines are what the assertions watch. Run it with
 {"do":"type","role":"text_input","text":"tree","comment":"narrow the gallery so the demo lands near the top of the scroll"}
 {"do":"wait","contains":"tree outline","settleMs":400}
 {"do":"click","contains":"tree outline","comment":"expand the demo's section"}
-{"do":"wait","name":"collapse all","settleMs":400,"comment":"the demo body is up"}
-{"do":"scroll_into_view","name":"collapse all","settleMs":600,"comment":"the rows must be ON SCREEN, not merely laid out: the etable emits only its visible range, and a pointer press is a position"}
+{"do":"wait","name":"Collapse all","settleMs":400,"comment":"the demo body is up"}
+{"do":"scroll_into_view","name":"Collapse all","settleMs":600,"comment":"the rows must be ON SCREEN, not merely laid out: the etable emits only its visible range, and a pointer press is a position"}
 
 {"do":"note","text":"--- baseline: fold everything, so exactly one row and one disclosure control remain ---"}
-{"do":"click","name":"collapse all"}
+{"do":"click","name":"Collapse all"}
 {"do":"wait","valueContains":", 1 rows on screen","role":"label","comment":"CollapseAll left only the root"}
 
 {"do":"note","text":"--- click-to-expand: the disclosure control, not the row ---"}
@@ -50,6 +50,6 @@ lines are what the assertions watch. Run it with
 {"do":"capture","text":"tree-outline","comment":"the selected row, whose outline must be closed on all four sides — the M4 defect was a missing bottom edge"}
 
 {"do":"note","text":"--- and the state is Go's: reveal opens a buried node's ancestors and selects it ---"}
-{"do":"click","name":"reveal Danaus plexippus"}
+{"do":"click","name":"Reveal Danaus plexippus"}
 {"do":"wait","value":"selected: [Danaus plexippus]","role":"label","comment":"four ranks and a phylum away from anything that was open"}
 ```

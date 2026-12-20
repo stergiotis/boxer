@@ -142,17 +142,21 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 	inst.mu.Unlock()
 	var writerRun uint64
 	var writerLabel agentrun.Label
+	if w := inst.journalNow(); w != nil {
+		writerRun, writerLabel = w.Run().Id, w.Run().Label
+	}
+	if f := inst.labelFacts(); f.tier > writerLabel.Tier {
+		writerLabel.Tier = f.tier
+	}
 	if depth > 0 {
-		// A proposal names the sub-run that made it (ADR-0412 §SD7), and the
-		// revision keeps its run and label.
+		// A proposal names the sub-run that made it (ADR-0412 §SD7).
 		title = "sub-run " + strconv.Quote(subrunTitle) + ": " + title
-		if w := inst.journalNow(); w != nil {
-			writerRun, writerLabel = w.Run().Id, w.Run().Label
-		}
 	}
 	if p.ask {
 		done := inst.awaitPerson()
+		stopNotice := inst.watchUnfocused(ctx, "Artefact proposal", "The model proposes a change to the artefact ("+title+"). Open the chat window to review it.")
 		accepted, err := art.propose(ctx, &artProposal{base: base, text: ch.text, tool: name, title: title})
+		stopNotice()
 		done()
 		if err != nil {
 			return "error: the proposed change was withdrawn: " + err.Error(), name + ": proposal withdrawn"
@@ -176,7 +180,7 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 }
 
 func marshal(v any) string {
-	b, err := json.Marshal(v)
+	b, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return "error: " + err.Error()
 	}

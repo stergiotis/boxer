@@ -173,7 +173,7 @@ func (inst *Sink) addCell(s int32, text string, parse bool) {
 	}
 	c := Cell{Slot: s, Text: text, Arity: 1}
 	if parse {
-		if v, err := strconv.ParseFloat(text, 64); err == nil {
+		if v, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			c.Num, c.HasNum = v, true
 		}
 	}
@@ -200,6 +200,14 @@ func (inst *Sink) EndColumn() {
 		}
 	case inst.colIdx == 0:
 		inst.value, inst.hasValue = text, true
+	default:
+		if text != "" {
+			if inst.hasValue && inst.value != "" {
+				inst.value = cleanText(inst.value + ", " + text)
+			} else {
+				inst.value, inst.hasValue = text, true
+			}
+		}
 	}
 	inst.colIdx++
 }

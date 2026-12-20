@@ -6,6 +6,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -18,7 +19,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
@@ -672,7 +672,7 @@ func TaskCreatedFillFromArrow[
 			copy(cp, src)
 			c.NaturalKey = append(c.NaturalKey, cp)
 		}
-		c.At = append(c.At, time.Unix(0, int64(tsCol.Value(i))).UTC())
+		c.At = append(c.At, tsCol.Value(i).ToTime(tsCol.DataType().(*arrow.TimestampType).Unit).UTC())
 		// --- stringArray. ---
 		var stringArrayTaskIdVal string
 		var stringArrayTaskIdCount int
@@ -905,6 +905,7 @@ func TaskCreatedReadRow[
 	i64ArrayAttrs I64ArrayAttrs,
 	i64ArrayMembs I64ArrayMembs,
 ) (row TaskCreated, present bool, err error) {
+	mandatoryAbsent := false
 	// --- stringArray. ---
 	var stringArrayTaskIdVal string
 	var stringArrayTaskIdCount int
@@ -962,6 +963,8 @@ func TaskCreatedReadRow[
 	if stringArrayTaskIdCount == 1 {
 		row.TaskId = stringArrayTaskIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayOwnerAppIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "appId").Int("got", stringArrayOwnerAppIdCount).Errorf("slot stringArray@appId (field OwnerAppId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayOwnerAppIdCount)
@@ -970,6 +973,8 @@ func TaskCreatedReadRow[
 	if stringArrayOwnerAppIdCount == 1 {
 		row.OwnerAppId = stringArrayOwnerAppIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if stringArrayOwnerRunIdCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "stringArray").Str("membership", "runId").Int("got", stringArrayOwnerRunIdCount).Errorf("slot stringArray@runId (field OwnerRunId) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", stringArrayOwnerRunIdCount)
@@ -978,6 +983,8 @@ func TaskCreatedReadRow[
 	if stringArrayOwnerRunIdCount == 1 {
 		row.OwnerRunId = stringArrayOwnerRunIdVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- symbol. ---
 	var symbolKindVal string
@@ -1004,6 +1011,8 @@ func TaskCreatedReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- textArray. ---
 	var textArrayTitleVal string
@@ -1034,6 +1043,8 @@ func TaskCreatedReadRow[
 	if textArrayTitleCount == 1 {
 		row.Title = textArrayTitleVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- u64Array. ---
 	var u64ArrayOwnerTileKeyVal uint64
@@ -1064,6 +1075,8 @@ func TaskCreatedReadRow[
 	if u64ArrayOwnerTileKeyCount == 1 {
 		row.OwnerTileKey = u64ArrayOwnerTileKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- bool. ---
 	var boolCancellableBVal bool
@@ -1090,6 +1103,8 @@ func TaskCreatedReadRow[
 	if boolCancellableBCount == 1 {
 		row.CancellableB = boolCancellableBVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- i64Array. ---
 	var i64ArrayEstimatedMsVal int64
@@ -1120,6 +1135,11 @@ func TaskCreatedReadRow[
 	if i64ArrayEstimatedMsCount == 1 {
 		row.EstimatedMs = i64ArrayEstimatedMsVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return TaskCreated{}, false, nil
 	}
 	return
 }

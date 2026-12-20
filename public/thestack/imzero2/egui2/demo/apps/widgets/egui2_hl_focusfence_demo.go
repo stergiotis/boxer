@@ -108,12 +108,12 @@ func demoFocusFence(ids *c.WidgetIdStack, st *fenceDemoState) {
 
 	for range c.Horizontal().KeepIter() {
 		if c.Button(ids.PrepareStr("fence-focus-cap"),
-			c.Atoms().Text("focus capturing panel").Keep()).SendResp().HasPrimaryClicked() {
+			c.Atoms().Text("Focus capturing panel").Keep()).SendResp().HasPrimaryClicked() {
 			st.wantFocus = fenceCapture
 		}
 		c.AddSpace(gapInline())
 		if c.Button(ids.PrepareStr("fence-focus-open"),
-			c.Atoms().Text("focus open panel").Keep()).SendResp().HasPrimaryClicked() {
+			c.Atoms().Text("Focus open panel").Keep()).SendResp().HasPrimaryClicked() {
 			st.wantFocus = fenceOpen
 		}
 	}

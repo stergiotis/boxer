@@ -871,8 +871,14 @@ func (inst *InEntityTestTable) CommitEntity() (err error) {
 	}
 
 	inst.appendPlainValues()
+	err = inst.CheckErrors()
 	inst.resetPlainValues()
 	inst.resetSections()
+	if err != nil {
+		inst.clearErrors()
+		err = eh.Errorf("unable to commit entity, found errors appending plain values: %w", err)
+		return
+	}
 	return
 }
 func (inst *InEntityTestTable) RollbackEntity() (err error) {
@@ -885,8 +891,8 @@ func (inst *InEntityTestTable) RollbackEntity() (err error) {
 		return
 	}
 
-	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.appendPlainValues() // arrow fields must all have one row
+	inst.clearErrors()       // rollback is the recovery mechanism: discard the entity's errors
 	inst.resetPlainValues()
 	inst.resetSections()
 	rec := inst.builder.NewRecord()
@@ -2263,13 +2269,16 @@ type InEntityTestTableSectionGeoAreaAttr struct {
 }
 
 func (inst *InEntityTestTableSectionGeoArea) Add(attr InEntityTestTableSectionGeoAreaAttr) *InEntityTestTableSectionGeoAreaInAttr {
-	if len(attr.PolyLng) != len(attr.PolyLat) || len(attr.H3) != len(attr.PolyLat) {
+	if len(attr.PolyLng) != len(attr.PolyLat) {
 		inst.AppendError(eh.Errorf("InEntityTestTableSectionGeoAreaAttr.Add: co-container fields have unequal length"))
 		return inst.inAttr
 	}
 	a := inst.BeginAttribute()
 	for i := range attr.PolyLat {
-		a.AddToCoContainersP(attr.PolyLat[i], attr.PolyLng[i], attr.H3[i])
+		a.AddToCoArraysP(attr.PolyLat[i], attr.PolyLng[i])
+	}
+	for i := range attr.H3 {
+		a.AddToSetP(attr.H3[i])
 	}
 	return a
 }
@@ -2437,6 +2446,32 @@ func (inst *InEntityTestTableSectionGeoAreaInAttr) AddToCoContainers(polyLat216 
 }
 func (inst *InEntityTestTableSectionGeoAreaInAttr) AddToCoContainersP(polyLat216 float32, polyLng217 float32, h3218 uint64) {
 	inst.AddToCoContainers(polyLat216, polyLng217, h3218)
+}
+func (inst *InEntityTestTableSectionGeoAreaInAttr) AddToCoArrays(polyLat216 float32, polyLng217 float32) *InEntityTestTableSectionGeoAreaInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.homogenousArrayFieldBuilder216.Append(polyLat216)
+	inst.homogenousArrayContainerLength216++
+	inst.homogenousArrayFieldBuilder217.Append(polyLng217)
+	inst.homogenousArrayContainerLength217++
+	return inst
+}
+func (inst *InEntityTestTableSectionGeoAreaInAttr) AddToCoArraysP(polyLat216 float32, polyLng217 float32) {
+	inst.AddToCoArrays(polyLat216, polyLng217)
+}
+func (inst *InEntityTestTableSectionGeoAreaInAttr) AddToSet(h3218 uint64) *InEntityTestTableSectionGeoAreaInAttr {
+	if inst.state != runtime.EntityStateInAttribute {
+		inst.AppendError(runtime.ErrInvalidStateTransition)
+		return inst
+	}
+	inst.setFieldBuilder218.Append(h3218)
+	inst.setContainerLength218++
+	return inst
+}
+func (inst *InEntityTestTableSectionGeoAreaInAttr) AddToSetP(h3218 uint64) {
+	inst.AddToSet(h3218)
 }
 func (inst *InEntityTestTableSectionGeoAreaInAttr) AddMembershipHighCardRef(hr219 uint64) *InEntityTestTableSectionGeoAreaInAttr {
 	if inst.state != runtime.EntityStateInAttribute {

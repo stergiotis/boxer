@@ -339,3 +339,26 @@ func TestSlugPattern(t *testing.T) {
 		assert.False(t, appletstore.SlugPattern.MatchString(bad), bad)
 	}
 }
+
+func TestDeleteRemovesStoredApplet(t *testing.T) {
+	ctx := t.Context()
+	bus := newMemoryBus(t)
+	h := bootHarness(t, bus)
+	caller := newCaller(bus)
+	require.True(t, saveDoc(t, caller, "temp-app", testDoc("Temp", "SELECT 1")).OK)
+	assert.Equal(t, []string{"temp-app"}, h.svc.Slugs())
+
+	deleted, err := h.svc.Delete(ctx, "temp-app")
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	assert.Empty(t, h.svc.Slugs())
+	_, found, err := h.svc.Read(ctx, "temp-app")
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	// Next boot sees nothing minted.
+	h2 := bootHarness(t, bus)
+	assert.Empty(t, h2.svc.Slugs())
+	_, ok := h2.reg.LookupManifest(fixtureIdPrefix + "temp-app")
+	assert.False(t, ok)
+}

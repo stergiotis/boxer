@@ -129,7 +129,20 @@ func (inst *targetBinding) reconcile(normalized string, spec []string, minted st
 		if item == "" {
 			return minted
 		}
-		if r := inst.schema.Resolve(inst.db, inst.table, item+":"+spec[0]); r.Kind == passes.ResolveOK && len(r.Physical) == 1 {
+		handleSection := item
+		switch item {
+		case "ts":
+			handleSection = "timestamp"
+		case "ro":
+			handleSection = "routing"
+		case "lc":
+			handleSection = "lifecycle"
+		case "tx":
+			handleSection = "transaction"
+		case "oq":
+			handleSection = "opaque"
+		}
+		if r := inst.schema.Resolve(inst.db, inst.table, handleSection+":"+spec[0]); r.Kind == passes.ResolveOK && len(r.Physical) == 1 {
 			return r.Physical[0]
 		}
 	case nanopass.NormalizeCallName(NameTagged):

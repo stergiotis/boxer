@@ -488,33 +488,63 @@ func NewMembershipPackFactsShared1Bool() (inst *MembershipPackFactsShared1) {
 func (inst *MembershipPackFactsForeignKey) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 }
 
 func (inst *MembershipPackFactsShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueHighCardRefElements)
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardRefElements)
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRef)
 	runtime.ReleaseIfNotNil(inst.ValueMixedLowCardRefElements)
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Release()
+	}
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParameters)
 	runtime.ReleaseIfNotNil(inst.ValueMixedRefHighCardParametersElements)
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Release()
+	}
 }
 
 func (inst *MembershipPackFactsForeignKey) Reset() {
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 }
 
 func (inst *MembershipPackFactsShared1) Reset() {
 	inst.ValueHighCardRef = nil
 	inst.ValueHighCardRefElements = nil
+	if inst.AccelHighCardRef != nil {
+		inst.AccelHighCardRef.Reset()
+	}
 	inst.ValueLowCardRef = nil
 	inst.ValueLowCardRefElements = nil
+	if inst.AccelLowCardRef != nil {
+		inst.AccelLowCardRef.Reset()
+	}
 	inst.ValueMixedLowCardRef = nil
 	inst.ValueMixedLowCardRefElements = nil
+	if inst.AccelMixedLowCardRef != nil {
+		inst.AccelMixedLowCardRef.Reset()
+	}
 	inst.ValueMixedRefHighCardParameters = nil
 	inst.ValueMixedRefHighCardParametersElements = nil
+	if inst.AccelMixedRefHighCardParameters != nil {
+		inst.AccelMixedRefHighCardParameters.Reset()
+	}
 }
 
 func (inst *MembershipPackFactsForeignKey) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -2539,6 +2569,10 @@ func (inst *ReadAccessFactsTaggedTextArrayAttributes) GetAttrValueValue(entityId
 	}
 }
 func (inst *ReadAccessFactsTaggedTextArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "textArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2572,6 +2606,10 @@ func (inst *ReadAccessFactsTaggedStringArrayAttributes) GetAttrValueValue(entity
 	}
 }
 func (inst *ReadAccessFactsTaggedStringArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "stringArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2613,6 +2651,10 @@ func (inst *ReadAccessFactsTaggedSymbolArrayAttributes) GetAttrValueValue(entity
 	}
 }
 func (inst *ReadAccessFactsTaggedSymbolArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value string, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "symbolArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2646,6 +2688,10 @@ func (inst *ReadAccessFactsTaggedBlobArrayAttributes) GetAttrValueValue(entityId
 	}
 }
 func (inst *ReadAccessFactsTaggedBlobArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value []byte, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "blobArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2679,6 +2725,10 @@ func (inst *ReadAccessFactsTaggedU8ArrayAttributes) GetAttrValueValue(entityIdx 
 	}
 }
 func (inst *ReadAccessFactsTaggedU8ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint8, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u8Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2712,6 +2762,10 @@ func (inst *ReadAccessFactsTaggedU16ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedU16ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint16, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u16Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2745,6 +2799,10 @@ func (inst *ReadAccessFactsTaggedU32ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedU32ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint32, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u32Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2778,6 +2836,10 @@ func (inst *ReadAccessFactsTaggedU32SetAttributes) GetAttrValueValue(entityIdx r
 	}
 }
 func (inst *ReadAccessFactsTaggedU32SetAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint32, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u32Set").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rSet runtime.Range[runtime.SetIdx]
 	{
 		accel := inst.AccelSet
@@ -2811,6 +2873,10 @@ func (inst *ReadAccessFactsTaggedU64ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedU64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2844,6 +2910,10 @@ func (inst *ReadAccessFactsTaggedU64SetAttributes) GetAttrValueValue(entityIdx r
 	}
 }
 func (inst *ReadAccessFactsTaggedU64SetAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value uint64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "u64Set").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rSet runtime.Range[runtime.SetIdx]
 	{
 		accel := inst.AccelSet
@@ -2877,6 +2947,10 @@ func (inst *ReadAccessFactsTaggedI8ArrayAttributes) GetAttrValueValue(entityIdx 
 	}
 }
 func (inst *ReadAccessFactsTaggedI8ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value int8, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "i8Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2910,6 +2984,10 @@ func (inst *ReadAccessFactsTaggedI16ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedI16ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value int16, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "i16Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2943,6 +3021,10 @@ func (inst *ReadAccessFactsTaggedI32ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedI32ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value int32, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "i32Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -2976,6 +3058,10 @@ func (inst *ReadAccessFactsTaggedI64ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedI64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value int64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "i64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -3009,6 +3095,10 @@ func (inst *ReadAccessFactsTaggedF32ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedF32ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value float32, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "f32Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -3042,6 +3132,10 @@ func (inst *ReadAccessFactsTaggedF64ArrayAttributes) GetAttrValueValue(entityIdx
 	}
 }
 func (inst *ReadAccessFactsTaggedF64ArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value float64, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "f64Array").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -3091,6 +3185,10 @@ func (inst *ReadAccessFactsTaggedTimeArrayAttributes) GetAttrValueValue(entityId
 	}
 }
 func (inst *ReadAccessFactsTaggedTimeArrayAttributes) GetAttrValueSingle(entityIdx runtime.EntityIdx, attrIdx runtime.AttributeIdx) (value time.Time, err error) {
+	if attrIdx < 0 {
+		err = eb.Build().Str("section", "timeArray").Int("entityIdx", int(entityIdx)).Int("attrIdx", int(attrIdx)).Errorf("negative attribute index")
+		return
+	}
 	var rHA runtime.Range[runtime.HomogenousArrayIdx]
 	{
 		accel := inst.AccelHomogenousArray
@@ -3140,6 +3238,9 @@ func (inst *ReadAccessFactsPlainEntityLifecycleAttributes) GetAttrValueExpiresAt
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessFactsTaggedForeignKeyAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -3153,6 +3254,9 @@ func (inst *ReadAccessFactsTaggedStringArrayAttributes) GetNumberOfAttributes(en
 	return
 }
 func (inst *ReadAccessFactsTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -3214,6 +3318,9 @@ func (inst *ReadAccessFactsTaggedF64ArrayAttributes) GetNumberOfAttributes(entit
 	return
 }
 func (inst *ReadAccessFactsTaggedU32RangeAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueBeginIncl == nil {
+		return
+	}
 	b, e := inst.ValueBeginIncl.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -3223,6 +3330,9 @@ func (inst *ReadAccessFactsTaggedTimeArrayAttributes) GetNumberOfAttributes(enti
 	return
 }
 func (inst *ReadAccessFactsTaggedBoolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -5553,7 +5663,124 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessFacts)(nil)
 
 func (inst *ReadAccessFacts) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityLifecycle != nil {
+		if n := inst.EntityLifecycle.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.ForeignKey != nil {
+		if n := inst.ForeignKey.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.TextArray != nil {
+		if n := inst.TextArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.StringArray != nil {
+		if n := inst.StringArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.SymbolArray != nil {
+		if n := inst.SymbolArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.BlobArray != nil {
+		if n := inst.BlobArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U8Array != nil {
+		if n := inst.U8Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U16Array != nil {
+		if n := inst.U16Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U32Array != nil {
+		if n := inst.U32Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U32Set != nil {
+		if n := inst.U32Set.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U64Array != nil {
+		if n := inst.U64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U64Set != nil {
+		if n := inst.U64Set.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.I8Array != nil {
+		if n := inst.I8Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.I16Array != nil {
+		if n := inst.I16Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.I32Array != nil {
+		if n := inst.I32Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.I64Array != nil {
+		if n := inst.I64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.F32Array != nil {
+		if n := inst.F32Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.F64Array != nil {
+		if n := inst.F64Array.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.U32Range != nil {
+		if n := inst.U32Range.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.TimeArray != nil {
+		if n := inst.TimeArray.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Bool != nil {
+		if n := inst.Bool.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

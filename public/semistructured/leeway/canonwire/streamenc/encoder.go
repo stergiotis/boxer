@@ -165,15 +165,15 @@ func NewEncoder(tblDesc *common.TableDesc, ir *common.IntermediateTableRepresent
 		off := 0
 		for g := range slot.Sections {
 			sec := &slot.Sections[g]
-			names := tblDesc.TaggedValuesSections[sec.SectionIdx].ValueColumnNames
-			if len(names) != len(sec.ColumnOrder) {
-				err = eb.Build().Stringer("section", sec.Name).Int("names", len(names)).Int("columns", len(sec.ColumnOrder)).Errorf("streamenc: section names and types disagree in count")
+			cols := tblDesc.TaggedValuesSections[sec.SectionIdx].Columns
+			if len(cols) != len(sec.ColumnOrder) {
+				err = eb.Build().Stringer("section", sec.Name).Int("names", len(cols)).Int("columns", len(sec.ColumnOrder)).Errorf("streamenc: section names and types disagree in count")
 				inst = nil
 				return
 			}
-			binding := &sectionBinding{slot: sb, group: g, keyPos: make(map[naming.StylableName]int, len(names))}
+			binding := &sectionBinding{slot: sb, group: g, keyPos: make(map[naming.StylableName]int, len(cols))}
 			for k, declared := range sec.ColumnOrder {
-				binding.keyPos[names[declared]] = off + k
+				binding.keyPos[cols[declared].Name] = off + k
 			}
 			if _, dup := inst.sections[sec.Name]; dup {
 				err = eb.Build().Stringer("section", sec.Name).Errorf("streamenc: section name is not unique in the table")
@@ -428,7 +428,7 @@ func (inst *Encoder) orderColumns(nCols int, what string) (ok bool) {
 
 // writeView writes one column's value from its Arrow view (ADR-0210 SD3):
 // the scalar form, a definite array of element forms in stored order, or a
-// tag-258 set of the element forms sorted bytewise with duplicates kept.
+// tag-258 set of the distinct element forms sorted bytewise.
 func (inst *Encoder) writeView(cw *runtime.CborWriter, c *colView) {
 	v := &c.v
 	switch v.kind {
@@ -481,15 +481,19 @@ func (inst *Encoder) BeginColumn(colAddr streamreadaccess.PhysicalColumnAddr, na
 	case inst.curSection != nil:
 		binding := inst.curSection
 		if inst.inCoGroup {
-			owners := inst.coGroupColSections[inst.coGroupKey]
-			i := len(inst.cols)
-			if i >= len(owners) {
-				inst.fail(eb.Build().Str("coGroup", string(inst.coGroupKey)).Int("column", i).Errorf("streamenc: more merged columns than the co-section group declares"))
-				return
+			owner := colAddr.SectionName
+			if owner == "" {
+				owners := inst.coGroupColSections[inst.coGroupKey]
+				i := len(inst.cols)
+				if i >= len(owners) {
+					inst.fail(eb.Build().Str("coGroup", string(inst.coGroupKey)).Int("column", i).Errorf("streamenc: more merged columns than the co-section group declares"))
+					return
+				}
+				owner = owners[i]
 			}
-			binding = inst.sections[owners[i]]
+			binding = inst.sections[owner]
 			if binding == nil {
-				inst.fail(eb.Build().Stringer("section", owners[i]).Errorf("streamenc: co-section owner is not in the table description"))
+				inst.fail(eb.Build().Stringer("section", owner).Errorf("streamenc: co-section owner is not in the table description"))
 				return
 			}
 		}

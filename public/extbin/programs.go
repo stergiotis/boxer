@@ -72,7 +72,7 @@ var (
 
 // Version control.
 var (
-	// Git backs the governance tooling (commitdigest, repo, doclint) and repo
+	// Git backs the governance tooling (repo, doclint) and repo
 	// introspection (scctree).
 	Git = Declare(Program{
 		Name:        "git",

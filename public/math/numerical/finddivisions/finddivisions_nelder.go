@@ -64,29 +64,50 @@ func Nelder(fmin, fmax float64, n int, Q []float64) AxisLayout {
 		Q = NelderDefaultQs
 	}
 
+	if n <= 1 || math.IsNaN(fmin) || math.IsNaN(fmax) || math.IsInf(fmin, 0) || math.IsInf(fmax, 0) {
+		return AxisLayout{
+			DataMin:   fmin,
+			DataMax:   fmax,
+			ViewMin:   fmin,
+			ViewMax:   fmax,
+			Algorithm: "Nelder",
+		}
+	}
+
 	if fmin > fmax {
 		fmin, fmax = fmax, fmin
 	}
-	// If range is 0, create an artificial range centered on the value
+	// If range is 0, create an artificial range centered on the value. Scale
+	// the half-width with |fmin| so huge magnitudes still separate fmin/fmax.
 	if fmin == fmax {
-		fmax = fmin + 1.0
-		fmin = fmin - 1.0
+		pad := math.Max(1.0, math.Abs(fmin)*1e-6)
+		fmax = fmin + pad
+		fmin = fmin - pad
 	}
 
 	rn := float64(n - 1)
 	step := (fmax - fmin) / rn
+	if !(step > 0) || math.IsInf(step, 0) {
+		return AxisLayout{
+			DataMin:   fmin,
+			DataMax:   fmax,
+			ViewMin:   fmin,
+			ViewMax:   fmax,
+			Algorithm: "Nelder",
+		}
+	}
 
 	// Normalize step s to be between 1 and 10
 	s := step
 	powerOf10 := 1.0
 
 	// Corresponds to Scheme loop: ((<= s 1) ...)
-	for s <= 1.0 {
+	for s <= 1.0 && !math.IsInf(powerOf10, 0) {
 		s *= 10.0
 		powerOf10 *= 10.0
 	}
 	// Corresponds to Scheme loop: ((< 10 s) ...)
-	for s > 10.0 {
+	for s > 10.0 && powerOf10 > 0 {
 		s /= 10.0
 		powerOf10 /= 10.0
 	}
@@ -106,6 +127,15 @@ func Nelder(fmin, fmax float64, n int, Q []float64) AxisLayout {
 	// Scheme: (step (/ (* step q) s))
 	// Because s was effectively (step * powerOf10), we can just do:
 	step = chosenQ / powerOf10
+	if !(step > 0) || math.IsInf(step, 0) {
+		return AxisLayout{
+			DataMin:   fmin,
+			DataMax:   fmax,
+			ViewMin:   fmin,
+			ViewMax:   fmax,
+			Algorithm: "Nelder",
+		}
+	}
 
 	rangeVal := step * rn
 
@@ -136,33 +166,29 @@ func Nelder(fmin, fmax float64, n int, Q []float64) AxisLayout {
 
 	// Final bounds adjustment
 	// Scheme: (if (or (> fmax 0) (< range (- fmin))) ... )
-	// The scheme code calculates ticks, then pads boundaries by step/2.
-
-	// We replicate the exact logic:
 	var finalMin, finalMax float64
 
 	if fmax > epsilon || rangeVal < (-fmin+epsilon) {
-		// Standard case
 		finalMin = valmin
 		finalMax = valmin + rangeVal
 	} else {
-		// Case where range is entirely negative and far from 0?
 		finalMin = -rangeVal
 		finalMax = 0
 	}
 
-	// The Scheme code returns: values (- valmin (/ step 2)) ...
-	// This adds a half-step padding to the graph bounds.
+	// View bounds include half-step visual padding; ticks sit on the nice
+	// multiples from finalMin to finalMax.
 	r := AxisLayout{
 		DataMin:    fmin,
 		DataMax:    fmax,
 		ViewMin:    finalMin - step/2.0,
 		ViewMax:    finalMax + step/2.0,
 		Step:       step,
+		Lead:       chosenQ,
 		TickLabels: nil,
 		Score:      0,
 		Algorithm:  "Nelder",
 	}
-	r.TickValues = GenerateTicks(r.ViewMin, r.ViewMax, r.Step)
+	r.TickValues = GenerateTicks(finalMin, finalMax, r.Step)
 	return r
 }

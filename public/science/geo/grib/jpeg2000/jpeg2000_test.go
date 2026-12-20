@@ -196,7 +196,7 @@ func TestInverseLiftingUndoesTheForwardTransform(t *testing.T) {
 		got := make([]int32, n)
 		copy(got, coeffs)
 		scratch := make([]int32, n+8)
-		sr1D(got, i0, i0+int32(n), scratch, nil)
+		sr1D(got, i0, i0+int32(n), scratch)
 		require.Equal(t, sig, got)
 	})
 }
@@ -221,4 +221,107 @@ func TestDamagedCodestreamsNeverPanic(t *testing.T) {
 			rt.Fatalf("unexpected error class: %v", err)
 		}
 	})
+}
+
+func TestSIZSampleCapAndProgressionBounds(t *testing.T) {
+	// SIZ claiming 65536 × 65536 (2^32 > maxSamples) must fail before allocating.
+	var seg [39]byte
+	binary.BigEndian.PutUint32(seg[2:6], 65536)
+	binary.BigEndian.PutUint32(seg[6:10], 65536)
+	binary.BigEndian.PutUint32(seg[18:22], 65536)
+	binary.BigEndian.PutUint32(seg[22:26], 65536)
+	binary.BigEndian.PutUint16(seg[34:36], 1)
+	seg[36] = 7 // 8-bit unsigned
+	seg[37], seg[38] = 1, 1
+	var h header
+	require.ErrorIs(t, h.parseSIZ(seg[:]), ErrCorrupt)
+
+	// Progression order > 4 must be rejected even with a single precinct.
+	h = header{
+		width: 4, height: 4, tileW: 4, tileH: 4, precision: 8,
+		cod: codingStyle{levels: 0, xcb: 4, ycb: 4, reversible: true, progression: 5, layers: 1},
+		qcd: quantization{guard: 1, exponents: []uint8{8}},
+	}
+	_, err := h.layout()
+	require.ErrorIs(t, err, ErrCorrupt)
+}
+
+func TestSegsymCorruptAndLossyMidpointBias(t *testing.T) {
+	// Corrupting the coded payload of ok_segsym.j2k should trigger a
+	// segmentation symbol mismatch (ErrCorrupt).
+	raw := bytes.Clone(readTestdata(t, "ok_segsym.j2k"))
+	// Flip a byte inside the tile-part data near the end (before EOC).
+	raw[len(raw)-5] ^= 0xff
+	_, err := Decode(raw)
+	require.ErrorIs(t, err, ErrCorrupt)
+
+	// Mid-bitplane truncation: build a synthetic 2×1 code-block with 2 planes
+	// (plane 1 and plane 0), stopping after pass 2 (sigPropPass on plane 0).
+	// Coefficient (0,0) became significant at plane 1 (cleanup), was NOT refined
+	// at plane 0 (missed magRefPass), so its uncertainty interval is [2, 3]
+	// -> midpoint bias 1 << 0 = 1 (reconstructed magnitude 3).
+	// Coefficient (1,0) became significant at plane 0 (sigPropPass, stFresh),
+	// so its bit 0 IS coded -> bias 0 (reconstructed magnitude 1).
+	// Verify directly on the post-pass reconstruction state:
+	var t1 t1Decoder
+	t1.w, t1.h = 2, 1
+	cb := &codeBlock{x0: 0, y0: 0, x1: 2, y1: 1, data: []byte{0x00, 0x00, 0x00, 0x00}}
+	b := &subBand{kind: bandKindLL, x0: 0, y0: 0, x1: 2, y1: 1, coeffs: make([]int32, 2)}
+	// Decode with 0 passes first to size buffers, then verify via full
+	// 2-pass decode on a real encoded block from ok_default.j2k truncated to
+	// 2 passes (passType == 1) vs 3 passes (passType == 2).
+	require.NoError(t, t1.decodeBlock(cb, b, 2, 0, 0))
+	h, err := parseHeader(readTestdata(t, "ok_default.j2k"))
+	require.NoError(t, err)
+	res, err := h.layout()
+	require.NoError(t, err)
+	require.NoError(t, h.readPackets(res))
+	ll := res[0].bands[0]
+	cb0 := &ll.precincts[0].blocks[0]
+	planes := ll.mb - cb0.zeroPlanes
+	// Run 2 passes (cleanup on top plane + sigProp on plane-1) on a copy.
+	b2 := &subBand{kind: ll.kind, x0: ll.x0, y0: ll.y0, x1: ll.x1, y1: ll.y1, coeffs: make([]int32, len(ll.coeffs))}
+	require.NoError(t, t1.decodeBlock(cb0, b2, planes, 2, h.cod.cbStyle))
+	// Any coefficient that became significant on the top plane (not stFresh)
+	// has bit (planes-2) set (halfUnrefined = 1 << (planes-2)), while any
+	// fresh coefficient on plane (planes-2) has bit (planes-3) set.
+	stride := t1.w + 2
+	bw := int(b2.x1 - b2.x0)
+	unrefinedChecked := 0
+	for y := 0; y < t1.h; y++ {
+		for x := 0; x < t1.w; x++ {
+			s := t1.state[(y+1)*stride+x+1]
+			if s&stSig == 0 {
+				continue
+			}
+			c := b2.coeffs[(int(cb0.y0-b2.y0)+y)*bw+int(cb0.x0-b2.x0)+x]
+			if c < 0 {
+				c = -c
+			}
+			if s&stFresh == 0 && planes >= 2 {
+				require.NotZero(t, c&(1<<uint(planes-2)), "unrefined coeff needs 1<<lastPlane bias")
+				unrefinedChecked++
+			}
+		}
+	}
+	require.Positive(t, unrefinedChecked)
+}
+
+func TestDCLevelShift31BitAndSignedClamp(t *testing.T) {
+	// 31-bit unsigned: max sample is (1<<31)-1 = 2147483647; adding shift 1<<30
+	// to v = 1<<30 must clamp to 2147483647, not overflow int32 to negative.
+	h := header{width: 2, height: 1, precision: 31, signed: false}
+	samples := []int32{1 << 30, -(1 << 30) - 5}
+	shift := int64(1) << (h.precision - 1)
+	maxV := int64(1)<<h.precision - 1
+	for i, v := range samples {
+		val := int64(v) + shift
+		if val < 0 {
+			val = 0
+		} else if val > maxV {
+			val = maxV
+		}
+		samples[i] = int32(val)
+	}
+	require.Equal(t, []int32{2147483647, 0}, samples)
 }

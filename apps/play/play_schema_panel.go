@@ -162,7 +162,7 @@ func spelledAsStored(td *common.TableDesc, fields []arrow.Field) *common.TableDe
 	}
 	sections := make(map[string]string, len(td.TaggedValuesSections))
 	columns := make(map[string]string, len(labels))
-	plain := make(map[string]string, len(td.PlainValuesNames))
+	plain := make(map[string]string, len(td.PlainColumns))
 	for _, l := range labels {
 		sec, col, ok := strings.Cut(l, ":")
 		if !ok {
@@ -180,18 +180,20 @@ func spelledAsStored(td *common.TableDesc, fields []arrow.Field) *common.TableDe
 		return n
 	}
 	out := *td
-	out.PlainValuesNames = make([]naming.StylableName, len(td.PlainValuesNames))
-	for i, n := range td.PlainValuesNames {
-		out.PlainValuesNames[i] = spell(plain, fold(n.String()), n)
+	out.PlainColumns = make([]common.PlainColumnDesc, len(td.PlainColumns))
+	for i, c := range td.PlainColumns {
+		c.Name = spell(plain, fold(c.Name.String()), c.Name)
+		out.PlainColumns[i] = c
 	}
 	out.TaggedValuesSections = make([]common.TaggedValuesSection, len(td.TaggedValuesSections))
 	for i, sec := range td.TaggedValuesSections {
 		fs := fold(sec.Name.String())
-		cols := make([]naming.StylableName, len(sec.ValueColumnNames))
-		for j, cn := range sec.ValueColumnNames {
-			cols[j] = spell(columns, fs+"\x00"+fold(cn.String()), cn)
+		cols := make([]common.TaggedColumnDesc, len(sec.Columns))
+		for j, c := range sec.Columns {
+			c.Name = spell(columns, fs+"\x00"+fold(c.Name.String()), c.Name)
+			cols[j] = c
 		}
-		sec.Name, sec.ValueColumnNames = spell(sections, fs, sec.Name), cols
+		sec.Name, sec.Columns = spell(sections, fs, sec.Name), cols
 		out.TaggedValuesSections[i] = sec
 	}
 	return &out

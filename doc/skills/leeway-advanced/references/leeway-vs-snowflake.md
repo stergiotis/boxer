@@ -129,7 +129,7 @@ For organisations where multiple teams want to layer metadata onto shared data w
 
 ### Semantic and encoding aspects
 
-Leeway exposes ~60 *value aspects* (scale-of-measurement: nominal/ordinal/interval/ratio; feature scaling: min-max/standard/robust; Unicode normalisation forms NFC/NFD/NFKC/NFKD; ID classifications: natural/surrogate/super-natural/content-addressable; lifespan tiers; graph topology vertex/edge/hyperedge; machine-vs-human-generated; encryption/compression flags) and ~24 *encoding aspects* (delta encoding, slowly-changing-float, intra/inter-record low cardinality, compression weight classes, sparse). Tooling reads these to make decisions automatically: an `AspectFeatureScalingMinMax01` column flows directly into an ML pipeline; an `AspectScaleOfMeasurementOrdinal` constrains which statistical operations apply; `AspectIdContentAddressableKey` informs deduplication.
+Leeway exposes *value aspects* (scale-of-measurement: nominal/ordinal/interval/ratio; Unicode normalisation forms NFC/NFD/NFKC/NFKD; ID classifications: natural/surrogate/super-natural/content-addressable; lifespan tiers; graph topology vertex/edge/hyperedge; machine-vs-human-generated; encryption/compression flags) and *encoding aspects* (delta encoding, slowly-changing-float, intra/inter-record low cardinality, compression weight classes, sparse). Tooling reads these to make decisions automatically: an `AspectScaleOfMeasurementOrdinal` constrains which statistical operations apply; `AspectIdContentAddressableKey` informs deduplication.
 
 Auto-shred storage (Snowflake VARIANT, CH JSON v2) provides column-level data types but no structured aspect system describing measurement scale, scaling intent, normalisation form, or ID classification. Snowflake's tag library and CH's column comments / metadata can model some governance flags but neither matches the ~60-aspect Leeway value-aspect surface, and neither propagates aspect information into the storage layer for tooling pickup. Equivalent metadata can be modelled in an external catalog (Atlan, DataHub) but is not first-class to either auto-shred storage and does not propagate into automated downstream tooling without integration work.
 
@@ -244,8 +244,8 @@ These trade-offs are structural, not implementation details. They follow from th
 ## Further reading
 
 - The Leeway protocol: [`doc/skills/leeway-advanced/SKILL.md`](../SKILL.md)
-- Boxer Leeway package source — `boxer/public/semistructured/leeway/` (resolve via `bash scripts/boxer-path.sh`)
-- Membership role classifier: boxer ADR-0007 (`$(boxer-path)/doc/adr/0007-leeway-membership-role-classifier.md`)
-- Card-JSON canonical format: boxer ADR-0018 (`$(boxer-path)/doc/adr/0018-leeway-card-json-canonical-format.md`)
+- Leeway package source: [`public/semistructured/leeway/`](../../../../public/semistructured/leeway/)
+- Membership role: [ADR-0073](../../../adr/0073-leeway-membership-role.md)
+- Canonical record form: [ADR-0201](../../../adr/0201-leeway-canonical-record-form.md)
 - Snowflake VARIANT documentation: https://docs.snowflake.com/
 - ClickHouse documentation: https://clickhouse.com/docs/ (see SQL reference → data types → JSON for the v2 type and its `max_dynamic_paths` / `max_dynamic_types` parameters)

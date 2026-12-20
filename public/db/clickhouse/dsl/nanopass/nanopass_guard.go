@@ -60,7 +60,8 @@ func CheckInputGuards(sql string) error {
 		case c == '\'' || c == '"' || c == '`':
 			i = skipQuoted(sql, i)
 			continue
-		case c == '-' && i+1 < len(sql) && sql[i+1] == '-':
+		case (c == '-' && i+1 < len(sql) && sql[i+1] == '-') ||
+			(c == '/' && i+1 < len(sql) && sql[i+1] == '/'):
 			for i < len(sql) && sql[i] != '\n' {
 				i++
 			}

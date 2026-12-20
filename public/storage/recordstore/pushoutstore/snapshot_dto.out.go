@@ -175,6 +175,7 @@ func snapshotReadRow[
 	snapPushoutGraphAttrs SnapPushoutGraphAttrs,
 	snapPushoutGraphMembs SnapPushoutGraphMembs,
 ) (row Snapshot, present bool, err error) {
+	mandatoryAbsent := false
 	// --- snapApplied. ---
 	var snapAppliedAppliedSlice []string
 	var snapAppliedAppliedCount int
@@ -229,6 +230,11 @@ func snapshotReadRow[
 	if snapPushoutGraphPushoutGraphCount == 1 {
 		row.PushoutGraph = snapPushoutGraphPushoutGraphVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return Snapshot{}, false, nil
 	}
 	return
 }

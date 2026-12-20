@@ -142,10 +142,10 @@ func convertRow[T sampleI](src []T, dst []float64, t imaging.ValueTransform, inv
 	for x, s := range src {
 		v := float64(s)
 		switch {
-		case v != v || (hasInv && v == inv):
+		case v-v != 0 || (hasInv && v == inv):
 			v = nan
 		case !identity:
-			v = v*t.Scale + t.Offset
+			v = finite(v*t.Scale + t.Offset)
 		}
 		dst[x] = v
 	}
@@ -157,12 +157,13 @@ var invalidF32 = float32(math.NaN())
 
 // outputPlane converts band rows of values into a plane of the plan's kind:
 // a value that is not finite, as a float32 or float64, is the invalid NaN,
-// and under [BorderInvalid] so is every sample within the halo of the
-// image's edge, whose neighbourhood reaches outside it.
+// and under [BorderInvalid] (unless the plan leaves invalid samples out) so
+// is every sample within the halo of the image's edge, whose neighbourhood
+// reaches outside it.
 func outputPlane(plan *Plan, y0 int, values []float64) (imaging.Plane, error) {
 	w := plan.Width
 	rows := len(values) / w
-	mask := plan.Border == BorderInvalid && plan.Halo > 0
+	mask := plan.Border == BorderInvalid && plan.Halo > 0 && !plan.LeavesInvalidOut
 	h := plan.Halo
 	edge := func(x, y int) bool {
 		return mask && (x < h || x >= w-h || y < h || y >= plan.Height-h)

@@ -13,14 +13,21 @@ import (
 // trimRangeScan is trimRange as a walk over every span, the reference the
 // bounded walk must agree with.
 func trimRangeScan(spans []Span, r Range) (out Range) {
-	out = r
+	if r.Stop <= r.Start {
+		return Range{Start: r.Start, Stop: r.Start}
+	}
+	found := false
 	for i := range spans {
 		s := spans[i]
 		if s.Stop <= r.Start || s.Start >= r.Stop || !significant(s) {
 			continue
 		}
 		out.Start = max(s.Start, r.Start)
+		found = true
 		break
+	}
+	if !found {
+		return Range{Start: r.Start, Stop: r.Start}
 	}
 	for i := len(spans) - 1; i >= 0; i-- {
 		s := spans[i]

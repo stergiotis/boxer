@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/stergiotis/boxer/public/keelson/runtime/loopback"
+	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 

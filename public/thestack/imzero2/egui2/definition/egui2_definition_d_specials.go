@@ -2,6 +2,7 @@ package definition
 
 import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir/idl"
 )
@@ -365,7 +366,7 @@ func definitionsSpecial() (specials []ir.NodeI) {
 				PlainArg("durSecs", ctabb.F64).
 				Build()).
 			WithApplyCodeClientRust(rustClientCode(`
-			{{EguiContext}}.request_repaint_after(std::time::Duration::from_secs_f64(dur_secs));
+			{{EguiContext}}.request_repaint_after(std::time::Duration::try_from_secs_f64(dur_secs).unwrap_or(std::time::Duration::ZERO));
 `)).Build())
 	// Text measurement — layout `text` in the given font and push the bounding
 	// width to r9_f64 keyed by `measureId`. The Go-side wrapper registers a
@@ -424,6 +425,10 @@ func definitionsSpecial() (specials []ir.NodeI) {
 			self.r9_f64_push(width_measure_id, size.x as f64);
 			self.r9_f64_push(height_measure_id, size.y as f64);
 `)).Build())
+	// captureUiRect / captureUiAvailableRect / captureUiClipRect — snapshot
+	// ui.min_rect(), ui.available_rect_before_wrap(), or ui.clip_rect() into
+	// r21 keyed by seq. No-op when no Ui is in scope.
+	//
 	// captureUiRect — snapshots the current ui.min_rect() into r21 parallel
 	// vectors keyed by seq, so a Go-side caller can read multiple Ui rects
 	// per frame via fetchR21UiRects. Used by the bezier-connector affordance
@@ -443,26 +448,7 @@ func definitionsSpecial() (specials []ir.NodeI) {
 	//   - Within one frame, every captureUiRect appends to r21 without
 	//     dedup; duplicate seqs produce two rows and fetchR21UiRects
 	//     returns both (Go-side last-write-wins in the StateManager map).
-	specials = append(specials,
-		idl.NewProceduralNode("captureUiRect").WithEffect(ir.EffectLocal).
-			AddArguments(idl.NewArgumentsBuilder().
-				PlainArg("seq", ctabb.U64).
-				Build()).
-			WithApplyCodeClientRust(rustClientCode(`
-if {{EguiUiOptionalOuter}}.is_some() {
-    let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-    let r = ui.min_rect();
-    self.r21_ui_rect_seqs.push(seq);
-    self.r21_ui_rect_min_x.push(r.min.x);
-    self.r21_ui_rect_min_y.push(r.min.y);
-    self.r21_ui_rect_max_x.push(r.max.x);
-    self.r21_ui_rect_max_y.push(r.max.y);
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_min_x.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_min_y.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_max_x.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_max_y.len());
-}
-`)).Build())
+	//
 	// captureUiAvailableRect — captureUiRect's sibling for FREE space: it
 	// snapshots ui.available_rect_before_wrap() into the same r21 vectors,
 	// keyed by seq, so one drain (fetchR21UiRects) carries both kinds.
@@ -482,26 +468,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	//     (Go-side last-write-wins if it does not).
 	//   - No-op with no Ui in scope: the seq stays absent from the drain, so a
 	//     reader sees ok=false rather than a zero rect.
-	specials = append(specials,
-		idl.NewProceduralNode("captureUiAvailableRect").WithEffect(ir.EffectLocal).
-			AddArguments(idl.NewArgumentsBuilder().
-				PlainArg("seq", ctabb.U64).
-				Build()).
-			WithApplyCodeClientRust(rustClientCode(`
-if {{EguiUiOptionalOuter}}.is_some() {
-    let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-    let r = ui.available_rect_before_wrap();
-    self.r21_ui_rect_seqs.push(seq);
-    self.r21_ui_rect_min_x.push(r.min.x);
-    self.r21_ui_rect_min_y.push(r.min.y);
-    self.r21_ui_rect_max_x.push(r.max.x);
-    self.r21_ui_rect_max_y.push(r.max.y);
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_min_x.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_min_y.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_max_x.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_max_y.len());
-}
-`)).Build())
+	//
 	// captureUiClipRect — the third r21 rect: ui.clip_rect(), the part of
 	// the Ui that is drawn. Inside a scroll area that is the visible
 	// viewport, where available_rect_before_wrap is shifted by the scroll
@@ -510,26 +477,22 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	// takes (ADR-0281). Shares r21 and its caveats with captureUiRect: one
 	// seq names one kind of rect, and with no Ui in scope the seq stays
 	// absent from the drain.
-	specials = append(specials,
-		idl.NewProceduralNode("captureUiClipRect").WithEffect(ir.EffectLocal).
+	captureUiRectNode := func(name string, rectExpr string) ir.NodeI {
+		return idl.NewProceduralNode(naming.StylableName(name)).WithEffect(ir.EffectLocal).
 			AddArguments(idl.NewArgumentsBuilder().
 				PlainArg("seq", ctabb.U64).
 				Build()).
 			WithApplyCodeClientRust(rustClientCode(`
-if {{EguiUiOptionalOuter}}.is_some() {
-    let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-    let r = ui.clip_rect();
-    self.r21_ui_rect_seqs.push(seq);
-    self.r21_ui_rect_min_x.push(r.min.x);
-    self.r21_ui_rect_min_y.push(r.min.y);
-    self.r21_ui_rect_max_x.push(r.max.x);
-    self.r21_ui_rect_max_y.push(r.max.y);
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_min_x.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_min_y.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_max_x.len());
-    debug_assert_eq!(self.r21_ui_rect_seqs.len(), self.r21_ui_rect_max_y.len());
+if let Some(ui) = {{EguiUiOptionalOuter}}.as_mut() {
+    self.r21_ui_rect_push(seq, ui.` + rectExpr + `);
 }
-`)).Build())
+`)).Build()
+	}
+	specials = append(specials,
+		captureUiRectNode("captureUiRect", "min_rect()"),
+		captureUiRectNode("captureUiAvailableRect", "available_rect_before_wrap()"),
+		captureUiRectNode("captureUiClipRect", "clip_rect()"),
+	)
 	// paintAbsoluteOverlay — drains paint_cmds into an Order::Foreground
 	// viewport-absolute painter that sits above every egui::Window. Use
 	// when a connector / annotation / debug-overlay needs to cross window

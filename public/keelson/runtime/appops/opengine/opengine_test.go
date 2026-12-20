@@ -498,3 +498,52 @@ func TestUndoWithoutRestoreLeavesTheResource(t *testing.T) {
 	st, _ := h.eng.UndoStatus(id)
 	assert.Contains(t, st, "cannot restore")
 }
+
+func TestQueryHonoursContextCancellation(t *testing.T) {
+	set := editorSet()
+	eng := New(context.Background(), set.Catalog(), set.Bind(&editor{text: "start"}))
+	eng.queryWait = 5 * time.Second
+	eng.BeginFrame()
+	eng.ApplyQueued()
+	eng.TakeSnapshot()
+	eng.EndFrame()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan opwire.Outcome, 1)
+	go func() { done <- eng.Submit(ctx, "get_text", opwire.CallRequest{CallId: "q-cancel"}) }()
+	require.Eventually(t, eng.Busy, time.Second, time.Millisecond)
+	cancel()
+	select {
+	case out := <-done:
+		assert.Equal(t, opwire.PhaseRefused, out.Phase)
+	case <-time.After(time.Second):
+		t.Fatal("awaitView ignored context cancellation")
+	}
+	assert.False(t, eng.Busy())
+}
+
+func TestApplyQueuedDoesNotRaceWithCancel(t *testing.T) {
+	h := newHarness(t)
+	_, rev := h.read()
+	out := h.call("set_text", setTextArgs{Text: "agent"}, map[string]uint64{"text": rev})
+	require.Equal(t, opwire.PhaseAccepted, out.Phase)
+	id := string(rune('a' + h.n))
+
+	// Run ApplyQueued and Cancel concurrently under -race; either Cancel wins
+	// before ApplyQueued picks it up, or ApplyQueued runs it and Cancel sees a non-cancelled phase.
+	var cancelOut opwire.Outcome
+	var found bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cancelOut, found = h.eng.Cancel(id)
+	}()
+	h.frame(nil)
+	<-done
+	require.True(t, found)
+	if cancelOut.Phase == opwire.PhaseCancelled {
+		assert.Equal(t, "start", h.ed.text, "if Cancel withdrew the call, ApplyQueued must not have mutated state")
+	} else {
+		assert.Equal(t, "agent", h.ed.text, "if ApplyQueued won, state must be mutated")
+	}
+}

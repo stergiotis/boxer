@@ -1,13 +1,11 @@
-//! Headless render host (ADR-0024 SD2, Phase 1).
+//! Headless render host (ADR-0024 SD2, ADR-0205).
 //!
-//! Drives the FFFI2 interpreter against a hand-rolled `egui::Context` +
-//! `egui_wgpu::Renderer` loop instead of eframe: wgpu Instance/Device/Queue
-//! without a Surface, an offscreen BGRA texture
-//! (`RENDER_ATTACHMENT | COPY_SRC`), per-frame GPU→CPU readback through a
-//! 256-byte-row-aligned staging buffer, and a [`FrameSink`] consuming the
-//! resulting tightly-packed BGRA frames. eframe's other responsibilities
-//! (`HiDPI`, multi-monitor, persistence, viewport lifecycle) are non-issues
-//! server-side and are not re-implemented.
+//! Drives the FFFI2 interpreter against a hand-rolled `egui::Context` loop
+//! instead of eframe: eframe's desktop responsibilities (`HiDPI`, multi-monitor,
+//! persistence, viewport lifecycle) are non-issues server-side and are not
+//! re-implemented. Under `headless_soft`, frames are rasterized on the CPU via
+//! the vendored `egui_software_backend` into tightly-packed BGRA buffers and
+//! passed to a [`FrameSink`].
 //!
 //! Sinks: PNG dumps (verification), the ffmpeg encoder to a file
 //! ([`crate::imzero2::encoderpipe`], SD3), and the WebSocket carrier with
@@ -15,15 +13,13 @@
 //! The interpreter and all context setup are shared verbatim with the
 //! desktop host via [`apphost::init_common`].
 //!
-//! Feature split (ADR-0128 M3): wgpu — the offscreen renderer plus the
-//! GPU→CPU readback — is gated behind `headless_wgpu`. The bare `headless`
-//! build is the lean appliance host (SD6): the carrier, the FFFI2 interpreter,
-//! and the mesh draw-stream lane only — `ctx.run` + `ctx.tessellate` +
-//! serialize, no GPU, no ffmpeg. The PNG dump, the `H264_OUT` file sink, the
-//! video-encode probe, and every video codec live under `headless_raster` — so
-//! they are present in the CPU-rasterized `headless_soft` host too, not only
-//! under wgpu; the bare `headless` build offers just the mesh lane, so those env
-//! vars are inert there.
+//! Feature split (ADR-0128 M3, ADR-0205): the bare `headless` build is the
+//! lean appliance host (SD6): the carrier, the FFFI2 interpreter, and the mesh
+//! draw-stream lane only — `ctx.run` + `ctx.tessellate` + serialize, no GPU,
+//! no ffmpeg. The PNG dump, the `H264_OUT` file sink, the video-encode probe,
+//! and every video codec live under `headless_raster` (enabled by
+//! `headless_soft`); the bare `headless` build offers just the mesh lane, so
+//! those env vars are inert there.
 //!
 //! Configuration rides env vars (precedent: `IMZERO2_RENDER_CADENCE`,
 //! `IMZERO2_SCREENSHOT_DIR` — the Go launcher inherits its environment to
@@ -82,24 +78,6 @@ use crate::imzero2::wscarrier::{InputItem, WsCarrier};
 
 #[derive(thiserror::Error, Debug)]
 pub enum HeadlessError {
-    #[cfg(feature = "headless_wgpu")]
-    #[error("no wgpu adapter available: {0}")]
-    Adapter(#[from] wgpu::RequestAdapterError),
-    #[cfg(feature = "headless_wgpu")]
-    #[error("wgpu device request failed: {0}")]
-    Device(#[from] wgpu::RequestDeviceError),
-    #[cfg(feature = "headless_wgpu")]
-    #[error("wgpu poll failed: {0}")]
-    Poll(#[from] wgpu::PollError),
-    #[cfg(feature = "headless_wgpu")]
-    #[error("readback buffer mapping failed: {0}")]
-    BufferMap(#[from] wgpu::BufferAsyncError),
-    #[cfg(feature = "headless_wgpu")]
-    #[error("readback buffer view failed: {0}")]
-    BufferView(#[from] wgpu::MapRangeError),
-    #[cfg(feature = "headless_wgpu")]
-    #[error("readback channel closed before map completed")]
-    MapChannelClosed,
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -307,54 +285,9 @@ fn build_video_caps(
     out
 }
 
-/// Offscreen wgpu state: device/queue, render target, the reused staging
-/// buffer for readback, and the egui renderer.
-#[cfg(feature = "headless_wgpu")]
-struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    renderer: egui_wgpu::Renderer,
-    readback: wgpu::Buffer,
-    extent: wgpu::Extent3d,
-    unpadded_bytes_per_row: u32,
-    padded_bytes_per_row: u32,
-    max_texture_side: usize,
-    /// The device's largest buffer, which sizes the paint budget (ADR-0338).
-    max_buffer_size: u64,
-    /// Physical size + scale handed to `egui_wgpu` each frame. Held here
-    /// rather than beside the loop so that both rasterizers present the same
-    /// surface behind [`Raster`] — the CPU one has no equivalent type.
-    screen: egui_wgpu::ScreenDescriptor,
-}
-
-/// The rasterizer this build uses. Both alternatives expose the same inherent
-/// surface, and `run_main_loop` is written against exactly that:
-///
-/// - `new(width_px, height_px, pixels_per_point) -> Result<Self, HeadlessError>`
-/// - `max_texture_side: usize` — the ceiling `clamp_resize` applies
-/// - `resize(width_px, height_px, pixels_per_point)`
-/// - `render_and_readback(&clipped, &textures_delta, &mut frame)` — tightly-
-///   packed sRGB BGRA. Takes an already-tessellated pass, so tessellation is
-///   the caller's cost and stays out of the host-to-host comparison.
-/// - `apply_textures_only(&textures_delta)` — deltas only, for frames nobody
-///   consumes
-///
-/// Deliberately an alias rather than a trait: the choice is made at compile
-/// time by a feature, so a trait would buy dynamic dispatch nobody uses and
-/// force both hosts into the graph to name it.
-///
-/// The two are alternatives, and the build scripts each pass exactly one. A
-/// build carrying both (`--all-features`, or docs.rs) resolves to the GPU one
-/// — a precedence, not an error, mirroring how `main.rs` resolves
-/// `desktop/headless/headless_svg` when several are compiled in. There is no
-/// runtime switch to go with it: unlike those three, the choice here is what
-/// is in the dependency graph, and the point of `headless_soft` is a build
-/// where wgpu is absent.
-#[cfg(feature = "headless_wgpu")]
-type Raster = Gpu;
-#[cfg(all(feature = "headless_soft", not(feature = "headless_wgpu")))]
+/// The rasterizer this build uses (`headless_soft`, CPU-rasterized via
+/// `egui_software_backend`).
+#[cfg(feature = "headless_soft")]
 type Raster = crate::imzero2::softraster::Soft;
 
 /// Per-frame cost of producing one BGRA frame in host memory, sampled at the
@@ -474,11 +407,7 @@ impl RasterStats {
         let tess_p50 = *self.tess_us.get(tn / 2).unwrap_or(&0);
         let tess_mean = self.tess_us.iter().map(|&v| v as u64).sum::<u64>() as f64 / tn as f64;
         tracing::info!(
-            backend = if cfg!(feature = "headless_wgpu") {
-                "wgpu"
-            } else {
-                "cpu"
-            },
+            backend = "cpu",
             frames = n,
             width_px,
             height_px,
@@ -494,253 +423,6 @@ impl RasterStats {
             tris = self.last_tris,
             "raster stats (per frame: rasterize, then tessellate separately)"
         );
-    }
-}
-
-/// Render target format. `Bgra8Unorm` matches the common native surface
-/// format (`egui_wgpu` selects its gamma-aware shader path from it), so the
-/// readback bytes are sRGB-encoded BGRA — exactly what both the PNG dump
-/// and the future `rawvideo -pix_fmt bgra` encoder input (ADR-0024 SD3)
-/// expect.
-#[cfg(feature = "headless_wgpu")]
-const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
-
-#[cfg(feature = "headless_wgpu")]
-fn init_gpu(width_px: u32, height_px: u32, pixels_per_point: f32) -> Result<Gpu, HeadlessError> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::from_env()
-            .unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL),
-        flags: wgpu::InstanceFlags::from_build_config().with_env(),
-        backend_options: wgpu::BackendOptions::from_env_or_default(),
-        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-        // No display handle: headless offscreen rendering needs none (and
-        // having none is what keeps winit out of this build).
-        display: None,
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference:
-            wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance),
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))?;
-    let info = adapter.get_info();
-    tracing::info!(name=%info.name, backend=?info.backend, device_type=?info.device_type, "headless wgpu adapter");
-    // The largest buffer the adapter allows, rather than wgpu's 256 MiB
-    // default: egui-wgpu holds a frame's vertices in one buffer, and the paint
-    // budget (ADR-0338) is sized from whatever the device ends up with.
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("imzero2_headless"),
-        required_limits: wgpu::Limits {
-            max_buffer_size: adapter.limits().max_buffer_size,
-            ..Default::default()
-        },
-        ..Default::default()
-    }))?;
-    let extent = wgpu::Extent3d {
-        width: width_px,
-        height: height_px,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("imzero2_headless_target"),
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: TARGET_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let renderer = egui_wgpu::Renderer::new(
-        &device,
-        TARGET_FORMAT,
-        egui_wgpu::RendererOptions {
-            // Dithering exists to hide banding on a directly-viewed
-            // display; here the frames feed a video encoder, where the
-            // sub-quantization noise only adds bitrate and re-encode
-            // shimmer on gradients (window shadows). The desktop host
-            // keeps eframe's default (on).
-            dithering: false,
-            ..Default::default()
-        },
-    );
-    let unpadded_bytes_per_row = width_px * 4;
-    let padded_bytes_per_row =
-        wgpu::util::align_to(unpadded_bytes_per_row, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("imzero2_headless_readback"),
-        size: padded_bytes_per_row as u64 * height_px as u64,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let max_texture_side = device.limits().max_texture_dimension_2d as usize;
-    let max_buffer_size = device.limits().max_buffer_size;
-    Ok(Gpu {
-        device,
-        queue,
-        texture,
-        view,
-        renderer,
-        readback,
-        extent,
-        unpadded_bytes_per_row,
-        padded_bytes_per_row,
-        max_texture_side,
-        max_buffer_size,
-        screen: egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [width_px, height_px],
-            pixels_per_point,
-        },
-    })
-}
-
-#[cfg(feature = "headless_wgpu")]
-impl Gpu {
-    /// Mirrors `Soft::new` so the call site reads the same under either host.
-    fn new(width_px: u32, height_px: u32, pixels_per_point: f32) -> Result<Self, HeadlessError> {
-        init_gpu(width_px, height_px, pixels_per_point)
-    }
-
-    /// Consume a pass's texture deltas without rendering. Used when no
-    /// sink wants pixels (no viewer, no dump): deltas are incremental, so
-    /// dropping them would permanently corrupt the renderer's texture
-    /// state for a viewer that connects later; the render pass and the
-    /// readback are the only parts that can be skipped.
-    fn apply_textures_only(&mut self, textures_delta: &egui::TexturesDelta) {
-        for (id, deltas) in &textures_delta.set {
-            for delta in deltas {
-                self.renderer.update_texture(&self.device, &self.queue, *id, delta);
-            }
-        }
-        for id in &textures_delta.free {
-            self.renderer.free_texture(id);
-        }
-    }
-
-    /// Recreate the offscreen target and staging buffer at a new physical
-    /// size (viewport resize). Device, queue and the egui renderer carry
-    /// over — the renderer is size-agnostic (the per-frame
-    /// `ScreenDescriptor` carries dimensions) and its texture cache
-    /// survives, so only the attachments are rebuilt.
-    fn resize(&mut self, width_px: u32, height_px: u32, pixels_per_point: f32) {
-        self.screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [width_px, height_px],
-            pixels_per_point,
-        };
-        self.extent = wgpu::Extent3d {
-            width: width_px,
-            height: height_px,
-            depth_or_array_layers: 1,
-        };
-        self.texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("imzero2_headless_target"),
-            size: self.extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        self.view = self.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.unpadded_bytes_per_row = width_px * 4;
-        self.padded_bytes_per_row = wgpu::util::align_to(
-            self.unpadded_bytes_per_row,
-            wgpu::COPY_BYTES_PER_ROW_ALIGNMENT,
-        );
-        self.readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("imzero2_headless_readback"),
-            size: self.padded_bytes_per_row as u64 * height_px as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-    }
-
-    /// Render one already-tessellated pass into the offscreen target, copy it
-    /// to the staging buffer, and read it back as tightly-packed BGRA into
-    /// `frame` (reused across calls). Tessellation happens in the caller: it
-    /// is identical work under either host, and keeping it out of here is what
-    /// makes the two directly comparable (`IMZERO2_HEADLESS_RASTER_STATS`).
-    fn render_and_readback(
-        &mut self,
-        clipped: &[egui::ClippedPrimitive],
-        textures_delta: &egui::TexturesDelta,
-        frame: &mut Vec<u8>,
-    ) -> Result<(), HeadlessError> {
-        for (id, deltas) in &textures_delta.set {
-            for delta in deltas {
-                self.renderer.update_texture(&self.device, &self.queue, *id, delta);
-            }
-        }
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("imzero2_headless_encoder"),
-        });
-        let user_cmds = self.renderer.update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            clipped,
-            &self.screen,
-        );
-        {
-            let mut pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("imzero2_headless_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &self.view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                        depth_slice: None,
-                    })],
-                    depth_stencil_attachment: None,
-                    occlusion_query_set: None,
-                    timestamp_writes: None,
-                    multiview_mask: None,
-                })
-                .forget_lifetime();
-            self.renderer.render(&mut pass, clipped, &self.screen);
-        }
-        encoder.copy_texture_to_buffer(
-            self.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.padded_bytes_per_row),
-                    rows_per_image: None,
-                },
-            },
-            self.extent,
-        );
-        for id in &textures_delta.free {
-            self.renderer.free_texture(id);
-        }
-        self.queue.submit(user_cmds.into_iter().chain([encoder.finish()]));
-
-        let slice = self.readback.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        rx.recv().map_err(|_e| HeadlessError::MapChannelClosed)??;
-        {
-            let data = slice.get_mapped_range()?;
-            frame.clear();
-            frame.reserve(self.unpadded_bytes_per_row as usize * self.extent.height as usize);
-            for padded_row in data.chunks(self.padded_bytes_per_row as usize) {
-                let row =
-                    padded_row.get(..self.unpadded_bytes_per_row as usize).unwrap_or(padded_row);
-                frame.extend_from_slice(row);
-            }
-        }
-        self.readback.unmap();
-        Ok(())
     }
 }
 
@@ -930,9 +612,9 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         "headless host up and running (ADR-0024 Phase 1)"
     );
 
-    // The rasterizer — pixel builds only (`headless_wgpu` offscreen on the GPU,
-    // or `headless_soft` on the CPU). The lean (ADR-0128 SD6) build has
-    // neither: it tessellates and serializes the mesh lane instead.
+    // The rasterizer — pixel builds only (`headless_soft` on the CPU).
+    // The lean (ADR-0128 SD6) build has none: it tessellates and serializes
+    // the mesh lane instead.
     #[cfg(feature = "headless_raster")]
     let mut raster = Raster::new(width_px, height_px, ppp)?;
     #[cfg(not(feature = "headless_raster"))]
@@ -940,8 +622,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
         "mesh-only appliance host (no-raster build, ADR-0128 SD6): the draw-stream lane is the only \
          codec; video codecs, PNG dump (IMZERO2_HEADLESS_DUMP_DIR), and H264_OUT are unavailable here"
     );
-    // A wgpu device reports a max texture side; the CPU host and the lean build
-    // clamp resizes to a conservative WebGL2 MAX_TEXTURE_SIZE floor instead.
+    // Clamp resizes to a conservative WebGL2 MAX_TEXTURE_SIZE floor.
     #[cfg(feature = "headless_raster")]
     let max_texture_side = raster.max_texture_side;
     #[cfg(not(feature = "headless_raster"))]
@@ -959,8 +640,6 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
     fffi.set_capture_raster(Box::new(
         crate::imzero2::captureraster::SoftCaptureRaster::default(),
     ));
-    #[cfg(feature = "headless_wgpu")]
-    fffi.set_paint_max_buffer_size(raster.max_buffer_size);
     let mut cadence = if reactive {
         Cadence::Reactive
     } else {
@@ -1266,6 +945,7 @@ pub fn run_main_loop(config: AppConfig) -> Result<(), HeadlessError> {
                 ]);
             } else {
                 fffi.set_video_capabilities(&[]);
+                fffi.set_video_stream_info(&[]);
             }
         }
         // ADR-0154 SD4: a capture request is taken before the pass, so that an

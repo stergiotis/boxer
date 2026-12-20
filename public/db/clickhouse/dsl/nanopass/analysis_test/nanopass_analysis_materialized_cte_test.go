@@ -1,6 +1,7 @@
 package analysis_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,7 +61,8 @@ func TestMaterializedCTEBodyIsClassified(t *testing.T) {
 }
 
 // The marker takes a query and nothing else: a write in its parentheses
-// does not parse, and the statement has the closed class and no proven kind.
+// does not parse, and the statement has the closed class and no proven kind,
+// except that an INTO OUTFILE is recognised as the write it is.
 // Under the INSERT wrapper a statement with a marked definition is the
 // write it was.
 func TestMaterializedCTEHoldsNoWrite(t *testing.T) {
@@ -73,7 +75,11 @@ func TestMaterializedCTEHoldsNoWrite(t *testing.T) {
 	} {
 		_, err := nanopass.Parse(sql)
 		assert.Error(t, err, sql)
-		assert.Equal(t, analysis.KindUnknown, analysis.ClassifyStatementKind(sql), sql)
+		kind := analysis.KindUnknown
+		if strings.Contains(sql, "INTO OUTFILE") {
+			kind = analysis.KindMutating
+		}
+		assert.Equal(t, kind, analysis.ClassifyStatementKind(sql), sql)
 		c := analysis.Classify(sql, "")
 		assert.False(t, c.Parsed, sql)
 		assert.Equal(t, analysis.QuerySecurityMutating, c.Security, sql)

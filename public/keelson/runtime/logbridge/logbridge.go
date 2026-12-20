@@ -122,7 +122,6 @@ type Sink struct {
 	ring      []factsstore.LogRow
 	head      int
 	count     int
-	notFull   *sync.Cond
 	wakeFlush chan struct{}
 
 	dropped   atomic.Uint64
@@ -179,7 +178,6 @@ func NewSink(ctx context.Context, store factsstore.FactsStoreI, cfg Config) (ins
 		doneCh:    make(chan struct{}),
 	}
 	inst.runCtx, inst.stopRun = context.WithCancel(ctx)
-	inst.notFull = sync.NewCond(&inst.mu)
 	go inst.flushLoop()
 	return
 }
@@ -310,7 +308,12 @@ func (inst *Sink) Close(ctx context.Context) (err error) {
 	case <-inst.doneCh:
 	case <-ctx.Done():
 		inst.stopRun()
-		<-inst.doneCh
+		grace := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-inst.doneCh:
+		case <-grace.C:
+		}
+		grace.Stop()
 		err = ctx.Err()
 	}
 	inst.stopRun()

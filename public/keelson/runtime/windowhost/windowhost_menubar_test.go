@@ -62,8 +62,7 @@ func (inst *fakeAgentChrome) RenderDialogs(*c.WidgetIdStack) bool { return false
 func TestWindowMenuCarriesTheAgentsStatusAndItems(t *testing.T) {
 	svg, pause := windowSvgButton, windowPauseButton
 	t.Cleanup(func() { windowSvgButton, windowPauseButton = svg, pause })
-	take, reset := egui2test.InstallTracing()
-	t.Cleanup(reset)
+	t.Cleanup(egui2test.Install())
 	reg := app.NewRegistry()
 	require.NoError(t, reg.Register(&panickyApp{manifest: mkManifest("test.panicky")}))
 	h := NewInst(t.Context(), reg, zerolog.Nop())
@@ -83,6 +82,9 @@ func TestWindowMenuCarriesTheAgentsStatusAndItems(t *testing.T) {
 		{"nothing to draw", false, &fakeAgentChrome{}, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Per case: the capture belongs to the goroutine that installs it.
+			take, reset := egui2test.InstallTracing()
+			defer reset()
 			windowSvgButton, windowPauseButton = tc.hostItems, tc.hostItems
 			h.agentChrome = nil
 			if tc.chrome != nil {

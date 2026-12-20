@@ -286,9 +286,9 @@ func WriteTree(w io.Writer, view TreeView) (err error) {
 	return err
 }
 
-// nodeRecord is one line of [WriteTreeJSONL]. Field names are the ones a step
-// uses where the two overlap.
-type nodeRecord struct {
+// TreeNodeRecord is one line of [WriteTreeJSONL]. Field names are the ones a
+// step uses where the two overlap.
+type TreeNodeRecord struct {
 	ID    uint64  `json:"id"`
 	Role  string  `json:"role"`
 	Name  string  `json:"name"`
@@ -311,7 +311,7 @@ func WriteTreeJSONL(w io.Writer, view TreeView) (err error) {
 	for i, n := range view.Nodes {
 		cx, cy := Center(n)
 		var b []byte
-		b, err = json.Marshal(nodeRecord{
+		b, err = json.Marshal(TreeNodeRecord{
 			ID: n.GetId(), Role: n.GetRole(), Name: n.GetName(), Value: n.GetValue(),
 			CX: cx, CY: cy, X: n.GetX(), Y: n.GetY(), W: n.GetW(), H: n.GetH(),
 			Flags: n.GetFlags(), Depth: view.Depth[i],

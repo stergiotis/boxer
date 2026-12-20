@@ -38,9 +38,13 @@ type Driver struct {
 }
 
 // PhysicalColumnAddr identifies a physical Arrow column.
+// SectionName names the owning tagged section (empty for plain columns),
+// allowing sinks to attribute columns inside co-section groups without
+// re-walking the IR.
 type PhysicalColumnAddr struct {
 	Index          int
 	FullColumnName string
+	SectionName    naming.StylableName
 }
 
 // SinkI is the semantic canvas driven by the Driver.

@@ -394,4 +394,3 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0281](./0281-window-captures-through-one-policy-enforcement-point.md) — the capture service and the replay; §SD1, §SD3, §SD5, §SD7.
 - [ADR-0415](./0415-minted-documents-one-book-registry-one-reference-one-window-grammar.md) (proposed) — §SD7, the doors of the notebook window.
 - [ADR-0317](./0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md) — §SD4 and §SD6, plaintext leaving by a file.
-- [How to serve imzero2 views as SVG over HTTP](../howto/imzero2-svg-over-http.md) — the GPU-less host and what the exporter does not translate.

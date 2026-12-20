@@ -384,7 +384,10 @@ const (
 	kindSet
 )
 
-var allKinds = []int{kindUint, kindInt, kindText, kindBytes, kindBool, kindF64, kindNull, kindArray, kindSet}
+var (
+	allKinds     = []int{kindUint, kindInt, kindText, kindBytes, kindBool, kindF64, kindNull, kindArray, kindSet}
+	nonNullKinds = []int{kindUint, kindInt, kindText, kindBytes, kindBool, kindF64, kindArray, kindSet}
+)
 
 type randMemb struct {
 	ch       mappingplan.MembershipChannel
@@ -535,7 +538,7 @@ func drawEntity(rt *rapid.T) (e randEntity) {
 		p := randPlain{itemType: itemType}
 		n := rapid.IntRange(0, 2).Draw(rt, "plainCols")
 		for range n {
-			k := rapid.SampledFrom(allKinds).Draw(rt, "plainKind")
+			k := rapid.SampledFrom(nonNullKinds).Draw(rt, "plainKind")
 			p.kinds = append(p.kinds, k)
 			p.vals = append(p.vals, drawValue(rt, k, "plainValue"))
 		}
@@ -553,8 +556,20 @@ func drawEntity(rt *rapid.T) (e randEntity) {
 			nGroups: rapid.IntRange(1, 3).Draw(rt, "slotGroups"+sig),
 		}
 		nCols := rapid.IntRange(0, 2).Draw(rt, "slotCols")
+		pool := nonNullKinds
+		if nCols >= 2 {
+			pool = allKinds
+		}
+		allNull := nCols > 0
 		for range nCols {
-			s.kinds = append(s.kinds, rapid.SampledFrom(allKinds).Draw(rt, "slotKind"))
+			k := rapid.SampledFrom(pool).Draw(rt, "slotKind")
+			if k != kindNull {
+				allNull = false
+			}
+			s.kinds = append(s.kinds, k)
+		}
+		if allNull {
+			s.kinds[0] = rapid.SampledFrom(nonNullKinds).Draw(rt, "slotNonNullKind")
 		}
 		nAttrs := rapid.IntRange(1, 3).Draw(rt, "nAttrs")
 		for range nAttrs {

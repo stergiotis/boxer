@@ -1179,3 +1179,42 @@ func TestASessionHeaderThatCannotBeSentIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, ErrSessionHeader)
 	assert.Contains(t, err.Error(), "BOXER_LLM_SESSION_HEADER")
 }
+
+// A caller that gave up leaves the bus's handler running. Close waits for the
+// reply that handler is sending, and a request after it is dropped.
+func TestCloseWaitsForAHandlerStillReplying(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	svc, err := NewService(context.Background(), bus, zerolog.Nop(), localCfg(&fakeProvider{}))
+	require.NoError(t, err)
+	t.Cleanup(svc.Close)
+	replying, release := make(chan struct{}), make(chan struct{})
+	var replies atomic.Int32
+	inbox, unsubscribe, err := bus.NewClient(appId, nil).SubscribeInbox(func(*app.Msg) {
+		if replies.Add(1) == 1 {
+			close(replying)
+			<-release
+		}
+	})
+	require.NoError(t, err)
+	defer unsubscribe()
+
+	handle := svc.whileOpen(svc.handleRequest)
+	ask := &app.Msg{Subject: SubjectDescribe, Reply: inbox, Sender: appId}
+	go handle(ask)
+	<-replying
+	closed := make(chan struct{})
+	go func() { svc.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Error("Close returned while a handler was still replying")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after the handler had")
+	}
+	handle(ask)
+	assert.EqualValues(t, 1, replies.Load(), "a request after Close is not answered")
+}

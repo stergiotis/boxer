@@ -90,11 +90,17 @@ func NewMembershipPackEventsShared1F64() (inst *MembershipPackEventsShared1) {
 func (inst *MembershipPackEventsShared1) Release() {
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatim)
 	runtime.ReleaseIfNotNil(inst.ValueLowCardVerbatimElements)
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Release()
+	}
 }
 
 func (inst *MembershipPackEventsShared1) Reset() {
 	inst.ValueLowCardVerbatim = nil
 	inst.ValueLowCardVerbatimElements = nil
+	if inst.AccelLowCardVerbatim != nil {
+		inst.AccelLowCardVerbatim.Reset()
+	}
 }
 
 func (inst *MembershipPackEventsShared1) LoadFromRecord(rec runtime.RecordI) (err error) {
@@ -447,11 +453,17 @@ func (inst *ReadAccessEventsPlainEntityTimestampAttributes) GetAttrValueTs(entit
 // ./public/semistructured/leeway/readaccess/lw_ra_generator.go
 
 func (inst *ReadAccessEventsTaggedSymbolAttributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
 }
 func (inst *ReadAccessEventsTaggedF64Attributes) GetNumberOfAttributes(entityIdx runtime.EntityIdx) (nAttributes int64) {
+	if inst.ValueValue == nil {
+		return
+	}
 	b, e := inst.ValueValue.ValueOffsets(int(entityIdx))
 	nAttributes = e - b
 	return
@@ -749,7 +761,24 @@ var _ runtime.ColumnIndexHandlingI = (*ReadAccessEvents)(nil)
 
 func (inst *ReadAccessEvents) GetNumberOfEntities() (nEntities int) {
 	if inst.EntityId != nil {
-		nEntities = inst.EntityId.Len()
+		if n := inst.EntityId.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.EntityTimestamp != nil {
+		if n := inst.EntityTimestamp.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.Symbol != nil {
+		if n := inst.Symbol.Len(); n > 0 {
+			return n
+		}
+	}
+	if inst.F64 != nil {
+		if n := inst.F64.Len(); n > 0 {
+			return n
+		}
 	}
 	return
 }

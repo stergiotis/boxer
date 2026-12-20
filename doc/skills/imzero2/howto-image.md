@@ -46,8 +46,7 @@ Rust side; Go decodes everything).
    `contentVersion` on each change. Note: pass `[]uint32{}` (empty,
    **not** `nil`) for the placeholder case — the FFFI2 nil-sentinel maps
    `nil` slices to `0xFFFFFFFF` length, which the Rust reader treats as
-   four billion bytes. See the project memory entry "FFFI2 nil slice
-   sentinel is asymmetric".
+   four billion bytes.
 
 2. **Skip re-shipping pixels when nothing changed.** Hold an
    `ImageVersionTracker[K]` next to the asset and ask it which slice to

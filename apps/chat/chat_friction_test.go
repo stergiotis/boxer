@@ -1,15 +1,19 @@
 package chat
 
 import (
+	"context"
 	"encoding/json/v2"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/config/env/envtest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -182,4 +186,39 @@ func TestCiteRestsOnARunsResultButNotOnAWrite(t *testing.T) {
 	assert.Equal(t, verdictHeld, out.Assertions[0].Outcome, out.Assertions[0].Reason)
 	assert.Equal(t, verdictUnchecked, out.Assertions[1].Outcome)
 	assert.Contains(t, out.Assertions[1].Reason, "not a read of a result")
+}
+
+// recordedIntents accepts every call and keeps the keys it was asked about.
+type recordedIntents struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (inst *recordedIntents) CheckIntent(_ context.Context, _ string, _ string, key string) (err error) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.keys = append(inst.keys, key)
+	return
+}
+
+// A capture states the model call that asked for it, so the dispatcher holds
+// it to the journal as it does every other call.
+func TestACaptureIsHeldToTheJournal(t *testing.T) {
+	envtest.Set(t, CallWaitEnv, "200ms") // the rig's host renders no capture
+	bus := inprocbus.NewInst(zerolog.Nop())
+	model := &scriptedModel{replies: []openaichat.CompletionResponse{
+		toolCall("c1", "request_access", `{"plan":"look","open":[{"app":"notes"}]}`),
+		toolCall("c2", "open_window", `{"app":"notes"}`),
+		toolCall("c3", "read_window_tree", `{"windows":[100]}`),
+		{Content: "done", FinishReason: "stop"},
+	}}
+	intents := &recordedIntents{}
+	_, coord, cli, req, ctx := coordRigCfg(t, bus, model, false, noteOps, nil, func(cfg *agent.Config) { cfg.Journal = intents })
+	_, err := runTurn(ctx, cli, coord, req, nil)
+	require.NoError(t, err)
+	_, _ = coord.captureImage(ctx, toolOrigin{turn: "t2", modelCall: "llm-9", call: &callFrame{}}, []uint64{100}, nil, agent.CaptureFormatPng, 0)
+	intents.mu.Lock()
+	defer intents.mu.Unlock()
+	require.Len(t, intents.keys, 3, "the launch, the tree and the image each name their intent")
+	assert.Equal(t, "llm-9#0", intents.keys[2])
 }

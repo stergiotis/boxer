@@ -879,6 +879,7 @@ var (
 	// model service's own count (ADR-0420 (proposed) §SD5).
 	MembLlmCallRereadTokens  = NkRegistry.MustBegin("llmCallRereadTokens", 632).End()
 	MembLlmCallChangedTokens = NkRegistry.MustBegin("llmCallChangedTokens", 633).End()
+	MembLlmCallRequestEntry  = NkRegistry.MustBegin("llmCallRequestEntry", 635).End()
 
 	// An inference server's own logs as trail rows (ADR-0421 (proposed)):
 	// one row per line of its request log (a run's start or stop, a
@@ -1080,7 +1081,7 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembLlmCallVerb, MembLlmCallAudioMediaType, MembLlmCallAudioDigest, MembLlmCallAudioMs, MembLlmCallSpeakers,
 	MembLlmCallServed, MembLlmCallStateSource, MembLlmCallPlace, MembLlmCallEvictedTokens,
 	MembLlmCallServerQueueMs, MembLlmCallReadTokens, MembLlmCallReadMs, MembLlmCallAnswerMs,
-	MembLlmCallRereadTokens, MembLlmCallChangedTokens,
+	MembLlmCallRereadTokens, MembLlmCallChangedTokens, MembLlmCallRequestEntry,
 	MembKindEngineRun, MembEngineRunFile, MembEngineRunOffset, MembEngineRunEvent, MembEngineRunPid,
 	MembEngineRunModel, MembEngineRunBackend, MembEngineRunContext, MembEngineRunSlots, MembEngineRunLine,
 	MembKindEngineRequest, MembEngineRequestFile, MembEngineRequestOffset, MembEngineRequestResponseId,

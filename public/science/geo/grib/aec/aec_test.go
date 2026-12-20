@@ -145,3 +145,24 @@ func TestGarbageNeverPanics(t *testing.T) {
 		}
 	})
 }
+
+func TestSplitSampleShiftOverflowAndZeroRunCap(t *testing.T) {
+	// 8-bit samples, block size 8, split-sample k=7 (id = 8 -> wait: for 8-bit
+	// basic set idLen=3, id=6 => k=5, sampleMax=255, shiftLimit=255>>5=7).
+	// Encode id=6 (110) followed by 8 zeros then a 1 (FS=8 > shiftLimit=7).
+	// Bits: 110 00000000 1 ... -> 0xc0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0
+	p := Params{Bits: 8, BlockSize: 8, ReferenceInterval: 1}
+	_, err := Decode(nil, []byte{0xc0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0}, 8, p)
+	require.ErrorIs(t, err, ErrCorrupt)
+
+	// Zero-block run with > 63 zeros (id=000, low-entropy=0, then 64 zeros, 1).
+	zdata := make([]byte, 12)
+	zdata[8] = 0x08 // 64 zeros after the 4 leading zero bits
+	_, err = Decode(nil, zdata, 8, p)
+	require.ErrorIs(t, err, ErrCorrupt)
+
+	// unmap rejects delta > sampleMax.
+	d := decoder{p: Params{Bits: 4}, sampleMax: 15}
+	_, err = d.unmap(16, 0)
+	require.ErrorIs(t, err, ErrCorrupt)
+}

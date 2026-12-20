@@ -200,6 +200,10 @@ type conversation struct {
 	titleNote   string
 	// migrated is the conversation's latest migration, nil for none.
 	migrated *migration
+	// boundLane is the lane the app that started the conversation bound it
+	// to (ADR-0430 §SD3), empty for none. It is set when the conversation is
+	// made or resumed and does not change after.
+	boundLane string
 	// startedAt is the first send, for the transcript's header.
 	startedAt int64
 	// stranded marks a resumed conversation that cannot continue: its
@@ -276,7 +280,7 @@ func (inst *conversation) begin(text string, atMs int64, edited bool) {
 // usesCoordinator says whether the conversation's turns run the coordinator's
 // tool loop: it offers the windows, questions or an artefact.
 func (inst *conversation) usesCoordinator() (uses bool) {
-	return inst.apps || inst.questions || inst.artefact
+	return inst.apps || inst.questions || inst.artefact || inst.subruns
 }
 
 // lastUser is the index of the last user entry, -1 for none.

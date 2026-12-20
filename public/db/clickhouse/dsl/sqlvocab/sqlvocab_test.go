@@ -206,3 +206,11 @@ func TestBuiltinsAreWellFormed(t *testing.T) {
 	assert.Greater(t, zoned, 10)
 	assert.True(t, strings.HasPrefix(byName["toStartOfDay"].Name, "toStartOf"))
 }
+func TestQuoteString(t *testing.T) {
+	assert.Equal(t, `''`, sqlvocab.QuoteString(""))
+	assert.Equal(t, `'/tmp/x.arrow'`, sqlvocab.QuoteString("/tmp/x.arrow"))
+	assert.Equal(t, `'a\'b'`, sqlvocab.QuoteString("a'b"))
+	assert.Equal(t, `'a\\b'`, sqlvocab.QuoteString(`a\b`))
+	assert.Equal(t, `'a\\\'b'`, sqlvocab.QuoteString(`a\'b`))
+	assert.Equal(t, `'a\0b'`, sqlvocab.QuoteString("a\x00b"))
+}

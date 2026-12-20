@@ -139,7 +139,9 @@ func (inst *App) setWatch(on bool) {
 	inst.offFrame(func(context.Context) {
 		if err := attention.SetLevel(inst.ioCtx, bus, conv, watchKey, level); err != nil {
 			// The board logs it, and the window says so: the menu showed the
-			// change before the host answered.
+			// change before the host answered; bump announced so the next
+			// frame reloads the host's authoritative levels.
+			inst.levels.announced.Add(1)
 			inst.report(sourceWatch, "watch_not_taken", "The host did not take the change to Watch; the conversation's level is as it was.", err)
 		}
 	})
@@ -153,7 +155,7 @@ func cloneLevels(m map[attention.Key]attention.LevelE) (out map[attention.Key]at
 	return
 }
 
-const tipWatch = "Watch: tell me when this conversation's turn ends. Its finished turns are raised to highlight (ADR-0323), " +
+const tipWatch = "Watch: tell me when this conversation's turn ends. Its finished turns are raised to highlight, " +
 	"and one that ends while you are in another window shows in the host's control, beside what waits on you. Untick to stop."
 
 // renderWatchToggle is Watch, a check box in the Conversation menu; drawn
@@ -207,7 +209,7 @@ func (inst *App) turnEnded(text string) {
 	})
 }
 
-const tipUrgent = "Urgent: what this conversation asks of you opens at once, as critical — also while you are Busy (ADR-0328). " +
+const tipUrgent = "Urgent: what this conversation asks of you opens at once, as critical — also while you are Busy. " +
 	"The host asks you to confirm in a card of its own: an app cannot make itself urgent. Untick to ask the host to stop."
 
 // renderUrgentToggle asks the host to make the conversation urgent, or to
@@ -250,7 +252,7 @@ func (inst *App) askUrgent(on bool) {
 		case err != nil:
 			inst.report(sourceWatch, "urgency_not_taken", "The host did not take the request for urgent notices.", err)
 		case refused != "":
-			inst.log.Warn().Str("refused", refused).Msg("chat: the host did not take the urgency request")
+			inst.report(sourceWatch, "urgency_refused", "The host refused the request for urgent notices: "+refused+".", nil)
 		}
 	})
 }

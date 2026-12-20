@@ -5,7 +5,6 @@ import (
 	"iter"
 	"slices"
 
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -25,8 +24,6 @@ import (
 // from AoS → wasm linear memory regardless — but it removes the
 // caller-side split into two []float64 slices and keeps the
 // materialisation on reusable Handle-local buffers.
-//
-// Resolves ADR-0003 Q-W1 (SD16).
 func (inst *Handle) LatLngsIterToCells(
 	ctx context.Context,
 	res ResolutionE,
@@ -35,13 +32,16 @@ func (inst *Handle) LatLngsIterToCells(
 	cellsDst []uint64,
 	statusDst []StatusE,
 ) (cells []uint64, status []StatusE, err error) {
+	if err = inst.checkOpen(); err != nil {
+		return
+	}
 	if n < 0 {
 		err = eb.Build().Int("n", n).Errorf("h3: negative n")
 		return
 	}
-	cells = slices.Grow(cellsDst[:0], n)[:n]
-	status = slices.Grow(statusDst[:0], n)[:n]
 	if n == 0 {
+		cells = cellsDst[:0]
+		status = statusDst[:0]
 		return
 	}
 
@@ -86,46 +86,5 @@ func (inst *Handle) LatLngsIterToCells(
 		}
 	}
 
-	// Scratch layout: lats(8n) | lngs(8n) | cells(8n) | status(n).
-	n32 := uint32(n)
-	latsRel := uint32(0)
-	lngsRel := latsRel + n32*8
-	cellsRel := lngsRel + n32*8
-	statusRel := cellsRel + n32*8
-	total := int(statusRel) + n
-
-	var base uint32
-	base, err = inst.ensureScratch(ctx, total)
-	if err != nil {
-		return
-	}
-	latsOff := base + latsRel
-	lngsOff := base + lngsRel
-	cellsOff := base + cellsRel
-	statusOff := base + statusRel
-
-	err = inst.writeF64s(latsOff, inst.iterLats)
-	if err != nil {
-		return
-	}
-	err = inst.writeF64s(lngsOff, inst.iterLngs)
-	if err != nil {
-		return
-	}
-	_, err = inst.call(ctx, inst.fnLatLngToCell,
-		uint64(latsOff), uint64(lngsOff),
-		uint64(n32),
-		uint64(uint32(res)),
-		uint64(cellsOff), uint64(statusOff),
-	)
-	if err != nil {
-		err = eh.Errorf("h3_latlng_to_cell: %w", err)
-		return
-	}
-	err = inst.readU64s(cellsOff, cells)
-	if err != nil {
-		return
-	}
-	err = inst.readStatus(statusOff, status)
-	return
+	return inst.LatLngsToCells(ctx, res, inst.iterLats, inst.iterLngs, cellsDst, statusDst)
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/hmi/audiotrack"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
@@ -17,7 +18,6 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/science/audio/pcm"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
-	"github.com/stergiotis/boxer/public/science/audio/track"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
@@ -28,7 +28,7 @@ import (
 
 // =============================================================================
 // waveform player demo — the audio waveform player of ADR-0208 over a
-// synthetic stereo track. The left channel is a 440 Hz tone under a gate, the
+// synthetic stereo audiotrack. The left channel is a 440 Hz tone under a gate, the
 // shape a voice recording has at a glance; the right is a chirp. The sink
 // opens as the device-less Null clock, so pressing play moves the playhead
 // without a sound device; 'output device' swaps the PulseAudio sink in (M3).
@@ -52,7 +52,7 @@ var waveformDemoEpoch = time.Date(2026, 8, 28, 9, 0, 0, 0, time.UTC)
 // waveformDemoFile names a recording the demo opens at mount instead of the
 // synthetic track — the scripted route for a headless scene, since the demo's
 // path field is a painter-adjacent TextEdit the accessibility driver cannot
-// reach. Empty opens the synthetic track.
+// reach. Empty opens the synthetic audiotrack.
 var waveformDemoFile = env.NewPath(env.Spec{
 	Name:        "BOXER_WAVEFORM_DEMO_FILE",
 	Description: "recording the waveform gallery demo opens at mount, for scripted scenes; empty opens the synthetic track",
@@ -71,7 +71,7 @@ var waveformDemoAutoplay = env.NewBool(env.Spec{
 type waveformDemoState struct {
 	// ctx is BusInit's: the ctx the output device is opened under.
 	ctx    context.Context
-	tr     *track.Track
+	tr     *audiotrack.Track
 	player *waveform.Player
 	ids    *c.WidgetIdStack
 	err    error
@@ -99,7 +99,7 @@ type waveformDemoState struct {
 	bus         runtimeapp.BusI
 	buildTaskId string
 
-	// Annotations (SD8): host-owned, regenerated per track.
+	// Annotations (SD8): host-owned, regenerated per audiotrack.
 	layers         waveform.Layers
 	lanes          *waveform.Lanes
 	lastEdit       string
@@ -167,7 +167,7 @@ func waveformDemoSignal(format pcm.Format, frames int64) (fn pcm.SampleFunc) {
 // probability curve sampled every 100 ms (high inside a burst, low and noisy
 // outside), a marker at every ramp restart, and the same bursts as interval
 // events for the lanes in lane units.
-func waveformDemoAnnotations(tb track.TimeBase, frames int64) (l waveform.Layers, intervals []*layout.IntervalEvent) {
+func waveformDemoAnnotations(tb audiotrack.TimeBase, frames int64) (l waveform.Layers, intervals []*layout.IntervalEvent) {
 	rate := int64(tb.Format.SampleRate)
 	on, off := rate*35/100, rate*55/100
 	period := on + off
@@ -212,7 +212,7 @@ func newWaveformDemoState(ids *c.WidgetIdStack, tasks task.TaskApiI) (st *wavefo
 		st.err = err
 		return st
 	}
-	tr, err := track.Open(context.Background(), src, track.Options{
+	tr, err := audiotrack.Open(context.Background(), src, audiotrack.Options{
 		Epoch:   waveformDemoEpoch,
 		NewSink: func(s pcm.SourceI) sink.SinkI { return sink.NewNull(s, nil) },
 	})
@@ -256,7 +256,7 @@ func (st *waveformDemoState) setDevice() {
 
 // setTrack swaps the track and rebuilds the player over it; the old track is
 // closed. The player keeps its scope key, so egui state under it survives.
-func (st *waveformDemoState) setTrack(tr *track.Track, source string, synthetic bool) {
+func (st *waveformDemoState) setTrack(tr *audiotrack.Track, source string, synthetic bool) {
 	if st.tr != nil {
 		if err := st.tr.Close(); err != nil {
 			log.Warn().Err(err).Msg("waveform demo: closing the previous track")
@@ -311,7 +311,7 @@ func (st *waveformDemoState) openTwelveHours() {
 		st.openErr = err.Error()
 		return
 	}
-	tr, err := track.Open(context.Background(), src, track.Options{
+	tr, err := audiotrack.Open(context.Background(), src, audiotrack.Options{
 		Background: true,
 		Reopen:     reopen,
 		Epoch:      waveformDemoEpoch,
@@ -330,7 +330,7 @@ func (st *waveformDemoState) openFile() {
 		st.openErr = "no path"
 		return
 	}
-	tr, kind, err := track.OpenFile(context.Background(), st.path, track.Options{
+	tr, kind, err := audiotrack.OpenFile(context.Background(), st.path, audiotrack.Options{
 		NewSink: func(s pcm.SourceI) sink.SinkI { return sink.NewNull(s, nil) },
 	})
 	if err != nil {
@@ -351,23 +351,23 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 	c.Separator().Horizontal().Send()
 
 	for range c.HorizontalTop().KeepIter() {
-		playLabel := icons.PhPlay + " play"
+		playLabel := icons.PhPlay + " Play"
 		if p.IsPlaying() {
-			playLabel = icons.PhPause + " pause"
+			playLabel = icons.PhPause + " Pause"
 		}
 		if c.Button(ids.PrepareStr("wf-play"), c.Atoms().Text(playLabel).Keep()).SendResp().HasPrimaryClicked() {
 			p.TogglePlay()
 		}
-		if c.Button(ids.PrepareStr("wf-rewind"), c.Atoms().Text(icons.PhSkipBack+" start").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-rewind"), c.Atoms().Text(icons.PhSkipBack+" Start").Keep()).SendResp().HasPrimaryClicked() {
 			p.SeekTo(0)
 		}
-		if c.Button(ids.PrepareStr("wf-fit"), c.Atoms().Text("fit").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-fit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
 			p.FitAll()
 		}
-		if c.Button(ids.PrepareStr("wf-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus+" zoom in").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus+" Zoom in").Keep()).SendResp().HasPrimaryClicked() {
 			p.ZoomBy(4)
 		}
-		if c.Button(ids.PrepareStr("wf-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus+" zoom out").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus+" Zoom out").Keep()).SendResp().HasPrimaryClicked() {
 			p.ZoomBy(0.25)
 		}
 		// A fixed zoom, so a drag of N pixels is a known offset: at 48 kHz,
@@ -421,11 +421,11 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 		}
 	}
 	for range c.HorizontalTop().KeepIter() {
-		if c.Button(ids.PrepareStr("wf-12h"), c.Atoms().Text(icons.PhClock+" twelve hours").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-12h"), c.Atoms().Text(icons.PhClock+" Twelve hours").Keep()).SendResp().HasPrimaryClicked() {
 			st.openTwelveHours()
 		}
 		c.TextEdit(ids.PrepareStr("wf-path"), st.path, false).HintText("path to a recording (wav, flac, mp3, opus, …)").DesiredWidth(420).SendRespVal(&st.path)
-		if c.Button(ids.PrepareStr("wf-open"), c.Atoms().Text(icons.PhFolderOpen+" open").Keep()).SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("wf-open"), c.Atoms().Text(icons.PhFolderOpen+" Open").Keep()).SendResp().HasPrimaryClicked() {
 			st.openFile()
 		}
 	}
@@ -522,7 +522,7 @@ func demoWaveform(ids *c.WidgetIdStack, st *waveformDemoState) {
 	c.Label(trackLine).Selectable(false).Send()
 }
 
-func peaksState(bp track.BuildProgress) (s string) {
+func peaksState(bp audiotrack.BuildProgress) (s string) {
 	switch {
 	case bp.FromCache:
 		return "from cache"

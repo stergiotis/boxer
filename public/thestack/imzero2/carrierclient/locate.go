@@ -76,7 +76,7 @@ func (inst Locator) Matches(n *TreeNode) bool {
 	if inst.ValueContains != "" && !strings.Contains(n.GetValue(), inst.ValueContains) {
 		return false
 	}
-	if inst.Role != "" && n.GetRole() != inst.Role {
+	if inst.Role != "" && normaliseRole(n.GetRole()) != normaliseRole(inst.Role) {
 		return false
 	}
 	// A locator with no criterion at all would match every node; that is a
@@ -108,6 +108,8 @@ func Resolve(snap *TreeSnapshot, loc Locator) (node *TreeNode, err error) {
 		return nil, eb.Build().
 			Str("name", loc.Name).
 			Str("nameContains", loc.NameContains).
+			Str("value", loc.Value).
+			Str("valueContains", loc.ValueContains).
 			Str("role", loc.Role).
 			Uint64("id", loc.ID).
 			Int("nodes", len(snap.GetNodes())).
@@ -149,14 +151,6 @@ func Center(n *TreeNode) (x, y float32) {
 
 // Path renders a node's ancestry as "root > … > node", for error messages and
 // for the readable half of a trace step.
-// nodeCentre is where a synthetic pointer aims at a resolved node — the last
-// rung of the ladder, reached from an anchor rather than from a literal. A
-// zero-sized node (one that was never laid out) yields its origin, which is
-// honest and misses, rather than a guess that lands somewhere arbitrary.
-func nodeCentre(n *TreeNode) (x, y float32) {
-	return n.GetX() + n.GetW()/2, n.GetY() + n.GetH()/2
-}
-
 func Path(snap *TreeSnapshot, n *TreeNode) (path string) {
 	byID := make(map[uint64]*TreeNode, len(snap.GetNodes()))
 	for _, x := range snap.GetNodes() {

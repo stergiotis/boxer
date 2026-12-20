@@ -43,7 +43,7 @@ func TestSingleFileTabOpensFromDisk(t *testing.T) {
 	work := browserReadableDir(t)
 
 	bundleDir := t.TempDir()
-	require.NoError(t, writeBundle(bundleSpec{
+	require.NoError(t, writeBundle(t.Context(), bundleSpec{
 		out:      bundleDir,
 		pkg:      boxerModule + "/public/thestack/cmd/imzero2tab",
 		hostFrom: hostFromSource,

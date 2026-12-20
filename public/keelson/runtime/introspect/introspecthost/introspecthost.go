@@ -142,8 +142,9 @@ type Deps struct {
 	// those rows out, and an empty run, or a trail that is not durable,
 	// leaves only the row saying whether it is. Same typed-nil trap: assign
 	// only a recorder.
-	Trail SealVerifierI
-	Run   string
+	Trail            SealVerifierI
+	Run              string
+	AuditSinkDropped func() uint64
 	// AgentRuns is the run journal's store, backing keelson.agent_runs and
 	// keelson.agent_run_entries (ADR-0308 §SD10). nil leaves them empty
 	// rather than absent; same typed-nil trap: assign only a started store.
@@ -354,6 +355,9 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	if e := registerEvidenceChecks(reg, deps); e != nil {
 		deps.Log.Warn().Err(e).Msg("introspecthost: evidence_checks provider registration failed")
 	}
+	if e := registerTrailStatus(reg, deps); e != nil {
+		deps.Log.Warn().Err(e).Msg("introspecthost: trail_status provider registration failed")
+	}
 	// ADR-0312 §SD1: the sinks the cell declaration derives; ADR-0313 §SD6:
 	// the agent's declared relations.
 	decl := deps.Cell
@@ -440,6 +444,7 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 		queryBus := deps.Bus.NewClient(queryBusAppId, []runtimeapp.SubjectFilter{
 			{Pattern: chlocalbroker.SubjectExecAll, Direction: runtimeapp.CapDirectionPub, Reason: "introspect /query runs SQL via clickhouse-local"},
 		})
+		closeQuery = func() { _ = queryBus.Close() }
 		cfg.Runner = introspecthttp.RunnerFunc(func(ctx context.Context, sql string, params map[string]string) (body []byte, runErr error) {
 			rep, reqErr := chlocalbroker.ExecOnPool(ctx, queryBus, queryPoolName, chlocalbroker.ExecRequest{SQL: sql, Params: params})
 			if reqErr != nil {
@@ -465,8 +470,9 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	endpoint := srv.BaseURL() + "/query"
 	if querySvc != nil {
 		// Known only now: the source binds an ephemeral port. A sealed
-		// dataset named on either transport is read from here by handle.
-		querySvc.Engine().SetSealedBaseURL(srv.BaseURL())
+		// dataset named on either transport is read from here by handle
+		// authenticated with the server's per-process bearer token.
+		querySvc.Engine().SetSealedBaseURLToken(srv.BaseURL(), srv.SealedToken())
 	}
 	// Publish /query for co-resident apps (apps/play) only when it is backed
 	// by a runner — an unbacked endpoint answers 503, so offering it as a

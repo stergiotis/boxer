@@ -54,7 +54,7 @@ ORDER BY ts
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":1800,"comment":"the two CTE lanes land after the main result"}
 {"do":"capture","text":"37_chat"}
-{"do":"click","role":"combo_box","value":"nobody","settleMs":400,"comment":"the viewer picker: the viewer's own bubbles move right and carry their status"}
+{"do":"click","role":"combo_box","value":"Nobody","settleMs":400,"comment":"the viewer picker: the viewer's own bubbles move right and carry their status"}
 {"do":"click","name":"Ana","settleMs":400}
 {"do":"key","text":"Escape","settleMs":400}
 {"do":"capture","text":"37_chat_viewer","settleMs":600}

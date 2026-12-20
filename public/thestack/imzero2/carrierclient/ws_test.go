@@ -208,3 +208,11 @@ func TestDialRejectsNonWsScheme(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only ws:// is supported")
 }
+
+func TestReadBinaryRejectsUnsolicitedContinuation(t *testing.T) {
+	client, server := pipeConn(t)
+	go func() { serverFrame(t, server, true, opContinuation, []byte("orphan")) }()
+	_, err := client.readBinary(time.Now().Add(2 * time.Second))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unexpected continuation frame")
+}

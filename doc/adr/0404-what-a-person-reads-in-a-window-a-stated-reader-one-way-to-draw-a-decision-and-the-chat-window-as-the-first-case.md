@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-22
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0404: What a person reads in a window — a stated reader, one way to draw a decision, and the chat window as the first case
 
@@ -37,7 +35,8 @@ host, not of one app:
   `selector.StyleSegmented` draws each option as a separate framed button.
 - **No layout invariant sees text cut by an edge.** `clipped` finds text
   the host elided with "…", and `outside` checks interactive nodes only
-  ([ADR-0363](./0363-porting-from-an-end-user-egui-application.md) M1).
+  ([ADR-0363](./0363-porting-from-an-end-user-egui-application.md),
+  proposed, M1).
 
 The chat window is the case these are tried on. It serves three readers
 at once: the person conversing, the person supervising a model that works
@@ -52,7 +51,7 @@ the person's choice on 2026-11-17; the same person reopened both on
 
 ## Decision
 
-### SD1 — An app states its reader and its job
+### SD1 — An app states its reader and its job ✓
 
 The first paragraph of an app's help overview is its brief: the role it is
 for, the job, what triggers it, what the reader knows and does not.
@@ -61,7 +60,7 @@ skill](../skills/keelson-ux/SKILL.md) holds the rules that follow from a
 brief. The chat is the first app written to it. Nothing checks the brief
 mechanically (Deferred).
 
-### SD2 — One reader by default; the others are one step away, not a mode
+### SD2 — One reader by default; the others are one step away, not a mode ✓
 
 A window is drawn for its primary reader. What a second reader needs sits
 behind one step: a fold, a tethered inspector, a menu, the playground. A
@@ -69,7 +68,7 @@ setting that swaps the whole window between a plain and a full rendering
 is two windows to maintain and test, and leaves the choice of reader to
 the person least able to make it, the one who has just arrived.
 
-### SD3 — A decision is drawn by one widget, in the window and on the card
+### SD3 — A decision is drawn by one widget, in the window and on the card ✓
 
 `widgets/decision` draws a question the person is asked to settle with a
 button: what is asked, the thing it is asked about, what follows from each
@@ -83,7 +82,8 @@ and the host's card for the same question
 ([ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md),
 ADR-0379 §SD1) are the same drawing.
 
-The host's cards, the agent's requests, the chat and the notebook draw theirs
+The host's cards, the agent's requests (including `suggest`-mode proposals
+routed through the attention queue), the chat and the notebook draw theirs
 with it. Some apps still draw a confirmation of their own by hand, the
 app-state manager's *Forget* among them; each moves when its window is next
 worked on.
@@ -92,7 +92,7 @@ The widget draws. Who may ask, what an answer authorises and where it is
 recorded stay with the host and the grant
 ([ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md)).
 
-### SD4 — The affirmative leads, and looks the same in every question
+### SD4 — The affirmative leads, and looks the same in every question ✓
 
 - The affirmative is the primary, where the person started the act and
   is asked whether to go through with it, and where a model, an agent or
@@ -107,18 +107,7 @@ The option that declines is never drawn weaker than a plain button. The
 widget assigns the kinds from each option's role; a caller does not
 choose them.
 
-Two earlier forms were tried and taken back. The first gave no request
-a primary, so that the surface would not lean the person toward
-widening what an asker may do; the person testing it found a dialog
-whose buttons all look the same, the flat hierarchy this ADR's context
-names as a defect. The second kept the equal weight where the question
-carried a warning. A conversation reads untrusted content as soon as it
-lists windows, so most approvals after the first carried the warning
-and *Approve* was filled in one dialog and plain in the next; the
-person read that as the same button styled inconsistently, not as a
-caution.
-
-### SD5 — A segmented choice reads as one control
+### SD5 — A segmented choice reads as one control ✓
 
 `selector.StyleSegmented` draws its options under one outline, a
 hairline apart, the selected option filled and ringed in the accent; an
@@ -127,7 +116,7 @@ changes size when it is hovered or selected. The
 outline's rounding is the active theme's rounding for a button plus the
 inset. At rest it is not mistakable for a row of command buttons.
 
-### SD6 — A layout invariant for cut text
+### SD6 — A layout invariant for cut text ✓
 
 A scene capture gains a fifth invariant, `cut`: a text node that reaches
 past the right edge of the window it is in. It starts advisory, as
@@ -135,7 +124,7 @@ past the right edge of the window it is in. It starts advisory, as
 finding. The tree does not hold a pane's edge inside a window, so text
 cut by an inner pane is still not seen.
 
-### SD7 — The chat window
+### SD7 — The chat window ✓
 
 The primary reader is someone who asks a model to work on their data and
 in their windows, and stays in charge of what it may do. They know their
@@ -149,11 +138,7 @@ data. They have not read the harness.
   rarely is in the window's menu bar (SD8), not in a button of the bar's
   own. The title is the row's one strong text and stopping the task its
   one framed button; New conversation is drawn as a toolbar command,
-  without a frame, at the end of the row. At most one notice follows. The
-  row first opened on a framed New conversation and kept the marks and
-  stopping the task on a second row of their own: the bar then stood
-  three rows high whenever a task ran, and its heaviest control was the
-  one least about the conversation on screen.
+  without a frame, at the end of the row. At most one notice follows.
 - **Facts behind the chip.** The conversation's id, the endpoint, the
   context used, what the first message fixed, its label, and the task's
   id with what it was granted are in the state chip's inspector. The
@@ -179,9 +164,11 @@ data. They have not read the harness.
   plain chat's only view, in a window and embedded in a pane. The Simple
   view setting and the bar's Details fold are retired; the inspector
   takes the fold's place.
-- **One way to switch views.** The artefact's own views (read,
-  source, revisions, lint, images) are tabs of a dock as the window's
-  are, not a second control inside the pane.
+- **One way to switch views.** The artefact's own views (**Read**,
+  **Source**, **Revisions**, and **Attachments**, which combines Images
+  and Texts) are tabs of a dock as the window's are, not a second control
+  inside the pane; **Lint** is a collapsible drawer toggled from the
+  artefact header above the dock.
 - **Decisions** are drawn by SD3 and weighted by SD4. A proposed change
   says what accepting and rejecting each do. A question about the
   artefact heads the artefact's own tab and brings that tab forward
@@ -189,8 +176,8 @@ data. They have not read the harness.
 - **The artefact keeps its name.** The view, the setting and every
   sentence about it say *Artefact*, the word the tools, the journal and
   the help already use. Relabelling it *Document* for the person was
-  tried and taken back: it gave one thing two names, and a document is
-  also what mdedit opens and what a chatlet is made from.
+  rejected: it gave one thing two names, and a document is also what
+  mdedit opens and what a chatlet is made from.
 - **Steps in the reader's words.** A step in the transcript reads as what
   was done; the tool's name and the call's telemetry are in a hover or
   under the step's details.
@@ -201,16 +188,12 @@ last paragraph of ADR-0379 §SD5, and the Simple view setting of
 [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md)'s
 fourth milestone.
 
-### SD8 — The toolkit's mechanism first, and extended where it falls short
+### SD8 — The toolkit's mechanism first, and extended where it falls short ✓
 
-The first rebuild of the chat window, on 2026-11-22, replaced the dock
-with panels and a pane header of its own, and put the rare commands in a
-single menu button. The person testing it found three mechanisms for
-panes in one window and a menu where the window's menu bar belongs. Both
-came from routing around the toolkit: the dock places a tab that appears
-later in its first leaf, so a column could not come back where it was
-declared, and instead of adding that to the dock the window was rebuilt
-without it.
+Routing around the toolkit — replacing the dock with custom panels or
+putting rare commands into a lone menu button — produces competing pane
+and menu mechanisms in one window. Instead, windows use the toolkit's
+mechanisms and extend them where a capability is missing:
 
 - A window's rare commands are in its menu bar, which the host draws and the
   app's menus join
@@ -246,12 +229,13 @@ without it.
 - **A guideline for hand-drawn decisions, no widget.** Not taken: five
   renderers already disagree on wrapping, type strength and emphasis, and
   a consent sentence was cut in one of them.
-- **No primary on any request.** Tried first and not kept: a dialog of
-  equal buttons has no focal point, and most requests are the expected
-  next step of something the person asked for.
-- **No primary on a request that carries a warning.** Tried second and
-  not kept (SD4): the warning is on most approvals, so the difference
-  read as inconsistent styling.
+- **No primary on any request.** Rejected: a dialog of equal buttons has
+  no focal point, and most requests are the expected next step of
+  something the person asked for.
+- **No primary on a request that carries a warning.** Rejected (SD4): a
+  conversation reads untrusted content as soon as it lists windows, so
+  most approvals carry the warning and flipping button emphasis reads as
+  inconsistent styling rather than caution.
 - **The decline as primary on a request.** Not taken: it makes each
   routine approval a search without making it more considered.
 - **Keeping the Simple view as an option.** Not taken: SD2.
@@ -309,10 +293,6 @@ without it.
 
 ## Deferred
 
-- **Where the host's capture row belongs** for a reader who is not the
-  builder. The switches exist (`KEELSON_WINDOW_SVG_BUTTON`,
-  `KEELSON_WINDOW_PAUSE_BUTTON`). Taken up by ADR-0416, which makes its
-  commands items of the Window menu.
 - **A checked place for the brief**, on the manifest or in the help
   corpus test, and a launcher that shows it. Trigger: a second app
   written against SD1.
@@ -320,96 +300,59 @@ without it.
   catalog. Trigger: an app whose menu grows past what one menu holds.
 - **Real roles in the accessibility tree** for tabs, rows and chips.
   Trigger: a check that has to count commands.
-- **What the desktop says while a window holds the question.** By
-  ADR-0379 §SD1 a question drawn in the focused chat window is not a
-  card in the host's queue, so the menu bar reads "nothing waits on you"
-  beside a window whose chip reads "your turn". Every cold reader named
-  this as the most confusing thing on that capture. It is left to a
-  review of attention management as a whole, which the person asked for
-  on 2026-11-22, and is not patched here: the same review has the card
-  that opens over the window that asked, the three places a question can
-  appear (the window's form, the queue's card, the agent's modal), and
-  how often the person is asked at all
-  ([ADR-0381](./0381-what-one-approval-covers-endpoints-host-tables-launch-counts-and-standing-permissions.md),
-  proposed).
+- **What the desktop says while a focused chat window holds a question.**
+  For items already in `attention.Queue` (grant requests, confirmations,
+  `suggest`-mode proposals), `attentionchrome` now labels items belonging
+  to the focused window with `(in active window)`. By ADR-0379 §SD1,
+  however, chat-originated questions (`ask_user`, exit approvals,
+  artefact proposals, pixel asks) are posted to the queue only on focus
+  loss, so while the chat window holds focus the menu bar can still read
+  "nothing waits on you" beside a chip reading "your turn". Left to a
+  broader attention review alongside
+  [ADR-0381](./0381-what-one-approval-covers-endpoints-host-tables-launch-counts-and-standing-permissions.md)
+  (proposed).
 - **One vocabulary for what a model may do.** The ladder's levels, the
   window modes and the settings' options overlap. It touches the grant
   model and is its own decision.
 
 ## Verification plan — Tier 1
 
-The chat window is read cold before and after: the first-open capture, a
-capture mid-turn and a capture with a decision open, given without
-context to a reader who has not seen this ADR, with three questions (who
-is it for, what does it do, what would you do first). Beside that: the
-layout invariants including `cut` over the size, theme and density
-matrix; the transcript's share of the window at the app's surface size
-before an artefact exists, which SD7 expects to be more than half; and
-each of the chat's top tasks as a scene that reaches its controls by
-name. A rule the rebuilt window needed and the keelson-ux skill did not
-have is added to the skill; that list is the result of the validation.
+The chat window is read cold before and after (first-open, mid-turn, and
+decision-open captures judged on who it is for, what it does, and what to
+do first), checked against the layout invariants including `cut`, and
+driven through scenes reaching controls by name.
 
-**First run, 2026-11-22.** One cold reader per side, a fresh session each
-time, three captures; the scenes behind the two sets are not the same
-scenes, so the comparison is indicative.
+**Indicative cold reads (2026-11-22; one fresh reader per side over
+non-identical scenes, not a trial):**
 
-| Capture | Before | After |
-| --- | --- | --- |
-| first open, confidence of 10 | 5 | 7 |
-| a proposed change waiting | 6; what Accept does was guessed | 8; both answers quoted from the window |
-| the export question | 4; three sentences cut at the pane's edge | 7; no sentence cut |
+| Capture | Before | After (initial rebuild) | After (dock & closeable tabs) |
+| --- | --- | --- | --- |
+| first open, confidence of 10 | 5 | 7 | 7 |
+| a proposed change waiting | 6; what Accept does was guessed | 8; both answers quoted from the window | 7 |
+| the export question | 4; three sentences cut at the pane's edge | 7; no sentence cut | 6; export label sentence least understood |
 
-On the first-open capture the transcript's share of the window went from
-about a quarter to about seven tenths, estimated from anchors in the tree
-sidecars, since a panel has no node of its own. With the side pane open
-on a decision it is about a fifth. The layout invariants report nothing
-inside the chat window on the six captures taken, at the default size and
-at about 620 by 500. Not run: the light theme, the density matrix, a
-person of the role.
+On the first-open capture the transcript's share of the window grew from
+roughly a quarter to roughly seven tenths (estimated from tree-sidecar
+anchors), with zero layout-invariant findings at default size and at
+~620×500. The segmented bar's positions on hover were verified unchanged
+in both themes via tree sidecars.
 
-**Second pass, 2026-11-22.** The person testing the first rebuild found
-the lone menu button, the panels in the dock's place, the unpolished
-segmented bar and the nested switch in the artefact (SD8). The window
-went back onto the dock and the menu bar; the dock gained the placement
-rule; the artefact's views became tabs of a dock nested in its tab. The
-chat and chatlet scenes pass but for one whose cause is a race in
-another app's operation. The cold read was not repeated on this pass.
-
-**Third pass, 2026-11-22.** The dock's tabs close from the tab; a pane
-that holds one view draws no strip; the segmented bar keeps its
-segments' positions on hover (measured from the tree sidecars at rest
-and on hover, in both themes); the artefact's reading view is named
-*Read*; a command is not offered beside the question it raised. A cold
-read of this state gave 7, 7 and 6 of 10 on the same three kinds of
-capture: against the first rebuild's 7, 8 and 7 that is no gain a single
-reader can show, and the export question's new sentence about its label
-was the thing least understood on that capture. The chatlet scenes pass
-one at a time and two of three time out waiting for the host when run
-together on a machine under heavy load from other work; whether load is
-the whole cause is not established.
-
-What the after reader still did not understand: "Chat with scripted",
-"label CLEAR", *Endorse* beside an export that also endorses, "what it
-sent", and the menu bar's "nothing waits on you" (Deferred). Still on the
-surface against SD7: an *Export* in the pane's header beside the one in
-the question, the line "revision 0 · 0 lines" above a first proposal,
-and the call counts in a waiting turn.
+**Remaining open copy questions** noted by the cold reader: "Chat with
+scripted", *Endorse* beside an export that also endorses, "what it sent",
+and the focused-chat menu-bar mismatch (Deferred). **Gaps:** light-theme
+full matrix, density matrix, and testing with a real target-role user.
 
 ## Status
 
-Proposed 2026-11-22.
+Accepted 2026-12-17. SD1–SD8 are built and verified in `apps/chat`,
+`widgets/decision`, `attentionchrome`, and `scene/layoutcheck` (`SD6`'s
+`cut` invariant remains advisory). The deferred capture-row item was
+taken up by
+[ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md)
+(proposed, 2026-12-09).
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
-
-## Updates
-
-### 2026-12-09 — The capture row is taken up
-
-The deferred "where the host's capture row belongs" is decided in
-[ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md): the row is gone, Save as SVG… and Pause are items of a Window
-menu in a menu bar the host draws for each window, and an app's menus join
-that bar. The two switches now hide the items.
 
 ## References
 
@@ -418,5 +361,6 @@ that bar. The two switches now hide the items.
 - [ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md) — the host's queue, whose cards SD3 redraws.
 - [ADR-0273](./0273-imzero2-ids-button-kinds.md) — the button kinds SD4 assigns.
 - [ADR-0267](./0267-imzero2-go-widget-api-contract-immediate-and-semi-retained.md) — the contract `widgets/decision` follows.
-- [ADR-0363](./0363-porting-from-an-end-user-egui-application.md) — the layout invariants SD6 adds to.
+- [ADR-0363](./0363-porting-from-an-end-user-egui-application.md) (proposed) — the layout invariants SD6 adds to.
+- [ADR-0416](./0416-a-windows-menu-bar-is-the-hosts-the-apps-menus-join-it-and-capture-and-pause-are-items-of-window.md) (proposed) — window menu bar, taking up the capture-row deferral.
 - [ADR-0029](./0029-imzero2-design-system-and-policy-as-code.md) — the design system whose second tier asked the hierarchy question this ADR answers for decisions.

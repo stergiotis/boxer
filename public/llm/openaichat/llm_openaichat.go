@@ -53,9 +53,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -573,23 +574,8 @@ type wireModelsResponse struct {
 }
 
 func (inst *Client) Complete(ctx context.Context, req CompletionRequest) (resp CompletionResponse, err error) {
-	if req.ModelId == "" {
-		err = eh.Errorf("openaichat: ModelId is empty")
+	if err = validateRequest(req); err != nil {
 		return
-	}
-	if len(req.Messages) == 0 {
-		err = eh.Errorf("openaichat: Messages is empty")
-		return
-	}
-	for i, m := range req.Messages {
-		if !m.Role.IsValid() {
-			err = eb.Build().Int("index", i).Uint8("role", uint8(m.Role)).Errorf("openaichat: message has an invalid role")
-			return
-		}
-		if m.Role == ChatRoleTool && m.ToolCallId == "" {
-			err = eb.Build().Int("index", i).Errorf("openaichat: tool message is missing ToolCallId")
-			return
-		}
 	}
 
 	var body []byte
@@ -708,7 +694,7 @@ func (inst *Client) ListModels(ctx context.Context) (models []string, err error)
 	for _, m := range parsed.Data {
 		models = append(models, m.Id)
 	}
-	sort.Strings(models)
+	slices.Sort(models)
 	return
 }
 
@@ -730,9 +716,7 @@ func (inst *Client) sendRetrying(ctx context.Context, method, url string, conten
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			if err == nil {
-				err = eb.Build().Str("url", url).Errorf("openaichat: context done during retry backoff: %w", ctx.Err())
-			}
+			err = eb.Build().Str("url", url).Errorf("openaichat: context done during retry backoff: %w", ctx.Err())
 			return
 		case <-timer.C:
 		}
@@ -816,6 +800,10 @@ func retryable(status int, err error) (ok bool) {
 	return
 }
 
+// maxRetryAfter bounds any parsed Retry-After duration to prevent int64
+// overflow in time.Duration multiplication or unbounded sleeps.
+const maxRetryAfter = 24 * time.Hour
+
 // backoff returns the delay before the next attempt: the provider's Retry-After
 // if present, otherwise exponential growth from BaseDelay with full jitter,
 // both capped at MaxDelay.
@@ -833,8 +821,15 @@ func (inst *Client) backoff(attempt int, retryAfter time.Duration) (delay time.D
 	}
 	d := base
 	for i := 1; i < attempt; i++ {
+		if d > (1<<62)/2 {
+			d = maxD
+			if d <= 0 {
+				d = maxRetryAfter
+			}
+			break
+		}
 		d *= 2
-		if d <= 0 || (maxD > 0 && d >= maxD) {
+		if maxD > 0 && d >= maxD {
 			d = maxD
 			break
 		}
@@ -845,25 +840,36 @@ func (inst *Client) backoff(attempt int, retryAfter time.Duration) (delay time.D
 	if d <= 0 {
 		d = base
 	}
+	if d == math.MaxInt64 {
+		d--
+	}
 	// full jitter: uniform in [0, d]
 	delay = time.Duration(rand.Int64N(int64(d) + 1))
 	return
 }
 
 // parseRetryAfter parses a Retry-After header value (delta-seconds or HTTP-date)
-// into a non-negative duration; an unparseable / past value yields 0.
+// into a non-negative duration capped at maxRetryAfter; an unparseable / past
+// value yields 0.
 func parseRetryAfter(v string) (d time.Duration) {
 	if v == "" {
 		return
 	}
-	if secs, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+	if secs, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
 		if secs > 0 {
+			maxSecs := int64(maxRetryAfter / time.Second)
+			if secs > maxSecs {
+				return maxRetryAfter
+			}
 			d = time.Duration(secs) * time.Second
 		}
 		return
 	}
 	if t, err := http.ParseTime(v); err == nil {
 		if until := time.Until(t); until > 0 {
+			if until > maxRetryAfter {
+				return maxRetryAfter
+			}
 			d = until
 		}
 	}
@@ -1244,7 +1250,9 @@ func (inst *Client) classifyHttpError(ctx context.Context, url string, status in
 		Str("url", url).
 		Int("status", status)
 	if status == http.StatusNotFound || (status == http.StatusBadRequest && namesUnknownModel(string(rawBody))) {
-		models, listErr := inst.ListModels(ctx)
+		pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		models, listErr := inst.ListModels(pctx)
+		cancel()
 		if listErr == nil && len(models) > 0 {
 			bld = bld.Strs("availableModels", models)
 		}

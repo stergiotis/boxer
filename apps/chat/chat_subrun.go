@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json/v2"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -273,17 +274,14 @@ func subrunLimitsOf(p ProfileT, sp *SubrunsPreset) (l subrunLimits) {
 	return
 }
 
-// subrunFingerprint folds the sub-run tool and limits into a run's
-// fingerprint, only for a conversation with sub-runs on: a capability that
-// is off leaves the fingerprint as it was (ADR-0412 §SD5).
+// subrunFingerprint folds the sub-run tool schema and structural limits into
+// a run's compatibility fingerprint, only for a conversation with sub-runs on.
 func subrunFingerprint(run string, p ProfileT) string {
 	h := blake3.New(32, nil)
 	parts := []string{"run", run, "subruns", strconv.Itoa(p.SubrunsMax), strconv.Itoa(p.SubrunRoundsMax), strconv.FormatInt(p.SubrunTokensMax, 10),
-		strconv.Itoa(p.SubrunBriefBytes), strconv.Itoa(p.SubrunResultBytes), strconv.Itoa(p.SubrunDepth), subrunPrompt,
-		strconv.Itoa(p.SubrunsTotalMax), subrunVerifyPrompt, subrunConsultPrompt, verifyBriefOpen, verifyBriefClose,
-		subrunWindowsPrompt, subrunVerifyWindowsPrompt}
+		strconv.Itoa(p.SubrunBriefBytes), strconv.Itoa(p.SubrunResultBytes), strconv.Itoa(p.SubrunDepth), strconv.Itoa(p.SubrunsTotalMax)}
 	if spec := lookupTool("subrun"); spec != nil {
-		parts = append(parts, string(spec.params), spec.description, subrunRecordPrefix)
+		parts = append(parts, string(spec.params))
 	}
 	for _, s := range parts {
 		_, _ = h.Write([]byte(s))
@@ -769,7 +767,7 @@ func (inst *coordinator) chooseSubrunLane(kind string, label agentrun.Label, con
 		}
 		return laneChoice{lane: a.Lane, by: laneByChatletSubruns, reason: a.Reason}, nil
 	}
-	c.lane, c.by, c.reason, err = ResolveLane(inst.preset, inst.lanePinNow(), inst.laneRule(), q)
+	c.lane, c.by, c.reason, err = resolveLane(inst.preset, inst.boundLaneNow(), inst.lanePinNow(), inst.laneRule(), q)
 	c = inst.chosenBy(c)
 	return
 }
@@ -783,13 +781,15 @@ const laneByChatletSubruns = "pin:chatlet-subruns"
 func (inst *coordinator) newSubrunCoordinator(o toolOrigin, title string, kind string, lc laneChoice, g agent.Grant, mode string, lim subrunLimits) (child *coordinator) {
 	inst.mu.Lock()
 	conv, store, window, owner, preset, pane, anchors := inst.conversation, inst.store, inst.window, inst.owner, inst.preset, inst.pane, inst.anchors
+	bound := inst.boundLane
 	profile, fingerprint, lanes, tier := inst.profile, inst.fingerprint, inst.lanes, inst.confinedTier
 	route := inst.route
 	inst.mu.Unlock()
 	child = newCoordinatorIn(inst.scope, inst.cli, inst.kq, conv+"/subrun/"+o.key())
 	child.store, child.window, child.owner, child.preset, child.pane, child.anchors = store, window, owner, preset, pane, anchors
+	child.boundLane = bound
 	child.profile, child.fingerprint, child.confinedTier, child.route = profile, fingerprint, tier, route
-	child.lanes = lanes
+	child.lanes = maps.Clone(lanes)
 	// A sub-run's calls are counted with its conversation's.
 	child.served = inst.served
 	child.depth, child.subrunTitle, child.subrunKind, child.fixedLane = 1, title, kind, &lc
@@ -921,10 +921,18 @@ func (inst *coordinator) runSubrun(ctx context.Context, sr *subRun, turn string,
 	inst.endSubrunTask(child)
 	record := subrunRecordPrefix + form + ", " + plural(rounds_, "round") + ", " + strconv.FormatInt(cli.spent.Load(), 10) + " tokens, " + inst.laneLine(sr) +
 		"; " + child.readsLine() + child.windowsLine() + "; artefact revisions it wrote: " + inst.revisionsBy(child)
-	_, tainted, _ := child.state()
+	_, tainted, confined := child.state()
 	label := agentrun.Label{}
 	if cw := child.journalNow(); cw != nil {
 		label = cw.Run().Label
+	}
+	if confined {
+		if inst.confinedTier > label.Tier {
+			label.Tier = inst.confinedTier
+		}
+		inst.mu.Lock()
+		inst.confined = true
+		inst.mu.Unlock()
 	}
 	if tainted {
 		body = wrapUntrusted("the sub-run's answer", body)
@@ -956,17 +964,10 @@ func (inst *coordinator) subrunCompleter() completerI {
 }
 
 // closeSubrunJournal closes the sub-run's run once its turn has ended:
-// nothing continues it.
+// nothing continues it. Retiring its scope runs closeJournal once,
+// stopping listeners, shipping any PerRunClose head, and closing the writer.
 func (inst *coordinator) closeSubrunJournal() {
-	w := inst.journalNow()
-	if w == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), agentrun.DefaultTimeout)
-	defer cancel()
-	if err := w.Close(ctx, agentrun.StateClosed); err != nil {
-		log.Debug().Err(err).Str("conversation", inst.conversation).Msg("chat: a sub-run's run was not closed")
-	}
+	inst.retire()
 }
 
 // revisionsBy lists the artefact revisions child's run wrote, in order, or
@@ -1174,16 +1175,28 @@ func (inst *coordinator) endSubrunTask(child *coordinator) {
 		}
 	}
 	child.mu.Lock()
+	var passedOwn []subrunWindow
 	for i := range child.opened {
 		w := &child.opened[i]
 		switch _, ok := held[w.instance]; {
 		case ok:
 			w.held = subrunHeldYes
+			passedOwn = append(passedOwn, *w)
 		case known:
 			w.held = subrunHeldNo
 		}
 	}
 	child.mu.Unlock()
+	if len(passedOwn) > 0 {
+		inst.mu.Lock()
+		if inst.ownWindows == nil {
+			inst.ownWindows = make(map[uint64]string)
+		}
+		for _, w := range passedOwn {
+			inst.ownWindows[w.instance] = strings.Join(strings.Fields(w.app), " ")
+		}
+		inst.mu.Unlock()
+	}
 }
 
 // maxReadsListed bounds the operations the line names; the rest are
@@ -1285,8 +1298,9 @@ func (inst *coordinator) restoreSubruns(entries []agentrun.Entry) {
 	var history []subrunRecord
 	for _, e := range entries {
 		// A call the harness refused answered with an error and left no
-		// end; a sub-run that ran left one, whatever its answer says.
-		if e.Kind != agentrun.KindIntent || e.Name != "subrun" || (refused[e.Key] && ended[e.Key] == "") {
+		// end; a call resume marked never-dispatched never ran; a sub-run
+		// that ran left one, whatever its answer says.
+		if e.Kind != agentrun.KindIntent || e.Name != "subrun" || e.Form == intentFormNeverDispatched || (refused[e.Key] && ended[e.Key] == "") {
 			continue
 		}
 		var a struct {

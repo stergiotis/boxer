@@ -88,3 +88,33 @@ func TestOpenMissingFileErrors(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, KindUnknown, kind)
 }
+
+func TestOpenUnsupportedWAVTagFallsBackToFfmpeg(t *testing.T) {
+	// A RIFF/WAVE header carrying A-law (0x0006), which wavfile rejects with
+	// ErrUnsupportedFormatTag so decode.Open hands it to ffmpeg instead.
+	raw := []byte{
+		'R', 'I', 'F', 'F', 36, 0, 0, 0, 'W', 'A', 'V', 'E',
+		'f', 'm', 't', ' ', 16, 0, 0, 0,
+		0x06, 0x00, // wFormatTag = WAVE_FORMAT_ALAW
+		1, 0, // nChannels = 1
+		0x40, 0x1f, 0, 0, // nSamplesPerSec = 8000
+		0x40, 0x1f, 0, 0, // nAvgBytesPerSec = 8000
+		1, 0, // nBlockAlign = 1
+		8, 0, // wBitsPerSample = 8
+		'd', 'a', 't', 'a', 4, 0, 0, 0,
+		0x55, 0x55, 0x55, 0x55,
+	}
+	path := filepath.Join(t.TempDir(), "alaw.wav")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	src, kind, err := Open(ctx, path)
+	if src != nil {
+		_ = src.Close()
+	}
+	// Even with a cancelled context (so ffmpeg/ffprobe does not need to be
+	// installed in the default test lane), kind proves the fallback path ran.
+	require.Error(t, err)
+	require.Equal(t, KindFfmpeg, kind)
+}

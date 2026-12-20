@@ -432,3 +432,150 @@ func TestAZeroAskIsNotTheEnd(t *testing.T) {
 	out := make([]float32, 20)
 	require.Equal(t, 10, pull(inst, out, 10))
 }
+
+// At step > 2 near EOF, resampleLinear's consumed advance can exceed inst.held;
+// cursor and DeliveredEndLocked must never overshoot inst.frames.
+func TestProduceAtStepAboveTwoNearEOFDoesNotOvershootFrames(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 1}
+	const frames int64 = 10
+	src, err := pcm.NewSynthSource(format, frames, pcm.Sine(format, 440, 0.5))
+	require.NoError(t, err)
+	inst := newPlaying(t, src, Options{})
+	require.NoError(t, inst.SetRate(4))
+
+	out := make([]float32, 10)
+	n := pull(inst, out, 10)
+	require.Positive(t, n)
+
+	inst.Lock()
+	require.LessOrEqual(t, inst.cursor, frames, "cursor must not overshoot frames")
+	require.LessOrEqual(t, inst.DeliveredEndLocked(), frames, "DeliveredEndLocked must not overshoot frames")
+	inst.Unlock()
+
+	require.Equal(t, 0, pull(inst, out, 10))
+	require.True(t, inst.Ended())
+	require.Equal(t, frames, inst.Position())
+}
+
+// Play() from paused at Frames() must restart from frame 0 per SinkI contract.
+func TestPlayFromPausedAtEndRestartsFromZero(t *testing.T) {
+	format := pcm.Format{SampleRate: 1000, Channels: 1}
+	src, err := pcm.NewSynthSource(format, 100, pcm.Silence())
+	require.NoError(t, err)
+	inst := newPlaying(t, src, Options{})
+	inst.Pause()
+	require.NoError(t, inst.SeekFrame(100))
+	require.Equal(t, sink.StatePaused, inst.State())
+	require.Equal(t, int64(100), inst.Position())
+
+	inst.Play()
+	require.Equal(t, sink.StatePlaying, inst.State())
+	require.Equal(t, int64(0), inst.Position(), "Play while paused at Frames() restarts at 0")
+	require.Equal(t, 10, pull(inst, make([]float32, 10), 10))
+}
+
+// CloseLocked must freeze the audible position instead of jumping forward by
+// the unplayed device buffer.
+func TestCloseFreezesAudiblePosition(t *testing.T) {
+	format := pcm.Format{SampleRate: 1000, Channels: 1}
+	src, err := pcm.NewSynthSource(format, 10000, pcm.Silence())
+	require.NoError(t, err)
+	clock := sink.NewManualClock(time.Unix(0, 0))
+
+	t.Run("while playing with lag", func(t *testing.T) {
+		inst := newPlaying(t, src, Options{Clock: clock})
+		require.Equal(t, 500, pull(inst, make([]float32, 500), 500))
+		inst.Lock()
+		inst.SetLagLocked(300)
+		inst.Unlock()
+		require.Equal(t, int64(200), inst.Position())
+
+		require.NoError(t, inst.Close())
+		require.Equal(t, sink.StateStopped, inst.State())
+		require.Equal(t, int64(200), inst.Position(), "Close must not jump forward to cursor (500)")
+	})
+
+	t.Run("while paused with lag", func(t *testing.T) {
+		inst := newPlaying(t, src, Options{Clock: clock})
+		require.Equal(t, 500, pull(inst, make([]float32, 500), 500))
+		inst.Lock()
+		inst.SetLagLocked(300)
+		inst.Unlock()
+		inst.Pause()
+		require.Equal(t, int64(200), inst.Position())
+
+		require.NoError(t, inst.Close())
+		require.Equal(t, int64(200), inst.Position(), "Close from paused must preserve pausedPos")
+	})
+}
+
+// failingAfterSource errors once offset reaches failAt.
+type failingAfterSource struct {
+	pcm.SourceI
+	failAt int64
+}
+
+func (inst failingAfterSource) ReadFramesAt(ctx context.Context, off int64, dst []float32) (int, error) {
+	if off >= inst.failAt {
+		return 0, context.DeadlineExceeded
+	}
+	return inst.SourceI.ReadFramesAt(ctx, off, dst)
+}
+
+// EndLocked preserves the frame where a source read error occurred instead of
+// jumping to Frames() and marking Ended.
+func TestEndLockedPreservesErrorPosition(t *testing.T) {
+	format := pcm.Format{SampleRate: 1000, Channels: 1}
+	base, err := pcm.NewSynthSource(format, 1000, pcm.Silence())
+	require.NoError(t, err)
+	inst := newPlaying(t, failingAfterSource{SourceI: base, failAt: 200}, Options{})
+
+	out := make([]float32, 200)
+	require.Equal(t, 200, pull(inst, out, 200))
+	require.Equal(t, 0, pull(inst, out, 200))
+	require.Equal(t, sink.StateStopped, inst.State())
+	require.False(t, inst.Ended(), "a read error is not a clean EOF")
+	require.Equal(t, int64(200), inst.Position(), "position must stay where reading failed")
+}
+
+// positionLocked saturates elapsed*rate instead of overflowing time.Duration.
+func TestPositionSaturatesHugeElapsedTime(t *testing.T) {
+	format := pcm.Format{SampleRate: 48000, Channels: 1}
+	src, err := pcm.NewSynthSource(format, 48000, pcm.Silence())
+	require.NoError(t, err)
+	clock := sink.NewManualClock(time.Unix(0, 0))
+	inst := newPlaying(t, src, Options{Clock: clock})
+	require.NoError(t, inst.SetRate(4))
+	require.Equal(t, 500, pull(inst, make([]float32, 500), 500))
+	inst.Lock()
+	inst.SetLagLocked(400)
+	inst.Unlock()
+	// At rate 4, 500 device frames deliver 2000 source frames and 400 device
+	// frames of lag represent 1600 source frames, so audible position is 400.
+	require.Equal(t, int64(400), inst.Position())
+
+	// 100 years * rate 4 exceeds math.MaxInt64 nanoseconds.
+	clock.Advance(100 * 365 * 24 * time.Hour)
+	require.Equal(t, int64(2000), inst.Position(), "saturated elapsed must clamp to deliveredEnd, not wrap negative")
+}
+
+// A 1-frame recording at step != 1 emits its single sample cleanly instead of
+// dropping it to 0 frames.
+func TestProduceSingleFrameRecordingAtNonUnityStep(t *testing.T) {
+	format := pcm.Format{SampleRate: 44100, Channels: 2}
+	src, err := pcm.NewMemSource(format, []float32{0.8, -0.4})
+	require.NoError(t, err)
+	inst := newPlaying(t, src, Options{DeviceRate: 48000})
+	require.NoError(t, inst.SetRate(2))
+	require.NoError(t, inst.SetVolume(0.5))
+
+	out := make([]float32, 8)
+	n := pull(inst, out, 4)
+	require.Equal(t, 1, n)
+	require.InDelta(t, 0.4, out[0], 1e-6)
+	require.InDelta(t, -0.2, out[1], 1e-6)
+
+	require.Equal(t, 0, pull(inst, out, 4))
+	require.True(t, inst.Ended())
+	require.Equal(t, int64(1), inst.Position())
+}

@@ -144,7 +144,7 @@ func demoStandardWidgets(ids *c.WidgetIdStack, st *standardWidgetsDemoState) {
 		swLabelsSection(ids)
 	}
 	for range c.CollapsingHeader(ids.PrepareStr("sw-selection"),
-		c.WidgetText().Text("Checkbox / Radio / SelectableLabel").Keep()).
+		c.WidgetText().Text("Checkbox / Radio / SelectableLabel").Keep()). // designlint:ignore=L1 (names of widgets)
 		DefaultOpen(true).KeepIter() {
 		swSelectionSection(ids, st)
 	}
@@ -184,7 +184,7 @@ func swButtonsSection(ids *c.WidgetIdStack, st *standardWidgetsDemoState) {
 		"left click increments, right click decrements")
 	for range c.Horizontal().KeepIter() {
 		r := c.Button(ids.PrepareStr("btn-counter"),
-			c.Atoms().Text("counter").Keep()).SendResp()
+			c.Atoms().Text("Counter").Keep()).SendResp()
 		if r.HasPrimaryClicked() {
 			st.counter++
 		} else if r.HasSecondaryClicked() {
@@ -197,7 +197,7 @@ func swButtonsSection(ids *c.WidgetIdStack, st *standardWidgetsDemoState) {
 		"Frame(false) gives a clickable label; Small() compacts to caption height")
 	for range c.Horizontal().KeepIter() {
 		c.Button(ids.PrepareStr("btn-default"),
-			c.Atoms().Text("default").Keep()).Send()
+			c.Atoms().Text("Default").Keep()).Send()
 		c.Button(ids.PrepareStr("btn-noframe"),
 			c.Atoms().Text("Frame(false)").Keep()).Frame(false).Send()
 		c.Button(ids.PrepareStr("btn-small"),
@@ -210,20 +210,20 @@ func swButtonsSection(ids *c.WidgetIdStack, st *standardWidgetsDemoState) {
 		"Atoms() composes glyphs and rich text; RightText / ShortcutText sit on the right edge")
 	for range c.Horizontal().KeepIter() {
 		c.Button(ids.PrepareStr("btn-icon-save"),
-			c.Atoms().Text(icons.IconSave+"  save").Keep()).Send()
+			c.Atoms().Text(icons.IconSave+"  Save").Keep()).Send()
 		c.Button(ids.PrepareStr("btn-icon-play"),
-			c.Atoms().Text(icons.IconPlay+"  run").Keep()).Send()
+			c.Atoms().Text(icons.IconPlay+"  Run").Keep()).Send()
 		c.Button(ids.PrepareStr("btn-icon-search"),
-			c.Atoms().Text(icons.IconSearch+"  search").Keep()).Send()
+			c.Atoms().Text(icons.IconSearch+"  Search").Keep()).Send()
 	}
 	for range c.Horizontal().KeepIter() {
 		c.Button(ids.PrepareStr("btn-rt"),
-			c.Atoms().Text("open").Keep()).RightText("→").Send()
+			c.Atoms().Text("Open").Keep()).RightText("→").Send()
 		c.Button(ids.PrepareStr("btn-shortcut-save"),
-			c.Atoms().Text(icons.IconSave+"  save").Keep()).
+			c.Atoms().Text(icons.IconSave+"  Save").Keep()).
 			ShortcutText("Ctrl+S").Send()
 		c.Button(ids.PrepareStr("btn-shortcut-find"),
-			c.Atoms().Text(icons.IconSearch+"  find…").Keep()).
+			c.Atoms().Text(icons.IconSearch+"  Find…").Keep()).
 			ShortcutText("Ctrl+F").Send()
 	}
 
@@ -232,11 +232,11 @@ func swButtonsSection(ids *c.WidgetIdStack, st *standardWidgetsDemoState) {
 	for range c.Vertical().KeepIter() {
 		c.UiSetMaxWidth(220)
 		c.Button(ids.PrepareStr("btn-wrap"),
-			c.Atoms().Text("a button with a deliberately long label that wraps").Keep()).
+			c.Atoms().Text("A button with a deliberately long label that wraps").Keep()).
 			Wrap().Send()
 		c.AddSpace(padInner())
 		c.Button(ids.PrepareStr("btn-trunc"),
-			c.Atoms().Text("a button with a deliberately long label that truncates").Keep()).
+			c.Atoms().Text("A button with a deliberately long label that truncates").Keep()).
 			Truncate().Send()
 	}
 }
@@ -350,12 +350,12 @@ func swSelectionSection(ids *c.WidgetIdStack, st *standardWidgetsDemoState) {
 		"OverrideDatabindingBPtr forces Rust state to match Go — needed when external code mutates the var between frames")
 	for range c.Horizontal().KeepIter() {
 		if c.Button(ids.PrepareStr("ck-set-true"),
-			c.Atoms().Text("set basic = true").Keep()).SendResp().HasPrimaryClicked() {
+			c.Atoms().Text("Set basic = true").Keep()).SendResp().HasPrimaryClicked() {
 			st.checkBasic = true
 			stateMgr.OverrideDatabindingBPtr(&st.checkBasic)
 		}
 		if c.Button(ids.PrepareStr("ck-set-false"),
-			c.Atoms().Text("set basic = false").Keep()).SendResp().HasPrimaryClicked() {
+			c.Atoms().Text("Set basic = false").Keep()).SendResp().HasPrimaryClicked() {
 			st.checkBasic = false
 			stateMgr.OverrideDatabindingBPtr(&st.checkBasic)
 		}

@@ -14,8 +14,7 @@ The task-oriented walk: let the statements your app sends name an
 intermediate result once — `session('msgs')` — instead of repeating the
 query that makes it, and join an ad-hoc dataset the host holds with server
 tables in one statement. Why it is shaped this way is
-[ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md)
-(proposed); the service is
+[ADR-0406](../adr/0406-session-data-sets-named-reads-a-task-keeps-in-a-clickhouse-session-and-makes-again-from-their-definitions.md); the service is
 [`public/keelson/runtime/sessiondata`](../../public/keelson/runtime/sessiondata).
 
 One fact carries the page. **The definition is what lasts; the table is a
@@ -189,8 +188,7 @@ statement that reads it. One statement attaches at most
 
 A task that reads back what its own call published at TLP:CLEAR is the one
 case where the result need not be labelled as derived from sealed data
-([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md),
-proposed). The dataset service decides it with each read, and the service
+([ADR-0407](../adr/0407-an-exposed-dataset-a-program-on-this-machine-reads-an-ad-hoc-dataset-by-alias-and-token.md)). The dataset service decides it with each read, and the service
 passes the answer on: `Binding.OwnClear` is set when everything sealed the
 statement reads is the reading task's own, `DatasetInfo.OwnClear` when
 that held for everything a data set's table was last made from. The

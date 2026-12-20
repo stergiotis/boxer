@@ -228,6 +228,7 @@ func (inst *EntityReader) NextSlot() (signature []byte, nAttrs int, ok bool) {
 	inst.prevSig = sig
 	inst.haveSig = true
 	inst.slotsRead++
+	inst.attr.beginSlot()
 	return sig, n, true
 }
 

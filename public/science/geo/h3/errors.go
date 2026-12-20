@@ -33,6 +33,14 @@ var ErrMemoryOOB = errors.New("h3: wasm memory access out of bounds")
 // guest reported `needed` incorrectly.
 var ErrGrowProtocol = errors.New("h3: variable-arity grow protocol did not settle in one retry")
 
+// ErrScratchTooLarge is returned when a batch requires more WASM scratch
+// memory than the package limit or would overflow 32-bit guest addressing.
+var ErrScratchTooLarge = errors.New("h3: scratch size exceeds limit")
+
+// ErrInvalidResolution is returned when a resolution argument is outside
+// the inclusive H3 range [0, 15].
+var ErrInvalidResolution = errors.New("h3: invalid resolution")
+
 // ErrBadContainmentMode is returned by [Handle.PolygonToCells] when the
 // mode argument is outside the [ContainmentModeE] enum.
 var ErrBadContainmentMode = errors.New("h3: bad containment mode")

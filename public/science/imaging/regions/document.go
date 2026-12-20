@@ -38,9 +38,9 @@ const DocumentVersion = 1
 // float64, so a region reads back as it was written.
 
 type frameDoc struct {
-	Kind  string   `json:"kind"`
-	Code  *string  `json:"code,omitzero"`
-	Units []string `json:"units,omitzero"`
+	Kind  string         `json:"kind"`
+	Code  jsontext.Value `json:"code,omitzero"`
+	Units jsontext.Value `json:"units,omitzero"`
 }
 
 type anchorDoc struct {
@@ -49,15 +49,15 @@ type anchorDoc struct {
 }
 
 type shapeDoc struct {
-	Kind     string      `json:"kind"`
-	At       []float64   `json:"at,omitzero"`
-	From     []float64   `json:"from,omitzero"`
-	To       []float64   `json:"to,omitzero"`
-	Centre   []float64   `json:"centre,omitzero"`
-	Size     []float64   `json:"size,omitzero"`
-	Radii    []float64   `json:"radii,omitzero"`
-	Angle    *float64    `json:"angle,omitzero"`
-	Vertices [][]float64 `json:"vertices,omitzero"`
+	Kind     string         `json:"kind"`
+	At       jsontext.Value `json:"at,omitzero"`
+	From     jsontext.Value `json:"from,omitzero"`
+	To       jsontext.Value `json:"to,omitzero"`
+	Centre   jsontext.Value `json:"centre,omitzero"`
+	Size     jsontext.Value `json:"size,omitzero"`
+	Radii    jsontext.Value `json:"radii,omitzero"`
+	Angle    jsontext.Value `json:"angle,omitzero"`
+	Vertices jsontext.Value `json:"vertices,omitzero"`
 }
 
 type regionDoc struct {
@@ -177,6 +177,21 @@ func checkUniqueIds(rs []Region) error {
 
 func pair(p Point) []float64 { return []float64{p.X, p.Y} }
 
+func rawValue(v any) (jsontext.Value, error) {
+	b, err := json.Marshal(v)
+	return jsontext.Value(b), err
+}
+
+func decodeNonNull[T any](name string, raw jsontext.Value) (out T, err error) {
+	if raw.Kind() == 'n' {
+		return out, eb.Build().Str("member", name).Errorf("member must not be null")
+	}
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return out, eb.Build().Str("member", name).Errorf("decode member: %w", err)
+	}
+	return out, nil
+}
+
 func toDoc(r Region) (d regionDoc, err error) {
 	if err = r.Validate(); err != nil {
 		return
@@ -186,10 +201,13 @@ func toDoc(r Region) (d regionDoc, err error) {
 		Frame: &frameDoc{Kind: r.Frame.Kind.String()}, Anchor: make([]anchorDoc, 0, len(r.Anchor.positions))}
 	switch r.Frame.Kind {
 	case FrameKindPhysical:
-		d.Frame.Units = []string{r.Frame.Units[0], r.Frame.Units[1]}
+		if d.Frame.Units, err = rawValue([]string{r.Frame.Units[0], r.Frame.Units[1]}); err != nil {
+			return d, err
+		}
 	case FrameKindReferenceSystem, FrameKindCelestial:
-		code := r.Frame.Code
-		d.Frame.Code = &code
+		if d.Frame.Code, err = rawValue(r.Frame.Code); err != nil {
+			return d, err
+		}
 	}
 	for _, p := range r.Anchor.positions {
 		pos := p.Position
@@ -199,21 +217,39 @@ func toDoc(r Region) (d regionDoc, err error) {
 	sd := &shapeDoc{Kind: s.kind.String()}
 	switch s.kind {
 	case ShapeKindPoint:
-		sd.At = pair(s.a)
+		if sd.At, err = rawValue(pair(s.a)); err != nil {
+			return d, err
+		}
 	case ShapeKindLine:
-		sd.From, sd.To = pair(s.a), pair(s.b)
+		if sd.From, err = rawValue(pair(s.a)); err != nil {
+			return d, err
+		}
+		if sd.To, err = rawValue(pair(s.b)); err != nil {
+			return d, err
+		}
 	case ShapeKindRectangle, ShapeKindEllipse:
-		angle := s.angle
-		sd.Centre, sd.Angle = pair(s.a), &angle
+		if sd.Centre, err = rawValue(pair(s.a)); err != nil {
+			return d, err
+		}
+		if sd.Angle, err = rawValue(s.angle); err != nil {
+			return d, err
+		}
 		if s.kind == ShapeKindRectangle {
-			sd.Size = pair(s.b)
+			if sd.Size, err = rawValue(pair(s.b)); err != nil {
+				return d, err
+			}
 		} else {
-			sd.Radii = pair(s.b)
+			if sd.Radii, err = rawValue(pair(s.b)); err != nil {
+				return d, err
+			}
 		}
 	case ShapeKindPolygon:
-		sd.Vertices = make([][]float64, len(s.vertices))
+		vs := make([][]float64, len(s.vertices))
 		for i, v := range s.vertices {
-			sd.Vertices[i] = pair(v)
+			vs[i] = pair(v)
+		}
+		if sd.Vertices, err = rawValue(vs); err != nil {
+			return d, err
 		}
 	}
 	d.Shape = sd
@@ -244,7 +280,7 @@ func fromDoc(d regionDoc) (r Region, err error) {
 	if d.Shape == nil {
 		return r, eb.Build().Str("region", r.Id).Str("member", "shape").Errorf("region has no shape")
 	}
-	if r.Shape, err = shapeFromDoc(*d.Shape); err != nil {
+	if r.Shape, err = shapeFromDoc(*d.Shape, r.Frame.Kind); err != nil {
 		return r, eb.Build().Str("region", r.Id).Errorf("region shape: %w", err)
 	}
 	if err = r.Validate(); err != nil {
@@ -262,20 +298,26 @@ func frameFromDoc(d frameDoc) (f Frame, err error) {
 	if f.Kind == 0 {
 		return f, eb.Build().Str("kind", d.Kind).Errorf("unknown frame kind")
 	}
-	if d.Code != nil {
+	if len(d.Code) > 0 {
 		if f.Kind != FrameKindReferenceSystem && f.Kind != FrameKindCelestial {
 			return f, eb.Build().Stringer("kind", f.Kind).Str("member", "code").Errorf("frame has a member its kind does not have")
 		}
-		f.Code = *d.Code
+		if f.Code, err = decodeNonNull[string]("code", d.Code); err != nil {
+			return f, err
+		}
 	}
-	if d.Units != nil {
+	if len(d.Units) > 0 {
 		if f.Kind != FrameKindPhysical {
 			return f, eb.Build().Stringer("kind", f.Kind).Str("member", "units").Errorf("frame has a member its kind does not have")
 		}
-		if len(d.Units) != 2 {
-			return f, eb.Build().Int("units", len(d.Units)).Errorf("a frame's units are two strings")
+		units, uerr := decodeNonNull[[]string]("units", d.Units)
+		if uerr != nil {
+			return f, uerr
 		}
-		f.Units = [2]string{d.Units[0], d.Units[1]}
+		if len(units) != 2 {
+			return f, eb.Build().Int("units", len(units)).Errorf("a frame's units are two strings")
+		}
+		f.Units = [2]string{units[0], units[1]}
 	}
 	return f, f.Validate()
 }
@@ -287,7 +329,26 @@ func pointFromDoc(name string, v []float64) (p Point, err error) {
 	return Point{X: v[0], Y: v[1]}, nil
 }
 
-func shapeFromDoc(d shapeDoc) (s Shape, err error) {
+const (
+	shapeMemberAt uint8 = 1 << iota
+	shapeMemberFrom
+	shapeMemberTo
+	shapeMemberCentre
+	shapeMemberSize
+	shapeMemberRadii
+	shapeMemberAngle
+	shapeMemberVertices
+)
+
+var shapeWantedMembers = [...]uint8{
+	ShapeKindPoint:     shapeMemberAt,
+	ShapeKindLine:      shapeMemberFrom | shapeMemberTo,
+	ShapeKindRectangle: shapeMemberCentre | shapeMemberSize | shapeMemberAngle,
+	ShapeKindEllipse:   shapeMemberCentre | shapeMemberRadii | shapeMemberAngle,
+	ShapeKindPolygon:   shapeMemberVertices,
+}
+
+func shapeFromDoc(d shapeDoc, frameKind FrameKindE) (s Shape, err error) {
 	var kind ShapeKindE
 	for _, k := range AllShapeKinds {
 		if k.String() == d.Kind {
@@ -297,68 +358,106 @@ func shapeFromDoc(d shapeDoc) (s Shape, err error) {
 	if kind == 0 {
 		return s, eb.Build().Str("kind", d.Kind).Errorf("unknown shape kind")
 	}
-	present := map[string]bool{
-		"at": d.At != nil, "from": d.From != nil, "to": d.To != nil, "centre": d.Centre != nil,
-		"size": d.Size != nil, "radii": d.Radii != nil, "angle": d.Angle != nil, "vertices": d.Vertices != nil,
+	want := shapeWantedMembers[kind]
+	fields := [...]struct {
+		name string
+		bit  uint8
+		raw  jsontext.Value
+	}{
+		{"at", shapeMemberAt, d.At},
+		{"from", shapeMemberFrom, d.From},
+		{"to", shapeMemberTo, d.To},
+		{"centre", shapeMemberCentre, d.Centre},
+		{"size", shapeMemberSize, d.Size},
+		{"radii", shapeMemberRadii, d.Radii},
+		{"angle", shapeMemberAngle, d.Angle},
+		{"vertices", shapeMemberVertices, d.Vertices},
 	}
-	want := map[ShapeKindE][]string{
-		ShapeKindPoint:     {"at"},
-		ShapeKindLine:      {"from", "to"},
-		ShapeKindRectangle: {"centre", "size", "angle"},
-		ShapeKindEllipse:   {"centre", "radii", "angle"},
-		ShapeKindPolygon:   {"vertices"},
-	}[kind]
-	for _, name := range []string{"at", "from", "to", "centre", "size", "radii", "angle", "vertices"} {
-		wanted := false
-		for _, w := range want {
-			wanted = wanted || w == name
-		}
+	for _, f := range fields {
+		wanted := want&f.bit != 0
+		present := len(f.raw) > 0
 		switch {
-		case wanted && !present[name]:
-			return s, eb.Build().Stringer("kind", kind).Str("member", name).Errorf("shape lacks a member its kind has")
-		case !wanted && present[name]:
-			return s, eb.Build().Stringer("kind", kind).Str("member", name).Errorf("shape has a member its kind does not have")
+		case wanted && !present:
+			return s, eb.Build().Stringer("kind", kind).Str("member", f.name).Errorf("shape lacks a member its kind has")
+		case !wanted && present:
+			return s, eb.Build().Stringer("kind", kind).Str("member", f.name).Errorf("shape has a member its kind does not have")
 		}
 	}
 	switch kind {
 	case ShapeKindPoint:
+		atRaw, derr := decodeNonNull[[]float64]("at", d.At)
+		if derr != nil {
+			return s, derr
+		}
 		var at Point
-		if at, err = pointFromDoc("at", d.At); err == nil {
+		if at, err = pointFromDoc("at", atRaw); err == nil {
 			s, err = NewPoint(at)
 		}
 	case ShapeKindLine:
+		fromRaw, derr := decodeNonNull[[]float64]("from", d.From)
+		if derr != nil {
+			return s, derr
+		}
+		toRaw, derr := decodeNonNull[[]float64]("to", d.To)
+		if derr != nil {
+			return s, derr
+		}
 		var from, to Point
-		if from, err = pointFromDoc("from", d.From); err != nil {
+		if from, err = pointFromDoc("from", fromRaw); err != nil {
 			return
 		}
-		if to, err = pointFromDoc("to", d.To); err != nil {
+		if to, err = pointFromDoc("to", toRaw); err != nil {
 			return
 		}
 		s, err = NewLine(from, to)
 	case ShapeKindRectangle, ShapeKindEllipse:
+		centreRaw, derr := decodeNonNull[[]float64]("centre", d.Centre)
+		if derr != nil {
+			return s, derr
+		}
+		angle, derr := decodeNonNull[float64]("angle", d.Angle)
+		if derr != nil {
+			return s, derr
+		}
 		var centre, size Point
-		if centre, err = pointFromDoc("centre", d.Centre); err != nil {
+		if centre, err = pointFromDoc("centre", centreRaw); err != nil {
 			return
 		}
 		if kind == ShapeKindRectangle {
-			if size, err = pointFromDoc("size", d.Size); err != nil {
+			sizeRaw, derr := decodeNonNull[[]float64]("size", d.Size)
+			if derr != nil {
+				return s, derr
+			}
+			if size, err = pointFromDoc("size", sizeRaw); err != nil {
 				return
 			}
-			s, err = NewRectangle(centre, size.X, size.Y, *d.Angle)
+			s, err = NewRectangle(centre, size.X, size.Y, angle)
 		} else {
-			if size, err = pointFromDoc("radii", d.Radii); err != nil {
+			radiiRaw, derr := decodeNonNull[[]float64]("radii", d.Radii)
+			if derr != nil {
+				return s, derr
+			}
+			if size, err = pointFromDoc("radii", radiiRaw); err != nil {
 				return
 			}
-			s, err = NewEllipse(centre, size.X, size.Y, *d.Angle)
+			s, err = NewEllipse(centre, size.X, size.Y, angle)
 		}
 	case ShapeKindPolygon:
-		vs := make([]Point, len(d.Vertices))
-		for i, v := range d.Vertices {
+		vertsRaw, derr := decodeNonNull[[][]float64]("vertices", d.Vertices)
+		if derr != nil {
+			return s, derr
+		}
+		vs := make([]Point, len(vertsRaw))
+		for i, v := range vertsRaw {
 			if vs[i], err = pointFromDoc("vertices", v); err != nil {
 				return
 			}
 		}
-		s, err = NewPolygon(vs)
+		if frameKind == FrameKindCelestial {
+			s, err = NewCelestialPolygon(vs)
+		} else {
+			s, err = NewPolygon(vs)
+		}
 	}
 	return s, err
 }

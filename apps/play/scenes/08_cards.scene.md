@@ -28,7 +28,7 @@ The Cards pane (ADR-0245) from an EMPTY workbench: the sample cards published as
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":2000}
 {"do":"capture","text":"08_cards_empty","settleMs":600}
-{"do":"click","contains":"publish sample cards"}
+{"do":"click","contains":"Publish sample cards"}
 {"do":"sleep","settleMs":3000}
 {"do":"click","name":"Run"}
 {"do":"wait","name":"Run","comment":"Run is Cancel while the query runs, so this resolves when it lands"}

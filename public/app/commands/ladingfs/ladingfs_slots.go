@@ -19,8 +19,8 @@ import (
 //
 // The value goes into the slot's place and not into a WITH definition, as
 // passes.InjectNamedParamsAsCastCTE has it: a definition hides a column of its
-// name, and the statements of the `lading` book name their slots `path` and
-// `ext` after the columns they are compared with.
+// name, which that pass refuses, and the statements of the `lading` book name
+// their slots `path` and `ext` after the columns they are compared with.
 var fillSlots = nanopass.Pass{
 	Name:  "FillSlots",
 	Apply: applyFillSlots,

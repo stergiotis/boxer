@@ -151,9 +151,11 @@ func TestTheDocumentIsReadStrictly(t *testing.T) {
 		}
 	}
 	for name, doc := range map[string]string{
-		"an unknown member":  strings.Replace(ok, `"label":""`, `"label":"","colour":"red"`, 1),
-		"a duplicate member": strings.Replace(ok, `"label":""`, `"label":"","label":"x"`, 1),
-		"not a number":       strings.Replace(ok, `[1,2]`, `[1,"2"]`, 1),
+		"an unknown member":       strings.Replace(ok, `"label":""`, `"label":"","colour":"red"`, 1),
+		"a duplicate member":      strings.Replace(ok, `"label":""`, `"label":"","label":"x"`, 1),
+		"not a number":            strings.Replace(ok, `[1,2]`, `[1,"2"]`, 1),
+		"forbidden null on shape": strings.Replace(ok, `"at":[1,2]`, `"at":[1,2],"angle":null`, 1),
+		"forbidden null on frame": strings.Replace(ok, `"kind":"pixel"`, `"kind":"pixel","code":null`, 1),
 	} {
 		_, err := UnmarshalRegion([]byte(doc))
 		assert.Error(t, err, name)
@@ -180,6 +182,10 @@ func TestTheAnchorSaysWhereARegionApplies(t *testing.T) {
 	applies, err := everywhere.AppliesAt(axes, []int{2, 3})
 	require.NoError(t, err)
 	assert.True(t, applies)
+	_, err = everywhere.AppliesAt(axes, []int{-1, 0})
+	assert.Error(t, err, "negative stack position refused")
+	_, err = everywhere.AppliesAt(axes, []int{3, 0})
+	assert.Error(t, err, "out-of-range stack position refused")
 	a, err := NewAnchor(AxisPosition{Axis: "time", Position: 0}, AxisPosition{Axis: "time", Position: 2})
 	require.NoError(t, err)
 	for at, want := range map[int]bool{0: true, 1: false, 2: true} {

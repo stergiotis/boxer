@@ -92,7 +92,13 @@ func Snapshot(src SourceI) (r []Assignment, err error) {
 		r = append(r, Assignment{Ordinal: ordinal, Name: string(name), Id: id.Value()})
 	}
 	slices.SortFunc(r, func(a, b Assignment) int {
-		return int(a.Ordinal) - int(b.Ordinal)
+		if a.Ordinal < b.Ordinal {
+			return -1
+		}
+		if a.Ordinal > b.Ordinal {
+			return 1
+		}
+		return 0
 	})
 	return
 }

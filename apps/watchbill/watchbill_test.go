@@ -559,9 +559,9 @@ func TestFailuresLandOnTheProblemBoard(t *testing.T) {
 	id := app.AppIdT(manifest.Id)
 	mc := app.NewStaticMountContext(id, zerolog.Nop(), nil, bus.NewClient(id, manifest.Caps), nil)
 	a := newApp()
+	a.timeout = 50 * time.Millisecond
 	require.NoError(t, a.Mount(mc))
 	t.Cleanup(func() { _ = a.Unmount(mc) })
-	a.client.Timeout = 50 * time.Millisecond
 
 	a.refresh(context.Background())
 	list := a.problems.Snapshot().Source(srcList)

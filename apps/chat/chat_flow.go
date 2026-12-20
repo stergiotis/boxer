@@ -105,7 +105,7 @@ type flowRunModel struct {
 }
 
 // flowMark is a migration to the other lane, or one that was not made
-// (ADR-0428 (proposed) §SD7), as a mark on the picture.
+// (ADR-0428 §SD7), as a mark on the picture.
 type flowMark struct {
 	at     time.Time
 	m      migration

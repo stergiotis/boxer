@@ -49,14 +49,14 @@ func sr2D(ll, hl, lh, hh *subBand, u0, u1, v0, v1 int32, out []int32, scratch *[
 	x := (*scratch)[need : 2*need]
 	for r := 0; r < h; r++ {
 		row := out[r*w : (r+1)*w]
-		sr1D(row, u0, u1, y, x)
+		sr1D(row, u0, u1, y)
 	}
 	col := y[:h]
 	for c := 0; c < w; c++ {
 		for r := 0; r < h; r++ {
 			col[r] = out[r*w+c]
 		}
-		sr1D(col, v0, v1, x, (*scratch)[:0])
+		sr1D(col, v0, v1, x)
 		for r := 0; r < h; r++ {
 			out[r*w+c] = col[r]
 		}
@@ -64,9 +64,9 @@ func sr2D(ll, hl, lh, hh *subBand, u0, u1, v0, v1 int32, out []int32, scratch *[
 }
 
 // sr1D is 1D_SR for the 5/3 reversible filter on the signal sig covering
-// coordinates [i0, i1). ext and _ are scratch space of at least
-// len(sig)+8 entries; the result replaces sig.
-func sr1D(sig []int32, i0, i1 int32, ext []int32, _ []int32) {
+// coordinates [i0, i1). ext is scratch space of at least len(sig)+8 entries;
+// the result replaces sig.
+func sr1D(sig []int32, i0, i1 int32, ext []int32) {
 	n := int(i1 - i0)
 	if n == 1 {
 		// F.3.6: a single sample is itself when its coordinate is even and

@@ -20,10 +20,10 @@ func (inst AccessibleListFluid) Send() {
 }
 func (inst AccessibleListFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -39,10 +39,10 @@ func (inst AccessibleListItemFluid) Send() {
 }
 func (inst AccessibleListItemFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -58,10 +58,10 @@ func (inst AccessibleRegionFluid) Send() {
 }
 func (inst AccessibleRegionFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -77,10 +77,10 @@ func (inst AllocateUiAtRectFluid) Send() {
 }
 func (inst AllocateUiAtRectFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -462,12 +462,12 @@ func (inst CollapsingHeaderFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst CollapsingHeaderFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(CollapsingHeaderMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -777,12 +777,12 @@ func (inst ComboBoxFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst ComboBoxFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(ComboBoxMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1304,10 +1304,10 @@ func (inst EnabledUiFluid) Send() {
 }
 func (inst EnabledUiFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1716,12 +1716,12 @@ func (inst FrameFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst FrameFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(FrameMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1785,12 +1785,12 @@ func (inst GridFluid) Send() {
 }
 func (inst GridFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(GridMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1806,10 +1806,10 @@ func (inst GroupFluid) Send() {
 }
 func (inst GroupFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1825,10 +1825,10 @@ func (inst HorizontalFluid) Send() {
 }
 func (inst HorizontalFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1844,10 +1844,10 @@ func (inst HorizontalCenteredFluid) Send() {
 }
 func (inst HorizontalCenteredFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1863,10 +1863,10 @@ func (inst HorizontalLeftToRightFluid) Send() {
 }
 func (inst HorizontalLeftToRightFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1882,10 +1882,10 @@ func (inst HorizontalTopFluid) Send() {
 }
 func (inst HorizontalTopFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1901,10 +1901,10 @@ func (inst HorizontalWrappedFluid) Send() {
 }
 func (inst HorizontalWrappedFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -1920,10 +1920,10 @@ func (inst HoverTextFluid) Send() {
 }
 func (inst HoverTextFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2014,12 +2014,12 @@ func (inst IndentFluid) Send() {
 }
 func (inst IndentFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2163,10 +2163,10 @@ func (inst MenuBarFluid) Send() {
 }
 func (inst MenuBarFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2177,10 +2177,10 @@ func (inst MenuBarFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 }
 func (inst MenuButtonFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2196,12 +2196,12 @@ func (inst ModalFluid) Send() {
 }
 func (inst ModalFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2779,12 +2779,12 @@ func (inst PanelBottomFluid) Send() {
 }
 func (inst PanelBottomFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelBottomMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2824,12 +2824,12 @@ func (inst PanelBottomInsideFluid) Send() {
 }
 func (inst PanelBottomInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelBottomInsideMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2845,10 +2845,10 @@ func (inst PanelCentralFluid) Send() {
 }
 func (inst PanelCentralFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2864,10 +2864,10 @@ func (inst PanelCentralInsideFluid) Send() {
 }
 func (inst PanelCentralInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2907,12 +2907,12 @@ func (inst PanelLeftFluid) Send() {
 }
 func (inst PanelLeftFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelLeftMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2952,12 +2952,12 @@ func (inst PanelLeftInsideFluid) Send() {
 }
 func (inst PanelLeftInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelLeftInsideMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -2997,12 +2997,12 @@ func (inst PanelRightFluid) Send() {
 }
 func (inst PanelRightFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelRightMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -3042,12 +3042,12 @@ func (inst PanelRightInsideFluid) Send() {
 }
 func (inst PanelRightInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelRightInsideMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -3087,12 +3087,12 @@ func (inst PanelTopFluid) Send() {
 }
 func (inst PanelTopFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelTopMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -3132,12 +3132,12 @@ func (inst PanelTopInsideFluid) Send() {
 }
 func (inst PanelTopInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelTopInsideMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -3218,12 +3218,12 @@ func (inst PushIdFluid) Send() {
 }
 func (inst PushIdFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -3237,25 +3237,6 @@ func (inst RadioButtonFluid) Send() {
 
 	r.SendIntermediate()
 }
-func (inst ScalarSizeFluid) AvailableWidth() ScalarSizeFluid {
-	r := inst.r
-	r.WriteOpCode(uint32(ScalarSizeMethodIdAvailableWidth))
-
-	return inst
-}
-
-func (inst ScalarSizeFluid) AvailableHeight() ScalarSizeFluid {
-	r := inst.r
-	r.WriteOpCode(uint32(ScalarSizeMethodIdAvailableHeight))
-
-	return inst
-}
-
-func (inst ScalarSizeFluid) Keep() typed.RetainedFffiHolderTyped[ScalarSizeS] {
-	r := inst.r
-	r.WriteOpCode(uint32(ScalarSizeMethodIdBuild))
-	return typed.NewRetainedFffiHolderTyped[ScalarSizeS](r.BuildRetained())
-}
 func (inst ScopeFluid) Send() {
 	r := inst.r
 
@@ -3263,10 +3244,10 @@ func (inst ScopeFluid) Send() {
 }
 func (inst ScopeFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -3331,10 +3312,10 @@ func (inst ScrollAreaFluid) Send() {
 }
 func (inst ScrollAreaFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(ScrollAreaMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -4388,12 +4369,12 @@ func (inst TintedScopeFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst TintedScopeFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(TintedScopeMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -4477,10 +4458,10 @@ func (inst UiWithLayoutFluid) CrossJustify(justify bool) UiWithLayoutFluid {
 
 func (inst UiWithLayoutFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(UiWithLayoutMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -4489,18 +4470,6 @@ func (inst UiWithLayoutFluid) KeepIter() iter.Seq[functional.NilIteratorValueTyp
 
 	}
 }
-func (inst VectorSizeFluid) AvailableSize() VectorSizeFluid {
-	r := inst.r
-	r.WriteOpCode(uint32(VectorSizeMethodIdAvailableSize))
-
-	return inst
-}
-
-func (inst VectorSizeFluid) Keep() typed.RetainedFffiHolderTyped[ScalarSizeS] {
-	r := inst.r
-	r.WriteOpCode(uint32(VectorSizeMethodIdBuild))
-	return typed.NewRetainedFffiHolderTyped[ScalarSizeS](r.BuildRetained())
-}
 func (inst VerticalFluid) Send() {
 	r := inst.r
 
@@ -4508,10 +4477,10 @@ func (inst VerticalFluid) Send() {
 }
 func (inst VerticalFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -4527,10 +4496,10 @@ func (inst VerticalCenteredFluid) Send() {
 }
 func (inst VerticalCenteredFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -4546,10 +4515,10 @@ func (inst VerticalCenteredJustifiedFluid) Send() {
 }
 func (inst VerticalCenteredJustifiedFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()
@@ -4716,12 +4685,12 @@ func (inst WindowFluid) Send() {
 }
 func (inst WindowFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(WindowMethodIdBuild))
-	r := inst.r.BuildRetained()
+	raw := inst.r.BuildEphemeral()
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		r.SyncRetained()
+		typed.SendEphemeral(raw)
 		defer func() {
 			End()
 		}()

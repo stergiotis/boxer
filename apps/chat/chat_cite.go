@@ -348,16 +348,34 @@ func (inst *coordinator) windowOf(in agentrun.Entry) (window uint64, op string, 
 		return t.window, t.op, true
 	}
 	if direct {
-		return ran, d.op, known
+		if known {
+			return ran, d.op, true
+		}
+		var args struct {
+			Window float64 `json:"window"`
+		}
+		if json.Unmarshal([]byte(in.Arguments), &args) == nil && args.Window > 0 && args.Window == float64(uint64(args.Window)) {
+			return uint64(args.Window), d.op, true
+		}
+		return 0, "", false
 	}
 	if in.Name != "call_operation" {
+		if strings.HasPrefix(in.Name, "w") {
+			if under := strings.IndexByte(in.Name[1:], '_'); under > 0 {
+				if id, err := strconv.ParseUint(in.Name[1:1+under], 10, 64); err == nil && id > 0 {
+					if opName := in.Name[2+under:]; opName != "" {
+						return id, opName, true
+					}
+				}
+			}
+		}
 		return
 	}
 	var args struct {
 		Window    float64 `json:"window"`
 		Operation string  `json:"operation"`
 	}
-	if json.Unmarshal([]byte(in.Arguments), &args) != nil || args.Operation == "" {
+	if json.Unmarshal([]byte(in.Arguments), &args) != nil || args.Operation == "" || args.Window <= 0 || args.Window != float64(uint64(args.Window)) {
 		return
 	}
 	return uint64(args.Window), args.Operation, true
@@ -447,7 +465,7 @@ func textOf(v any) string {
 	case nil:
 		return ""
 	}
-	b, _ := json.Marshal(v)
+	b, _ := json.Marshal(v, json.Deterministic(true))
 	return string(b)
 }
 
@@ -463,7 +481,7 @@ func (inst *coordinator) check(ctx context.Context, o toolOrigin, toolCall strin
 	if h == "" {
 		return ch, "", false, verdictUnchecked, "no task; the window is gone"
 	}
-	argsJSON, _ := json.Marshal(map[string]any{"result_id": strconv.FormatUint(src.result, 10), "statement": a.Statement})
+	argsJSON, _ := json.Marshal(map[string]any{"result_id": strconv.FormatUint(src.result, 10), "statement": a.Statement}, json.Deterministic(true))
 	key := o.key() + "/" + a.Id
 	inst.mu.Lock()
 	tier := inst.curTier
@@ -506,6 +524,11 @@ func (inst *coordinator) check(ctx context.Context, o toolOrigin, toolCall strin
 	}
 	ch = checkRead{statementDigest: textOf(row["statement_digest"]), sourceDigest: textOf(row["source_digest"]), endpoint: textOf(row["endpoint"])}
 	confined = res.Confined || textOf(row["confined"]) == "true"
+	if confined {
+		inst.mu.Lock()
+		inst.confined = true
+		inst.mu.Unlock()
+	}
 	cells, _ := row["cells"].([]any)
 	if len(cells) == 0 {
 		return ch, "", confined, verdictUnchecked, "the check returned no cell"

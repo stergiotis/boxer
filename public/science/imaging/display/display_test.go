@@ -289,8 +289,8 @@ func TestARecipeThatCannotBeShownIsRefused(t *testing.T) {
 		assert.Error(t, err, "recipe %d", i)
 	}
 	ok := Recipe{Limits: Limits{Lo: 0, Hi: 1}}
-	_, err := CompileColor(ok, imaging.SampleKindF32, imaging.IdentityTransform)
-	assert.Error(t, err, "float colour is not mapped")
+	_, err := CompileColor(ok, imaging.SampleKindE(0), imaging.IdentityTransform)
+	assert.Error(t, err, "zero kind is not mapped")
 	_, err = CompilePlane(ok, imaging.SampleKindE(0), imaging.IdentityTransform, nil)
 	assert.Error(t, err)
 }
@@ -365,13 +365,51 @@ func TestPercentileLimitsIgnoreAFewExtremeSamples(t *testing.T) {
 	_, ok = PercentileLimits(stats.Of(flat), 1, 99)
 	assert.False(t, ok, "both percentiles are the one value")
 
-	// Under a negative scale the limits still come out lower first.
+	// Under a negative scale the limits still come out lower first, matching
+	// the nearest-rank 1st and 99th percentiles of {-65535, -1998..-1001, 0}.
 	q, err := p.WithTransform(imaging.ValueTransform{Scale: -1, Offset: 0})
 	require.NoError(t, err)
 	l, ok = PercentileLimits(stats.Of(q), 1, 99)
 	require.True(t, ok)
-	assert.Equal(t, -1989.0, l.Lo)
-	assert.Equal(t, -1009.0, l.Hi)
+	assert.Equal(t, -1990.0, l.Lo)
+	assert.Equal(t, -1010.0, l.Hi)
+}
+
+func TestRecipeValidationAndTransferEdgeCases(t *testing.T) {
+	// LimitsSourcePercentile validates PercentLo and PercentHi.
+	for _, bad := range []Limits{
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: -1, PercentHi: 99},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 1, PercentHi: 101},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 50, PercentHi: 50},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 90, PercentHi: 10},
+		{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: math.NaN(), PercentHi: 99},
+	} {
+		assert.Error(t, Recipe{Limits: bad}.Validate(), "%+v", bad)
+	}
+	assert.NoError(t, Recipe{Limits: Limits{Lo: 0, Hi: 1, Source: LimitsSourcePercentile, PercentLo: 0, PercentHi: 100}}.Validate())
+
+	// TransferLog with tiny parameter stays finite and monotone (uses log1p).
+	rLog := Recipe{Limits: Limits{Lo: 0, Hi: 1}, Transfer: TransferLog, Param: 1e-12}
+	xLog, under, over := rLog.position(0.5)
+	assert.False(t, under || over)
+	assert.InDelta(t, 0.5, xLog, 1e-9)
+
+	// TransferAsinh with subnormal parameter does not overflow 1/param to Inf/NaN.
+	rAsinh := Recipe{Limits: Limits{Lo: 0, Hi: 1}, Transfer: TransferAsinh, Param: 1e-320}
+	v, under, over := rAsinh.position(0.5)
+	assert.False(t, under || over)
+	assert.False(t, math.IsNaN(v) || math.IsInf(v, 0))
+	assert.Greater(t, v, 0.0)
+	assert.LessOrEqual(t, v, 1.0)
+
+	// Recipe.position handles huge finite range without Hi - Lo overflowing to Inf.
+	rWide := Recipe{Limits: Limits{Lo: -1e308, Hi: 1e308}, Transfer: TransferLinear}
+	x0, under, over := rWide.position(0)
+	assert.False(t, under || over)
+	assert.InDelta(t, 0.5, x0, 1e-12)
+	x1, under, over := rWide.position(5e307)
+	assert.False(t, under || over)
+	assert.InDelta(t, 0.75, x1, 1e-12)
 }
 
 func TestARecipeReadsAsTextAndComesBackEqual(t *testing.T) {
@@ -432,4 +470,63 @@ func TestABrighterSampleIsNeverDrawnDarker(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDefaultRecipeColorAllPlanesAndBinnedColorMapper(t *testing.T) {
+	rPlane, err := imaging.NewPlaneF32(2, 1, []float32{1, 1})
+	require.NoError(t, err)
+	gPlane, err := imaging.NewPlaneF32(2, 1, []float32{-50, 2})
+	require.NoError(t, err)
+	bPlane, err := imaging.NewPlaneF32(2, 1, []float32{0, 200})
+	require.NoError(t, err)
+	img, err := imaging.NewImage(imaging.ColorModelRGB, []imaging.Plane{rPlane, gPlane, bPlane}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	rec := DefaultRecipe(img)
+	assert.Equal(t, -50.0, rec.Limits.Lo)
+	assert.Equal(t, 200.0, rec.Limits.Hi)
+
+	// Float RGBA with alpha clamping and ±Inf / declared-invalid transparency.
+	rf, err := imaging.NewPlaneF32(4, 1, []float32{1, 1, 1, float32(math.Inf(1))})
+	require.NoError(t, err)
+	gf, err := imaging.NewPlaneF32(4, 1, []float32{0, 0, 0, 0})
+	require.NoError(t, err)
+	bf, err := imaging.NewPlaneF32(4, 1, []float32{0, 0, 0, 0})
+	require.NoError(t, err)
+	af, err := imaging.NewPlaneF32(4, 1, []float32{-0.5, 0.5, 1.5, 1.0})
+	require.NoError(t, err)
+	rgbaF32, err := imaging.NewImage(imaging.ColorModelRGBA, []imaging.Plane{rf, gf, bf, af}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	cm, err := CompileColorFor(Recipe{Limits: Limits{Lo: 0, Hi: 1}, Transfer: TransferLinear}, PlaneSpecOf(rf))
+	require.NoError(t, err)
+	out := make([]uint32, 4)
+	require.NoError(t, cm.Map(out, rgbaF32, image.Rect(0, 0, 4, 1)))
+	assert.Equal(t, uint8(0), uint8(out[0]&0xff))
+	assert.InDelta(t, 128, int(out[1]&0xff), 1)
+	assert.Equal(t, uint8(255), uint8(out[2]&0xff))
+	assert.Equal(t, uint32(0), out[3], "+Inf colour sample maps to transparent even with alpha=1")
+
+	// I32 RGB with declared invalid value.
+	ri, err := imaging.NewPlaneI32(2, 1, []int32{0, 100})
+	require.NoError(t, err)
+	ri, err = ri.WithInvalid(-999)
+	require.NoError(t, err)
+	gi, err := imaging.NewPlaneI32(2, 1, []int32{-999, 50})
+	require.NoError(t, err)
+	gi, err = gi.WithInvalid(-999)
+	require.NoError(t, err)
+	bi, err := imaging.NewPlaneI32(2, 1, []int32{10, 100})
+	require.NoError(t, err)
+	bi, err = bi.WithInvalid(-999)
+	require.NoError(t, err)
+	rgbI32, err := imaging.NewImage(imaging.ColorModelRGB, []imaging.Plane{ri, gi, bi}, imaging.Provenance{})
+	require.NoError(t, err)
+
+	cmI32, err := CompileColorFor(Recipe{Limits: Limits{Lo: 0, Hi: 100}, Transfer: TransferLinear}, PlaneSpecOf(ri))
+	require.NoError(t, err)
+	outI32 := make([]uint32, 2)
+	require.NoError(t, cmI32.Map(outI32, rgbI32, image.Rect(0, 0, 2, 1)))
+	assert.Equal(t, uint32(0), outI32[0], "invalid sample in Plane(1) maps to transparent")
+	assert.Equal(t, uint8(255), uint8(outI32[1]>>24))
 }

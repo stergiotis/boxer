@@ -197,13 +197,7 @@ func isHexLiteral(lit *ast.BasicLit) (ok bool) {
 }
 
 func pkgIsAllowlisted(path string) (ok bool) {
-	for _, suffix := range allowlistedPkgPathSuffixes {
-		if strings.HasSuffix(path, suffix) {
-			ok = true
-			return
-		}
-	}
-	return
+	return ignoreann.HasPathSuffix(path, allowlistedPkgPathSuffixes)
 }
 
 func isTestFile(fset *token.FileSet, file *ast.File) (ok bool) {
@@ -216,11 +210,5 @@ func isTestFile(fset *token.FileSet, file *ast.File) (ok bool) {
 }
 
 func findFile(stack []ast.Node) (file *ast.File) {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if f, ok := stack[i].(*ast.File); ok {
-			file = f
-			return
-		}
-	}
-	return
+	return ignoreann.FindFile(stack)
 }

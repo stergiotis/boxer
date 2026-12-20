@@ -155,8 +155,6 @@ func definitionsWidgetProc() (widgets []*ir.ProceduralNode) {
 	// Added for ADR-0176 SD5. A deferred row block gets a Ui spanning the
 	// whole row, but every widget in it sizes to its own content, so a row
 	// background or click sense drawn from Go covered only its own text.
-	// Nothing consumes the existing ScalarSize().AvailableWidth() holder, so
-	// there was no way to say "as wide as the row" at all.
 	widgets = append(widgets, idl.NewProceduralNode("uiSetMinWidthAvailable").WithEffect(ir.EffectLocal).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
@@ -308,46 +306,12 @@ func definitionsWidget() (widgets []*ir.BuilderFactoryNode) {
 			WithSettingRetained(true).
 			WithConstructionCodeClientRust(rustClientCode(`{
 	// Flatten atoms into a single LayoutJob so egui's text shaper word-wraps
-	// across style boundaries. Atoms' native AtomLayout only lets one atom
-	// (the first text atom, auto-shrunk) wrap inside itself; every other
-	// atom is sized to its intrinsic width. In paragraphs whose non-shrink
-	// atoms exceed the available width, the shrink atom collapses to ~0
-	// and the shaper falls back to character-by-character wrapping. A
-	// LayoutJob with one section per styled span sidesteps that — the
-	// shaper sees one continuous run and breaks on word boundaries.
+	// across style boundaries.
 	let style = c.style_of(c.theme());
 	let mut lj = egui::text::LayoutJob::default();
 	for atom in atoms.into_iter() {
 		if let egui::AtomKind::Text(wt) = atom.kind {
-			match wt {
-				egui::WidgetText::RichText(rt) => {
-					std::sync::Arc::unwrap_or_clone(rt).append_to(
-						&mut lj,
-						&style,
-						egui::FontSelection::Default,
-						egui::Align::Center,
-					);
-				}
-				egui::WidgetText::Text(s) => {
-					let format = egui::TextFormat {
-						font_id: egui::FontSelection::Default.resolve(&style),
-						color: style.visuals.text_color(),
-						..Default::default()
-					};
-					lj.append(&s, 0.0, format);
-				}
-				egui::WidgetText::LayoutJob(j) => {
-					let mut j = std::sync::Arc::unwrap_or_clone(j);
-					let base = lj.text.len();
-					lj.text.push_str(&j.text);
-					for mut sec in j.sections.drain(..) {
-						sec.byte_range.start += base;
-						sec.byte_range.end += base;
-						lj.sections.push(sec);
-					}
-				}
-				egui::WidgetText::Galley(_) => {}
-			}
+			ImZeroFffi::<R, W>::append_widget_text_to_layout_job(wt, &style, &mut lj);
 		}
 	}
 	// A Label whose inline backgrounds (code spans, highlights, tags) are
@@ -405,35 +369,7 @@ func definitionsWidget() (widgets []*ir.BuilderFactoryNode) {
 		let link = link_atoms.iter().position(|&a| a == atom_index);
 		let before = lj.sections.len();
 		if let egui::AtomKind::Text(wt) = atom.kind {
-			match wt {
-				egui::WidgetText::RichText(rt) => {
-					std::sync::Arc::unwrap_or_clone(rt).append_to(
-						&mut lj,
-						&style,
-						egui::FontSelection::Default,
-						egui::Align::Center,
-					);
-				}
-				egui::WidgetText::Text(s) => {
-					let format = egui::TextFormat {
-						font_id: egui::FontSelection::Default.resolve(&style),
-						color: style.visuals.text_color(),
-						..Default::default()
-					};
-					lj.append(&s, 0.0, format);
-				}
-				egui::WidgetText::LayoutJob(j) => {
-					let mut j = std::sync::Arc::unwrap_or_clone(j);
-					let base = lj.text.len();
-					lj.text.push_str(&j.text);
-					for mut sec in j.sections.drain(..) {
-						sec.byte_range.start += base;
-						sec.byte_range.end += base;
-						lj.sections.push(sec);
-					}
-				}
-				egui::WidgetText::Galley(_) => {}
-			}
+			ImZeroFffi::<R, W>::append_widget_text_to_layout_job(wt, &style, &mut lj);
 		}
 		for _ in before..lj.sections.len() {
 			link_of_section.push(link);
@@ -447,6 +383,7 @@ let mut link_tips: Vec<String> = Vec::new();
 if {{EguiUiOptionalOuter}}.is_some() {
 	let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
 	let out = {{Instance}}.show(ui);
+	self.record_response({{Id}}.value(), &out.response);
 	if let Some(tip) = out.hovered.and_then(|k| link_tips.get(k)).filter(|t| !t.is_empty()) {
 		let _ = out.response.clone().on_hover_text_at_pointer(tip.as_str());
 	}
@@ -889,121 +826,22 @@ let mut hl_layouter = self.text_edit_pending_highlight.take().map(|job| {
 if let Some(cl) = hl_layouter.as_mut() {
     {{Instance}} = {{Instance}}.layouter(cl);
 }
-// captureTab (ADR-0147 §SD10): remove one Tab press from the queue before
-// the widget sees it, and report it on ADR-0177's key-capture register.
-//
-// BEFORE the widget, not after: with code_editor()/lock_focus(true) the
-// TextEdit turns Tab into a tab character while it runs, so anything reading
-// the queue afterwards sees a key that has already been spent. That ordering
-// is why this is a builder method rather than a fetcher.
-//
-// Gated on focus, so a Tab pressed while the caret is elsewhere still moves
-// focus normally. The id is the TextEdit's own — construction gives it
-// {{Id}} — so no focus salt is involved, unlike a Frame's capture.
-//
-// Modifiers ride along rather than narrowing the match (ADR-0177 §SD5), so
-// Shift+Tab arrives as Tab with shift set and the Go side decides.
-if std::mem::take(&mut self.text_edit_pending_capture_tab) {
-    if let Some(ctx) = {{EguiUiOptionalOuter}}.as_deref().map(|ui| ui.ctx().clone()) {
-        if ctx.memory(|m| m.has_focus({{Id}})) {
-            let mods_now = ctx.input(|inp| inp.modifiers);
-            let mods_byte = (mods_now.shift as u8)
-                | ((mods_now.ctrl as u8) << 1)
-                | ((mods_now.alt as u8) << 2)
-                | ((mods_now.command as u8) << 3);
-            let mut hit = false;
-            ctx.input_mut(|inp| {
-                let before = inp.events.len();
-                inp.events.retain(|ev| !matches!(ev,
-                    egui::Event::Key { key: egui::Key::Tab, pressed: true, .. }));
-                hit = inp.events.len() != before;
-            });
-            if hit {
-                self.r26_key_capture_push({{Id}}.value(), crate::imzero2::keycodes::imzero_key_code(egui::Key::Tab), mods_byte, 1);
-                // R26 is read at the END of this frame, so Go acts on the
-                // capture while building the NEXT one — and the keypress that
-                // would have asked for that frame has just been eaten here.
-                ctx.request_repaint();
+// captureTab / captureKeys / captureKeyChords: consume matched key presses
+// from the input queue BEFORE the TextEdit sees them, preserving each event's
+// own modifiers and repeat edge.
+{
+    let mut te_mask = std::mem::take(&mut self.text_edit_pending_capture_keys);
+    if std::mem::take(&mut self.text_edit_pending_capture_tab) {
+        te_mask |= 1u64 << crate::imzero2::keycodes::imzero_key_code(egui::Key::Tab);
+    }
+    let (te_chord_mask, te_chord_mods) = std::mem::take(&mut self.text_edit_pending_capture_chords);
+    if te_mask != 0 || te_chord_mask != 0 {
+        if let Some(ctx) = {{EguiUiOptionalOuter}}.as_deref().map(|ui| ui.ctx().clone()) {
+            if ctx.memory(|m| m.has_focus({{Id}})) {
+                self.capture_keys_from_ctx(&ctx, {{Id}}.value(), te_mask, te_chord_mask, te_chord_mods, false);
             }
         }
     }
-}
-// captureKeys (ADR-0214 §SD9): the same consume over a whole mask. Every
-// masked press is reported, not just the first: a held arrow key can deliver
-// two in one frame, and dropping the second makes fast navigation lossy.
-//
-// A key outside the mask is left in the queue untouched, which is what keeps
-// typing working — the mask names navigation, and the letters go to the
-// editor as they always did.
-if self.text_edit_pending_capture_keys != 0 {
-    let mask = std::mem::take(&mut self.text_edit_pending_capture_keys);
-    if let Some(ctx) = {{EguiUiOptionalOuter}}.as_deref().map(|ui| ui.ctx().clone()) {
-        if ctx.memory(|m| m.has_focus({{Id}})) {
-            let mods_now = ctx.input(|inp| inp.modifiers);
-            let mods_byte = (mods_now.shift as u8)
-                | ((mods_now.ctrl as u8) << 1)
-                | ((mods_now.alt as u8) << 2)
-                | ((mods_now.command as u8) << 3);
-            let mut hits: Vec<(u8, u8)> = Vec::new();
-            ctx.input_mut(|inp| {
-                inp.events.retain(|ev| {
-                    if let egui::Event::Key { key, pressed: true, repeat, .. } = ev {
-                        let code = crate::imzero2::keycodes::imzero_key_code(*key);
-                        // Code 0 is the reserved unknown; a key the vocabulary
-                        // cannot name is a key no mask can have asked for.
-                        if code != 0 && (mask & (1u64 << code)) != 0 {
-                            // Presses only: the edge byte says down, and
-                            // whether it repeats (ADR-0279 §SD1).
-                            hits.push((code, 1 | ((*repeat as u8) << 1)));
-                            return false;
-                        }
-                    }
-                    true
-                });
-            });
-            if !hits.is_empty() {
-                for (code, edges) in hits {
-                    self.r26_key_capture_push({{Id}}.value(), code, mods_byte, edges);
-                }
-                ctx.request_repaint();
-            }
-        }
-    }
-}
-// captureKeyChords (ADR-0334 §SD7): the chord pass. Unlike captureKeys the
-// match reads each event's OWN modifiers, and only the matching event leaves
-// the queue — a plain letter in the same frame stays for the editor. The
-// modifier byte reported is the event's, not the frame's, for the same reason.
-if self.text_edit_pending_capture_chords.0 != 0 {
-    let (chord_mask, chord_mods) = std::mem::take(&mut self.text_edit_pending_capture_chords);
-    if let Some(ctx) = {{EguiUiOptionalOuter}}.as_deref().map(|ui| ui.ctx().clone()) {
-        if ctx.memory(|m| m.has_focus({{Id}})) {
-            let mut hits: Vec<(u8, u8, u8)> = Vec::new();
-            ctx.input_mut(|inp| {
-                inp.events.retain(|ev| {
-                    if let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = ev {
-                        let code = crate::imzero2::keycodes::imzero_key_code(*key);
-                        if code != 0
-                            && (chord_mask & (1u64 << code)) != 0
-                            && crate::imzero2::keychord::chord_matches(modifiers, chord_mods)
-                        {
-                            hits.push((code, crate::imzero2::keychord::mods_byte(modifiers), 1 | ((*repeat as u8) << 1)));
-                            return false;
-                        }
-                    }
-                    true
-                });
-            });
-            if !hits.is_empty() {
-                for (code, mods, edges) in hits {
-                    self.r26_key_capture_push({{Id}}.value(), code, mods, edges);
-                }
-                ctx.request_repaint();
-            }
-        }
-    }
-} else {
-    self.text_edit_pending_capture_chords = (0, 0);
 }
 let out = self.apply_text_edit({{Instance}}, {{EguiUiOptionalOuter}}, {{FuncProcIdOuter}}, Some({{Id}}));
 // accessibleName: TextEdit::show filled the node from its WidgetInfo, which

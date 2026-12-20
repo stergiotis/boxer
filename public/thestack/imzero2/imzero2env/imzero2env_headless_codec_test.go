@@ -20,6 +20,12 @@ func TestHeadlessCodec_Values(t *testing.T) {
 	if HeadlessCodecAV1 != "av1" {
 		t.Errorf("HeadlessCodecAV1: got %q want av1", HeadlessCodecAV1)
 	}
+	if HeadlessCodecAV1444 != "av1-444" {
+		t.Errorf("HeadlessCodecAV1444: got %q want av1-444", HeadlessCodecAV1444)
+	}
+	if HeadlessCodecMesh != "mesh" {
+		t.Errorf("HeadlessCodecMesh: got %q want mesh", HeadlessCodecMesh)
+	}
 }
 
 func TestHeadlessCodec_DefaultsToH264(t *testing.T) {
@@ -29,14 +35,12 @@ func TestHeadlessCodec_DefaultsToH264(t *testing.T) {
 	}
 }
 
-func TestHeadlessCodec_AcceptsVP9AndAV1(t *testing.T) {
-	envtest.Set(t, HeadlessCodec, HeadlessCodecVP9)
-	if got := HeadlessCodec.Get(); got != HeadlessCodecVP9 {
-		t.Errorf("HeadlessCodec vp9: got %q want %q", got, HeadlessCodecVP9)
-	}
-	envtest.Set(t, HeadlessCodec, HeadlessCodecAV1)
-	if got := HeadlessCodec.Get(); got != HeadlessCodecAV1 {
-		t.Errorf("HeadlessCodec av1: got %q want %q", got, HeadlessCodecAV1)
+func TestHeadlessCodec_AcceptsAllDeclaredCodecs(t *testing.T) {
+	for _, want := range []string{HeadlessCodecVP9, HeadlessCodecAV1, HeadlessCodecAV1444, HeadlessCodecMesh} {
+		envtest.Set(t, HeadlessCodec, want)
+		if got := HeadlessCodec.Get(); got != want {
+			t.Errorf("HeadlessCodec %s: got %q want %q", want, got, want)
+		}
 	}
 }
 

@@ -56,3 +56,20 @@ func TestComputeFeaturesCompressionRatiosNonZero(t *testing.T) {
 	require.Greater(t, feat.TopologyCompressionRatio, 0.0, "F13 (topology) must be non-zero for a non-empty buffer")
 	require.Greater(t, feat.ValueCompressionRatio, 0.0, "F14 (value) must be non-zero for a non-empty buffer")
 }
+
+func TestComputeFeaturesEntropyFromCounts(t *testing.T) {
+	fe, err := NewFeatureExtractor()
+	require.NoError(t, err)
+
+	// 4 equal roles → H = ln(4) nats; 3 sections with 10 attributes each → exp(ln(3)) = 3.
+	fe.roleCounts[0] = 10
+	fe.roleCounts[1] = 10
+	fe.roleCounts[2] = 10
+	fe.roleCounts[3] = 10
+	fe.sectionAttrCounts = []int{10, 10, 10}
+
+	feat := fe.computeFeatures()
+	require.Greater(t, feat.MembershipRoleEntropy, 0.0)
+	require.InDelta(t, 1.3862943611198906, feat.MembershipRoleEntropy, 1e-9)
+	require.InDelta(t, 3.0, feat.EffectiveSectionCount, 1e-9)
+}

@@ -321,10 +321,19 @@ None.
 ### 2026-11-28 — sub-runs share the artefact
 
 A sub-run may read the artefact and, when its call asked for it, write
-under the base-revision rule ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) §SD7); a proposal names the sub-run that
+under the base-revision rule ([ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) §SD7); a proposal names the sub-run that
 made it, a revision names the run that wrote it, and the artefact's label is
 the join of the sub-runs' that wrote it, which a read raises the reader
 to.
+
+### 2026-12-17 — companion markdown texts beside the artefact (ADR-0422)
+
+[ADR-0422](./0422-texts-beside-the-chat-artefact.md) takes up the §SD2 and
+§SD7 deferral for external attachments: the person may attach read-only
+UTF-8 markdown files beside the artefact (under the Texts section of the
+Attachments tab), read by the model through `artefact_texts` and
+`artefact_text`. Reading an attached text taints the conversation as
+untrusted, and `artefactEndorseDigest` commits to `(text, images, texts)`.
 
 ## References
 

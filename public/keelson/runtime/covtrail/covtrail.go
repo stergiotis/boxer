@@ -71,10 +71,11 @@ type Service struct {
 	read  CounterReader
 	clock func() time.Time
 
-	mu      sync.Mutex
-	meta    *covsnap.MetaProfile
-	hash    string
-	pending []*covsnap.Update
+	mu       sync.Mutex
+	meta     *covsnap.MetaProfile
+	hash     string
+	attached bool
+	pending  []*covsnap.Update
 	// building counts the build writer Attach started, so a short-lived
 	// run can wait for its rows before it closes the recorder.
 	building sync.WaitGroup
@@ -100,10 +101,10 @@ func New(ctx context.Context, opts Options) (inst *Service) {
 }
 
 // OnUpdate is the producer's sink (ADR-0343 §SD4): a sample row per tick
-// that found newly covered units. Before Attach, updates are held.
+// that found newly covered units. Before Attach finishes draining, updates are held.
 func (inst *Service) OnUpdate(upd *covsnap.Update) {
 	inst.mu.Lock()
-	if inst.meta == nil {
+	if !inst.attached {
 		inst.pending = append(inst.pending, upd)
 		inst.mu.Unlock()
 		return
@@ -127,18 +128,26 @@ func (inst *Service) Attach(ctx context.Context, src MetaSourceI) (err error) {
 	}
 	inst.meta = meta
 	inst.hash = hex.EncodeToString(meta.Hash[:])
-	pending := inst.pending
-	inst.pending = nil
 	inst.mu.Unlock()
 	inst.building.Add(1)
 	go func() {
 		defer inst.building.Done()
 		inst.writeBuild(ctx, meta)
 	}()
-	for _, upd := range pending {
-		inst.writeSample(ctx, upd)
+	for {
+		inst.mu.Lock()
+		if len(inst.pending) == 0 {
+			inst.attached = true
+			inst.mu.Unlock()
+			return nil
+		}
+		pending := inst.pending
+		inst.pending = nil
+		inst.mu.Unlock()
+		for _, upd := range pending {
+			inst.writeSample(ctx, upd)
+		}
 	}
-	return nil
 }
 
 // Wait blocks until the build row and function table Attach started

@@ -7,17 +7,21 @@ import (
 )
 
 // QualifyTables returns a Pass that qualifies all unqualified table
-// references with the given default database. Scope-aware: covers UNION
-// branches (including parenthesised nested unions), CTE bodies, FROM
-// subqueries, and expression subqueries; skips CTE references and table
-// functions.
+// references in SELECT scopes with the given default database. Scope-aware:
+// covers UNION branches (including parenthesised nested unions), CTE bodies,
+// FROM subqueries, and expression subqueries; skips CTE references, table
+// functions, and INSERT INTO target tables.
 //
-// defaultDB is spliced verbatim — pass a quoted identifier if the database
-// name requires quoting.
+// An empty defaultDB is a no-op. Non-empty names are quoted when necessary
+// (keywords or special characters); already-quoted names are preserved without
+// double-quoting.
 func QualifyTables(defaultDB string) nanopass.Pass {
 	return nanopass.LiftBodyPass(
 		"QualifyTables",
 		func(sql string) (result string, err error) {
+			if defaultDB == "" {
+				return sql, nil
+			}
 			pr, err := nanopass.Parse(sql)
 			if err != nil {
 				err = eh.Errorf("QualifyTables: %w", err)
@@ -30,8 +34,12 @@ func QualifyTables(defaultDB string) nanopass.Pass {
 				err = eh.Errorf("QualifyTables: %w", err)
 				return
 			}
+			dbToken := defaultDB
+			if !((defaultDB[0] == '"' || defaultDB[0] == '`') && lexesAsSingleIdentifier(defaultDB)) {
+				dbToken = spellIdentifier(nanopass.DecodeIdentifier(defaultDB))
+			}
 			for _, scope := range nanopass.FlattenScopes(scopes) {
-				qualifyTablesInScope(rw, scope, defaultDB)
+				qualifyTablesInScope(rw, scope, dbToken)
 			}
 
 			result = nanopass.GetText(rw)
@@ -45,7 +53,7 @@ func QualifyTables(defaultDB string) nanopass.Pass {
 	)
 }
 
-func qualifyTablesInScope(rw nanopass.RewriterI, scope *nanopass.SelectScope, defaultDB string) {
+func qualifyTablesInScope(rw nanopass.RewriterI, scope *nanopass.SelectScope, dbToken string) {
 	for _, ts := range scope.Tables {
 		if ts.IsCTE || ts.IsSubquery || ts.IsFunction {
 			continue
@@ -65,10 +73,10 @@ func qualifyTablesInScope(rw nanopass.RewriterI, scope *nanopass.SelectScope, de
 		name := tid.Identifier()
 		if name == nil {
 			if ps := tid.ParamSlot(); ps != nil {
-				nanopass.ReplaceNode(rw, tid, defaultDB+"."+ps.GetText())
+				nanopass.ReplaceNode(rw, tid, dbToken+"."+ps.GetText())
 			}
 			continue
 		}
-		nanopass.ReplaceNode(rw, tid, defaultDB+"."+name.GetText())
+		nanopass.ReplaceNode(rw, tid, dbToken+"."+name.GetText())
 	}
 }

@@ -516,15 +516,24 @@ func (inst *Inst) open(ctx context.Context, s *service, r *run) (ok bool) {
 		mc.SetMountValue(k, v)
 	}
 	inst.mu.Lock()
-	r.key = key
-	r.appInst = a
-	r.mountCtx = mc
-	r.labels = task.LabelContext(m.Id, key)
-	if s.run == r {
+	superseded := s.run != r
+	if !superseded {
+		r.key = key
+		r.appInst = a
+		r.mountCtx = mc
+		r.labels = task.LabelContext(m.Id, key)
 		s.row.InstanceKey = key
 		_, s.row.Pausable = a.(app.PausableAppI)
 	}
 	inst.mu.Unlock()
+	if superseded {
+		if bc, ok := busC.(app.BusCloserI); ok {
+			_ = bc.Close()
+		}
+		close(r.mounted)
+		inst.leave(r)
+		return false
+	}
 	inst.writeLifecycle(ctx, s, key, factsstore.AppLifecyclePhaseStarted, "", time.Time{})
 	inst.audit(Event{AppId: m.Id, InstanceKey: key, Action: EventStart, Cause: r.cause, By: r.by, At: time.Now()})
 	ok = true
@@ -993,6 +1002,15 @@ func (inst *Inst) setPaused(ctx context.Context, id app.AppIdT, pause bool, from
 	pprof.SetGoroutineLabels(context.Background()) //boxer:lint disable=CS020 reason="clears the goroutine's profiler labels; no I/O"
 	if pErr != nil {
 		inst.cfg.Log.Warn().Err(pErr).Str("id", string(id)).Bool("pause", pause).Msg("servicehost: SetPaused panicked")
+		inst.mu.Lock()
+		if s.run == r {
+			s.row.State = have
+			s.row.PausedSince = since
+			s.row.LastError = pErr.Error()
+		}
+		inst.mu.Unlock()
+		err = eb.Build().Str("id", string(id)).Bool("pause", pause).Errorf("servicehost: SetPaused panicked: %w", pErr)
+		return
 	}
 	phase, action := factsstore.AppLifecyclePhasePaused, EventPause
 	log := inst.cfg.Log.Info().Str("id", string(id)).Uint64("instance_id", r.key).Str("from", from).Str("by", by)

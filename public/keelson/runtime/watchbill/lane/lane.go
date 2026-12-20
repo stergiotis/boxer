@@ -138,6 +138,7 @@ type Coordinator struct {
 	spawned  uint64
 	notices  atomic.Pointer[noticesRef]
 	stopping atomic.Bool
+	stopOnce sync.Once
 }
 
 // unclaimed is the backoff record of a job whose children exit without
@@ -254,38 +255,46 @@ func (inst *Coordinator) Wake() {
 
 // Stop ends the loop and the children: SIGTERM to each group, then
 // SIGKILL after the grace. Their rows stay running for the sweep, since a
-// killed child is a dead run to every other worker.
+// killed child is a dead run to every other worker. Idempotent.
 func (inst *Coordinator) Stop() {
 	if inst.cancel == nil {
 		return
 	}
-	if inst.unsub != nil {
-		inst.unsub()
-	}
-	// Before the cancel: a relay woken by its task's context ending reads
-	// this and writes no cancel on the row (ADR-0344 §SD4).
-	inst.stopping.Store(true)
-	inst.cancel()
-	<-inst.done
-	inst.mu.Lock()
-	children := make([]*run, 0, len(inst.running))
-	for _, r := range inst.running {
-		children = append(children, r)
-	}
-	inst.mu.Unlock()
-	for _, r := range children {
-		terminate(r.child)
-	}
-	for _, r := range children {
-		waitOrKill(r.child, inst.cfg.KillGrace)
-	}
-	inst.mu.Lock()
-	inst.backoff = map[string]*unclaimed{}
-	inst.mu.Unlock()
-	inst.wg.Wait()
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(inst.started), inst.cfg.KillGrace+time.Second)
-	defer cancel()
-	_ = inst.pool.Stop(sctx)
+	inst.stopOnce.Do(func() {
+		if inst.unsub != nil {
+			inst.unsub()
+		}
+		// Before the cancel: a relay woken by its task's context ending reads
+		// this and writes no cancel on the row (ADR-0344 §SD4).
+		inst.stopping.Store(true)
+		inst.cancel()
+		<-inst.done
+		inst.mu.Lock()
+		children := make([]*run, 0, len(inst.running))
+		for _, r := range inst.running {
+			children = append(children, r)
+		}
+		inst.mu.Unlock()
+		for _, r := range children {
+			terminate(r.child)
+		}
+		var killWg sync.WaitGroup
+		for _, r := range children {
+			killWg.Add(1)
+			go func(child ChildI) {
+				defer killWg.Done()
+				waitOrKill(child, inst.cfg.KillGrace)
+			}(r.child)
+		}
+		killWg.Wait()
+		inst.mu.Lock()
+		inst.backoff = map[string]*unclaimed{}
+		inst.mu.Unlock()
+		inst.wg.Wait()
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(inst.started), inst.cfg.KillGrace+time.Second)
+		defer cancel()
+		_ = inst.pool.Stop(sctx)
+	})
 }
 
 // Running lists the job ids with a child in flight, sorted by nothing.

@@ -1,10 +1,10 @@
 package cborarrow
 
 import (
+	"bytes"
 	"io"
 
 	"github.com/apache/arrow-go/v18/arrow"
-	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	cbor "github.com/fxamacker/cbor/v2"
 
@@ -13,23 +13,34 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema/dml"
 )
 
-// Convert reads sparse-CBOR-encoded boxer.facts rows from `in` (as
-// produced by arrowrowcbor.RecordBuilder.NewRecord — an outer CBOR
-// array of per-row CBOR maps with short-key dispatch), drives
-// dml.InEntityFacts to build Arrow records, and writes an ArrowStream
-// IPC payload to `out`.
-//
-// CBOR is self-delimiting; no row count or schema is required from
-// the caller. Sections the writer did not touch land as empty Array
-// entries in the Arrow output — the receiving side sees the canonical
-// boxer.facts schema regardless of which fact kind the row carries.
+// Convert reads boxer.facts rows from `in` — auto-detecting either canonical
+// wire items (ADR-0210, `[1, ...]`) or legacy sparse-CBOR rows (as produced by
+// arrowrowcbor.RecordBuilder.NewRecord, `[ { ... }, ... ]`) — drives
+// dml.InEntityFacts to build Arrow records, and writes an ArrowStream IPC
+// payload to `out`.
 func Convert(in io.Reader, out io.Writer) (err error) {
-	var rows []map[string]cbor.RawMessage
-	dec := cbor.NewDecoder(in)
-	err = dec.Decode(&rows)
+	data, err := io.ReadAll(in)
 	if err != nil {
-		err = eh.Errorf("cborarrow: outer decode: %w", err)
+		err = eh.Errorf("cborarrow: read input: %w", err)
 		return
+	}
+	if IsCanonWire(data) {
+		return convertCanonWire(data, out)
+	}
+
+	var rows []map[string]cbor.RawMessage
+	dec := cbor.NewDecoder(bytes.NewReader(data))
+	for {
+		var batch []map[string]cbor.RawMessage
+		derr := dec.Decode(&batch)
+		if derr != nil {
+			if derr == io.EOF && len(rows) > 0 {
+				break
+			}
+			err = eh.Errorf("cborarrow: outer decode: %w", derr)
+			return
+		}
+		rows = append(rows, batch...)
 	}
 
 	allocator := memory.NewGoAllocator()
@@ -59,22 +70,7 @@ func Convert(in io.Reader, out io.Writer) (err error) {
 		return
 	}
 
-	w := ipc.NewWriter(out, ipc.WithSchema(builder.GetSchema()), ipc.WithAllocator(allocator))
-	defer func() {
-		if cerr := w.Close(); cerr != nil && err == nil {
-			err = eh.Errorf("cborarrow: ipc close: %w", cerr)
-		}
-	}()
-
-	for _, rec := range records {
-		err = w.Write(rec)
-		rec.Release()
-		if err != nil {
-			err = eh.Errorf("cborarrow: ipc write: %w", err)
-			return
-		}
-	}
-	return
+	return writeRecordsIPC(out, builder.GetSchema(), allocator, records)
 }
 
 // dispatchKey routes one (key, value) CBOR pair from a row map into
@@ -147,21 +143,39 @@ func dispatchTaggedKey(rs *rowState, section, column string, raw cbor.RawMessage
 		err = cbor.Unmarshal(raw, &s.lrcard)
 	case "len", "card":
 		err = cbor.Unmarshal(raw, &s.countsPerAttr)
-	case "hr", "lmr", "hrcard", "lmrcard", "mrhp":
-		// Consume + discard. The HighCardRef (`hr` / `hrcard`),
-		// MixedLowCardRef (`lmr` / `lmrcard`), and
-		// MixedRefHighCardParameters (`mrhp`) roles are part of the
-		// leeway schema but no in-tree fact kind populates them — the
-		// codec's Marshal emits these columns as empty per-attribute
-		// slots (`81 00` = array(1) of [0] for the cards; map header
-		// counts them as populated only when the producer-side
-		// hasContent passes, which for these never fires today).
-		//
-		// We still match the key so the dispatcher doesn't error on
-		// rows that DO include them (forward-compat with a future
-		// HighCard-using kind), but apply machinery has no read path
-		// — the first such kind needs to wire one in applySection
-		// alongside lr/lrcard.
+	case "hr", "lmr":
+		var ids []uint64
+		err = cbor.Unmarshal(raw, &ids)
+		if err != nil {
+			return
+		}
+		if len(ids) > 0 {
+			err = eb.Build().Str("section", section).Str("column", column).Int("count", len(ids)).
+				Errorf("cborarrow: non-empty membership channel is not supported")
+		}
+	case "mrhp":
+		var params [][]byte
+		err = cbor.Unmarshal(raw, &params)
+		if err != nil {
+			return
+		}
+		if len(params) > 0 {
+			err = eb.Build().Str("section", section).Str("column", column).Int("count", len(params)).
+				Errorf("cborarrow: non-empty mrhp membership channel is not supported")
+		}
+	case "hrcard", "lmrcard":
+		var cards []uint64
+		err = cbor.Unmarshal(raw, &cards)
+		if err != nil {
+			return
+		}
+		for _, c := range cards {
+			if c > 0 {
+				err = eb.Build().Str("section", section).Str("column", column).Uint64("card", c).
+					Errorf("cborarrow: non-zero membership cardinality is not supported")
+				return
+			}
+		}
 	case "value", "beginIncl", "endExcl":
 		err = dispatchValueColumn(s, section, column, raw)
 	default:

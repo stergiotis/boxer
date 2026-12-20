@@ -47,10 +47,15 @@ type Engine struct {
 	delivery *chlocal.Engine
 	poolName string
 	log      zerolog.Logger
-	// sealedBaseURL is the HTTP table source a sealed dataset is read from
-	// when this engine serves a statement naming one (see
-	// [Engine.SetSealedBaseURL]); empty refuses such a statement.
-	sealedBaseURL atomic.Pointer[string]
+	// sealedTarget is the HTTP table source (and optional per-process bearer
+	// token) a sealed dataset is read from when this engine serves a statement
+	// naming one (see [Engine.SetSealedBaseURLToken]); nil refuses such a statement.
+	sealedTarget atomic.Pointer[sealedEndpoint]
+}
+
+type sealedEndpoint struct {
+	baseURL string
+	token   string
 }
 
 // Config parameterises an Engine.
@@ -91,11 +96,18 @@ func New(cfg Config, log zerolog.Logger) (e *Engine, err error) {
 // listening, since the port is only known then; empty (the default) keeps
 // the refusal.
 func (e *Engine) SetSealedBaseURL(baseURL string) {
+	e.SetSealedBaseURLToken(baseURL, "")
+}
+
+// SetSealedBaseURLToken sets the HTTP table source and its per-process bearer
+// token used on url(..., headers('Authorization' = 'Bearer ...')) for sealed
+// datasets.
+func (e *Engine) SetSealedBaseURLToken(baseURL, token string) {
 	if baseURL == "" {
-		e.sealedBaseURL.Store(nil)
+		e.sealedTarget.Store(nil)
 		return
 	}
-	e.sealedBaseURL.Store(&baseURL)
+	e.sealedTarget.Store(&sealedEndpoint{baseURL: baseURL, token: token})
 }
 
 // Query runs sql and returns the result body in the given ClickHouse
@@ -116,11 +128,11 @@ func (e *Engine) QueryParams(ctx context.Context, sql, format string, params map
 	// where a source is known, to url() against it. A call with named
 	// arguments is resolved against params and becomes a TEMPORARY table of
 	// its own (ADR-0290 §SD2). An unknown keelson table fails fast here.
-	sealedBase := ""
-	if base := e.sealedBaseURL.Load(); base != nil {
-		sealedBase = *base
+	sealedBase, sealedToken := "", ""
+	if ep := e.sealedTarget.Load(); ep != nil {
+		sealedBase, sealedToken = ep.baseURL, ep.token
 	}
-	sql, argCalls, err := keelsonsql.ExpandWithArgs(e.reg, sealedBase, sql, params)
+	sql, argCalls, err := keelsonsql.ExpandWithArgsToken(e.reg, sealedBase, sealedToken, sql, params)
 	if err != nil {
 		return nil, "", err
 	}
@@ -183,9 +195,19 @@ func (e *Engine) plan(sql string) (p queryPlan) {
 
 	pr, parseErr := nanopass.Parse(sql)
 	if parseErr != nil {
-		// Cannot analyse → snapshot every registered table, all columns.
-		p.tables = e.reg.Names()
-		for _, t := range p.tables {
+		// Cannot analyse → snapshot every non-sealed, zero-arg registered table, all columns.
+		for _, t := range e.reg.Names() {
+			prov, ok := e.reg.Lookup(t)
+			if !ok {
+				continue
+			}
+			if _, sealed := prov.(introspect.EncryptedDatasetI); sealed {
+				continue
+			}
+			if _, needsArgs := prov.(introspect.ArgsProviderI); needsArgs {
+				continue
+			}
+			p.tables = append(p.tables, t)
 			p.proj[t] = introspect.AllColumns()
 		}
 		return
@@ -280,7 +302,7 @@ func (e *Engine) exec(ctx context.Context, sql, format string, params map[string
 		if !ok {
 			pj = introspect.AllColumns()
 		}
-		b, snapErr := introspect.SnapshotFile(ctx, prov, pj)
+		b, snapErr := e.reg.SnapshotFile(ctx, prov, pj)
 		if snapErr != nil {
 			return nil, "", eb.Build().Str("table", t).Errorf("introspectengine: snapshot failed: %w", snapErr)
 		}

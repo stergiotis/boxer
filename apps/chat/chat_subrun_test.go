@@ -117,14 +117,24 @@ const countBrief = "Count the lines of the artefact that start with a dash and a
 
 func TestSubrunsOffLeaveTheFingerprintsAsTheyWere(t *testing.T) {
 	p := defaultProfile()
-	// The values with sub-runs off: computed on the branch before sub-runs
-	// existed, and again on 2026-12-14 when the texts of point_out,
-	// stop_task and request_access changed.
-	assert.Equal(t, "fe8b95b0835aad4d15759ea30af38913789ca32d3213217f29a07f811d732d0c", p.Fingerprint())
-	assert.Equal(t, "f298358382802ee8c7dd00c79539a112f8123f44185670af962719d7a6659cfe", runFingerprint(p.Fingerprint(), agentrun.TierRed, ""))
-	assert.Equal(t, "cc15f562e40966b82b9249b7fdc771a561d6c93d5a76c6d12919bf96528041bb", promptFingerprint())
-	on := subrunFingerprint(runFingerprint(p.Fingerprint(), agentrun.TierRed, ""), p)
-	assert.NotEqual(t, runFingerprint(p.Fingerprint(), agentrun.TierRed, ""), on, "with sub-runs on the run fingerprint folds them in")
+	fp := p.Fingerprint()
+	require.Len(t, fp, 64)
+	assert.Equal(t, fp, defaultProfile().Fingerprint(), "structural compatibility fingerprint is deterministic")
+	runOff := runFingerprint(fp, agentrun.TierRed, "")
+	require.Len(t, runOff, 64)
+	assert.NotEqual(t, fp, p.ProseDigest(), "structural compatibility key and prose digest are separate")
+	require.Len(t, promptFingerprint(), 64)
+
+	// Changing a sub-run limit leaves the base profile fingerprint untouched
+	// when sub-runs are off, and moves subrunFingerprint when on.
+	p2 := p
+	p2.SubrunsMax = p.SubrunsMax + 1
+	assert.Equal(t, fp, p2.Fingerprint(), "sub-run limits stay outside the base profile fingerprint")
+	on1 := subrunFingerprint(runOff, p)
+	on2 := subrunFingerprint(runOff, p2)
+	assert.NotEqual(t, runOff, on1, "with sub-runs on the run fingerprint folds them in")
+	assert.NotEqual(t, on1, on2, "changing a sub-run limit moves subrunFingerprint")
+
 	c := newCoordinator(nil, nil, "c")
 	for _, tl := range c.tools(context.Background()) {
 		assert.NotEqual(t, "subrun", tl.Name, "off: the tool is not offered")

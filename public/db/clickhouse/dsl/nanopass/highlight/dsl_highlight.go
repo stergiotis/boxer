@@ -2,7 +2,9 @@ package highlight
 
 import (
 	"fmt"
+	"html"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/antlr4-go/antlr/v4"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
@@ -78,6 +80,9 @@ func lexHighlight(sql string) (spans []Span) {
 	lexer.RemoveErrorListeners()
 
 	// Tokens arrive in source order; advance a rune→byte cursor alongside.
+	// Advancing by rune count with utf8.DecodeRuneInString matches Go's
+	// []rune(sql) conversion (1 byte per invalid UTF-8 byte) so Start/Stop
+	// stay valid byte slices of sql even on malformed UTF-8 input.
 	byteOff := 0
 	runeOff := 0
 
@@ -88,7 +93,6 @@ func lexHighlight(sql string) (spans []Span) {
 			break
 		}
 
-		text := tok.GetText()
 		// Characters the lexer cannot recognise produce no token at all: it
 		// reports an error (nobody is listening — highlighting never fails)
 		// and skips them, so the cursor has to catch up to the next token's
@@ -98,7 +102,7 @@ func lexHighlight(sql string) (spans []Span) {
 		// unclaimed byte silently loses its glyph.
 		skipped := byteOff
 		for runeOff < tok.GetStart() && byteOff < len(sql) {
-			_, sz := decodeRune(sql[byteOff:])
+			_, sz := utf8.DecodeRuneInString(sql[byteOff:])
 			byteOff += sz
 			runeOff++
 		}
@@ -106,16 +110,20 @@ func lexHighlight(sql string) (spans []Span) {
 			spans = append(spans, unrecognisedSpan(sql, skipped, byteOff))
 		}
 		start := byteOff
-		stop := byteOff + len(text)
-		byteOff = stop
-		runeOff += tok.GetStop() - tok.GetStart() + 1
+		tokRunes := tok.GetStop() - tok.GetStart() + 1
+		for r := 0; r < tokRunes && byteOff < len(sql); r++ {
+			_, sz := utf8.DecodeRuneInString(sql[byteOff:])
+			byteOff += sz
+			runeOff++
+		}
+		stop := byteOff
 
 		cat := classifyTokenType(tok.GetTokenType(), tok.GetChannel())
 
 		spans = append(spans, Span{
 			Start:    start,
 			Stop:     stop,
-			Text:     text,
+			Text:     sql[start:stop],
 			Category: cat,
 		})
 	}
@@ -143,24 +151,6 @@ func unrecognisedSpan(sql string, start, stop int) Span {
 		Stop:     stop,
 		Text:     sql[start:stop],
 		Category: CatPlain,
-	}
-}
-
-// decodeRune is a minimal UTF-8 size decoder (we only need the byte width).
-func decodeRune(s string) (r rune, size int) {
-	if len(s) == 0 {
-		return 0, 0
-	}
-	c := s[0]
-	switch {
-	case c < 0x80:
-		return rune(c), 1
-	case c < 0xE0:
-		return 0, 2
-	case c < 0xF0:
-		return 0, 3
-	default:
-		return 0, 4
 	}
 }
 
@@ -198,7 +188,9 @@ func classifyTokenType(tokenType int, channel int) CategoryE {
 		grammar1.ClickHouseLexerCOMMA,
 		grammar1.ClickHouseLexerDOT,
 		grammar1.ClickHouseLexerSEMICOLON,
-		grammar1.ClickHouseLexerCOLON:
+		grammar1.ClickHouseLexerCOLON,
+		grammar1.ClickHouseLexerDOUBLE_COLON,
+		grammar1.ClickHouseLexerQUERY:
 		return CatPunctuation
 
 	case grammar1.ClickHouseLexerPLUS,
@@ -215,7 +207,6 @@ func classifyTokenType(tokenType int, channel int) CategoryE {
 		grammar1.ClickHouseLexerGT,
 		grammar1.ClickHouseLexerCONCAT,
 		grammar1.ClickHouseLexerARROW:
-		//grammar.ClickHouseLexerQUESTION:
 		return CatPunctuation
 
 	case grammar1.ClickHouseLexerAND, grammar1.ClickHouseLexerOR, grammar1.ClickHouseLexerNOT,
@@ -233,7 +224,7 @@ func classifyTokenType(tokenType int, channel int) CategoryE {
 		return CatNumberLit
 
 	default:
-		// All remaining keyword tokens (1-199 range)
+		// All remaining keyword tokens precede IDENTIFIER in the lexer table.
 		if tokenType >= 1 && tokenType < grammar1.ClickHouseLexerIDENTIFIER {
 			return CatKeyword
 		}
@@ -264,7 +255,8 @@ func buildTokenToSpanMap(pr *nanopass.ParseResult, spans []Span) (tokenToSpan ma
 		if tok.GetTokenType() == antlr.TokenEOF {
 			break
 		}
-		for spanIdx < len(spans) && spans[spanIdx].Text != tok.GetText() {
+		tokText := tok.GetText()
+		for spanIdx < len(spans) && spans[spanIdx].Text != tokText {
 			spanIdx++
 		}
 		if spanIdx >= len(spans) {
@@ -286,24 +278,36 @@ func semanticRefine(pr *nanopass.ParseResult, spans []Span, tokenToSpan map[int]
 				refineIdentifier(ident, spans, tokenToSpan, CatFunctionName)
 			}
 
+		case *grammar1.TableFunctionExprContext:
+			if ident := c.Identifier(); ident != nil {
+				refineIdentifier(ident, spans, tokenToSpan, CatFunctionName)
+			}
+
+		case *grammar1.SettingFunctionContext:
+			if ident := c.Identifier(); ident != nil {
+				refineIdentifier(ident, spans, tokenToSpan, CatFunctionName)
+			}
+
+		case *grammar1.SettingFunctionEmptyContext:
+			if ident := c.Identifier(); ident != nil {
+				refineIdentifier(ident, spans, tokenToSpan, CatFunctionName)
+			}
+
 		// --- Window function names ---
 		case *grammar1.ColumnExprWinFunctionContext:
 			if ident := c.Identifier(); ident != nil {
 				refineIdentifier(ident, spans, tokenToSpan, CatFunctionName)
 			}
 
-		// --- Table identifiers in FROM/JOIN ---
+		case *grammar1.ColumnExprWinFunctionTargetContext:
+			if ident := c.Identifier(0); ident != nil {
+				refineIdentifier(ident, spans, tokenToSpan, CatFunctionName)
+			}
+
+		// --- Table identifiers in FROM/JOIN, INSERT INTO, and t.* ---
 		case *grammar1.TableIdentifierContext:
 			if isTableContext(c) {
-				if c.Identifier() != nil {
-					refineIdentifier(c.Identifier(), spans, tokenToSpan, CatTableName)
-				}
-				if c.DatabaseIdentifier() != nil {
-					dbIdent := c.DatabaseIdentifier().(*grammar1.DatabaseIdentifierContext)
-					if dbIdent.Identifier() != nil {
-						refineIdentifier(dbIdent.Identifier(), spans, tokenToSpan, CatDatabaseName)
-					}
-				}
+				refineTableIdentifier(c, spans, tokenToSpan)
 			}
 
 		// --- Table aliases ---
@@ -336,22 +340,85 @@ func semanticRefine(pr *nanopass.ParseResult, spans []Span, tokenToSpan map[int]
 				refineIdentifier(c.Identifier(), spans, tokenToSpan, CatCTEName)
 			}
 
-		// --- Column identifiers ---
+		// --- Column identifiers (qualified and unqualified) ---
 		case *grammar1.ColumnIdentifierContext:
+			qualified := false
+			if cq := c.ColumnQualifier(); cq != nil {
+				qualified = true
+				if cqCtx, ok := cq.(*grammar1.ColumnQualifierContext); ok {
+					if cqCtx.DatabaseIdentifier() != nil {
+						if dbIdent, ok := cqCtx.DatabaseIdentifier().(*grammar1.DatabaseIdentifierContext); ok && dbIdent.Identifier() != nil {
+							refineIdentifier(dbIdent.Identifier(), spans, tokenToSpan, CatDatabaseName)
+						}
+					}
+					if cqCtx.Identifier() != nil {
+						refineIdentifier(cqCtx.Identifier(), spans, tokenToSpan, CatTableName)
+					}
+				}
+			}
 			if ni := c.NestedIdentifier(); ni != nil {
-				refineNestedIdentifier(ni.(*grammar1.NestedIdentifierContext), spans, tokenToSpan)
+				refineNestedIdentifier(ni.(*grammar1.NestedIdentifierContext), qualified, spans, tokenToSpan)
 			}
 
-		// --- Parameter slots {name: Type} ---
-		case *grammar1.ColumnExprParamSlotContext:
+		// --- INSERT column list ---
+		case *grammar1.ColumnsClauseContext:
+			for _, ni := range c.AllNestedIdentifier() {
+				if niCtx, ok := ni.(*grammar1.NestedIdentifierContext); ok {
+					refineNestedIdentifier(niCtx, true, spans, tokenToSpan)
+				}
+			}
+
+		// --- Parameter slots {name: Type} (expression, table, db, qualifier) ---
+		case *grammar1.ParamSlotContext:
 			refineAllTokens(c, spans, tokenToSpan, CatParamSlot)
+
+		// --- Type names (CAST, ::, etc.; skipped inside ParamSlot because CatParamSlot is not overwritten) ---
+		case *grammar1.ColumnTypeExprSimpleContext:
+			if c.Identifier() != nil {
+				refineIdentifier(c.Identifier(), spans, tokenToSpan, CatTypeName)
+			}
+
+		case *grammar1.ColumnTypeExprComplexContext:
+			if c.Identifier() != nil {
+				refineIdentifier(c.Identifier(), spans, tokenToSpan, CatTypeName)
+			}
+
+		case *grammar1.ColumnTypeExprParamContext:
+			if c.Identifier() != nil {
+				refineIdentifier(c.Identifier(), spans, tokenToSpan, CatTypeName)
+			}
+
+		case *grammar1.ColumnTypeExprEnumContext:
+			if c.Identifier() != nil {
+				refineIdentifier(c.Identifier(), spans, tokenToSpan, CatTypeName)
+			}
+
+		case *grammar1.ColumnTypeExprNestedContext:
+			idents := c.AllIdentifier()
+			if len(idents) > 0 {
+				refineIdentifier(idents[0], spans, tokenToSpan, CatTypeName)
+				for _, field := range idents[1:] {
+					refineIdentifier(field, spans, tokenToSpan, CatColumnName)
+				}
+			}
 		}
 
 		return true
 	})
 
-	// Second pass: refine CTE references in FROM
+	// Second pass: refine CTE references using lexical scope resolution.
 	refineCTEReferences(pr, spans, tokenToSpan)
+}
+
+func refineTableIdentifier(tid *grammar1.TableIdentifierContext, spans []Span, tokenToSpan map[int]int) {
+	if tid.Identifier() != nil {
+		refineIdentifier(tid.Identifier(), spans, tokenToSpan, CatTableName)
+	}
+	if tid.DatabaseIdentifier() != nil {
+		if dbIdent, ok := tid.DatabaseIdentifier().(*grammar1.DatabaseIdentifierContext); ok && dbIdent.Identifier() != nil {
+			refineIdentifier(dbIdent.Identifier(), spans, tokenToSpan, CatDatabaseName)
+		}
+	}
 }
 
 func refineIdentifier(ident antlr.RuleNode, spans []Span, tokenToSpan map[int]int, cat CategoryE) {
@@ -373,6 +440,8 @@ func refineLeafTokens(ctx antlr.ParserRuleContext, spans []Span, tokenToSpan map
 			prev := spans[spanIdx].Category
 			if prev == CatIdentifier ||
 				prev == CatKeyword ||
+				prev == CatOperator ||
+				prev == CatNumberLit ||
 				prev == CatPlain ||
 				prev == CatTableName {
 				spans[spanIdx].Category = cat
@@ -389,15 +458,16 @@ func refineAllTokens(ctx antlr.ParserRuleContext, spans []Span, tokenToSpan map[
 	}
 	for idx := start.GetTokenIndex(); idx <= stop.GetTokenIndex(); idx++ {
 		if spanIdx, ok := tokenToSpan[idx]; ok {
+			prev := spans[spanIdx].Category
+			if prev == CatWhitespace || prev == CatComment {
+				continue
+			}
 			spans[spanIdx].Category = cat
 		}
 	}
 }
 
-func refineNestedIdentifier(ni *grammar1.NestedIdentifierContext, spans []Span, tokenToSpan map[int]int) {
-	// NestedIdentifier can be:
-	// - identifier (bare column)
-	// - identifier DOT identifier (table.column)
+func refineNestedIdentifier(ni *grammar1.NestedIdentifierContext, qualified bool, spans []Span, tokenToSpan map[int]int) {
 	children := make([]antlr.ParserRuleContext, 0, 2)
 	for i := 0; i < ni.GetChildCount(); i++ {
 		if ident, ok := ni.GetChild(i).(*grammar1.IdentifierContext); ok {
@@ -405,81 +475,153 @@ func refineNestedIdentifier(ni *grammar1.NestedIdentifierContext, spans []Span, 
 		}
 	}
 
-	if len(children) == 1 {
-		// Bare column
-		refineLeafTokens(children[0], spans, tokenToSpan, CatColumnName)
+	if qualified || len(children) == 1 {
+		for _, child := range children {
+			refineLeafTokens(child, spans, tokenToSpan, CatColumnName)
+		}
 	} else if len(children) == 2 {
-		// table.column — first is qualifier, second is column
+		// Unqualified two-part nestedIdentifier (e.g. a.b when no ColumnQualifier was present)
 		refineLeafTokens(children[0], spans, tokenToSpan, CatTableName)
 		refineLeafTokens(children[1], spans, tokenToSpan, CatColumnName)
 	}
 }
 
 func refineCTEReferences(pr *nanopass.ParseResult, spans []Span, tokenToSpan map[int]int) {
-	// Collect CTE names from NamedQueryContext nodes
-	cteNames := make(map[string]bool)
-	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		if nq, ok := ctx.(*grammar1.NamedQueryContext); ok {
-			if nq.Identifier() != nil {
-				cteNames[nq.Identifier().GetText()] = true
-			}
-		}
-		return true
-	})
-
-	if len(cteNames) == 0 {
+	scopes, err := nanopass.BuildScopes(pr, "")
+	if err != nil {
 		return
 	}
-
-	// Walk all TableIdentifier nodes and refine CTE references
-	nanopass.WalkCST(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
-		tid, ok := ctx.(*grammar1.TableIdentifierContext)
-		if !ok {
-			return true
-		}
-		if !isTableContext(tid) {
-			return true
-		}
-		if tid.DatabaseIdentifier() != nil {
-			return true // qualified names can't be CTE references
-		}
-		if tid.Identifier() != nil {
-			name := tid.Identifier().GetText()
-			if cteNames[name] {
+	for _, scope := range nanopass.FlattenScopes(scopes) {
+		for _, ts := range scope.Tables {
+			if !ts.IsCTE || ts.Node == nil {
+				continue
+			}
+			if tid, ok := ts.Node.(*grammar1.TableIdentifierContext); ok && tid.Identifier() != nil {
 				refineIdentifier(tid.Identifier(), spans, tokenToSpan, CatCTEName)
 			}
 		}
-		return true
-	})
+		if scope.Node == nil {
+			continue
+		}
+		// Resolve 3-part `t.nested.subcol` where ANTLR parsed `t` as
+		// DatabaseIdentifier and `nested` as TableIdentifier. When `t` matches
+		// a table/alias in scope (and `(t, nested)` is not an explicit `db.table`
+		// in scope), reclassify `t` as table/CTE and `nested` as column.
+		nanopass.WalkCST(scope.Node, func(ctx antlr.ParserRuleContext) bool {
+			if ctx != scope.Node {
+				switch ctx.(type) {
+				case *grammar1.SelectStmtContext, *grammar1.SelectUnionStmtContext:
+					return false
+				}
+			}
+			ci, ok := ctx.(*grammar1.ColumnIdentifierContext)
+			if !ok || ci.ColumnQualifier() == nil {
+				return true
+			}
+			cq, ok := ci.ColumnQualifier().(*grammar1.ColumnQualifierContext)
+			if !ok || cq.DatabaseIdentifier() == nil || cq.Identifier() == nil {
+				return true
+			}
+			dbIdent, ok := cq.DatabaseIdentifier().(*grammar1.DatabaseIdentifierContext)
+			if !ok || dbIdent.Identifier() == nil {
+				return true
+			}
+			first := nanopass.DecodeIdentifier(dbIdent.Identifier().GetText())
+			second := nanopass.DecodeIdentifier(cq.Identifier().GetText())
+			ts := resolveTableInScopeChain(scope, first, second)
+			if ts == nil {
+				return true
+			}
+			firstCat := CatTableName
+			if ts.IsCTE {
+				firstCat = CatCTEName
+			}
+			reclassifyTokens(dbIdent.Identifier(), spans, tokenToSpan, firstCat)
+			reclassifyTokens(cq.Identifier(), spans, tokenToSpan, CatColumnName)
+			return true
+		})
+	}
+}
+
+func resolveTableInScopeChain(scope *nanopass.SelectScope, first, second string) *nanopass.TableSource {
+	for cur := scope; cur != nil; cur = cur.Parent {
+		for i := range cur.Tables {
+			if cur.Tables[i].Database == first && cur.Tables[i].Table == second {
+				return nil // explicit db.table in scope
+			}
+		}
+		if ts, ok := cur.ResolveAlias(first); ok {
+			return &ts
+		}
+	}
+	return nil
+}
+
+func reclassifyTokens(ident antlr.RuleNode, spans []Span, tokenToSpan map[int]int, cat CategoryE) {
+	ctx, ok := ident.(antlr.ParserRuleContext)
+	if !ok {
+		return
+	}
+	start := ctx.GetStart()
+	stop := ctx.GetStop()
+	if start == nil || stop == nil {
+		return
+	}
+	for idx := start.GetTokenIndex(); idx <= stop.GetTokenIndex(); idx++ {
+		if spanIdx, ok := tokenToSpan[idx]; ok {
+			spans[spanIdx].Category = cat
+		}
+	}
 }
 
 func isTableContext(tid *grammar1.TableIdentifierContext) bool {
-	// Walk up to check if this TableIdentifier is inside a TableExpr (FROM/JOIN)
-	// rather than inside a ColumnIdentifier (column qualifier)
-	parent := tid.GetParent()
-	if parent == nil {
-		return false
-	}
-	switch parent.(type) {
-	case *grammar1.TableExprIdentifierContext:
-		return true
-	case *grammar1.TableExprAliasContext:
+	switch tid.GetParent().(type) {
+	case *grammar1.TableExprIdentifierContext,
+		*grammar1.TableExprAliasContext,
+		*grammar1.InsertStmtContext,
+		*grammar1.ColumnsExprAsteriskContext,
+		*grammar1.ColumnExprAsteriskContext:
 		return true
 	default:
-		// Could be nested — check grandparent
-		if gpCtx, ok := parent.(antlr.ParserRuleContext); ok {
-			switch gpCtx.(type) {
-			case *grammar1.TableExprIdentifierContext:
-				return true
-			case *grammar1.TableExprAliasContext:
-				return true
-			}
-		}
 		return false
 	}
 }
 
-// --- Renderers ---
+// --- Category metadata & Renderers ---
+
+type categoryMetaEntry struct {
+	name      string
+	ansiCode  string
+	htmlClass string
+}
+
+var categoryMeta = [...]categoryMetaEntry{
+	CatPlain:        {name: "plain"},
+	CatKeyword:      {name: "keyword", ansiCode: "\033[1;34m", htmlClass: "hl-kw"},
+	CatOperator:     {name: "operator", ansiCode: "\033[34m", htmlClass: "hl-op"},
+	CatIdentifier:   {name: "identifier"},
+	CatTableName:    {name: "table", ansiCode: "\033[1;33m", htmlClass: "hl-tbl"},
+	CatTableAlias:   {name: "table_alias", ansiCode: "\033[33m", htmlClass: "hl-ta"},
+	CatColumnName:   {name: "column", ansiCode: "\033[36m", htmlClass: "hl-col"},
+	CatColumnAlias:  {name: "column_alias", ansiCode: "\033[1;36m", htmlClass: "hl-ca"},
+	CatCTEName:      {name: "cte", ansiCode: "\033[1;35m", htmlClass: "hl-cte"},
+	CatFunctionName: {name: "function", ansiCode: "\033[32m", htmlClass: "hl-fn"},
+	CatDatabaseName: {name: "database", ansiCode: "\033[33m", htmlClass: "hl-db"},
+	CatTypeName:     {name: "type", ansiCode: "\033[35m", htmlClass: "hl-ty"},
+	CatStringLit:    {name: "string", ansiCode: "\033[31m", htmlClass: "hl-str"},
+	CatNumberLit:    {name: "number", ansiCode: "\033[91m", htmlClass: "hl-num"},
+	CatPunctuation:  {name: "punctuation", htmlClass: "hl-pn"},
+	CatComment:      {name: "comment", ansiCode: "\033[90m", htmlClass: "hl-cmt"},
+	CatWhitespace:   {name: "whitespace"},
+	CatParamSlot:    {name: "param_slot", ansiCode: "\033[95m", htmlClass: "hl-ps"},
+}
+
+func metaFor(cat CategoryE) (entry categoryMetaEntry, ok bool) {
+	if cat >= 0 && int(cat) < len(categoryMeta) {
+		return categoryMeta[cat], true
+	}
+	return categoryMetaEntry{}, false
+}
 
 // RenderANSI renders highlighted spans as ANSI terminal output.
 func RenderANSI(spans []Span) string {
@@ -487,9 +629,9 @@ func RenderANSI(spans []Span) string {
 	sb.Grow(256)
 
 	for _, span := range spans {
-		code := ansiCode(span.Category)
-		if code != "" {
-			sb.WriteString(code)
+		meta, _ := metaFor(span.Category)
+		if meta.ansiCode != "" {
+			sb.WriteString(meta.ansiCode)
 			sb.WriteString(span.Text)
 			sb.WriteString("\033[0m")
 		} else {
@@ -500,45 +642,6 @@ func RenderANSI(spans []Span) string {
 	return sb.String()
 }
 
-func ansiCode(cat CategoryE) string {
-	switch cat {
-	case CatKeyword:
-		return "\033[1;34m" // bold blue
-	case CatOperator:
-		return "\033[34m" // blue
-	case CatTableName:
-		return "\033[1;33m" // bold yellow
-	case CatTableAlias:
-		return "\033[33m" // yellow
-	case CatColumnName:
-		return "\033[36m" // cyan
-	case CatColumnAlias:
-		return "\033[1;36m" // bold cyan
-	case CatCTEName:
-		return "\033[1;35m" // bold magenta
-	case CatFunctionName:
-		return "\033[32m" // green
-	case CatDatabaseName:
-		return "\033[33m" // yellow
-	case CatTypeName:
-		return "\033[35m" // magenta
-	case CatStringLit:
-		return "\033[31m" // red
-	case CatNumberLit:
-		return "\033[91m" // bright red
-	case CatComment:
-		return "\033[90m" // dark gray
-	case CatParamSlot:
-		return "\033[95m" // bright magenta
-	case CatPunctuation:
-		return "" // default color
-	case CatWhitespace:
-		return ""
-	default:
-		return ""
-	}
-}
-
 // RenderHTML renders highlighted spans as an HTML fragment with CSS classes.
 // The output is a <code> block. Use HighlightCSS() for the corresponding stylesheet.
 func RenderHTML(spans []Span) string {
@@ -547,11 +650,11 @@ func RenderHTML(spans []Span) string {
 	sb.WriteString(`<code class="hl-sql">`)
 
 	for _, span := range spans {
-		cls := htmlClass(span.Category)
-		escaped := htmlEscape(span.Text)
-		if cls != "" {
+		meta, _ := metaFor(span.Category)
+		escaped := html.EscapeString(span.Text)
+		if meta.htmlClass != "" {
 			sb.WriteString(`<span class="`)
-			sb.WriteString(cls)
+			sb.WriteString(meta.htmlClass)
 			sb.WriteString(`">`)
 			sb.WriteString(escaped)
 			sb.WriteString(`</span>`)
@@ -562,51 +665,6 @@ func RenderHTML(spans []Span) string {
 
 	sb.WriteString(`</code>`)
 	return sb.String()
-}
-
-func htmlClass(cat CategoryE) string {
-	switch cat {
-	case CatKeyword:
-		return "hl-kw"
-	case CatOperator:
-		return "hl-op"
-	case CatTableName:
-		return "hl-tbl"
-	case CatTableAlias:
-		return "hl-ta"
-	case CatColumnName:
-		return "hl-col"
-	case CatColumnAlias:
-		return "hl-ca"
-	case CatCTEName:
-		return "hl-cte"
-	case CatFunctionName:
-		return "hl-fn"
-	case CatDatabaseName:
-		return "hl-db"
-	case CatTypeName:
-		return "hl-ty"
-	case CatStringLit:
-		return "hl-str"
-	case CatNumberLit:
-		return "hl-num"
-	case CatComment:
-		return "hl-cmt"
-	case CatParamSlot:
-		return "hl-ps"
-	case CatPunctuation:
-		return "hl-pn"
-	default:
-		return ""
-	}
-}
-
-func htmlEscape(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	s = strings.ReplaceAll(s, "\"", "&quot;")
-	return s
 }
 
 // HighlightCSS returns a CSS stylesheet for the HTML highlighter.
@@ -660,44 +718,8 @@ func HighlightCSS() string {
 
 // CategoryName returns a human-readable name for a category.
 func CategoryName(cat CategoryE) string {
-	switch cat {
-	case CatPlain:
-		return "plain"
-	case CatKeyword:
-		return "keyword"
-	case CatOperator:
-		return "operator"
-	case CatIdentifier:
-		return "identifier"
-	case CatTableName:
-		return "table"
-	case CatTableAlias:
-		return "table_alias"
-	case CatColumnName:
-		return "column"
-	case CatColumnAlias:
-		return "column_alias"
-	case CatCTEName:
-		return "cte"
-	case CatFunctionName:
-		return "function"
-	case CatDatabaseName:
-		return "database"
-	case CatTypeName:
-		return "type"
-	case CatStringLit:
-		return "string"
-	case CatNumberLit:
-		return "number"
-	case CatPunctuation:
-		return "punctuation"
-	case CatComment:
-		return "comment"
-	case CatWhitespace:
-		return "whitespace"
-	case CatParamSlot:
-		return "param_slot"
-	default:
-		return fmt.Sprintf("unknown(%d)", int(cat))
+	if meta, ok := metaFor(cat); ok {
+		return meta.name
 	}
+	return fmt.Sprintf("unknown(%d)", int(cat))
 }

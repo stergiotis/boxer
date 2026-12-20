@@ -471,21 +471,6 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - Not covered by `scripts/ci/license_gate.sh` for the same reason as 1.8:
   the port is first-party Go source, not a module dependency.
 
-### 1.10 The winit contributors -- winit (Apache-2.0)
-
-- Directory: `rust/imzero2/vendor/winit/`, which replaces the crates.io
-  `winit` for the imzero2 desktop client through `[patch.crates-io]`.
-- Origin: <https://github.com/rust-windowing/winit>, release `0.30.13` as
-  published on crates.io.
-- Use: the windowing library under eframe; carried for a bounded wait on
-  Wayland frame callbacks (ADR-0332).
-- Licence: Apache-2.0; the text travels with the directory (`LICENSE`).
-  Apache-2.0 §4(b) asks that modified files say so: every changed site is
-  marked `// boxer delta:`, and the deltas are listed with their reasons in
-  [`.../vendor/winit/VENDORING.md`](rust/imzero2/vendor/winit/VENDORING.md),
-  which is also the re-sync procedure. Upstream ships no NOTICE file.
-- Not covered by `scripts/ci/license_gate.sh`, for the reason given in 1.8.
-
 ### 1.12 The fux contributors -- fux-vt (MIT)
 
 - Directory: `rust/imzero2/vendor/fux-vt/`, a path dependency of the
@@ -687,90 +672,23 @@ binary's distributor must propagate the upstream NOTICE contents per
 Apache-2.0 section 4(d). boxer's own [NOTICE](NOTICE) is not a
 substitute for the upstream NOTICEs; both must travel with the binary.
 
-## 4. Windows viewer redistributables (rust/imzero2-viewer)
+## 4. Rust dependencies (locked crate trees)
 
-This material is neither committed to the tree nor pulled by `go.mod`.
-[`scripts/dev/build-viewer-deps.sh`](scripts/dev/build-viewer-deps.sh)
-builds it from pinned, checksummed upstream source and
-[`scripts/dev/build-viewer.sh`](scripts/dev/build-viewer.sh) assembles
-it into the crate's `target/windows-portable/` -- the directory a
-distributor would ship. Nothing here reaches a binary built from the Go
-tree. See [ADR-0243](doc/adr/0243-imzero2-native-windows-viewer.md).
-
-The obligations below attach to whoever distributes that directory, and
-the material that discharges them is placed in it by the two scripts.
-
-### 4.1 FFmpeg -- libavcodec / libavutil (LGPL-2.1-or-later)
-
-- Built shared (`--enable-shared --disable-static`) and configured
-  without `--enable-gpl`, `--enable-nonfree` and `--enable-version3`, so
-  the libraries are LGPL-2.1-or-later and the viewer links them
-  dynamically. `--enable-gpl` would make them GPL, `--enable-nonfree`
-  undistributable and `--enable-version3` LGPL-3; the first two cannot
-  ship beside an MIT binary, and none of the three is needed for the
-  codecs this viewer decodes.
-- `COPYING.LGPLv2.1` is placed at `licenses/FFmpeg-LGPL-2.1.txt`; the
-  upstream tarball and the exact build script are placed under
-  `sources/`, which is what LGPL-2.1 section 6 asks of a distributor who
-  links the library dynamically.
-- Distributing a *modified* FFmpeg requires distributing its
-  corresponding source; the pinned tarball alone no longer suffices.
-
-### 4.2 dav1d (BSD-2-Clause)
-
-- Built shared from pinned upstream source as FFmpeg's AV1 decoder.
-- `COPYING` is placed at `licenses/dav1d.txt` and the upstream tarball
-  under `sources/`. Attribution is the whole of the obligation.
-
-### 4.3 MinGW-w64 runtime (GCC Runtime Library Exception; winpthreads)
-
-- `libgcc_s_seh-1.dll` and `libwinpthread-1.dll` are copied from the
-  build host's toolchain, not built here. `libgcc_s` is
-  GPL-3.0-or-later under the GCC Runtime Library Exception, which is
-  what permits shipping it beside an MIT binary -- the exception text
-  must travel with it. winpthreads carries its own permissive notice.
-- Because the files come from the host, their notices depend on the
-  packager's distribution: `MINGW_LICENSE_DIR` supplies them and is
-  copied to `licenses/mingw/`. `build-viewer.sh` refuses to build
-  without it; `--skip-runtime-licenses` proceeds for a local build and
-  writes a `NOT-FOR-REDISTRIBUTION.txt` marker into the directory.
-
-### 4.4 Rust dependencies (locked crate tree)
-
-- `rust/imzero2-viewer/Cargo.lock` is the source of truth. `boxer gov
-  cargo-licenses`
+- `scripts/ci/license_gate.sh` runs `cargo metadata --locked` over every
+  `rust/*/Cargo.lock` and hands each document to the section 3.1 gate beside
+  the Go SBOM, so a lockfile bump that brings in a copyleft crate fails CI.
+  What the gate classifies is each crate's own declaration: a crate that
+  mis-declares passes, and `boxer gov cargo-licenses`
   ([`public/gov/cargolicenses`](public/gov/cargolicenses/cargolicenses.go))
-  copies the notice files out of the *locked sources* -- not the registry
-  metadata -- into `licenses/rust/`, one directory per crate plus an
-  `INDEX.txt` recording each crate's declared SPDX expression.
-- The tree is predominantly `MIT OR Apache-2.0`, with Unicode-3.0,
-  BSD-3-Clause, ISC, WTFPL and CDLA-Permissive-2.0 also declared
-  outright. Copying files rather than electing an identifier also
-  discharges the conjunctions, such as `ring` (`Apache-2.0 AND ISC`),
-  where both notices are required.
-- **Declaration-only crates.** A crate that publishes no notice file
-  gets no directory under `licenses/rust/`; its `INDEX.txt` line is the
-  whole record. `ffmpeg-sys-next` is one (WTFPL, which asks nothing of a
-  distributor), but `prost-reflect` and `r-efi` are the case that
-  matters: their elected MIT terms do require a copyright notice, and
-  upstream ships none to copy. Recovering it from the upstream
-  repository falls to whoever distributes the artifact; `INDEX.txt` is
-  what surfaces the case.
-- **Gated.** `scripts/ci/license_gate.sh` runs `cargo metadata --locked`
-  over every `rust/*/Cargo.lock` and hands each document to the section
-  3.1 gate beside the Go SBOM, so a lockfile bump that brings in a
-  copyleft crate fails CI. What the gate classifies is each crate's own
-  declaration: a crate that mis-declares passes, and the files
-  `gov cargo-licenses` ships remain what a distributor actually reads.
-- **Elections are automatic and recorded.** The gate evaluates each
-  crate's SPDX expression rather than splitting it into identifiers
+  copies the notice files out of the *locked sources* for distribution.
+- **Elections are automatic and recorded.** The gate evaluates each crate's
+  SPDX expression rather than splitting it into identifiers
   ([ADR-0246](doc/adr/0246-license-gate-rust-crate-trees.md) SD3): a
-  disjunction elects its most permissive branch, and a conjunction is
-  bound by its most restrictive, so an unclassifiable conjunct can never
-  clear a copyleft one. `r-efi`'s `MIT OR Apache-2.0 OR
-  LGPL-2.1-or-later` elects MIT. Unlike the Go side's
-  `moduleLicenseElection`, no entry is kept by hand; the inventory's
-  `declared` column holds the expression each election was made from.
+  disjunction elects its most permissive branch, and a conjunction is bound
+  by its most restrictive, so an unclassifiable conjunct can never clear a
+  copyleft one. Unlike the Go side's `moduleLicenseElection`, no entry is
+  kept by hand; the inventory's `declared` column holds the expression each
+  election was made from.
 
 ## Maintaining this document
 
@@ -781,8 +699,3 @@ the material that discharges them is placed in it by the two scripts.
   section 2 with the build provenance and license chain.
 - Module-level dependency updates do not require edits here: `go.mod`
   is the source of truth and the `boxer gov license-gate` CI gate is the guard.
-- When a build script starts placing a new third-party file beside a
-  shipped artifact, append a subsection under section 4 naming the
-  terms, the script that supplies the notice, and where it lands in the
-  artifact. The gate covers the crate tree in section 4.4, not files a
-  build script places, so this section is the only record of those.

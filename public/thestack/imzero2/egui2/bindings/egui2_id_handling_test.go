@@ -190,3 +190,27 @@ func TestBlockIteratorBuilderLeavesTheStackAlone(t *testing.T) {
 	assert.Equal(t, 0, ids.Depth())
 	assert.Equal(t, want, ids.PrepareStr("sibling").Derive())
 }
+
+func TestWidgetIdStackResetClearsPreparedState(t *testing.T) {
+	ids := NewWidgetIdStack()
+	_ = ids.PrepareStr("pending")
+	assert.Equal(t, WidgetIdStackPrepared, ids.state)
+	ids.Reset()
+	assert.Equal(t, WidgetIdStackInitial, ids.state)
+	assert.Zero(t, ids.currentId)
+	assert.Empty(t, ids.currentName)
+	assert.Equal(t, MakeAbsoluteIdStr("next").Derive(), ids.PrepareStr("next").Derive())
+}
+
+func TestPopIdFromStackCheckedEmptyStackSingleViolation(t *testing.T) {
+	ids := NewWidgetIdStack()
+	violations := 0
+	prevHook := idViolationHook
+	idViolationHook = func(what string, id uint64) {
+		violations++
+	}
+	t.Cleanup(func() { idViolationHook = prevHook })
+
+	ids.PopIdFromStackChecked(0x1234)
+	assert.Equal(t, 1, violations, "popping an empty stack must record exactly one violation and return")
+}

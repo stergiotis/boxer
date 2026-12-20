@@ -130,14 +130,15 @@ type SpaceViewGrid struct {
 	Xp, Yp           float64
 	Orientation      float64
 	Nr               float64
-	Xo, Yo           uint32
+	NrMissing        bool
+	Xo, Yo           int32
 	ResolutionFlags  uint8
 	UVRelativeToGrid bool
 }
 
 // UnstructuredGrid is template 3.101: the grid is named, not described. The
 // coordinates live in the producer's horizontal-constants file, keyed by
-// UUID (ADR-0292 §R10).
+// UUID.
 type UnstructuredGrid struct {
 	NumberOfGridUsed        uint8
 	NumberOfGridInReference uint8
@@ -179,9 +180,9 @@ type Grid struct {
 // angle is zero or missing.
 const microDegrees = 1e-6
 
-// maxPoints bounds a grid so a corrupt count cannot drive an allocation:
-// 2³² points at 8 bytes is 32 GB, and no producer's field is that large.
-const maxPoints = 1 << 31
+// maxPoints bounds a grid so a corrupt count cannot drive an allocation or
+// overflow int arithmetic (including 8-byte element sizing on 32-bit targets).
+const maxPoints = min(1<<31, math.MaxInt/8)
 
 func parseGrid(body []byte) (g Grid, err error) {
 	r := rd{b: body}
@@ -230,23 +231,23 @@ func parseGrid(body []byte) (g Grid, err error) {
 // parseShape reads octets 15–30 shared by every earth-referenced template.
 func (inst *Grid) parseShape(r *rd) {
 	inst.Shape.Code = r.u8()
-	rScale := r.u8()
+	rScale, rScaleMissing := r.s8m()
 	rValue, rMissing := r.u32m()
-	majScale := r.u8()
+	majScale, majScaleMissing := r.s8m()
 	majValue, majMissing := r.u32m()
-	minScale := r.u8()
+	minScale, minScaleMissing := r.s8m()
 	minValue, minMissing := r.u32m()
 	switch inst.Shape.Code {
 	case 0:
 		inst.Shape.Radius = 6367470
 	case 1:
-		if !rMissing && rScale != math.MaxUint8 {
+		if !rMissing && !rScaleMissing {
 			inst.Shape.Radius = scaled(rValue, rScale)
 		}
 	case 2:
 		inst.Shape.Major, inst.Shape.Minor = 6378160, 6356775
 	case 3:
-		if !majMissing && !minMissing {
+		if !majMissing && !majScaleMissing && !minMissing && !minScaleMissing {
 			inst.Shape.Major, inst.Shape.Minor = scaled(majValue, majScale)*1000, scaled(minValue, minScale)*1000
 		}
 	case 4:
@@ -256,7 +257,7 @@ func (inst *Grid) parseShape(r *rd) {
 	case 6:
 		inst.Shape.Radius = 6371229
 	case 7:
-		if !majMissing && !minMissing {
+		if !majMissing && !majScaleMissing && !minMissing && !minScaleMissing {
 			inst.Shape.Major, inst.Shape.Minor = scaled(majValue, majScale), scaled(minValue, minScale)
 		}
 	case 8:
@@ -267,7 +268,7 @@ func (inst *Grid) parseShape(r *rd) {
 }
 
 // scaled is value × 10^−scale, the encoding of every scaled quantity.
-func scaled(value uint32, scale uint8) (v float64) {
+func scaled(value uint32, scale int8) (v float64) {
 	v = float64(value) * math.Pow(10, -float64(scale))
 	return
 }
@@ -278,7 +279,7 @@ func (inst *Grid) parseLatLon(tpl []byte) (err error) {
 	g := &LatLonGrid{}
 	ni, niMissing := r.u32m()
 	g.Nj = r.u32()
-	basic := r.u32()
+	basic, basicMissing := r.u32m()
 	sub, subMissing := r.u32m()
 	lat1 := r.s32()
 	lon1 := r.s32()
@@ -294,30 +295,40 @@ func (inst *Grid) parseLatLon(tpl []byte) (err error) {
 		dj, djMissing = r.u32m()
 	}
 	inst.Scan = parseScanFlags(r.u8())
+	var spLat, spLon int32
+	var rotAngle float64
 	if inst.Template == 1 {
-		rot := &Rotation{}
-		spLat := r.s32()
-		spLon := r.s32()
-		angle := r.s32()
-		rot.SouthPoleLat = float64(spLat) * microDegrees
-		rot.SouthPoleLon = float64(spLon) * microDegrees
-		rot.Angle = float64(angle) * microDegrees
-		g.Rotated = rot
+		spLat = r.s32()
+		spLon = r.s32()
+		rotAngle = float64(r.f32())
 	}
 	err = r.truncation("grid template 3." + strconv.Itoa(int(inst.Template)))
 	if err != nil {
 		return
 	}
+	if inst.Template == 1 && (math.IsNaN(rotAngle) || math.IsInf(rotAngle, 0)) {
+		err = eb.Build().Errorf("rotation angle is not a number: %w", ErrMalformed)
+		return
+	}
 	// The unit of every coded angle: 10⁻⁶ degrees, or basic/subdivisions
-	// when a basic angle is present. A basic angle of 0 and a missing
-	// subdivision count both mean the default (ADR-0292 §R5).
+	// when a basic angle is present. A basic angle of 0 or missing and a
+	// missing subdivision count both mean the default.
 	unit := microDegrees
-	if basic != 0 && !subMissing && sub != 0 {
+	if !basicMissing && basic != 0 && !subMissing && sub != 0 {
 		unit = float64(basic) / float64(sub)
 	}
 	g.AngleUnit = unit
 	g.Lat1, g.Lon1 = float64(lat1)*unit, float64(lon1)*unit
 	g.Lat2, g.Lon2 = float64(lat2)*unit, float64(lon2)*unit
+	if inst.Template == 1 {
+		g.Rotated = &Rotation{
+			// The basic angle scales the corners and increments only; the
+			// pole of the rotation is always in microdegrees.
+			SouthPoleLat: float64(spLat) * microDegrees,
+			SouthPoleLon: float64(spLon) * microDegrees,
+			Angle:        rotAngle,
+		}
+	}
 	g.DiGiven = g.ResolutionFlags&0x20 != 0
 	g.DjGiven = g.ResolutionFlags&0x10 != 0
 	g.UVRelativeToGrid = g.ResolutionFlags&0x08 != 0
@@ -346,7 +357,7 @@ func (inst *Grid) parseLatLon(tpl []byte) (err error) {
 			err = eb.Build().Uint8("octets", inst.OctetsPerPoint).Errorf("point list octet width: %w", ErrMalformed)
 			return
 		}
-		if r.remaining() != int(g.Nj)*int(inst.OctetsPerPoint) {
+		if int64(r.remaining()) != int64(g.Nj)*int64(inst.OctetsPerPoint) {
 			err = eb.Build().Int("available", r.remaining()).Uint32("nj", g.Nj).Uint8("octets", inst.OctetsPerPoint).Errorf("point list length does not match the row count: %w", ErrInconsistent)
 			return
 		}
@@ -474,13 +485,17 @@ func (inst *Grid) parseSpaceView(tpl []byte) (err error) {
 	g.ResolutionFlags = r.u8()
 	g.Dx = r.u32()
 	g.Dy = r.u32()
-	g.Xp = float64(r.u32()) * 1e-3
-	g.Yp = float64(r.u32()) * 1e-3
+	g.Xp = float64(r.s32()) * 1e-3
+	g.Yp = float64(r.s32()) * 1e-3
 	inst.Scan = parseScanFlags(r.u8())
 	g.Orientation = float64(r.u32()) * microDegrees
-	g.Nr = float64(r.u32()) * 1e-6
-	g.Xo = r.u32()
-	g.Yo = r.u32()
+	nr, nrMissing := r.u32m()
+	g.NrMissing = nrMissing
+	if !nrMissing {
+		g.Nr = float64(nr) * 1e-6
+	}
+	g.Xo = r.s32()
+	g.Yo = r.s32()
 	err = r.truncation("grid template 3.90")
 	if err != nil {
 		return

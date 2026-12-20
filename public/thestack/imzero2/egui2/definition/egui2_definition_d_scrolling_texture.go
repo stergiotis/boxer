@@ -95,19 +95,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
     // wheel only while the pointer is over the texture rect; scroll is
     // consumed so the enclosing ScrollArea does not also scroll.
     if (capture_zoom || capture_scroll) && resp.contains_pointer {
-        let mut wheel_scroll_x = 0.0f32;
-        let mut wheel_scroll_y = 0.0f32;
-        let mut wheel_zoom = 1.0f32;
-        if capture_zoom {
-            wheel_zoom = ui.input(|inp| inp.zoom_delta());
-        }
-        if capture_scroll {
-            let sd = ui.input(|inp| inp.smooth_scroll_delta);
-            wheel_scroll_x = sd.x;
-            wheel_scroll_y = sd.y;
-            ui.input_mut(|inp| inp.smooth_scroll_delta = egui::Vec2::ZERO);
-        }
-        self.r23_canvas_wheel_push({{Id}}.value(), wheel_scroll_x, wheel_scroll_y, wheel_zoom, resp.hover_x, resp.hover_y);
+        self.capture_hover_wheel(ui, {{Id}}.value(), capture_zoom, capture_scroll, resp.hover_x, resp.hover_y);
     }
 }
 `)).

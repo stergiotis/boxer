@@ -215,6 +215,12 @@ type PersistStoreConfig struct {
 	// CREATE TABLE at EnsureTable time — the escape hatch for clauses
 	// the generation-time table options do not carry.
 	DDLTail string
+	// TableClauses is an optional intra-CREATE TABLE suffix placed ahead
+	// of the schema-stamp COMMENT clause at EnsureTable time.
+	TableClauses string
+	// PostCreateStatements are standalone DDL statements (views,
+	// dictionaries, etc.) executed one-by-one after CREATE TABLE.
+	PostCreateStatements []string
 	// Stampers are consulted on every Begin: each yields
 	// surrogate ids stamped as additive HighCardRef memberships onto the
 	// entity's attributes. Empty (the default) leaves the store unstamped
@@ -447,9 +453,15 @@ func (inst *PersistStore) EnsureTable(ctx context.Context) (err error) {
 		err = eh.Errorf("ensure table %s: %w", inst.writeTable(), err)
 		return
 	}
-	// The tail goes in ahead of the stamp's COMMENT clause, which
+	// Intra-table clauses go ahead of the stamp's COMMENT clause, which
 	// ClickHouse wants last.
+	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.TableClauses)
 	stmts[len(stmts)-1] = recordstore.AppendDDLTail(stmts[len(stmts)-1], inst.cfg.DDLTail)
+	for _, post := range inst.cfg.PostCreateStatements {
+		if post != "" {
+			stmts = append(stmts, post)
+		}
+	}
 	for _, sql := range stmts {
 		err = inst.exec.Exec(ctx, sql)
 		if err != nil {
@@ -1306,9 +1318,13 @@ func (inst *persiststateFetcher) FetchItemSinglePartition(ctx context.Context, p
 // component. Generated from Plan ⋈ IR; membership ids are literals.
 const (
 	persiststateScanOwnerFilter       = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677701, 9223372049739677716]) AND has(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1"
+	PersistScanOwnerFilter            = persiststateScanOwnerFilter
 	persiststateScanStateFilter       = "has(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) = 1"
+	PersistScanStateFilter            = persiststateScanStateFilter
 	persiststateScanWorkingsetFilter  = "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677762, 9223372049739677759, 9223372049739677727]) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677762) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677759) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677727) = 1"
+	PersistScanWorkingsetFilter       = persiststateScanWorkingsetFilter
 	persiststateScanColumnWidthFilter = "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) AND hasAll(\"tv:string:lr:lr:u64:1247:::0::data\", [9223372049739677765, 9223372049739677766]) AND hasAll(\"tv:f64:lr:lr:u64:1247:::0::data\", [9223372049739677767, 9223372049739677768]) AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677765) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677766) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677767) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677768) = 1"
+	PersistScanColumnWidthFilter      = persiststateScanColumnWidthFilter
 )
 
 // ScanOwner iterates the entities whose rows carry a conforming Owner
@@ -1814,24 +1830,50 @@ var PersistComponentSQL = componentsql.Set{
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716) = 1 AND countEqual(\"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728) = 1",
 			Filter:     persiststateScanOwnerFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:u64:value:val:u64:4:::0::data\", \"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728, LW_RAGGED_PARENT_IDS(\"tv:u64:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, AppId String, RunId String, InstanceKey UInt64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "AppId", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677701, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "RunId", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677716, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "InstanceKey", SQLType: "UInt64", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:u64:value:val:u64:4:::0::data\", \"tv:u64:lr:lr:u64:1247:::0::data\", 9223372049739677728, LW_RAGGED_PARENT_IDS(\"tv:u64:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"State": {
 			Presence:   "has(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769)",
 			Validator:  "countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769) = 1",
 			Filter:     persiststateScanStateFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:string:value:val:s:4:::0::data\", \"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712, LW_RAGGED_PARENT_IDS(\"tv:string:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:blob:value:val:y:4:::0::data\", \"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769, LW_RAGGED_PARENT_IDS(\"tv:blob:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Key String, Value String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Key", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:string:value:val:s:4:::0::data\", \"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677712, LW_RAGGED_PARENT_IDS(\"tv:string:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Value", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:blob:value:val:y:4:::0::data\", \"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677769, LW_RAGGED_PARENT_IDS(\"tv:blob:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"Workingset": {
 			Presence:   "hasAll(\"tv:symbol:lr:lr:u64:1247:::0::data\", [9223372049739677762, 9223372049739677759, 9223372049739677727]) AND has(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760)",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677762) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677759) = 1 AND countEqual(\"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760) = 1 AND countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677727) = 1",
 			Filter:     persiststateScanWorkingsetFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677762, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677759, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:blob:value:val:y:4:::0::data\", \"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760, LW_RAGGED_PARENT_IDS(\"tv:blob:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677727, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Name String, Kind String, Config String, Reason String)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Name", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677762, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Kind", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677759, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Config", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:blob:value:val:y:4:::0::data\", \"tv:blob:lr:lr:u64:1247:::0::data\", 9223372049739677760, LW_RAGGED_PARENT_IDS(\"tv:blob:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Reason", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677727, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 		"ColumnWidth": {
 			Presence:   "has(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) AND hasAll(\"tv:string:lr:lr:u64:1247:::0::data\", [9223372049739677765, 9223372049739677766]) AND hasAll(\"tv:f64:lr:lr:u64:1247:::0::data\", [9223372049739677767, 9223372049739677768])",
 			Validator:  "countEqual(\"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677765) = 1 AND countEqual(\"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677766) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677767) = 1 AND countEqual(\"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677768) = 1",
 			Filter:     persiststateScanColumnWidthFilter,
 			Projection: "CAST(tuple(\"id:id:s:4::0:\", LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:string:value:val:s:4:::0::data\", \"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677765, LW_RAGGED_PARENT_IDS(\"tv:string:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:string:value:val:s:4:::0::data\", \"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677766, LW_RAGGED_PARENT_IDS(\"tv:string:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:f64:value:val:f64:4:::0::data\", \"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677767, LW_RAGGED_PARENT_IDS(\"tv:f64:lrcard:lrcard:u64:4E:::0::data\")), LW_VALUE_BY_TAG_EQUAL(\"tv:f64:value:val:f64:4:::0::data\", \"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677768, LW_RAGGED_PARENT_IDS(\"tv:f64:lrcard:lrcard:u64:4E:::0::data\"))), 'Tuple(ID String, Tier String, Scope String, ColumnKey String, Points Float64, FontSize Float64)')",
+			Fields: []componentsql.FieldExpr{
+				{GoField: "ID", SQLType: "String", Expr: "\"id:id:s:4::0:\"", Nullable: false},
+				{GoField: "Tier", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:symbol:value:val:s:24:::0::data\", \"tv:symbol:lr:lr:u64:1247:::0::data\", 9223372049739677764, LW_RAGGED_PARENT_IDS(\"tv:symbol:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Scope", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:string:value:val:s:4:::0::data\", \"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677765, LW_RAGGED_PARENT_IDS(\"tv:string:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "ColumnKey", SQLType: "String", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:string:value:val:s:4:::0::data\", \"tv:string:lr:lr:u64:1247:::0::data\", 9223372049739677766, LW_RAGGED_PARENT_IDS(\"tv:string:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "Points", SQLType: "Float64", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:f64:value:val:f64:4:::0::data\", \"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677767, LW_RAGGED_PARENT_IDS(\"tv:f64:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+				{GoField: "FontSize", SQLType: "Float64", Expr: "LW_VALUE_BY_TAG_EQUAL(\"tv:f64:value:val:f64:4:::0::data\", \"tv:f64:lr:lr:u64:1247:::0::data\", 9223372049739677768, LW_RAGGED_PARENT_IDS(\"tv:f64:lrcard:lrcard:u64:4E:::0::data\"))", Nullable: false},
+			},
 		},
 	},
 }

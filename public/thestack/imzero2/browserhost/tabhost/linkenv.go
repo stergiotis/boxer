@@ -176,3 +176,26 @@ func (inst *Program) admitLinkEnvironment() {
 		log.Warn().Str("name", r.Name).Str("reason", r.Reason).Msg("tabhost: a page link may not set this variable; it is ignored (ADR-0391)")
 	}
 }
+
+// admitLinkArgs filters the reactor's argv so a page link can only select the
+// mounted app (-app / --app), never pass arbitrary host flags (such as
+// --logFile) or invoke CLI subcommands (ADR-0391).
+func admitLinkArgs(args []string) (keep []string, refused []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-app" || a == "--app":
+			if i+1 < len(args) {
+				keep = append(keep, a, args[i+1])
+				i++
+			} else {
+				refused = append(refused, a)
+			}
+		case strings.HasPrefix(a, "-app=") || strings.HasPrefix(a, "--app="):
+			keep = append(keep, a)
+		default:
+			refused = append(refused, a)
+		}
+	}
+	return keep, refused
+}

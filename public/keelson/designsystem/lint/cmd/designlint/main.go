@@ -17,7 +17,7 @@
 // "Entry Points" rule, grandfathered in scripts/ci/entry-points-baseline.txt.
 //
 // Build tags must be passed through `go vet -tags=`; multichecker.Main's own
-// -tags flag is a deprecated no-op (feedback_multichecker_tags_deprecated).
+// -tags flag is a deprecated no-op.
 package main
 
 import (

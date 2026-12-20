@@ -85,21 +85,22 @@ func New(parent *Scope) (inst *Scope) {
 	if parent == nil {
 		return
 	}
-	leave, ok := parent.adopt(inst)
-	if !ok {
+	var leaveOnce sync.Once
+	inst.leaveParent = func() { leaveOnce.Do(parent.leave) }
+	if !parent.adopt(inst) {
+		inst.leaveParent = nil
 		inst.retired, inst.draining = true, true
 		inst.cancelWork()
 		inst.finish()
 		return
 	}
-	inst.leaveParent = leave
 	return
 }
 
 // adopt counts child in as one piece of work, unless the scope retired. The
 // count and the registration are one step, so a Retire never misses a child
 // that holds the scope.
-func (inst *Scope) adopt(child *Scope) (leave func(), ok bool) {
+func (inst *Scope) adopt(child *Scope) (ok bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	if inst.retired {
@@ -110,8 +111,6 @@ func (inst *Scope) adopt(child *Scope) (leave func(), ok bool) {
 		inst.children = make(map[*Scope]struct{})
 	}
 	inst.children[child] = struct{}{}
-	var once sync.Once
-	leave = func() { once.Do(inst.leave) }
 	ok = true
 	return
 }
@@ -285,13 +284,15 @@ func (inst *Scope) Drain(ctx context.Context) (err error) {
 		return
 	case <-ctx.Done():
 	}
-	inst.Abandon()
+	// Asked before the scope is abandoned: work that returns because its
+	// tail was ended was cut short, however fast it returns.
 	select {
 	case <-inst.done:
 		// The work returned as the deadline passed: it drained.
 		return
 	default:
 	}
+	inst.Abandon()
 	err = eh.Errorf("lifetime: the scope did not drain in time, abandoned: %w", context.Cause(ctx))
 	return
 }

@@ -147,7 +147,7 @@ func (inst U64EditFluid) SendRespVal(val *uint64) ResponseFlagsE {
 	// hand it; key the draft state (and thus every databinding lookup) by that
 	// same value so they all agree.
 	key := ensureNotZeroId(inst.eid)
-	now := metrics.Current.FrameCounter()
+	now := max(metrics.Current.FrameCounter(), CurrentApplicationState.FrameSeq())
 	sweepU64EditStates(now)
 	st := u64EditStates[key]
 	if st == nil {

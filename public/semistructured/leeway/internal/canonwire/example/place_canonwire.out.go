@@ -619,14 +619,12 @@ func (inst *CanonWireDecoderPlace) decodeEntity() (err error) {
 					return
 				}
 				{ // section tags
-					nElem := len(inst.scratchSig01Col00)
-					if l := len(inst.scratchSig01Col01); l != nElem {
-						err = eb.Build().Str("section", "tags").Int("length", l).Int("want", nElem).Errorf("the section's container columns differ in length: %w", cwruntime.ErrCoContainerLength)
-						return
-					}
 					at := inst.dml.GetSectionTags().BeginAttribute()
-					for i := 0; i < nElem; i++ {
-						at.AddToCoContainersP(inst.scratchSig01Col00[i], inst.scratchSig01Col01[i])
+					for _, v := range inst.scratchSig01Col00 {
+						at.AddToArrayP(v)
+					}
+					for _, v := range inst.scratchSig01Col01 {
+						at.AddToSetP(v)
 					}
 					for _, m := range inst.view.Groups[0] {
 						switch m.Channel {

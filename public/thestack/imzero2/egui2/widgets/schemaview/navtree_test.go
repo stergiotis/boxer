@@ -3,7 +3,6 @@ package schemaview
 import (
 	"testing"
 
-	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/tree"
@@ -28,14 +27,14 @@ func nm(s string) naming.StylableName { return naming.MustBeValidStylableName(s)
 // anyway.
 func fixture() *common.TableDesc {
 	return &common.TableDesc{
-		PlainValuesNames:     []naming.StylableName{nm("shard"), nm("tenant")},
-		PlainValuesTypes:     make([]canonicaltypes.PrimitiveAstNodeI, 2),
-		PlainValuesItemTypes: []common.PlainItemTypeE{common.PlainItemTypeEntityId, common.PlainItemTypeEntityId},
+		PlainColumns: []common.PlainColumnDesc{
+			{Name: nm("shard"), ItemType: common.PlainItemTypeEntityId},
+			{Name: nm("tenant"), ItemType: common.PlainItemTypeEntityId},
+		},
 		TaggedValuesSections: []common.TaggedValuesSection{
 			{
-				Name:             nm("readings"),
-				ValueColumnNames: []naming.StylableName{nm("celsius")},
-				ValueColumnTypes: make([]canonicaltypes.PrimitiveAstNodeI, 1),
+				Name:    nm("readings"),
+				Columns: []common.TaggedColumnDesc{{Name: nm("celsius")}},
 			},
 			{
 				Name:           nm("audit"),

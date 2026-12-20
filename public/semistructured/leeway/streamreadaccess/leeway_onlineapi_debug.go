@@ -21,7 +21,7 @@ func (inst *DebugSink) BeginPlainValue() {
 }
 
 func (inst *DebugSink) EndPlainValue() (err error) {
-	inst.s.WriteString("\t\t\t\tEndTaggedValue()\n")
+	inst.s.WriteString("\t\t\t\tEndPlainValue()\n")
 	inst.check()
 	return
 }
@@ -60,7 +60,7 @@ func (inst *DebugSink) check() {
 }
 func (inst *DebugSink) ensureNewline() {
 	s := inst.s.String()
-	if s[len(s)-1] != '\n' {
+	if len(s) > 0 && s[len(s)-1] != '\n' {
 		inst.s.WriteRune('\n')
 	}
 }

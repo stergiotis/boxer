@@ -112,8 +112,8 @@ func (inst *MemStore) Claim(_ context.Context, id string, workerRun string, now 
 		job.WorkerRun = workerRun
 		job.Attempt++
 		inst.jobs[id] = job
+		won = true
 	}
-	won = job.State == watchbillstore.StateRunning && job.WorkerRun == workerRun
 	return
 }
 
@@ -148,8 +148,8 @@ func (inst *MemStore) Transition(_ context.Context, t Transition) (job watchbill
 			job.Attempt = 0
 		}
 		inst.jobs[t.ID] = job
+		ok = true
 	}
-	ok = job.State == t.To && job.WorkerRun == t.Actor
 	return
 }
 

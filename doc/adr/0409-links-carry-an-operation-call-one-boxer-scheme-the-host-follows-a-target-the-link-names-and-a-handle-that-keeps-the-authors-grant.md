@@ -563,6 +563,15 @@ the first app whose operations take links.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-19 — a call the window does not take is withdrawn
+
+A follow waits a bounded time for its call to apply. A call still queued at
+the end of it, because the window drew no frame, is withdrawn, and the follow
+answers `refused` with that reason; it cannot apply after the person read that
+it did not.
+
 ## References
 
 - [ADR-0135](./0135-app-launch-requests.md) — launch requests; window reuse

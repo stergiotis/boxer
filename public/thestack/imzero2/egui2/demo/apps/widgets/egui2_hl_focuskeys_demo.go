@@ -118,23 +118,23 @@ func demoFocus(ids *c.WidgetIdStack, st *focusDemoState) {
 		"RequestFocus works only against an id egui registered — the third button proves it")
 
 	for range c.Horizontal().KeepIter() {
-		if c.Button(ids.PrepareStr("fk-a"), c.Atoms().Text("focus A").Keep()).
+		if c.Button(ids.PrepareStr("fk-a"), c.Atoms().Text("Focus A").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.wantFocus = focusA
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fk-b"), c.Atoms().Text("focus B").Keep()).
+		if c.Button(ids.PrepareStr("fk-b"), c.Atoms().Text("Focus B").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.wantFocus = focusB
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fk-ghost"), c.Atoms().Text("focus a non-focusable id").Keep()).
+		if c.Button(ids.PrepareStr("fk-ghost"), c.Atoms().Text("Focus a non-focusable id").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.wantFocus = focusGhost
 			st.log("requested focus on an id egui never registered — expect nothing")
 		}
 		c.AddSpace(gapInline())
-		if c.Button(ids.PrepareStr("fk-drop"), c.Atoms().Text("surrender").Keep()).
+		if c.Button(ids.PrepareStr("fk-drop"), c.Atoms().Text("Surrender").Keep()).
 			SendResp().HasPrimaryClicked() {
 			st.wantSurren = st.focused()
 		}
@@ -269,7 +269,7 @@ func (inst *focusDemoState) panel(ids *c.WidgetIdStack, name string, which int, 
 			rt.Strong()
 		}
 		if captures {
-			c.Label("captures " + icons.PhArrowsOutCardinal + " nav keys").Send()
+			c.Label("Captures " + icons.PhArrowsOutCardinal + " nav keys").Send()
 		} else {
 			c.Label("no capture mask").Send() // designlint:ignore=L1 (counterpart to the "captures … nav keys" branch above; same lowercase readout style)
 		}

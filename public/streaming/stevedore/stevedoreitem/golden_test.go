@@ -1,5 +1,7 @@
 package stevedoreitem_test
 
+//go:generate sh -c "go test -tags=\"$(cat ../../../../tags)\" -run TestGeneratorMatchesCheckedInOutput . -update"
+
 import (
 	"flag"
 	"os"

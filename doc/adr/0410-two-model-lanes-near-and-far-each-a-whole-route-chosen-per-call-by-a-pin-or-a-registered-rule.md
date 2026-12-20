@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-28
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-17
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0410: Two model lanes, near and far — each a whole route, chosen per call by a pin or a registered rule, never past a wall
 
@@ -28,8 +26,8 @@ calls.
 Deployments ask for two models at once: a local one, for content that must not
 leave the box and for cheap side calls, and a remote one, for the hard turns.
 A consumer building orchestrated work on the chat (a manager model and workers,
-[ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
-(proposed)) wants the two roles on different models. The forces:
+[ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md))
+wants the two roles on different models. The forces:
 
 - What a model receives is the journal's projection
   ([ADR-0308](./0308-the-run-journal-is-the-only-source-of-model-input.md)),
@@ -63,13 +61,16 @@ refused by name. A rule may answer only a lane that is configured and clears
 the call's label. The lane and what chose it are journaled before the call and
 shown to the person.
 
-### SD1 — A lane is a whole route; six settings stay host-wide
+### SD1 — A lane is a whole route; host-wide settings ✓
 
 Per lane: endpoint, model, API key, max tokens, reasoning effort, timeout,
-context tokens, the route's declared capabilities (`openaichat.Route`, whose
-`Id` is the lane's id) and, for tests, the client that replaces the endpoint.
-Each of these describes a provider or a model, and two providers differ on
-every one.
+context tokens, streams (SD12), the route's declared capabilities
+(`openaichat.Route`, whose `Id` is the lane's id) and, for tests, the client
+that replaces the endpoint — plus later per-lane extensions (`States` and
+`SessionHeader` in [ADR-0420](./0420-lane-states-and-session-names.md),
+`ReasoningReplay` in
+[ADR-0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md)). Each
+describes a provider or a model, and two providers differ on every one.
 
 Host-wide, with the reason each stays one:
 
@@ -91,18 +92,20 @@ Host-wide, with the reason each stays one:
 - **Transcription** ([ADR-0383](./0383-speech-to-text-as-an-llm-verb-a-transcription-route-of-its-own-the-openai-and-vllm-shape-one-transcript.md)).
   It is a route of its own and is not a lane.
 
-### SD2 — The unprefixed variables are the near lane; far is the prefixed copy
+### SD2 — The unprefixed variables are the near lane; far is the prefixed copy ✓
 
 The far lane is configured by `BOXER_LLM_FAR_ENDPOINT`, `BOXER_LLM_FAR_MODEL`,
 `BOXER_LLM_FAR_APIKEY` (sensitive), `BOXER_LLM_FAR_MAXTOKENS`,
-`BOXER_LLM_FAR_REASONING_EFFORT`, `BOXER_LLM_FAR_TIMEOUT` and
-`BOXER_LLM_FAR_CONTEXT_TOKENS`. All seven are declared through the ADR-0009
-registry and listed in `doc/env-vars.md`. Each declares its own default, equal
-to its near counterpart's default. It does not inherit the value the near
-variable is set to: a far lane with no key of its own sends no key, rather than
-the near lane's, because a sensitive value has one name per consumer (the rule
-on `BOXER_LLM_APIKEY`). Like the near lane, the far lane is configured only
-when both its endpoint and its model are set.
+`BOXER_LLM_FAR_REASONING_EFFORT`, `BOXER_LLM_FAR_TIMEOUT`,
+`BOXER_LLM_FAR_CONTEXT_TOKENS`, and `BOXER_LLM_FAR_STREAMS` (SD12), joined
+by per-lane extensions in ADR-0420 and ADR-0426. All are declared through
+the ADR-0009 registry and listed in [doc/env-vars.md](../env-vars.md). Each
+declares its own default, equal to its near counterpart's default. It does
+not inherit the value the near variable is set to: a far lane with no key of
+its own sends no key, rather than the near lane's, because a sensitive value
+has one name per consumer (the rule on `BOXER_LLM_APIKEY`). Like the near
+lane, the far lane is configured only when both its endpoint and its model
+are set.
 
 A deployment that sets only the unprefixed variables has one lane, near, and
 behaves as before (SD11). In `llm.Config` the top-level fields remain the near
@@ -113,7 +116,7 @@ The names describe a role and carry no promise about where a lane runs. A near
 lane on a remote host is remote. Every wall reads the lane's endpoint and never
 its name (SD4).
 
-### SD3 — `Request.Route` names the lane
+### SD3 — `Request.Route` names the lane ✓
 
 `Route` is the lane's id: `near`, `far`, or empty. Empty means near, so a
 caller that names no lane is served as before, and the row records `near`. An
@@ -127,7 +130,7 @@ sink an approval binds to (SD4). No field beside `Route` carries it. ADR-0310
 used "route" for a declared provider with capabilities, and a lane is exactly
 that, given a name the host configures.
 
-### SD4 — Each lane passes its own wall
+### SD4 — Each lane passes its own wall ✓
 
 The service holds an exit route per lane: the endpoint, its host, whether it
 is loopback or a trusted host, and the clearance the cell declaration gives it.
@@ -138,18 +141,25 @@ so approving an exit to one lane never covers another. The cell declaration
 lists every remote lane as a model-route sink, and `keelson('sinks')` shows
 both. Nothing in the service reroutes: a call refused at a wall is refused.
 
-### SD5 — `describe` reports every lane
+### SD5 — `describe` reports every lane ✓
 
-`llm.Description` gains the list of lanes. For each lane it gives the id,
-whether the lane is configured or why not, the model, the endpoint host, local,
-trusted, max tokens, the timeout, its streams (SD12), and the context size
-with its source. The
-top-level fields stay the near lane's, for readers of the old shape. Each lane
-probes its endpoint's model list for its context size once, as the one lane
-did. A client that names no wait of its own waits as long as the requested
-lane's timeout plus the reply margin.
+`llm.Description` gains the list of lanes (`Lanes`) and `AllLocal()` (true
+iff every configured chat lane is local or trusted, wired to
+`agent.Config.ModelLocal` in `hostboot` to gate confined data-handle access
+across lanes). For each lane it gives the id, whether the lane is configured
+or why not, the model, the endpoint host, local, trusted, max tokens, the
+timeout, its streams (SD12), and the context size with its source (extended
+with `States`/`StatesSource`/`SessionHeader` in ADR-0420 and
+`Health`/`Admits` in
+[ADR-0428](./0428-migrating-a-conversation-between-lanes.md)). The top-level
+fields stay the near lane's, for readers of the old shape. Each lane probes
+its endpoint's model list for its context size once, as the one lane did. A
+client that names no wait of its own waits as long as the requested lane's
+timeout plus the reply margin. In `apps/chat`, `activeModel()` evaluates
+remote-model and pixel-policy checks against the lane the conversation is
+heading to (`laneAhead()`), not only the near lane.
 
-### SD6 — The harness chooses per call: pins first, then the rule, then the checks
+### SD6 — The harness chooses per call: pins first, then the rule, then the checks ✓
 
 For each call, the harness decides in a fixed order:
 
@@ -163,25 +173,27 @@ goes only to a lane that is loopback or a trusted host, as `describe` reports
 it. If the lane fails either check, no call is made. The turn fails, and its
 line names the pin or the rule, the lane, and the check that failed. The
 harness does not try another lane, except that a person can have it migrate a
-conversation from far to near when far is down (ADR-0428 §SD6, proposed). Its check is not the enforcement: the
-service's wall decides (SD4), and the harness checks first only so that the
-refusal names the choice that caused it.
+conversation from far to near when far is down (ADR-0428 §SD6). Its check is
+not the enforcement: the service's wall decides (SD4), and the harness checks
+first only so that the refusal names the choice that caused it.
 
-Two checks are left out, each because the single route already had an answer
-that a lane keeps (2026-11-28, found in building). The tier wall stays the
-service's: a tier above a lane's clearance can still be approved by the person
-through ADR-0312 §SD3's path, which a refusal in the harness would close. And
-a lane whose context is below the profile's `CompactContextFloor` is not
-refused: compaction fits its constants to the smaller context, or turns itself
-off for the conversation and says so, as it did for the one route
-(ADR-0316).
+Two checks stay outside the harness's lane check because the single route
+already handled them: the tier wall stays in the service so a tier above a
+lane's clearance can still be approved via ADR-0312 §SD3, and a lane whose
+context is below `CompactContextFloor` adapts or disables compaction rather
+than refusing (ADR-0316).
 
 A pin binds every model call of the conversation: the turn, the title and the
 summariser. A pin to near made for privacy must not let the title leave for
 far.
 
-A turn's lane is chosen when the turn starts and holds for all its rounds. A
-pin moved during a turn applies from the next one.
+A turn's lane is chosen when the turn starts and holds for all its rounds,
+with one safety recheck: if a tool result makes the conversation confined
+mid-turn while running on a non-local lane, the harness re-checks the lane
+before the next round and refuses (`LaneRefusedError`) rather than sending
+confined content off-host (the same per-round confinement recheck applies to
+sub-runs in `chooseLane`). A pin moved during a turn applies from the next
+one.
 
 The summariser goes to the lane of the turn it compacts for. Its request
 extends the turn's, so on that lane it reads the cached prefix (ADR-0316 §SD3);
@@ -193,7 +205,7 @@ is tried. The title's request is a short one of its own with no cached prefix
 to read, so its lane is chosen per call. (Decided by the owner on 2026-12-13;
 before, the built-in rules sent summaries to near.)
 
-### SD7 — Rules are registered, selected per window kind, and answer among configured lanes
+### SD7 — Rules are registered, selected per window kind, and answer among configured lanes ✓
 
 A rule is a function, `harness.LaneRuleT`, from a `harness.LaneQuestion` to a
 `harness.LaneAnswer`. A consumer registers rules with
@@ -206,7 +218,8 @@ The question carries:
 
 - the purpose, spelled as the call row spells it (`chat/turn`, `chat/title`,
   and a sub-run's by its kind: `chat/subrun`, `chat/verify`, `chat/consult`,
-  ADR-0412 §SD14); the summariser is not asked about (SD6);
+  [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md)
+  §SD14); the summariser is not asked about (SD6);
 - the window's app id, and whether it is a chatlet;
 - the depth (0 for the conversation, 1 for a sub-run of ADR-0412);
 - the call's label: tier, confined, tainted;
@@ -260,14 +273,15 @@ wrote down, whereas the plain chat is the person's open-ended tool. A
 deployment may want the scenarios on far and the open chat on near, or the
 other way round.
 
-### SD8 — Pins: the person's in Settings, a chatlet's binds
+### SD8 — Pins: the person's in Settings, a chatlet's binds ✓
 
 **The person** pins in Settings under *Model*: Automatic (which names the rule
 in force), Near or Far. Only configured lanes are offered. The value at the
 first send goes on the run row with the other settings (ADR-0308 §SD6). After
 that, each request entry records the lane and whether a pin or the rule chose
-it (SD9), and a resume restores the latest pin from those entries. A pin set
-and never used before the conversation closed is not kept.
+it (SD9), and a resume restores the latest pin from those entries (`pin:person`,
+`setting:far-down`, and migration entries per ADR-0428). A pin set and never
+used before the conversation closed is not kept.
 
 **A chatlet** pins with the frontmatter key `lane: near|far`. The pin binds:
 Settings shows the lane as set by the chatlet and offers no other. The argument
@@ -284,12 +298,13 @@ not fall back.
 A pin is not in the run's fingerprint. Like a starting setting, it changes
 where calls go, not what the model reads.
 
-### SD9 — Recorded before the call, shown to the person
+### SD9 — Recorded before the call, shown to the person ✓
 
 The journal's request entry (`agentrun.RequestMeta`) gains `Route`, `RouteBy`
-and `RouteReason`. `RouteBy` is `pin:chatlet`, `pin:person` or `rule:<id>`,
-and `RouteReason` is the rule's one line. They are written before the call
-leaves, as ADR-0357 requires of the entry. On the ledger they are a component
+and `RouteReason`. `RouteBy` is `pin:chatlet`, `pin:person`, `rule:<id>`, or
+`setting:far-down` where the harness migrated the conversation under the
+person's setting (ADR-0428 §SD6). `RouteReason` is one line of why.
+They are written before the call leaves, as ADR-0357 requires of the entry. On the ledger they are a component
 of their own, `agentrunRoute`, written only when a lane is named, rather than
 three more fields of the request's component: a field added to that component
 would change the canonical form of every request entry written before it, and
@@ -302,14 +317,12 @@ The chat bar's inspector names the lane, its model and what chose it,
 whenever there is a choice to name: when the far lane is configured, or when
 something other than the near rule chose. Settings offers the pin only when
 more than one lane is configured. When the lane changes between turns, the
-transcript is to show a line of the host's, as a woken turn's line is the
-host's
+transcript shows a line of the host's, as a woken turn's line is the host's
 ([ADR-0358](./0358-asynchronous-operations-a-pending-outcome-and-a-turn-a-completion-wakes.md),
-Update of 2026-11-07); that line is deferred, and the inspector carries the
-lane meanwhile. The model is not told its lane, because that would
-change what it receives, and nothing it does depends on the lane.
+Update of 2026-11-07); ADR-0428 §SD7 says what it holds. The model
+is not told its lane, because that would change what it receives, and nothing it does depends on the lane.
 
-### SD10 — What a lane change does mid-conversation
+### SD10 — What a lane change does mid-conversation ✓
 
 - **The context meter and compaction.** The meter shows the conversation's
   share of the lane the next turn will use. The compaction trigger
@@ -327,9 +340,10 @@ change what it receives, and nothing it does depends on the lane.
   the profile's fingerprint only when they differ from `near`, so the default
   profile keeps the fingerprint its runs were pinned to. Changing the selected
   rule strands the runs started under the old one, by ADR-0310 §SD9.
-- **Rations.** The ledger gains an account kind `route`, keyed by the lane. A
-  rule such as `route:far` budgets the remote lane apart. The ledger rebuild
-  reads the lane from the rows.
+- **Rations.** The ledger gains an account kind `route`, keyed by the lane
+  (and `ration_service.go` treats `AccountKindRoute` alongside `AccountKindRun`
+  as affecting the caller's own calls). A rule such as `route:far` budgets the
+  remote lane apart. The ledger rebuild reads the lane from the rows.
 - **The moderator.** The context signal of
   [ADR-0302](./0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md)
   §SD3 compares each call with its own lane's context size.
@@ -338,12 +352,13 @@ change what it receives, and nothing it does depends on the lane.
   two scripted clients, one per lane. The preservation harness keeps its one
   lane.
 
-### SD11 — One lane configured: byte-identical
+### SD11 — One lane configured: byte-identical ✓
 
-The general invariant, which ADR-0411 and ADR-0412 also keep: a capability
-that is off leaves the fingerprint, the preservation golden and what the model
-receives unchanged. For lanes, "off" is a host with only near configured and
-the `near` rule selected.
+The general invariant, which
+[ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md)
+and ADR-0412 also keep: a capability that is off leaves the fingerprint, the
+preservation golden and what the model receives unchanged. For lanes, "off" is
+a host with only near configured and the `near` rule selected.
 
 With only near configured and the built-in `near` rule, every call names near
 and is encoded by the same client, with the same model, max tokens and
@@ -352,7 +367,7 @@ preservation harness's golden does not change. What does change is metadata
 no model reads: the request entry's new fields (SD9), and `route` = `near` on
 new call rows, where it was empty.
 
-### SD12 — Streams: how many calls a lane carries at once
+### SD12 — Streams: how many calls a lane carries at once ✓
 
 A lane has a number of **streams**: the calls its endpoint is given at once.
 `BOXER_LLM_STREAMS` sets the near lane's and `BOXER_LLM_FAR_STREAMS` the far
@@ -392,13 +407,13 @@ endpoint and the model, it is the deployment's, and it changes no request.
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | `llm.Config`, `llm.LaneConfig` | `Far` added; top-level fields are the near lane; `Streams` per lane | tests building a config: none required |
-| ADR-0009 registry | seven `BOXER_LLM_FAR_*` variables; `BOXER_CHAT_LANE_RULE`, `BOXER_CHATLET_LANE_RULE`; `BOXER_LLM_STREAMS`, `BOXER_LLM_FAR_STREAMS` | `doc/env-vars.md` regenerated; the contracts snapshot's env section (additive) |
+| ADR-0009 registry | `BOXER_LLM_FAR_*` lane variables; `BOXER_CHAT_LANE_RULE`, `BOXER_CHATLET_LANE_RULE`; `BOXER_LLM_STREAMS`, `BOXER_LLM_FAR_STREAMS` | [doc/env-vars.md](../env-vars.md) regenerated; contracts snapshot (additive) |
 | `llm.Request.Route` | becomes the lane; unknown or unconfigured lanes refused | callers that put an arbitrary id there |
-| `llm.Description`, `runtime.llm.describe` wire | gains the lanes; top-level fields unchanged | the chat's model readout; the client's wait |
+| `llm.Description`, `runtime.llm.describe` wire | gains `Lanes` and `AllLocal()`; top-level fields unchanged | chat model readout, `hostboot` `ModelLocal`, client wait |
 | cell declaration, `keelson('sinks')` | one model-route sink per remote lane | ADR-0312's sink table |
 | `agentrun.RequestMeta`, the `agentrunRoute` ledger component | gains `Route`, `RouteBy`, `RouteReason`; memberships 568–570 | the journal store's generated code; the vocabulary golden; the entry table's stamp |
-| `llm.JournalCheckerI` | `CheckRequest` takes the call's lane | checkers of a module's own |
-| `ration` account kinds | `route` added | rule wire parsing; the ledger rebuild |
+| `llm.JournalCheckerI` | `CheckRequest` takes the call's lane (returning `JournalProof`) | checkers of a module's own |
+| `ration` account kinds | `route` added; `affectsSelf` covers `AccountKindRoute` | rule wire parsing; the ledger rebuild |
 | `harness` | `LaneRuleT`, `LaneQuestion`, `LaneAnswer`, `RegisterLaneRule`, four built-ins | the chat's profile validation |
 | `ration` | a host-authored concurrency rule per lane with streams; a queued decision names the rule that held it | the service's rule wire: the id prefix is refused to callers |
 | `chat.ProfileT` | `Route` retired (its fingerprint slot keeps writing empty); `LaneRule`, `ChatletLaneRule` | `keelson('harness_profiles')` |
@@ -489,10 +504,14 @@ endpoint and the model, it is the deployment's, and it changes no request.
   approval for one lane is refused on the other. `describe` lists both lanes.
   For the harness: the registry refuses duplicates and registration after the
   freeze, and an answer outside the configured lanes is refused. For the chat:
-  pin precedence; a turn keeps its lane across rounds; a pin to a lane that
-  does not clear the label fails the turn naming the pin; resume restores the
-  person's pin. The preservation golden is unchanged. The env-var golden and
-  the contracts diff show additive entries only.
+  pin precedence; a turn keeps its lane across rounds and refuses mid-turn if
+  confined on a non-local lane; a pin to a lane that does not clear the label
+  fails the turn naming the pin; resume restores the person's pin. The
+  preservation golden is unchanged. The env-var golden and the contracts diff
+  show additive entries only.
+- **Scenes.** Headless two-lane scenes in `apps/chat/scenes/`
+  (`chat-far-down`, `chat-migrate`, `chat-far-down-migrate`) exercise Settings,
+  the inspector, and lane migration against scripted lanes.
 - **What would fail.** A call going to a lane other than the one recorded (the
   journal check). A fingerprint change for the default profile. Any change to
   the golden.
@@ -501,18 +520,14 @@ endpoint and the model, it is the deployment's, and it changes no request.
   not held, and the rule id is refused to a caller. For the rules: each
   built-in's answer per purpose, with far present, absent and not clearing.
 - **Gap.** Whether `far-turns`, `far-plans` or `near-asks-far` puts the right
-  work on the right model is for use to judge; no test can. Streams were
-  exercised against scripted clients only: no served engine was measured for
-  what a second concurrent request costs it.
+  work on the right model is for use to judge; no test can. Two real remote
+  providers and live stream contention have not been measured in a trial.
 
 ## Deferred
 
 - The moderator's own `describe` keeps the near lane's wait: a far lane much
   slower to answer `describe` than near leaves the moderator without the far
   lane's context size until a later tick asks again.
-
-- The transcript's host line when the lane changes between turns (SD9).
-
 - More than two lanes, and a lane that is a pool of models. A deployment
   that wants a third model for checks has no place to put it.
 - A lane the model chooses.
@@ -523,41 +538,19 @@ endpoint and the model, it is the deployment's, and it changes no request.
 
 ## Updates to accepted records
 
-Applied on 2026-11-28 with the stage that built this record, each as a dated
-entry under the record's `## Updates`:
-
-- **ADR-0254 — §SD2 has two lanes.** "The host's one provider becomes two
-  lanes, near and far (ADR-0410). The variables of §SD2 are the near lane, and
-  a `BOXER_LLM_FAR_*` copy configures the far lane. §SD3's wall is evaluated
-  for the lane a call names."
-- **ADR-0310 — §SD4's second route.** "A route per purpose is taken as a lane
-  per call, chosen by a pin or a registered rule (ADR-0410). The profile
-  selects a rule for each window kind instead of naming a route, and
-  `ProfileT.Route` is retired, its fingerprint slot left empty. §SD10's item
-  'a route per purpose' is closed."
-- **ADR-0300 — §SD1 gains a `route` account.** "Every call is charged to the
-  account of its lane, so a rule can select `route:far`."
-- **ADR-0302 — §SD3's context signal per lane.** "The context signal compares
-  a call with its own lane's context size."
-- **ADR-0364 — a frontmatter key.** "`lane: near|far` pins a chatlet's model
-  calls (ADR-0410 §SD8)."
-
-Applied on 2026-12-08 with SD12:
-
-- **ADR-0300 — a host rule per lane.** "A lane's streams are a concurrency
-  rule on its `route` account that the service installs and callers cannot
-  set (ADR-0410 §SD12). A decision that waited in the queue names the rule
-  that held it when it was granted, unless a budget rule also clamped the
-  call, which the decision then names."
+Applied on 2026-11-28 and 2026-12-08 as dated `## Updates` entries in
+[ADR-0254](./0254-model-inference-as-a-keelson-capability.md),
+[ADR-0300](./0300-metered-model-calls-and-rules-a-moderator-writes.md),
+[ADR-0302](./0302-a-built-in-moderator-loop-signals-and-an-escalation-ladder.md),
+[ADR-0310](./0310-harness-profile-and-registry-composition-declared-per-seam.md),
+and [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md).
 
 ## Status
 
-Proposed — awaiting review by the code owner. SD1–SD11 are built (2026-11-28)
-as the sections above describe, against scripted clients only; no host has
-run two real providers with it, and the window's Settings and inspector were
-not exercised on a running host. SD12, the `far-plans` and `near-asks-far`
-rules and the purposes per sub-run kind were added and built on 2026-12-08,
-under the same caveat.
+Accepted 2026-12-17. SD1–SD12 are built and verified
+with scripted clients and headless two-lane scenes (2026-11-28, SD12 on
+2026-12-08, mid-turn confinement recheck and `AllLocal()` on 2026-12-17);
+two real remote providers have not been benchmarked together.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
@@ -572,5 +565,8 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [ADR-0311](./0311-labels-integrity-levels-tlp-tiers-marks-and-endorsement.md), [ADR-0312](./0312-exits-sinks-from-the-cell-boundary-approval-tiers-and-exit-budgets.md) — labels, sinks and approvals.
 - [ADR-0316](./0316-compaction-as-a-journal-entry-plan-act-apply.md) — compaction and its floor.
 - [ADR-0364](./0364-chatlets-the-chat-specialised-by-a-committed-markdown-document.md) — chatlets.
-- [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) (proposed) — sub-runs, the other caller of the rule.
+- [ADR-0412](./0412-sub-runs-a-fresh-context-run-the-harness-starts-for-the-model-inside-the-conversations-window.md) — sub-runs, the other caller of the rule.
+- [ADR-0420](./0420-lane-states-and-session-names.md) — per-lane states and session names.
+- [ADR-0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) — per-lane reasoning replay.
+- [ADR-0428](./0428-migrating-a-conversation-between-lanes.md) — lane health and explicit migration.
 - [agent-harness](../adr-background-work/agent-harness.md) §2.7 S5 — model access.

@@ -33,9 +33,9 @@ func parseBitmap(body []byte, numPoints uint32) (b Bitmap, err error) {
 	case 0:
 		b.Present = true
 		b.bits = r.rest()
-		need := (int(numPoints) + 7) / 8
-		if len(b.bits) != need {
-			err = eb.Build().Int("bytes", len(b.bits)).Int("needed", need).Uint32("points", numPoints).Errorf("bitmap length does not match the point count: %w", ErrInconsistent)
+		need := (int64(numPoints) + 7) / 8
+		if int64(len(b.bits)) != need {
+			err = eb.Build().Int("bytes", len(b.bits)).Int64("needed", need).Uint32("points", numPoints).Errorf("bitmap length does not match the point count: %w", ErrInconsistent)
 		}
 	default:
 		err = unsupported("bitmap indicator " + strconv.Itoa(int(b.Indicator)))
@@ -46,10 +46,17 @@ func parseBitmap(body []byte, numPoints uint32) (b Bitmap, err error) {
 // Set reports whether point i carries a value. Without a bitmap every
 // point does.
 func (inst *Bitmap) Set(i int) (ok bool) {
+	if i < 0 || uint64(i) >= uint64(inst.numPoints) {
+		return false
+	}
 	if !inst.Present {
 		return true
 	}
-	ok = inst.bits[i>>3]&(0x80>>(i&7)) != 0
+	idx := i >> 3
+	if idx >= len(inst.bits) {
+		return false
+	}
+	ok = inst.bits[idx]&(0x80>>(i&7)) != 0
 	return
 }
 

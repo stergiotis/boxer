@@ -13,7 +13,7 @@ realised_by:
   - adr:0243
   - adr:0263
   - adr:0278
-  - pkg:public/thestack/imzero2/host
+  - pkg:public/keelson/runtime/hostchrome
   - pkg:public/thestack/imzero2/browserhost
   - howto:imzero2-in-the-browser
   - howto:launch-apps-non-interactively

@@ -399,9 +399,9 @@ func (e *Editor) renderCodeSub() {
 
 // The fold switch's labels, built once.
 var (
-	atomsFoldFixed  = c.Atoms().Text("fixed").Keep()
-	atomsFoldOpen   = c.Atoms().Text("open").Keep()
-	atomsFoldClosed = c.Atoms().Text("closed").Keep()
+	atomsFoldFixed  = c.Atoms().Text("Fixed").Keep()
+	atomsFoldOpen   = c.Atoms().Text("Open").Keep()
+	atomsFoldClosed = c.Atoms().Text("Closed").Keep()
 )
 
 // calloutTypes are Obsidian's callout types, the first the default.

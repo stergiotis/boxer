@@ -169,6 +169,7 @@ func runParentReadRow[
 	runParentKeyAttrs RunParentKeyAttrs,
 	runParentKeyMembs RunParentKeyMembs,
 ) (row RunParent, present bool, err error) {
+	mandatoryAbsent := false
 	// --- runParentRun. ---
 	var runParentRunParentRunVal uint64
 	var runParentRunParentRunCount int
@@ -194,6 +195,8 @@ func runParentReadRow[
 	if runParentRunParentRunCount == 1 {
 		row.ParentRun = runParentRunParentRunVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- runParentKey. ---
 	var runParentKeyParentKeyVal string
@@ -220,6 +223,11 @@ func runParentReadRow[
 	if runParentKeyParentKeyCount == 1 {
 		row.ParentKey = runParentKeyParentKeyVal
 		present = true
+	} else {
+		mandatoryAbsent = true
+	}
+	if mandatoryAbsent {
+		return RunParent{}, false, nil
 	}
 	return
 }

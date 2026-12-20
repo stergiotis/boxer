@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -90,6 +91,10 @@ type fakeHost struct {
 	opened    []uint64
 	raised    []uint64
 	submitted []submitted
+	// queued keeps every call Accepted, as a window that draws no frame
+	// does; cancelled names the calls withdrawn then.
+	queued    bool
+	cancelled []string
 }
 
 func (inst *fakeHost) OpsOpen(appId app.AppIdT, kind string, cfg []byte) (key uint64, err error) {
@@ -123,7 +128,19 @@ func (inst *fakeHost) OpsRevisions(key uint64) (revs map[string]uint64, ok bool)
 }
 
 func (inst *fakeHost) OpsStatus(key uint64, callId string) (out opwire.Outcome, ok bool) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.queued {
+		return opwire.Outcome{Phase: opwire.PhaseAccepted}, true
+	}
 	return opwire.Outcome{Phase: opwire.PhaseRendered}, true
+}
+
+func (inst *fakeHost) OpsCancel(key uint64, callId string) (out opwire.Outcome, ok bool) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.cancelled = append(inst.cancelled, callId)
+	return opwire.Outcome{Phase: opwire.PhaseCancelled}, true
 }
 
 func (inst *fakeHost) OpsSubmit(ctx context.Context, key uint64, op string, req opwire.CallRequest) (out opwire.Outcome, ok bool) {
@@ -210,6 +227,21 @@ func TestAuthorless_DecidesByEffectAndWindow(t *testing.T) {
 	}
 	_, d, _ := authorless(app.OperationSpec{}, false, false)
 	assert.Equal(t, applink.DecisionReached, d)
+}
+
+// A call the window never took is withdrawn before the follow says refused,
+// so it cannot apply after the person read that it did not.
+func TestFollow_ACallStillQueuedIsWithdrawn(t *testing.T) {
+	was := applySettle
+	applySettle = 50 * time.Millisecond
+	t.Cleanup(func() { applySettle = was })
+	r := newRig(t)
+	r.host.queued = true
+	rep := r.svc.follow(t.Context(), applink.FollowRequest{Link: "boxer:open/app/sheet/set_sql@1?sql=SELECT+2", Author: modelText}, "chat")
+	require.Equal(t, applink.DecisionRefused, rep.Decision)
+	assert.Contains(t, rep.Reason, "withdrawn")
+	require.Len(t, r.host.submitted, 1)
+	assert.Equal(t, []string{r.host.submitted[0].req.CallId}, r.host.cancelled)
 }
 
 func TestFollow_InlineDocumentOpensAWindowAndMarksTheCall(t *testing.T) {

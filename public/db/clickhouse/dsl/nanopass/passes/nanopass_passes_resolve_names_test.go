@@ -185,9 +185,30 @@ func TestResolve_HandleBoundByWithExpressionAlias(t *testing.T) {
 }
 
 func TestResolve_WithExpressionAliasStarExpands(t *testing.T) {
-	out := runResolve(t, "WITH `geoPoint:*` AS g SELECT 1 FROM facts")
+	out := runResolve(t, "WITH tuple(`geoPoint:*`) AS g SELECT g FROM facts")
 	if !strings.Contains(out, qLat) || !strings.Contains(out, qLng) {
 		t.Errorf("`:*` in a WITH-expression alias should expand: %s", out)
+	}
+}
+
+func TestResolve_MultiColumnAliasRefused(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT `geoPoint:*` AS g FROM facts",
+		"WITH `geoPoint:*` AS g SELECT 1 FROM facts",
+	} {
+		var diags []ColumnDiagnostic
+		out, err := ResolveColumnNames(newFakeResolver(), "", func(d ColumnDiagnostic) {
+			diags = append(diags, d)
+		}).Run(sql)
+		if err != nil {
+			t.Fatalf("ResolveColumnNames(%q): %v", sql, err)
+		}
+		if strings.Contains(out, qLat) || strings.Contains(out, qLng) {
+			t.Errorf("aliased multi-column expansion should not expand to broken SQL (%q): %s", sql, out)
+		}
+		if len(diags) != 1 {
+			t.Errorf("expected 1 diagnostic for aliased multi-column expansion (%q), got %d: %+v", sql, len(diags), diags)
+		}
 	}
 }
 

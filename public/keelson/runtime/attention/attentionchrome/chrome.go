@@ -48,9 +48,10 @@ type Chrome struct {
 	listOpen   bool
 	levelsOpen bool
 	// open are the keys of the open cards, in opening order; raise those
-	// to be raised this frame.
-	open  []string
-	raise []string
+	// to be raised this frame; lastJumped tracks F8 cycling across open cards.
+	open       []string
+	raise      []string
+	lastJumped string
 	// entries and shelved are the queue as last read.
 	entries []attention.Entry
 	shelved []attention.Entry
@@ -270,9 +271,22 @@ func levelGlyph(l attention.LevelE) string {
 func (inst *Chrome) RenderControl(ids *c.WidgetIdStack) {
 	now := time.Now()
 	inst.refresh(now)
-	label := icons.PhCheck + " nothing waits on you"
+	label := icons.PhCheck + " Nothing waits on you"
 	if n := len(inst.entries); n > 0 {
-		label = levelGlyph(inst.entries[0].Level) + " your turn · " + strconv.Itoa(n)
+		label = levelGlyph(inst.entries[0].Level) + " Your turn · " + strconv.Itoa(n)
+		inActive := 0
+		for _, e := range inst.entries {
+			if inst.personIn(e.Instance) {
+				inActive++
+			}
+		}
+		if inActive > 0 {
+			if inActive == n {
+				label += " (in active window)"
+			} else {
+				label += " (" + strconv.Itoa(inActive) + " in active window)"
+			}
+		}
 		for _, e := range inst.entries {
 			if e.NearBound {
 				label += " · expiring"
@@ -453,17 +467,28 @@ const (
 	listY float32 = 28
 )
 
-// next opens the first item whose card is not open.
+// next opens the first item whose card is not open, or cycles across open
+// cards when all waiting items are already open.
 func (inst *Chrome) next() {
 	for _, e := range inst.entries {
 		if !slices.Contains(inst.open, e.Key) {
+			inst.lastJumped = e.Key
 			inst.openCard(e.Key)
 			return
 		}
 	}
-	if len(inst.entries) > 0 {
-		inst.raise = append(inst.raise, inst.entries[0].Key)
+	if len(inst.entries) == 0 {
+		return
 	}
+	pick := 0
+	for i, e := range inst.entries {
+		if e.Key == inst.lastJumped {
+			pick = (i + 1) % len(inst.entries)
+			break
+		}
+	}
+	inst.lastJumped = inst.entries[pick].Key
+	inst.raise = append(inst.raise, inst.lastJumped)
 }
 
 func (inst *Chrome) renderRow(e attention.Entry, now time.Time, ids *c.WidgetIdStack) {
@@ -534,8 +559,9 @@ func (inst *Chrome) renderPersonActs(e attention.Entry, now time.Time, ids *c.Wi
 // RenderCards draws the open cards at the top level: non-modal windows on the
 // foreground layer, framed with host-written text, the body drawn by the
 // item's source (ADR-0324 §SD2). Call it once per frame, outside every app's
-// window.
-func (inst *Chrome) RenderCards(ids *c.WidgetIdStack) {
+// window. open is true when any host decision card is drawn this frame, so the
+// host hides the inscribe overlay beside it (ADR-0297 §SD8).
+func (inst *Chrome) RenderCards(ids *c.WidgetIdStack) (open bool) {
 	now := time.Now()
 	inst.refresh(now)
 	inst.renderList(now, ids)
@@ -550,6 +576,7 @@ func (inst *Chrome) RenderCards(ids *c.WidgetIdStack) {
 			inst.closeCard(key)
 			continue
 		}
+		open = true
 		title := levelGlyph(e.Level) + " Your turn"
 		if e.Level == attention.LevelCritical {
 			title += " — critical"
@@ -605,6 +632,7 @@ func (inst *Chrome) RenderCards(ids *c.WidgetIdStack) {
 			inst.read = time.Time{}
 		}
 	}
+	return open
 }
 
 // swatch is the conversation's colour (ADR-0324 background §3.12), as the

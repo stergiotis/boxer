@@ -268,6 +268,7 @@ func evidenceWrittenByReadRow[
 	stringArrayAttrs StringArrayAttrs,
 	stringArrayMembs StringArrayMembs,
 ) (row EvidenceWrittenBy, present bool, err error) {
+	mandatoryAbsent := false
 	// --- symbol. ---
 	var symbolKindVal string
 	var symbolKindCount int
@@ -343,6 +344,8 @@ func evidenceWrittenByReadRow[
 	if symbolKindCount == 1 {
 		row.Kind = symbolKindVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolRunCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceWrittenByRun").Int("got", symbolRunCount).Errorf("slot symbol@evidenceWrittenByRun (field Run) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolRunCount)
@@ -369,6 +372,8 @@ func evidenceWrittenByReadRow[
 	if symbolOriginByCount == 1 {
 		row.OriginBy = symbolOriginByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPrincipalByCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceWrittenByPrincipalBy").Int("got", symbolPrincipalByCount).Errorf("slot symbol@evidenceWrittenByPrincipalBy (field PrincipalBy) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPrincipalByCount)
@@ -377,6 +382,8 @@ func evidenceWrittenByReadRow[
 	if symbolPrincipalByCount == 1 {
 		row.PrincipalBy = symbolPrincipalByVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	if symbolPurposeCount > 1 {
 		err = eb.Build().Int("row", i).Str("section", "symbol").Str("membership", "evidenceWrittenByPurpose").Int("got", symbolPurposeCount).Errorf("slot symbol@evidenceWrittenByPurpose (field Purpose) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", symbolPurposeCount)
@@ -416,6 +423,8 @@ func evidenceWrittenByReadRow[
 	if u64ArrayInstanceCount == 1 {
 		row.Instance = u64ArrayInstanceVal
 		present = true
+	} else {
+		mandatoryAbsent = true
 	}
 	// --- stringArray. ---
 	var stringArrayPrincipalVal string
@@ -493,6 +502,9 @@ func evidenceWrittenByReadRow[
 		row.Batch.Val = stringArrayBatchVal
 		row.Batch.Has = true
 		present = true
+	}
+	if mandatoryAbsent {
+		return EvidenceWrittenBy{}, false, nil
 	}
 	return
 }

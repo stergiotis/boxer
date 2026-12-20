@@ -18,17 +18,17 @@ var (
 	RunDriverJob = env.NewString(env.Spec{
 		Name:        "BOXER_RUN_DRIVER_JOB",
 		Description: "the benchmark take a window host runs, named suite/task/take; set, the host's run row names driver bench and this job",
-		Category:    env.CategoryE("runinfo"),
+		Category:    env.CategoryObservability,
 	})
 	RunDriverAttempt = env.NewInt(env.Spec{
 		Name:        "BOXER_RUN_DRIVER_ATTEMPT",
 		Description: "the attempt of the benchmark take BOXER_RUN_DRIVER_JOB names, a uint32, written as the run row's driver attempt",
-		Category:    env.CategoryE("runinfo"),
+		Category:    env.CategoryObservability,
 	})
 	RunDriverJobKind = env.NewString(env.Spec{
 		Name:        "BOXER_RUN_DRIVER_JOB_KIND",
 		Description: "the suite version of the benchmark take BOXER_RUN_DRIVER_JOB names, written as the run row's driver job kind",
-		Category:    env.CategoryE("runinfo"),
+		Category:    env.CategoryObservability,
 	})
 )
 

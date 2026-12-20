@@ -292,7 +292,7 @@ func RenderSignature(in SignatureInput) (res Result) {
 				// into a group/signature on demand — the chip strip then takes
 				// over from the next frame (and collapses back on remove).
 				c.AddSpace(styletokens.PaddingInner(styletokens.ActiveDensity()))
-				if c.Button(ids.PrepareStr("grow"), c.Atoms().Text("+ element").Keep()).
+				if c.Button(ids.PrepareStr("grow"), c.Atoms().Text("+ Element").Keep()).
 					Small().SendResp().HasPrimaryClicked() {
 					sm.appendElem(st)
 					changed = true
@@ -375,7 +375,7 @@ func renderChipStrip(ids *c.WidgetIdStack, sm *SignatureModel, st *SignatureStat
 				structureChanged = true
 			}
 		}
-		if c.Button(ids.PrepareStr("rm-elem"), c.Atoms().Text("× remove").Keep()).
+		if c.Button(ids.PrepareStr("rm-elem"), c.Atoms().Text("× Remove").Keep()).
 			SendResp().HasPrimaryClicked() {
 			removeReq = st.sel
 		}

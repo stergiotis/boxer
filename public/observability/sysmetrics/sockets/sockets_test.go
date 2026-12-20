@@ -149,7 +149,7 @@ func TestSample_IntervalCaching(t *testing.T) {
 	require.NoError(t, err)
 	require.NotSame(t, first, third)
 	require.NotEqual(t, len(first.Sockets), len(third.Sockets))
-	require.Equal(t, now.UnixMilli(), third.CollectedAtUnixMs)
+	require.Equal(t, now.UnixMilli(), third.SampledAtUnixMs)
 }
 
 // TestSample_RealProc_AttributesOwnListener is the end-to-end proof on a

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -58,7 +59,45 @@ var (
 	inlineScript = regexp.MustCompile(`(?is)<script(\s[^>]*)?>(.*?)</script>`)
 	inlineStyle  = regexp.MustCompile(`(?is)<style(\s[^>]*)?>(.*?)</style>`)
 	srcAttr      = regexp.MustCompile(`(?i)\ssrc\s*=`)
+	typeAttr     = regexp.MustCompile(`(?i)\stype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 )
+
+// javaScriptTypes are the MIME types a browser takes for JavaScript (the
+// "JavaScript MIME type essence" list of the MIME Sniffing standard).
+var javaScriptTypes = []string{
+	"application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript",
+	"text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2",
+	"text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript",
+	"text/x-ecmascript", "text/x-javascript",
+}
+
+// isExecutableScriptAttrs reports whether a script element with attrs is
+// inline and of a kind script-src governs.
+func isExecutableScriptAttrs(attrs []byte) bool {
+	if srcAttr.Match(attrs) {
+		return false
+	}
+	m := typeAttr.FindSubmatch(attrs)
+	if m == nil {
+		return true
+	}
+	var raw []byte
+	for _, g := range m[1:] {
+		if len(g) > 0 {
+			raw = g
+			break
+		}
+	}
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(string(raw), ";")[0]))
+	switch mime {
+	case "", "module", "importmap", "speculationrules":
+		return true
+	default:
+		// The JavaScript types, the legacy spellings included; any other type
+		// marks a data block, which no policy governs.
+		return slices.Contains(javaScriptTypes, mime)
+	}
+}
 
 // contentSecurityPolicy is the policy for a response whose body is page (an
 // HTML document, nil for any other response).
@@ -72,7 +111,7 @@ func contentSecurityPolicy(page []byte) (csp string) {
 func inlineHashes(page []byte) (scripts string, styles string) {
 	var sc, st strings.Builder
 	for _, m := range inlineScript.FindAllSubmatch(page, -1) {
-		if srcAttr.Match(m[1]) {
+		if !isExecutableScriptAttrs(m[1]) {
 			continue
 		}
 		sc.WriteString(" " + cspHash(m[2]))
