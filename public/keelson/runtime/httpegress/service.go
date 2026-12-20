@@ -287,12 +287,10 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	rec.Tier = tier
 	clearance := decl.EgressClearance(r.local)
 	sink := cell.Sink{Kind: cell.SinkKindEgress, Edge: name, Clearance: clearance}
-	if d, _, why := cell.Decide(agentrun.Label{Tier: tier}, sink, decl.Approvals); d != harness.DecisionAllow {
-		reason := "the request is " + tier.String() + ", above the clearance (" + clearance.String() + ") of destination " + name + ", a sink of the cell"
-		if why != "" {
-			reason += "; " + why
-		}
-		inst.refuse(msg, reason, rec)
+	if d, _, _ := cell.Decide(agentrun.Label{Tier: tier}, sink, decl.Approvals); d != harness.DecisionAllow {
+		// Not Decide's own reason: it offers the recorded justification of a
+		// tool call, and a fetch has no such way round the wall.
+		inst.refuse(msg, "the request is "+tier.String()+", above the clearance ("+clearance.String()+") of destination "+name+", a sink of the cell", rec)
 		return
 	}
 	if scopes := decl.Leaks(u.String(), clearance); len(scopes) > 0 {
