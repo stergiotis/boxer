@@ -14,8 +14,8 @@ scene:
 The doors of ADR-0415 §SD7 in a window that holds no notebook. The window
 opens on the three ways in a person most likely wants, as buttons: a file,
 the lading store, and the sample report. The Notebook menu lists every way
-in, the same items in every state: **Open file…**, **Open another from the
-file…**, **Open from the store…**, **Open committed** and **Open sample**.
+in, the same items in every state: **Open file…**, **Open from the
+file**, **Open from the store…**, **Open committed** and **Open sample**.
 This build commits no notebook besides the samples, so **Open committed**
 is greyed and says so in its hover; the samples are a submenu. A sample
 opened from it is read with the results it stores, and the check counts no
@@ -44,7 +44,7 @@ reason. Opening a committed notebook by its book and path is
 {"do":"note","text":"--- the menu lists every way in ---"}
 {"do":"click","name":"Notebook","role":"button","settleMs":400}
 {"do":"wait","contains":"Open sample","role":"button","comment":"a submenu: its name ends in the arrow"}
-{"do":"read","name":"Open another from the file…","role":"button","on":"name","pattern":"^(?P<another>Open another)","comment":"listed, and greyed: no file that holds several notebooks was opened"}
+{"do":"read","name":"Open from the file","role":"button","on":"name","pattern":"^(?P<fromfile>Open from the file)$","comment":"listed, and greyed: no file that holds several notebooks was opened"}
 {"do":"read","name":"Open committed","role":"button","on":"name","pattern":"^(?P<committed>Open committed)$","comment":"listed, and greyed: the build commits no notebook besides the samples"}
 {"do":"hover","name":"Open committed","role":"button","settleMs":900}
 {"do":"wait","valueContains":"commits no notebook besides the samples","role":"label","comment":"a greyed item says why in its hover"}

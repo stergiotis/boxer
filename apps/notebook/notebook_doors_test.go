@@ -25,7 +25,6 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 )
 
 // dialogBus answers the host's file dialogs: a read hands out file, a write
@@ -408,47 +407,90 @@ func TestTheMenuOpensAFileASampleAndTheStoresList(t *testing.T) {
 	require.False(t, inst.browse.shown)
 	chooseInMenu(inst, doorItem(inst, "stored"))
 	assert.True(t, inst.browse.shown)
-	assert.Equal(t, docdoors.SourceStored, inst.doors.source)
 	seq := inst.browse.seq
 	chooseInMenu(inst, doorItem(inst, "stored"))
 	assert.Equal(t, seq+1, inst.browse.seq, "asked for again while it is shown, the store is read again")
 	require.NoError(t, inst.Unmount(nil))
 }
 
-// A file that holds several notebooks lists them in the window; once one
-// is open, the menu shows the list again without the file being read anew.
-func TestAFileOfSeveralNotebooksIsListedAgainFromTheMenu(t *testing.T) {
+// fileRowItem derives the handle of a notebook of the menu's Open from
+// the file submenu.
+func fileRowItem(inst *App, i int) (h widgethandle.WidgetHandle) {
+	for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
+		for range c.IdScope(inst.ids.PrepareStr("doors")) {
+			for range c.IdScope(inst.ids.PrepareStr("fileRows")) {
+				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+					h = widgethandle.Make(inst.ids.PrepareStr("row").Derive())
+				}
+			}
+		}
+	}
+	return
+}
+
+// A file that holds several notebooks opens its first; the switcher over
+// the faces and the menu's submenu move between them without the file
+// being read again, and an edited one is found again as it was left.
+func TestAFileOfSeveralNotebooksIsSwitchedWithin(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	minimal, err := fs.ReadFile(samples.FS(), "minimal.md")
+	require.NoError(t, err)
+	report, err := fs.ReadFile(samples.FS(), "report.md")
 	require.NoError(t, err)
 	mount, err := ladingpublish.MintMount(mountTag)
 	require.NoError(t, err)
 	var dump bytes.Buffer
-	_, _, _, err = ladingdump.WriteTree(t.Context(), treeOf(map[string][]byte{"a.md": minimal, "more/b.md": minimal, "notes.md": []byte("# Prose\n")}),
+	_, _, _, err = ladingdump.WriteTree(t.Context(), treeOf(map[string][]byte{"a.md": minimal, "more/b.md": report, "notes.md": []byte("# Prose\n")}),
 		mount, exportPolicy(), &dump)
 	require.NoError(t, err)
 
 	inst := newApp()
 	withDialogs(t, inst, &dialogBus{grant: true, name: "folder.lading.arrow", file: dump.Bytes()})
 	chooseInMenu(inst, doorItem(inst, "fileList"))
-	assert.False(t, inst.browse.shown, "greyed until a file that holds several notebooks was opened")
+	assert.Nil(t, inst.doc, "greyed until a file that holds several notebooks was opened")
+	_, err = query[InFile](t, inst.Operations(), opListInFile)
+	require.Error(t, err, "no such file yet")
 
 	chooseInMenu(inst, doorItem(inst, "file"))
 	settle(t, inst)
 	require.Empty(t, inst.problemText(sourceFileDoor))
 	require.NotNil(t, inst.doors.file)
 	assert.Equal(t, []string{"a.md", "more/b.md"}, inst.doors.file.paths)
-	assert.Nil(t, inst.doc, "several notebooks: the person chooses")
-	assert.True(t, inst.browse.shown)
-	assert.Equal(t, docdoors.SourceFile, inst.doors.source)
+	require.NotNil(t, inst.doc, "the first notebook is opened at once")
+	assert.Equal(t, "file folder.lading.arrow · a.md", inst.doc.origin)
+	assert.False(t, inst.browse.shown, "no list to choose from")
+	assert.Equal(t, 0, inst.currentInFile())
+	in, err := query[InFile](t, inst.Operations(), opListInFile)
+	require.NoError(t, err)
+	assert.Equal(t, InFile{File: "folder.lading.arrow", Notebooks: []string{"a.md", "more/b.md"}, Open: "a.md"}, in)
 
-	require.NoError(t, inst.openFromFile(inst.doors.file, "more/b.md"))
+	// The switcher is drawn over the faces; its list is a combo's, which
+	// the scripted host does not open, so the menu's submenu switches.
+	require.NoError(t, inst.Frame(tourFrameCtx))
+	chooseInMenu(inst, fileRowItem(inst, 1))
 	assert.Equal(t, "file folder.lading.arrow · more/b.md", inst.doc.origin)
-	assert.False(t, inst.browse.shown, "the list is put away once a notebook is open")
+	assert.Equal(t, report, inst.doc.text)
 
-	chooseInMenu(inst, doorItem(inst, "fileList"))
-	assert.True(t, inst.browse.shown)
-	assert.Equal(t, docdoors.SourceFile, inst.doors.source)
+	// An edit is kept across a switch.
+	require.True(t, inst.setText(append(append([]byte{}, report...), "\nMore prose.\n"...)))
+	edited := string(inst.doc.text)
+	chooseInMenu(inst, fileRowItem(inst, 0))
+	assert.Equal(t, "file folder.lading.arrow · a.md", inst.doc.origin)
+	in, err = query[InFile](t, inst.Operations(), opListInFile)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"more/b.md"}, in.Edited)
+	assert.Equal(t, "more/b.md (edited)", inst.doors.file.rows()[1].Title)
+
+	require.NoError(t, inst.openInFile("more/b.md"))
+	assert.Equal(t, edited, string(inst.doc.text), "found again as it was left")
+	assert.True(t, inst.doc.edited)
+	require.Error(t, inst.openInFile("notes.md"), "prose is no notebook of the file")
+
+	// Another document leaves the file's notebooks one choice away.
+	require.NoError(t, inst.openSample("minimal"))
+	assert.Equal(t, -1, inst.currentInFile())
+	chooseInMenu(inst, fileRowItem(inst, 0))
+	assert.Equal(t, "file folder.lading.arrow · a.md", inst.doc.origin)
 	require.NoError(t, inst.Unmount(nil))
 }
 

@@ -82,6 +82,11 @@ type document struct {
 	// edited says the text is no longer the one that was opened: a buffer
 	// was taken back into it.
 	edited bool
+	// file is the file of several notebooks the document is one of, nil
+	// for any other, and inFile its path in the file's snapshot: what the
+	// switcher over the faces switches between (notebook_doors.go).
+	file   *fileOpened
+	inFile string
 }
 
 // opened is a snapshot's notebook with the connection it was read through.
@@ -146,18 +151,17 @@ type App struct {
 	rewrite mdnotebook.RewriteFunc
 	publish func(ladingpublish.Request) (ladingpublish.Result, error)
 
-	// browse is the list a notebook is opened from, shown in the window by
-	// a command of the Notebook menu (doors.source says which): shown says
-	// it is open, seq names the listing of the store it wants, and list is
-	// the lane one is read on.
+	// browse is the store's list a notebook is opened from, shown in the
+	// window by a command of the Notebook menu: shown says it is open, seq
+	// names the listing it wants, and list is the lane one is read on.
 	browse struct {
 		shown bool
 		seq   uint64
 		list  bgjob.Keyed[*listing]
 	}
 
-	// doors is which list browse shows, the committed notebooks of the
-	// menu and the file door (notebook_doors.go).
+	// doors is the committed notebooks of the menu, the file of several
+	// notebooks read last and the file door (notebook_doors.go).
 	doors doorsState
 
 	// externalEdit is the notebook's text handed to the host's editor app,
@@ -586,6 +590,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.renderBrowse(ctx)
 	inst.renderDoorRow()
 	inst.renderCollect(ctx)
+	inst.renderSwitcher(ctx)
 	switch {
 	case inst.doc == nil:
 		c.Label("Opening the notebook from the snapshot…").Send()
@@ -869,22 +874,15 @@ func (inst *App) openSnapshot(ref snapshotRef) {
 }
 
 // renderBrowse draws the list a command of the Notebook menu shows: the
-// notebooks the lading store holds, or the ones of the file read last
-// (notebook_doors.go).
+// notebooks the lading store holds.
 func (inst *App) renderBrowse(ctx app.FrameContextI) {
 	b := &inst.browse
 	if !b.shown {
 		return
 	}
-	file := inst.doors.file
-	fromFile := inst.doors.source == docdoors.SourceFile && file != nil
-	title := titleStoredList
-	if fromFile {
-		title = "Notebooks in " + file.name
-	}
 	// The list's head: what it lists, and the commands that belong to it.
 	for range c.Horizontal().KeepIter() {
-		r := docdoors.RenderListHead(docdoors.ListHeadInput{Ids: inst.ids, ScopeKey: "doors", Title: title, Refresh: !fromFile})
+		r := docdoors.RenderListHead(docdoors.ListHeadInput{Ids: inst.ids, ScopeKey: "doors", Title: titleStoredList, Refresh: true})
 		if r.Refresh {
 			b.seq++
 		}
@@ -893,18 +891,12 @@ func (inst *App) renderBrowse(ctx app.FrameContextI) {
 			// The listing is no longer on screen, nor what it came to.
 			inst.problems.Clear(sourceListing)
 		}
-		if !fromFile {
-			if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
-				State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
-				inst.problems.Dismiss(r.Dismiss)
-			}
+		if r := problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "browseProblems", Problems: inst.problems.Snapshot(),
+			State: &inst.browseBadge, Anchor: anchorBrowse, Title: "Open from the lading store"}); r.Dismiss != 0 {
+			inst.problems.Dismiss(r.Dismiss)
 		}
 	}
-	if fromFile {
-		inst.renderFileList()
-	} else {
-		inst.renderStored(ctx)
-	}
+	inst.renderStored(ctx)
 	c.Separator().Send()
 }
 
@@ -1062,7 +1054,7 @@ func (inst *App) renderEmpty(ctx app.FrameContextI) {
 		}
 		if c.Button(inst.ids.PrepareStr("emptyOpenStored"), c.Atoms().Text(docdoors.LabelOpenStored).Keep()).HoverText(tipStored).
 			SendResp().HasPrimaryClicked() {
-			inst.showList(docdoors.SourceStored)
+			inst.showStored()
 		}
 		if c.Button(inst.ids.PrepareStr("emptyOpenSample"), c.Atoms().Text(labelSampleOne).Keep()).Kind(c.ButtonKindTertiary).HoverText(tipSampleReport).
 			SendResp().HasPrimaryClicked() {

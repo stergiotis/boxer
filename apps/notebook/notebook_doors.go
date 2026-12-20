@@ -4,8 +4,10 @@ package notebook
 // and where it is kept. They are items of the Notebook menu: Open file…
 // reads one file, a dump that holds the notebook with the results beside
 // it, or a text alone; Open from the store… lists the notebooks the lading
-// store holds; Open committed and Open sample are submenus of the notebooks
-// a registered book and the samples hold. Export… writes the open notebook
+// store holds; Open from the file, Open committed and Open sample are
+// submenus of the notebooks of the file read last, a registered book and
+// the samples. A file of several notebooks opens its first, and the
+// switcher over the faces moves between them without reading it again. Export… writes the open notebook
 // and what it names as one file. Collect… publishes to the store
 // (notebook_collect.go).
 
@@ -48,13 +50,14 @@ const (
 	// The sample an empty window offers by a button; the menu lists them all.
 	emptySample = "report"
 
-	whyNoCommitted  = "This build commits no notebook besides the samples."
-	whyNoFileList   = "No file that holds several notebooks was opened."
-	labelExport     = "Export…"
-	labelExporting  = "Exporting…"
-	tipExport       = "Write the notebook and every file it names — its stored results, recordings and images — as one file, to hand on or to keep. Open file… opens it again."
-	exportSuffix    = ".lading.arrow"
-	exportInlineMax = uint64(1) << 30
+	whyNoCommitted   = "This build commits no notebook besides the samples."
+	whyNoFileList    = "No file that holds several notebooks was opened."
+	whySwitchCollect = "A collection is running; switch when it has ended."
+	labelExport      = "Export…"
+	labelExporting   = "Exporting…"
+	tipExport        = "Write the notebook and every file it names — its stored results, recordings and images — as one file, to hand on or to keep. Open file… opens it again."
+	exportSuffix     = ".lading.arrow"
+	exportInlineMax  = uint64(1) << 30
 
 	whyNoHostFiles  = "This host gives the window no file dialog."
 	whyDoorExports  = "An export is being written."
@@ -82,6 +85,9 @@ type fileOpened struct {
 	paths []string
 	// text is the file's bytes where it is a text alone.
 	text []byte
+	// kept are the notebooks of the file the person edited and switched
+	// away from, by path: switching back finds them as they were left.
+	kept map[string]*document
 }
 
 // sampleTips say what each sample is, in its item's hover.
@@ -91,19 +97,17 @@ var sampleTips = map[string]string{
 	"renderers": "One cell per renderer.",
 }
 
-// doorsState is the list the window shows to open from, the committed
-// notebooks of the menu and the file door's round trips.
+// doorsState is the committed notebooks of the menu, the file of several
+// notebooks read last and the file door's round trips.
 type doorsState struct {
-	// source is the list shown while browse.shown: the store's, or the
-	// notebooks of file.
-	source docdoors.SourceE
 	// committed is the registered books' notebooks without the samples, and
 	// committedRows the same as the menu draws them; both are read when the
 	// menu is first drawn.
 	committed     []committedDoc
 	committedRows []docdoors.Row
 	listed        bool
-	// file is the file read last that holds several notebooks.
+	// file is the file read last that holds several notebooks: the
+	// switcher's and the Open from the file submenu's.
 	file *fileOpened
 
 	// trip is the door's round trip: a file that was read lands as its
@@ -171,14 +175,12 @@ func (inst *App) openCommitted(ref appbook.Ref) (err error) {
 	return
 }
 
-// showList shows one of the lists a notebook is opened from: the store's,
-// or the notebooks of the file read last.
-func (inst *App) showList(source docdoors.SourceE) {
-	if source == docdoors.SourceStored && inst.browse.shown && inst.doors.source == source {
+// showStored shows the store's list a notebook is opened from.
+func (inst *App) showStored() {
+	if inst.browse.shown {
 		// Asked for again while it is on screen: read it again.
 		inst.browse.seq++
 	}
-	inst.doors.source = source
 	inst.browse.shown = true
 }
 
@@ -210,20 +212,26 @@ func (inst *App) renderOpenMenu(ctx app.FrameContextI) {
 	}
 	in := docdoors.MenuInput{Ids: inst.ids, ScopeKey: "doors",
 		FileTip: tipFile, FileWhy: inst.fileWhy(), FileBusy: inst.doorBusy() == doorOpening,
-		FileList: true, FileListWhy: whyNoFileList,
+		FileList: true, FileListWhy: whyNoFileList, FileCurrent: -1,
 		Stored: true, StoredTip: tipStored,
 		Committed: d.committedRows, CommittedEmpty: whyNoCommitted}
-	if d.file != nil {
-		in.FileListTip, in.FileListWhy = "Choose another of the "+itoa(uint64(len(d.file.paths)))+" notebooks in "+d.file.name+".", ""
+	if f := d.file; f != nil {
+		switch {
+		case inst.collect.job.Running():
+			in.FileListWhy = whySwitchCollect
+		default:
+			in.FileListTip = "The " + itoa(uint64(len(f.paths))) + " notebooks in " + f.name + "; the file is not read again."
+			in.FileRows, in.FileCurrent = f.rows(), inst.currentInFile()
+		}
 	}
 	r := docdoors.RenderMenu(in)
 	switch {
 	case r.File:
 		inst.openFile()
 	case r.FileList:
-		inst.showList(docdoors.SourceFile)
+		inst.openInFileGesture(ctx, d.file.paths[r.FileRow])
 	case r.Stored:
-		inst.showList(docdoors.SourceStored)
+		inst.showStored()
 	case r.Committed:
 		inst.openCommittedGesture(ctx, d.committed[r.Row].ref)
 	}
@@ -256,28 +264,124 @@ func (inst *App) openCommittedGesture(ctx app.FrameContextI, ref appbook.Ref) {
 	})
 }
 
-// renderFileList lists the notebooks of the file last read.
-func (inst *App) renderFileList() {
+// rows are the file's notebooks as the switcher and the menu list them:
+// by path, an edited one said so.
+func (inst *fileOpened) rows() (rows []docdoors.Row) {
+	rows = make([]docdoors.Row, 0, len(inst.paths))
+	for _, p := range inst.paths {
+		r := docdoors.Row{Title: p}
+		if _, edited := inst.kept[p]; edited {
+			r.Title += " (edited)"
+			r.Detail = "Edited and switched away from: the edit is kept while the window lives, and stored only when the notebook is collected."
+		}
+		rows = append(rows, r)
+	}
+	return
+}
+
+// currentInFile is the index of the open notebook among the paths of the
+// file read last, -1 where the window holds none of them.
+func (inst *App) currentInFile() int {
 	f := inst.doors.file
-	if f == nil {
+	if f == nil || inst.doc == nil || inst.doc.file != f {
+		return -1
+	}
+	for i, p := range f.paths {
+		if p == inst.doc.inFile {
+			return i
+		}
+	}
+	return -1
+}
+
+// renderSwitcher draws, over the faces, the choice of the notebook among
+// those of the file it is one of: a click switches without reading the
+// file again.
+func (inst *App) renderSwitcher(ctx app.FrameContextI) {
+	f := inst.doors.file
+	cur := inst.currentInFile()
+	if cur < 0 || len(f.paths) < 2 {
 		return
 	}
-	rows := make([]docdoors.Row, 0, len(f.paths))
-	for _, p := range f.paths {
-		rows = append(rows, docdoors.Row{Title: p})
+	rows := f.rows()
+	why := ""
+	if inst.collect.job.Running() {
+		why = whySwitchCollect
 	}
-	r := docdoors.RenderList(docdoors.ListInput{Ids: inst.ids, ScopeKey: "inFile", Rows: rows,
-		Count: docdoors.CountLine(len(rows), "notebooks, at the file's root and one folder down; a click opens one with the results stored beside it")})
-	if r.Picked {
-		if oErr := inst.openFromFile(f, f.paths[r.Row]); oErr != nil {
-			inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Cause: oErr, Message: "The notebook was not opened from the file."})
+	for range c.Horizontal().KeepIter() {
+		c.Label("Notebook").Send()
+		for range c.EnabledUi(why == "").KeepIter() {
+			for range c.ComboBox(inst.ids.PrepareStr("inFile"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(rows[cur].Title).Keep()).KeepIter() {
+				for range c.IdScope(inst.ids.PrepareStr("inFileRows")) {
+					for i, r := range rows {
+						b := c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(r.Title).Keep()).Selected(i == cur)
+						if r.Detail != "" {
+							b = b.HoverText(r.Detail)
+						}
+						if b.SendResp().HasPrimaryClicked() && i != cur && why == "" {
+							inst.openInFileGesture(ctx, f.paths[i])
+						}
+					}
+				}
+			}
 		}
+		line := itoa(uint64(cur+1)) + " of " + itoa(uint64(len(f.paths))) + " in " + f.name
+		if why != "" {
+			line += " · " + why
+		}
+		weakLabel(line)
 	}
 }
 
-// openFromFile makes the notebook at p of the file's snapshot the window's
+// openInFileGesture opens another notebook of the file read last as the
+// person.
+func (inst *App) openInFileGesture(ctx app.FrameContextI, p string) {
+	gesture(ctx, opOpenInFile, OpenInFileArgs{Path: p}, func() {
+		if oErr := inst.openInFile(p); oErr != nil {
+			inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Cause: oErr, Message: "The notebook was not opened from the file."})
+		}
+	})
+}
+
+// openInFile makes the notebook at p of the file read last the window's
 // document.
+func (inst *App) openInFile(p string) (err error) {
+	f := inst.doors.file
+	switch {
+	case f == nil:
+		return eh.Errorf("no file that holds several notebooks was opened")
+	case inst.collect.job.Running():
+		return eh.Errorf("a collection is running; switch when it has ended")
+	}
+	for _, have := range f.paths {
+		if have == p {
+			return inst.openFromFile(f, p)
+		}
+	}
+	return eb.Build().Str("path", p).Str("file", f.name).Errorf("the file holds no notebook at that path")
+}
+
+// openFromFile makes the notebook at p of the file's snapshot the window's
+// document. An edited notebook of the same file that is switched away from
+// is kept, and found again as it was left.
 func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
+	if cur := inst.doc; cur != nil && cur.file == f && cur.edited {
+		if f.kept == nil {
+			f.kept = map[string]*document{}
+		}
+		f.kept[cur.inFile] = cur
+	}
+	if inst.doc != nil && inst.doc.file == f && inst.doc.inFile == p {
+		inst.browse.shown = false
+		return nil
+	}
+	if kept, ok := f.kept[p]; ok {
+		inst.opening = nil
+		inst.browse.shown = false
+		inst.touched = true
+		inst.setDocument(kept)
+		return nil
+	}
 	h, err := ladingview.ReadHead(f.fsys, p, maxSnapshotDocBytes, 0)
 	if err != nil {
 		return eh.Errorf("read the notebook: %w", err)
@@ -292,7 +396,7 @@ func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
 	inst.opening = nil
 	inst.browse.shown = false
 	inst.touched = true
-	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir})
+	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir, file: f, inFile: p})
 	return
 }
 
@@ -344,17 +448,18 @@ func (inst *App) landDoors() {
 		inst.setDocument(&document{name: landed.name, origin: "file " + landed.name, text: landed.text, fsys: emptyFS{}})
 		inst.setNote("opened the text alone: a text file has no folder beside it, so the results it stores are missing. Export… writes a notebook with its results as one file")
 	default:
-		// A file of one notebook is opened; one of several is listed, in
-		// place of the file listed before it.
-		if len(landed.paths) == 1 {
-			inst.doors.file = nil
-			if oErr := inst.openFromFile(landed, landed.paths[0]); oErr != nil {
-				inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Cause: oErr, Message: "The notebook was not opened from the file."})
-			}
-		} else {
+		// A file opens its first notebook; one of several is the
+		// switcher's, in place of the file read before it.
+		inst.doors.file = nil
+		if len(landed.paths) > 1 {
 			inst.doors.file = landed
-			inst.showList(docdoors.SourceFile)
-			inst.setNote(landed.name + " holds " + itoa(uint64(len(landed.paths))) + " notebooks; choose one from the list")
+		}
+		if oErr := inst.openFromFile(landed, landed.paths[0]); oErr != nil {
+			inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Cause: oErr, Message: "The notebook was not opened from the file."})
+			return
+		}
+		if len(landed.paths) > 1 {
+			inst.setNote(landed.name + " holds " + itoa(uint64(len(landed.paths))) + " notebooks; opened " + landed.paths[0] + ", and the Notebook choice above the tabs switches to the others")
 		}
 	}
 }
