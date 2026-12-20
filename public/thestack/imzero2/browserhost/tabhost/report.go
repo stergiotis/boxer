@@ -139,8 +139,7 @@ func reportCommand(inst *Program) (cmd *cli.Command) {
 // into a scratch directory. When it does not compile, failing names the
 // packages the compiler reported (its `# <package>` lines) and output is what
 // the go command printed.
-func CheckCompiles(pkg string) (failing []string, output string, err error) {
-	ctx := context.Background()
+func CheckCompiles(ctx context.Context, pkg string) (failing []string, output string, err error) {
 	mainDir, err := packageModuleDir(ctx, pkg)
 	if err != nil {
 		return

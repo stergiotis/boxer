@@ -195,9 +195,11 @@ func TestInlineHashesSkipsDataScripts(t *testing.T) {
 <script>run1();</script>
 <script type="text/javascript">run2();</script>
 <script type="module">run3();</script>
+<script type="importmap">{"imports":{}}</script>
+<script type="text/jscript">run4();</script>
 <script src="ext.js">ignored</script>`)
 	scripts, _ := inlineHashes(page)
-	for _, want := range []string{cspHash([]byte("run1();")), cspHash([]byte("run2();")), cspHash([]byte("run3();"))} {
+	for _, want := range []string{cspHash([]byte("run1();")), cspHash([]byte("run2();")), cspHash([]byte("run3();")), cspHash([]byte(`{"imports":{}}`)), cspHash([]byte("run4();"))} {
 		if !strings.Contains(scripts, want) {
 			t.Errorf("missing executable script hash %s in %s", want, scripts)
 		}
