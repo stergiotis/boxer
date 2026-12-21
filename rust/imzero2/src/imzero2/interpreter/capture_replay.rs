@@ -104,6 +104,7 @@ struct SavedLiveState<'a> {
     text_edit_pending_capture_chords: (u64, u8),
     scratch_open_binding_id: u64,
     scratch_window_maximized: bool,
+    scratch_window_of_shell: bool,
     shell_chords: u64,
     r27_work_rect: egui::Rect,
     r11_color32: egui::Color32,
@@ -323,6 +324,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
             ),
             scratch_open_binding_id: std::mem::take(&mut self.scratch_open_binding_id),
             scratch_window_maximized: std::mem::take(&mut self.scratch_window_maximized),
+            scratch_window_of_shell: std::mem::take(&mut self.scratch_window_of_shell),
             shell_chords: std::mem::take(&mut self.shell_chords),
             r27_work_rect: std::mem::replace(&mut self.r27_work_rect, egui::Rect::NAN),
             r11_color32: self.r11_color32,
@@ -433,6 +435,7 @@ impl<'a, R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'a, R, W> {
         self.text_edit_pending_capture_chords = s.text_edit_pending_capture_chords;
         self.scratch_open_binding_id = s.scratch_open_binding_id;
         self.scratch_window_maximized = s.scratch_window_maximized;
+        self.scratch_window_of_shell = s.scratch_window_of_shell;
         self.shell_chords = s.shell_chords;
         self.r27_work_rect = s.r27_work_rect;
         self.r11_color32 = s.r11_color32;

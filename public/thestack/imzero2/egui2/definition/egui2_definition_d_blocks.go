@@ -85,6 +85,16 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 				// temp memory keyed by the window id.
 				BeginMethod("maximized").Arg("val", ctabb.B).
 				CodeClientRust(rustClientCode("self.scratch_window_maximized = val;\n")).EndMethod().
+				// ofShell marks a window the shell draws at the top level,
+				// where the rect its parent Ui has left free is the desktop
+				// between the shell's panels. That rect is reported as the
+				// work area, the window stays inside it, and so does every
+				// window drawn after it in the frame: none covers the
+				// panels, which hold the control that says what waits on
+				// the person (ADR-0324 §SD2). A window drawn inside an app
+				// must not set it: what is free there is the app's own area.
+				BeginMethod("ofShell").Arg("val", ctabb.B).
+				CodeClientRust(rustClientCode("self.scratch_window_of_shell = val;\n")).EndMethod().
 				Build()...).
 			WithSettingImmediate(true).
 			WithSettingBlockIterator(true).
@@ -108,12 +118,20 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 				let maximized = std::mem::take(&mut self.scratch_window_maximized);
 				let restore_id = {{Id}}.with("__imzero2_restore_rect");
 				// The rect left free by the shell's panels — what maximized
-				// fills, and the work area reported to Go (fetchR27Windows).
+				// fills and, for a window of the shell, the work area
+				// reported to Go (fetchR27Windows).
 				let free = {{EguiUiOptionalOuter}}
 					.as_ref()
 					.map(|u| u.available_rect_before_wrap())
 					.unwrap_or_else(|| {{EguiContext}}.content_rect());
-				self.r27_work_rect = free;
+				if std::mem::take(&mut self.scratch_window_of_shell) {
+					self.r27_work_rect = free;
+				}
+				// Set before the placements below, which lift it for the
+				// frame they pin.
+				if self.r27_work_rect.is_finite() && self.r27_work_rect.is_positive() {
+					{{Instance}} = {{Instance}}.constrain_to(self.r27_work_rect);
+				}
 				// windowPlace: a one-frame placement from Go wins over the
 				// maximized pin and over a pending restore, whose saved rect
 				// it supersedes. Pinned the same way as the restore below.

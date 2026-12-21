@@ -207,7 +207,7 @@ pub enum FuncProcId {
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x74bfdf0c2c84718f;
+pub const IDL_FINGERPRINT: u64 = 0x29853ad2ed9797b5;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -1298,4 +1298,5 @@ pub enum WindowBuilderMethodId {
     OpenBound = 15,
     DragFromTitleBar = 16,
     Maximized = 17,
+    OfShell = 18,
 }

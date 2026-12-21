@@ -209,7 +209,7 @@ status: draft
 | WarnIfDebugBuild | Procedural | No | 0 | 0 | - | - |
 | WidgetText | BuilderFactory | No | 0 | 0 | 1 | Retained |
 | WidgetsGlobalThemePreferenceButtons | Procedural | No | 0 | 0 | - | - |
-| Window | BuilderFactory | Yes | 0 | 1 | 17 | Immediate, BlockIterator |
+| Window | BuilderFactory | Yes | 0 | 1 | 18 | Immediate, BlockIterator |
 | WindowPlace | Procedural | Yes | 4 | 0 | - | - |
 
 
@@ -2778,6 +2778,7 @@ WidgetText
 - **OpenBound**(bindingId: u64)
 - **DragFromTitleBar**(val: b)
 - **Maximized**(val: b)
+- **OfShell**(val: b)
 
 #### Return Type
 

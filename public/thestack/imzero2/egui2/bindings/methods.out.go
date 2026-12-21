@@ -4678,6 +4678,14 @@ func (inst WindowFluid) Maximized(val bool) WindowFluid {
 	return inst
 }
 
+func (inst WindowFluid) OfShell(val bool) WindowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(WindowMethodIdOfShell))
+	r.WriteBool(val)
+
+	return inst
+}
+
 func (inst WindowFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(WindowMethodIdBuild))
