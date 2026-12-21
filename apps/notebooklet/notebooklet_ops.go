@@ -108,6 +108,9 @@ var ops = func() (s *appops.Set[*window, snap]) {
 			if inst.pane == nil {
 				return appops.None{}, app.RefuseOperation("the notebook cannot be read live: " + inst.paneErr)
 			}
+			if err := notebook.CheckRunDestination(call, notebook.RunDestination(), "running the records"); err != nil {
+				return appops.None{}, err
+			}
 			return appops.None{}, inst.pane.Run()
 		})
 	appops.Settles(s, notebook.OperationRunLive, func(inst *window, call app.OperationCall) (out notebook.LiveState, settled bool, err error) {

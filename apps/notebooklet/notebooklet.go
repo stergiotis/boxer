@@ -85,8 +85,11 @@ func ParseDoc(doc appbook.Document) (def *Def, err error) {
 		Keywords:   []string{"notebook", "notebooklet", "live", "report", doc.Slug},
 		Surface:    app.SurfaceWindowed,
 		Operations: ops.Catalog(),
-		Help:       help.MustSub(helpFS, "help"),
-		Caps:       Caps(),
+		// The window runs its records on the environment's server as it
+		// opens, so the request that opens it asks for that server too.
+		LaunchDestinations: notebook.RunDestinations,
+		Help:               help.MustSub(helpFS, "help"),
+		Caps:               Caps(),
 		SurfaceHints: app.SurfaceHints{
 			PreferredWidth:  1100,
 			PreferredHeight: 860,

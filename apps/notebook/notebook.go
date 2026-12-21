@@ -156,6 +156,9 @@ type App struct {
 	run     mdnotebook.RunFunc
 	rewrite mdnotebook.RewriteFunc
 	publish func(ladingpublish.Request) (ladingpublish.Result, error)
+	// destination is the grant destination a run's statements reach
+	// (RunDestination), a field so a test can name one.
+	destination func() string
 
 	// browse is the store's list a notebook is opened from, shown in the
 	// window by a command of the Notebook menu: shown says it is open, seq
@@ -229,7 +232,7 @@ var _ app.OperationsAppI = (*App)(nil)
 var _ app.WorkingsetComposerI = (*App)(nil)
 
 func newApp() (inst *App) {
-	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine()}
+	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine(), destination: RunDestination}
 	inst.collect.tier = defaultTier()
 	inst.pane = newPane(paneConfig{identity: string(AppId), scopeKey: "notebook", catalog: true, menus: true,
 		run: func() mdnotebook.RunFunc { return inst.run }, rewrite: func() mdnotebook.RewriteFunc { return inst.rewrite }})

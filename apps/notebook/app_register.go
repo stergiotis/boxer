@@ -71,7 +71,11 @@ var manifest = app.Manifest{
 	// with its text when that was edited here.
 	Workingset: true,
 	Operations: ops.Catalog(),
-	Help:       help.MustSub(helpFS, "help"),
+	// An agent opens the window to run a notebook's records or collect
+	// them, both on the environment's server, so the request that opens it
+	// asks for that server too.
+	LaunchDestinations: RunDestinations,
+	Help:               help.MustSub(helpFS, "help"),
 	Caps: append(append(task.ProducerCaps(), externaledit.ClientCaps("notebook: hand the notebook's text to the host's editor app and take each save back")...),
 		app.SubjectFilter{Pattern: ladingpublish.Subject(mountTag), Direction: app.CapDirectionPub,
 			Reason: "notebook: publish a collected notebook and its stored results to the lading store, under the notebook mount tag (ADR-0371 §SD10)"},

@@ -342,6 +342,9 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if !ok {
 				return appops.None{}, app.RefuseOperation("a tier is CLEAR, GREEN, AMBER, AMBER+STRICT or RED")
 			}
+			if err := CheckRunDestination(call, inst.destination(), "collecting the records"); err != nil {
+				return appops.None{}, err
+			}
 			return appops.None{}, inst.startCollect(tier)
 		})
 	appops.Settles(s, opCollectNotebook, func(inst *App, call app.OperationCall) (out CollectOutcome, settled bool, err error) {
@@ -375,6 +378,9 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		Follows: []string{"only a notebook whose records classify read runs live; get_reading says why another is refused, and collect_notebook is the way for it",
 			"a run that fails leaves the earlier reading on screen and names the record"}},
 		func(inst *App, call app.OperationCall, in appops.None) (appops.None, error) {
+			if err := CheckRunDestination(call, inst.destination(), "running the records"); err != nil {
+				return appops.None{}, err
+			}
 			return appops.None{}, inst.pane.startRun()
 		})
 	appops.Settles(s, opRunLive, func(inst *App, call app.OperationCall) (out LiveState, settled bool, err error) {

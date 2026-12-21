@@ -19,11 +19,9 @@ import (
 	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/apps/notebookcreator/launchcfg"
 	"github.com/stergiotis/boxer/public/config/env"
-	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
-	"github.com/stergiotis/boxer/public/keelson/runtime/sessiondata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 )
 
@@ -59,7 +57,7 @@ var manifest = app.Manifest{
 	// A window opened for a task runs its records against the
 	// environment's server, so the request that opens it asks for that
 	// server too.
-	LaunchDestinations: runDestinations,
+	LaunchDestinations: notebook.RunDestinations,
 	Caps: append(append(notebook.EmbedCaps(),
 		notebook.ExportCaps("notebookcreator: the Notebook menu's exports — write the draft's text, the notebook with the results of its last run, or its page as one file the person chooses")...),
 		windowopen.OpenCap("notebookcreator: Open in notebook — hand the draft's text to the notebook window, where it is collected")),
@@ -67,24 +65,6 @@ var manifest = app.Manifest{
 		PreferredWidth:  1180,
 		PreferredHeight: 860,
 	},
-}
-
-// runDestination is the grant destination a run's statements reach: the
-// server the environment names, "" when it names none.
-func runDestination() (dest string) {
-	if u := chclient.ConfigFromEnv().URL; u != "" {
-		if host := sessiondata.EndpointHost(u); host != "" {
-			dest = sessiondata.DestinationServer(host)
-		}
-	}
-	return
-}
-
-func runDestinations() (dests []string) {
-	if d := runDestination(); d != "" {
-		dests = []string{d}
-	}
-	return
 }
 
 // DraftSeed opens a new window on a draft of the caller's choosing

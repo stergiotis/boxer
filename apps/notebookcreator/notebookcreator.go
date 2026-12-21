@@ -139,7 +139,7 @@ var _ app.AppI = (*App)(nil)
 var _ app.WorkingsetComposerI = (*App)(nil)
 
 func newApp() (inst *App) {
-	inst = &App{ids: c.NewWidgetIdStack(), log: zerolog.Nop(), srcRev: -1, phaseMachine: newPhaseMachine(), destination: runDestination}
+	inst = &App{ids: c.NewWidgetIdStack(), log: zerolog.Nop(), srcRev: -1, phaseMachine: newPhaseMachine(), destination: notebook.RunDestination}
 	inst.d.name = defaultName
 	inst.problems = problems.NewBoard(AppId, 0, zerolog.Nop())
 	return
@@ -271,10 +271,8 @@ func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
 // (ADR-0269 §SD6); the check reads the grant the call carries and decides
 // nothing of its own.
 func (inst *App) startRun(call app.OperationCall) (err error) {
-	if obo := call.OnBehalfOf; obo != nil {
-		if dest := inst.destination(); dest != "" && !slices.Contains(obo.Destinations, dest) {
-			return app.RefuseForDestinations("running the draft's records reads "+dest+", which the task's grant does not list", dest)
-		}
+	if err = notebook.CheckRunDestination(call, inst.destination(), "running the draft's records"); err != nil {
+		return
 	}
 	r := inst.reading()
 	switch {
