@@ -72,6 +72,11 @@ type collectState struct {
 	seq, done uint64
 	last      *collected
 	lastErr   string
+	// from is the document the latest collection runs over, and stored the
+	// one the last that was published ran over: its text is in the store,
+	// so it is not kept when the snapshot takes its place.
+	from   *document
+	stored *document
 	// mount is a mount of this window's own from an earlier collection,
 	// written again as a new snapshot; zero mints one.
 	mount uint64
@@ -151,6 +156,7 @@ func (inst *App) startCollect(tier agentrun.TierE) (err error) {
 	nb, doc, mount := inst.nb, inst.doc, inst.collect.mount
 	total := uint64(len(inst.records()))
 	inst.collect.armed = false
+	inst.collect.from = doc
 	inst.collect.seq++
 	inst.collect.lastErr = ""
 	inst.setNote("")
@@ -248,6 +254,8 @@ func (inst *App) landCollect() {
 	if res, _, ok := cs.job.TakeResult(); ok {
 		cs.done, cs.last, cs.lastErr = cs.seq, res, ""
 		cs.mount = res.ref.mount.Value()
+		cs.stored = cs.from
+		inst.dropKept(cs.stored)
 		ref := res.ref
 		inst.opening = &ref
 		inst.touched = true

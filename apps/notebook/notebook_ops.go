@@ -31,6 +31,8 @@ const (
 	opListCommitted = "list_committed"
 	opListInFile    = "list_in_file"
 	opOpenInFile    = "open_in_file"
+	opListEdited    = "list_edited"
+	opOpenEdited    = "open_edited"
 	// opCollectNotebook writes outside the window, to the lading store:
 	// consequential, so the person confirms an agent's call every time.
 	opCollectNotebook = "collect_notebook"
@@ -70,6 +72,8 @@ type snap struct {
 	filePaths  []string
 	fileOpen   string
 	fileEdited []string
+	// kept is the edited notebooks another one took the place of.
+	kept []EditedNotebook
 }
 
 // Document is get_document's result.
@@ -155,6 +159,24 @@ type InFile struct {
 	Edited    []string `json:",omitzero" desc:"notebooks the person edited and switched away from: open_in_file finds them as they were left"`
 }
 
+// Edited is list_edited's result.
+type Edited struct {
+	Notebooks []EditedNotebook `json:",omitzero" desc:"the notebooks with work in them that another one took the place of, the one left last at the end; not the one on screen"`
+}
+
+// EditedNotebook is one notebook the window keeps.
+type EditedNotebook struct {
+	Id         uint64 `desc:"names the notebook in this window, for open_edited"`
+	Name       string `desc:"the notebook's file name"`
+	Origin     string `desc:"where it was opened from, as get_document gives it"`
+	HandedOver bool   `json:",omitzero" desc:"the text was handed over by another window and not edited here; this window holds the only copy"`
+}
+
+// OpenEditedArgs is open_edited's argument.
+type OpenEditedArgs struct {
+	Id uint64 `desc:"the notebook, as list_edited lists it"`
+}
+
 // OpenSampleArgs is open_sample's argument.
 type OpenSampleArgs struct {
 	Name string `desc:"minimal, report or renderers"`
@@ -171,10 +193,13 @@ var ops = func() (s *appops.Set[*App, snap]) {
 				sn.fileOpen = f.paths[i]
 			}
 			for _, p := range f.paths {
-				if _, ok := f.kept[p]; ok {
+				if inst.keptInFile(f, p) != nil {
 					sn.fileEdited = append(sn.fileEdited, p)
 				}
 			}
+		}
+		for _, d := range inst.kept.docs {
+			sn.kept = append(sn.kept, EditedNotebook{Id: d.keptId, Name: d.name, Origin: d.origin, HandedOver: !d.edited})
 		}
 		if inst.doc == nil {
 			return
@@ -316,6 +341,18 @@ var ops = func() (s *appops.Set[*App, snap]) {
 				return appops.None{}, app.RefuseOperation(err.Error() + "; list_in_file lists the notebooks there are")
 			}
 			return appops.None{}, nil
+		})
+	appops.Query(s, app.OperationSpec{Name: opListEdited, Version: 1, Fork: app.OperationForkReadShared,
+		Summary: "list the edited notebooks another one took the place of; the window keeps them as they were left while it is open",
+		Reads:   []string{resDocument}, Agents: true,
+		Follows: []string{"open_edited brings one back"}},
+		func(sn snap, in appops.None) (out Edited, err error) { return Edited{Notebooks: sn.kept}, nil })
+	appops.Command(s, app.OperationSpec{Name: opOpenEdited, Version: 1,
+		Summary: "bring an edited notebook back as it was left, in place of the window's document",
+		Effect:  app.OperationEffectDocument, Writes: []string{resDocument}, Agents: true,
+		Gesture: "Open edited, in the Notebook menu, then a notebook"},
+		func(inst *App, call app.OperationCall, in OpenEditedArgs) (appops.None, error) {
+			return appops.None{}, inst.openEdited(in.Id)
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenSnapshot, Version: 1,
 		Summary: "open a notebook of a lading snapshot in place of the window's document; its stored results are read from the files beside it",

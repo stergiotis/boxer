@@ -72,7 +72,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 		case rErr == nil:
 			inst.setDocument(doc)
 		case l.Text != "":
-			inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}})
+			inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true})
 			inst.fail(sourceHandOver, problems.Problem{Code: codeBookUnreadable, Cause: rErr,
 				Message: "The notebook's book could not be read here, so the text is shown without its stored results."})
 		default:
@@ -81,7 +81,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 			return false, nil
 		}
 	case l.Text != "":
-		inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}})
+		inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true})
 	default:
 		return false, nil
 	}

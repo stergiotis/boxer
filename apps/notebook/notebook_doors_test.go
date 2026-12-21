@@ -479,7 +479,7 @@ func TestAFileOfSeveralNotebooksIsSwitchedWithin(t *testing.T) {
 	in, err = query[InFile](t, inst.Operations(), opListInFile)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"more/b.md"}, in.Edited)
-	assert.Equal(t, "more/b.md (edited)", inst.doors.file.rows()[1].Title)
+	assert.Equal(t, "more/b.md (edited)", inst.fileRows(inst.doors.file)[1].Title)
 
 	require.NoError(t, inst.openInFile("more/b.md"))
 	assert.Equal(t, edited, string(inst.doc.text), "found again as it was left")

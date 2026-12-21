@@ -85,9 +85,6 @@ type fileOpened struct {
 	paths []string
 	// text is the file's bytes where it is a text alone.
 	text []byte
-	// kept are the notebooks of the file the person edited and switched
-	// away from, by path: switching back finds them as they were left.
-	kept map[string]*document
 	// handle is the read handle the file was read through, kept to follow
 	// it (notebook_follow.go); "" for a file with none. reopen is the
 	// notebook a reload shows again.
@@ -173,7 +170,7 @@ func (inst *App) openCommitted(ref appbook.Ref) (err error) {
 	if err != nil {
 		return
 	}
-	inst.opening = nil
+	inst.dropOpening()
 	inst.browse.shown = false
 	inst.touched = true
 	inst.setDocument(doc)
@@ -226,7 +223,7 @@ func (inst *App) renderOpenMenu(ctx app.FrameContextI) {
 			in.FileListWhy = whySwitchCollect
 		default:
 			in.FileListTip = "The " + itoa(uint64(len(f.paths))) + " notebooks in " + f.name + "; the file is not read again."
-			in.FileRows, in.FileCurrent = f.rows(), inst.currentInFile()
+			in.FileRows, in.FileCurrent = inst.fileRows(f), inst.currentInFile()
 		}
 	}
 	r := docdoors.RenderMenu(in)
@@ -240,6 +237,7 @@ func (inst *App) renderOpenMenu(ctx app.FrameContextI) {
 	case r.Committed:
 		inst.openCommittedGesture(ctx, d.committed[r.Row].ref)
 	}
+	inst.renderEditedMenu(ctx)
 	for range c.MenuButton(atomsMenuSamples).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("samples")) {
 			for i, file := range samples.Names() {
@@ -269,15 +267,15 @@ func (inst *App) openCommittedGesture(ctx app.FrameContextI, ref appbook.Ref) {
 	})
 }
 
-// rows are the file's notebooks as the switcher and the menu list them:
+// fileRows are the file's notebooks as the switcher and the menu list them:
 // by path, an edited one said so.
-func (inst *fileOpened) rows() (rows []docdoors.Row) {
-	rows = make([]docdoors.Row, 0, len(inst.paths))
-	for _, p := range inst.paths {
+func (inst *App) fileRows(f *fileOpened) (rows []docdoors.Row) {
+	rows = make([]docdoors.Row, 0, len(f.paths))
+	for _, p := range f.paths {
 		r := docdoors.Row{Title: p}
-		if _, edited := inst.kept[p]; edited {
+		if inst.keptInFile(f, p) != nil {
 			r.Title += " (edited)"
-			r.Detail = "Edited and switched away from: the edit is kept while the window lives, and stored only when the notebook is collected."
+			r.Detail = tipEdited
 		}
 		rows = append(rows, r)
 	}
@@ -308,7 +306,7 @@ func (inst *App) renderSwitcher(ctx app.FrameContextI) {
 	if cur < 0 || len(f.paths) < 2 {
 		return
 	}
-	rows := f.rows()
+	rows := inst.fileRows(f)
 	why := ""
 	if inst.collect.job.Running() {
 		why = whySwitchCollect
@@ -370,21 +368,12 @@ func (inst *App) openInFile(p string) (err error) {
 // document. An edited notebook of the same file that is switched away from
 // is kept, and found again as it was left.
 func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
-	if cur := inst.doc; cur != nil && cur.file == f && cur.edited {
-		if f.kept == nil {
-			f.kept = map[string]*document{}
-		}
-		f.kept[cur.inFile] = cur
-	}
 	if inst.doc != nil && inst.doc.file == f && inst.doc.inFile == p {
 		inst.browse.shown = false
 		return nil
 	}
-	if kept, ok := f.kept[p]; ok {
-		inst.opening = nil
-		inst.browse.shown = false
-		inst.touched = true
-		inst.setDocument(kept)
+	if kept := inst.keptInFile(f, p); kept != nil {
+		inst.openKept(kept)
 		return nil
 	}
 	h, err := ladingview.ReadHead(f.fsys, p, maxSnapshotDocBytes, 0)
@@ -398,7 +387,7 @@ func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
 	if err != nil {
 		return
 	}
-	inst.opening = nil
+	inst.dropOpening()
 	inst.browse.shown = false
 	inst.touched = true
 	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir, file: f, inFile: p, handle: f.handle})
@@ -448,7 +437,7 @@ func (inst *App) landDoors() {
 	reloaded := did == doorReloading
 	switch {
 	case landed.fsys == nil:
-		inst.opening = nil
+		inst.dropOpening()
 		inst.browse.shown = false
 		inst.touched = true
 		inst.setDocument(&document{name: landed.name, origin: "file " + landed.name, text: landed.text, fsys: emptyFS{}, handle: landed.handle})

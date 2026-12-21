@@ -156,7 +156,7 @@ func (inst *App) drainFollow() (following bool) {
 	if f := inst.doc.file; f != nil {
 		name = f.name
 	}
-	if inst.doc.edited || (inst.doc.file != nil && len(inst.doc.file.kept) > 0) {
+	if inst.doc.edited || inst.keptOfFile(inst.doc.file) {
 		inst.setNote(name + " changed on disk; it was not read again, so your edits stay. Open file… takes the version on disk")
 		return true
 	}

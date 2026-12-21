@@ -80,8 +80,17 @@ type document struct {
 	// one that is not committed (ADR-0415 §SD5).
 	book *appbook.Ref
 	// edited says the text is no longer the one that was opened: a buffer
-	// was taken back into it.
+	// was taken back into it. handed says the text came with a launch and
+	// is of no snapshot, book or file: the window holds the only copy.
 	edited bool
+	handed bool
+	// store is the connection a snapshot's files are read through, nil for
+	// a document of no snapshot.
+	store *storeConn
+	// keptId and keptAt name the document among the ones set aside and say
+	// when it was left; zero for one that never was (notebook_kept.go).
+	keptId uint64
+	keptAt time.Time
 	// file is the file of several notebooks the document is one of, nil
 	// for any other, and inFile its path in the file's snapshot: what the
 	// switcher over the faces switches between (notebook_doors.go).
@@ -133,12 +142,16 @@ type App struct {
 	// fol is the file the document on screen was opened from, followed.
 	fol followState
 
-	// open is the lane a snapshot is opened on; store is its connection,
-	// made on the lane, handed over with the document and closed at
-	// Unmount.
+	// open is the lane a snapshot is opened on; stores are the connections
+	// made on it, each handed over with its document and closed when no
+	// document reads through it, the rest at Unmount.
 	open    bgjob.Keyed[*opened]
 	opening *snapshotRef
-	store   *storeConn
+	stores  []*storeConn
+
+	// kept is the edited documents another one took the place of
+	// (notebook_kept.go).
+	kept keptState
 
 	// pane is the Read face: the cell stack over the stored reading or a
 	// live one (notebook_live.go). check is the stored reading's check and
@@ -370,10 +383,10 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 		inst.inner.Close()
 		inst.inner = nil
 	}
-	if inst.store != nil {
-		inst.store.close()
-		inst.store = nil
+	for _, sc := range inst.stores {
+		sc.close()
 	}
+	inst.stores = nil
 	if inst.ownScope && inst.scope != nil {
 		inst.scope.Retire()
 	}
@@ -401,7 +414,7 @@ func (inst *App) openSample(name string) (err error) {
 	if err != nil {
 		return
 	}
-	inst.opening = nil
+	inst.dropOpening()
 	inst.setDocument(&document{name: file, origin: "sample " + file, sample: strings.TrimSuffix(file, ".md"), text: text, fsys: samples.FS()})
 	return
 }
@@ -414,13 +427,20 @@ func (inst *App) setText(text []byte) (changed bool) {
 	}
 	doc := *inst.doc
 	doc.text, doc.edited = text, true
-	inst.setDocument(&doc)
+	inst.show(&doc)
 	inst.touched = true
 	return true
 }
 
-// setDocument makes doc the window's document and reads its text.
+// setDocument puts another document in the window: what the one before it
+// holds that nothing else holds is kept (notebook_kept.go).
 func (inst *App) setDocument(doc *document) {
+	inst.keepUnsaved(doc)
+	inst.show(doc)
+}
+
+// show makes doc the window's document and reads its text.
+func (inst *App) show(doc *document) {
 	if inst.doc != nil && inst.doc.origin != doc.origin {
 		// A text handed to the editor was the other document's, and so was
 		// a recording that plays.
@@ -537,7 +557,7 @@ func (inst *App) poll() (busy bool) {
 			if inst.handed != "" {
 				// The text that was handed over is still the document: it
 				// is shown with no stored result.
-				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}})
+				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true})
 				inst.handed = ""
 			}
 			// What was open stays open.
@@ -547,11 +567,9 @@ func (inst *App) poll() (busy bool) {
 			}
 		default:
 			inst.opening = nil
-			if inst.store != nil {
-				inst.store.close()
-			}
-			inst.store = o.store
+			inst.stores = append(inst.stores, o.store)
 			inst.setDocument(o.doc)
+			inst.releaseStores()
 			if inst.handed != "" {
 				if inst.setText([]byte(inst.handed)) {
 					inst.setNote("the text that was handed over is shown over the snapshot's stored results; what it changed is not stored until the notebook is collected")
@@ -881,6 +899,9 @@ func notCollected(reason string) string {
 // openSnapshot makes the window open the notebook ref names; the read runs
 // on a lane and lands in a later frame.
 func (inst *App) openSnapshot(ref snapshotRef) {
+	if cur := inst.opening; cur == nil || cur.String() != ref.String() {
+		inst.dropOpening()
+	}
 	inst.opening = &ref
 	inst.touched = true
 	inst.browse.shown = false

@@ -47,11 +47,9 @@ does not apply is greyed and says why in its hover.
   choice above the tabs names the one open, and *2 of 3 in* the file
   beside it; choosing another switches to it without reading the file
   again. **Open from the file**, a submenu of the same notebooks, offers
-  them while another document is open. A notebook edited (a buffer taken
-  back into its text) and switched away from is marked *(edited)* and
-  found again as it was left, for as long as the window is open; the
-  edit is stored only when the notebook is collected. Neither switches
-  while a collection runs.
+  them while another document is open. A notebook edited and switched away
+  from is marked *(edited)* and found again as it was left. Neither
+  switches while a collection runs.
 - While a notebook of a file Open file… read is on screen, the window
   follows the file: when it changes on disk, it is read again and the
   same notebook shown from it, and the note says so. A window that holds
@@ -67,6 +65,14 @@ does not apply is greyed and says why in its hover.
   named by its title, with its book and its path in it in the hover; these
   are the documents the launcher's notebooklets are made from. A build that
   commits none besides the samples greys the item.
+- **Open edited** is a submenu of the notebooks with work in them that
+  another one took the place of, whoever opened it: each as it was left,
+  with the time. A notebook counts as edited once its text changed here; a
+  text another window handed over is kept as well, since this window holds
+  the only copy. They are kept while the window is open and are gone when
+  it closes: collect or export the ones to keep. The window remembers only
+  the notebook on screen. A notebook that was collected is in the store and
+  is not listed.
 - **Open sample** is a submenu of the three samples: `minimal`, a notebook
   in two records; `report`, a report that leads with its figures; and
   `renderers`, one cell per renderer.
@@ -265,6 +271,8 @@ over a buffer are play's, in a play window.
 | `open_committed` | command, document | opens a committed notebook in place of the document, with the results its book stores | the book or the path is missing; no registered book holds the notebook |
 | `list_in_file` | query | the notebooks of the file of several notebooks read last, by path, the one open, and the ones edited and switched away from | no such file was opened |
 | `open_in_file` | command, document | opens another notebook of that file in place of the document, with its stored results; an edited one is found as it was left | no such file was opened; the file holds no notebook at the path; a collection is running |
+| `list_edited` | query | the edited notebooks another one took the place of, each by an id, its name and where it was opened from; not the one on screen | never |
+| `open_edited` | command, document | brings one of them back as it was left, in place of the document | no such id is kept |
 | `notebook_state` | query | the notebook's current phase, the edges out of it and the last 16 transitions | never |
 | `notebook_machine` | query | every phase and every edge | never |
 | `open_sample` | command, document | opens a sample in place of the document | no sample of that name |
@@ -279,7 +287,8 @@ table the records read; when that is not known, ask the person.
 
 A run and a collection need the ClickHouse server among the destinations
 of the task's grant. The request that opens the window asks for it; a call
-refused for it says which destination to ask for.
+refused for it says which destination to ask for. Opening another notebook
+loses no edit: `list_edited` lists the ones set aside.
 
 What a presentation cell may hold, and what each renderer reads, is in
 play's help under **Notebook renderers**.
