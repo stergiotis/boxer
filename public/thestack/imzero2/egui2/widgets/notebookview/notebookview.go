@@ -71,6 +71,14 @@ type Options struct {
 	// leaves a recording drawn and not heard; a click on it is still
 	// reported in [Events.Media].
 	Recordings RecordingsI
+	// Cell, when not nil, is called for every cell in the place it stands,
+	// and draws it: with draw, which is the cell as the view draws it, inside
+	// whatever the host puts around it, or with something of the host's, such
+	// as an editor over the cell's text. i is the cell's place in
+	// [View.Notebook], which changes when cells come and go above it, so a
+	// host that keeps state for a cell scopes its ids by an identity of its
+	// own. Calling draw twice in one frame repeats the cell's widget ids.
+	Cell func(i int, draw func())
 }
 
 // RecordingState is one recording's playback as its cell shows it.

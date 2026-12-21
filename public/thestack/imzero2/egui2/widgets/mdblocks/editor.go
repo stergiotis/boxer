@@ -29,6 +29,11 @@ type Opts struct {
 	LinkHover func(url string) string
 	// HintText is what an empty block shows while nothing is typed.
 	HintText string
+	// Flush draws the blocks as close as a rendered document has them, with
+	// no margin of their own and no affordance to write after the last one:
+	// for a host that swaps a rendered text for the editor in its place,
+	// where whatever the editor adds moves what the person was reading.
+	Flush bool
 }
 
 // Events is what one Render reports.
@@ -191,6 +196,20 @@ func (e *Editor) FocusAt(off int) {
 	e.selMode = false
 	e.pendingFocus = true
 	e.pendingCaretOk = true
+}
+
+// Focused reports whether the open block's text field had the keyboard last
+// frame. A host asks to tell a person who left it from one who did not:
+// Editing stays set until the editor itself closes the block.
+func (e *Editor) Focused() bool {
+	return e.editing && e.editorId != 0 &&
+		c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(e.editorId)).HasFocus()
+}
+
+// Leave ends the editing of the open block, which is drawn rendered from the
+// next Render on, and selects nothing. The text keeps what was typed.
+func (e *Editor) Leave() {
+	e.editing, e.selMode, e.pendingOpenOk = false, false, false
 }
 
 // CanUndo and CanRedo report the history's state.
@@ -813,6 +832,9 @@ func (e *Editor) deriveBuffer() {
 // trailing affordance to write after the last block.
 func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 	gap := styletokens.PaddingDefault(styletokens.ActiveDensity())
+	if e.opts.Flush {
+		gap = 0
+	}
 	a, b := -1, -1
 	if e.selMode {
 		a, b = e.selRange()
@@ -859,7 +881,7 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		e.renderEditor()
 		drawnEditor = true
 	}
-	if !inGap || edStart < len(e.src) {
+	if (!inGap || edStart < len(e.src)) && (!e.opts.Flush || len(e.blocks) == 0) {
 		e.renderTail(gap, drawnEditor)
 	}
 	return
@@ -874,6 +896,10 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 	if selected {
 		fill, strokeW, stroke = selectionFill, 1, selectionStroke
 	}
+	margin := styletokens.PaddingHair(styletokens.ActiveDensity())
+	if e.opts.Flush {
+		margin = 0
+	}
 	var fr c.FrameFluid
 	for range c.IdScope(e.ids.PrepareHighEntropy(blk.key)) {
 		// Focusable, not merely click-sensing: a focusable Frame registers
@@ -883,7 +909,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 		// TextEdit takes that focus over on the next frame.
 		fr = c.Frame(e.ids.PrepareStr("hit")).
 			Fill(fill).Stroke(strokeW, stroke).
-			InnerMargin(styletokens.PaddingHair(styletokens.ActiveDensity())).OuterMargin(0).
+			InnerMargin(margin).OuterMargin(0).
 			SenseClick().Focusable().HoverCursorPointer()
 		for range fr.KeepIter() {
 			c.UiSetMinWidthAvailable()

@@ -59,28 +59,37 @@ func (inst *View) Render() (ev Events) {
 			inst.renderStatus()
 		}
 		for i := range inst.cells {
-			// A cell that is not prose is scoped by its name, so what a
-			// renderer keeps on the host survives a cell put in above it.
-			var scope *c.WidgetIdStack
-			if key := inst.cells[i].foldKey; key != "" {
-				scope = inst.ids.PrepareStr(key)
-			} else {
-				scope = inst.ids.PrepareSeq(uint64(i))
-			}
 			if inst.scrollCellSet && inst.scrollCell == i {
 				// Before the cell's first widget, so its top is where
 				// the scroll goes; the scroll shows a frame later.
 				c.ScrollToCursor(0)
 				c.RequestRepaint()
 			}
-			for range c.IdScope(scope) {
-				inst.renderCell(i)
+			if inst.Opts.Cell != nil {
+				inst.Opts.Cell(i, func() { inst.renderScopedCell(i) })
+				continue
 			}
+			inst.renderScopedCell(i)
 		}
 		inst.renderProblems()
 	}
 	inst.scrollSection, inst.scrollOffset, inst.scrollCellSet = "", -1, false
 	return inst.events
+}
+
+// renderScopedCell draws cell i in its id scope. A cell that is not prose is
+// scoped by its name, so what a renderer keeps on the host survives a cell
+// put in above it.
+func (inst *View) renderScopedCell(i int) {
+	var scope *c.WidgetIdStack
+	if key := inst.cells[i].foldKey; key != "" {
+		scope = inst.ids.PrepareStr(key)
+	} else {
+		scope = inst.ids.PrepareSeq(uint64(i))
+	}
+	for range c.IdScope(scope) {
+		inst.renderCell(i)
+	}
 }
 
 // renderStatus says whether the notebook is sealed: every record stored
