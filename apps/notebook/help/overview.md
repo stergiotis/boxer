@@ -52,6 +52,12 @@ does not apply is greyed and says why in its hover.
   found again as it was left, for as long as the window is open; the
   edit is stored only when the notebook is collected. Neither switches
   while a collection runs.
+- While a notebook of a file Open file… read is on screen, the window
+  follows the file: when it changes on disk, it is read again and the
+  same notebook shown from it, and the note says so. A window that holds
+  an edit of the file is not reloaded; the note says the file changed, and
+  Open file… takes the version on disk. A file a browser tab was given is
+  not followed.
 - **Open from the store…** lists the markdown files of the lading store in
   the window — the newest snapshot of each mount, at its root and one
   folder down — where a file that holds a record is a notebook. A click

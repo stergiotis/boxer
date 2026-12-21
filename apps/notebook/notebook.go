@@ -87,6 +87,10 @@ type document struct {
 	// switcher over the faces switches between (notebook_doors.go).
 	file   *fileOpened
 	inFile string
+	// handle is the read handle of the file the document was opened from,
+	// "" for none: the file followed while the document is on screen
+	// (notebook_follow.go).
+	handle string
 }
 
 // opened is a snapshot's notebook with the connection it was read through.
@@ -126,6 +130,8 @@ type App struct {
 	doc     *document
 	nb      *mdnotebook.Notebook
 	textKey string
+	// fol is the file the document on screen was opened from, followed.
+	fol followState
 
 	// open is the lane a snapshot is opened on; store is its connection,
 	// made on the lane, handed over with the document and closed at
@@ -347,6 +353,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 }
 
 func (inst *App) Unmount(ctx app.MountContextI) (err error) {
+	inst.stopFollow()
 	inst.externalEdit.End()
 	if inst.player != nil {
 		inst.player.Stop()
@@ -573,10 +580,14 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	// two gets the frame that takes it.
 	door := inst.doorBusy() != ""
 	inst.landDoors()
+	following := inst.drainFollow()
 	inst.landPage(ctx)
 	inst.mirrorPhase()
 	if inst.poll() || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() {
 		c.RequestRepaint()
+	} else if following {
+		// A change on disk arrives with no input to wake the window.
+		c.RequestRepaintAfter(followTickSecs)
 	}
 	inst.renderStatus(ctx)
 	if empty := inst.doc == nil && inst.opening == nil; empty {

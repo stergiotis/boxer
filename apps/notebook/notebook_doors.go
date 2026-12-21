@@ -88,6 +88,11 @@ type fileOpened struct {
 	// kept are the notebooks of the file the person edited and switched
 	// away from, by path: switching back finds them as they were left.
 	kept map[string]*document
+	// handle is the read handle the file was read through, kept to follow
+	// it (notebook_follow.go); "" for a file with none. reopen is the
+	// notebook a reload shows again.
+	handle string
+	reopen string
 }
 
 // sampleTips say what each sample is, in its item's hover.
@@ -396,7 +401,7 @@ func (inst *App) openFromFile(f *fileOpened, p string) (err error) {
 	inst.opening = nil
 	inst.browse.shown = false
 	inst.touched = true
-	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir, file: f, inFile: p})
+	inst.setDocument(&document{name: path.Base(p), origin: "file " + f.name + " · " + p, text: h.Data, fsys: dir, file: f, inFile: p, handle: f.handle})
 	return
 }
 
@@ -440,35 +445,52 @@ func (inst *App) landDoors() {
 	if landed == nil {
 		return
 	}
+	reloaded := did == doorReloading
 	switch {
 	case landed.fsys == nil:
 		inst.opening = nil
 		inst.browse.shown = false
 		inst.touched = true
-		inst.setDocument(&document{name: landed.name, origin: "file " + landed.name, text: landed.text, fsys: emptyFS{}})
-		inst.setNote("opened the text alone: a text file has no folder beside it, so the results it stores are missing. Export… writes a notebook with its results as one file")
+		inst.setDocument(&document{name: landed.name, origin: "file " + landed.name, text: landed.text, fsys: emptyFS{}, handle: landed.handle})
+		if !reloaded {
+			inst.setNote("opened the text alone: a text file has no folder beside it, so the results it stores are missing. Export… writes a notebook with its results as one file")
+		}
 	default:
-		// A file opens its first notebook; one of several is the
-		// switcher's, in place of the file read before it.
+		// A file opens its first notebook, a reload the one it showed; one
+		// of several is the switcher's, in place of the file read before.
 		inst.doors.file = nil
 		if len(landed.paths) > 1 {
 			inst.doors.file = landed
 		}
-		if oErr := inst.openFromFile(landed, landed.paths[0]); oErr != nil {
+		p := landed.paths[0]
+		for _, have := range landed.paths {
+			if reloaded && have == landed.reopen {
+				p = have
+			}
+		}
+		if oErr := inst.openFromFile(landed, p); oErr != nil {
 			inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Cause: oErr, Message: "The notebook was not opened from the file."})
+			if !reloaded && landed.handle != "" {
+				inst.releaseHandle(landed.handle, nil)
+			}
 			return
 		}
-		if len(landed.paths) > 1 {
+		if len(landed.paths) > 1 && !reloaded {
 			inst.setNote(landed.name + " holds " + itoa(uint64(len(landed.paths))) + " notebooks; opened " + landed.paths[0] + ", and the Notebook choice above the tabs switches to the others")
 		}
 	}
+	if reloaded {
+		inst.setNote("read " + landed.name + " again: it changed on disk")
+		return
+	}
+	inst.follow(landed.handle)
 }
 
 // openFile asks the person for a file and reads it.
 func (inst *App) openFile() {
 	bus, ioCtx := inst.bus, inst.ioCtx
 	inst.startDoor(doorOpening, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
-		name, body, cancelled, err := pickAndRead(ioCtx, bus, func(name string) { report(0, 0, "reading "+name) })
+		name, body, handle, cancelled, err := pickAndRead(ioCtx, bus, func(name string) { report(0, 0, "reading "+name) })
 		switch {
 		case cancelled:
 			return nil, "", "", nil
@@ -476,49 +498,49 @@ func (inst *App) openFile() {
 			return nil, "", "The file was not read, so nothing was opened.", err
 		}
 		landed, err = readNotebookFile(ctx, name, body, report)
+		if err != nil || ctx.Err() != nil {
+			// A cancel that comes after this check drops the handle
+			// unclosed; the broker closes it with the window.
+			teardownFollow(ioCtx, bus, handle, nil)
+		}
 		if err != nil {
 			return nil, "", "The file holds no notebook the window can open.", err
 		}
+		landed.handle = handle
 		return landed, "", "", nil
 	})
 }
 
 // pickAndRead opens the host's file dialog and reads the file the person
-// chose; chosen is told its name before it is read.
-func pickAndRead(ctx context.Context, bus app.BusI, chosen func(name string)) (name string, body []byte, cancelled bool, err error) {
+// chose; chosen is told its name before it is read. The read handle is
+// handed back open, for the window to follow the file with
+// (notebook_follow.go); the caller closes it.
+func pickAndRead(ctx context.Context, bus app.BusI, chosen func(name string)) (name string, body []byte, handle string, cancelled bool, err error) {
 	raw, err := app.RequestWithin(ctx, bus, fsbroker.DialogTimeout, fsbroker.SubjectDialogRead, nil)
 	if err != nil {
-		return "", nil, false, eh.Errorf("the file dialog: %w", err)
+		return "", nil, "", false, eh.Errorf("the file dialog: %w", err)
 	}
 	dr, err := fsbroker.UnmarshalDialogReply(raw)
 	if err != nil {
-		return "", nil, false, eh.Errorf("the file dialog's answer: %w", err)
+		return "", nil, "", false, eh.Errorf("the file dialog's answer: %w", err)
 	}
 	if !dr.Granted {
 		// A dialog the person closed asked for nothing.
-		return "", nil, true, nil
+		return "", nil, "", true, nil
 	}
 	if chosen != nil {
 		chosen(path.Base(dr.DisplayName))
 	}
-	defer func() {
-		// The file is read whole, so the grant is handed back at once.
-		_, _ = app.RequestWithin(ctx, bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".close", nil)
-	}()
-	body, err = app.RequestWithin(ctx, bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".read", nil)
+	body, err = readHandle(ctx, bus, dr.HandleSubjectPrefix)
 	if err != nil {
-		return "", nil, false, eh.Errorf("read the file: %w", err)
-	}
-	// A read the broker refuses is answered with a dialog reply in place of
-	// the file's bytes: a file past the broker's size cap, one that went away.
-	if refusal, rErr := fsbroker.UnmarshalDialogReply(body); rErr == nil && !refusal.Granted {
-		return "", nil, false, eb.Build().Str("reason", refusal.Reason).Errorf("the file broker refused to read the file")
+		teardownFollow(ctx, bus, dr.HandleSubjectPrefix, nil)
+		return "", nil, "", false, err
 	}
 	name = dr.DisplayName
 	if name == "" {
 		name = "notebook.md"
 	}
-	return path.Base(name), body, false, nil
+	return path.Base(name), body, dr.HandleSubjectPrefix, false, nil
 }
 
 // readNotebookFile reads what the file door was given: a dump, whose newest
