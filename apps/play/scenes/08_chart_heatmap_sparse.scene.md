@@ -33,8 +33,8 @@ ORDER BY y, x
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":2000}
 {"do":"capture","text":"08_chart_heatmap_sparse","settleMs":600}
-{"do":"hover","x":576,"y":790}
+{"do":"hover","x":576,"y":813}
 {"do":"capture","text":"08_chart_heatmap_hover","settleMs":600}
-{"do":"hover","x":690,"y":820}
+{"do":"hover","x":690,"y":843}
 {"do":"capture","text":"08_chart_heatmap_hover_hole","settleMs":600}
 ```

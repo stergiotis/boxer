@@ -23,10 +23,10 @@ the axes.
 {"do":"type","role":"text_input","text":"implot axis units"}
 {"do":"wait","contains":"implot axis units","role":"button","settleMs":400}
 {"do":"click","contains":"implot axis units","role":"button","settleMs":1000}
-{"do":"hover","x":400,"y":430}
+{"do":"hover","x":400,"y":453}
 {"do":"capture","text":"implot-axis-units-linear"}
-{"do":"hover","x":800,"y":500}
+{"do":"hover","x":800,"y":523}
 {"do":"scroll","x":0,"y":-2000,"settleMs":600}
-{"do":"hover","x":300,"y":520}
+{"do":"hover","x":300,"y":543}
 {"do":"capture","text":"implot-axis-units-log"}
 ```

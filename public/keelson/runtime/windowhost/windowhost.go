@@ -1469,6 +1469,7 @@ func (inst *Inst) Frame(ids *c.WidgetIdStack) (err error) {
 			DefaultOpen(true).
 			DefaultSize(ww, hh).
 			Maximized(w.maximized).
+			OfShell(true).
 			OpenBound(openBindingId)
 		// The handle feeds next frame's active-window decision; the
 		// focus stamp is this frame's answer, set before the app's

@@ -48,7 +48,7 @@ accessibility node, so the scene does not open it.
 {"do":"capture","text":"capinspector-facts","comment":"facts selected: green card, amber chstore row, the grid four columns wide in this window"}
 
 {"do":"note","text":"--- a click on a graph node selects its cap ---"}
-{"do":"click","x":523,"y":487,"pointer":true,"comment":"the 'Subject router' card; coordinates because the graph has no accessibility nodes"}
+{"do":"click","x":523,"y":510,"pointer":true,"comment":"the 'Subject router' card; coordinates because the graph has no accessibility nodes"}
 {"do":"wait","value":"Subject family: (all subjects)","role":"label"}
 {"do":"click","name":"runtime.llm.* model inference","role":"button"}
 {"do":"wait","valueContains":"Live consumers in this registry:","role":"label","comment":"llm has a per-app filter, so the line lists the apps that declare it"}
@@ -58,7 +58,7 @@ accessibility node, so the scene does not open it.
 {"do":"click","name":"Audit + facts backend","role":"button"}
 {"do":"scroll_into_view","name":"Storage schema — boxer.facts","role":"button"}
 {"do":"click","name":"Storage schema — boxer.facts","role":"button","settleMs":1000}
-{"do":"hover","x":470,"y":400}
+{"do":"hover","x":470,"y":423}
 {"do":"scroll","x":0,"y":-350,"settleMs":800}
 {"do":"wait","name":"structure","role":"button","comment":"the schema widget's navigator tab: the TableDesc built"}
 {"do":"capture","text":"capinspector-facts-schema"}
@@ -68,7 +68,7 @@ accessibility node, so the scene does not open it.
 {"do":"click","name":"runtime.persist.* state","role":"button"}
 {"do":"scroll_into_view","name":"Storage schema — boxer.persiststate","role":"button"}
 {"do":"click","name":"Storage schema — boxer.persiststate","role":"button","settleMs":1000}
-{"do":"hover","x":470,"y":400}
+{"do":"hover","x":470,"y":423}
 {"do":"scroll","x":0,"y":-350,"settleMs":800}
 {"do":"wait","name":"structure","role":"button"}
 {"do":"capture","text":"capinspector-persist-schema"}
@@ -76,7 +76,7 @@ accessibility node, so the scene does not open it.
 {"do":"click","name":"watchbill durable work","role":"button"}
 {"do":"scroll_into_view","name":"Storage schema — boxer.watchbill","role":"button"}
 {"do":"click","name":"Storage schema — boxer.watchbill","role":"button","settleMs":1000}
-{"do":"hover","x":470,"y":400}
+{"do":"hover","x":470,"y":423}
 {"do":"scroll","x":0,"y":-350,"settleMs":800}
 {"do":"wait","name":"structure","role":"button"}
 {"do":"capture","text":"capinspector-watchbill-schema"}

@@ -30,7 +30,7 @@ corner has no name.
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","role":"text_input","text":"notebook cells edited"}
 {"do":"wait","contains":"Notebook cells edited","settleMs":400}
-{"do":"drag","x":907,"y":647,"toX":1188,"toY":1090,"steps":8,"settleMs":600}
+{"do":"drag","x":907,"y":670,"toX":1188,"toY":1090,"steps":8,"settleMs":600}
 {"do":"click","contains":"Notebook cells edited","settleMs":800}
 {"do":"wait","valueContains":"selected: none, open: none","role":"label"}
 {"do":"scroll_into_view","value":"By hour","role":"label","settleMs":600}

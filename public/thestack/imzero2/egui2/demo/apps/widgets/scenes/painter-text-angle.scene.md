@@ -33,7 +33,7 @@ carries the turn.
 {"do":"read","valueContains":"Turned text:","role":"label","pattern":"Turned text: (?P<n>\\d+) samples"}
 {"do":"expect","of":"n","eq":21}
 {"do":"capture","text":"painter-text-angle","sidecars":["svg","tree"],"settleMs":500}
-{"do":"hover","x":520,"y":560}
+{"do":"hover","x":520,"y":583}
 {"do":"scroll","x":0,"y":-420,"settleMs":400}
 {"do":"capture","text":"painter-text-angle-anchors"}
 ```

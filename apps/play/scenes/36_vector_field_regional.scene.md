@@ -38,7 +38,7 @@ SELECT count() FROM vector_field
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"wait","valueContains":"regional grid 0.05° × 0.05° · 1 steps","role":"label","timeoutMs":30000}
 {"do":"wait","valueContains":"at level","role":"label","settleMs":3000,"comment":"reduced on the server: the window is a fraction of the 120000 nodes"}
-{"do":"hover","x":760,"y":800,"settleMs":700,"comment":"over the field, east of the missing patch"}
+{"do":"hover","x":760,"y":823,"settleMs":700,"comment":"over the field, east of the missing patch"}
 {"do":"wait","valueContains":"(scalar mean) from","role":"label","comment":"the readout says which mean is which"}
 {"do":"capture","text":"36_vector_field_regional"}
 ```

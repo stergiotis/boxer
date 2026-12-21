@@ -25,7 +25,7 @@ keeps saying which day it is.
 {"do":"click","contains":"implot M3"}
 {"do":"wait","valueContains":"Last range gesture","settleMs":800}
 {"do":"capture","text":"implot-time-axes-days"}
-{"do":"hover","x":400,"y":440}
+{"do":"hover","x":400,"y":463}
 {"do":"scroll","x":0,"y":400,"settleMs":120}
 {"do":"scroll","x":0,"y":400,"settleMs":120}
 {"do":"scroll","x":0,"y":400,"settleMs":120}

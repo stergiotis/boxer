@@ -45,7 +45,7 @@ the state; the two cells that filter and compute say what was refused.
 {"do":"key","text":"A","modifiers":16,"comment":"select whatever filter a previous run left"}
 {"do":"type","role":"text_input","text":"notebook","comment":"narrow the gallery to the notebook demo"}
 {"do":"wait","contains":"notebook (sealed report)","settleMs":400}
-{"do":"drag","x":907,"y":647,"toX":1188,"toY":3650,"steps":8,"settleMs":600,"comment":"the gallery window by its corner, to the size of the viewport, before the demo is opened: the notebook is longer than the window the gallery opens in, and a table first shown below the fold fits its columns to rows it has not drawn. A position, so it goes stale if the gallery's default size moves"}
+{"do":"drag","x":907,"y":670,"toX":1188,"toY":3650,"steps":8,"settleMs":600,"comment":"the gallery window by its corner, to the size of the viewport, before the demo is opened: the notebook is longer than the window the gallery opens in, and a table first shown below the fold fits its columns to rows it has not drawn. A position, so it goes stale if the gallery's default size moves"}
 {"do":"click","contains":"notebook (sealed report)","comment":"expand the demo"}
 {"do":"read","valueContains":"notebook:","role":"label","pattern":"notebook: (?P<cells>\\d+) cells · (?P<records>\\d+) records · (?P<problems>\\d+) problems"}
 {"do":"expect","of":"cells","eq":21}

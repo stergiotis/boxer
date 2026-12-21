@@ -47,7 +47,7 @@ out.
 {"do":"capture","text":"imagescope-stack-three"}
 
 {"do":"note","text":"--- the readout gives the pointer in the frame ---"}
-{"do":"hover","x":550,"y":560,"settleMs":800}
+{"do":"hover","x":550,"y":583,"settleMs":800}
 {"do":"read","valueContains":"EPSG:32632)","role":"label","pattern":"E (?P<e>[0-9.]+) m  N (?P<n>[0-9.]+) m"}
 {"do":"expect","of":"e","min":500000,"max":501600}
 {"do":"expect","of":"n","min":5198800,"max":5200000}
