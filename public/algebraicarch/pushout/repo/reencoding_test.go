@@ -1,6 +1,6 @@
 // A store that disclaims ExactEnvelopeBytes: it keeps decoded
 // envelopes and re-encodes on read. This is the in-tree instance of
-// the row-store shape ADR-0220 admits, and its two gates: the
+// the row-store shape Capabilities admits, and its two gates: the
 // conformance suite over decodable fixtures, and the engine's own
 // behaviour over it.
 package repo_test
@@ -89,13 +89,6 @@ func (s *reencodingStore) GetEnvelope(_ context.Context, h t.PatchHash) ([]byte,
 
 func (s *reencodingStore) LoadEnvelopes(ctx context.Context, hs []t.PatchHash) iter.Seq2[repo.Envelope, error] {
 	return repo.LoadEnvelopesOneByOne(ctx, s, hs)
-}
-
-func (s *reencodingStore) HasEnvelope(_ context.Context, h t.PatchHash) (bool, error) {
-	s.rows.mu.Lock()
-	defer s.rows.mu.Unlock()
-	_, ok := s.rows.envs[h]
-	return ok, nil
 }
 
 // envelopeFixtures builds decodable fixtures: four independent patches

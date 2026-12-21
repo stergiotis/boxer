@@ -88,11 +88,6 @@ func (m *memStore) GetEnvelope(_ context.Context, h t.PatchHash) ([]byte, error)
 	return b, nil
 }
 
-func (m *memStore) HasEnvelope(_ context.Context, h t.PatchHash) (bool, error) {
-	_, ok := m.env[h]
-	return ok, nil
-}
-
 func (m *memStore) AppendApplied(_ context.Context, h t.PatchHash) error {
 	m.applied = append(m.applied, h)
 	return nil
@@ -325,17 +320,10 @@ func TestRepo_ApplyEnvelopesRejectedPatchFailsBatchBeforeWrite(tt *testing.T) {
 		tt.Fatal(err)
 	}
 	// A patch whose dependencies are satisfied but which the graph
-	// rejects: it re-introduces a node id patch 0 already owns.
-	existing := t.NodeID{Patch: hashes[0], Index: 0}
-	bad := &patch.Patch{
-		Author: "x", Description: "collides",
-		Dependencies: []t.PatchHash{hashes[0]},
-		Changes: []patch.Change{{
-			Kind: patch.ChangeKindNewNode, NodeID: existing,
-			Content: []byte("dup\n"), UpContext: []t.NodeID{t.RootNodeID},
-		}},
-	}
-	bad.Hash = bad.ComputeHash()
+	// rejects: it deletes a node its dependency never introduced.
+	bad := patch.NewPatch("x", "deletes nothing", []t.PatchHash{hashes[0]}, []patch.Change{
+		{Kind: patch.ChangeKindDeleteNode, NodeID: t.NodeID{Patch: hashes[0], Index: 99}},
+	})
 	reg, _ := envelope.NewRegistry(envelope.CBORV1{})
 	badFramed, err := reg.Encode(envelope.CBORV1Name, envelope.EnvelopeV1{Patch: bad, Producer: "x"})
 	if err != nil {

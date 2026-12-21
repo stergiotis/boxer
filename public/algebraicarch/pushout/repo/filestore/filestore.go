@@ -11,22 +11,25 @@
 // Durability discipline: envelope files and the snapshot are written to
 // a temp file in the destination directory, fsynced, renamed into
 // place, and the directory fsynced (atomic replace). Log appends use
-// O_APPEND + fsync; LoadApplied drops a torn trailing line — the engine
-// never acknowledged that append. ReplaceApplied rewrites the whole log
-// atomically via the same temp+rename path, and so does UpdateRetention:
-// the ledger is one file, so a delta is folded into the set in memory
-// and the file replaced — the whole-value write is this store's
-// implementation choice, not the seam's contract (ADR-0221).
+// O_APPEND + fsync; Open repairs a last line that lacks its newline: part of a
+// hash is cut off, a whole one kept. After a log write that failed but may
+// have landed, the store refuses further ones (repo.ErrReopen).
+// ReplaceApplied rewrites the whole log atomically via the same temp+rename
+// path, and so does UpdateRetention: the ledger is one file, so a delta is
+// folded into the set in memory and the file replaced — the whole-value write
+// is this store's implementation choice, not the seam's contract (ADR-0221).
 //
 // The layout stays human-debuggable on purpose: envelopes are framed
 // cbor1 by default and the applied log is a text file.
 package filestore
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"iter"
 	"os"
@@ -57,13 +60,19 @@ type Store struct {
 	// releases it automatically (no stale lock to clean up after a crash).
 	// nil on platforms without advisory locking.
 	lockFile *os.File
+	// logErr is the failed log write after which the log on disk may hold
+	// what the caller was told failed; log writes are refused from then on.
+	logErr error
+	// syncLog makes an append to the log durable; tests make it fail.
+	syncLog func(f *os.File) error
 }
 
 var _ repo.StorageI = (*Store)(nil)
 
 // Open creates (if needed) and opens a store rooted at dir. It takes an
 // advisory inter-process lock on dir; a second Open against a root a live
-// process already holds fails with ErrLocked.
+// process already holds fails with ErrLocked. An applied log a crash cut short
+// is repaired here (repairLog), before anything can follow it.
 func Open(dir string) (st *Store, err error) {
 	if err = os.MkdirAll(filepath.Join(dir, "changes"), 0o755); err != nil {
 		err = eh.Errorf("create store layout: %w", err)
@@ -74,7 +83,57 @@ func Open(dir string) (st *Store, err error) {
 		err = lerr
 		return
 	}
-	st = &Store{root: dir, lockFile: lockFile}
+	opened := &Store{root: dir, lockFile: lockFile, syncLog: (*os.File).Sync}
+	if err = opened.repairLog(); err != nil {
+		_ = opened.Close()
+		return
+	}
+	st = opened
+	return
+}
+
+// repairLog leaves an applied log that ends in a newline, creating an empty
+// one in a fresh store, and makes the store's layout durable. A last line
+// without its newline was never acknowledged: a whole hash is completed, a
+// part of one is cut off.
+func (inst *Store) repairLog() (err error) {
+	f, err := os.OpenFile(inst.appliedPath(), os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return eh.Errorf("open applied log: %w", err)
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = eh.Errorf("close applied log: %w", cerr)
+		}
+	}()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return eh.Errorf("read applied log: %w", err)
+	}
+	whole := bytes.LastIndexByte(data, '\n') + 1
+	if tail := data[whole:]; len(tail) > 0 {
+		var h t.PatchHash
+		if h.UnmarshalText(tail) == nil {
+			_, err = f.WriteAt([]byte{'\n'}, int64(len(data)))
+		} else {
+			err = f.Truncate(int64(whole))
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		if err != nil {
+			return eh.Errorf("repair applied log: %w", err)
+		}
+	}
+	for _, dir := range []string{filepath.Join(inst.root, "changes"), inst.root} {
+		if err = syncDir(dir); err != nil {
+			return
+		}
+	}
+	// A parent this process may not list was not created by it either.
+	if err = syncDir(filepath.Dir(inst.root)); errors.Is(err, fs.ErrPermission) {
+		err = nil
+	}
 	return
 }
 
@@ -100,7 +159,13 @@ func writeAtomic(path string, data []byte) (err error) {
 // fsync, for a batch that syncs each directory once at the end.
 func writeAtomicNoDirSync(path string, data []byte) (err error) {
 	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0o755); err != nil {
+	switch err = os.Mkdir(dir, 0o755); {
+	case err == nil:
+		if err = syncDir(filepath.Dir(dir)); err != nil {
+			_ = os.Remove(dir) // so that a retry syncs again
+			return
+		}
+	case !errors.Is(err, fs.ErrExist):
 		return eh.Errorf("mkdir: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
@@ -198,92 +263,73 @@ func (inst *Store) GetEnvelope(ctx context.Context, h t.PatchHash) (framed []byt
 	return
 }
 
-func (inst *Store) HasEnvelope(ctx context.Context, h t.PatchHash) (ok bool, err error) {
-	_, serr := os.Stat(inst.envelopePath(h))
-	switch {
-	case serr == nil:
-		ok = true
-	case errors.Is(serr, fs.ErrNotExist):
-	default:
-		err = eb.Build().Stringer("patchHash", h).Errorf("stat envelope: %w", serr)
-	}
-	return
-}
-
 func (inst *Store) AppendApplied(ctx context.Context, h t.PatchHash) (err error) {
-	f, oerr := os.OpenFile(inst.appliedPath(), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
-	if oerr != nil {
-		err = eh.Errorf("open applied log: %w", oerr)
-		return
-	}
-	_, werr := f.WriteString(hex.EncodeToString(h[:]) + "\n")
-	serr := f.Sync()
-	cerr := f.Close()
-	if werr != nil {
-		err = eh.Errorf("append applied log: %w", werr)
-		return
-	}
-	if serr != nil {
-		err = eh.Errorf("fsync applied log: %w", serr)
-		return
-	}
-	if cerr != nil {
-		err = eh.Errorf("close applied log: %w", cerr)
-	}
-	return
+	return inst.AppendAppliedBatch(ctx, []t.PatchHash{h})
 }
 
 // AppendAppliedBatch is one O_APPEND write and one fsync for the whole
-// batch. A crash mid-write leaves a prefix
-// of whole lines plus at most one torn line, which LoadApplied drops.
+// batch. A crash mid-write leaves a prefix of whole lines plus at most one
+// torn line, which Open repairs.
 func (inst *Store) AppendAppliedBatch(ctx context.Context, hs []t.PatchHash) (err error) {
 	if len(hs) == 0 {
 		return
 	}
-	f, oerr := os.OpenFile(inst.appliedPath(), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err = inst.checkLog(); err != nil {
+		return
+	}
+	f, oerr := os.OpenFile(inst.appliedPath(), os.O_WRONLY|os.O_APPEND, 0o644)
 	if oerr != nil {
 		err = eh.Errorf("open applied log: %w", oerr)
 		return
 	}
-	var sb strings.Builder
-	sb.Grow(len(hs) * 65)
-	for _, h := range hs {
-		sb.WriteString(hex.EncodeToString(h[:]))
-		sb.WriteByte('\n')
-	}
-	_, werr := f.WriteString(sb.String())
-	serr := f.Sync()
+	_, werr := f.Write(logLines(hs))
+	serr := inst.syncLog(f)
 	cerr := f.Close()
-	if werr != nil {
-		err = eh.Errorf("append applied log: %w", werr)
-		return
-	}
-	if serr != nil {
-		err = eh.Errorf("fsync applied log: %w", serr)
-		return
-	}
-	if cerr != nil {
-		err = eh.Errorf("close applied log: %w", cerr)
+	if err = errors.Join(werr, serr, cerr); err != nil {
+		err = inst.logFailed(err)
 	}
 	return
 }
 
 func (inst *Store) ReplaceApplied(ctx context.Context, hs []t.PatchHash) (err error) {
-	var sb strings.Builder
-	for _, h := range hs {
-		sb.WriteString(hex.EncodeToString(h[:]))
-		sb.WriteByte('\n')
+	if err = inst.checkLog(); err != nil {
+		return
 	}
-	err = writeAtomic(inst.appliedPath(), []byte(sb.String()))
+	if err = writeAtomicNoDirSync(inst.appliedPath(), logLines(hs)); err != nil {
+		return // the old log is still in place
+	}
+	if err = syncDir(inst.root); err != nil {
+		err = inst.logFailed(err)
+	}
 	return
+}
+
+func logLines(hs []t.PatchHash) (lines []byte) {
+	lines = make([]byte, 0, len(hs)*65)
+	for _, h := range hs {
+		lines = hex.AppendEncode(lines, h[:])
+		lines = append(lines, '\n')
+	}
+	return
+}
+
+func (inst *Store) checkLog() (err error) {
+	if inst.logErr != nil {
+		err = eh.Errorf("%w: %w", repo.ErrReopen, inst.logErr)
+	}
+	return
+}
+
+// logFailed records a log write that failed after it may have reached the
+// disk, so that later ones are refused.
+func (inst *Store) logFailed(cause error) error {
+	inst.logErr = cause
+	return eh.Errorf("write applied log: %w", cause)
 }
 
 func (inst *Store) LoadApplied(ctx context.Context) (hs []t.PatchHash, err error) {
 	data, rerr := os.ReadFile(inst.appliedPath())
 	if rerr != nil {
-		if errors.Is(rerr, fs.ErrNotExist) {
-			return // fresh store: empty log
-		}
 		err = eh.Errorf("read applied log: %w", rerr)
 		return
 	}
@@ -294,11 +340,6 @@ func (inst *Store) LoadApplied(ctx context.Context) (hs []t.PatchHash, err error
 		}
 		var h t.PatchHash
 		if uerr := h.UnmarshalText([]byte(line)); uerr != nil {
-			if i == len(lines)-1 {
-				// Torn trailing append from a crash mid-write: the
-				// engine never acknowledged it; drop silently.
-				break
-			}
 			err = eb.Build().Int("line", i+1).Errorf("applied log line is malformed: %w", uerr)
 			return
 		}
@@ -338,7 +379,7 @@ func (inst *Store) LoadSnapshot(ctx context.Context) (snap repo.Snapshot, ok boo
 	}
 	rest := data[len(snapshotMagic):]
 	n, used := binary.Uvarint(rest)
-	if used <= 0 || uint64(len(rest)-used) < n*32 {
+	if used <= 0 || n > uint64(len(rest)-used)/32 {
 		err = eh.Errorf("snapshot file applied-list truncated")
 		return
 	}

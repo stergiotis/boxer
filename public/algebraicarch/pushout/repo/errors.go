@@ -33,6 +33,10 @@ var (
 	// or by Options.Retention — Unrecord over a store without
 	// ReplaceApplied, Sweep under RetentionNone.
 	ErrUnsupported = errors.New("verb not supported by this store or retention mode")
+	// ErrReopen: the store refuses a log write because an earlier one failed
+	// and may have landed; only a new Open reads which. StorageI
+	// implementations wrap this sentinel.
+	ErrReopen = errors.New("an earlier write to the applied log failed; reopen the store")
 	// ErrCapability: Open refused because Options.Retention needs a
 	// capability the store does not declare; the message names it.
 	ErrCapability = errors.New("store lacks a capability the retention mode requires")

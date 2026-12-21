@@ -182,8 +182,14 @@ func AllCapabilities() Capabilities {
 //     the yielded Framed slices are the caller's to keep.
 //   - AppendApplied appends one hash to the log and is durable when it
 //     returns. LoadApplied returns the appended hashes in order; an
-//     interrupted trailing append (torn tail) is silently dropped — the
-//     engine never acknowledged that operation.
+//     interrupted trailing append (torn tail) is silently dropped, or
+//     kept when all of it arrived — the engine never acknowledged that
+//     operation. An append after one that
+//     was interrupted must not damage either.
+//   - After a log write (AppendApplied, AppendAppliedBatch,
+//     ReplaceApplied) that failed but may have landed, the store refuses
+//     further log writes with ErrReopen until it is opened again: a retry
+//     could list a patch twice.
 //   - AppendAppliedBatch has the contract of consecutive AppendApplied
 //     calls: durable when it returns, and a crash mid-batch may persist a
 //     proper prefix. The engine hands over batches in dependency order
@@ -211,13 +217,12 @@ func AllCapabilities() Capabilities {
 //     same location.
 //   - Methods are called under the engine's locks; implementations need
 //     not add their own ordering guarantees beyond per-call atomicity,
-//     but must be safe for concurrent READS (Get/Load/Has).
+//     but must be safe for concurrent READS (Get/Load).
 type StorageI interface {
 	PutEnvelope(ctx context.Context, h t.PatchHash, framed []byte) error
 	PutEnvelopes(ctx context.Context, envs []Envelope) error
 	GetEnvelope(ctx context.Context, h t.PatchHash) ([]byte, error)
 	LoadEnvelopes(ctx context.Context, hs []t.PatchHash) iter.Seq2[Envelope, error]
-	HasEnvelope(ctx context.Context, h t.PatchHash) (bool, error)
 
 	AppendApplied(ctx context.Context, h t.PatchHash) error
 	AppendAppliedBatch(ctx context.Context, hs []t.PatchHash) error
