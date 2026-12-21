@@ -2456,7 +2456,11 @@ func (inst *ChartDriver) foldGrid(rec arrow.RecordBatch, schema *arrow.Schema, k
 func (inst *ChartDriver) staticWarning() string {
 	var parts []string
 	if inst.labelsLeft > 0 && inst.reading == chartReadingLanes {
-		parts = append(parts, fmt.Sprintf("%s point labels omitted for space", humanize.Comma(int64(inst.labelsLeft))))
+		noun := "labels"
+		if inst.labelsLeft == 1 {
+			noun = "label"
+		}
+		parts = append(parts, fmt.Sprintf("%s point %s omitted for space", humanize.Comma(int64(inst.labelsLeft)), noun))
 	}
 	if inst.droppedSeries > 0 {
 		parts = append(parts, fmt.Sprintf("%d more series not shown (cap %d)", inst.droppedSeries, chartMaxSeries))
