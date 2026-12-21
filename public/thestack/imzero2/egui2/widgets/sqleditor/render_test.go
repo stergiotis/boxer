@@ -54,10 +54,11 @@ func TestRenderPaneHeadless(t *testing.T) {
 	ids := c.NewWidgetIdStack()
 	var st PaneState
 	res := sqlcomplete.Result{
-		Items:  []sqlcomplete.Item{{Text: "SysMem", Insert: "SysMem"}, {Text: "SysCPU", Insert: "SysCPU"}},
-		Prefix: []int{0},
+		Items:   []sqlcomplete.Item{{Text: "SysMem", Insert: "SysMem"}, {Text: "SysCPU", Insert: "SysCPU"}},
+		Matches: []int{0},
+		Typed:   "SysM",
 	}
-	out := RenderPane(PaneInput{Ids: ids, ScopeKey: "p", State: &st, Result: res, Typed: "Sys", CaretAtPartialEnd: true, Heading: "kind"})
+	out := RenderPane(PaneInput{Ids: ids, ScopeKey: "p", State: &st, Result: res, Heading: "kind"})
 	require.NoError(t, out.Err)
 	require.False(t, out.Accepted)
 	require.Len(t, st.rows, 2, "a small domain shows whole")

@@ -63,7 +63,7 @@ window's first frame.
 | `get_canonical` | query | one leeway row's content digest, wire fingerprint and the CBOR items both are taken over | the result is not leeway-shaped; the row did not read as leeway; the row is longer than the byte bound |
 | `get_schema` | query | the Schema pane's reading of the result it is fed: sections, membership channels, value columns, handles and canonical types | the pane is not fed a result |
 | `list_glosses` | query | the glosses a column can render through, with their parameters and the spellings that declare them | never, once mounted |
-| `complete_sql` | query | what may stand at a byte offset of a statement, as the Completion pane would offer | the offset is past the statement; listings no pane has probed yet are named under *not_ready* rather than refused |
+| `complete_sql` | query | what may stand at a byte offset of a statement, as the editor's completion would offer: the candidates the typed text matches, best first, and the token one of them replaces | the offset is past the statement; listings no pane has probed yet are named under *not_ready* rather than refused |
 | `list_snippets` | query | the snippet libraries' worked queries, or those matching words | no snippet library is registered |
 | `read_snippet` | query | one snippet: what it does and its SQL | the snippet is not in a library |
 | `list_functions` | query | the functions boxer adds to a query in play: server UDFs, client macros, host functions, where each runs and whether the endpoint has it | never, once mounted |

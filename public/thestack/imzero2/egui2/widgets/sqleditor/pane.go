@@ -3,10 +3,12 @@ package sqleditor
 // The completion pane (ADR-0190 §SD8): a table showing the domain at the
 // caret, with the match state rendered on the rows.
 //
-// It is not a popup. It takes no input focus and captures no key, so its rows
+// It is the reference view, beside the list at the caret ([Completion],
+// ADR-0432): where the list shows what the typed letters match, the pane
+// shows what the position takes — a small domain whole, with every column the
+// candidates carry. It takes no input focus and captures no key, so its rows
 // are ordinary widgets that the headless tree driver can assert (ADR-0154) and
-// that a click completes. What a popup buys — fewer keystrokes to a long name —
-// is one captured key later (§SD10), and it does not need the pane to change.
+// that a click completes.
 //
 // The pane lives beside the editor rather than inside it because an embedder
 // docks it: play puts it next to the Docs pane, and an embedder without a dock
@@ -93,12 +95,6 @@ type PaneInput struct {
 	// Width is the pane's measured width, used to give the doc column what is
 	// left. Zero leaves every column at its floor.
 	Width float32
-	// CaretAtPartialEnd gates the click: a suffix insert is only valid when
-	// the caret sits at the end of the token being completed. When false the
-	// rows render as reference and no click completes.
-	CaretAtPartialEnd bool
-	// Typed is what has been typed at the caret, for computing the suffix.
-	Typed string
 }
 
 // PaneState is the host-owned state of one completion pane: the table's view
@@ -111,7 +107,9 @@ type PaneState struct {
 }
 
 type paneRow struct {
-	item  sqlcomplete.Item
+	item sqlcomplete.Item
+	// index is the candidate's place in the result's Items.
+	index int
 	exact bool
 	match bool
 }
@@ -119,14 +117,12 @@ type paneRow struct {
 // PaneResult is what one [RenderPane] reports.
 type PaneResult struct {
 	// Accepted is true on the frame a row in the match state was clicked;
-	// Item is that row's candidate and Suffix the candidate minus what has
-	// already been typed — what `TextEditFluid.InsertAtCursor` splices at the
-	// caret (§SD10). Suffix is empty when the candidate is already fully
-	// typed, and Accepted is still reported, so an embedder can treat a click
-	// on the exact row as a confirmation.
+	// Item is that row's candidate and Edit what writes it over the token
+	// under the caret (ADR-0432 §SD3) — apply it with [Editor.Replace], next
+	// frame and before that frame's render.
 	Accepted bool
 	Item     sqlcomplete.Item
-	Suffix   string
+	Edit     sqlcomplete.Edit
 	// Err is set when the pane cannot be drawn: a nil State.
 	Err error
 }
@@ -166,7 +162,7 @@ func (inst *PaneState) render(in PaneInput) (res PaneResult) {
 	}
 	inst.build(in.Result)
 	if len(inst.rows) == 0 {
-		for rt := range c.RichTextLabel("nothing here extends " + strconv.Quote(in.Typed)) {
+		for rt := range c.RichTextLabel("nothing here matches " + strconv.Quote(in.Result.Typed)) {
 			rt.Small().Weak()
 		}
 		return
@@ -215,33 +211,39 @@ func (inst *PaneState) renderSilence(res sqlcomplete.Result) {
 
 // build turns the result into this frame's rows.
 //
-// A domain small enough to show whole shows whole, with the matching rows
-// marked; a large one is filtered to the matches, because scrolling 597 time
-// zones to find the highlighted one is not a glance.
+// A domain small enough to show whole shows whole, in the provider's order,
+// with the matching rows marked; a large one is narrowed to the matches, best
+// first, because scrolling 597 time zones to find the highlighted one is not
+// a glance.
 func (inst *PaneState) build(res sqlcomplete.Result) {
-	whole := len(res.Items) <= PaneWholeDomainMax
-	inMatch := make(map[int]struct{}, len(res.Prefix))
-	for _, i := range res.Prefix {
-		inMatch[i] = struct{}{}
-	}
-
 	inst.rows = inst.rows[:0]
 	inst.built.Labels = inst.built.Labels[:0]
 	inst.built.Parents = inst.built.Parents[:0]
 	inst.built.Keys = inst.built.Keys[:0]
-	for i := range res.Items {
-		_, matched := inMatch[i]
-		if !whole && !matched && i != res.Exact {
-			continue
-		}
+	add := func(i int, matched bool) {
 		inst.rows = append(inst.rows, paneRow{
 			item:  res.Items[i],
+			index: i,
 			exact: i == res.Exact,
 			match: matched,
 		})
 		inst.built.Labels = append(inst.built.Labels, res.Items[i].Text)
 		inst.built.Parents = append(inst.built.Parents, -1)
 		inst.built.Keys = append(inst.built.Keys, res.Items[i].Text)
+	}
+	if len(res.Items) > PaneWholeDomainMax {
+		for _, i := range res.Matches {
+			add(i, true)
+		}
+		return
+	}
+	inMatch := make(map[int]struct{}, len(res.Matches))
+	for _, i := range res.Matches {
+		inMatch[i] = struct{}{}
+	}
+	for i := range res.Items {
+		_, matched := inMatch[i]
+		add(i, matched)
 	}
 }
 
@@ -257,28 +259,27 @@ func (inst *PaneState) row(node int32) *paneRow {
 // The Frame is unconditional and only its stroke varies: c.Frame derives a
 // stacked id scope, so a frame that appears and disappears XORs every inner
 // widget's id in and out, and egui keys per-widget state by id. A click on a
-// matching row, when the caret allows one, is reported into res.
+// matching row is reported into res.
 func (inst *PaneState) renderNameCell(in PaneInput, r tree.Row, res *PaneResult) {
 	row := inst.row(r.Node)
 	if row == nil {
 		return
 	}
-	accept := in.CaretAtPartialEnd
 	stroke := float32(0)
 	col := paneMatchStroke
 	switch {
 	case row.exact:
 		stroke, col = 1, paneExactStroke
-	case row.match && in.Typed != "":
+	case row.match && in.Result.Typed != "":
 		stroke = 1
 	}
 	for range c.IdScope(in.Ids.PrepareSeq(uint64(r.Node))) {
-		inst.renderNameCellBody(in, row, stroke, col, accept, res)
+		inst.renderNameCellBody(in, row, stroke, col, res)
 	}
 }
 
 // renderNameCellBody is renderNameCell inside the row's own scope.
-func (inst *PaneState) renderNameCellBody(in PaneInput, row *paneRow, stroke float32, col color.Color, accept bool, res *PaneResult) {
+func (inst *PaneState) renderNameCellBody(in PaneInput, row *paneRow, stroke float32, col color.Color, res *PaneResult) {
 	f := c.Frame(in.Ids.PrepareStr("row"))
 	if stroke > 0 {
 		f = f.Stroke(stroke, col)
@@ -289,7 +290,7 @@ func (inst *PaneState) renderNameCellBody(in PaneInput, row *paneRow, stroke flo
 				c.LabelAtoms(c.Atoms().BeginRichText(row.item.Text).Monospace().End().Keep()).
 					Selectable(false).Truncate().Send()
 			}
-			if !accept || !row.match {
+			if !row.match {
 				continue
 			}
 			// A Phosphor glyph, not a bare `↵`: an affordance's glyph must
@@ -302,7 +303,9 @@ func (inst *PaneState) renderNameCellBody(in PaneInput, row *paneRow, stroke flo
 			// selection outline ([tree.Column.Cell]'s height budget).
 			if c.Button(in.Ids.PrepareStr("insert"),
 				c.Atoms().Text(icons.PhArrowElbowDownLeft).Keep()).Small().SendResp().HasPrimaryClicked() {
-				res.Accepted, res.Item, res.Suffix = true, row.item, strings.TrimPrefix(row.item.Insert, in.Typed)
+				if e, ok := in.Result.Accept(row.index); ok {
+					res.Accepted, res.Item, res.Edit = true, row.item, e
+				}
 			}
 		}
 	}
@@ -360,6 +363,9 @@ func PaneHeading(res sqlcomplete.Result) (s string) {
 	}
 	if res.Domain.Kind != 0 {
 		return res.Domain.Kind.String()
+	}
+	if res.Keywords {
+		return "keyword"
 	}
 	return "at the caret"
 }

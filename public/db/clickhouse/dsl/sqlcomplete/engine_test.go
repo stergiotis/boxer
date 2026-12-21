@@ -120,7 +120,7 @@ func TestCompleteDrivingCases(t *testing.T) {
 		},
 		{
 			buf:  `SELECT LW_COMPONENT('Sys|`,
-			want: []string{"SysCPU", "SysMem"}, match: sqlcomplete.MatchPrefix,
+			want: []string{"SysCPU", "SysMem"}, match: sqlcomplete.MatchPartial,
 		},
 		{
 			buf:  `SELECT LW_COMPONENT('SysMem|`,
@@ -140,7 +140,7 @@ func TestCompleteDrivingCases(t *testing.T) {
 		{
 			buf:   `SELECT tupleElement(LW_COMPONENT('SysMem'), 'Tot|`,
 			want:  []string{"Id", "Ts", "TotalBytes", "TotalPercent", "FreeBytes"},
-			match: sqlcomplete.MatchPrefix,
+			match: sqlcomplete.MatchPartial,
 		},
 		{
 			buf:   `SELECT tupleElement(LW_COMPONENT('SysMem'), 'TotalBytes|`,
@@ -197,18 +197,20 @@ func TestCompleteIsSilentWithAReason(t *testing.T) {
 	e := testEngine(t)
 	cases := []struct{ buf, contains string }{
 		{`SELECT LW_GET('symbol', '|`, "waiting for the endpoint"},
-		{`SELECT nosuchfn('|`, "no signature"},
+		{`SELECT nosuchfn('|`, "a string literal"},
+		{`SELECT x WHERE y = 'ab|'`, "a string literal"},
 		{`SELECT gloss(x, 'gloss/nope', '|`, "no gloss key is available"},
-		{`SELECT LW_COMPONENT('SysMem'), |`, "nothing here answers expression"},
 		{`SELECT CAST(x AS |`, "keyword-syntax call"},
 		{`SELECT tupleElement(nosuch, '|`, "nothing here can type"},
 		{`SELECT tupleElement(42, '|`, "has no named elements"},
-		{`SELECT tupleElement(|`, "nothing here answers expression"},
 		{`SELECT m.|`, "needs the statement's scope"},
 		{`SELECT LW_COMPONENT('SysMem').|`, "not accepted by this build's pipeline yet"},
 		{`SELECT a FROM |`, "nothing here answers table"},
-		{`SELECT | FROM t`, "nothing here answers expression"},
 		{`SELECT x SETTINGS |`, "nothing here answers setting"},
+		{`SELECT LW_COMPONENT('SysMem'|`, "already written"},
+		{`SELECT LW_COMPONENT('SysMem' |)`, "already written"},
+		{`SELECT a AS |`, "a name of your own"},
+		{`SELECT a AS to|`, "a name of your own"},
 	}
 	for _, c := range cases {
 		t.Run(c.buf, func(t *testing.T) {
@@ -237,8 +239,8 @@ func TestNamedTupleAccessGate(t *testing.T) {
 	res := e.Complete(req(t, `SELECT LW_COMPONENT('SysMem').Tot|`))
 	require.Empty(t, res.Silent)
 	assert.Equal(t, []string{"Id", "Ts", "TotalBytes", "TotalPercent", "FreeBytes"}, texts(res))
-	assert.Equal(t, sqlcomplete.MatchPrefix, res.Match)
-	assert.Equal(t, []int{2, 3}, res.Prefix, "TotalBytes and TotalPercent extend Tot")
+	assert.Equal(t, sqlcomplete.MatchPartial, res.Match)
+	assert.Equal(t, []int{2, 3}, res.Matches, "TotalBytes and TotalPercent extend Tot")
 }
 
 // The Insert spelling carries quotes exactly when the position takes a literal
@@ -281,7 +283,7 @@ func TestBuiltinSignaturesAnswer(t *testing.T) {
 	res := e.Complete(req(t, `SELECT toDateTime(ts, 'UT|`))
 	require.Empty(t, res.Silent)
 	assert.Equal(t, []string{"UTC", "Europe/Zurich"}, texts(res))
-	assert.Equal(t, sqlcomplete.MatchPrefix, res.Match)
+	assert.Equal(t, sqlcomplete.MatchPartial, res.Match)
 }
 
 // Every roster parameter with a closed domain must be answerable at its own
@@ -367,50 +369,5 @@ func TestValidate(t *testing.T) {
 
 	t.Run("nothing to say about an empty statement", func(t *testing.T) {
 		assert.Empty(t, e.Validate("", nil, -1))
-	})
-}
-
-// Tab is shell-style: the unique match's suffix, or the longest common prefix
-// of several, and nothing when they agree on no more (§SD10).
-func TestTabCompletion(t *testing.T) {
-	e := testEngine(t)
-
-	t.Run("a unique match completes", func(t *testing.T) {
-		res := e.Complete(req(t, `SELECT LW_COMPONENT('SysM|`))
-		suffix, ok := res.TabCompletion("SysM")
-		require.True(t, ok)
-		assert.Equal(t, "em", suffix)
-	})
-
-	t.Run("several extend to what they agree on", func(t *testing.T) {
-		res := e.Complete(req(t, `SELECT LW_COMPONENT('S|`))
-		suffix, ok := res.TabCompletion("S")
-		require.True(t, ok)
-		assert.Equal(t, "ys", suffix, "SysCPU and SysMem agree on Sys")
-	})
-
-	t.Run("nothing more to agree on", func(t *testing.T) {
-		res := e.Complete(req(t, `SELECT LW_COMPONENT('Sys|`))
-		_, ok := res.TabCompletion("Sys")
-		assert.False(t, ok)
-	})
-
-	t.Run("a fully typed candidate adds nothing", func(t *testing.T) {
-		res := e.Complete(req(t, `SELECT LW_COMPONENT('SysMem|`))
-		_, ok := res.TabCompletion("SysMem")
-		assert.False(t, ok)
-	})
-
-	t.Run("no candidates at all", func(t *testing.T) {
-		res := e.Complete(req(t, `SELECT nosuchfn('a|`))
-		_, ok := res.TabCompletion("a")
-		assert.False(t, ok)
-	})
-
-	t.Run("a field list completes the same way", func(t *testing.T) {
-		res := e.Complete(req(t, `SELECT tupleElement(LW_COMPONENT('SysMem'), 'Tot|`))
-		suffix, ok := res.TabCompletion("Tot")
-		require.True(t, ok)
-		assert.Equal(t, "al", suffix, "TotalBytes and TotalPercent agree on Total")
 	})
 }

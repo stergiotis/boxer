@@ -1297,6 +1297,19 @@ body may lay out in is shifted by the scroll offset, and the clip rect is
 what shows. It is read, not a resource of its own: a window moved or
 resized changes it without moving `panes`.
 
+### 2026-12-21 — `complete_sql` matches loosely and ranks
+
+`complete_sql` (version 2) answers as the editor's completion does after
+[ADR-0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md).
+Its candidates are those the typed text matches — by prefix, by the starts of
+a name's words or by its letters in order, case ignored — best first, where
+they were the candidates extending it. `Match` says `partial` where it said
+`prefix`. `Replace` is the token a candidate replaces whole, and a candidate's
+`Insert` is what to write there. `Keywords` is true where only a keyword fits,
+and keyword candidates carry the kind `keyword`. An expression position whose
+table's columns no pane has listed is answered without them, the listing
+named in `NotReady`, where it was not answered.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the contract this catalog serves.

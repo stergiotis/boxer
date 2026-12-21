@@ -8,6 +8,9 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlcomplete"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlvocab"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/clickhouse/componentsql"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sqleditor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,8 +60,8 @@ func TestCompletionAnswersTheDrivingCases(t *testing.T) {
 	assert.Equal(t, sqlvocab.DomainComponentKind, kinds.Domain.Kind)
 
 	prefix := completeAt(t, e, `SELECT LW_COMPONENT('Sys|`)
-	assert.Equal(t, sqlcomplete.MatchPrefix, prefix.Match)
-	assert.NotEmpty(t, prefix.Prefix)
+	assert.Equal(t, sqlcomplete.MatchPartial, prefix.Match)
+	assert.NotEmpty(t, prefix.Matches)
 
 	exact := completeAt(t, e, `SELECT LW_COMPONENT('SysMem|`)
 	assert.Equal(t, sqlcomplete.MatchExact, exact.Match)
@@ -153,9 +156,9 @@ func TestResolvedTokenSection(t *testing.T) {
 	assert.Equal(t, uint32(22), sec.Start)
 	assert.Equal(t, uint32(28), sec.Stop)
 
-	app.completion.result.Match = sqlcomplete.MatchPrefix
+	app.completion.result.Match = sqlcomplete.MatchPartial
 	_, ok = app.resolvedTokenSection()
-	assert.False(t, ok, "a prefix match is not a claim that the token resolves")
+	assert.False(t, ok, "a partial match is not a claim that the token resolves")
 
 	// A range left over from a longer buffer is dropped rather than clamped:
 	// an underline in the wrong place is worse than none.
@@ -183,8 +186,7 @@ func TestRefreshCompletionUsesTheEditorsSite(t *testing.T) {
 	ed.SetCaretForTest(n)
 	app.refreshCompletion(ed.Bind(sqleditor.Frame{Value: &buf}))
 
-	assert.Equal(t, "Sys", app.completion.typed)
-	assert.True(t, app.completion.atEnd)
+	assert.Equal(t, "Sys", app.completion.result.Typed)
 	assert.Contains(t, completionTexts(app.completion.result), "SysMem")
 }
 
@@ -218,29 +220,88 @@ func TestCompletionFindingSections(t *testing.T) {
 	assert.Empty(t, app.completionFindingSections())
 }
 
-// The Tab gate (ADR-0190 §SD10): the key is only taken when it would insert
-// something, so Tab means a tab character the rest of the time.
-func TestCompletionWantsTab(t *testing.T) {
+// The list at the caret through play's own wiring (ADR-0432): typing opens
+// it, the keys it asked for drive it, and an accepted candidate is written
+// over the token in the buffer the editor is bound to.
+func TestCompletionListAcceptsIntoTheBuffer(t *testing.T) {
+	componentsql.Default.Reset()
+	t.Cleanup(componentsql.Default.Reset)
+	require.NoError(t, RegisterComponents(componentsql.Default))
+	require.NoError(t, RegisterVocabulary(sqlvocab.Default))
+	t.Cleanup(sqlvocab.Default.Reset)
+
+	t.Cleanup(egui2test.Install())
 	app := tabsTestApp()
-	st := &app.completion
-
-	assert.False(t, app.completionWantsTab(), "nothing to complete")
-
-	st.result = sqlcomplete.Result{
-		Items:  []sqlcomplete.Item{{Text: "SysMem", Insert: "SysMem"}, {Text: "SysCPU", Insert: "SysCPU"}},
-		Prefix: []int{0, 1},
-		Exact:  -1,
+	app.editor = sqleditor.New(c.NewWidgetIdStack(), "t")
+	// One render gives the text field its handle; the person then holds the
+	// keyboard focus in it, which is what lets typing open the list.
+	first, _ := app.sqlEditorFrame(4, "")
+	app.editor.Bind(first)
+	app.editor.Render(sqleditor.Decoration{})
+	c.CurrentApplicationState.StateManager.ScriptResponse(app.editor.TextHandle(), c.HasFocusResponseFlags)
+	// frame is renderSqlEditor's sequence without the drawing; typed is the
+	// buffer as the person's typing left it, and keys what the editor
+	// captured last frame.
+	frame := func(typed string, keys ...c.CapturedKey) {
+		app.sql = typed
+		app.editor.SetCaretForTest(uint64(len([]rune(typed))))
+		f, _ := app.sqlEditorFrame(4, "")
+		res := app.editor.Bind(f)
+		res.Keys = keys
+		app.refreshCompletion(res)
+		if app.advanceCompletion(res) {
+			f, _ = app.sqlEditorFrame(4, "")
+			res = app.editor.Bind(f)
+			app.refreshCompletion(res)
+			app.advanceCompletion(res)
+		}
 	}
-	st.typed = "S"
-	st.atEnd = true
-	assert.True(t, app.completionWantsTab(), "the two agree on Sys")
+	list := app.completionList()
 
-	st.typed = "Sys"
-	assert.False(t, app.completionWantsTab(), "they agree on nothing more")
+	frame("SELECT LW_COMPONENT(")
+	require.False(t, list.Open(), "the first frame only learns the buffer")
+	frame("SELECT LW_COMPONENT('")
+	require.True(t, list.Open(), "a literal argument's vocabulary opens with the quote")
+	capture := list.Capture()
+	assert.True(t, capture.Tab)
+	assert.False(t, capture.Keys.Has(keycodes.Enter), "nothing typed: Enter stays a line break")
 
-	st.typed = "S"
-	st.atEnd = false
-	assert.False(t, app.completionWantsTab(), "a suffix insert needs the caret at the end")
+	frame("SELECT LW_COMPONENT('sm")
+	require.True(t, list.Open())
+	i, ok := list.Selected()
+	require.True(t, ok)
+	assert.Equal(t, "SysMem", app.completion.result.Items[i].Text, "sm reaches SysMem by its word starts")
+	assert.True(t, list.Capture().Keys.Has(keycodes.Enter))
+
+	frame("SELECT LW_COMPONENT('sm", c.CapturedKey{Code: keycodes.Enter, Edges: 1})
+	assert.Equal(t, "SELECT LW_COMPONENT('SysMem'", app.sql)
+	assert.Equal(t, len(app.sql), app.completion.resultKey.caret, "the frame was bound again at the new caret")
+	assert.False(t, list.Open())
+}
+
+// A candidate clicked in the pane is applied by the next editor render, and
+// only to the buffer it was offered for.
+func TestCompletionPaneEditIsAppliedOnce(t *testing.T) {
+	app := tabsTestApp()
+	app.editor = sqleditor.New(nil, "t")
+	app.sql = "SELECT tot"
+	app.editor.SetCaretForTest(uint64(len(app.sql)))
+	f, _ := app.sqlEditorFrame(4, "")
+	res := app.editor.Bind(f)
+	app.completion.resultKey.buffer = res.Buffer
+
+	edit := sqlcomplete.Edit{Range: highlight.Range{Start: 7, Stop: 10}, Text: "total", Caret: 12}
+	app.completion.paneEdit, app.completion.paneEditOk = edit, true
+	require.True(t, app.advanceCompletion(res))
+	assert.Equal(t, "SELECT total", app.sql)
+	assert.False(t, app.completion.paneEditOk)
+
+	// The buffer moved on between the click and the render: nothing is done.
+	app.completion.paneEdit, app.completion.paneEditOk = edit, true
+	app.completion.resultKey.buffer = "SELECT something else"
+	f, _ = app.sqlEditorFrame(4, "")
+	assert.False(t, app.advanceCompletion(app.editor.Bind(f)))
+	assert.Equal(t, "SELECT total", app.sql)
 }
 
 // TestCompareFoldMatchesLoweringBothSides pins the claim compareFold is written
@@ -327,5 +388,5 @@ func TestRefreshCompletionMemoIsPerRequest(t *testing.T) {
 	ed.SetCaretForTest(uint64(len([]rune(buf))) - 1)
 	app.refreshCompletion(ed.Bind(sqleditor.Frame{Value: &buf}))
 	assert.NotEqual(t, key, app.completion.resultKey)
-	assert.Equal(t, "Sy", app.completion.typed)
+	assert.Equal(t, "Sy", app.completion.result.Typed)
 }

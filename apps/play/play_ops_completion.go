@@ -1,7 +1,7 @@
 package play
 
-// complete_sql and validate_sql's literal check: the Completion pane's
-// engine (ADR-0190) at an offset of a statement the caller names, rather
+// complete_sql and validate_sql's literal check: the editor's completion
+// engine (ADR-0190, ADR-0432) at an offset of a statement the caller names, rather
 // than at the person's caret. The engine here is built per call over the
 // in-process providers and over copies of what the pane's probes have
 // already landed; it never starts a probe, so an endpoint domain nothing
@@ -40,8 +40,8 @@ type CompleteArgs struct {
 // CompleteCandidate is one thing that may stand at the offset.
 type CompleteCandidate struct {
 	Text   string   `desc:"the candidate itself, unquoted"`
-	Insert string   `json:",omitzero" desc:"the spelling that names it at the offset, quoted where the position takes a literal and none is open; left out when it equals text"`
-	Kind   string   `desc:"what it is: kind, field, table, column, function, channel, aspect, gloss, gloss key, …"`
+	Insert string   `json:",omitzero" desc:"the spelling that names it at the offset, quoted where the argument takes a literal and none is open, a keyword in the statement's case; left out when it equals text"`
+	Kind   string   `desc:"what it is: kind, field, table, column, alias, function, keyword, channel, aspect, gloss, gloss key, …"`
 	Type   string   `json:",omitzero" desc:"its ClickHouse type, for a field or a column"`
 	Doc    string   `json:",omitzero" desc:"one line about it, cut at 200 bytes"`
 	Source string   `json:",omitzero" desc:"where it came from: an in-process registry, or a system table of the endpoint"`
@@ -61,12 +61,13 @@ type CompleteResult struct {
 	Callee   string `json:",omitzero" desc:"the call whose argument the offset is in"`
 	Argument int32  `json:",omitzero" desc:"the argument's position in that call, 1 for the first; 0 when the offset is not in an argument"`
 	// Typed and Replace are what an edit at the offset would replace.
-	Typed      string              `json:",omitzero" desc:"what is already typed of the token before the offset; candidates extend it"`
-	Replace    CompleteRange       `desc:"the token a candidate replaces, as a byte range of the statement"`
-	Match      string              `desc:"the token against the candidates: exact, prefix or none"`
-	Exact      string              `json:",omitzero" desc:"the candidate equal to the whole token, when there is one"`
-	Candidates []CompleteCandidate `json:",omitzero" desc:"the candidates extending what is typed, all when nothing is"`
-	Total      int32               `desc:"how many candidates extend what is typed before the bound"`
+	Typed      string              `json:",omitzero" desc:"what is already typed of the token before the offset; candidates are matched against it"`
+	Replace    CompleteRange       `desc:"the token a candidate replaces whole, as a byte range of the statement"`
+	Match      string              `desc:"the token against the candidates: exact, partial or none"`
+	Exact      string              `json:",omitzero" desc:"the candidate equal to the whole token, case included, when there is one"`
+	Keywords   bool                `json:",omitzero" desc:"true where only a keyword fits: an operator, the rest of the clause or the next clause"`
+	Candidates []CompleteCandidate `json:",omitzero" desc:"the candidates what is typed matches, best first: a prefix, then the starts of a name's words (tdt for toDateTime), then its letters in order, case ignored; all of them when nothing is typed, the statement's own names first"`
+	Total      int32               `desc:"how many candidates match what is typed, before the bound"`
 	Truncated  bool                `desc:"true when the bound of 100 cut the candidates; type more of the token to narrow them"`
 	Silent     string              `json:",omitzero" desc:"why nothing is offered"`
 	// NotReady is the endpoint half: a domain only a probe answers, which
@@ -176,23 +177,23 @@ func opsCompletionEngine(view completionOpsView, missing *notReadyLog) (e *sqlco
 		}
 		p.Expressions = func(table string) (items []sqlcomplete.Item, ready bool) {
 			if table != "" {
-				cols, ok := columns(table)
-				if !ok {
-					return nil, false
+				// As in the pane: the columns are left out and named in
+				// not_ready, the rest is answered.
+				if cols, ok := columns(table); ok {
+					items = appendNear(items, cols, sqlcomplete.NearStatement)
 				}
-				items = append(items, cols...)
 			}
 			items = append(items, vocabularyCompletionItems(cp.userDefined, cp.probed)...)
 			if cp.allFuncs != nil {
 				for name := range cp.allFuncs.IterateKeys() {
-					items = append(items, sqlcomplete.Item{Text: name, Kind: sqlcomplete.ItemFunction, Source: "on this endpoint"})
+					items = append(items, sqlcomplete.Item{Text: name, Kind: sqlcomplete.ItemFunction, Source: "on this endpoint", Near: sqlcomplete.NearEndpoint})
 				}
 			} else {
 				missing.add("the endpoint's functions")
 			}
 			// Optional, as in the pane: a server without system.completions
 			// would otherwise be reported as not ready forever.
-			items = append(items, cp.memo["combinators"]...)
+			items = appendNear(items, cp.memo["combinators"], sqlcomplete.NearEndpoint)
 			sortCompletionItems(items)
 			return items, true
 		}
@@ -203,8 +204,8 @@ func opsCompletionEngine(view completionOpsView, missing *notReadyLog) (e *sqlco
 func addCompletionOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 	// Untrusted: catalog candidates (table, column and setting names and
 	// docs) come from the endpoint's system tables.
-	appops.Query(s, app.OperationSpec{Name: opCompleteSql, Version: 1, Fork: app.OperationForkReadShared,
-		Summary: "list what may stand at a byte offset of a statement — component kinds and fields, channels, aspects, gloss keys, functions, tables, columns — as the Completion pane would at a caret there",
+	appops.Query(s, app.OperationSpec{Name: opCompleteSql, Version: 2, Fork: app.OperationForkReadShared,
+		Summary: "list what may stand at a byte offset of a statement — component kinds and fields, channels, aspects, gloss keys, functions, tables, columns, keywords — as the editor's completion would at a caret there",
 		Reads:   []string{opsResSql}, Agents: true, Untrusted: true,
 		Follows: []string{"nothing runs and no endpoint listing is started; not_ready names the listings no pane has probed yet",
 			"validate_sql reports the string literals that name no member of their domain"}},
@@ -244,7 +245,7 @@ func completeStatement(view completionOpsView, stmt string, offset *int32) (out 
 	res := opsCompletionEngine(view, &missing).Complete(sqlcomplete.Request{Site: site, Scope: scope, Statement: stmt, Caret: off})
 	out = CompleteResult{Offset: int32(off), Callee: res.Callee, Typed: site.PartialText,
 		Replace: CompleteRange{Start: int32(res.Partial.Start), Stop: int32(res.Partial.Stop)},
-		Match:   res.Match.String(), Silent: res.Silent, NotReady: missing.names}
+		Match:   res.Match.String(), Keywords: res.Keywords, Silent: res.Silent, NotReady: missing.names}
 	if res.Domain.Kind != 0 {
 		out.Domain = res.Domain.String()
 	}
@@ -254,13 +255,7 @@ func completeStatement(view completionOpsView, stmt string, offset *int32) (out 
 	if it, ok := res.ExactItem(); ok {
 		out.Exact = it.Text
 	}
-	idx := res.Prefix
-	if site.PartialText == "" && len(idx) == 0 {
-		idx = make([]int, len(res.Items))
-		for i := range idx {
-			idx[i] = i
-		}
-	}
+	idx := res.Matches
 	out.Total = int32(len(idx))
 	for _, i := range idx {
 		if i < 0 || i >= len(res.Items) {

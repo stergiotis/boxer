@@ -1682,21 +1682,53 @@ rather than everything this build can name. Inside `LW_COMPONENT('…')` it is t
 registered component kinds; inside `tupleElement(LW_COMPONENT('SysMem'), '…')`
 it is that kind's fields with their types; inside `keelson('…')` the
 introspection tables and this session's bound datasets; at a `FROM` or a column
-position, the endpoint's own tables and columns. It reads the enclosing call and
+position, the endpoint's own tables and columns; where an expression is
+expected, the statement's own aliases and sources, the columns of its table,
+the build's vocabulary and the endpoint's functions; after an operand or at the
+end of a clause, the keywords that may follow. It reads the enclosing call and
 which argument the caret is in, so a position whose valid values depend on a
 neighbouring argument — the field depends on the kind — gets the right list and
 not a longer one.
 
-Where nothing can answer exactly, the pane says so instead of showing a guess.
-"waiting for the endpoint" means a catalogue listing has not come back yet;
-"member access on a name needs the statement's scope" means the background parse
-has not caught up; "no signature is declared for …" means the function does not
-say what its arguments are. None of those are an empty list.
+**The list at the caret.** While you type, a list opens under the caret with
+what the typed letters match, best first. Letters match loosely and case does
+not matter: a prefix (`todate`), the starts of a name's words (`tdt` for
+`toDateTime`, `sm` for `SysMem`), or the letters in order. The matched letters
+are emphasised. Names of the statement come before the build's vocabulary, and
+that before the endpoint's functions.
 
-The pane is a table, not a popup: it takes no focus, a click on a matching row
-inserts the rest of that name, and **Tab** types as far as the matching rows
-agree — the whole name when only one matches, the common prefix when several do.
-Tab means a tab character whenever there is nothing to complete.
+| Key | Does |
+| --- | --- |
+| **↑** **↓**, **PgUp** **PgDn** | move the selection |
+| **Tab** | accepts the selected candidate |
+| **Enter** | accepts it once you have typed part of it, moved in the list or opened it yourself; a line break otherwise |
+| **Esc** | closes the list for this token and keeps the caret where it is |
+| **Ctrl+Space** | opens the list anywhere, with the reason when nothing is offered |
+
+Accepting replaces the whole token with the candidate's own spelling, wherever
+the caret is in it. A string literal gets its closing quote, a function its
+opening parenthesis, a keyword the space after it — written in the case the
+statement's keywords are in. The list opens by itself only after typing, never
+when the caret merely moves, and where the choice is closed — a quoted
+argument's vocabulary, a field after a dot, `BY` after `GROUP` — it opens before
+the first letter. While it is closed the keys mean what they always do.
+
+Inside a call this build declares, a line above the caret names the call's
+parameters, the one the caret is in emphasised, for as long as the editor has
+the keyboard.
+
+**The Completion tab** shows the same answer as a table: the whole domain where
+it is small, with the matching rows outlined and the type, the source and a
+line of documentation for each. A click on a matching row accepts it as the
+list would.
+
+Where nothing can answer exactly, the tab says so instead of showing a guess,
+and so does the list when opened with Ctrl+Space. "waiting for the endpoint"
+means a catalogue listing has not come back yet; "member access on a name needs
+the statement's scope" means the background parse has not caught up; "a name of
+your own goes here" means the position takes an alias. None of those are an
+empty list. While the columns of the statement's table have not been listed,
+an expression position is answered without them.
 
 The editor says the same thing on the token itself. A literal that resolves
 against its position is underlined quietly; once the buffer settles, every

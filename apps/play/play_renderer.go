@@ -1276,6 +1276,7 @@ func NewPlayApp(client *Client, graph *queryGraph, initialSQL string, rules *glo
 		cards:            cards,
 		projector:        NewProjector(projectorIds, cards),
 		editor:           sqleditor.New(editorIds, "sql-editor"),
+		completion:       completionState{list: sqleditor.NewCompletion(editorIds, "sql-completion")},
 		projFSM:          projFSM,
 		projFSMWidget: fsmview.New(projFSMIds, "projector-fsm", projFSM, fsmview.Options[projectorStatusE]{
 			Title:         "projector",
@@ -2902,57 +2903,29 @@ func (inst *PlayApp) consumePendingSnippet() (insert string) {
 // prelude, and again against the mirror after the overlays had already been
 // derived from the first answer. The ordering here is what retires that.)
 func (inst *PlayApp) renderSqlEditor(rows uint32) {
-	const mainHint = "-- type SQL, press Run"
 	pending := inst.consumePendingSnippet()
 
-	f := sqleditor.Frame{
-		Value:   &inst.sql,
-		Hint:    mainHint,
-		Rows:    rows,
-		Insert:  pending,
-		Density: inst.density,
-		// Tab is asked for only while last frame's answer had something to
-		// complete, so it means a tab character the rest of the time
-		// (ADR-0190 §SD10). Last frame's, because the flag is part of the
-		// frame this Bind is about to resolve.
-		CaptureTab: inst.completionWantsTab(),
-	}
-	var prelude string
-	if inst.paramHidePrelude {
-		// A parse we cannot make sense of falls through to the unsliced
-		// editor so the user can fix the syntax — don't try to slice a
-		// buffer we don't understand.
-		if pre := recomposeMirror(inst.sql, inst.paramSqlEdit, inst.paramSqlEditSyncedFrom); pre.OK {
-			inst.sql = pre.Canonical
-			inst.paramSqlEdit = pre.Mirror
-			inst.paramSqlEditSyncedFrom = pre.SyncedFrom
-			prelude = pre.Prelude
-			// recomposeMirror guarantees Canonical == Prelude+Mirror, so the
-			// mirror is a suffix view: the widget rebases the overlays onto it
-			// by the elided prelude's length rather than dropping them.
-			f.View = "residual"
-			f.Value = &inst.paramSqlEdit
-			f.Offset = len(pre.Prelude)
-			f.Canonical = pre.Canonical
-			f.Hint = "-- type SQL (prelude hidden)"
-		}
-	}
-
+	f, prelude := inst.sqlEditorFrame(rows, pending)
 	res := inst.editor.Bind(f)
+	// The completion answer is derived here rather than in the tab body: the
+	// editor's resolved-token tint below reads it, and so does the list at
+	// the caret, and a tab that is closed must not change what either says
+	// (ADR-0190 §SD9).
+	inst.refreshCompletion(res)
+	// A captured key arrives one frame after the press, like the caret. An
+	// accepted candidate edits the buffer under this frame, so the frame is
+	// composed and bound again: everything below reads one buffer and one
+	// caret (ADR-0432 §SD3).
+	if inst.advanceCompletion(res) {
+		f, prelude = inst.sqlEditorFrame(rows, pending)
+		res = inst.editor.Bind(f)
+		inst.refreshCompletion(res)
+		inst.advanceCompletion(res)
+	}
 	inst.editorResult = res
 	// One caret per frame, in inst.sql coordinates, for the producers below
 	// and for everything outside this render that reads it.
 	inst.caretByte = res.Caret
-	// The completion answer is derived here rather than in the tab body, for
-	// the same reason: the editor's resolved-token tint below reads it, and a
-	// tab that is closed must not change what the editor says (ADR-0190 §SD9).
-	inst.refreshCompletion(res)
-	// A captured Tab arrives one frame after the press, like the caret. What
-	// it inserts goes through the same pending-insert seam the pane's click
-	// and the Snippets tab use.
-	if res.TabPressed && !res.TabShift {
-		inst.applyTabCompletion()
-	}
 
 	if prelude != "" {
 		for rt := range c.RichTextLabel(strings.TrimRight(prelude, "\n")) {
@@ -2968,6 +2941,55 @@ func (inst *PlayApp) renderSqlEditor(rows uint32) {
 		// them: it is drawn whether or not the Subquery toggle produced any.
 		SubqueryMark: inst.caretSubqueryRange(),
 	})
+	inst.completionList().Render(inst.editor)
+}
+
+// sqlEditorFrame composes the editor's binding for this frame: the buffer it
+// is bound to and the keys the list at the caret needs captured. prelude is
+// the sliced-off SET prelude in hide mode, empty otherwise.
+//
+// A function of its own because an accepted completion edits the bound buffer
+// mid-frame and the binding is then composed again: in hide mode the mirror
+// has diverged from the canonical buffer, and recomposeMirror is what folds
+// the edit back into inst.sql.
+func (inst *PlayApp) sqlEditorFrame(rows uint32, pending string) (f sqleditor.Frame, prelude string) {
+	const mainHint = "-- type SQL, press Run"
+	// What to capture is last frame's decision, because the keys are part of
+	// the frame this Bind is about to resolve. Tab and Enter are asked for
+	// only while the list has something to accept, so they mean a tab
+	// character and a line break the rest of the time.
+	capture := inst.completionList().Capture()
+	f = sqleditor.Frame{
+		Value:         &inst.sql,
+		Hint:          mainHint,
+		Rows:          rows,
+		Insert:        pending,
+		Density:       inst.density,
+		CaptureTab:    capture.Tab,
+		CaptureKeys:   capture.Keys,
+		CaptureChords: capture.Chords,
+	}
+	if !inst.paramHidePrelude {
+		return
+	}
+	// A parse we cannot make sense of falls through to the unsliced
+	// editor so the user can fix the syntax — don't try to slice a
+	// buffer we don't understand.
+	if pre := recomposeMirror(inst.sql, inst.paramSqlEdit, inst.paramSqlEditSyncedFrom); pre.OK {
+		inst.sql = pre.Canonical
+		inst.paramSqlEdit = pre.Mirror
+		inst.paramSqlEditSyncedFrom = pre.SyncedFrom
+		prelude = pre.Prelude
+		// recomposeMirror guarantees Canonical == Prelude+Mirror, so the
+		// mirror is a suffix view: the widget rebases the overlays onto it
+		// by the elided prelude's length rather than dropping them.
+		f.View = "residual"
+		f.Value = &inst.paramSqlEdit
+		f.Offset = len(pre.Prelude)
+		f.Canonical = pre.Canonical
+		f.Hint = "-- type SQL (prelude hidden)"
+	}
+	return
 }
 
 // renderPreviewTab is the Preview dock tab body: the canonical-form

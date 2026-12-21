@@ -121,6 +121,10 @@ type Item struct {
 	// `MISSING`, a dependency note. Carried through rather than filtered on:
 	// hiding a MISSING function would hide the provisioning fact (§SD8).
 	Marks []string
+	// Near places the candidate's source relative to the statement, for the
+	// order among candidates the typed text matches equally well (ADR-0432
+	// §SD2). The zero value is [NearDefault].
+	Near NearE
 }
 
 // MatchE is the state of the token under the caret against the candidates.
@@ -129,12 +133,13 @@ type Item struct {
 type MatchE uint8
 
 const (
-	// MatchNone is nothing typed, or nothing that extends what was typed.
+	// MatchNone is nothing typed, or nothing the typed text matches.
 	MatchNone MatchE = iota
-	// MatchPrefix is one or more candidates extending the typed text.
-	MatchPrefix
-	// MatchExact is a candidate equal to the token's whole text — the state
-	// §SD9 tints the editor for.
+	// MatchPartial is one or more candidates the typed text matches without
+	// being one of them — see [TierE] for the ways it may match.
+	MatchPartial
+	// MatchExact is a candidate equal to the token's whole text, case
+	// included — the state ADR-0190 §SD9 tints the editor for.
 	MatchExact
 )
 
@@ -142,8 +147,8 @@ func (inst MatchE) String() string {
 	switch inst {
 	case MatchNone:
 		return "none"
-	case MatchPrefix:
-		return "prefix"
+	case MatchPartial:
+		return "partial"
 	case MatchExact:
 		return "exact"
 	}
@@ -170,5 +175,10 @@ func literalDomain(k sqlvocab.DomainKindE) bool {
 
 // quoteLiteral spells a candidate as a ClickHouse string literal.
 func quoteLiteral(s string) string {
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`) + "'"
+	return "'" + literalBody(s) + "'"
+}
+
+// literalBody spells a candidate as the inside of a ClickHouse string literal.
+func literalBody(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `'`, `\'`)
 }

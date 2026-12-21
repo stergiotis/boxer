@@ -4,7 +4,8 @@
 // decorations, and multi-statement awareness (which statement the caret is in,
 // and what a run-under-cursor would ship). [Editor] and [Field] are
 // semi-retained widgets (ADR-0267) — the caret channel and the colour-tier
-// memos survive frames — and the completion pane ([RenderPane]) is an
+// memos survive frames — as is [Completion], the list at the caret and the
+// signature hint (ADR-0432); the completion pane ([RenderPane]) is an
 // immediate-mode one over a host-owned [PaneState].
 //
 // It was play's editor until ADR-0147 §SD1; the extraction is what lets a

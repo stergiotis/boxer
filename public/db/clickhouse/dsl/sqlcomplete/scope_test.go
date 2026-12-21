@@ -157,7 +157,7 @@ func TestScopeFeedsTheTyper(t *testing.T) {
 	res := e.Complete(sqlcomplete.Request{Site: site, Scope: sc, Statement: sql, Caret: caret})
 	require.Empty(t, res.Silent)
 	assert.Equal(t, []string{"Id", "Ts", "TotalBytes", "TotalPercent", "FreeBytes"}, texts(res))
-	assert.Equal(t, sqlcomplete.MatchPrefix, res.Match)
+	assert.Equal(t, sqlcomplete.MatchPartial, res.Match)
 }
 
 // `m.` on a tuple-typed alias, and `t.` on a table alias — SD7's two identifier

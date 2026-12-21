@@ -1,6 +1,7 @@
 package sqlcomplete
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chtype"
@@ -20,23 +21,42 @@ type Request struct {
 	Caret int
 }
 
-// Result is what the pane and the editor tint render.
+// Result is what the list at the caret, the pane and the editor tint render.
 type Result struct {
 	// Domain is the argument domain the engine resolved, zero when it
-	// resolved none.
+	// resolved none or when the position takes keywords only.
 	Domain sqlvocab.Domain
 	// Items are the candidates, in the provider's own order.
 	Items []Item
-	// Partial is the byte range in Statement a completion replaces.
+	// Partial is the byte range in Statement a completion replaces: the whole
+	// token under the caret, a literal's content, or the caret itself where
+	// nothing has been typed.
 	Partial highlight.Range
+	// Typed is the part of that range before the caret, which is what Matches
+	// was computed against.
+	Typed string
 	// Match is the state of what was typed against Items.
 	Match MatchE
 	// Exact is the index in Items of the candidate equal to the token's whole
-	// text, or -1.
+	// text, case included, or -1.
 	Exact int
-	// Prefix are the indices of the candidates extending the typed text — all
-	// of them when nothing has been typed.
-	Prefix []int
+	// Matches are the indices of the candidates the typed text matches, best
+	// first (ADR-0432 §SD2) — all of them, nearest first, when nothing has
+	// been typed.
+	Matches []int
+	// Keywords reports that the position takes keywords and nothing else: the
+	// end of an operand, where an operator, the rest of the clause or the next
+	// clause follows (ADR-0432 §SD5).
+	Keywords bool
+	// Eager reports that the candidates are worth showing before anything is
+	// typed: a closed set this position names — a member after a dot, a
+	// literal argument's vocabulary, the tables after FROM, the word that
+	// finishes `GROUP`. A free expression position is not eager; a list of
+	// everything, opened unasked, is noise.
+	Eager bool
+	// Signature is the declared call the caret is inside, nil when it is
+	// inside none or the call's function declares no parameters here.
+	Signature *Signature
 	// Silent says why there is nothing to offer, for the pane to show instead
 	// of an empty table. Empty when Items is non-empty.
 	//
@@ -49,6 +69,22 @@ type Result struct {
 	Callee string
 	// Ordinal is the argument position within Callee, or -1.
 	Ordinal int
+
+	accept acceptSite
+}
+
+// Signature is a declared function and the parameter the caret is at.
+type Signature struct {
+	Name string
+	// Params are the parameters' display spellings, as the rosters write them.
+	Params []string
+	// Active is the index in Params of the caret's argument, or -1 when the
+	// call has more arguments than the function declares.
+	Active int
+	Doc    string
+	// Open is the byte offset in Statement of the call's opening parenthesis,
+	// which tells one call of the function from another.
+	Open int
 }
 
 // Empty reports whether there is nothing to show.
@@ -93,58 +129,216 @@ type Engine struct {
 // signature is known, then the clause. It stops at the first that answers: an
 // argument position's domain is what belongs there, and a clause rule that
 // overrode it would be the coarse answer ADR-0190 was written to replace.
+//
+// Keywords come from where the caret stands in the query (keywords.go). Where
+// an operand has just ended they are the whole answer; where one is expected
+// they join the position's own candidates.
 func (inst *Engine) Complete(req Request) (res Result) {
 	res.Exact = -1
 	res.Ordinal = -1
 	res.Partial = req.Site.Partial
+	if req.Site.Literal == nil && req.Site.PartialFull == "" {
+		res.Partial = highlight.Range{Start: req.Caret, Stop: req.Caret}
+	}
+	res.Typed = req.Site.PartialText
 	inst.typer().Scope = req.Scope
+	res.Signature = inst.signatureAt(req)
 
-	d, of, callee, ordinal, why := inst.domainFor(req)
+	ks := keywordSite(req)
+	res.accept = acceptSiteOf(req, res.Partial, ks)
+
+	d, of, callee, ordinal, why := inst.domainFor(req, ks.clause)
 	res.Callee = callee
 	res.Ordinal = ordinal
-	if why != "" {
-		res.Silent = why
+	if why == "" && req.Site.Literal != nil && d.Kind == sqlvocab.DomainExpr {
+		// A string where any expression may stand is the person's own text.
+		why = "a string literal: nothing here names what it holds"
+	}
+	// A declared argument that takes a closed vocabulary is not a place for an
+	// operator, whatever the token before the caret looks like.
+	closed := why == "" && callee != "" && d.Kind != sqlvocab.DomainExpr
+
+	if closed && ks.pos == kwAfterOperand {
+		// The argument is written; its vocabulary is not offered a second
+		// time behind it.
+		res.Silent = "this argument is already written"
 		return
 	}
-	res.Domain = d
+	if !closed {
+		switch ks.pos {
+		case kwStart, kwAfterOperand, kwPartner:
+			res.Keywords = true
+			res.Eager = ks.pos == kwPartner
+			res.Callee, res.Ordinal = "", -1
+			if len(ks.words) == 0 {
+				res.Silent = "no keyword continues the statement here"
+				return
+			}
+			inst.fill(&res, keywordItems(ks.words), req.Site)
+			return
+		case kwName:
+			res.Callee, res.Ordinal = "", -1
+			res.Silent = "a name of your own goes here"
+			return
+		}
+	}
 
-	items, ready, wired, why := inst.resolve(d, of)
-	switch {
-	case why != "":
-		res.Silent = why
-		return
-	case !wired:
-		res.Silent = "nothing here answers " + d.Kind.String()
-		return
-	case !ready:
-		// Not the same as an empty answer, and the difference is the whole
-		// point: a probe that has not come back must not read as "this domain
-		// has no members" (ADR-0174's `?`-never-`MISSING` rule, imported by
-		// §SD9).
-		res.Silent = d.Kind.String() + ": waiting for the endpoint"
-		return
-	case len(items) == 0:
-		res.Silent = "no " + d.Kind.String() + " is available here"
-		return
+	var items []Item
+	if why == "" {
+		res.Domain = d
+		var ready, wired bool
+		items, ready, wired, why = inst.resolve(d, of)
+		switch {
+		case why != "":
+		case !wired:
+			why = "nothing here answers " + d.Kind.String()
+		case !ready:
+			// Not the same as an empty answer, and the difference is the whole
+			// point: a probe that has not come back must not read as "this domain
+			// has no members" (ADR-0174's `?`-never-`MISSING` rule, imported by
+			// §SD9).
+			why = d.Kind.String() + ": waiting for the endpoint"
+		case len(items) == 0:
+			why = "no " + d.Kind.String() + " is available here"
+		}
+	}
+	operandKeywords := !closed && ks.pos == kwOperand && len(ks.words) > 0 &&
+		(res.Domain.Kind == sqlvocab.DomainExpr || res.Domain.Kind == sqlvocab.DomainUnspecified)
+	own := statementItems(req, res.Domain.Kind, items)
+	if why != "" {
+		if !operandKeywords && len(own) == 0 {
+			res.Silent = why
+			return
+		}
+		items = nil
 	}
 
 	kind := itemKindFor(d.Kind)
-	quote := literalDomain(d.Kind) && req.Site.Literal == nil
-	res.Items = make([]Item, len(items))
+	out := make([]Item, 0, len(own)+len(items)+len(ks.words))
+	out = append(out, own...)
 	for i := range items {
 		it := items[i]
 		if it.Kind == ItemUnspecified {
 			it.Kind = kind
 		}
-		if it.Insert == "" {
-			it.Insert = it.Text
-			if quote {
-				it.Insert = quoteLiteral(it.Text)
+		out = append(out, it)
+	}
+	if operandKeywords {
+		out = append(out, keywordItems(ks.words)...)
+	}
+	res.Eager = req.Site.Member != nil ||
+		(res.Domain.Kind != sqlvocab.DomainExpr && res.Domain.Kind != sqlvocab.DomainUnspecified)
+	inst.fill(&res, out, req.Site)
+	return
+}
+
+// statementItems are the names the statement itself brings into reach at a
+// position of this domain: its aliases and the names its sources go by where
+// an expression is expected, its common table expressions where a table is.
+// They come from the scope tier's parse, so there are none until it answers.
+//
+// have is what the provider returned; a name it already carries is not
+// repeated.
+func statementItems(req Request, kind sqlvocab.DomainKindE, have []Item) (items []Item) {
+	sc := req.Scope
+	if sc == nil || req.Site.Literal != nil || req.Site.Member != nil {
+		return
+	}
+	var names []string
+	var itemKind ItemKindE
+	doc := ""
+	switch kind {
+	case sqlvocab.DomainExpr:
+		itemKind = ItemAlias
+		for name := range sc.Aliases {
+			names = append(names, name)
+		}
+		for i := range sc.Tables {
+			t := sc.Tables[i]
+			if t.Alias != "" {
+				names = append(names, t.Alias)
+			} else if t.Name != "" {
+				names = append(names, t.Name)
 			}
 		}
-		res.Items[i] = it
+	case sqlvocab.DomainTable:
+		itemKind = ItemTable
+		doc = "a common table expression of this statement"
+		names = append(names, sc.CTEs...)
+	default:
+		return
 	}
-	inst.match(&res, req.Site)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for _, name := range names {
+		if name == "" || strings.Contains(name, Sentinel) {
+			continue
+		}
+		if slices.ContainsFunc(have, func(it Item) bool { return it.Text == name }) {
+			continue
+		}
+		items = append(items, Item{Text: name, Kind: itemKind, Doc: doc, Source: "this statement", Near: NearStatement})
+	}
+	return
+}
+
+// fill sets the candidates, their spelling at this position, and the match.
+func (inst *Engine) fill(res *Result, items []Item, site highlight.CaretSite) {
+	res.Items = items
+	for i := range res.Items {
+		it := &res.Items[i]
+		if it.Insert == "" {
+			it.Insert = res.accept.spell(*it, res.Domain.Kind, res.Callee != "")
+		}
+	}
+	res.Matches = rank(res.Items, res.Typed)
+	if site.PartialFull != "" {
+		for i := range res.Items {
+			if res.Items[i].Text == site.PartialFull {
+				res.Exact = i
+				break
+			}
+		}
+	}
+	switch {
+	case res.Exact >= 0:
+		res.Match = MatchExact
+	case res.Typed != "" && len(res.Matches) > 0:
+		res.Match = MatchPartial
+	default:
+		res.Match = MatchNone
+	}
+}
+
+// signatureAt is the declared call the caret is inside.
+func (inst *Engine) signatureAt(req Request) (sig *Signature) {
+	f, ok := frameWithCallee(req.Site)
+	if !ok {
+		return
+	}
+	fn, ok := inst.signature(f.Callee)
+	if !ok || len(fn.Params) == 0 {
+		return
+	}
+	ordinal := f.Ordinal
+	if ordinal < 0 {
+		if tf, treeOk := scopeFrame(req.Scope, f.Callee); treeOk {
+			ordinal = tf.Ordinal
+		}
+	}
+	sig = &Signature{Name: fn.Name, Doc: fn.Doc, Active: -1, Open: f.Open, Params: make([]string, len(fn.Params))}
+	for i := range fn.Params {
+		sig.Params[i] = fn.Params[i].Name
+	}
+	switch {
+	case ordinal < 0:
+	case ordinal < len(fn.Params):
+		sig.Active = ordinal
+	default:
+		if _, repeats := repeatingTail(fn); repeats {
+			sig.Active = len(fn.Params) - 1
+		}
+	}
 	return
 }
 
@@ -190,7 +384,10 @@ func elementItems(t chtype.Type) (items []Item) {
 
 // domainFor is the resolution order. why is non-empty when nothing answered,
 // and is the sentence the pane shows.
-func (inst *Engine) domainFor(req Request) (d sqlvocab.Domain, of string, callee string, ordinal int, why string) {
+//
+// walked is the clause the keyword walk found at the caret's own bracket
+// level, empty where it found none.
+func (inst *Engine) domainFor(req Request, walked string) (d sqlvocab.Domain, of string, callee string, ordinal int, why string) {
 	ordinal = -1
 
 	if m := req.Site.Member; m != nil {
@@ -217,7 +414,11 @@ func (inst *Engine) domainFor(req Request) (d sqlvocab.Domain, of string, callee
 		}
 		sig, sigOk := inst.signature(f.Callee)
 		if !sigOk {
-			why = "no signature is declared for " + f.Callee
+			// The grammar takes an expression at every argument of a call, so
+			// that is what an undeclared function's argument is (ADR-0432
+			// §SD6). What a declaration adds is a narrower answer.
+			d = sqlvocab.Domain{Kind: sqlvocab.DomainExpr, Ref: sqlvocab.NoRef}
+			of = soleTable(req.Scope)
 			return
 		}
 		dom, domOk := domainAt(sig, f.Ordinal)
@@ -232,7 +433,7 @@ func (inst *Engine) domainFor(req Request) (d sqlvocab.Domain, of string, callee
 		return
 	}
 
-	if k, hit := clauseKindFor(clauseOf(req)); hit {
+	if k, hit := clauseKindFor(clauseOf(req, walked)); hit {
 		d = sqlvocab.Domain{Kind: k, Ref: sqlvocab.NoRef}
 		// A clause-derived table or column position names no sibling, so what
 		// scopes it is the statement itself: the database in play for a table,
@@ -350,37 +551,16 @@ func qualified(ref TableRef) (s string) {
 	return ref.Database + "." + ref.Name
 }
 
-// match computes the case-sensitive prefix and equality state.
-//
-// Case-sensitive because the domains are values, not SQL identifiers: `SysMem`
-// and `sysmem` are not the same component kind, and offering a row that would
-// not resolve is the failure §SD1 forbids.
-func (inst *Engine) match(res *Result, site highlight.CaretSite) {
-	res.Prefix = make([]int, 0, len(res.Items))
-	for i := range res.Items {
-		if site.PartialText == "" || strings.HasPrefix(res.Items[i].Text, site.PartialText) {
-			res.Prefix = append(res.Prefix, i)
-		}
-		if site.PartialFull != "" && res.Items[i].Text == site.PartialFull {
-			res.Exact = i
-		}
-	}
-	switch {
-	case res.Exact >= 0:
-		res.Match = MatchExact
-	case site.PartialText != "" && len(res.Prefix) > 0:
-		res.Match = MatchPrefix
-	default:
-		res.Match = MatchNone
-	}
-}
-
-// clauseOf prefers the tree's clause over the site's: the site reads the last
-// top-level keyword before the caret, which a nested expression can mislead,
-// while the tree knows which clause the sentinel landed in.
-func clauseOf(req Request) string {
+// clauseOf prefers the tree's clause, then the keyword walk's, then the
+// site's: the site reads the last top-level keyword before the caret, which a
+// subquery misleads, the walk reads the caret's own bracket level, and the
+// tree knows which clause the sentinel landed in.
+func clauseOf(req Request, walked string) string {
 	if req.Scope != nil && req.Scope.Clause != "" {
 		return req.Scope.Clause
+	}
+	if walked != "" {
+		return walked
 	}
 	return req.Site.Clause
 }
@@ -467,50 +647,4 @@ func trimForMessage(s string) string {
 		return s
 	}
 	return s[:37] + "…"
-}
-
-// TabCompletion is what one captured Tab inserts (ADR-0190 §SD10): the suffix
-// of the unique prefix match, or — when several match — the longest common
-// prefix beyond what has been typed.
-//
-// Shell-style, deliberately. A list with several candidates is not a menu here:
-// the pane already shows them, so the key's job is to type the part they agree
-// on and leave the choice visible. When they agree on nothing more, ok is false
-// and the key inserts nothing, which is what a shell does too.
-//
-// typed is what precedes the caret; the caller must have checked that the caret
-// is at the token's end (a suffix insert is only valid there).
-func (inst Result) TabCompletion(typed string) (suffix string, ok bool) {
-	if len(inst.Prefix) == 0 {
-		return
-	}
-	if it, exact := inst.ExactItem(); exact && len(inst.Prefix) == 1 {
-		// The one match is what is already written: nothing to add, and
-		// reporting a completion would make Tab look like it did something.
-		if it.Insert == typed {
-			return
-		}
-	}
-	common := inst.Items[inst.Prefix[0]].Insert
-	for _, i := range inst.Prefix[1:] {
-		common = commonPrefix(common, inst.Items[i].Insert)
-		if common == "" {
-			return
-		}
-	}
-	if len(common) <= len(typed) || !strings.HasPrefix(common, typed) {
-		return
-	}
-	suffix = common[len(typed):]
-	ok = true
-	return
-}
-
-func commonPrefix(a string, b string) string {
-	n := min(len(a), len(b))
-	i := 0
-	for i < n && a[i] == b[i] {
-		i++
-	}
-	return a[:i]
 }

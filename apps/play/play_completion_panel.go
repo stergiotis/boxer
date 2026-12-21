@@ -1,8 +1,9 @@
 package play
 
-// play_completion_panel.go is the Completion tool tab (ADR-0190): what may
-// stand where the caret is, with the match state shown on the rows and, for an
-// exact match, on the token itself.
+// play_completion_panel.go is the completion wiring: the engine and its
+// providers, the list at the caret (ADR-0432), and the Completion tool tab
+// (ADR-0190) — what may stand where the caret is, with the match state shown
+// on the rows and, for an exact match, on the token itself.
 //
 // It is the Vocabulary tab's sibling, not its replacement. The tab is the
 // browse-and-reconcile view — every name this build declares, sectioned by
@@ -34,6 +35,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/useaspects"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/valueaspects"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sqleditor"
 )
 
@@ -47,12 +49,16 @@ type completionState struct {
 	pane   sqleditor.PaneState
 	engine *sqlcomplete.Engine
 	// result is recomputed every frame from the editor's published site, so
-	// the tint and the pane never disagree about which caret they describe.
+	// the tint, the list at the caret and the pane never disagree about which
+	// caret they describe.
 	result sqlcomplete.Result
-	// typed and atEnd travel with result: the pane needs them to compute a
-	// suffix, and they are properties of the caret rather than of the answer.
-	typed string
-	atEnd bool
+	// list is the list at the caret and the signature hint (ADR-0432).
+	list *sqleditor.Completion
+	// paneEdit is a candidate clicked in the pane, applied by the next editor
+	// render: the pane draws after the editor, and an edit made then would be
+	// overwritten by the editor's own write-back.
+	paneEdit   sqlcomplete.Edit
+	paneEditOk bool
 
 	// catalog is the endpoint half of the providers, one probe per question.
 	catalog *catalogProbe
@@ -116,8 +122,6 @@ func (inst *PlayApp) refreshCompletion(res sqleditor.Result) {
 			NamedTupleAccess: true,
 		}
 	}
-	st.typed = res.Site.PartialText
-	st.atEnd = res.Site.CaretAtPartialEnd()
 	// The off-caret validation walks every literal, so it is keyed on the
 	// buffer rather than on the caret. The caret is passed anyway: the token
 	// being typed is excluded, because a name half written is not a wrong one.
@@ -321,19 +325,21 @@ func (inst *PlayApp) addEndpointCompletionProviders(p *sqlcomplete.Providers) {
 		// demand that finds it landed, and banking it is what moves gen.
 		// Asked after, it would sit unbanked behind the memo it invalidates.
 		pairs, pairsReady := st.catalog.combinators()
+		// A listing that has not landed — a slow endpoint, a table it does
+		// not have — leaves the columns out rather than the answer: the
+		// functions and the vocabulary do not depend on it, and a list that
+		// stayed shut until the probe answered would stay shut for good where
+		// it never does (ADR-0432 §SD6). Demanded here for the reason the
+		// pairs are: landing moves gen, so the memo does not outlive the gap.
+		var cols []sqlcomplete.Item
+		if table != "" {
+			cols, _ = st.catalog.columns(table)
+		}
 		gen := inst.completionProbeGen()
 		if st.exprValid && st.exprTable == table && st.exprGen == gen {
 			return st.exprItems, true
 		}
-		if table != "" {
-			cols, colsReady := inst.completion.catalog.columns(table)
-			if !colsReady {
-				// Not an answer, so nothing is memoised: the next frame asks
-				// again and the probe landing moves gen anyway.
-				return nil, false
-			}
-			items = append(items, cols...)
-		}
+		items = appendNear(items, cols, sqlcomplete.NearStatement)
 		items = append(items, inst.completionVocabularyItems()...)
 		installed, probeReady := inst.vocab.demandAll()
 		if probeReady {
@@ -344,11 +350,12 @@ func (inst *PlayApp) addEndpointCompletionProviders(p *sqlcomplete.Providers) {
 			for name := range installed.IterateKeys() {
 				items = append(items, sqlcomplete.Item{
 					Text: name, Kind: sqlcomplete.ItemFunction, Source: "on this endpoint",
+					Near: sqlcomplete.NearEndpoint,
 				})
 			}
 		}
 		if pairsReady {
-			items = append(items, pairs...)
+			items = appendNear(items, pairs, sqlcomplete.NearEndpoint)
 		}
 		sortCompletionItems(items)
 		st.exprItems = items
@@ -357,6 +364,19 @@ func (inst *PlayApp) addEndpointCompletionProviders(p *sqlcomplete.Providers) {
 		st.exprValid = true
 		return items, true
 	}
+}
+
+// appendNear appends src to dst with the candidates placed at near
+// (ADR-0432 §SD2): the same listing is the statement's own in one position
+// and the endpoint's at large in another, so the place is the caller's to say.
+// src is not written to — a catalog listing is shared with its memo.
+func appendNear(dst []sqlcomplete.Item, src []sqlcomplete.Item, near sqlcomplete.NearE) []sqlcomplete.Item {
+	for i := range src {
+		it := src[i]
+		it.Near = near
+		dst = append(dst, it)
+	}
+	return dst
 }
 
 // datasetAliases are the ad-hoc dataset aliases bound in this session.
@@ -424,17 +444,18 @@ func (inst *PlayApp) renderCompletionTab() {
 	}
 
 	res := sqleditor.RenderPane(sqleditor.PaneInput{
-		Ids:               inst.ids,
-		ScopeKey:          "completion",
-		State:             &st.pane,
-		Result:            st.result,
-		MaxHeight:         st.paneH,
-		Width:             st.paneW,
-		Typed:             st.typed,
-		CaretAtPartialEnd: st.atEnd,
+		Ids:       inst.ids,
+		ScopeKey:  "completion",
+		State:     &st.pane,
+		Result:    st.result,
+		MaxHeight: st.paneH,
+		Width:     st.paneW,
 	})
-	if res.Accepted && res.Suffix != "" {
-		inst.InsertSqlAtCaret(res.Suffix)
+	if res.Accepted {
+		st.paneEdit, st.paneEditOk = res.Edit, true
+		// The edit sets the caret and asks for the focus, and a hidden tab's
+		// body is discarded uninterpreted (see InsertSqlAtCaret).
+		inst.raiseDockTab(dockTabEditor)
 	}
 }
 
@@ -564,30 +585,49 @@ func compareLen(a string, b string) int {
 	return 0
 }
 
-// completionWantsTab reports whether the editor should take Tab this frame
-// (ADR-0190 §SD10).
-//
-// Three conditions, and each one is a case where a captured Tab would be a
-// key eaten for nothing: there must be candidates the typed text extends, the
-// caret must sit at the end of that text (a suffix insert is only valid
-// there), and they must agree on something more than what is already written.
-// Otherwise Tab stays a tab character.
-func (inst *PlayApp) completionWantsTab() bool {
+// completionList is the list at the caret, made on first use for an instance
+// built without one; such a list has no ids and draws nothing.
+func (inst *PlayApp) completionList() *sqleditor.Completion {
 	st := &inst.completion
-	if !st.atEnd || len(st.result.Prefix) == 0 {
-		return false
+	if st.list == nil {
+		st.list = sqleditor.NewCompletion(nil, "")
 	}
-	_, ok := st.result.TabCompletion(st.typed)
-	return ok
+	return st.list
 }
 
-// applyTabCompletion splices what the captured Tab completes to.
-func (inst *PlayApp) applyTabCompletion() {
+// advanceCompletion runs the list at the caret for this frame: last frame's
+// keys against what it showed, then this frame's answer (ADR-0432). ok says a
+// candidate was accepted and the buffer edited, so the caller must bind the
+// editor again before it derives anything further from the frame.
+func (inst *PlayApp) advanceCompletion(res sqleditor.Result) (ok bool) {
 	st := &inst.completion
-	if !st.atEnd {
-		return
+	if st.paneEditOk {
+		// A click in the pane, made against last frame's buffer; refused by
+		// the editor if that is no longer the buffer it would land in.
+		st.paneEditOk = false
+		if st.resultKey.buffer == res.Buffer && inst.editor.Replace(st.paneEdit) {
+			return true
+		}
 	}
-	if suffix, ok := st.result.TabCompletion(st.typed); ok {
-		inst.InsertSqlAtCaret(suffix)
+	ev := inst.completionList().Update(sqleditor.CompletionInput{
+		Editor:       res,
+		Result:       st.result,
+		Focused:      inst.editor.Focused(),
+		KeyboardLeft: inst.editor.KeyboardLeft(),
+	})
+	if ev.Refocus && !inst.windowUnfocused {
+		// Escape closed the list and, in the host, took the editor's focus
+		// with it. Not while another window of the shell is the active one:
+		// a chord that switched windows looks the same, and that focus is
+		// not this editor's to take back.
+		inst.editor.Refocus()
 	}
+	for _, k := range ev.Unhandled {
+		// The list takes Enter while it is open, and with it the run chord,
+		// which the editor would otherwise have left for the poll.
+		if k.Code == keycodes.Enter && (k.Command() || k.Ctrl()) {
+			inst.claimRunChord(!k.Shift(), k.Shift())
+		}
+	}
+	return ev.Accepted && inst.editor.Replace(ev.Edit)
 }

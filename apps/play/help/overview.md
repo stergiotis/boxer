@@ -56,7 +56,8 @@ derived from it, so you keep them open while typing:
   or computed in play and never sent. Server functions are marked present or
   missing against what the endpoint actually carries.
 - **Completion** — what may stand at the caret: component kinds, fields,
-  introspection tables, the endpoint's tables and columns.
+  introspection tables, the endpoint's tables and columns, keywords. The same
+  answer opens as a list at the caret while you type.
 - **Glosses** — the catalog of value renderings (a temperature with its unit, a
   masked value, a URL as a link, markdown as prose, …), the buffer's rendering
   rules, and how each column of the current result resolved.

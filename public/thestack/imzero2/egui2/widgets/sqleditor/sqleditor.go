@@ -73,6 +73,11 @@ type Frame struct {
 	// answers it by dropping the focus before the capture looks, so an
 	// embedder reads it as the focus lost without a click. Zero captures none.
 	CaptureKeys keycodes.Mask
+	// CaptureChords takes these keys only while the command modifier is held
+	// (Ctrl, or Cmd on macOS) and reports them in [Result.Keys] with that
+	// modifier set, so the bare key stays typeable: Ctrl+Space for a
+	// completion list (ADR-0432). Zero captures none.
+	CaptureChords keycodes.Mask
 }
 
 // Decoration is the sparse overlay channel the embedder contributes — the
@@ -237,6 +242,10 @@ type Editor struct {
 	// change re-seeds rather than carrying the old font's answer.
 	rowPx     float64
 	rowFontPt float32
+
+	// charPx is the gutter model's character advance, kept for
+	// [Editor.CharWidth].
+	charPx float32
 }
 
 // slotId is this editor's register slot for one role — the r21 pane probe, an
@@ -393,8 +402,82 @@ func (inst *Editor) TextHandle() (h widgethandle.WidgetHandle) {
 	return widgethandle.Make(inst.slotID)
 }
 
-// takeCaptured reads back the keys [Frame.CaptureTab] and
-// [Frame.CaptureKeys] consumed last frame.
+// Focused reports whether the text field held the keyboard focus last frame.
+func (inst *Editor) Focused() bool {
+	if inst.slotID == 0 {
+		return false
+	}
+	return c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(inst.slotID)).HasFocus()
+}
+
+// CaretRects is where the caret was drawn last frame, in screen points, with
+// the text field's own rect and clip: what a window that belongs at the caret
+// is placed by. ok is false before the first report and while the field is
+// not on screen.
+func (inst *Editor) CaretRects() (r c.TextRectsValue, ok bool) {
+	if inst.slotID == 0 {
+		return
+	}
+	return c.CurrentApplicationState.StateManager.GetTextRects(widgethandle.Make(inst.slotID))
+}
+
+// CharWidth is the advance of one character of the editor's monospace face,
+// as the gutter estimates it. Zero before the first [Editor.Render].
+func (inst *Editor) CharWidth() (px float32) { return inst.charPx }
+
+// Replace applies an edit to the bound buffer and puts the caret where the
+// edit says, keeping the keyboard focus in the editor. The edit is in the
+// coordinates of [Result.Buffer], as a completion reports it
+// ([CompletionEvents.Edit]).
+//
+// Call it after [Editor.Bind] and before [Editor.Render]. The frame's Result
+// describes the buffer as it was, so bind again before deriving anything
+// further from it. ok is false, and nothing changes, when the edit does not
+// lie inside the bound view.
+func (inst *Editor) Replace(e sqlcomplete.Edit) (ok bool) {
+	if !inst.bound || inst.frame.Value == nil {
+		return
+	}
+	view := *inst.frame.Value
+	lo, hi := e.Range.Start-inst.frame.Offset, e.Range.Stop-inst.frame.Offset
+	if lo < 0 || hi < lo || hi > len(view) {
+		return
+	}
+	view = view[:lo] + e.Text + view[hi:]
+	*inst.frame.Value = view
+	at := max(min(e.Caret-inst.frame.Offset, len(view)), 0)
+	ch := utf8.RuneCountInString(view[:at])
+	// The caret is set here as well as asked of the host, so a Bind later in
+	// this frame resolves the new one.
+	inst.caretPacked = c.PackCursorRange(ch, ch)
+	inst.FocusAt(at)
+	return true
+}
+
+// Refocus takes the keyboard focus back on the next Render, the caret where
+// it was: for a caller told that the focus left on a key the editor should
+// have kept ([CompletionEvents.Refocus]).
+func (inst *Editor) Refocus() {
+	if !inst.bound || inst.frame.Value == nil {
+		return
+	}
+	inst.FocusAt(min(max(inst.result.Caret-inst.frame.Offset, 0), len(*inst.frame.Value)))
+}
+
+// KeyboardLeft reports that the text field lost the keyboard focus last frame
+// with no click outside it: a key took it. egui answers Escape in a focused
+// field by dropping the focus before the field's key capture looks at the
+// queue, so a captured Escape arrives as this and not as a key.
+func (inst *Editor) KeyboardLeft() bool {
+	if inst.slotID == 0 {
+		return false
+	}
+	r := c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(inst.slotID))
+	return r.HasLostFocus() && !r.HasClickedElsewhere()
+}
+
+// takeCaptured reads back the keys [Frame.CaptureTab], [Frame.CaptureKeys]
+// and [Frame.CaptureChords] consumed last frame.
 //
 // The read is by the editor's own widget id, which is the id the TextEdit
 // registers with egui — the capture needs no focus salt, unlike a Frame's.
@@ -532,6 +615,7 @@ func (inst *Editor) render(d Decoration) {
 		paneW = editorFallbackWidthPx
 	}
 	m := buildGutterModel(view, styled, subq, f.Density)
+	inst.charPx = m.charPx
 	editorW := editorWidthPx(view, m.charPx, paneW-m.widthPx())
 
 	// Both children are relative under the editor's scope, so two editors in
@@ -596,13 +680,19 @@ func (inst *Editor) textField(ids *c.WidgetIdStack, f Frame, view string, rows u
 		b = b.CaptureKeys(uint64(f.CaptureKeys))
 		inst.captured = true
 	}
+	if f.CaptureChords != 0 {
+		b = b.CaptureKeyChords(uint64(f.CaptureChords), uint8(keycodes.ModCommand))
+		inst.captured = true
+	}
 	if inst.focusAtOk {
 		ch := utf8.RuneCountInString(view[:min(inst.focusAt, len(view))])
 		inst.caretPacked = c.PackCursorRange(ch, ch)
 		b = b.SetCursor(inst.caretPacked, true)
 		inst.focusAtOk = false
 	}
-	b.ReportCursor().SendRespValCursor(f.Value, &inst.caretPacked)
+	// The caret's rect is what a list at the caret is anchored to
+	// ([Editor.CaretRects]).
+	b.ReportCursor().ReportCursorRects().SendRespValCursor(f.Value, &inst.caretPacked)
 }
 
 // spans is [highlight.HighlightLex] over the whole buffer, memoised.

@@ -12,17 +12,23 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sqleditor"
 )
 
-// Demonstrates the completion pane (ADR-0190 §SD8) over a self-contained
-// vocabulary: two component kinds and their fields, wired as in-process
-// providers. Type inside the quotes and watch the match state move — prefix
-// rows outlined in the accent, the exact row in the success tone, which is the
-// same tone the editor uses to say the token resolves.
+// Demonstrates completion in a SQL editor over a self-contained vocabulary:
+// two component kinds and their fields, wired as in-process providers. The
+// list at the caret (ADR-0432) opens while typing and is driven from the
+// keyboard; the pane under the editor (ADR-0190 §SD8) shows the whole domain
+// with the match state on its rows — matching rows outlined in the accent,
+// the exact row in the success tone, which is the same tone the editor uses
+// to say the token resolves.
 
 type sqlCompletionDemoState struct {
-	ed   *sqleditor.Editor // built on the first frame, on the ids it renders with
+	ed   *sqleditor.Editor     // built on the first frame, on the ids it renders with
+	list *sqleditor.Completion // likewise
 	pane sqleditor.PaneState
 	eng  *sqlcomplete.Engine
 	sql  string
+	// edit is a candidate clicked in the pane, applied by the next frame.
+	edit   sqlcomplete.Edit
+	editOk bool
 }
 
 var demoCompletionTypes = map[string]string{
@@ -32,10 +38,10 @@ var demoCompletionTypes = map[string]string{
 
 func init() {
 	registry.Register(registry.Demo{
-		Name: "sqlcompletion", Category: "Layout & widgets", Title: icons.IconCheck + " SQL completion pane",
+		Name: "sqlcompletion", Category: "Layout & widgets", Title: icons.IconCheck + " SQL completion",
 		Stage:       [2]float32{900, 520},
 		Kind:        registry.DemoKindMixed,
-		Description: "The completion pane beside a SQL editor (ADR-0190). The caret's position decides what the table shows: the component kinds inside `LW_COMPONENT('…')`, and the kind's own fields inside `tupleElement(…, '…')`. It is a table and not a popup — no focus, no captured key, so a click completes and a driver can assert the rows. Rows the typed text extends are outlined; the row it equals is outlined in the success tone. Where nothing can answer, the pane says why rather than showing an empty table.",
+		Description: "Completion in a SQL editor (ADR-0190, ADR-0432). The caret's position decides what is offered: the component kinds inside `LW_COMPONENT('…')`, the kind's own fields inside `tupleElement(…, '…')`, keywords where a clause may continue. A list opens at the caret while typing — arrows move, Tab or Enter accepts, Escape closes, Ctrl+Space opens it anywhere — and matches loosely (`tb` reaches `TotalBytes`); accepting writes the candidate over the whole token. A hint above the caret names the parameters of the call it is in. The table under the editor is the same answer as a reference: the whole domain, the matching rows outlined, the row the token equals in the success tone. Where nothing can answer, it says why rather than showing an empty table.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			s := &sqlCompletionDemoState{
 				sql: "SELECT tupleElement(LW_COMPONENT('SysMem'), 'Tot",
@@ -46,6 +52,12 @@ func init() {
 				Doc:    "read a whole component as a named tuple",
 				Params: []sqlvocab.Param{sqlvocab.Lit("'Kind'", sqlvocab.DomainComponentKind)},
 			})
+			vocabulary := []sqlcomplete.Item{
+				{Text: "LW_COMPONENT", Kind: sqlcomplete.ItemFunction, Source: "this demo", Doc: "read a whole component as a named tuple"},
+				{Text: "tupleElement", Kind: sqlcomplete.ItemFunction, Source: "this demo", Doc: "one element of a tuple, by name"},
+				{Text: "toDateTime", Kind: sqlcomplete.ItemFunction, Source: "this demo"},
+				{Text: "toDate", Kind: sqlcomplete.ItemFunction, Source: "this demo"},
+			}
 			s.eng = &sqlcomplete.Engine{
 				Vocab: r,
 				Providers: sqlcomplete.Providers{
@@ -63,6 +75,7 @@ func init() {
 						t, err := chtype.Parse(spec)
 						return t, err == nil
 					},
+					Expressions: func(string) ([]sqlcomplete.Item, bool) { return vocabulary, true },
 				},
 			}
 			return s
@@ -77,18 +90,47 @@ func init() {
 func demoSqlCompletion(ids *c.WidgetIdStack, s *sqlCompletionDemoState) {
 	if s.ed == nil {
 		s.ed = sqleditor.New(ids, "editor")
+		s.list = sqleditor.NewCompletion(ids, "list")
 	}
-	res := s.ed.Bind(sqleditor.Frame{
-		Value: &s.sql,
-		Hint:  "-- type inside the quotes",
-		Rows:  4,
-	})
-
-	comp := s.eng.Complete(sqlcomplete.Request{
-		Site:      res.Site,
-		Statement: res.Buffer,
-		Caret:     res.Caret,
-	})
+	// One frame of the editor with its list: what the list needs captured,
+	// the bind, the engine's answer for it, and the list's own step. An
+	// accepted candidate edits the buffer, so the frame is bound again.
+	bind := func() (res sqleditor.Result, comp sqlcomplete.Result) {
+		capture := s.list.Capture()
+		res = s.ed.Bind(sqleditor.Frame{
+			Value:         &s.sql,
+			Hint:          "-- type, and pick from the list",
+			Rows:          4,
+			CaptureTab:    capture.Tab,
+			CaptureKeys:   capture.Keys,
+			CaptureChords: capture.Chords,
+		})
+		comp = s.eng.Complete(sqlcomplete.Request{
+			Site:      res.Site,
+			Statement: res.Buffer,
+			Caret:     res.Caret,
+		})
+		return
+	}
+	step := func(res sqleditor.Result, comp sqlcomplete.Result) (edited bool) {
+		if s.editOk {
+			s.editOk = false
+			return s.ed.Replace(s.edit)
+		}
+		ev := s.list.Update(sqleditor.CompletionInput{
+			Editor: res, Result: comp,
+			Focused: s.ed.Focused(), KeyboardLeft: s.ed.KeyboardLeft(),
+		})
+		if ev.Refocus {
+			s.ed.Refocus()
+		}
+		return ev.Accepted && s.ed.Replace(ev.Edit)
+	}
+	res, comp := bind()
+	if step(res, comp) {
+		res, comp = bind()
+		step(res, comp)
+	}
 
 	// The editor half of the two-way report: the token under the caret takes
 	// the resolved tone when it names something the domain has.
@@ -97,21 +139,20 @@ func demoSqlCompletion(ids *c.WidgetIdStack, s *sqlCompletionDemoState) {
 		deco.Styled = append(deco.Styled, resolvedSection(comp.Partial))
 	}
 	s.ed.Render(deco)
+	s.list.Render(s.ed)
 
 	c.Separator().Send()
 	accepted := sqleditor.RenderPane(sqleditor.PaneInput{
-		Ids:               ids,
-		ScopeKey:          "demoCompletion",
-		State:             &s.pane,
-		Result:            comp,
-		Heading:           sqleditor.PaneHeading(comp),
-		MaxHeight:         260,
-		Width:             880,
-		Typed:             res.Site.PartialText,
-		CaretAtPartialEnd: res.Site.CaretAtPartialEnd(),
+		Ids:       ids,
+		ScopeKey:  "demoCompletion",
+		State:     &s.pane,
+		Result:    comp,
+		Heading:   sqleditor.PaneHeading(comp),
+		MaxHeight: 260,
+		Width:     880,
 	})
 	if accepted.Accepted {
-		s.sql += accepted.Suffix
+		s.edit, s.editOk = accepted.Edit, true
 	}
 }
 
