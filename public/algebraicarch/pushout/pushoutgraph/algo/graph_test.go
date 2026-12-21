@@ -2,9 +2,11 @@ package algo_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/algo"
+	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/qc"
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/store"
 	t "github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/types"
 	"github.com/stretchr/testify/require"
@@ -232,74 +234,50 @@ func TestDetectConflicts_NoConflict(tt *testing.T) {
 	}
 }
 
-func TestDetectConflicts_ZombieConflict(tt *testing.T) {
-	// a -> b -> c, then add X anchored at b, then delete b.
-	// X stays live but its up-context (b) is deleted -> zombie.
+// A line edited beside another: X follows b, b is deleted. X keeps its place
+// through a pseudo-edge, and nothing about it is a conflict.
+func TestDetectConflicts_DeletedContextIsNoConflict(tt *testing.T) {
 	g := store.New()
-	a := nid("dc_zomb", 0)
-	b := nid("dc_zomb", 1)
-	c := nid("dc_zomb", 2)
-	require.NoError(tt, g.AddNode(a, []byte("a\n"), ph("dc_zomb"), []t.NodeID{t.RootNodeID}, nil))
-	require.NoError(tt, g.AddNode(b, []byte("b\n"), ph("dc_zomb"), []t.NodeID{a}, nil))
-	require.NoError(tt, g.AddNode(c, []byte("c\n"), ph("dc_zomb"), []t.NodeID{b}, nil))
-
-	x := nid("dc_zomb_x", 0)
-	require.NoError(tt, g.AddNode(x, []byte("X\n"), ph("dc_zomb_x"), []t.NodeID{b}, []t.NodeID{c}))
-	if err := g.DeleteNode(b, ph("dc_zomb_del")); err != nil {
+	a, b, c, x := nid("dc_ctx", 0), nid("dc_ctx", 1), nid("dc_ctx", 2), nid("dc_ctx_x", 0)
+	for _, n := range []struct {
+		id       t.NodeID
+		up, down []t.NodeID
+	}{
+		{a, []t.NodeID{t.RootNodeID}, nil},
+		{b, []t.NodeID{a}, nil},
+		{c, []t.NodeID{b}, nil},
+		{x, []t.NodeID{b}, []t.NodeID{c}},
+	} {
+		if err := g.AddNode(n.id, []byte("line\n"), n.id.Patch, n.up, n.down); err != nil {
+			tt.Fatal(err)
+		}
+	}
+	if err := g.DeleteNode(b, ph("dc_ctx_del")); err != nil {
 		tt.Fatalf("DeleteNode(b): %v", err)
 	}
 	g.ResolvePseudoEdges()
 
-	conflicts := algo.DetectConflicts(g)
-	found := false
-	for _, conflict := range conflicts {
-		if conflict.Kind != "zombie" {
-			continue
-		}
-		if len(conflict.Nodes) >= 1 && conflict.Nodes[0] == x {
-			found = true
-			// Sanity: the deleted context should be among Nodes[1:].
-			sawB := false
-			for _, n := range conflict.Nodes[1:] {
-				if n == b {
-					sawB = true
-				}
-			}
-			if !sawB {
-				tt.Fatalf("zombie conflict for X should list b as deleted context, got %v", conflict.Nodes)
-			}
-		}
+	if conflicts := algo.DetectConflicts(g); len(conflicts) != 0 {
+		tt.Fatalf("expected no conflicts, got %v", conflicts)
 	}
-	if !found {
-		tt.Fatalf("expected zombie conflict for X with deleted context b, got %v", conflicts)
+	if order := algo.LinearOrder(g); !slices.Equal(order, []t.NodeID{t.RootNodeID, a, x, c}) {
+		tt.Fatalf("order = %v, want root, a, X, c", order)
 	}
 }
 
-func TestDetectConflicts_NoZombieAfterUndelete(tt *testing.T) {
-	// Same setup as the zombie test, but undelete b. X should no longer
-	// be a zombie because its context edge gets retagged back to live.
+// A node before the root is not reachable from it, so the graph has no linear
+// order even though its topological order is unique.
+func TestLinearOrder_NodeBeforeRootIsNotLinear(tt *testing.T) {
 	g := store.New()
-	a := nid("dc_zomb_undel", 0)
-	b := nid("dc_zomb_undel", 1)
-	c := nid("dc_zomb_undel", 2)
-	require.NoError(tt, g.AddNode(a, []byte("a\n"), ph("dc_zomb_undel"), []t.NodeID{t.RootNodeID}, nil))
-	require.NoError(tt, g.AddNode(b, []byte("b\n"), ph("dc_zomb_undel"), []t.NodeID{a}, nil))
-	require.NoError(tt, g.AddNode(c, []byte("c\n"), ph("dc_zomb_undel"), []t.NodeID{b}, nil))
-	x := nid("dc_zomb_undel_x", 0)
-	require.NoError(tt, g.AddNode(x, []byte("X\n"), ph("dc_zomb_undel_x"), []t.NodeID{b}, []t.NodeID{c}))
-	if err := g.DeleteNode(b, ph("dc_zomb_undel_del")); err != nil {
-		tt.Fatalf("DeleteNode(b): %v", err)
+	o := nid("lo_before_root", 0)
+	if err := g.AddNode(o, []byte("o\n"), ph("lo_before_root"), nil, []t.NodeID{t.RootNodeID}); err != nil {
+		tt.Fatal(err)
 	}
-	if err := g.UndeleteNode(b, ph("dc_zomb_undel_del")); err != nil {
-		tt.Fatalf("UndeleteNode(b): %v", err)
+	if order := algo.LinearOrder(g); order != nil {
+		tt.Fatalf("order = %v, want none", order)
 	}
-	g.ResolvePseudoEdges()
-
-	conflicts := algo.DetectConflicts(g)
-	for _, conflict := range conflicts {
-		if conflict.Kind == "zombie" {
-			tt.Fatalf("did not expect zombie conflict after undelete, got %v", conflict)
-		}
+	if errs := qc.CheckInvariants(g); slices.ContainsFunc(errs, func(e error) bool { return strings.Contains(e.Error(), "LinearOrder") }) {
+		tt.Fatalf("LinearOrder and DetectConflicts disagree: %v", errs)
 	}
 }
 

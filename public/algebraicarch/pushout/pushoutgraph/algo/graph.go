@@ -153,13 +153,17 @@ func TopoSort(g t.GraphReaderI) []t.NodeID {
 // LinearOrder returns a unique linear ordering of the live nodes, or nil
 // if the graph is not linearly ordered (i.e., there are conflicts).
 // A linear order exists iff the topological sort is unique, meaning every
-// consecutive pair has a direct edge between them.
+// consecutive pair has a direct edge between them, and starts at the root: a
+// node before the root is not reachable from it.
 //
 // Precondition: ResolvePseudoEdges must have been called.
 func LinearOrder(g t.GraphReaderI) []t.NodeID {
 	order := TopoSort(g)
 	if order == nil {
 		return nil // cycles
+	}
+	if len(order) > 0 && order[0] != t.RootNodeID {
+		return nil // a node before the root — conflict
 	}
 
 	// Check uniqueness: each consecutive pair must have a direct edge.
@@ -188,18 +192,14 @@ func HasConflicts(g t.GraphReaderI) bool {
 // ConflictInfo describes a detected conflict.
 //
 // For "order" conflicts, Nodes[0] is the common parent and Nodes[1:] the
-// incomparable children. For "zombie" conflicts, Nodes[0] is the live
-// zombie node and Nodes[1:] are its deleted context nodes (parents and/or
-// children). "cycle" lists the SCC members and "orphan" the single
-// unreachable node.
+// incomparable children. "cycle" lists the SCC members and "orphan" the
+// single unreachable node. Each kind breaks the linear order: LinearOrder
+// returns nil exactly when at least one conflict is reported.
 //
-// "order", "cycle", and "orphan" break the linear order; "zombie" does
-// not (the node stays positioned via pseudo-edges, it merely lost its
-// anchoring context). Invariant 13 in pushoutgraph/qc relies on this split:
-// LinearOrder()==nil must coincide with at least one linearity-breaking
-// conflict being reported.
+// A live node whose neighbours are deleted is not a conflict: pseudo-edges
+// keep its place, and every edit of a line leaves such nodes.
 type ConflictInfo struct {
-	Kind  string     // "order" (fork), "cycle", "zombie", "orphan"
+	Kind  string     // "order" (fork), "cycle", "orphan"
 	Nodes []t.NodeID // involved nodes
 }
 
@@ -211,7 +211,7 @@ type ConflictInfo struct {
 // same conflicts in the same order even though their adjacency lists are
 // in differing apply order. Sorting changes only the order, never the
 // set, so the qc invariant-13 cross-check (LinearOrder()==nil iff a
-// linearity-breaking conflict is reported) is unaffected.
+// conflict is reported) is unaffected.
 //
 // Precondition: ResolvePseudoEdges must have been called.
 func DetectConflicts(g t.GraphReaderI) []ConflictInfo {
@@ -224,7 +224,7 @@ func DetectConflicts(g t.GraphReaderI) []ConflictInfo {
 	// conflict list).
 	sccs := Tarjan(g)
 	for _, scc := range sccs {
-		if len(scc) > 1 || hasSelfEdge(g, scc[0]) {
+		if IsCycle(g, scc) {
 			members := slices.Clone(scc)
 			slices.SortFunc(members, t.CompareNodeID)
 			conflicts = append(conflicts, ConflictInfo{
@@ -284,36 +284,6 @@ func DetectConflicts(g t.GraphReaderI) []ConflictInfo {
 		}
 	}
 
-	// Zombie conflicts: live nodes whose anchoring context (up or down) was
-	// deleted. A zombie's incident edges to the deleted neighbours carry
-	// EdgeKindDeleted; pseudo-edges keep the node visible in render but
-	// the user should decide whether to re-anchor or remove it. Pseudo-
-	// edges always point to live nodes so they cannot mask a true zombie
-	// here.
-	for v := range g.AllLiveNodes() {
-		if v == t.RootNodeID {
-			continue
-		}
-		var deletedCtx []t.NodeID
-		for be := range g.BackwardEdges(v) {
-			if be.Kind == t.EdgeKindDeleted {
-				deletedCtx = append(deletedCtx, be.Dest)
-			}
-		}
-		for e := range g.ForwardEdges(v) {
-			if e.Kind == t.EdgeKindDeleted {
-				deletedCtx = append(deletedCtx, e.Dest)
-			}
-		}
-		if len(deletedCtx) > 0 {
-			slices.SortFunc(deletedCtx, t.CompareNodeID)
-			conflicts = append(conflicts, ConflictInfo{
-				Kind:  "zombie",
-				Nodes: append([]t.NodeID{v}, deletedCtx...),
-			})
-		}
-	}
-
 	slices.SortFunc(conflicts, compareConflict)
 	return conflicts
 }
@@ -334,10 +304,14 @@ func compareConflict(a, b ConflictInfo) int {
 	return cmp.Compare(len(a.Nodes), len(b.Nodes))
 }
 
-// hasSelfEdge reports whether v has a live/pseudo edge to itself.
-func hasSelfEdge(g t.GraphReaderI, v t.NodeID) bool {
-	for w := range g.LiveChildren(v) {
-		if w == v {
+// IsCycle reports whether an SCC of g is a cycle: several nodes, or one with a
+// live or pseudo edge to itself.
+func IsCycle(g t.GraphReaderI, scc []t.NodeID) bool {
+	if len(scc) > 1 {
+		return true
+	}
+	for w := range g.LiveChildren(scc[0]) {
+		if w == scc[0] {
 			return true
 		}
 	}

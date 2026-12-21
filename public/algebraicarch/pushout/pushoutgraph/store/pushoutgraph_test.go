@@ -470,11 +470,11 @@ func TestMerge_OrderConflict(tt *testing.T) {
 	}
 }
 
-func TestMerge_DeleteVsEdit_Zombie(tt *testing.T) {
+func TestMerge_DeleteVsEdit(tt *testing.T) {
 	// Base: root -> a -> b -> c
 	// Patch 1: delete b.
 	// Patch 2: insert X with up_context=b (depends on b being alive).
-	// After both: X becomes a "zombie" -- its context was deleted.
+	// After both: X stays live though its context was deleted.
 	// The system should handle this gracefully.
 	g := New()
 	base := patch.NewPatch("test", "base", nil, []patch.Change{
@@ -504,7 +504,7 @@ func TestMerge_DeleteVsEdit_Zombie(tt *testing.T) {
 	// X should still appear in the output (its context b is deleted, but X itself is live).
 	rendered := string(g.Render())
 	if !strings.Contains(rendered, "X\n") {
-		tt.Fatalf("zombie-context node X should still appear in output, got %q", rendered)
+		tt.Fatalf("node X with deleted context should still appear in output, got %q", rendered)
 	}
 	if !strings.Contains(rendered, "a\n") {
 		tt.Fatalf("line a should appear, got %q", rendered)

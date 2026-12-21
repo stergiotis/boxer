@@ -390,30 +390,21 @@ func checkLiveSubgraphConnectivity(g t.InspectableI) []error {
 
 // Invariant 13: LinearOrder and DetectConflicts agree on linearity.
 //
-// LinearOrder()==nil must coincide with DetectConflicts reporting at least
-// one linearity-breaking conflict — kind "order", "cycle", or "orphan".
-// Zombie conflicts are excluded: a zombie does not break the linear order.
-// The two sides are computed by independent code paths (Kahn + uniqueness
-// check vs. Tarjan + fork/anchor scans), so drift between them is caught
-// here. The previous formulation compared HasConflicts against
-// LinearOrder()==nil, but HasConflicts is *defined* as LinearOrder()==nil,
-// so it could never fire.
+// LinearOrder()==nil must coincide with DetectConflicts reporting a
+// conflict. The two sides are computed by independent code paths (Kahn +
+// uniqueness check vs. Tarjan + fork/anchor scans), so drift between them is
+// caught here. HasConflicts would not do: it is defined as
+// LinearOrder()==nil.
 func checkConflictConsistency(g t.InspectableI) []error {
 	isLinear := algo.LinearOrder(g) != nil
-	breaking := 0
-	for _, c := range algo.DetectConflicts(g) {
-		switch c.Kind {
-		case "order", "cycle", "orphan":
-			breaking++
-		}
-	}
+	conflicts := len(algo.DetectConflicts(g))
 
 	var errs []error
-	if isLinear && breaking > 0 {
-		errs = append(errs, eb.Build().Int("breaking", breaking).Errorf("LinearOrder succeeded but DetectConflicts reports linearity-breaking conflicts"))
+	if isLinear && conflicts > 0 {
+		errs = append(errs, eb.Build().Int("conflicts", conflicts).Errorf("LinearOrder succeeded but DetectConflicts reports conflicts"))
 	}
-	if !isLinear && breaking == 0 {
-		errs = append(errs, eh.Errorf("LinearOrder()==nil but DetectConflicts reports no order/cycle/orphan conflict — conflict detector is incomplete for this graph"))
+	if !isLinear && conflicts == 0 {
+		errs = append(errs, eh.Errorf("LinearOrder()==nil but DetectConflicts reports no conflict — conflict detector is incomplete for this graph"))
 	}
 	return errs
 }
