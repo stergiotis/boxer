@@ -14,26 +14,45 @@ import (
 // model wrote the question and its options, so the card is the one host
 // surface whose choices the model wrote: it heads itself with host-written
 // text, draws the model's words as the model's, uses none of a grant card's
-// vocabulary and offers Answer, Skip and Open only.
+// vocabulary and offers Answer and Skip only.
 type questionCards struct {
 	q       *attention.Questions
 	display func(app.AppIdT) string
-	raise   func(instance uint64)
 	// picked are the options picked in each open card, per question.
 	picked map[string][][]bool
+	// shown are the questions the open cards drew, for one that no longer
+	// waits.
+	shown map[string]shownQuestion
+}
+
+type shownQuestion struct {
+	q    attention.Question
+	from app.AppIdT
 }
 
 var _ CardSourceI = (*questionCards)(nil)
 
 func (inst *questionCards) OwnsCard(key string) bool { return attention.OwnsItem(key) }
 
-func (inst *questionCards) ForgetCard(key string) { delete(inst.picked, key) }
+func (inst *questionCards) ForgetCard(key string) {
+	delete(inst.picked, key)
+	delete(inst.shown, key)
+}
 
 func (inst *questionCards) RenderCard(key string, ids *c.WidgetIdStack) (decided bool) {
-	q, from, instance, ok := inst.q.Lookup(key)
-	if !ok {
-		c.Label("This question is no longer waiting.").Send()
-		return true
+	q, from, _, ok := inst.q.Lookup(key)
+	if ok {
+		if inst.shown == nil {
+			inst.shown = make(map[string]shownQuestion, 4)
+		}
+		inst.shown[key] = shownQuestion{q: q, from: from}
+	} else {
+		s, was := inst.shown[key]
+		if !was {
+			c.Label("This question is no longer waiting.").Send()
+			return true
+		}
+		q, from = s.q, s.from
 	}
 	who := string(from)
 	if inst.display != nil {
@@ -104,9 +123,8 @@ func (inst *questionCards) RenderCard(key string, ids *c.WidgetIdStack) (decided
 			c.Label(taintedText).Wrap().Send()
 		}
 		drawForm()
-		c.Label("This form is answered in its window.").Wrap().Send()
-		inst.renderOpen(key, instance, ids)
-		return
+		c.Label("This form is answered in its window: Open window shows it.").Wrap().Send()
+		return false
 	}
 	// Answer leads, as the affirmative does in every decision (ADR-0404
 	// SD4). Whether Answer is enabled is read before
@@ -137,19 +155,7 @@ func (inst *questionCards) RenderCard(key string, ids *c.WidgetIdStack) (decided
 	case "skip":
 		decided = inst.q.Decide(key, true, nil)
 	}
-	// Open is a card-level act, not an answer: it stays outside the
-	// decision.
-	inst.renderOpen(key, instance, ids)
 	return
-}
-
-// renderOpen draws Open, which raises the window that asked.
-func (inst *questionCards) renderOpen(key string, instance uint64, ids *c.WidgetIdStack) {
-	if inst.raise != nil && instance != 0 {
-		if c.Button(ids.PrepareStr("attention-q-open-"+key), c.Atoms().Text("Open").Keep()).SendResp().HasPrimaryClicked() {
-			inst.raise(instance)
-		}
-	}
 }
 
 // pickedOf is the card's picks, shaped to its form.

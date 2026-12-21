@@ -34,7 +34,7 @@ Tagged slow, since it waits out those ten seconds.
 {"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
-{"do":"click","name":"Approve","role":"button","settleMs":1500}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"wait","contains":"agent · act","role":"button"}
 {"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"the play window's Window menu"}
 {"do":"click","name":"observe","settleMs":500,"comment":"the person lowers play to observe"}
@@ -47,7 +47,7 @@ Tagged slow, since it waits out those ten seconds.
 {"do":"sleep","settleMs":12000,"comment":"the person is away past the chat's ten seconds"}
 {"do":"wait","valueContains":"waiting for you","role":"label","comment":"still waiting, not answered input_required"}
 {"do":"capture","text":"chat-afk-held-widening-waiting"}
-{"do":"click","name":"Approve","role":"button","comment":"the person comes back"}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true,"comment":"the person comes back"}
 {"do":"wait","name":"rendered","role":"radio_button","comment":"the model read the write's outcome"}
 {"do":"wait","valueContains":"SELECT 5252 AS chat_afk_marker","role":"multiline_text_input"}
 {"do":"capture","text":"chat-afk-held-widening-approved"}

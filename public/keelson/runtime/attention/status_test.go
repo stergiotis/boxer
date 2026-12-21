@@ -129,3 +129,43 @@ func TestAwayLogBounded(t *testing.T) {
 	assert.Len(t, l.Entries, MaxAwayLog)
 	assert.Equal(t, 3, l.Dropped)
 }
+
+// A time away in which nothing happened shows no log, and one the person has
+// not dismissed when they leave again keeps its entries.
+func TestAnUndismissedAwayLogGoesOn(t *testing.T) {
+	p := NewPresence(0, t0)
+	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	away := func(from int, to int, what ...string) {
+		p.Set(StatusAway, at(from))
+		for _, s := range what {
+			p.Record(AwayEntry{What: AwayArrived, Summary: s})
+		}
+		p.Set(StatusHere, at(to))
+	}
+	away(1, 2)
+	_, shown := p.Returned()
+	assert.False(t, shown, "nothing happened")
+
+	away(3, 4, "first")
+	away(5, 6)
+	l, shown := p.Returned()
+	require.True(t, shown)
+	assert.Len(t, l.Entries, 1)
+	assert.Equal(t, at(4), l.To, "a time away without events leaves the log as it was")
+	assert.Equal(t, 1, l.Spells)
+
+	away(7, 8, "second")
+	l, _ = p.Returned()
+	require.Len(t, l.Entries, 2)
+	assert.Equal(t, "first", l.Entries[0].Summary)
+	assert.Equal(t, at(3), l.From)
+	assert.Equal(t, at(8), l.To)
+	assert.Equal(t, 2, l.Spells)
+
+	p.Dismiss()
+	away(9, 10, make([]string, MaxAwayLog)...)
+	away(11, 12, "a", "b")
+	l, _ = p.Returned()
+	assert.Len(t, l.Entries, MaxAwayLog)
+	assert.Equal(t, 2, l.Dropped)
+}

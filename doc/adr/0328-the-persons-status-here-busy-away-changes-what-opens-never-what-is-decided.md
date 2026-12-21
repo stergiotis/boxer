@@ -239,6 +239,30 @@ than four pages and the pager fits the card's width. A folded line of items
 that arrived opens the first one that still waits, and says how many still
 wait. The log itself is unchanged; only the card folds and pages.
 
+### 2026-12-21 — SD3: an empty log does not open, an unread one goes on
+
+A time away in which nothing happened opened a card that said so, and a new
+time away replaced a log the person had not dismissed. No card opens now when
+nothing was recorded, and the entries of another time away join the log that
+is still open. Its heading then gives the whole span and the number of times
+away. `MaxAwayLog` bounds the joined log, which keeps the oldest entries and
+counts the rest.
+
+### 2026-12-21 — SD2, SD3: the status says whether anyone is in front of a window
+
+By [ADR-0431](./0431-one-card-at-a-time-by-presence.md), a card is held back while its question's form is in the
+active window, also while the person is *Away*. A highlight is kept whichever
+window has the focus, and goes when an input follows it in that window; one
+reported while they are away is in the log. The log of an *Away* set by idle time starts at
+the last input. An item seen by its card's cross does not open by itself again
+unless it grows.
+
+### 2026-12-21 — SD1: a change of the active window is not input
+
+A window a task opens takes the focus with nobody there, and ended *Away*. The
+active window alone changing no longer counts. A person who changes it moves the
+pointer or presses a modifier, which count.
+
 ## Status
 
 Accepted 2026-10-12. Answers ADR-0324 §SD8's first deferral and the

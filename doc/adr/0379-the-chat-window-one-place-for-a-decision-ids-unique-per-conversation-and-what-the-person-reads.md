@@ -190,6 +190,16 @@ Accepted 2026-12-17. SD1–SD5 are built and verified in `apps/chat`.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-21 — SD1: the question is posted when it is asked
+
+[ADR-0431](./0431-one-card-at-a-time-by-presence.md) replaces the posting rule. The chat no longer reads its own
+focus: it posts each question, and each notice for a decision only the window
+can take, at once. The host opens no card while the window is in front of the
+person, so a decision still shows in one place. A person who left the desk with
+the chat in focus was asked nothing before.
+
 ## References
 
 - [ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md) — the host's queue; SD1 narrows its row for chat questions.

@@ -34,7 +34,7 @@ once.
 {"do":"click","pointer":true,"contains":"Urgent","role":"check_box","comment":"the window asks the host"}
 {"do":"wait","name":"Make urgent","role":"button","comment":"the host's card, opened at once: the request came from the active window"}
 {"do":"capture","text":"chat-urgent-card"}
-{"do":"click","name":"Make urgent","role":"button"}
+{"do":"click","name":"Make urgent","role":"button","whenEnabled":true}
 {"do":"click","name":"Conversation","role":"button","comment":"the window's Conversation menu"}
 {"do":"wait","contains":"Urgent ✓","role":"check_box","comment":"the window reads the host's table again"}
 {"do":"click","contains":"Nothing waits on you","role":"button"}
@@ -43,7 +43,7 @@ once.
 {"do":"wait","contains":"Busy · ","role":"button"}
 {"do":"type","role":"multiline_text_input","text":"Go on.","comment":"a second message: the scripted model answers by position"}
 {"do":"click","contains":"Send","role":"button"}
-{"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: a question goes to the queue once the chat loses focus (ADR-0379 §SD1)"}
+{"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: no card opens over the form in front of the person (ADR-0431 §SD2)"}
 {"do":"wait","contains":"Your turn — critical","role":"window","comment":"the question opens at once, Busy notwithstanding"}
 {"do":"capture","text":"chat-urgent-busy"}
 ```

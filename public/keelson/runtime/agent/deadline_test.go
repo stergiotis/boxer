@@ -39,7 +39,7 @@ func TestALateTasksCallWaitsForMoreTime(t *testing.T) {
 	r.svc.mu.Lock()
 	open := r.svc.pending()
 	require.Len(t, open, 1)
-	assert.Contains(t, needText(open[0].held), "Approving gives it another 30m0s")
+	assert.Contains(t, needText(open[0].held, windowNames{}), "Approving gives it another 30m0s")
 	r.svc.mu.Unlock()
 	polled, err := r.cli.Status(ctx, g.Handle, "q", 0)
 	require.NoError(t, err)

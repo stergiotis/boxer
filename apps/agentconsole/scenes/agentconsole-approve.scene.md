@@ -30,7 +30,7 @@ goes ahead once the person approves it.
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
 {"do":"capture","text":"agentconsole-approve-request"}
-{"do":"click","name":"Approve","role":"button"}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true}
 {"do":"wait","valueContains":"grant task-","role":"label"}
 {"do":"wait","contains":"agent · act","role":"button","comment":"the name of the demo window's Window menu"}
 {"do":"click","name":"Call","role":"button","comment":"k1: get_state"}
@@ -48,9 +48,9 @@ goes ahead once the person approves it.
 {"do":"click","name":"Call","role":"button","comment":"k2: a write in observe mode waits as a widening"}
 {"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
 {"do":"key","text":"F8","comment":"next by weight: the head of the queue opens its card, from the keyboard"}
-{"do":"wait","valueContains":"asks to call set_note in window 2","role":"label","nth":0}
+{"do":"wait","valueContains":"asks to call set_note in Operations demo","role":"label","nth":0}
 {"do":"capture","text":"agentconsole-approve-widen"}
-{"do":"click","name":"Approve","role":"button"}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true}
 {"do":"wait","valueContains":"k2 · set_note · rendered","role":"label"}
 {"do":"wait","contains":"agent · act","role":"button","comment":"the widening raised the mode"}
 {"do":"read","name":"Note","role":"multiline_text_input","pattern":"^(?P<note>from the agent)$"}

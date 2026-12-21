@@ -19,6 +19,8 @@ type Service struct {
 	// Urgencies are the windows' requests to make a conversation urgent; a
 	// source of the queue.
 	Urgencies *Urgencies
+	// Names are the conversations' titles.
+	Names *Names
 }
 
 // NewService builds the service from the environment (EscalateEnv,
@@ -34,7 +36,10 @@ func NewService() (s *Service) {
 	s.Queue.AddSource(s.Urgencies)
 	s.Presence = NewPresence(AwayIdleEnv.Get(), time.Now())
 	s.Queue.SetPresence(s.Presence)
+	s.Questions.SetPresence(s.Presence)
 	s.Flood.SetOnRefuse(s.Presence.recordRefusal)
 	s.Notices.SetOnKept(s.Presence.recordNotice)
+	s.Queue.SetOnExpired(func(it Item, now time.Time) { s.Notices.NotifyExpired(it, now) })
+	s.Names = &Names{}
 	return
 }

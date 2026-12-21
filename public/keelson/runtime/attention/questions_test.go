@@ -144,3 +144,22 @@ func TestQuestionsOverTheBus(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, refused)
 }
+
+// The flood limit bounds interruptions; a question in the window in front of
+// the person is none (ADR-0431 §SD4).
+func TestAQuestionInFrontIsNoFlood(t *testing.T) {
+	p := NewPresence(0, t0)
+	qs := NewQuestions(NewFlood(1, 0))
+	qs.SetPresence(p)
+	p.SetWindow(7)
+	q := Question{Kind: KindQuestion, Conversation: "c", Text: "which?"}
+	for range 3 {
+		_, why := qs.Post("app", 7, q, t0)
+		assert.Empty(t, why)
+	}
+	p.Set(StatusAway, t0)
+	_, why := qs.Post("app", 7, q, t0)
+	assert.Empty(t, why, "the first that counts")
+	_, why = qs.Post("app", 7, q, t0)
+	assert.NotEmpty(t, why)
+}

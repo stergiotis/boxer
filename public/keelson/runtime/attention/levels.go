@@ -78,15 +78,20 @@ func (inst LevelE) Scale() (s ScaleE) {
 // The host's own kinds (ADR-0323 §SD3): what the host asks the person. Every
 // one is on the waiting scale.
 const (
-	KindGrantRequest      = "grant.request"
-	KindWidening          = "grant.widening"
-	KindConfirmation      = "confirmation"
+	KindGrantRequest = "grant.request"
+	KindWidening     = "grant.widening"
+	KindConfirmation = "confirmation"
+	// KindSuggestion is a command a task in suggest mode proposes. Most run
+	// inside the app and can be undone there; one that writes outside it is
+	// here only when the person's grant covers it already. So it waits its
+	// turn where a confirmation opens at once.
+	KindSuggestion        = "suggestion"
 	KindModeratorQuestion = "moderator.question"
 	KindQuestion          = "question"
 	KindExitApproval      = "exit.approval"
 )
 
-var hostKinds = []string{KindGrantRequest, KindWidening, KindConfirmation, KindModeratorQuestion, KindQuestion, KindExitApproval, KindUrgency}
+var hostKinds = []string{KindGrantRequest, KindWidening, KindConfirmation, KindSuggestion, KindModeratorQuestion, KindQuestion, KindExitApproval, KindUrgency}
 
 // A job's terminal states as kinds (ADR-0323 §SD6): keyed by the state
 // the watchbill worker settled the row to, not by a journal kind, and
@@ -110,6 +115,13 @@ var jobKinds = []string{KindJobFailed, KindJobDiscarded, KindJobAbandoned}
 // unasked, since a slow window slows every other.
 const KindWindowSlow = "window.slow"
 
+// KindItemExpired is an item of the queue that expired before the person
+// decided (ADR-0431 §SD11). On the attention scale, since nothing waits on it
+// any more, and a highlight by default.
+const KindItemExpired = "item.expired"
+
+var queueKinds = []string{KindItemExpired}
+
 var windowKinds = []string{KindWindowSlow}
 
 // ScaleOf is the scale of kind, and whether kind belongs to the closed
@@ -128,6 +140,11 @@ func ScaleOf(kind string) (s ScaleE, known bool) {
 		}
 	}
 	for _, k := range windowKinds {
+		if k == kind {
+			return ScaleAttention, true
+		}
+	}
+	for _, k := range queueKinds {
 		if k == kind {
 			return ScaleAttention, true
 		}
@@ -334,13 +351,13 @@ func DefaultLevel(ev Event) (l LevelE) {
 	switch ev.Kind {
 	case KindConfirmation, KindModeratorQuestion:
 		return LevelCritical
-	case KindGrantRequest, KindWidening, KindQuestion, KindExitApproval, KindUrgency:
+	case KindGrantRequest, KindWidening, KindSuggestion, KindQuestion, KindExitApproval, KindUrgency:
 		return LevelYourTurn
 	case KindJobDiscarded, KindJobAbandoned:
 		return LevelMessage
 	case KindJobFailed:
 		return LevelData
-	case KindWindowSlow:
+	case KindWindowSlow, KindItemExpired:
 		return LevelHighlight
 	}
 	k, ok := agentrun.ParseKind(ev.Kind)

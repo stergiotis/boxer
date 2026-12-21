@@ -261,6 +261,28 @@ notice's source can now be a window: one is kept per window, the latest;
 its Open opens the app center's Running tab filtered to the window, and it
 goes when opened, dismissed, or when the window closes.
 
+### 2026-12-21 — SD6: a suggestion is its own kind
+
+A `suggest`-mode proposal entered the queue on 2026-12-17 (ADR-0324) as a
+*confirmation*, and so as *critical*: its card opened at once and broke
+through *Busy*. It is now the host's kind `suggestion`, *your turn* by
+default, with a row of its own in the grid. A confirmation of a consequential
+command stays *critical*. Marking a conversation urgent raises its suggestions
+with the rest. A level the person had set for confirmations no longer reaches
+suggestions.
+
+### 2026-12-21 — SD5: one row for one thing
+
+A run journals a question as `asked`, and the host's queue has it as
+`question`; a consequential call is `asked` there and `confirmation` here. The
+grid had a row for each. It now has one, which sets both keys. Rows are named
+in plain words, tool calls by what they do.
+
+### 2026-12-21 — SD6: an item that expired
+
+`item.expired` is a host kind on the attention scale, a highlight by default
+([ADR-0431](./0431-one-card-at-a-time-by-presence.md) §SD11).
+
 ## References
 
 - [Juggling — one operator, many streams](../adr-background-work/juggling-many-agent-streams.md)

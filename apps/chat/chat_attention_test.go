@@ -151,37 +151,16 @@ func TestAFormAnsweredInTheHostsCard(t *testing.T) {
 	assert.False(t, ok, "half a form is not an answer")
 }
 
-// A question is the window's alone while the person is in the window, and
-// waits in the host's queue once they are not.
-func TestAQuestionGoesToTheQueueOnlyOnceTheWindowLosesFocus(t *testing.T) {
+// A question is in the host's queue as soon as it is asked: a window in focus
+// does not say that anyone is there (ADR-0431 §SD1).
+func TestAQuestionIsPostedWhenItIsAsked(t *testing.T) {
 	q := &fakeQueue{}
-	var mu sync.Mutex
-	in := true
-	a := &asker{host: q, focused: func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return in
-	}}
+	a := &asker{host: q}
 	posted := func() int {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		return len(q.posted)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _, _ = a.askVia(ctx, twoOptions(), asQuestion) }()
-	require.Eventually(t, func() bool { return a.current() != nil }, time.Second, 5*time.Millisecond)
-	time.Sleep(3 * hostPollInterval)
-	assert.Equal(t, 0, posted(), "the window has the person: no card")
-	mu.Lock()
-	in = false
-	mu.Unlock()
-	require.Eventually(t, func() bool { return posted() == 1 }, 2*time.Second, 10*time.Millisecond, "they looked elsewhere: the card")
-	mu.Lock()
-	in = true
-	mu.Unlock()
-	time.Sleep(3 * hostPollInterval)
-	q.mu.Lock()
-	assert.Equal(t, 0, q.withdrawn, "a posted card stays until it is answered")
-	q.mu.Unlock()
+	go func() { _, _ = a.askVia(t.Context(), twoOptions(), asQuestion) }()
+	require.Eventually(t, func() bool { return posted() == 1 }, time.Second, 5*time.Millisecond)
 }

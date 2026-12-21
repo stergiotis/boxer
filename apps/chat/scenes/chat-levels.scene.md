@@ -25,9 +25,9 @@ a default or one left behind by an interrupted run, cannot move it.
 {"do":"note","text":"ADR-0323 SD5: the person's grid"}
 {"do":"wait","contains":"New conversation","role":"button"}
 {"do":"click","contains":"Nothing waits on you","role":"button"}
-{"do":"click","name":"Levels","role":"button"}
+{"do":"click","contains":"Levels","role":"button"}
 {"do":"wait","contains":"Levels","role":"window"}
-{"do":"wait","name":"● critical","nth":2,"comment":"three rows default to critical: a consequential ask, a confirmation, a moderator question"}
+{"do":"wait","name":"● critical","nth":1,"comment":"two rows default to critical: a confirmation, a moderator question"}
 {"do":"click","id":13809666292303047457,"comment":"the turn row's highlight cell"}
 {"do":"read","id":13809666292303047457,"on":"name","pattern":"^(?P<turn>●) highlight$","comment":"the turn row is at highlight; a slow window's row is too, by default"}
 {"do":"wait","id":10951409728189702368,"comment":"the turn row's Reset: an override, not the default"}
@@ -35,6 +35,6 @@ a default or one left behind by an interrupted run, cannot move it.
 {"do":"click","id":10951409728189702368}
 {"do":"read","id":13809666292303047457,"on":"name","pattern":"^(?P<turn>○) highlight$","comment":"back at the default"}
 {"do":"click","id":6197350801741923140,"comment":"the grid's title-bar cross, by id, since every window has one"}
-{"do":"click","name":"Levels","role":"button","comment":"opens the grid again only if the cross cleared its open state"}
+{"do":"click","contains":"Levels","role":"button","comment":"opens the grid again only if the cross cleared its open state"}
 {"do":"wait","id":6197350801741923140}
 ```

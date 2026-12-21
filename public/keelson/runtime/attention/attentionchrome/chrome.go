@@ -1,14 +1,15 @@
 // Package attentionchrome draws the person's queue in host chrome (ADR-0324,
-// proposed): a control in the shell's top panel listing what waits on the
-// person, and a non-modal card per opened item. Both are drawn by the host,
-// outside every app's window body, so neither an app nor an agent can draw
-// or click them; cards sit on the foreground layer, above app windows
-// (§SD2).
+// ADR-0431): a control in the shell's top panel listing what waits on the
+// person, and one non-modal card that shows an item at a time. Both are drawn
+// by the host, outside every app's window body, so neither an app nor an agent
+// can draw or click them; the card sits on the foreground layer, above app
+// windows (ADR-0324 §SD2).
 package attentionchrome
 
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -19,22 +20,30 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pager"
 )
 
+// CardOutcomeI is a source whose card shows how answers turned out: it stays
+// once its item left, while an answer runs or when one was not carried out.
+type CardOutcomeI interface {
+	CardOutcome(key string) (o attention.CardOutcome)
+}
+
 // CardSourceI is a source that draws the body of its items' cards.
 type CardSourceI interface {
 	// OwnsCard reports whether key is one of the source's items.
 	OwnsCard(key string) bool
-	// RenderCard draws the body of key's card; decided says the person
-	// decided it and the card closes.
+	// RenderCard draws the body of key's card, which says who asks for what,
+	// and whether the person decided the item in it. An item that stopped waiting while its card is open is still
+	// drawn, as the card last showed it, until ForgetCard: the chrome
+	// disables it and says why (ADR-0324 §SD2).
 	RenderCard(key string, ids *c.WidgetIdStack) (decided bool)
 	// ForgetCard drops what the card fixed when it opened.
 	ForgetCard(key string)
 }
 
-const tipNext = "Open the next item, highest level first. F8 does the same from anywhere, " +
+const tipNext = "Show the next item, highest level first. F8 does the same from anywhere, " +
 	"and with nothing waiting raises the window of the newest highlight."
 
-// ShelveFor is how long Shelve takes an item out of the queue, bounded by the
-// item's own clock (ADR-0324 §SD4).
+// ShelveFor is how long Later takes an item out of the queue, bounded by the
+// item's own clock (ADR-0324 §SD4, ADR-0431 §SD8).
 const ShelveFor = 15 * time.Minute
 
 const cardWidth float32 = 520
@@ -47,11 +56,22 @@ type Chrome struct {
 	// the grid of the person's levels is (levels.go).
 	listOpen   bool
 	levelsOpen bool
-	// open are the keys of the open cards, in opening order; raise those
-	// to be raised this frame; lastJumped tracks F8 cycling across open cards.
-	open       []string
-	raise      []string
-	lastJumped string
+	// card is the item the card shows, empty for no card (ADR-0431 §SD5).
+	// cardOpen is bound to its title bar's cross, raise asks for it on top
+	// this frame, and cardSince is when it began to show the item (§SD6).
+	card      string
+	cardOpen  bool
+	raise     bool
+	cardSince time.Time
+	// ended is the card's item once it left the queue undecided.
+	ended   *attention.Left
+	endedAt time.Time
+	// answerKey is the item whose form the person went to from its card,
+	// until answerUntil at the latest.
+	answerKey   string
+	answerUntil time.Time
+	// due are the items whose card opens by itself once none is shown.
+	due map[string]bool
 	// entries and shelved are the queue as last read.
 	entries []attention.Entry
 	shelved []attention.Entry
@@ -67,6 +87,7 @@ type Chrome struct {
 	openJobs func()
 	openRun  func(filter string)
 	pauseW   func(window uint64)
+	openHelp func()
 	// urgencySeen are the urgency requests already considered for opening
 	// at once.
 	urgencySeen map[string]bool
@@ -96,17 +117,19 @@ type Options struct {
 	// Pause pauses a window, for a slow window's highlight (ADR-0354
 	// §SD4); nil offers no Pause on one.
 	Pause func(window uint64)
+	// OpenHelp opens the help page on the queue; nil offers no Help.
+	OpenHelp func()
 }
 
 // New is the chrome of svc; it draws the cards of the questions apps post
 // (ADR-0324 §SD5) itself.
 func New(svc *attention.Service, opts Options) (inst *Chrome) {
-	inst = &Chrome{svc: svc, display: opts.Display, raiseW: opts.Raise, activeW: opts.Active, lastInW: opts.LastInput, openJobs: opts.OpenJobs, openRun: opts.OpenRunning, pauseW: opts.Pause}
+	inst = &Chrome{svc: svc, display: opts.Display, raiseW: opts.Raise, activeW: opts.Active, lastInW: opts.LastInput, openJobs: opts.OpenJobs, openRun: opts.OpenRunning, pauseW: opts.Pause, openHelp: opts.OpenHelp}
 	if svc.Questions != nil {
-		inst.sources = append(inst.sources, &questionCards{q: svc.Questions, display: opts.Display, raise: opts.Raise})
+		inst.sources = append(inst.sources, &questionCards{q: svc.Questions, display: opts.Display})
 	}
 	if svc.Urgencies != nil {
-		inst.sources = append(inst.sources, &urgencyCards{u: svc.Urgencies, display: opts.Display, raise: opts.Raise})
+		inst.sources = append(inst.sources, &urgencyCards{u: svc.Urgencies, display: opts.Display})
 	}
 	return
 }
@@ -127,15 +150,153 @@ func (inst *Chrome) refresh(now time.Time) {
 	if inst.svc.Presence != nil {
 		inst.svc.Presence.Tick(now)
 	}
+	active := uint64(0)
+	if inst.activeW != nil {
+		active = inst.activeW()
+	}
+	inst.svc.Presence.SetWindow(active)
 	inst.entries, inst.shelved = inst.svc.Queue.Snapshot(now)
+	inst.endCard(inst.svc.Queue.TakeLeft())
+	if inst.ended != nil {
+		if _, back := inst.find(inst.card); back {
+			// The same item waits again, such as a task that suggests more.
+			inst.ended, inst.cardSince = nil, now
+		} else if o := inst.outcome(); o.Answered && !o.Running && o.Problem == "" {
+			inst.closeCard()
+		}
+	}
 	if inst.svc.Notices != nil {
-		inst.notices = inst.svc.Notices.List()
+		front := inst.svc.Presence.InFront(active)
+		if front {
+			inst.svc.Notices.SeenIn(active, inst.svc.Presence.LastInput())
+		}
+		// One from the window in front is not pointed at, nor taken as seen
+		// before an input follows it (ADR-0431 §SD3).
+		inst.notices = slices.DeleteFunc(inst.svc.Notices.List(), func(n attention.Notice) bool {
+			return front && n.Instance == active && n.Item == ""
+		})
 	}
 	for _, k := range inst.svc.Queue.TakeOpens(inst.entries) {
-		inst.openCard(k)
+		inst.opens(k)
 	}
 	inst.openUrgencies()
 	inst.openOwnRequests()
+	if k := inst.svc.Queue.TakeRequested(); k != "" {
+		if _, ok := inst.find(k); ok {
+			inst.openCard(k)
+		}
+	}
+	inst.promote()
+}
+
+// opens says the card of key opens by itself. An item never takes the card
+// from the one the person is reading: it waits until the card is free.
+func (inst *Chrome) opens(key string) {
+	if inst.due == nil {
+		inst.due = make(map[string]bool, 4)
+	}
+	inst.due[key] = true
+}
+
+// promote shows the first item that opens by itself, in the queue's order,
+// once no card is shown (ADR-0431 §SD5). One the person has seen, or whose
+// opening their status now holds back, waits in the list instead; one whose
+// form is in front of them is held until they leave the window.
+func (inst *Chrome) promote() {
+	if len(inst.due) == 0 || (inst.card != "" && inst.yieldsIn(time.Now()) != 0) {
+		return
+	}
+	if inst.answering(time.Now()) {
+		return
+	}
+	status, _ := inst.svc.Presence.Status()
+	held := make(map[string]bool, len(inst.due))
+	opened := false
+	for _, e := range inst.entries {
+		if !inst.due[e.Key] {
+			continue
+		}
+		switch {
+		case opened, e.HasForm && inst.svc.Presence.IsActive(e.Instance):
+			held[e.Key] = true
+		case e.Acked:
+		case e.Kind == attention.KindUrgency || status.Opens(e.Level == attention.LevelCritical, true):
+			// The person just asked for an urgency, whatever their status.
+			inst.dropCard()
+			inst.openCard(e.Key)
+			opened = true
+		}
+	}
+	inst.due = held
+}
+
+// endCard settles the card when its item left the queue. A card the person may
+// be reading stays, disabled, and says why; one they decided, or answered in
+// the window they are working in, closes, since they know.
+func (inst *Chrome) endCard(left []attention.Left) {
+	for _, l := range left {
+		if l.Key != inst.card {
+			continue
+		}
+		if l.Decided || (!l.Expired && !inst.outcome().Answered && inst.personIn(l.Instance)) {
+			inst.closeCard()
+			return
+		}
+		inst.ended, inst.endedAt = &l, time.Now()
+	}
+}
+
+// outcome is how the answers given in the card's body turned out.
+func (inst *Chrome) outcome() (o attention.CardOutcome) {
+	if src, ok := inst.sourceOf(inst.card).(CardOutcomeI); ok {
+		o = src.CardOutcome(inst.card)
+	}
+	return
+}
+
+// answerHold bounds how long a form the person went to from its card keeps
+// other cards from opening by themselves.
+const answerHold = time.Minute
+
+// answering is whether the person just went from a card to the form in its
+// window, and is still there with it unanswered.
+func (inst *Chrome) answering(now time.Time) bool {
+	if inst.answerKey == "" {
+		return false
+	}
+	e, waits := inst.find(inst.answerKey)
+	if waits && now.Before(inst.answerUntil) && inst.svc.Presence.IsActive(e.Instance) {
+		return true
+	}
+	inst.answerKey = ""
+	return false
+}
+
+// endedHold is how long a card whose item ended keeps its place before one
+// that opens by itself takes it.
+const endedHold = 5 * time.Second
+
+// yieldsIn is how long until the card gives its place to one that opens by
+// itself, zero for now, negative for not while it is as it is.
+func (inst *Chrome) yieldsIn(now time.Time) time.Duration {
+	if inst.ended == nil || inst.outcome().Running {
+		return -1
+	}
+	return max(0, endedHold-now.Sub(inst.endedAt))
+}
+
+// endedText is what a card says once its item no longer waits.
+func endedText(l attention.Left, o attention.CardOutcome) string {
+	switch {
+	case o.Problem != "":
+		return o.Problem
+	case o.Running:
+		return "Your answer is being carried out."
+	}
+	if l.Expired {
+		return "This expired before you decided, and whoever asked was told so. Nothing was approved or answered."
+	}
+	return "This no longer waits on you: it was settled elsewhere or taken back."
 }
 
 // openOwnRequests opens, once, the card of a request from the window the
@@ -166,7 +327,7 @@ func (inst *Chrome) openOwnRequests() {
 		}
 		inst.ownSeen[e.Key] = true
 		if status.Opens(false, true) && inst.personIn(e.Instance) {
-			inst.openCard(e.Key)
+			inst.opens(e.Key)
 		}
 	}
 	for k := range inst.ownSeen {
@@ -209,7 +370,7 @@ func (inst *Chrome) openUrgencies() {
 		}
 		inst.urgencySeen[e.Key] = true
 		if inst.activeW != nil && e.Instance != 0 && e.Instance == inst.activeW() {
-			inst.openCard(e.Key)
+			inst.opens(e.Key)
 		}
 	}
 	for k := range inst.urgencySeen {
@@ -219,20 +380,39 @@ func (inst *Chrome) openUrgencies() {
 	}
 }
 
+// openCard shows key's card, in place of the one shown.
 func (inst *Chrome) openCard(key string) {
-	if !slices.Contains(inst.open, key) {
-		inst.open = append(inst.open, key)
+	inst.raise = true
+	delete(inst.due, key)
+	if inst.card == key {
+		return
 	}
-	inst.raise = append(inst.raise, key)
+	inst.closeCard()
+	inst.card, inst.cardOpen, inst.cardSince = key, true, time.Now()
 }
 
-func (inst *Chrome) closeCard(key string) {
-	if i := slices.Index(inst.open, key); i >= 0 {
-		inst.open = slices.Delete(inst.open, i, i+1)
+// closeCard takes the card away, whatever it showed.
+func (inst *Chrome) closeCard() {
+	if inst.card == "" {
+		return
 	}
-	if s := inst.sourceOf(key); s != nil {
-		s.ForgetCard(key)
+	if inst.ended != nil && inst.svc != nil && inst.svc.Notices != nil {
+		// Its card said that it expired.
+		inst.svc.Notices.SeenItem(inst.card)
 	}
+	inst.dropCard()
+}
+
+// dropCard takes the card away without the person having closed it: the
+// highlight of an expired item stays.
+func (inst *Chrome) dropCard() {
+	if inst.card == "" {
+		return
+	}
+	if s := inst.sourceOf(inst.card); s != nil {
+		s.ForgetCard(inst.card)
+	}
+	inst.card, inst.cardOpen, inst.ended = "", false, nil
 }
 
 func (inst *Chrome) sourceOf(key string) CardSourceI {
@@ -274,18 +454,18 @@ func (inst *Chrome) RenderControl(ids *c.WidgetIdStack) {
 	label := icons.PhCheck + " Nothing waits on you"
 	if n := len(inst.entries); n > 0 {
 		label = levelGlyph(inst.entries[0].Level) + " Your turn · " + strconv.Itoa(n)
-		inActive := 0
+		here := 0
 		for _, e := range inst.entries {
-			if inst.personIn(e.Instance) {
-				inActive++
+			if e.HasForm && inst.svc.Presence.InFront(e.Instance) {
+				here++
 			}
 		}
-		if inActive > 0 {
-			if inActive == n {
-				label += " (in active window)"
-			} else {
-				label += " (" + strconv.Itoa(inActive) + " in active window)"
-			}
+		// Where to answer, when that is where they are (ADR-0431 §SD2).
+		switch {
+		case here > 0 && here == n:
+			label += ", in this window"
+		case here > 0:
+			label += ", " + strconv.Itoa(here) + " in this window"
 		}
 		for _, e := range inst.entries {
 			if e.NearBound {
@@ -306,8 +486,8 @@ func (inst *Chrome) RenderControl(ids *c.WidgetIdStack) {
 	}
 }
 
-// renderList draws the list the control opens: Next, and every item with
-// Open, Acknowledge and Shelve.
+// renderList draws the list the control opens: every item with Open and
+// Later, then Next, and last the person's status and the way to the levels.
 func (inst *Chrome) renderList(now time.Time, ids *c.WidgetIdStack) {
 	if !inst.listOpen {
 		return
@@ -318,53 +498,67 @@ func (inst *Chrome) renderList(now time.Time, ids *c.WidgetIdStack) {
 		Resizable(false).
 		TitleBar(true).
 		DefaultOpen(true).
-		DefaultPos(listX, listY)
+		DefaultPos(listX, listY).
+		OfShell(true)
 	// The title bar's own close cross, bound to listOpen, rather than a
 	// Close button among the list's actions.
 	bindId := wf.Id()
 	wf = wf.OpenBound(bindId)
 	c.CurrentApplicationState.StateManager.AddR10Databinding(bindId, &inst.listOpen)
 	for range wf.KeepIter() {
-		for range c.HorizontalTop().KeepIter() {
-			if len(inst.entries) > 0 {
-				for range c.HoverText(tipNext).KeepIter() {
-					if c.Button(ids.PrepareStr("attention-next"), c.Atoms().Text("Next "+icons.PhCaretRight).Keep()).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-						inst.next()
-						inst.listOpen = false
-					}
-				}
+		// What waits comes first; it scrolls past a height, so the row under
+		// it stays on the screen.
+		for range c.PushId(ids.PrepareStr("attention-list-items")).KeepIter() {
+			for range c.ScrollArea().Vscroll(true).MaxHeight(listMaxHeight).KeepIter() {
+				inst.renderItems(now, ids)
 			}
-			for range c.HoverText(tipLevels).KeepIter() {
-				if c.Button(ids.PrepareStr("attention-levels-open"), c.Atoms().Text("Levels").Keep()).Selected(inst.levelsOpen).SendResp().HasPrimaryClicked() {
-					inst.levelsOpen = !inst.levelsOpen
+		}
+		if len(inst.entries) > 0 {
+			if c.Button(ids.PrepareStr("attention-next"), c.Atoms().Text("Next "+icons.PhCaretRight).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipNext).SendResp().HasPrimaryClicked() {
+				inst.next()
+				inst.listOpen = false
+			}
+		}
+		c.Separator().Send()
+		for range c.HorizontalTop().KeepIter() {
+			inst.renderStatus(ids)
+			if c.Button(ids.PrepareStr("attention-levels-open"), c.Atoms().Text(icons.PhGear+" Levels").Keep()).Kind(c.ButtonKindGhost).Selected(inst.levelsOpen).HoverText(tipLevels).SendResp().HasPrimaryClicked() {
+				inst.levelsOpen = !inst.levelsOpen
+			}
+			if inst.openHelp != nil {
+				if c.Button(ids.PrepareStr("attention-help"), c.Atoms().Text(icons.PhQuestion+" Help").Keep()).Kind(c.ButtonKindGhost).HoverText("Read how what waits on you works, in the Help center.").SendResp().HasPrimaryClicked() {
+					inst.openHelp()
+					inst.listOpen = false
 				}
 			}
 		}
-		inst.renderStatus(ids)
+	}
+}
+
+// renderItems draws what waits, what waits for later and the highlights.
+func (inst *Chrome) renderItems(now time.Time, ids *c.WidgetIdStack) {
+	for _, e := range inst.entries {
+		inst.renderRow(e, now, ids)
+	}
+	if len(inst.entries) == 0 {
+		c.Label("Nothing waits on you.").Send()
+	}
+	if len(inst.shelved) > 0 {
 		c.Separator().Send()
-		for _, e := range inst.entries {
+		for rt := range c.RichTextLabel("for later") {
+			rt.Weak()
+		}
+		for _, e := range inst.shelved {
 			inst.renderRow(e, now, ids)
 		}
-		if len(inst.shelved) > 0 {
-			c.Separator().Send()
-			for rt := range c.RichTextLabel("shelved") {
-				rt.Weak()
-			}
-			for _, e := range inst.shelved {
-				inst.renderRow(e, now, ids)
-			}
+	}
+	if len(inst.notices) > 0 {
+		c.Separator().Send()
+		for rt := range c.RichTextLabel(icons.PhStar + " highlights — nothing waits on these") {
+			rt.Weak()
 		}
-		if len(inst.entries) == 0 && len(inst.shelved) == 0 {
-			c.Label("Nothing waits on you.").Send()
-		}
-		if len(inst.notices) > 0 {
-			c.Separator().Send()
-			for rt := range c.RichTextLabel(icons.PhStar + " highlights — nothing waits on these") {
-				rt.Weak()
-			}
-			for _, n := range inst.notices {
-				inst.renderNotice(n, now, ids)
-			}
+		for _, n := range inst.notices {
+			inst.renderNotice(n, now, ids)
 		}
 	}
 }
@@ -378,12 +572,14 @@ func (inst *Chrome) renderNotice(n attention.Notice, now time.Time, ids *c.Widge
 	switch {
 	case n.Job != "":
 		k = "job:" + string(n.App) + "/" + n.Job
+	case n.Item != "":
+		k = "item:" + n.Item
 	case n.Window != 0:
 		k = "window:" + strconv.FormatUint(n.Window, 10)
 	}
 	name := n.Title
 	if name == "" {
-		name = "conversation " + n.Conversation
+		name = "an untitled conversation"
 	}
 	text := n.Text
 	if text == "" {
@@ -454,6 +650,8 @@ func (inst *Chrome) seen(n attention.Notice) {
 	switch {
 	case n.Job != "":
 		inst.svc.Notices.SeenJob(n.App, n.Job)
+	case n.Item != "":
+		inst.svc.Notices.SeenItem(n.Item)
 	case n.Window != 0:
 		inst.svc.Notices.SeenWindow(n.Window)
 	default:
@@ -465,46 +663,48 @@ func (inst *Chrome) seen(n attention.Notice) {
 const (
 	listX float32 = 160
 	listY float32 = 28
+	// listMaxHeight bounds what waits in the list.
+	listMaxHeight float32 = 420
 )
 
-// next opens the first item whose card is not open, or cycles across open
-// cards when all waiting items are already open.
+// next shows the item after the card's in the queue's order, around to the
+// first; the first one when no card is shown or its item is not in the order.
 func (inst *Chrome) next() {
-	for _, e := range inst.entries {
-		if !slices.Contains(inst.open, e.Key) {
-			inst.lastJumped = e.Key
-			inst.openCard(e.Key)
-			return
-		}
-	}
 	if len(inst.entries) == 0 {
 		return
 	}
-	pick := 0
-	for i, e := range inst.entries {
-		if e.Key == inst.lastJumped {
-			pick = (i + 1) % len(inst.entries)
-			break
-		}
-	}
-	inst.lastJumped = inst.entries[pick].Key
-	inst.raise = append(inst.raise, inst.lastJumped)
+	at := inst.place()
+	inst.openCard(inst.entries[(at+1)%len(inst.entries)].Key)
+}
+
+// place is where the card's item is in the queue's order, -1 for nowhere: no
+// card, or an item shelved or gone.
+func (inst *Chrome) place() int {
+	return slices.IndexFunc(inst.entries, func(e attention.Entry) bool { return e.Key == inst.card })
 }
 
 func (inst *Chrome) renderRow(e attention.Entry, now time.Time, ids *c.WidgetIdStack) {
 	k := e.Key
 	for range c.HorizontalTop().KeepIter() {
-		c.Label(levelGlyph(e.Level) + " " + e.Level.String() + " · " + age(now.Sub(e.Created))).Send()
+		c.Label(levelGlyph(e.Level) + " " + e.Level.String() + " · waiting " + age(now.Sub(e.Created))).Send()
 		swatch(e.Conversation)
 		c.Label(e.Summary).Send()
+		if name := inst.nameOf(e.Item); name != "" {
+			weak(name)
+		}
 		if e.Acked && e.ShelvedUntil.IsZero() {
-			for rt := range c.RichTextLabel("acknowledged") {
+			for rt := range c.RichTextLabel("seen") {
 				rt.Weak().Small()
 			}
 		}
-		if e.NearBound {
+		if !e.Bound.IsZero() {
+			// Always, not only near the end: what runs out is refused.
 			for rt := range c.RichTextLabel(e.BoundWhy + " in " + age(e.Bound.Sub(now))) {
-				rt.Small()
+				if e.NearBound {
+					rt.Small()
+				} else {
+					rt.Small().Weak()
+				}
 			}
 		}
 		if e.Escalated {
@@ -518,127 +718,232 @@ func (inst *Chrome) renderRow(e attention.Entry, now time.Time, ids *c.WidgetIdS
 			inst.openCard(k)
 			inst.listOpen = false
 		}
-		inst.renderPersonActs(e, now, ids, "row", true)
+		inst.renderLater(e, now, ids, "row")
 	}
 }
 
-// renderPersonActs draws Acknowledge and Shelve, or Unshelve (ADR-0324
-// §SD4). ack false leaves Acknowledge out: on an open card the person is
-// looking at the item, and escalation, which Acknowledge stops, would only
-// open the card that is open.
-func (inst *Chrome) renderPersonActs(e attention.Entry, now time.Time, ids *c.WidgetIdStack, scope string, ack bool) {
+// renderLater draws Later, or Bring back on an item that waits for later
+// (ADR-0324 §SD4, ADR-0431 §SD8).
+func (inst *Chrome) renderLater(e attention.Entry, now time.Time, ids *c.WidgetIdStack, scope string) {
 	k := scope + "-" + e.Key
 	q := inst.svc.Queue
 	if !e.ShelvedUntil.IsZero() {
 		c.Label("until " + e.ShelvedUntil.Local().Format("15:04")).Send()
-		if c.Button(ids.PrepareStr("attention-unshelve-"+k), c.Atoms().Text("Unshelve").Keep()).Small().SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("attention-unshelve-"+k), c.Atoms().Text("Bring back").Keep()).Small().SendResp().HasPrimaryClicked() {
 			q.Unshelve(e.Item, now)
 			inst.read = time.Time{}
 		}
 		return
 	}
-	if ack && !e.Acked {
-		if c.Button(ids.PrepareStr("attention-ack-"+k), c.Atoms().Text("Acknowledge").Keep()).Small().SendResp().HasPrimaryClicked() {
-			q.Acknowledge(e.Item, now)
-			inst.read = time.Time{}
-		}
-	}
-	tip := "Out of the queue for " + age(ShelveFor) + ", or until it " + e.BoundWhy + " if that is sooner: shelving extends no clock."
-	if e.Bound.IsZero() {
-		tip = "Out of the queue for " + age(ShelveFor) + "."
+	tip := "Out of the queue for " + age(ShelveFor) + "."
+	if !e.Bound.IsZero() {
+		tip = "Out of the queue for " + age(ShelveFor) + ", less if its time runs out sooner: this extends no clock."
 	}
 	for range c.HoverText(tip).KeepIter() {
-		if c.Button(ids.PrepareStr("attention-shelve-"+k), c.Atoms().Text("Shelve "+age(ShelveFor)).Keep()).Small().SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("attention-shelve-"+k), c.Atoms().Text("Later").Keep()).Small().SendResp().HasPrimaryClicked() {
 			q.Shelve(e.Item, now.Add(ShelveFor), now)
-			inst.closeCard(e.Key)
+			if e.Key == inst.card {
+				inst.closeCard()
+			}
 			inst.read = time.Time{}
 		}
 	}
 }
 
-// RenderCards draws the open cards at the top level: non-modal windows on the
-// foreground layer, framed with host-written text, the body drawn by the
-// item's source (ADR-0324 §SD2). Call it once per frame, outside every app's
-// window. open is true when any host decision card is drawn this frame, so the
-// host hides the inscribe overlay beside it (ADR-0297 §SD8).
+// RenderCards draws the queue's list, its levels, the away log and the card, at
+// the top level: non-modal windows on the foreground layer. Call it once per
+// frame, outside every app's window. open is true when the card is drawn this
+// frame, so the host hides the inscribe overlay beside it (ADR-0297 §SD8).
 func (inst *Chrome) RenderCards(ids *c.WidgetIdStack) (open bool) {
 	now := time.Now()
+	inst.takeCross(now)
 	inst.refresh(now)
 	inst.renderList(now, ids)
 	inst.renderLevels(ids)
 	inst.renderAwayLog(now, ids)
-	raise := inst.raise
-	inst.raise = inst.raise[:0]
-	for _, key := range slices.Clone(inst.open) {
-		e, ok := inst.find(key)
-		src := inst.sourceOf(key)
-		if !ok || src == nil {
-			inst.closeCard(key)
-			continue
+	return inst.renderCard(now, ids)
+}
+
+// settling is how much longer the card's buttons are off (ADR-0431 §SD6).
+func (inst *Chrome) settling(now time.Time) time.Duration {
+	return max(0, attention.CardSettle-now.Sub(inst.cardSince))
+}
+
+// takeCross acts on the card's cross: the item is seen, does not open by
+// itself again, and stays in the count (ADR-0431 §SD8).
+func (inst *Chrome) takeCross(now time.Time) {
+	if inst.card == "" || inst.cardOpen {
+		return
+	}
+	if inst.settling(now) > 0 {
+		// Meant for what the card showed before.
+		inst.cardOpen = true
+		return
+	}
+	if e, ok := inst.find(inst.card); ok && inst.ended == nil {
+		inst.svc.Queue.Acknowledge(e.Item, now)
+	}
+	inst.closeCard()
+	inst.read = time.Time{}
+}
+
+// renderCard draws the card, framed with host-written text, its body drawn by
+// the item's source (ADR-0324 §SD2).
+func (inst *Chrome) renderCard(now time.Time, ids *c.WidgetIdStack) (open bool) {
+	key := inst.card
+	if key == "" {
+		return false
+	}
+	e, ok := inst.find(key)
+	src, ended := inst.sourceOf(key), inst.ended != nil
+	if ended {
+		e, ok = inst.ended.Entry, true
+	}
+	if !ok || src == nil {
+		inst.closeCard()
+		return false
+	}
+	title := levelGlyph(e.Level) + " Your turn"
+	if e.Level == attention.LevelCritical {
+		title += " — critical"
+	}
+	if at := inst.place(); at >= 0 && len(inst.entries) > 1 {
+		title += " · " + strconv.Itoa(at+1) + " of " + strconv.Itoa(len(inst.entries))
+	}
+	var outcome attention.CardOutcome
+	if ended {
+		title = icons.PhClock + " No longer waiting"
+		outcome = inst.outcome()
+		if in := inst.yieldsIn(time.Now()); in > 0 && len(inst.due) > 0 {
+			c.RequestRepaintAfter(in.Seconds())
 		}
-		open = true
-		title := levelGlyph(e.Level) + " Your turn"
-		if e.Level == attention.LevelCritical {
-			title += " — critical"
-		}
-		wf := c.Window(ids.PrepareStr("attention-card-"+key), c.WidgetText().Text(title).Keep()).
-			AlwaysOnTop(true).
-			Collapsible(false).
-			Resizable(false).
-			TitleBar(true).
-			DefaultOpen(true)
-		if slices.Contains(raise, key) {
-			c.MoveWindowToTop(wf.Handle())
-		}
-		closeIt, decided := false, false
-		for range wf.KeepIter() {
-			c.UiSetMinWidth(cardWidth)
-			c.UiSetMaxWidth(cardWidth)
-			for range c.HorizontalTop().KeepIter() {
-				swatch(e.Conversation)
-				for rt := range c.RichTextLabel(e.Summary) {
-					rt.Strong()
-				}
-			}
-			meta := "waiting " + age(now.Sub(e.Created))
-			if !e.Bound.IsZero() {
-				meta += " · " + e.BoundWhy + " in " + age(e.Bound.Sub(now))
-			}
-			if e.Conversation != "" {
-				meta += " · conversation " + e.Conversation
-			}
-			for rt := range c.RichTextLabel(meta) {
-				rt.Small().Weak()
-			}
-			c.Separator().Send()
-			for range c.PushId(ids.PrepareStr("attention-card-body-" + key)).KeepIter() {
-				if src.RenderCard(key, ids) {
-					closeIt, decided = true, true
-				}
-			}
-			c.Separator().Send()
-			for range c.HorizontalTop().KeepIter() {
-				inst.renderPersonActs(e, now, ids, "card", false)
-				if c.Button(ids.PrepareStr("attention-close-"+key), c.Atoms().Text("Close").Keep()).Small().SendResp().HasPrimaryClicked() {
-					closeIt = true
-				}
-			}
-		}
-		if decided {
-			inst.svc.Queue.Decided(key)
-		}
-		if closeIt {
-			inst.closeCard(key)
-			inst.read = time.Time{}
+		switch {
+		case outcome.Problem != "":
+			title = icons.PhWarning + " Not carried out"
+		case outcome.Answered:
+			title = icons.PhCheck + " Answered"
 		}
 	}
-	return open
+	// One window whatever it shows, so it stays where the person put it.
+	wf := c.Window(ids.PrepareStr("attention-card"), c.WidgetText().Text(title).Keep()).
+		AlwaysOnTop(true).
+		Collapsible(false).
+		Resizable(false).
+		TitleBar(true).
+		DefaultOpen(true).
+		OfShell(true)
+	bindId := wf.Id()
+	wf = wf.OpenBound(bindId)
+	c.CurrentApplicationState.StateManager.AddR10Databinding(bindId, &inst.cardOpen)
+	if inst.raise {
+		c.MoveWindowToTop(wf.Handle())
+		inst.raise = false
+	}
+	settling := inst.settling(now)
+	if settling > 0 {
+		c.RequestRepaintAfter(settling.Seconds())
+	}
+	decided, step, went := false, false, false
+	for range wf.KeepIter() {
+		c.UiSetMinWidth(cardWidth)
+		c.UiSetMaxWidth(cardWidth)
+		// Who asks for what is the body's to say, once; which conversation it
+		// belongs to is its colour, with the id a hover away.
+		meta := "waiting " + age(now.Sub(e.Created))
+		if !e.Bound.IsZero() {
+			meta += " · " + e.BoundWhy + " in " + age(e.Bound.Sub(now))
+		}
+		if ended {
+			meta = "asked at " + e.Created.Local().Format("15:04")
+		}
+		for range c.HorizontalTop().KeepIter() {
+			swatch(e.Conversation)
+			if name := inst.nameOf(e.Item); name != "" {
+				meta = name + " · " + meta
+			}
+			if e.Conversation == "" {
+				weak(meta)
+				continue
+			}
+			for range c.HoverText("conversation " + e.Conversation).KeepIter() {
+				weak(meta)
+			}
+		}
+		if ended {
+			c.Label(endedText(*inst.ended, outcome)).Wrap().Send()
+		}
+		c.Separator().Send()
+		for range c.PushId(ids.PrepareStr("attention-card-body-" + key)).KeepIter() {
+			for range c.EnabledUi(!ended && settling == 0).KeepIter() {
+				decided = src.RenderCard(key, ids)
+			}
+		}
+		more := len(inst.entries) > 1 || (ended && len(inst.entries) > 0)
+		if ended && !more {
+			continue
+		}
+		c.Separator().Send()
+		for range c.HorizontalTop().KeepIter() {
+			if !ended {
+				for range c.EnabledUi(settling == 0).KeepIter() {
+					if inst.raisable(e) {
+						went = c.Button(ids.PrepareStr("attention-card-window"), c.Atoms().Text("Open window").Keep()).Small().HoverText("Show the window that asks, with the whole form where it has one.").SendResp().HasPrimaryClicked()
+					}
+					inst.renderLater(e, now, ids, "card")
+				}
+			}
+			if more {
+				for range c.HoverText(tipNext).KeepIter() {
+					step = c.Button(ids.PrepareStr("attention-card-next"), c.Atoms().Text("Next "+icons.PhCaretRight).Keep()).Small().SendResp().HasPrimaryClicked()
+				}
+			}
+		}
+	}
+	switch {
+	case inst.card != key:
+		// Later took it away.
+	case ended && !step:
+	case decided:
+		inst.svc.Queue.Decided(key)
+		inst.closeCard()
+		inst.read = time.Time{}
+	case went:
+		inst.raiseW(e.Instance)
+		if e.HasForm {
+			// The question is left to its form there (ADR-0431 §SD8).
+			inst.answerKey, inst.answerUntil = key, now.Add(answerHold)
+			inst.closeCard()
+			inst.read = time.Time{}
+		}
+	case step:
+		inst.next()
+	}
+	return true
+}
+
+// raisable is whether the card offers the window that asks.
+func (inst *Chrome) raisable(e attention.Entry) bool {
+	return inst.raiseW != nil && e.Instance != 0
+}
+
+// nameOf says which conversation an item belongs to, as a quotation of its
+// title; empty when none was told or the item's own text has it.
+func (inst *Chrome) nameOf(it attention.Item) string {
+	name := inst.svc.Names.Of(it.App, it.Conversation)
+	if name == "" || strings.Contains(it.Summary, name) {
+		return ""
+	}
+	return "in “" + name + "”"
+}
+
+func weak(s string) {
+	for rt := range c.RichTextLabel(s) {
+		rt.Small().Weak()
+	}
 }
 
 // swatch is the conversation's colour (ADR-0324 background §3.12), as the
-// chat's roster shows it; nothing for an item of no conversation. It adds
-// to what names the conversation — a question's summary, the card's line
-// beneath — and does not stand in for it.
+// chat's roster shows it; nothing for an item of no conversation.
 func swatch(conversation string) {
 	if conversation == "" {
 		return

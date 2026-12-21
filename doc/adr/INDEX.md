@@ -442,4 +442,5 @@ withdrawn, deferred — is described in the
 | [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees | accepted | 2026-12-16 |  |
 | [0429](./0429-direct-tools-app-declared-top-level-tools.md) | Direct tools — app-declared top-level tools that acquire access and open a window on first call | proposed | 2026-12-17 |  |
 | [0430](./0430-a-question-another-app-hands-to-the-chat.md) | A question another app hands to the chat | proposed | 2026-12-18 |  |
+| [0431](./0431-one-card-at-a-time-by-presence.md) | The queue holds every question, the host decides what opens by presence, and one card is shown at a time | accepted | 2026-12-21 |  |
 | [0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md) | SQL completion opens at the caret, matches loosely and ranks | proposed | 2026-12-21 |  |

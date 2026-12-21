@@ -1460,7 +1460,8 @@ func (rt *Runtime) bootAttention() (att *attention.Service) {
 			// §SD6).
 			OpenRunning: openRunningOrNil(rt.openRunning),
 			// and Pause, beside it (ADR-0354 §SD4).
-			Pause: func(window uint64) { host.Pause(windowhost.WindowKeyT(window), windowhost.PauseFromSlowNotice) },
+			Pause:    func(window uint64) { host.Pause(windowhost.WindowKeyT(window), windowhost.PauseFromSlowNotice) },
+			OpenHelp: openAttentionHelpOrNil(reg, host),
 		})
 		rt.Host.SetCardsChrome(rt.Attention)
 		if p := att.Presence; p != nil {

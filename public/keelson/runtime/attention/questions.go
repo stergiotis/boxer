@@ -193,6 +193,16 @@ type Questions struct {
 	items map[string]*posted
 	order []string
 	flood *Flood
+	// presence says which window is in front of the person; nil for none.
+	presence *Presence
+}
+
+// SetPresence tells the questions what is in front of the person, so one
+// asked there does not count as an interruption (ADR-0431 §SD4).
+func (inst *Questions) SetPresence(p *Presence) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.presence = p
 }
 
 func NewQuestions(flood *Flood) (q *Questions) {
@@ -221,7 +231,7 @@ func (inst *Questions) WaitingItems() iter.Seq[Item] {
 				summary += " in " + clip(p.q.Title, 60)
 			}
 			items = append(items, Item{Key: questionKeyPrefix + k, Kind: p.q.Kind, App: p.app, Instance: p.instance,
-				Conversation: p.q.Conversation, Summary: summary, Created: p.created})
+				Conversation: p.q.Conversation, Summary: summary, Created: p.created, HasForm: p.instance != 0})
 		}
 		inst.mu.Unlock()
 		for _, it := range items {
@@ -232,8 +242,9 @@ func (inst *Questions) WaitingItems() iter.Seq[Item] {
 	}
 }
 
-// Post admits q from sender through the flood limit; reason is the refusal
-// the model reads.
+// Post admits q from sender through the flood limit, which does not count a
+// question asked in the window in front of the person (ADR-0431 §SD4); reason
+// is the refusal the model reads.
 func (inst *Questions) Post(sender app.AppIdT, instance uint64, q Question, now time.Time) (key string, reason string) {
 	if q.Kind != KindQuestion && q.Kind != KindExitApproval {
 		return "", "a question's kind is " + KindQuestion + " or " + KindExitApproval
@@ -255,7 +266,12 @@ func (inst *Questions) Post(sender app.AppIdT, instance uint64, q Question, now 
 	if stream == "" {
 		stream = string(sender) + "#" + itoa(instance)
 	}
-	if ok, why := inst.flood.Admit(stream, now); !ok {
+	inst.mu.Lock()
+	presence := inst.presence
+	inst.mu.Unlock()
+	if presence.InFront(instance) {
+		// Nothing interrupts them: the form is where they are.
+	} else if ok, why := inst.flood.Admit(stream, now); !ok {
 		return "", "the person is not taking questions now (" + why + "); go on and say what you assumed"
 	}
 	key = randomKey()
@@ -391,6 +407,7 @@ type BusService struct {
 	urgencies *Urgencies
 	levels    *Levels
 	notices   *Notices
+	names     *Names
 	client    *inprocbus.Client
 	unsub     func()
 	log       zerolog.Logger
@@ -403,7 +420,7 @@ func NewBusService(bus *inprocbus.Inst, svc *Service, log zerolog.Logger) (s *Bu
 		err = eh.Errorf("nil bus or service")
 		return
 	}
-	s = &BusService{q: svc.Questions, urgencies: svc.Urgencies, levels: svc.Levels, notices: svc.Notices, log: log}
+	s = &BusService{q: svc.Questions, urgencies: svc.Urgencies, levels: svc.Levels, notices: svc.Notices, names: svc.Names, log: log}
 	if s.notices == nil {
 		s.notices = NewNotices(svc.Levels)
 	}
@@ -459,6 +476,11 @@ func (inst *BusService) handle(msg *app.Msg) {
 		rep = inst.levelsReply(msg)
 	case SubjectLevelSet:
 		rep = inst.levelSet(msg)
+	case SubjectName:
+		if req, err := buscodec.Decode[wireName](msg.Payload); err == nil {
+			inst.names.Set(msg.Sender, req.Conversation, req.Title)
+		}
+		rep = wireName{V: wireVersion}
 	case SubjectNotify, SubjectSeen, SubjectNotices:
 		rep = inst.noticesHandle(msg)
 	case SubjectUrgent:

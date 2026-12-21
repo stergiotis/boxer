@@ -888,7 +888,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/appoverride` — Package appoverride lets a deployment restate the descriptive properties of the apps it boots with — their names, summaries, icons, topics, keywords and maturity — by a SQL statement over keelson.apps (ADR-0376).
 - `public/keelson/runtime/appstate` — Package appstate is the host side of the app-state manager's delete seam (ADR-0185 §SD3/§SD4): the `runtime.appstate.<op>` request/reply family and the service that answers it over the state store.
 - `public/keelson/runtime/attention` — Package attention is the host's account of what the person is shown and what they owe: the levels events are shown at (ADR-0323) and the queue of decisions waiting on the person (ADR-0324).
-- `public/keelson/runtime/attention/attentionchrome` — Package attentionchrome draws the person's queue in host chrome (ADR-0324, proposed): a control in the shell's top panel listing what waits on the person, and a non-modal card per opened item.
+- `public/keelson/runtime/attention/attentionchrome` — Package attentionchrome draws the person's queue in host chrome (ADR-0324, ADR-0431): a control in the shell's top panel listing what waits on the person, and one non-modal card that shows an item at a time.
 - `public/keelson/runtime/audit` — Package audit defines the bus audit infrastructure per ADR-0026 §SD12 M2.5.
 - `public/keelson/runtime/bgjob` — Package bgjob runs one fast, pure computation as a cancellable background job behind an imzero2 UI.
 - `public/keelson/runtime/capture` — Package capture is the host's one way to capture windows for a product path (ADR-0281): a policy enforcement point in front of the renderer.

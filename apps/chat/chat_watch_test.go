@@ -54,7 +54,7 @@ func TestAWatchedTurnEndingUnseenReachesTheHost(t *testing.T) {
 	inst.conv.title = "Wind field"
 
 	inst.turnEnded("the turn ended")
-	assert.Empty(t, svc.Notices.List(), "a turn's end is a message; the window has focus anyway")
+	assert.Empty(t, svc.Notices.List(), "a turn's end is a message")
 
 	inst.focused = false
 	inst.turnEnded("the turn ended")
@@ -68,13 +68,12 @@ func TestAWatchedTurnEndingUnseenReachesTheHost(t *testing.T) {
 		return svc.Levels.Classify(attention.Event{Kind: "turn", Conversation: inst.conv.id}) == attention.LevelHighlight
 	}, time.Second, 5*time.Millisecond, "the host takes the watch")
 
+	// Reported from a focused window too: the host knows whether anyone is
+	// there (ADR-0431 §SD3).
+	inst.focused = true
 	inst.turnEnded("the turn ended")
 	require.Eventually(t, func() bool { return len(svc.Notices.List()) == 1 }, time.Second, 5*time.Millisecond)
 	assert.Equal(t, "Wind field", svc.Notices.List()[0].Title)
-
-	inst.focused = true
-	inst.syncLooked()
-	require.Eventually(t, func() bool { return len(svc.Notices.List()) == 0 }, time.Second, 5*time.Millisecond, "looking clears it")
 
 	inst.setWatch(false)
 	assert.False(t, inst.watching())

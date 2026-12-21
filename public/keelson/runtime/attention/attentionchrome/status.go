@@ -175,20 +175,23 @@ func (inst *Chrome) renderAwayLog(now time.Time, ids *c.WidgetIdStack) {
 		Resizable(false).
 		TitleBar(true).
 		DefaultOpen(true).
-		DefaultPos(listX, listY)
+		DefaultPos(listX, listY).
+		OfShell(true)
 	dismiss := false
 	for range wf.KeepIter() {
 		c.UiSetMinWidth(cardWidth)
 		c.UiSetMaxWidth(cardWidth)
-		head := "away " + l.From.Local().Format("15:04") + " – " + l.To.Local().Format("15:04") + " · " + age(l.To.Sub(l.From))
+		head := "away " + l.From.Local().Format("15:04") + " – " + l.To.Local().Format("15:04")
+		if l.Spells > 1 {
+			head += ", " + strconv.Itoa(l.Spells) + " times"
+		} else {
+			head += " · " + age(l.To.Sub(l.From))
+		}
 		if n := len(l.Entries); n > len(lines) {
 			head += " · " + strconv.Itoa(n) + " entries in " + strconv.Itoa(len(lines)) + " lines"
 		}
 		for rt := range c.RichTextLabel(head) {
 			rt.Small().Weak()
-		}
-		if len(lines) == 0 {
-			c.Label("Nothing happened.").Send()
 		}
 		start, end := inst.awayPager.Range()
 		for i := start; i < end; i++ {

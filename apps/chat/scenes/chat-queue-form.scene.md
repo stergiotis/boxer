@@ -26,7 +26,7 @@ the same turn.
 {"do":"note","text":"ADR-0324 SD5: a form in the card"}
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button","comment":"the seeded draft"}
-{"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: a question goes to the queue once the chat loses focus (ADR-0379 §SD1)"}
+{"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: no card opens over the form in front of the person (ADR-0431 §SD2)"}
 {"do":"wait","contains":"Your turn · 1","comment":"the form waits in the host's queue"}
 {"do":"key","text":"F8","comment":"its card"}
 {"do":"wait","contains":"Your turn","role":"window"}
@@ -34,7 +34,7 @@ the same turn.
 {"do":"click","name":"waves","role":"check_box","nth":1}
 {"do":"click","name":"pressure","role":"check_box","nth":1}
 {"do":"capture","text":"chat-queue-form-card"}
-{"do":"click","name":"Answer","role":"button","comment":"the card's Answer; the window's carries an icon"}
+{"do":"click","name":"Answer","role":"button","whenEnabled":true,"comment":"the card's Answer; the window's carries an icon"}
 {"do":"wait","valueContains":"Drawing the layer","role":"label","comment":"the same turn, answered from the card"}
 {"do":"wait","valueContains":"Speed: gusts","role":"label"}
 {"do":"wait","valueContains":"waves, pressure","role":"label"}

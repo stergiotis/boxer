@@ -575,7 +575,7 @@ owes a seeded demo entry like any other (decided 2026-11-07).
 **A9 — Ask through the attention queue, never with a modal.** A decision
 the person owes is posted as a *question* through `attention.Post` under
 `attention.ClientCaps`; the host draws it as a card the person can answer,
-acknowledge or shelve ([ADR-0324](../../adr/0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md)).
+close as seen or put off ([ADR-0324](../../adr/0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md)).
 Something worth noticing that nothing waits on is a highlight, one per
 source. A job's completion owes no decision and stays on the attention
 scale ([ADR-0323](../../adr/0323-attention-levels-one-table-two-scales-configurable-within-a-floor.md)).

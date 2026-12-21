@@ -30,6 +30,9 @@ import (
 // with SetAgentChrome.
 type Chrome struct {
 	svc *Service
+	// shown is what each open card drew, for one whose item no longer
+	// waits (attention.go).
+	shown map[string]shownCard
 }
 
 // Chrome returns the host chrome of the service.
@@ -185,8 +188,9 @@ func (inst *Chrome) renderTaskItems(key uint64, wt windowTask, ids *c.WidgetIdSt
 	}
 }
 
-// renderProposals lists the task's suggestions in window key through the
-// shared decision widget (Decision D3).
+// renderProposals says how many changes the task suggests in window key and
+// opens their card in the person's queue (ADR-0431 §SD7). Without the queue it
+// lists them here, through the shared decision widget.
 func (inst *Chrome) renderProposals(key uint64, t *task, ids *c.WidgetIdStack) {
 	svc := inst.svc
 	svc.mu.Lock()
@@ -197,8 +201,15 @@ func (inst *Chrome) renderProposals(key uint64, t *task, ids *c.WidgetIdStack) {
 		}
 	}
 	svc.mu.Unlock()
+	if len(mine) > 0 && svc.cfg.Attention != nil {
+		if c.Button(ids.PrepareStr("agent-review-"+t.id+"-"+strconv.FormatUint(key, 10)),
+			c.Atoms().Text("Review "+changes(len(mine))+" it suggests").Keep()).SendResp().HasPrimaryClicked() {
+			svc.cfg.Attention.Queue.RequestOpen(suggestionsKey(t, key))
+		}
+		return
+	}
 	for _, p := range mine {
-		confirm, decline := inst.renderConfirmationBody(p, 1, ids)
+		confirm, decline := inst.renderConfirmationBody(p, 1, false, ids)
 		switch {
 		case confirm:
 			svc.accept(p)
@@ -382,11 +393,12 @@ func (inst *Chrome) RenderDialogs(ids *c.WidgetIdStack) (modal bool) {
 	r := open[0]
 	var windows []windowRow
 	if svc.cfg.Host != nil {
+		names := svc.windowNames()
 		for _, info := range svc.cfg.Host.OpsInstances() {
 			if info.Key == r.actorInstance {
 				continue
 			}
-			windows = append(windows, windowRow{key: info.Key, title: info.Title})
+			windows = append(windows, windowRow{key: info.Key, name: names.window(info.Key)})
 		}
 	}
 	title := "Agent task request"
@@ -423,7 +435,7 @@ func (inst *Chrome) renderConfirmation(p proposalRef, waiting int, ids *c.Widget
 	var confirm, decline bool
 	for range c.Modal(ids.PrepareStr("agent-confirm-" + p.t.id + "-" + rec.key)).KeepIter() {
 		dialogHeading("Confirm a change outside the app", confirmWidth)
-		confirm, decline = inst.renderConfirmationBody(p, waiting, ids)
+		confirm, decline = inst.renderConfirmationBody(p, waiting, false, ids)
 	}
 	switch {
 	case confirm:
@@ -433,23 +445,61 @@ func (inst *Chrome) renderConfirmation(p proposalRef, waiting int, ids *c.Widget
 	}
 }
 
+// outsideNote says of a suggestion that writes outside the app what a
+// confirmation says: one only because the person's grant covers it. Empty for
+// any other call.
+func outsideNote(rec *callRec) string {
+	if rec.spec.Effect != app.OperationEffectConsequential || rec.proposal == nil || rec.proposal.confirm {
+		return ""
+	}
+	return "This writes outside the app and cannot be undone from here. The grant you gave covers it (" + rec.consent + ")."
+}
+
+// renderArguments draws a call's command and its arguments, the model's words.
+func renderArguments(rec *callRec, ids *c.WidgetIdStack) {
+	c.Label("The command is " + rec.spec.Name + ", with these arguments, as the model wrote them:").Wrap().Send()
+	bounded(ids.PrepareStr("agent-confirm-args-"+rec.key), modelTextHeight, func() {
+		for rt := range c.RichTextLabel(confirmationArgs(rec.req.Args)) {
+			rt.Monospace()
+		}
+	})
+}
+
+// renderReason draws why the model says it calls, where it said so.
+func renderReason(rec *callRec, ids *c.WidgetIdStack) {
+	if rec.req.Reason == "" {
+		return
+	}
+	bounded(ids.PrepareStr("agent-confirm-reason-"+rec.key), modelTextHeight, func() {
+		for rt := range c.RichTextLabel("its reason, as the model wrote it: " + rec.req.Reason) {
+			rt.Weak()
+		}
+	})
+}
+
 // renderConfirmationBody is a confirmation's text and buttons, in a modal
-// or a card. The model asks for the call, so it is a request; Confirm is
+// or a card; headed says that who asks and where is said above it. The model asks for the call, so it is a request; Confirm is
 // Danger because the write cannot be undone from here (ADR-0404 SD4).
-func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, ids *c.WidgetIdStack) (confirm bool, decline bool) {
+func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, headed bool, ids *c.WidgetIdStack) (confirm bool, decline bool) {
 	svc := inst.svc
 	rec := p.rec
 	consequential := rec.proposal != nil && rec.proposal.confirm
-	who := svc.display(p.t.actor) + " (window " + strconv.FormatUint(p.t.actorInstance, 10) + ")"
-	title := who + " proposes to " + rec.spec.Summary + " (" + rec.spec.Name + ") in window " +
-		strconv.FormatUint(rec.instance, 10) + "."
+	names := svc.windowNames()
+	who := names.asker(svc.display(p.t.actor), p.t.actor, p.t.actorInstance)
+	title := who + " proposes to " + rec.spec.Summary + " in " + names.window(rec.instance) + "."
 	follows := []string{"Accepting runs this command in the window."}
+	if headed {
+		title, follows = sentence(rec.spec.Summary), nil
+	}
 	affirmLabel, declineLabel := "Accept", "Reject"
 	if consequential {
-		title = who + " asks to " + rec.spec.Summary + " (" + rec.spec.Name + ") in window " +
-			strconv.FormatUint(rec.instance, 10) + "."
+		title = who + " asks to " + rec.spec.Summary + " in " + names.window(rec.instance) + "."
 		follows = []string{"This writes outside the app and cannot be undone from here."}
 		affirmLabel, declineLabel = "Confirm", "Decline"
+	}
+	outside := rec.spec.Effect == app.OperationEffectConsequential
+	if note := outsideNote(rec); note != "" {
+		follows = append(follows, note)
 	}
 	in := decision.Input{
 		Ids:      ids,
@@ -460,16 +510,9 @@ func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, ids *c.Wi
 		Follows:  follows,
 		// The person confirms what the call carries, so the arguments come
 		// before the options.
-		Form: func() {
-			c.Label("Its arguments, as the model wrote them:").Wrap().Send()
-			bounded(ids.PrepareStr("agent-confirm-args-"+rec.key), modelTextHeight, func() {
-				for rt := range c.RichTextLabel(confirmationArgs(rec.req.Args)) {
-					rt.Monospace()
-				}
-			})
-		},
+		Form: func() { renderArguments(rec, ids) },
 		Options: []decision.Option{
-			{Key: "confirm", Label: affirmLabel, Role: decision.RoleAffirm, Destroys: consequential},
+			{Key: "confirm", Label: affirmLabel, Role: decision.RoleAffirm, Destroys: outside},
 			{Key: "decline", Label: declineLabel, Role: decision.RoleDecline},
 		},
 	}
@@ -480,13 +523,7 @@ func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, ids *c.Wi
 		in.Notes = append(in.Notes, decision.Note{Text: strconv.Itoa(waiting-1) + " more waiting", Tone: styletokens.ToneNeutral})
 	}
 	if rec.req.Reason != "" {
-		in.Detail = func() {
-			bounded(ids.PrepareStr("agent-confirm-reason-"+rec.key), modelTextHeight, func() {
-				for rt := range c.RichTextLabel("its reason, as the model wrote it: " + rec.req.Reason) {
-					rt.Weak()
-				}
-			})
-		}
+		in.Detail = func() { renderReason(rec, ids) }
 	}
 	switch decision.Render(in).Chosen {
 	case "confirm":
@@ -498,8 +535,9 @@ func (inst *Chrome) renderConfirmationBody(p proposalRef, waiting int, ids *c.Wi
 }
 
 type windowRow struct {
-	key   uint64
-	title string
+	key uint64
+	// name is what the person is shown for it.
+	name string
 }
 
 // renderRequest draws a request through the decision widget. A request is
@@ -507,7 +545,8 @@ type windowRow struct {
 // when not empty, says why Approve cannot be given.
 func (inst *Chrome) renderRequest(r *request, windows []windowRow, waiting int, stale string, ids *c.WidgetIdStack) (approve bool, decline bool) {
 	svc := inst.svc
-	who := svc.display(r.actor) + " (window " + strconv.FormatUint(r.actorInstance, 10) + ")"
+	names := svc.windowNames()
+	who := names.asker(svc.display(r.actor), r.actor, r.actorInstance)
 	in := decision.Input{
 		Ids:      ids,
 		ScopeKey: "agent-request-decision-" + r.key,
@@ -518,11 +557,10 @@ func (inst *Chrome) renderRequest(r *request, windows []windowRow, waiting int, 
 	// (ADR-0269 §SD5).
 	switch {
 	case r.held != nil:
-		in.Title = who + " asks to call " + r.held.req.Operation + " in window " + strconv.FormatUint(r.held.req.Instance, 10) + "."
-		in.Follows = append(in.Follows, needText(r.held))
+		in.Title = who + " asks to call " + r.held.req.Operation + " in " + names.window(r.held.req.Instance) + "."
+		in.Follows = append(in.Follows, needText(r.held, names))
 	case r.task != nil:
 		in.Title = who + " asks for more in the task it holds."
-		in.Subject = "task " + r.task.id
 		in.Follows = append(in.Follows, "What it already holds is folded below; what is new is listed.")
 	default:
 		in.Title = who + " asks to start a task."
@@ -715,10 +753,7 @@ func (inst *Service) newDestinations(r *request) (out []string) {
 // its desktop mode and its calls.
 func (inst *Chrome) renderHeldTerms(r *request, windows []windowRow, ids *c.WidgetIdStack) {
 	svc := inst.svc
-	titles := make(map[uint64]string, len(windows))
-	for _, w := range windows {
-		titles[w.key] = w.title
-	}
+	names := svc.windowNames()
 	svc.mu.Lock()
 	t := r.task
 	var lines []string
@@ -729,11 +764,7 @@ func (inst *Chrome) renderHeldTerms(r *request, windows []windowRow, ids *c.Widg
 	slices.Sort(keys)
 	for _, k := range keys {
 		e := t.entries[k]
-		name := titles[k]
-		if name == "" {
-			name = e.alias
-		}
-		lines = append(lines, name+" (window "+strconv.FormatUint(k, 10)+") in "+e.mode.String()+" mode")
+		lines = append(lines, names.window(k)+" in "+e.mode.String()+" mode")
 	}
 	apps := make([]string, 0, len(t.launches))
 	for id, le := range t.launches {
@@ -850,15 +881,15 @@ func modeLook(m ModeE) (glyph string, tip string, effect string, tone badge.Tone
 	}
 }
 
-func needText(h *held) (s string) {
-	key := strconv.FormatUint(h.req.Instance, 10)
+func needText(h *held, names windowNames) (s string) {
+	window := names.window(h.req.Instance)
 	switch h.need {
 	case needInstance:
-		s = "The task does not cover window " + key + ". Share it to let the call go ahead."
+		s = "The task does not cover " + window + ". Share it to let the call go ahead."
 	case needOperation:
-		s = "The task's grant for window " + key + " does not name " + h.req.Operation + ". Approving adds it."
+		s = "The task's grant for " + window + " does not name " + h.req.Operation + ". Approving adds it."
 	case needMode:
-		s = "Window " + key + " is in observe mode for this task. Approving raises it to act."
+		s = window + " is in observe mode for this task. Approving raises it to act."
 	case needBudget:
 		s = "The task has spent its call budget. Approving adds " + strconv.Itoa(DefaultCallBudget/4) + " calls."
 	case needDeadline:
@@ -892,7 +923,7 @@ func (inst *Chrome) renderShareRow(r *request, w windowRow, ids *c.WidgetIdStack
 	// Three grid cells: the window, its mode, and what the mode allows. A
 	// window not shared offers no mode; a window another task acts in
 	// offers observe alone.
-	c.Checkbox(ids.PrepareStr("agent-share-"+r.key+"-"+k), *share, w.title+" (window "+k+")").SendRespVal(share)
+	c.Checkbox(ids.PrepareStr("agent-share-"+r.key+"-"+k), *share, w.name).SendRespVal(share)
 	if !*share {
 		for rt := range c.RichTextLabel("not shared") {
 			rt.Weak()

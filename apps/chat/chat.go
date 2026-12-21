@@ -6,7 +6,6 @@ import (
 	"github.com/rs/zerolog"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
@@ -117,9 +116,6 @@ type App struct {
 	hlJob typed.RetainedFffiHolderTyped[c.CodeViewJobS]
 	hlOk  bool
 	view  chatview.State
-	// windowFocused is focused for the coordinator's goroutines, before an
-	// embedded pane narrows it to its composer.
-	windowFocused atomic.Bool
 	// focused is whether this window is the shell's active one, which
 	// gates the process-wide Ctrl+Enter chord (play's claimRunChord).
 	focused bool
@@ -432,9 +428,6 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 // Frame renders one frame.
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.focused = ctx.WindowFocused()
-	// The window's focus, not the embedded composer's: where a question
-	// the model asks is drawn (asker.focused).
-	inst.windowFocused.Store(inst.focused)
 	if inst.embed != nil {
 		// The host's window may hold another composer.
 		inst.focused = inst.focused && inst.embed.draftFocused
@@ -727,7 +720,6 @@ func (inst *App) newCoordinator(conversation string) (coord *coordinator) {
 	coord = newCoordinatorIn(inst.scope, inst.agentCli, inst.kq, conversation)
 	if inst.bus != nil {
 		coord.ask.host = busQueue{ctx: inst.ioCtx, bus: inst.bus}
-		coord.ask.focused = inst.windowFocused.Load
 	}
 	coord.setStopRunner(stopRunnerFor(inst.bus))
 	if inst.bus != nil {

@@ -143,3 +143,115 @@ func TestPendingKeepsNoState(t *testing.T) {
 	_, shelved := q.Snapshot(t0.Add(5 * time.Minute))
 	assert.Equal(t, []string{"w"}, keys(shelved), "the read did not take the shelf down")
 }
+
+// What left the queue is handed over once, with what the queue knows of why.
+func TestTheQueueTellsWhatLeft(t *testing.T) {
+	src := &fakeSource{items: []Item{
+		{Key: "expires", Kind: KindGrantRequest, Created: t0, Bound: t0.Add(time.Minute)},
+		{Key: "decided", Kind: KindQuestion, Created: t0},
+		{Key: "withdrawn", Kind: KindQuestion, Created: t0, Instance: 3},
+	}}
+	q := NewQueue(nil, 0)
+	q.AddSource(src)
+	q.Snapshot(t0)
+	assert.Empty(t, q.TakeLeft())
+	q.Decided("decided")
+	src.items = nil
+	q.Snapshot(t0.Add(2 * time.Minute))
+	left := make(map[string]Left, 3)
+	for _, l := range q.TakeLeft() {
+		left[l.Key] = l
+	}
+	require.Len(t, left, 3)
+	assert.True(t, left["expires"].Expired)
+	assert.True(t, left["decided"].Decided)
+	assert.False(t, left["withdrawn"].Expired || left["withdrawn"].Decided)
+	assert.Equal(t, uint64(3), left["withdrawn"].Instance)
+	assert.Empty(t, q.TakeLeft())
+}
+
+// A question whose form is in front of the person opens no card; it opens
+// once they work elsewhere, and not while they are away (ADR-0431 §SD2).
+func TestAFormInFrontOpensNoCard(t *testing.T) {
+	src := &fakeSource{items: []Item{
+		{Key: "form", Kind: KindConfirmation, Created: t0, Instance: 7, HasForm: true},
+		{Key: "no-form", Kind: KindConfirmation, Created: t0, Instance: 7},
+	}}
+	p := NewPresence(0, t0)
+	q := NewQueue(nil, 0)
+	q.AddSource(src)
+	q.SetPresence(p)
+	p.SetWindow(7)
+	open, _ := q.Snapshot(t0)
+	assert.Equal(t, []string{"no-form"}, q.TakeOpens(open))
+	p.Set(StatusBusy, t0)
+	assert.Empty(t, q.TakeOpens(open), "Busy is there too")
+	p.SetWindow(8)
+	assert.Equal(t, []string{"form"}, q.TakeOpens(open))
+}
+
+func TestASeenItemDoesNotOpenByItself(t *testing.T) {
+	it := Item{Key: "c", Kind: KindConfirmation, Created: t0}
+	q := NewQueue(nil, 0)
+	q.AddSource(&fakeSource{items: []Item{it}})
+	open, _ := q.Snapshot(t0)
+	q.Acknowledge(it, t0)
+	assert.Empty(t, q.TakeOpens(open))
+}
+
+// A question with its form in the active window keeps its opening while the
+// person is away: their absence does not spend it (ADR-0431 §SD2).
+func TestAwayDoesNotSpendAFormsOpening(t *testing.T) {
+	src := &fakeSource{items: []Item{{Key: "form", Kind: KindConfirmation, Created: t0, Instance: 7, HasForm: true}}}
+	p := NewPresence(0, t0)
+	q := NewQueue(nil, 0)
+	q.AddSource(src)
+	q.SetPresence(p)
+	opens := func() []string {
+		open, _ := q.Snapshot(t0)
+		return q.TakeOpens(open)
+	}
+	p.SetWindow(7)
+	assert.Empty(t, opens())
+	p.Set(StatusAway, t0)
+	assert.Empty(t, opens())
+	p.Set(StatusHere, t0)
+	assert.Empty(t, opens())
+	p.SetWindow(8)
+	assert.Equal(t, []string{"form"}, opens())
+}
+
+// Seen covers what the person saw. An item that grows waits again, from then;
+// Later holds, and the away log has the growth (ADR-0431 §SD8).
+func TestASeenItemThatGrowsWaitsAgain(t *testing.T) {
+	src := &fakeSource{items: []Item{{Key: "s", Kind: KindSuggestion, Created: t0, Updated: t0}}}
+	p := NewPresence(0, t0)
+	q := NewQueue(nil, 5*time.Minute)
+	q.AddSource(src)
+	q.SetPresence(p)
+	open, _ := q.Snapshot(t0)
+	q.Acknowledge(open[0].Item, t0)
+	open, _ = q.Snapshot(t0.Add(10 * time.Minute))
+	assert.True(t, open[0].Acked)
+
+	p.Set(StatusAway, t0.Add(10*time.Minute))
+	src.items[0].Updated = t0.Add(20 * time.Minute)
+	open, _ = q.Snapshot(t0.Add(20 * time.Minute))
+	assert.False(t, open[0].Acked)
+	assert.False(t, open[0].Escalated, "it waits from the growth, not from the first change")
+	assert.False(t, q.Pending(t0.Add(20 * time.Minute))[0].Escalated)
+	p.Set(StatusHere, t0.Add(21*time.Minute))
+	l, ok := p.Returned()
+	require.True(t, ok)
+	assert.Equal(t, AwayArrived, l.Entries[0].What)
+	open, _ = q.Snapshot(t0.Add(26 * time.Minute))
+	assert.True(t, open[0].Escalated)
+	assert.Equal(t, []string{"s"}, q.TakeOpens(open))
+
+	_, ok = q.Shelve(open[0].Item, t0.Add(41*time.Minute), t0.Add(26*time.Minute))
+	require.True(t, ok)
+	src.items[0].Updated = t0.Add(30 * time.Minute)
+	open, shelved := q.Snapshot(t0.Add(30 * time.Minute))
+	assert.Empty(t, open)
+	assert.Len(t, shelved, 1, "they asked for that time")
+}

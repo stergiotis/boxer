@@ -281,26 +281,28 @@ composition produced it.
 ### 9. The person's attention is budgeted
 
 Several conversations may run at once, and any of them may need the
-person. Five records shape how that is presented:
+person. Six records shape how that is presented:
 
 - **Levels.** Every event has a level on one of two scales: *attention*
   (data, message, highlight) for events nothing waits on, *waiting* (your
   turn, critical) for events a turn is blocked on. The table is the host's,
   configurable within a floor
   ([ADR-0323](../adr/0323-attention-levels-one-table-two-scales-configurable-within-a-floor.md)).
-- **A queue, not modals.** Decisions wait in a host queue as cards the
-  person can acknowledge, shelve, answer quickly, or let escalate (with items
-  belonging to the focused window marked `(in active window)`); a flood limit
-  bounds how fast a stream may add to it
-  ([ADR-0324](../adr/0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md)).
+- **A queue, not modals.** Decisions wait in a host queue, which one card
+  shows in order: the person answers, closes it as seen, puts the item off, or
+  lets it escalate. A card whose item expires or is settled elsewhere stays and
+  says so, and a flood limit bounds how fast a stream may add to the queue
+  ([ADR-0324](../adr/0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md),
+  [ADR-0431](../adr/0431-one-card-at-a-time-by-presence.md)).
 - **Status.** Here, Busy or Away changes what opens on its own and starts
   an away log; it never changes what is decided
   ([ADR-0328](../adr/0328-the-persons-status-here-busy-away-changes-what-opens-never-what-is-decided.md)).
 - **One place and one grammar for decisions.** Quick questions (`ask_user`
   and held stops) can settle from the queue or the window, while rich
   approvals (exit approvals, artefact proposals, pixel asks) decide inside
-  the conversation window with full context and post an Open-window card to
-  the queue only on focus loss; every decision card follows one shared
+  the conversation window with full context and have a card that only opens
+  it. All wait in the queue from the start; the host opens no card while the
+  window is in front of the person. Every decision card follows one shared
   grammar
   ([ADR-0379](../adr/0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md),
   [ADR-0404](../adr/0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)).

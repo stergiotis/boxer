@@ -182,7 +182,7 @@ func (inst *coordinator) imageCall(ctx context.Context, o toolOrigin, name strin
 	title := o.call.titleNow()
 	if p.ask {
 		done := inst.awaitPerson()
-		stopNotice := inst.watchUnfocused(ctx, "Artefact image", "The model proposes an image change in the artefact ("+entry.name+"). Open the chat window to review it.")
+		stopNotice := inst.noticeHost(ctx, "Artefact image", "The model proposes an image change in the artefact ("+entry.name+"). Open the chat window to review it.")
 		shown := entry
 		accepted, err := art.propose(ctx, &artProposal{base: base, text: text, tool: name, title: title, images: next, ownImages: true, image: &shown, removes: removes})
 		stopNotice()

@@ -231,15 +231,18 @@ type task struct {
 	destinations  []string
 	callsBudget   int
 	callsUsed     int
-	deadline      time.Time
-	epoch         uint64
-	revoked       string
-	created       time.Time
-	test          bool
-	conversation  string
-	keys          map[string]*callRec
-	lastRead      map[uint64]map[string]uint64
-	refs          map[string]*resultRef
+	// suggestedIn is when what the task suggests in a window last counted
+	// against the flood limit.
+	suggestedIn  map[uint64]time.Time
+	deadline     time.Time
+	epoch        uint64
+	revoked      string
+	created      time.Time
+	test         bool
+	conversation string
+	keys         map[string]*callRec
+	lastRead     map[uint64]map[string]uint64
+	refs         map[string]*resultRef
 	// turnSeq is, per window, the log sequence of the task's last turn;
 	// readSinceTurn what it read since (ADR-0269 §SD8).
 	turnSeq       map[uint64]uint64
@@ -607,7 +610,7 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 			rec.req, rec.entry = req, e
 			rec.proposal = &proposal{confirm: spec.Effect == app.OperationEffectConsequential && rec.consent == "",
 				expects: inst.expectsFor(t, req, spec)}
-			if why := inst.admitConfirmation(t, rec); why != "" {
+			if why := inst.admitProposal(t, rec); why != "" {
 				t.callsUsed--
 				out = phaseOutcome(opwire.PhaseRefused, why)
 			}
@@ -990,32 +993,37 @@ func (inst *Service) absorb(t *task, rec *callRec, out opwire.Outcome) {
 	}
 }
 
+// poll brings a call's outcome up to date with the host. The caller holds mu.
+func (inst *Service) poll(t *task, rec *callRec) {
+	if rec.job != "" && rec.outcome.Phase == opwire.PhaseRunning && inst.cfg.Host != nil {
+		if st, ok := inst.captures.Status(rec.job); ok {
+			confined := rec.outcome.Confined
+			rec.outcome = phaseOutcome(st.Phase, st.Reason)
+			rec.outcome.Confined = confined
+			if st.Phase.Final() {
+				info, _ := inst.captures.Info(rec.job)
+				inst.recordCapture(inst.ctx, t, rec, info.Decision, info, st.Phase, st.Reason, confined)
+			}
+		}
+	} else if rec.routed && !rec.outcome.Phase.Final() && inst.cfg.Host != nil {
+		if out, ok := inst.cfg.Host.OpsStatus(rec.instance, rec.callId); ok {
+			rec.outcome = out
+			inst.absorb(t, rec, out)
+		} else if rec.outcome.Phase == opwire.PhaseRunning {
+			// No frame of a window that went away will settle it
+			// (ADR-0358 §SD1).
+			rec.outcome = phaseOutcome(opwire.PhaseExpired, "the window went away while the work ran")
+		}
+	}
+}
+
 // outcomeOf returns a call's current outcome, asking the host while a
 // routed call is not final and waiting up to wait for it to become final.
 // The caller holds mu; it is released while waiting.
 func (inst *Service) outcomeOf(t *task, rec *callRec, wait time.Duration) (w wireOutcome) {
 	deadline := time.Now().Add(wait)
 	for {
-		if rec.job != "" && rec.outcome.Phase == opwire.PhaseRunning && inst.cfg.Host != nil {
-			if st, ok := inst.captures.Status(rec.job); ok {
-				confined := rec.outcome.Confined
-				rec.outcome = phaseOutcome(st.Phase, st.Reason)
-				rec.outcome.Confined = confined
-				if st.Phase.Final() {
-					info, _ := inst.captures.Info(rec.job)
-					inst.recordCapture(inst.ctx, t, rec, info.Decision, info, st.Phase, st.Reason, confined)
-				}
-			}
-		} else if rec.routed && !rec.outcome.Phase.Final() && inst.cfg.Host != nil {
-			if out, ok := inst.cfg.Host.OpsStatus(rec.instance, rec.callId); ok {
-				rec.outcome = out
-				inst.absorb(t, rec, out)
-			} else if rec.outcome.Phase == opwire.PhaseRunning {
-				// No frame of a window that went away will settle it
-				// (ADR-0358 §SD1).
-				rec.outcome = phaseOutcome(opwire.PhaseExpired, "the window went away while the work ran")
-			}
-		}
+		inst.poll(t, rec)
 		final := rec.outcome.Phase.Final() || (rec.outcome.Phase == opwire.PhaseInputRequired && rec.heldBy == nil)
 		if final && !rec.finalNoted {
 			rec.finalNoted = true

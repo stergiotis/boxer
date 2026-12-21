@@ -23,8 +23,8 @@ window's resize corner at its default place: the corner has no node.
 ```jsonl trace
 {"do":"note","text":"the chat at its smallest size"}
 {"do":"wait","contains":"Send","role":"button"}
-{"do":"hover","x":871,"y":731}
-{"do":"drag","x":871,"y":731,"toX":611,"toY":491,"steps":12,"durationMs":500,"settleMs":800,"comment":"the window's corner, 260 left and 240 up"}
+{"do":"hover","x":871,"y":754}
+{"do":"drag","x":871,"y":754,"toX":611,"toY":514,"steps":12,"durationMs":500,"settleMs":800,"comment":"the window's corner, 260 left and 240 up"}
 {"do":"capture","text":"chat-small-open","sidecars":["svg","tree"]}
 {"do":"wait","contains":"Send","role":"button","comment":"the composer is still there"}
 ```

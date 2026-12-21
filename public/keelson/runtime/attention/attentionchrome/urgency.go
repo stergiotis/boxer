@@ -14,20 +14,37 @@ import (
 type urgencyCards struct {
 	u       *attention.Urgencies
 	display func(app.AppIdT) string
-	raise   func(instance uint64)
+	// shown are the requests the open cards drew, for one that no longer
+	// waits.
+	shown map[string]shownUrgency
+}
+
+type shownUrgency struct {
+	title string
+	on    bool
+	from  app.AppIdT
 }
 
 var _ CardSourceI = (*urgencyCards)(nil)
 
 func (inst *urgencyCards) OwnsCard(key string) bool { return attention.OwnsUrgency(key) }
 
-func (inst *urgencyCards) ForgetCard(string) {}
+func (inst *urgencyCards) ForgetCard(key string) { delete(inst.shown, key) }
 
 func (inst *urgencyCards) RenderCard(key string, ids *c.WidgetIdStack) (decided bool) {
-	conv, title, on, from, instance, ok := inst.u.Lookup(key)
-	if !ok {
-		c.Label("This request is no longer waiting.").Send()
-		return true
+	_, title, on, from, _, ok := inst.u.Lookup(key)
+	if ok {
+		if inst.shown == nil {
+			inst.shown = make(map[string]shownUrgency, 2)
+		}
+		inst.shown[key] = shownUrgency{title: title, on: on, from: from}
+	} else {
+		s, was := inst.shown[key]
+		if !was {
+			c.Label("This request is no longer waiting.").Send()
+			return true
+		}
+		title, on, from = s.title, s.on, s.from
 	}
 	who := string(from)
 	if inst.display != nil {
@@ -35,7 +52,7 @@ func (inst *urgencyCards) RenderCard(key string, ids *c.WidgetIdStack) (decided 
 	}
 	name := title
 	if name == "" {
-		name = "conversation " + conv
+		name = "an untitled conversation"
 	}
 	// A request from the window, not the person's own act: no option is
 	// primary (ADR-0404 SD4).
@@ -61,14 +78,9 @@ func (inst *urgencyCards) RenderCard(key string, ids *c.WidgetIdStack) (decided 
 			{Key: "decline", Label: "Keep urgent", Role: decision.RoleDecline},
 		}
 	}
-	if res := decision.Render(in); res.Has {
-		decided, _ = inst.u.Decide(key, res.Chosen == "accept")
-	}
-	// Open is a card-level act, not an answer: it stays outside the
-	// decision.
-	if inst.raise != nil && instance != 0 {
-		if c.Button(ids.PrepareStr("attention-u-open-"+key), c.Atoms().Text("Open").Keep()).SendResp().HasPrimaryClicked() {
-			inst.raise(instance)
+	if d := decision.Render(in); d.Has {
+		if ok, _ := inst.u.Decide(key, d.Chosen == "accept"); ok {
+			decided = true
 		}
 	}
 	return
