@@ -8,7 +8,9 @@ status: draft
 
 # Plotting, Analytics, and Visualization Bug Report
 
-Findings from a source audit conducted on 2026-12-21 against commit `9902e89`, covering plotting widgets, statistical/signal analytics, `play` visualization panels, and the Rust SVG exporter. Every item below was verified against the surrounding guards and callers in the tree.
+Findings from a source audit conducted on 2026-12-21 against commit `9902e89`, covering plotting widgets, statistical/signal analytics, `play` visualization panels, and the Rust SVG exporter. Each item was traced through the surrounding guards and callers by the audit itself; no person has reviewed the list.
+
+Findings 1–24 were addressed on 2026-12-22, each with a test that failed before the change. The descriptions below are of the code as audited. Where working on a finding showed its description or its suggested direction to be off, the text is corrected in place and marked *Corrected*. Finding 25 came up during that work and was fixed the same day.
 
 Findings are ordered by severity (`Critical` → `Low`).
 
@@ -26,7 +28,8 @@ Findings are ordered by severity (`Critical` → `Low`).
   1. `BandsForSample` and `QuantileBoundaries` return a vacuous one-sided upper band (`UpperCDF[i] == 1.0` for all `i`).
   2. `invertCriticalValue` calibrates `c` against that one-sided upper boundary, yielding a smaller `c` than required for a two-sided band. `BandsForGrid` then evaluates `equalPrecisionFamily.bandAtP` directly without `clampMonotone`, resulting in systematic two-sided under-coverage (at `n = 100, alpha = 0.05`, empirical simultaneous coverage drops to ~92.95% instead of 95%).
   3. At `n == 3` (`eta ≈ 0.3662`), every rank satisfies `p < eta || p > 1-eta`, so all bounds collapse to `[0, 1]`, `pLo = 1.0 > target`, and inversion fails with an error.
-- **Suggested direction:** Apply monotone enforcement only over the active untrimmed interior ranks, or run a backward pass for `lower` / avoid clamping trimmed sentinel `1.0` values forward into interior ranks (and ensure `epEta` leaves at least one active interior rank or guards small `n`).
+- **Suggested direction:** Enforce monotonicity from the other end for the upper band: a backward minimum for `upper`, with the forward maximum kept for `lower`, leaves the set of accepted samples as it is. `epEta` has to leave at least one active rank.
+- *Corrected:* the audit suggested the backward pass for `lower`; it belongs to `upper`. At `n = 1` no rank can be active, so the equal-precision and higher-criticism methods still return an error there.
 
 ### 2. `play`: Stale `DistDriver.view` across query changes panics or subtracts mismatched quantile grids in `DistDriver.renderShift`
 
@@ -41,11 +44,12 @@ Findings are ordered by severity (`Critical` → `Low`).
   - When `len(s.ps) <= len(base.qs)` with distinct probability vectors (e.g., `[0.1, 0.5, 0.9]` vs `[0.25, 0.5, 0.75]`): silently subtracts quantiles at mismatched probabilities and passes mismatched arrays into `distsql.Wasserstein1`.
   - Analogously, a stale histogram view (`inst.view == 3`) with `!inst.haveHist` renders an empty histogram instead of falling back to ECDF.
 
-### 3. `implot`: `Range.sanitize` fails to widen degenerate `[c, c]` ranges for `|c| >= 4096` (including Unix timestamps), producing `+Inf` scale and `NaN` pixel coordinates
+### 3. `implot`: `Range.sanitize` fails to widen degenerate `[c, c]` ranges for `|c| >= 8192` (including Unix timestamps), producing `+Inf` scale and `NaN` pixel coordinates
 
 - **File:** [core.go](../../public/thestack/imzero2/egui2/widgets/implot/core.go)
 - **Symbols:** `Range.sanitize`, `minRangeSize`, `newTransform`, `transform.valid`
-- **Mechanism:** `Range.sanitize` checks `if r.Size() < minRangeSize` with `minRangeSize = 1e-12` and returns `Range{c - minRangeSize/2, c + minRangeSize/2}`. In IEEE-754 binary64, `ULP(c)/2 > 5e-13` for all `|c| >= 8192` (and round-to-even collapses half of values in `[4096, 8192)`), so `c ± 5e-13 == c`.
+- **Mechanism:** `Range.sanitize` checks `if r.Size() < minRangeSize` with `minRangeSize = 1e-12` and returns `Range{c - minRangeSize/2, c + minRangeSize/2}`. In IEEE-754 binary64, `ULP(c)/2 > 5e-13` for all `|c| >= 8192`, so `c ± 5e-13 == c`.
+- *Corrected:* the audit put the threshold at 4096 with half of the values in `[4096, 8192)` affected; none of them collapse.
 - **Reproducer:** Plot a single point or constant series at `x = 1700000000` (any Unix epoch timestamp) or `y = 10000`.
 - **Observed failure:** `Range.sanitize` returns `Range{c, c}` with `Size() == 0`. `newTransform` divides by `tx1 - tx0 == 0`, producing `sx = +Inf`, `tr.pxX(c) = NaN` (nothing draws), and `st.prevOk = tr.valid()` becomes `false`, disabling pan, zoom, and hover.
 - **Suggested direction:** Scale the minimum span relative to `math.Abs(c)` (e.g., `max(minRangeSize, math.Abs(c)*1e-9)` or at least several ULPs via `math.Nextafter`).
@@ -67,6 +71,7 @@ Findings are ordered by severity (`Critical` → `Low`).
 - **Observed failure:**
   1. Cache hit sends `emptyPixels`; the heatmap remains frozen on stale linear colors while the adjacent `colorscale` switches to logarithmic. Transposing `rows × cols` with unchanged values likewise reuses stale texture dimensions.
   2. Negative `n` passes `n <= heatmapRectCells` and panics in `make([]float32, 0, n)` (`makeslice: cap out of range`).
+- *Added:* `hashF64s` itself gave a grid with an even number of cells and the same grid negated one hash, so a sign flip was not redrawn either.
 
 ### 5. `imzero2` SVG exporter: Embedded TTF `cmap` format 12 subtable omits all BMP codepoints and leaves supplementary groups unsorted
 
@@ -97,15 +102,15 @@ Findings are ordered by severity (`Critical` → `Low`).
 ### 8. `play` Series tab: NULL values are silently imputed as `0.0` before `adscore.BaselineScores`
 
 - **Files:** [play_series_panel.go](../../apps/play/play_series_panel.go), [play_series_overlays.go](../../apps/play/play_series_overlays.go), [play_series_labels.go](../../apps/play/play_series_labels.go)
-- **Symbols:** `SeriesDriver.rebuild`, `SeriesDriver.baselineScores`, `buildSeriesReadout`
-- **Mechanism:** `SeriesDriver.rebuild` appends the zero value returned by `numericCellValue` (`(0, false)`) into `lanes[i].vals` while recording validity separately in `lanes[i].valid`. `SeriesDriver.baselineScores` passes `inst.lanes[lane].vals` directly to `adscore.BaselineScores` without consulting `valid`.
+- **Symbols:** `SeriesDriver.rebuild`, `SeriesDriver.buildSeriesBaseline`, `buildSeriesReadout`
+- **Mechanism:** `SeriesDriver.rebuild` appends the zero value returned by `numericCellValue` (`(0, false)`) into `lanes[i].vals` while recording validity separately in `lanes[i].valid`. `SeriesDriver.buildSeriesBaseline` passes `inst.lanes[lane].vals` directly to `adscore.BaselineScores` without consulting `valid`.
 - **Reproducer:** Plot a Series query with a `scores` CTE over a flat series containing a NULL gap (including queries using the panel's own `WITH FILL` scaffold), e.g., `[100, 100, 100, NULL, 100, 100, 100]` with `scoreWindow = 4`.
 - **Observed failure:** The NULL row is treated as `0.0`, producing a fabricated baseline spike (`|0 - 80| = 80`) at the gap and `20` on neighboring points, distorting both the plotted baseline curve and the VUS-PR / VUS-ROC readout.
 
 ### 9. `play` Series tab: `envelopeDecimate` runs before `trendsmooth`, smoothing non-uniform min/max envelope samples in pixel-column index space
 
 - **Files:** [play_series_panel.go](../../apps/play/play_series_panel.go), [trendsmooth.go](../../public/thestack/imzero2/egui2/widgets/trendsmooth/trendsmooth.go)
-- **Symbols:** `SeriesDriver.render`, `envelopeDecimate`, `TrendSmooth.Line`, `TrendSmooth.LineWithEdge`
+- **Symbols:** `SeriesDriver.render`, `envelopeDecimate`, `trendsmooth.State.Line`, `trendsmooth.State.LineWithEdge`
 - **Mechanism:** `SeriesDriver.render` applies `envelopeDecimate` before calling `inst.smooth.Line` / `LineWithEdge`. Modified-Sinc smoothing operates on uniform index spacing (`±halfWidth`), whereas `envelopeDecimate` emits 1–4 non-uniformly spaced `[first, min, max, last]` points per pixel column.
 - **Reproducer:** Plot a regular series with `N > 2*areaW` (e.g., 20,000 samples in an 800 px pane) with decimation enabled and turn smoothing on.
 - **Observed failure:**
@@ -189,7 +194,7 @@ Findings are ordered by severity (`Critical` → `Low`).
 - **File:** [callout_item.go](../../public/thestack/imzero2/egui2/widgets/implot/callout_item.go)
 - **Symbols:** `Plot.pointLabelSig`
 - **Mechanism:** When `p.legendInArea()` is true, `pointLabelSig` mixes `p.legendW` and `p.legendH` into the cache key, but omits the legend's corner (`p.st.legendCorner`).
-- **Reproducer:** Render `PointLabels` with `SetupLegendCorner(implot.LegendTopRight)`, then switch to `SetupLegendCorner(implot.LegendBottomLeft)` while keeping data, view, and legend size constant.
+- **Reproducer:** Render `PointLabels` with `SetupLegendCorner(implot.LegendCornerTopRight)`, then switch to `SetupLegendCorner(implot.LegendCornerBottomLeft)` while keeping data, view, and legend size constant.
 - **Observed failure:** Cache key matches, layout is skipped, and labels near the bottom-left remain painted over/under the moved legend box.
 
 ### 19. `timeline/layout`: `LODIndex.BucketsForRange` panics on `int64` span overflow and spins for billions of iterations on `pxWidth <= 0` or wide offset-axis views
@@ -228,6 +233,7 @@ Findings are ordered by severity (`Critical` → `Low`).
 - **Mechanism:** After popping the plot clip rectangle, `paintContinuous` labels every `e` in `isos`: if `e / f.xMax` is outside `[f.yMin, f.yMax]`, the `else` branch unconditionally draws at `f.px(e / f.yMax) + 4` without checking whether `e / f.yMax` lies in `[f.xMin, f.xMax]`.
 - **Reproducer:** Render a risk model whose risks occupy a narrow box (e.g., `Impact ∈ [1e5, 1e6], P ∈ [1e-4, 1e-3]`) while `isoLosses()` emits thresholds outside `[xMin*yMax, xMax*yMax]`.
 - **Observed failure:** Iso-loss text paints unclipped over Y-axis labels or outside the plot frame.
+- *Added:* a line may cross only the left and the bottom edge. It is in the plot and needs a label, so a label whose top-edge position is out of range cannot simply be dropped.
 
 ### 23. `mssmooth`: `HalfWidthForBandwidth` and `HalfWidthForPeak` overflow `int32` on extreme valid inputs
 
@@ -244,3 +250,26 @@ Findings are ordered by severity (`Critical` → `Low`).
 - **Mechanism & Observed failures:**
   1. `foldGrid` sets `inst.logOK = g.vmin > 0`. For a constant grid with `z = 0.25`, `renderGrid` widens `DataMin = g.vmin - 0.5 = -0.25 <= 0` while setting `inst.cm.Scale = colormap.ScaleLogE`, causing `colormap.Config.Normalize` to return `0` everywhere and `colorscale` hover readout (`math.Log10(min)`) to evaluate to `NaN`.
   2. In `foldLanes`, `slotsOfGroup` is allocated with `len(groups)` (not the capped group count), so `if group >= len(slotsOfGroup) { continue }` is never true when series exceed `chartMaxSeries (24)`. Rows belonging to dropped series still run `foldX` and extend `inst.xMin`/`inst.xMax`/`inst.catLabels` with undrawn data.
+
+---
+
+## Found while addressing the above
+
+### 25. `ecdfbands`: bands under-cover between sample points
+
+- **Files:** [ecdfbands.go](../../public/analytics/stats/ecdfbands/ecdfbands.go), [band_method.go](../../public/analytics/stats/ecdfbands/band_method.go)
+- **Symbols:** `BandsForGrid`, `BandsForSample`, `bandAtP`, `rankBoundaries`
+- **Mechanism:** From the `i`-th sample point on `F_n` is `i/n`; just before it `F_n` is still `(i-1)/n`, while the CDF has already risen to its value there. The upper edge for that order statistic therefore belongs at `(i-1)/n`.
+  1. Berk–Jones, equal-precision and higher-criticism calibrated both edges at `i/n`, so their critical values were too small for a band over the line. DKW was calibrated correctly.
+  2. `BandsForSample` returned the upper edge calibrated for a sample point as the bound from that point to the next, for every method including DKW.
+- **Observed failure:** Simultaneous coverage of a nominal 95 % band, simulated with 40,000 uniform samples per cell and with finding 1 fixed (standard error about 0.1 percentage points):
+
+| Method | n | `BandsForGrid` before | `BandsForGrid` after |
+| --- | --- | --- | --- |
+| DKW | 30 / 100 / 500 | 95.0 % / 95.0 % / 95.0 % | 95.0 % / 95.0 % / 95.0 % |
+| Berk–Jones | 30 / 100 / 500 | 91.3 % / 92.4 % / 93.1 % | 94.8 % / 95.2 % / 95.2 % |
+| Equal precision | 30 / 100 / 500 | 92.5 % / 93.4 % / 93.7 % | 95.0 % / 95.2 % / 95.1 % |
+| Higher criticism | 30 / 100 / 500 | 91.7 % / 91.8 % / 92.1 % | 94.9 % / 95.1 % / 95.0 % |
+
+  `BandsForSample` was lower for DKW at small `n`: 86.4 % at `n = 10`.
+- **Fix:** The calibrated edges are derived from `bandAtP`, the function that also gives the band drawn, with the upper edge one rank earlier. `BandsForSample` returns the edge of the next order statistic. The critical values of the three methods rise (Berk–Jones at `n = 100`, `α = 0.05`: 4.89 to 5.38) and their bands widen accordingly.
