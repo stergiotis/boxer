@@ -560,6 +560,27 @@ func TestCountStats_SkipsFrontmatterAndUrls(t *testing.T) {
 	assert.Equal(t, 3, stURL.Words)
 }
 
+// What the page shows as one word is one, and a character is not a byte.
+func TestCountStats_CountsWordsAndCharactersAsShown(t *testing.T) {
+	for _, tc := range []struct {
+		src          string
+		words, chars int
+	}{
+		{"Überblick", 1, 9},
+		{"This is **bold**, and *so on*.", 6, 24},
+		{"un**believ**able", 1, 12},
+		{"see [the docs](https://example.com/a).", 3, 13},
+		{"a `b`c ==d==", 3, 6},
+		{"one\ntwo", 2, 6},
+		{"- one\n- two", 2, 6},
+		{"|a|b|\n|-|-|\n|c|d|\n", 4, 4},
+	} {
+		st := countStats(tc.src, markdownhighlight.HighlightLex([]byte(tc.src)))
+		assert.Equal(t, tc.words, st.Words, "words of %q", tc.src)
+		assert.Equal(t, tc.chars, st.Chars, "characters of %q", tc.src)
+	}
+}
+
 func TestCountStats_ReadingTimeRoundsUp(t *testing.T) {
 	// One word still rounds to a whole minute; statsLine is what decides
 	// whether a minute is worth showing.

@@ -2,7 +2,7 @@ package mdedit
 
 import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
-	"strings"
+	"unicode"
 
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -110,20 +110,54 @@ type docStats struct {
 // markup. Delimiters, list bullets, table pipes, URLs, frontmatter and fenced
 // code bodies are all excluded; inline code is kept, because a reader reads it.
 //
-// Chars counts the same prose, for the same reason.
+// Chars counts the characters of the same prose, for the same reason. A word
+// is a run of prose without white space, and inline markup does not end one:
+// "un**believ**able," is one word, as it is on the page.
 func countStats(src string, spans []markdownhighlight.Span) (st docStats) {
+	inWord := false
+	end := int32(0)
 	for _, s := range spans {
-		if !proseCategories[s.Category] {
+		if s.Start != end {
+			inWord = false
+		}
+		end = s.Stop
+		switch {
+		case proseCategories[s.Category]:
+		case inlineMarkup[s.Category]:
+			continue
+		default:
+			inWord = false
 			continue
 		}
-		text := src[s.Start:s.Stop]
-		st.Chars += len(text)
-		st.Words += len(strings.Fields(text))
+		for _, r := range src[s.Start:s.Stop] {
+			st.Chars++
+			switch {
+			case unicode.IsSpace(r):
+				inWord = false
+			case !inWord:
+				inWord = true
+				st.Words++
+			}
+		}
 	}
 	if st.Words > 0 {
 		st.ReadMinutes = (st.Words + wordsPerMinute - 1) / wordsPerMinute
 	}
 	return
+}
+
+// inlineMarkup is the markup that sits inside a line of prose and shows
+// nothing of its own, so the text on its two sides reads as one.
+var inlineMarkup = map[markdownhighlight.CategoryE]bool{
+	markdownhighlight.CategoryStrongDelim:     true,
+	markdownhighlight.CategoryEmphasisDelim:   true,
+	markdownhighlight.CategoryStrikeDelim:     true,
+	markdownhighlight.CategoryHighlightDelim:  true,
+	markdownhighlight.CategoryInlineCodeDelim: true,
+	markdownhighlight.CategoryLinkPunct:       true,
+	markdownhighlight.CategoryLinkUrl:         true,
+	markdownhighlight.CategoryWikilinkPunct:   true,
+	markdownhighlight.CategoryTagMarker:       true,
 }
 
 // proseCategories is what counts as something a person reads.
