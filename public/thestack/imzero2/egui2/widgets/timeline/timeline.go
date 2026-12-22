@@ -1403,8 +1403,7 @@ func (inst *Timeline) hitTestBackgroundBand(tm layout.TickMap, cursorX float32) 
 		return
 	}
 	hoverMS := tm.MapXToMS(float64(cursorX))
-	viewMinMS := tm.ViewMin.UnixMilli()
-	viewMaxMS := tm.ViewMax.UnixMilli()
+	viewMinMS, viewMaxMS := tm.ViewBounds()
 	for b := range inst.backgroundBands(viewMinMS, viewMaxMS) {
 		if hoverMS >= b.FromMS && hoverMS < b.ToMS {
 			band = b
@@ -1431,7 +1430,8 @@ func (inst *Timeline) hitTestRugBucket(tm layout.TickMap, cursorX float32) (buck
 	}
 	pxWidth := int32(axisWidth)
 	hoverMS := tm.MapXToMS(float64(cursorX))
-	bucket, scaleMS, ok = inst.lodIndex.BucketAt(hoverMS, tm.ViewMin.UnixMilli(), tm.ViewMax.UnixMilli(), pxWidth)
+	viewMinMS, viewMaxMS := tm.ViewBounds()
+	bucket, scaleMS, ok = inst.lodIndex.BucketAt(hoverMS, viewMinMS, viewMaxMS, pxWidth)
 	return
 }
 
@@ -1698,17 +1698,26 @@ func (inst *Timeline) paintLaneCursor(vl verticalLayout) {
 	c.PaintLine(vl.axisStartPx, y, vl.axisEndPx, y, inst.visuals.LaneCursorColor, laneCursorWidthPx).Send()
 }
 
+// barExtent is the horizontal extent an interval's bar is drawn at: clipped
+// to the axis and at least BarMinPx wide. ok is false when none of it is on
+// the axis. paintLanes and hitTestInterval both take it from here, so a bar
+// can be hit where it is seen.
+func (inst *Timeline) barExtent(tm layout.TickMap, vl verticalLayout, ev *layout.IntervalEvent) (x0, x1 float32, ok bool) {
+	x0, x1, ok = vl.clipToAxis(float32(tm.MapMSToX(ev.FromMS)), float32(tm.MapMSToX(ev.ToMS)))
+	if ok && x1-x0 < inst.visuals.BarMinPx {
+		x1 = min(x0+inst.visuals.BarMinPx, vl.axisEndPx)
+	}
+	return
+}
+
 func (inst *Timeline) paintLanes(tm layout.TickMap, vl verticalLayout) {
 	for laneIdx, lane := range inst.laneAssn.Lanes {
 		y0 := vl.laneBaseY + float32(laneIdx)*(inst.visuals.LaneHeight+inst.visuals.LaneGap)
 		y1 := y0 + inst.visuals.LaneHeight
 		for _, ev := range lane.Items {
-			x0, x1, ok := vl.clipToAxis(float32(tm.MapMSToX(ev.FromMS)), float32(tm.MapMSToX(ev.ToMS)))
+			x0, x1, ok := inst.barExtent(tm, vl, ev)
 			if !ok {
 				continue
-			}
-			if x1-x0 < inst.visuals.BarMinPx {
-				x1 = min(x0+inst.visuals.BarMinPx, vl.axisEndPx)
 			}
 			c.PaintRectFilled(x0, y0, x1, y1, inst.visuals.CornerRadius, inst.intervalFill(ev)).Send()
 			if inst.selection.Kind == SelectionInterval && inst.selection.Interval == ev {
@@ -1916,9 +1925,8 @@ func (inst *Timeline) hitTestInterval(tm layout.TickMap, vl verticalLayout, curs
 			continue
 		}
 		for _, item := range lane.Items {
-			x0 := float32(tm.MapMSToX(item.FromMS))
-			x1 := float32(tm.MapMSToX(item.ToMS))
-			if cursorX >= x0 && cursorX <= x1 {
+			x0, x1, visible := inst.barExtent(tm, vl, item)
+			if visible && cursorX >= x0 && cursorX <= x1 {
 				ev = item
 				hint = lane.Hint
 				return
@@ -2178,8 +2186,8 @@ func (inst *Timeline) computeViewRange() (v0, v1 int64) {
 	minMS := int64(math.MaxInt64)
 	maxMS := int64(math.MinInt64)
 	for _, ev := range inst.intervals {
-		if ev == nil {
-			continue
+		if ev == nil || ev.Validate() != nil {
+			continue // PackLanes draws neither
 		}
 		minMS = min(minMS, ev.FromMS)
 		maxMS = max(maxMS, ev.ToMS)

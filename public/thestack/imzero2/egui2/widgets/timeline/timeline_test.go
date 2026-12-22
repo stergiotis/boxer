@@ -2,7 +2,9 @@ package timeline
 
 import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"iter"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1266,5 +1268,64 @@ func TestRenderHeadless(t *testing.T) {
 	tl.Render()
 	if tl.interactionEnabled {
 		t.Fatal("Opts is re-read at Render")
+	}
+}
+
+// On an axis that does not count milliseconds, the hit tests ask for bands
+// and buckets in the axis's own unit, as the painters do.
+func TestOffsetAxis_HitTestsUseTheAxisUnit(t *testing.T) {
+	for _, unit := range []time.Duration{time.Nanosecond, time.Microsecond, time.Millisecond, time.Second} {
+		var gotMin, gotMax int64
+		tl := newTestTimeline(t, nil, withOffsetAxis(unit))
+		tl.backgroundBands = func(viewMin, viewMax int64) iter.Seq[layout.BackgroundBand] {
+			gotMin, gotMax = viewMin, viewMax
+			return slices.Values([]layout.BackgroundBand{{FromMS: 400_000, ToMS: 600_000, Label: "band"}})
+		}
+		tl.lodIndex = layout.BuildLODIndexUnit([]layout.PointEvent{{TMS: 500_000}},
+			[]time.Duration{unit, 1000 * unit, 10_000 * unit}, unit)
+		tm := tl.computeTickMap(0, 1_000_000, 0, 1000)
+
+		if _, ok := tl.hitTestBackgroundBand(tm, 500); !ok || gotMin != 0 || gotMax != 1_000_000 {
+			t.Errorf("unit %v: band hit %v, asked for [%d,%d] want [0,1000000]", unit, ok, gotMin, gotMax)
+		}
+		b, scale, ok := tl.hitTestRugBucket(tm, 500.5)
+		if !ok || scale != 1000 || b.StartMS != 500_000 {
+			t.Errorf("unit %v: bucket (%+v, scale %d, %v) want the one at 500000, scale 1000", unit, b, scale, ok)
+		}
+	}
+}
+
+// An inverted interval is not drawn, so it does not shape the view either.
+func TestComputeViewRange_SkipsInvertedIntervals(t *testing.T) {
+	inverted := &layout.IntervalEvent{FromMS: 20_000, ToMS: 10_000}
+	good := &layout.IntervalEvent{FromMS: 30_000, ToMS: 31_000}
+	tl := newTestTimeline(t, []*layout.IntervalEvent{inverted})
+	if v0, v1 := tl.computeViewRange(); v0 >= v1 {
+		t.Errorf("only an inverted interval: view [%d,%d] is inverted", v0, v1)
+	}
+	tl = newTestTimeline(t, []*layout.IntervalEvent{inverted, good})
+	if v0, v1 := tl.computeViewRange(); v0 != 29_980 || v1 != 31_020 {
+		t.Errorf("view [%d,%d] want [29980,31020], the good interval padded", v0, v1)
+	}
+}
+
+// What is drawn is what can be hit: an interval shorter than BarMinPx is
+// widened to it on both sides, and nothing is hit outside the axis.
+func TestHitTestInterval_CoversTheDrawnBar(t *testing.T) {
+	instant := &layout.IntervalEvent{FromMS: 500, ToMS: 500}
+	early := &layout.IntervalEvent{FromMS: -500, ToMS: 100}
+	tl := newTestTimeline(t, []*layout.IntervalEvent{instant, early})
+	tl.visuals.BarMinPx = 4
+	tl.laneAssn = layout.PackLanes(tl.intervals)
+	tm := tl.computeTickMap(0, 1000, 100, 1100)
+	vl := verticalLayout{axisStartPx: 100, axisEndPx: 1100}
+	y := tl.visuals.LaneHeight / 2
+	for _, tc := range []struct {
+		x    float32
+		want *layout.IntervalEvent
+	}{{600, instant}, {602, instant}, {604, instant}, {606, nil}, {598, nil}, {150, early}, {50, nil}} {
+		if got, _ := tl.hitTestInterval(tm, vl, tc.x, y); got != tc.want {
+			t.Errorf("x = %v: got %+v want %+v", tc.x, got, tc.want)
+		}
 	}
 }

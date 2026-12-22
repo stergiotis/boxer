@@ -142,10 +142,12 @@ func (inst *Timeline) renderBrushStrip(tm layout.TickMap, vl verticalLayout, vie
 // While a gesture is in flight the pointer may leave the strip — dragging past
 // either end is the normal way to select up to an edge — and the per-canvas
 // row reports NaN for that. Rather than dropping the sample (which would
-// freeze the pending range mid-drag), the last known x is held and the global
-// pointer decides which edge to clamp to.
+// freeze the pending range mid-drag), x is then the window's pointer read
+// against the strip's origin, which the row still carries. With no row at all
+// the last known x is held.
 func (inst *Timeline) brushCursorX(stateMgr *c.StateManager, handle widgethandle.WidgetHandle, vl verticalLayout) (x float32, ok bool) {
-	if cur, got := stateMgr.GetCanvasCursor(handle); got && !math.IsNaN(float64(cur.PosX)) {
+	cur, got := stateMgr.GetCanvasCursor(handle)
+	if got && !math.IsNaN(float64(cur.PosX)) {
 		x = min(max(cur.PosX, vl.axisStartPx), vl.axisEndPx)
 		inst.brushLastX, inst.brushLastXOK = x, true
 		ok = true
@@ -155,14 +157,8 @@ func (inst *Timeline) brushCursorX(stateMgr *c.StateManager, handle widgethandle
 		return
 	}
 	x = inst.brushLastX
-	if gp := stateMgr.GetPointer(); gp.Valid {
-		// Off the strip: the pointer's global x still says which side it left
-		// on, which is all the clamp needs.
-		if gp.X < vl.axisStartPx {
-			x = vl.axisStartPx
-		} else if gp.X > vl.axisEndPx {
-			x = vl.axisEndPx
-		}
+	if gp := stateMgr.GetPointer(); got && gp.Valid {
+		x = min(max(gp.X-cur.OriginX, vl.axisStartPx), vl.axisEndPx)
 	}
 	ok = true
 	return

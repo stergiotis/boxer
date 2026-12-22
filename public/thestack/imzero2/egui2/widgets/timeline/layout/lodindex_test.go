@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"math"
+	"slices"
 	"testing"
 	"time"
 )
@@ -324,5 +326,45 @@ func TestBuildLODIndexUnit_CollapsesRungsFinerThanUnit(t *testing.T) {
 	}
 	if got := idx.ScaleMS(int32(len(want))); got != 0 {
 		t.Errorf("expected %d scales, found one more with width %d", len(want), got)
+	}
+}
+
+// The range may be far wider than the data: the query costs what the index
+// holds and not what the range could, and a range wider than an int64 is
+// still a range.
+func TestBucketsForRange_WideRanges(t *testing.T) {
+	idx := BuildLODIndex([]PointEvent{{TMS: 86_000_000}, {TMS: -5}, {TMS: 1500}, {TMS: 1700}},
+		[]time.Duration{time.Millisecond, time.Second})
+	for _, tc := range []struct {
+		name    string
+		t0, t1  int64
+		pxWidth int32
+		want    []int64
+	}{
+		{"past int64", -5_000_000_000_000_000_000, 5_000_000_000_000_000_000, 1000, []int64{-1000, 1000, 86_000_000}},
+		{"whole units cap", 0, 1 << 60, 1000, []int64{1000, 86_000_000}},
+		{"no pixel width", 0, 86_400_000, 0, []int64{1500, 1700, 86_000_000}},
+		{"end excluded", 0, 86_000_000, 1000, []int64{1000}},
+	} {
+		start := time.Now()
+		got := idx.BucketsForRange(tc.t0, tc.t1, tc.pxWidth)
+		if d := time.Since(start); d > 100*time.Millisecond {
+			t.Errorf("%s: took %v for %d events", tc.name, d, idx.Len())
+		}
+		starts := make([]int64, 0, len(got))
+		for _, b := range got {
+			starts = append(starts, b.StartMS)
+		}
+		if !slices.Equal(starts, tc.want) {
+			t.Errorf("%s: got buckets at %v want %v", tc.name, starts, tc.want)
+		}
+	}
+}
+
+// A range past int64 is wide, not degenerate.
+func TestPickScale_RangePastInt64IsCoarse(t *testing.T) {
+	idx := BuildLODIndex(nil, []time.Duration{time.Millisecond, time.Second, time.Hour})
+	if got := idx.PickScale(math.MinInt64, math.MaxInt64, 1000); got != 2 {
+		t.Errorf("got scale %d want 2, the coarsest", got)
 	}
 }
