@@ -12,7 +12,6 @@ apps/notebook/notebook_live.go: defer body.Close()
 apps/play/play_detail_timeline_test.go: b.Append(arrow.Timestamp(v))
 apps/play/play_map_live_test.go: defer f.Close()
 apps/play/play_notebook_buffer_test.go: defer src.Close()
-apps/sqlapplet/sqlapplet_origin.go: defer resp.Body.Close()
 apps/writingstylescope/writingstylescope_test.go: inst.requestHandover()
 public/keelson/runtime/llm/transcribe_coverage_test.go: <-errc
 public/llm/openaichat/transcribe.go: h.Write([]byte(f.name))
