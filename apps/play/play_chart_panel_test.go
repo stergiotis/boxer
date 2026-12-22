@@ -2,6 +2,7 @@ package play
 
 import (
 	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -707,4 +708,83 @@ func TestChartGridRowAt(t *testing.T) {
 
 	_, ok = d.cellRowAt(2.5, 0.5)
 	assert.False(t, ok, "outside the grid selects nothing")
+}
+
+// A grid of one small positive value still has a range a log colormap can
+// divide: both ends above zero, the value between them.
+func TestChartGridColorRangeOnALogScale(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: chartColX, Type: arrow.PrimitiveTypes.Int64},
+		{Name: chartColY, Type: arrow.PrimitiveTypes.Int64},
+		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	fold := func(z ...float64) *ChartDriver {
+		rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+			for i, v := range z {
+				b.Field(0).(*array.Int64Builder).Append(int64(i))
+				b.Field(1).(*array.Int64Builder).Append(0)
+				b.Field(2).(*array.Float64Builder).Append(v)
+			}
+		})
+		t.Cleanup(rec.Release)
+		d, _ := chartFold(t, schema, rec)
+		return d
+	}
+	for _, z := range []float64{0.25, 0.5, 1e-9, 3, 1e12} {
+		d := fold(z, z)
+		d.logScale, d.logSet = true, true
+		require.True(t, d.logActive(), "z = %v", z)
+		lo, hi := d.gridColorRange()
+		assert.True(t, 0 < lo && lo < z && z < hi, "z = %v: range [%v, %v]", z, lo, hi)
+	}
+	d := fold(0.25, 0.25)
+	lo, hi := d.gridColorRange()
+	assert.Equal(t, []float64{-0.25, 0.75}, []float64{lo, hi}, "a linear range may reach below zero")
+
+	// A bound from chart_opts that a log scale cannot place is left out.
+	d = fold(2, 8)
+	d.logScale, d.logSet = true, true
+	d.optsZMin, d.optsZMinSet = 0, true
+	lo, hi = d.gridColorRange()
+	assert.Equal(t, []float64{2, 8}, []float64{lo, hi})
+}
+
+// Rows of a series past the cap are not drawn, so they do not move the axis
+// or name a category on it.
+func TestChartDroppedSeriesDoNotShapeTheAxis(t *testing.T) {
+	for _, categorical := range []bool{false, true} {
+		xType := arrow.DataType(arrow.PrimitiveTypes.Float64)
+		if categorical {
+			xType = arrow.BinaryTypes.String
+		}
+		schema := arrow.NewSchema([]arrow.Field{
+			{Name: chartColX, Type: xType},
+			{Name: chartColSeries, Type: arrow.BinaryTypes.String},
+			{Name: chartColY, Type: arrow.PrimitiveTypes.Float64},
+		}, nil)
+		rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+			for i := range chartMaxSeries + 3 {
+				x := 1 + i%2
+				if i >= chartMaxSeries {
+					x = 1000 + i
+				}
+				if categorical {
+					b.Field(0).(*array.StringBuilder).Append(strconv.Itoa(x))
+				} else {
+					b.Field(0).(*array.Float64Builder).Append(float64(x))
+				}
+				b.Field(1).(*array.StringBuilder).Append("s" + strconv.Itoa(i))
+				b.Field(2).(*array.Float64Builder).Append(1)
+			}
+		})
+		d, _ := chartFold(t, schema, rec)
+		rec.Release()
+		assert.Len(t, d.lanes, chartMaxSeries)
+		assert.Equal(t, 3, d.droppedSeries)
+		if categorical {
+			assert.Equal(t, []string{"1", "2"}, d.catLabels)
+		} else {
+			assert.Equal(t, []float64{1, 2}, []float64{d.xMin, d.xMax})
+		}
+	}
 }

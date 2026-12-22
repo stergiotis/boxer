@@ -1697,22 +1697,38 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 	})
 }
 
+// gridColorRange is the value range the grid's colormap spans: the cells' own,
+// or the chart_opts bounds where given. On a log scale both ends are above
+// zero, which the colormap needs to divide the range at all; a bound that is
+// not is left out.
+func (inst *ChartDriver) gridColorRange() (lo float64, hi float64) {
+	g := &inst.grid
+	log := inst.logActive()
+	lo, hi = g.vmin, g.vmax
+	if inst.optsZMinSet && (!log || inst.optsZMin > 0) {
+		lo = inst.optsZMin
+	}
+	if inst.optsZMaxSet && (!log || inst.optsZMax > 0) {
+		hi = inst.optsZMax
+	}
+	if hi > lo {
+		return
+	}
+	// One distinct value across every cell: widen so the colormap has a range
+	// to normalise into rather than dividing by zero. Half a decade to either
+	// side is the log scale's reading of half a unit.
+	if log {
+		return g.vmin / math.Sqrt(10), g.vmin * math.Sqrt(10)
+	}
+	pad := max(0.5, math.Abs(g.vmin)*1e-9)
+	return g.vmin - pad, g.vmin + pad
+}
+
 // renderGrid draws the grid reading as a heatmap plus the colorscale legend
 // bound to the same Config — without it the cells carry no readable magnitude.
 func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit SignalEmitterI) {
 	g := &inst.grid
-	inst.cm.DataMin, inst.cm.DataMax = g.vmin, g.vmax
-	if inst.optsZMinSet {
-		inst.cm.DataMin = inst.optsZMin
-	}
-	if inst.optsZMaxSet {
-		inst.cm.DataMax = inst.optsZMax
-	}
-	if !(inst.cm.DataMax > inst.cm.DataMin) {
-		// One distinct value across every cell: widen so the colormap has a
-		// range to normalise into rather than dividing by zero.
-		inst.cm.DataMin, inst.cm.DataMax = g.vmin-0.5, g.vmin+0.5
-	}
+	inst.cm.DataMin, inst.cm.DataMax = inst.gridColorRange()
 	inst.cm.Scale = colormap.ScaleLinearE
 	if inst.logActive() {
 		inst.cm.Scale = colormap.ScaleLogE
@@ -2034,7 +2050,9 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 		if k.seriesCol >= 0 {
 			group = groupIdx[chartKeyLabel(rec, k.seriesCol, row)]
 		}
-		if group >= len(slotsOfGroup) {
+		if len(slotsOfGroup[group]) == 0 {
+			// A series past the cap: not drawn, so its rows neither widen the
+			// axis nor name a category on it.
 			continue
 		}
 		ordinals[group]++
