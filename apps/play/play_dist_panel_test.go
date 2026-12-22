@@ -1,6 +1,7 @@
 package play
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -230,4 +231,58 @@ func TestDistDrawnViewFollowsTheFold(t *testing.T) {
 	require.NoError(t, d.setOptions(SetDistOptionsArgs{View: &hist}))
 	fold(d, 1, wide, wide)
 	assert.Equal(t, 0, d.drawnView(), "no histogram columns")
+}
+
+// The band on a quantile has no bound where p±eps leaves the levels the grid
+// has. Clamped to the grid's end value it shrank to nothing there.
+func TestDistShiftBandIsOpenInTheTails(t *testing.T) {
+	ps := distsql.GridLevels()
+	a, b := make([]float64, len(ps)), make([]float64, len(ps))
+	for i, p := range ps {
+		a[i], b[i] = 10*p, 10*p+3
+	}
+	const n = 100
+	eps := distsql.DkwEpsilon(n, distBandAlpha/2)
+	sa, err := distsql.NewGridOracle(ps, a, n)
+	require.NoError(t, err)
+	sb, err := distsql.NewGridOracle(ps, b, n)
+	require.NoError(t, err)
+
+	lo, hi := distShiftBand(ps, sb, sa, eps, eps)
+	open, bounded := 0, 0
+	for i, p := range ps {
+		if p-eps < ps[0] || p+eps > ps[len(ps)-1] {
+			open++
+			assert.True(t, math.IsNaN(lo[i]) && math.IsNaN(hi[i]), "bounded at p = %v", p)
+			continue
+		}
+		bounded++
+		assert.InDelta(t, 3-20*eps, lo[i], 1e-9, "p = %v", p)
+		assert.InDelta(t, 3+20*eps, hi[i], 1e-9, "p = %v", p)
+	}
+	assert.Positive(t, open)
+	assert.Positive(t, bounded)
+
+	// Series of different size: the larger one is bounded further out, but the
+	// difference needs both.
+	lo, hi = distShiftBand(ps, sb, sa, 0.01, eps)
+	for i, p := range ps {
+		assert.Equal(t, p-0.01 < ps[0] || p+eps > ps[len(ps)-1], math.IsNaN(lo[i]), "lower at %v", p)
+		assert.Equal(t, p+0.01 > ps[len(ps)-1] || p-eps < ps[0], math.IsNaN(hi[i]), "upper at %v", p)
+	}
+}
+
+// The status line speaks of a band only on the views that shade one.
+func TestDistBandNoteFollowsTheView(t *testing.T) {
+	d := NewDistDriver(c.NewWidgetIdStack())
+	d.sharedGrid = true
+	d.series = make([]distSeries, 2)
+	assert.Contains(t, d.statusLine(), "DKW 95% simultaneous, per series")
+	d.view = 1
+	assert.Contains(t, d.statusLine(), "per comparison")
+	d.view = 2
+	assert.NotContains(t, d.statusLine(), "band")
+	d.view = 0
+	d.series = make([]distSeries, distMaxBandsAll+1)
+	assert.Contains(t, d.statusLine(), "selected series only")
 }

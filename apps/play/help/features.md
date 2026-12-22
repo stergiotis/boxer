@@ -1178,6 +1178,15 @@ columns, which the macro does not emit). The pane draws 32 series and
 confidence bands on up to three, then only on the selected one. Clicking a
 series chip writes `selection`, whose row is the series, and the selection is
 the baseline the shift function compares against. A Table click selects it too.
+
+A shaded band holds the whole true curve with 95 % probability, for one series
+on ECDF and for one comparison on Shift; it is not a joint statement over all
+the series shown. On ECDF it is drawn in steps as high as the `ps` grid is
+coarse, since the grid does not say what happens between two levels. On Shift
+it runs to the edge of the plot near `p` = 0 and 1, where the sample sets no
+bound on the difference; the smaller `n`, the further in that starts. Between
+two levels, the Shift curve and its band are both interpolated.
+
 The **Snippets** library has four ("Distribution summary", "Same mean and sd,
 four different shapes", "Two treatments and the shift function", "A real
 corpus").

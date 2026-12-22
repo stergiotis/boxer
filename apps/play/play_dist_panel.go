@@ -2,6 +2,7 @@ package play
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ const (
 	// distMaxBandsAll: bands paint on every series up to this many series;
 	// beyond, only the selected series carries its band (ADR-0161 §SD5).
 	distMaxBandsAll = 3
+	// distOpenBandAlpha is the fill alpha implot gives a shaded band, for the
+	// segments of one that the pane paints itself.
+	distOpenBandAlpha = 0x55
 	// distPlotHeight is the PREFERRED plot-box height; both dimensions follow
 	// the pane when the pane is smaller (one-frame lag on the probe, fine for
 	// a stable dock).
@@ -470,7 +474,8 @@ func (inst *DistDriver) renderEcdf(w float32, h float32) {
 
 // renderShift draws Δ(p) = Q_s(p) − Q_baseline(p) per non-baseline series,
 // with the conservative α/2+α/2 combined band (ADR-0161 §SD5) built by
-// inverting each series' DKW F-band through its grid oracle.
+// inverting each series' DKW F-band through its grid oracle. Where that band
+// has no bound the fill runs to the edge of the plot.
 func (inst *DistDriver) renderShift(w float32, h float32) {
 	base := &inst.series[inst.selected]
 	baseOracle, err := distsql.NewGridOracle(base.ps, base.qs, base.n)
@@ -493,17 +498,62 @@ func (inst *DistDriver) renderShift(w float32, h float32) {
 			eps := distsql.DkwEpsilon(s.n, distBandAlpha/2)
 			ps := s.ps
 			delta := make([]float64, len(ps))
-			lo := make([]float64, len(ps))
-			hi := make([]float64, len(ps))
-			for j, pv := range ps {
+			for j := range ps {
 				delta[j] = s.qs[j] - base.qs[j]
-				lo[j] = o.Quantile(pv-eps) - baseOracle.Quantile(pv+epsBase)
-				hi[j] = o.Quantile(pv+eps) - baseOracle.Quantile(pv-epsBase)
 			}
+			lo, hi := distShiftBand(ps, o, baseOracle, eps, epsBase)
 			label := fmt.Sprintf("%s (W1 %.4g)", s.label, distsql.Wasserstein1(ps, s.qs, base.qs))
+			// The missing bounds are NaN here, so the fill leaves their
+			// segments out and the axis fits the bounds there are.
 			p.ShadedBetween(label, ps, lo, hi)
+			p.Custom(label, func(d implot.DrawCtx) { drawOpenBand(d, ps, lo, hi) })
 			p.Line(label, ps, delta)
 		}
+	}
+}
+
+// distShiftBand is the band on Q_s(p) − Q_base(p) at each level of ps. A DKW
+// band holds the quantile at p between the sample's at p−eps and at p+eps. At
+// p−eps ≤ 0 or p+eps ≥ 1 the sample does not bound it at all, and past the ends
+// of the grid the bound is not known. Both are NaN here: the grid's end value
+// in their place would draw the band narrowest where it is open.
+func distShiftBand(ps []float64, s, base *distsql.GridOracle, eps, epsBase float64) (lo, hi []float64) {
+	first, last := ps[0], ps[len(ps)-1]
+	at := func(o *distsql.GridOracle, q float64) float64 {
+		if q < first || q > last {
+			return math.NaN()
+		}
+		return o.Quantile(q)
+	}
+	lo, hi = make([]float64, len(ps)), make([]float64, len(ps))
+	for j, p := range ps {
+		lo[j] = at(s, p-eps) - at(base, p+epsBase)
+		hi[j] = at(s, p+eps) - at(base, p-epsBase)
+	}
+	return
+}
+
+// drawOpenBand fills the segments of a band that lack a bound at either end,
+// up to the plot's edge on that side.
+func drawOpenBand(d implot.DrawCtx, xs, lo, hi []float64) {
+	fill := color.Hex((d.Color &^ 0xff) | distOpenBandAlpha)
+	edge := func(a, b float64, open float32) (ya, yb float32) {
+		if math.IsNaN(a) || math.IsNaN(b) {
+			return open, open
+		}
+		return d.T.PxY(a), d.T.PxY(b)
+	}
+	for j := 1; j < len(xs); j++ {
+		if !math.IsNaN(lo[j-1] + lo[j] + hi[j-1] + hi[j]) {
+			continue
+		}
+		x0, x1 := d.T.PxX(xs[j-1]), d.T.PxX(xs[j])
+		if x0 == x1 {
+			continue // less than a pixel's worth: the painter cannot fill it
+		}
+		l0, l1 := edge(lo[j-1], lo[j], d.AreaY+d.AreaH)
+		h0, h1 := edge(hi[j-1], hi[j], d.AreaY)
+		c.PaintPolygonFilled([]float32{x0, x1, x1, x0}, []float32{l0, l1, h1, h0}, fill).Send()
 	}
 }
 
@@ -674,9 +724,11 @@ func (inst *DistDriver) statusLine() string {
 		fmt.Fprintf(&b, " (nulls %s)", humanize.Comma(int64(totalNull)))
 	}
 	fmt.Fprintf(&b, " · estimator: %s", strings.Join(estimators, ", "))
-	fmt.Fprintf(&b, " · band: DKW %.0f%% preview", (1-distBandAlpha)*100)
-	if slices.Contains(estimators, "unlabelled") || !slices.Contains(estimators, "exact-hf7") {
-		b.WriteString(" (excludes sketch error)")
+	if band := inst.bandNote(); band != "" {
+		fmt.Fprintf(&b, " · band: %s", band)
+		if slices.ContainsFunc(estimators, func(e string) bool { return e != "exact-hf7" }) {
+			b.WriteString(" (excludes sketch error)")
+		}
 	}
 	if !inst.sharedGrid && len(inst.series) > 1 {
 		b.WriteString(" · grids differ across series")
@@ -686,6 +738,22 @@ func (inst *DistDriver) statusLine() string {
 			humanize.Comma(int64(inst.truncated)), distMaxSeries)
 	}
 	return b.String()
+}
+
+// bandNote says what the shading on the drawn view stands for; "" on a view
+// that has none.
+func (inst *DistDriver) bandNote() string {
+	level := (1 - distBandAlpha) * 100
+	switch inst.drawnView() {
+	case 0:
+		if len(inst.series) > distMaxBandsAll {
+			return fmt.Sprintf("DKW %.0f%% simultaneous, selected series only", level)
+		}
+		return fmt.Sprintf("DKW %.0f%% simultaneous, per series", level)
+	case 1:
+		return fmt.Sprintf("DKW %.0f%% simultaneous, per comparison, no bound where it runs to the edge", level)
+	}
+	return ""
 }
 
 func distSeriesColor(i int) color.Color {
