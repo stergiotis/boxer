@@ -320,3 +320,22 @@ func TestHiddenSeriesDoNotFit(t *testing.T) {
 		}
 	}
 }
+
+// A quad without area is left out: painted, it is a fan across the plot.
+func TestQuadHasArea(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		qx, qy []float32
+		want   bool
+	}{
+		{"rectangle", []float32{0, 5, 5, 0}, []float32{1, 1, 9, 9}, true},
+		{"curves meet at one end", []float32{0, 5, 5, 0}, []float32{1, 4, 4, 9}, true},
+		{"crossing curves", []float32{0, 5, 5, 0}, []float32{1, 9, 1, 9}, true},
+		{"no width", []float32{5, 5, 5, 5}, []float32{1, 1, 9, 9}, false},
+		{"no height", []float32{0, 5, 5, 0}, []float32{1, 9, 9, 1}, false},
+	} {
+		if got := quadHasArea(tc.qx, tc.qy); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

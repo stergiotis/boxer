@@ -583,7 +583,9 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			}
 			qx := []float32{tr.pxX(s.xs[i-1]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i-1])}
 			qy := []float32{tr.pxY(s.ys[i-1]), tr.pxY(s.ys[i]), yr, yr}
-			c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
+			if quadHasArea(qx, qy) {
+				c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
+			}
 		}
 		p.emitLineWeighted(s, tr, colHex, weight)
 	case kindStairs:
@@ -697,7 +699,9 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			}
 			qx := []float32{tr.pxX(s.xs[i-1]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i-1])}
 			qy := []float32{tr.pxY(s.ys[i-1]), tr.pxY(s.ys[i]), tr.pxY(s.ys2[i]), tr.pxY(s.ys2[i-1])}
-			c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
+			if quadHasArea(qx, qy) {
+				c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
+			}
 		}
 	case kindDigital:
 		// Digital channels pin to the plot-area bottom in pixel space and
@@ -938,4 +942,12 @@ func (p *Plot) emitLineWeighted(s *seriesFrame, tr transform, colHex uint32, wei
 		st.scratchY = append(st.scratchY, tr.pxY(y))
 	}
 	flush()
+}
+
+// quadHasArea reports whether a fill quad — the first curve left to right, the
+// second one back — is worth painting. One whose ends share an x, or whose
+// curves meet at both ends, folds back onto itself; the painter's miter at
+// such a turn is not a number, and the fill comes out as a fan across the plot.
+func quadHasArea(qx []float32, qy []float32) bool {
+	return qx[0] != qx[1] && (qy[0] != qy[3] || qy[1] != qy[2])
 }
