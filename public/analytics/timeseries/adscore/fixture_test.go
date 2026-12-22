@@ -204,3 +204,21 @@ func TestAnomalyKindStringsAreDistinct(t *testing.T) {
 		assert.NotEqual(t, "unknown", b.String())
 	}
 }
+
+// A NaN is a sample that is not there: it has no score, and the samples
+// around it are scored against those that are.
+func TestBaselineScoresSkipMissingValues(t *testing.T) {
+	nan := math.NaN()
+	flat := []float64{100, 100, 100, nan, 100, 100, 100}
+	for _, b := range []adscore.BaselineE{adscore.BaselineAbsValue, adscore.BaselineMovingAverageResidual} {
+		for i, s := range adscore.BaselineScores(flat, b, 4) {
+			if i == 3 != math.IsNaN(s) || (i != 3 && s != 0) {
+				t.Errorf("%s: score %v at %d of a flat series with a gap at 3", b, s, i)
+			}
+		}
+	}
+	diff := adscore.BaselineScores([]float64{1, nan, 5, 7}, adscore.BaselineFirstDifference, 0)
+	if diff[0] != 0 || !math.IsNaN(diff[1]) || !math.IsNaN(diff[2]) || diff[3] != 2 {
+		t.Errorf("first difference across a gap: %v", diff)
+	}
+}

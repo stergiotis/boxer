@@ -2,6 +2,8 @@ package play
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -244,7 +246,20 @@ func (inst *SeriesDriver) buildSeriesBaseline() (baseline []float64, why string)
 	// adscore over the panel's own values, at the detector's window. Same
 	// input, same window — anything else would be a comparison of two
 	// different questions.
-	return adscore.BaselineScores(inst.lanes[lane].vals, adscore.BaselineMovingAverageResidual, inst.scoreWindow), ""
+	//
+	// A null was folded to a zero, which nothing measured: it goes in as
+	// missing, has no score, and leaves the average beside it alone.
+	l := &inst.lanes[lane]
+	vals := l.vals
+	if l.nulls > 0 {
+		vals = slices.Clone(vals)
+		for i, valid := range l.valid {
+			if !valid {
+				vals[i] = math.NaN()
+			}
+		}
+	}
+	return adscore.BaselineScores(vals, adscore.BaselineMovingAverageResidual, inst.scoreWindow), ""
 }
 
 // renderSeriesSpans paints the span bands behind whatever is on the plot. The

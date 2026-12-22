@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -325,13 +327,39 @@ func buildSeriesReadout(scores []float64, baseline []float64, t []float64,
 	}
 	out.detector = m
 	if len(baseline) == len(scores) {
-		if bm, bErr := adscore.Evaluate(baseline, truth, maxBuffer); bErr == nil {
+		if bm, bErr := adscore.Evaluate(rankMissingLast(baseline), truth, maxBuffer); bErr == nil {
 			out.baseline = bm
 			out.haveBaseline = true
 		}
 	}
 	ok = true
 	return
+}
+
+// rankMissingLast gives the positions without a score the lowest score there
+// is: the baseline does not point at them. The measures rank positions and
+// take no NaN, and leaving the positions out would shift the ones around them
+// and with them the buffer the detector is measured with. It returns scores
+// itself when none is missing.
+func rankMissingLast(scores []float64) []float64 {
+	lowest, missing := math.Inf(1), false
+	for _, s := range scores {
+		if math.IsNaN(s) {
+			missing = true
+			continue
+		}
+		lowest = math.Min(lowest, s)
+	}
+	if !missing || math.IsInf(lowest, 1) {
+		return scores
+	}
+	out := slices.Clone(scores)
+	for i, s := range out {
+		if math.IsNaN(s) {
+			out[i] = lowest
+		}
+	}
+	return out
 }
 
 // seriesReadoutLine renders the comparison. VUS-PR leads because it is the
