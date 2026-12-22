@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
@@ -525,5 +526,60 @@ func TestMatchesPaintOnlyInsideTheOpenBlock(t *testing.T) {
 	secs, _, _ = e.matchOverlays()
 	if len(secs) != 1 || secs[0].Start != 0 || secs[0].Stop != 2 {
 		t.Fatalf("clipped: %+v", secs)
+	}
+}
+
+// pressKeys draws the frame that finds keys captured by the open block.
+func pressKeys(e *Editor, keys []c.CapturedKey) {
+	c.CurrentApplicationState.StateManager.ScriptCapturedKeys(widgethandle.Make(e.editorId), keys)
+	frame(e)
+}
+
+// Every key captured in a frame counts, each on what the last one left.
+func TestSeveralKeysInOneFrame(t *testing.T) {
+	press := func(code keycodes.Code) c.CapturedKey { return c.CapturedKey{Code: code} }
+	chord := func(code keycodes.Code) c.CapturedKey {
+		return c.CapturedKey{Code: code, Mods: uint8(keycodes.ModCommand)}
+	}
+	enter, back := press(keycodes.Enter), press(keycodes.Backspace)
+	for _, tc := range []struct {
+		name  string
+		src   string
+		focus int
+		keys  []c.CapturedKey
+		want  string
+		caret int
+	}{
+		{"a list continued and left", "- a", 3, []c.CapturedKey{enter, enter}, "- a\n", 4},
+		{"a list continued and indented", "- a", 3, []c.CapturedKey{enter, press(keycodes.Tab)}, "- a\n\t- ", 7},
+		{"split and joined again", "one two", 3, []c.CapturedKey{enter, back}, "one\n two", 4},
+		{"demoted, merged, then a character", "para\n\n## Head", 6, []c.CapturedKey{back, back, back}, "paraHead", 4},
+		{"a wrap in a new block is padded", "one\n\ntwo", 3, []c.CapturedKey{enter, chord(keycodes.KeyB)}, "one\n\n**bold**\n\ntwo", 13},
+		{"an arrow away from the edge is let go", "one\n\ntwo", 5, []c.CapturedKey{press(keycodes.ArrowUp), press(keycodes.ArrowUp)}, "one\n\ntwo", 3},
+		{"undone twice", "one", 3, []c.CapturedKey{chord(keycodes.KeyB), chord(keycodes.Digit1), chord(keycodes.KeyZ), chord(keycodes.KeyZ)}, "one", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEditor(t, tc.src)
+			e.FocusAt(tc.focus)
+			frame(e)
+			pressKeys(e, tc.keys)
+			if e.src != tc.want || e.caret != tc.caret {
+				t.Fatalf("got %q caret %d, want %q caret %d", e.src, e.caret, tc.want, tc.caret)
+			}
+			if e.editing && e.buf != e.src[e.bufStart:e.bufStop] {
+				t.Fatalf("binding %q is not src[%d:%d] of %q", e.buf, e.bufStart, e.bufStop, e.src)
+			}
+		})
+	}
+}
+
+// Keys behind an Escape act on the block selection it made.
+func TestKeysBehindAnEscapeReachTheSelection(t *testing.T) {
+	e := newTestEditor(t, "one\n\ntwo\n\nthree")
+	e.FocusAt(0)
+	frame(e)
+	pressKeys(e, []c.CapturedKey{{Code: keycodes.Escape}, {Code: keycodes.ArrowDown}, {Code: keycodes.Delete}})
+	if e.src != "one\n\nthree" {
+		t.Fatalf("src %q", e.src)
 	}
 }

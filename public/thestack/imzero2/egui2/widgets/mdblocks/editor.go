@@ -3,6 +3,7 @@ package mdblocks
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -95,6 +96,10 @@ type Editor struct {
 	// sealNext says the next write-back lands a gesture — a wrap, a marker
 	// continuation, a soft break — that is an undo entry of its own.
 	sealNext bool
+	// keyBatch says several captured keys are being applied in one frame, so
+	// an insert goes into the source at once instead of through the widget:
+	// the next key acts on it (insert).
+	keyBatch bool
 	// tailAt is where Shift+Enter at the end of a block puts the caret: the
 	// empty line right after it, one past the block's end. While the caret
 	// is there the binding extends over that newline, so the next text
@@ -444,15 +449,75 @@ func (e *Editor) applyEditorKeys() {
 	if !e.editing || e.editorId == 0 {
 		return
 	}
-	keys := c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.editorId))
-	// One gesture per frame: the next acts on a moved caret.
-	if len(keys) == 0 {
-		return
+	e.applyKeys(c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.editorId)))
+}
+
+// applyKeys applies the keys the TextEdit captured in one frame, in order.
+// The widget has consumed all of them, so each acts on what the one before it
+// left: the binding is derived again in between, and once a key left the text
+// for a block selection the rest go there. Keys behind one that opened a
+// sub-editor are dropped, its fields having keys of their own.
+func (e *Editor) applyKeys(keys []c.CapturedKey) {
+	e.keyBatch = len(keys) > 1
+	for i, k := range keys {
+		if i > 0 && e.editing {
+			e.deriveBuffer()
+			if e.sub.kind != subNone {
+				break
+			}
+			if e.pendingCaretOk {
+				ch := mdline.ByteToChar(e.buf, e.caret-e.bufStart)
+				e.bufCursor = c.PackCursorRange(ch, ch)
+			}
+			if !e.edgeKeyHolds(k) {
+				continue
+			}
+		}
+		if e.editing {
+			e.applyEditorKey(k)
+		} else {
+			e.applyFrameKey(k)
+		}
 	}
-	k := keys[0]
+	e.keyBatch = false
+}
+
+// edgeKeyHolds reports whether k, captured with the caret where it was before
+// an earlier key of the same frame, still means a gesture where the caret is
+// now. Backspace away from the block's start deletes a character, as the
+// widget would have. An arrow away from the text's ends is let go: which row
+// the caret is on is not known before the widget has laid the text out.
+func (e *Editor) edgeKeyHolds(k c.CapturedKey) (yes bool) {
+	if k.Command() || e.slash.open {
+		return true
+	}
+	switch k.Code {
+	case keycodes.Backspace, keycodes.ArrowUp, keycodes.ArrowDown:
+	default:
+		return true
+	}
+	cb := clampInt(e.caret-e.bufStart, 0, len(e.buf))
+	if edgeKeyMask(cb, len(e.buf), true, c.TextRectsValue{}, false)&keycodes.MaskOf(k.Code) != 0 {
+		return true
+	}
+	if k.Code == keycodes.Backspace {
+		_, n := utf8.DecodeLastRuneInString(e.buf[:cb])
+		e.splice(e.caret-n, e.buf[cb-n:cb], "", e.caret-n, false)
+		e.pendingCaretOk = true
+	}
+	return false
+}
+
+// applyEditorKey runs one captured key in the open text block.
+func (e *Editor) applyEditorKey(k c.CapturedKey) {
 	cb := clampInt(e.caret-e.bufStart, 0, len(e.buf))
 	if e.applySlashKey(k) {
 		return
+	}
+	// The menu belongs to the text as it was; the next frame opens it again
+	// if a slash still stands before the caret.
+	if e.keyBatch && e.slash.open {
+		e.slash.close()
 	}
 	switch {
 	case k.Command():
@@ -472,18 +537,39 @@ func (e *Editor) applyEditorKeys() {
 	}
 }
 
+// insert puts text where the caret is, replacing the selection, as an undo
+// entry of its own. The widget does it, inside its own edit path, unless more
+// keys of this frame are waiting to act on the result.
+func (e *Editor) insert(text string) {
+	if !e.keyBatch {
+		e.pendingInsert = text
+		e.sealNext = true
+		return
+	}
+	start, stop := c.UnpackCursorRange(e.bufCursor)
+	lo, hi := mdline.CharToByte(e.buf, min(start, stop)), mdline.CharToByte(e.buf, max(start, stop))
+	before, after := "", ""
+	if e.bufStart == e.bufStop {
+		before, after = e.gapPadding(e.bufStart)
+	}
+	at := e.bufStart + lo
+	e.splice(at, e.buf[lo:hi], before+text+after, at+len(before)+len(text), true)
+	e.pendingCaretOk = true
+}
+
 // applyFrameKeys consumes the container's captures, which arrive while a
 // block selection holds focus.
 func (e *Editor) applyFrameKeys() {
 	if e.frameId == 0 {
 		return
 	}
-	keys := c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.frameId))
-	// One gesture per frame, as for the editor's keys.
-	if len(keys) == 0 {
-		return
+	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.frameId)) {
+		e.applyFrameKey(k)
 	}
-	k := keys[0]
+}
+
+// applyFrameKey runs one key on the block selection.
+func (e *Editor) applyFrameKey(k c.CapturedKey) {
 	switch {
 	case k.Command() && k.Code == keycodes.KeyZ:
 		e.Undo()
@@ -555,8 +641,7 @@ func (e *Editor) applyChord(code keycodes.Code) {
 			return
 		}
 		lo, hi := c.UnpackCursorRange(e.bufCursor)
-		e.pendingInsert = mdline.WrapSnippet(e.buf, mdline.Wraps[name], lo, hi)
-		e.sealNext = true
+		e.insert(mdline.WrapSnippet(e.buf, mdline.Wraps[name], lo, hi))
 	}
 }
 
@@ -571,11 +656,10 @@ func (e *Editor) applyEnter(cb int, shift bool) {
 	case shift, kind == kindCode, kind == kindTable, kind == kindFrontmatter, kind == kindRaw:
 		// A soft break. At the end of a text block the newline would fall
 		// outside the block's range, so the binding is told to keep it.
-		e.pendingInsert = "\n"
-		e.sealNext = true
 		if shift && f >= 0 && cb >= len(e.buf) && kind != kindHeading {
 			e.tailAt, e.tailOk = e.blocks[f].stop+1, true
 		}
+		e.insert("\n")
 	case kind == kindList, kind == kindQuote, kind == kindCallout:
 		e.applyLine(mdline.Enter(e.buf, cb, false))
 	case f < 0:
@@ -612,8 +696,7 @@ func (e *Editor) applyLine(act mdline.Action) {
 		e.splice(e.bufStart, e.buf, act.Next, e.bufStart+act.Caret, true)
 		e.pendingCaretOk = true
 	case act.Insert != "":
-		e.pendingInsert = act.Insert
-		e.sealNext = true
+		e.insert(act.Insert)
 	}
 }
 
