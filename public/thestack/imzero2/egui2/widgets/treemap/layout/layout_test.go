@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"math/rand"
 	"testing"
 )
 
@@ -444,4 +445,31 @@ func TestSelfRectOf_DoesNotOverlapAnyChild(t *testing.T) {
 func rectsOverlap(a, b Rect) bool {
 	return a.X+a.W > b.X+floatEps && b.X+b.W > a.X+floatEps &&
 		a.Y+a.H > b.Y+floatEps && b.Y+b.H > a.Y+floatEps
+}
+
+// The scaled areas add up to the box only to rounding, and what they are over
+// by must not turn into space of negative size.
+func TestSquarify_RoundingLeavesNoNegativeTiles(t *testing.T) {
+	check := func(box Rect, areas []float64) {
+		t.Helper()
+		const eps = 1e-6
+		for i, r := range squarify(box, areas) {
+			if r == (Rect{}) {
+				continue // too small for any room to be left
+			}
+			if !(r.W >= 0 && r.H >= 0) || r.X < box.X-eps || r.Y < box.Y-eps ||
+				r.X+r.W > box.X+box.W+eps || r.Y+r.H > box.Y+box.H+eps {
+				t.Fatalf("areas %v: tile %d is %+v, outside %+v", areas, i, r, box)
+			}
+		}
+	}
+	check(Rect{W: 700, H: 450}, []float64{1, 1, 1, 1e-16})
+	rnd := rand.New(rand.NewSource(1))
+	for range 20_000 {
+		areas := make([]float64, 1+rnd.Intn(8))
+		for i := range areas {
+			areas[i] = math.Pow(10, -18*rnd.Float64())
+		}
+		check(Rect{X: 3, Y: 5, W: 1 + 900*rnd.Float64(), H: 1 + 900*rnd.Float64()}, areas)
+	}
 }

@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"testing"
 )
 
@@ -138,6 +139,35 @@ func TestCollapsePaths_NoSharedPointersWithInput(t *testing.T) {
 	for _, ch := range out.Children {
 		if ch == leaf || ch == mid {
 			t.Errorf("returned tree shares a pointer with input")
+		}
+	}
+}
+
+// Folding a chain keeps its total: an interior node's own size counts in
+// Node.TotalSize, so it has to be in the merged node as well.
+func TestCollapsePaths_KeepsTheTotalSize(t *testing.T) {
+	chain := func(sizes ...float64) *Node {
+		var n *Node
+		for i := len(sizes) - 1; i >= 0; i-- {
+			up := &Node{Name: "n", Size: sizes[i]}
+			if n != nil {
+				up.Children = []*Node{n}
+			}
+			n = up
+		}
+		return n
+	}
+	fork := chain(10, 20)
+	fork.Children[0].Children = []*Node{{Name: "x", Size: 1}, {Name: "y", Size: 2}}
+	for name, root := range map[string]*Node{
+		"every node has a size":  chain(10, 20, 30),
+		"the leaf counts as one": chain(10, 0),
+		"no sizes at all":        chain(0, 0, 0),
+		"bad interior size":      chain(math.NaN(), 5),
+		"ends in a fork":         fork,
+	} {
+		if got, want := CollapsePaths(root, "/").TotalSize(), root.TotalSize(); got != want {
+			t.Errorf("%s: total %v after folding, %v before", name, got, want)
 		}
 	}
 }

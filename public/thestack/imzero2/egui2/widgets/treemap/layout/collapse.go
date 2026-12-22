@@ -13,8 +13,9 @@ package layout
 // using pointer-equality for navigation or selection must use the returned
 // tree's pointers, not the originals.)
 //
-// Size is preserved on the merged node (taken from the deepest node in the
-// chain — the only one that originally had any leaves under it). Children
+// The merged node's Size is the sum of the chain's own sizes, so TotalSize is
+// the same before and after: a node inside the chain may carry a size of its
+// own (ADR-0166 §SD3). A chain of one keeps its Size as it is. Children
 // of the deepest node become children of the merged node, themselves
 // recursively collapsed.
 //
@@ -27,8 +28,8 @@ func CollapsePaths(root *Node, sep string) *Node {
 	if root == nil {
 		return nil
 	}
-	name, deepest := walkChain(root, sep)
-	out := &Node{Name: name, Size: deepest.Size}
+	name, size, deepest := walkChain(root, sep)
+	out := &Node{Name: name, Size: size}
 	if len(deepest.Children) > 0 {
 		out.Children = make([]*Node, len(deepest.Children))
 		for i, ch := range deepest.Children {
@@ -39,14 +40,24 @@ func CollapsePaths(root *Node, sep string) *Node {
 }
 
 // walkChain follows single-child links from n down, accumulating names with
-// sep, and returns the joined name plus the deepest node reached (the first
-// one with anything other than exactly one child).
-func walkChain(n *Node, sep string) (joined string, deepest *Node) {
+// sep, and returns the joined name, the size the merged node takes, and the
+// deepest node reached (the first one with anything other than exactly one
+// child).
+func walkChain(n *Node, sep string) (joined string, size float64, deepest *Node) {
 	joined = n.Name
 	cur := n
+	var above float64 // the own sizes of the nodes folded into the deepest one
 	for len(cur.Children) == 1 {
+		above += cur.ownSize()
 		cur = cur.Children[0]
 		joined += sep + cur.Name
 	}
-	return joined, cur
+	size = cur.Size
+	if above > 0 {
+		size = above + cur.ownSize()
+		if len(cur.Children) == 0 {
+			size = above + cur.TotalSize() // an unweighted leaf counts as one
+		}
+	}
+	return joined, size, cur
 }
