@@ -302,3 +302,36 @@ func TestALabelWithRoomSitsAtItsHome(t *testing.T) {
 	again, _ := labelFrame(t, Input{Model: m, State: &st}).layoutLabels()
 	assert.Equal(t, place, again)
 }
+
+// A line of equal loss that does not cross the plot has no place for its
+// label, which would be drawn over the axis labels or outside the frame.
+func TestIsoLabelsStayInThePlot(t *testing.T) {
+	narrow := &Model{Ids: []string{"R1"}, PLo: []float64{1.5e-4}, PHi: []float64{8e-4},
+		ImpactLo: []float64{1.5e5}, ImpactHi: []float64{8e5}}
+	for name, in := range map[string]Input{
+		"wide":   {Model: register(), State: &State{Mode: ModeContinuous}, Width: 600, Height: 400},
+		"narrow": {Model: narrow, State: &State{Mode: ModeContinuous}, Width: 600, Height: 400},
+	} {
+		f := labelFrame(t, in)
+		f.xMin, f.xMax, f.yMin, f.yMax = 1e5, 1e6, 1e-4, 1e-3
+		if name == "wide" {
+			f = labelFrame(t, in)
+		}
+		drawn := 0
+		for e := 1e-3; e < 1e12; e *= 10 {
+			x, y, _, _, ok := f.isoLabelAt(e)
+			crosses := e > f.xMin*f.yMin*(1+1e-6) && e < f.xMax*f.yMax*(1-1e-6)
+			if ok != crosses {
+				t.Errorf("%s: loss %g crosses the plot: %v, labelled: %v", name, e, crosses, ok)
+			}
+			if !ok {
+				continue
+			}
+			drawn++
+			if x < f.ml || x > f.ml+f.pw+4 || y < f.mt-4 || y > f.mt+f.ph+4 {
+				t.Errorf("%s: loss %g is labelled at (%v,%v), outside the plot", name, e, x, y)
+			}
+		}
+		assert.NotZero(t, drawn, name)
+	}
+}

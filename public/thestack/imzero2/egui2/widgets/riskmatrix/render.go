@@ -471,17 +471,31 @@ func (f *frame) paintContinuous() {
 	}
 	c.PaintClipPop().Send()
 	for _, e := range isos {
-		// Label each line where it leaves the plot: the right edge when it
-		// reaches it, the top edge otherwise.
-		if pr := e / f.xMax; pr >= f.yMin && pr <= f.yMax {
-			mono(x1-4, f.py(pr)-4, anchorEnd, anchorBottom, f.format(e)+"/yr", p.ink2)
-		} else {
-			mono(f.px(e/f.yMax)+4, y0+4, anchorStart, anchorTop, f.format(e)+"/yr", p.ink2)
+		if x, y, ah, av, ok := f.isoLabelAt(e); ok {
+			mono(x, y, ah, av, f.format(e)+"/yr", p.ink2)
 		}
 	}
 	if !f.narrow {
 		mono(x1-4, y0-4, anchorEnd, anchorBottom, "Diagonal lines: equal expected annual loss", p.ink2)
 	}
+}
+
+// isoLabelAt is where the line of expected annual loss e is labelled: where it
+// leaves the plot, at the right edge when it reaches that, else at the top
+// edge, else at the bottom one. ok is false for a line that does not cross the
+// plot, or meets it in a corner only.
+func (f *frame) isoLabelAt(e float64) (x, y float32, ah, av uint8, ok bool) {
+	const eps = 1e-9 // the axes and the losses are decades, equal to rounding
+	if e <= f.xMin*f.yMin*(1+eps) || e >= f.xMax*f.yMax*(1-eps) {
+		return
+	}
+	if pr := e / f.xMax; pr >= f.yMin*(1-eps) {
+		return f.ml + f.pw - 4, f.py(pr) - 4, anchorEnd, anchorBottom, true
+	}
+	if imp := e / f.yMax; imp >= f.xMin*(1-eps) {
+		return f.px(imp) + 4, f.mt + 4, anchorStart, anchorTop, true
+	}
+	return f.px(e/f.yMin) + 4, f.mt + f.ph - 4, anchorStart, anchorBottom, true
 }
 
 // isoLosses are the decades of expected annual loss drawn as lines in the
