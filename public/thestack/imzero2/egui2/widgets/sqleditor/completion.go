@@ -19,10 +19,7 @@ package sqleditor
 //	cap := cp.Capture()
 //	res := ed.Bind(Frame{…, CaptureKeys: cap.Keys, CaptureChords: cap.Chords, CaptureTab: cap.Tab})
 //	ev := cp.Update(CompletionInput{Editor: res, Result: engine.Complete(…),
-//		Focused: ed.Focused(), KeyboardLeft: ed.KeyboardLeft()})
-//	if ev.Refocus {
-//		ed.Refocus()                     // Escape closed the list; keep typing
-//	}
+//		Focused: ed.Focused()})
 //	if (ev.Accepted || ev.LineBreak) && ed.Replace(ev.Edit) {
 //		res = ed.Bind(…)                 // the buffer changed under this frame
 //		cp.Update(CompletionInput{…})    // and so did what the list is about
@@ -103,12 +100,6 @@ type CompletionInput struct {
 	// Focused reports that the editor holds the keyboard focus
 	// ([Editor.Focused]).
 	Focused bool
-	// KeyboardLeft reports that a key took the focus from the editor
-	// ([Editor.KeyboardLeft]). While the list is open this is how Escape
-	// arrives: the host drops a text field's focus on Escape before the
-	// field's key capture runs, so the key itself is never reported. Tab,
-	// the other key that moves the focus, is the list's while it is open.
-	KeyboardLeft bool
 }
 
 // CompletionEvents is what one [Completion.Update] reports.
@@ -133,15 +124,6 @@ type CompletionEvents struct {
 	// move it would have been cannot be made a frame late, and there is
 	// nothing left to accept.
 	Unhandled []c.CapturedKey
-	// Refocus asks the embedder to give the editor the keyboard back
-	// ([Editor.Refocus]): the focus left on the Escape that closed the list,
-	// and the person is still typing. It is the embedder's call
-	// because only it knows whether the focus went somewhere on purpose — to
-	// another window of the shell, say — which looks the same from here.
-	//
-	// deferred: have the host keep the focus while Escape is captured (the
-	// field's focus filter, as a Frame's capture declares it), and drop this.
-	Refocus bool
 }
 
 // Completion is the list at the caret and the signature hint. Keep one per
@@ -332,9 +314,6 @@ func (inst *Completion) Update(in CompletionInput) (ev CompletionEvents) {
 		if same {
 			accept(inst.clicked)
 		}
-	}
-	if in.KeyboardLeft && !ev.Accepted && escape() {
-		ev.Refocus = true
 	}
 	explicit, escaped := false, false
 	for _, k := range in.Editor.Keys {

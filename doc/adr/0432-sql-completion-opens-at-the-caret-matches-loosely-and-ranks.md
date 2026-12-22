@@ -282,14 +282,10 @@ listing has no declared parameters and gets no hint.
 - The engine lexes the statement once more per answer, for the keyword walk,
   and ranks every candidate of the domain against the typed text. play asks
   once per change of buffer or caret, not per frame. No trial measures it.
-- **Escape costs the editor its focus for a moment.** The host drops a text
-  field's focus on Escape before the field's key capture runs, so the key
-  never arrives. The list reads the loss — focus gone with no click outside
-  the field, while the list is open — as the Escape, and asks the embedder to
-  give the focus back. Tab cannot be the cause, since the list holds it while
-  open. A shortcut that moves the focus elsewhere while the list is open looks
-  the same; play declines to take the focus back while another window of the
-  shell is the active one, which covers the case it can see.
+- Escape reaches the list as a captured key and the editor keeps the keyboard:
+  a text field that captures Escape claims it from the host's focus handling
+  (ADR-0433 §SD2). A field that does not capture it still lets go of the
+  focus, which is what Escape does in the editor once the list is closed.
 - Loose matching makes the pane's "matching rows" a wider set than the prefix
   rows it marked before.
 - A case-exact prefix ranks above a prefix in another case whatever their
@@ -300,10 +296,6 @@ listing has no declared parameters and gets no hint.
 
 Deferred:
 
-- the host keeping the focus while Escape is captured, declared through the
-  text field's focus filter as a frame's capture already declares it; this
-  removes the refocus above, would let Escape close the hint without leaving
-  the editor, and needs a host change;
 - scrolling the list with the wheel, and flipping it above the caret near the
   bottom of the window (the host keeps the window on screen, which can cover
   the caret's row);
@@ -325,7 +317,7 @@ Deferred:
   widget, and a driver can already assert its rows. The answer stays away
   from the caret, which is the complaint.
 - **A popup built on the host side.** It could own the focus and the
-  placement, and would not need the refocus after Escape. The candidates, the
+  placement. The candidates, the
   ranking and the accept live in Go either way, and it needs an IDL node and
   a host rebuild. The list here is drawn from existing bindings.
 - **A numeric fuzzy score.** Finer ordering among loose matches, at the cost

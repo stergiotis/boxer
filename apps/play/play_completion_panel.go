@@ -637,18 +637,10 @@ func (inst *PlayApp) advanceCompletion(res sqleditor.Result) (ok bool) {
 		}
 	}
 	ev := inst.completionList().Update(sqleditor.CompletionInput{
-		Editor:       res,
-		Result:       st.result,
-		Focused:      inst.editor.Focused(),
-		KeyboardLeft: inst.editor.KeyboardLeft(),
+		Editor:  res,
+		Result:  st.result,
+		Focused: inst.editor.Focused(),
 	})
-	if ev.Refocus && !inst.windowUnfocused {
-		// Escape closed the list and, in the host, took the editor's focus
-		// with it. Not while another window of the shell is the active one:
-		// a chord that switched windows looks the same, and that focus is
-		// not this editor's to take back.
-		inst.editor.Refocus()
-	}
 	for _, k := range ev.Unhandled {
 		// The list takes Enter while it is open, and with it the run chord,
 		// which the editor would otherwise have left for the poll.

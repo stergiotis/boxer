@@ -7,5 +7,5 @@
 # both lines with:
 #
 #   go run ./public/thestack/cmd/imzero2tab hostdigest --write
-sha256 74c4fd6f85ee8568e0b8f41547611e38e2df84b4c6d9020acd0ee98c749fc45a
-idl 29853ad2ed9797b5
+sha256 aa3af6396988846dec20ee2e7b6fb0da845b9f438b545194253bda287b0febc4
+idl 3365af50ce47db37

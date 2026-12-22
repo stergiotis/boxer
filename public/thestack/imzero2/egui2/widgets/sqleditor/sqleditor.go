@@ -69,9 +69,9 @@ type Frame struct {
 	// expects. Left false the editor behaves exactly as it did.
 	CaptureTab bool
 	// CaptureKeys takes these keys away from the editor for this frame and
-	// reports them in [Result.Keys] (ADR-0177). Escape does not arrive: egui
-	// answers it by dropping the focus before the capture looks, so an
-	// embedder reads it as the focus lost without a click. Zero captures none.
+	// reports them in [Result.Keys] (ADR-0177). A captured Escape leaves the
+	// keyboard with the editor; one that is not captured lets go of it. Zero
+	// captures none.
 	CaptureKeys keycodes.Mask
 	// CaptureChords takes these keys only while the command modifier is held
 	// (Ctrl, or Cmd on macOS) and reports them in [Result.Keys] with that
@@ -452,28 +452,6 @@ func (inst *Editor) Replace(e sqlcomplete.Edit) (ok bool) {
 	inst.caretPacked = c.PackCursorRange(ch, ch)
 	inst.FocusAt(at)
 	return true
-}
-
-// Refocus takes the keyboard focus back on the next Render, the caret where
-// it was: for a caller told that the focus left on a key the editor should
-// have kept ([CompletionEvents.Refocus]).
-func (inst *Editor) Refocus() {
-	if !inst.bound || inst.frame.Value == nil {
-		return
-	}
-	inst.FocusAt(min(max(inst.result.Caret-inst.frame.Offset, 0), len(*inst.frame.Value)))
-}
-
-// KeyboardLeft reports that the text field lost the keyboard focus last frame
-// with no click outside it: a key took it. egui answers Escape in a focused
-// field by dropping the focus before the field's key capture looks at the
-// queue, so a captured Escape arrives as this and not as a key.
-func (inst *Editor) KeyboardLeft() bool {
-	if inst.slotID == 0 {
-		return false
-	}
-	r := c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(inst.slotID))
-	return r.HasLostFocus() && !r.HasClickedElsewhere()
 }
 
 // takeCaptured reads back the keys [Frame.CaptureTab], [Frame.CaptureKeys]

@@ -38,6 +38,7 @@ pub mod inputmap;
 pub mod inputproto;
 pub mod interpreter;
 /// ADR-0177 key vocabulary — generated from the Go table, see keycodes.rs.
+pub mod keep_place;
 pub mod keychord;
 pub mod keycodes;
 #[cfg(any(feature = "headless", feature = "browser"))]
@@ -49,6 +50,7 @@ pub mod shellchords;
 #[cfg(feature = "headless_soft")]
 pub mod softraster;
 pub mod svgexport;
+pub mod text_edit_filter;
 pub mod text_edit_highlight;
 pub mod time_range_picker;
 #[cfg(any(feature = "headless", feature = "browser"))]

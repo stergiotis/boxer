@@ -2003,6 +2003,23 @@ func UiDisable() {
 	r.SendIntermediate()
 }
 
+func UiKeepPlace(slot uint64, keep bool) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteUint32(uint32(FuncProcIdUiKeepPlace))
+	r.WriteUint64(slot)
+	r.WriteBool(keep)
+
+	r.SendIntermediate()
+}
+
+func UiMultiplyOpacity(factor float32) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteUint32(uint32(FuncProcIdUiMultiplyOpacity))
+	r.WriteFloat32(factor)
+
+	r.SendIntermediate()
+}
+
 func UiScrollWithDelta(dx float32, dy float32) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteUint32(uint32(FuncProcIdUiScrollWithDelta))

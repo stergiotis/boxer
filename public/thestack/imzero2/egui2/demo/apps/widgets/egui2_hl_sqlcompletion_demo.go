@@ -123,11 +123,8 @@ func demoSqlCompletion(ids *c.WidgetIdStack, s *sqlCompletionDemoState) {
 		}
 		ev := s.list.Update(sqleditor.CompletionInput{
 			Editor: res, Result: comp,
-			Focused: s.ed.Focused(), KeyboardLeft: s.ed.KeyboardLeft(),
+			Focused: s.ed.Focused(),
 		})
-		if ev.Refocus {
-			s.ed.Refocus()
-		}
 		return (ev.Accepted || ev.LineBreak) && s.ed.Replace(ev.Edit)
 	}
 	res, comp := bind()

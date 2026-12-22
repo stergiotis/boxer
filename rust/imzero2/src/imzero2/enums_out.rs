@@ -184,30 +184,32 @@ pub enum FuncProcId {
     UiClipToMaxRect = fenums::FUNC_PROC_ID_OFFSET + 175,
     UiClipToMaxRectX = fenums::FUNC_PROC_ID_OFFSET + 176,
     UiDisable = fenums::FUNC_PROC_ID_OFFSET + 177,
-    UiScrollWithDelta = fenums::FUNC_PROC_ID_OFFSET + 178,
-    UiSetHeight = fenums::FUNC_PROC_ID_OFFSET + 179,
-    UiSetItemSpacing = fenums::FUNC_PROC_ID_OFFSET + 180,
-    UiSetMaxHeight = fenums::FUNC_PROC_ID_OFFSET + 181,
-    UiSetMaxWidth = fenums::FUNC_PROC_ID_OFFSET + 182,
-    UiSetMinHeight = fenums::FUNC_PROC_ID_OFFSET + 183,
-    UiSetMinWidth = fenums::FUNC_PROC_ID_OFFSET + 184,
-    UiSetMinWidthAvailable = fenums::FUNC_PROC_ID_OFFSET + 185,
-    UiSetWidth = fenums::FUNC_PROC_ID_OFFSET + 186,
-    UiWithLayout = fenums::FUNC_PROC_ID_OFFSET + 187,
-    Vertical = fenums::FUNC_PROC_ID_OFFSET + 188,
-    VerticalCentered = fenums::FUNC_PROC_ID_OFFSET + 189,
-    VerticalCenteredJustified = fenums::FUNC_PROC_ID_OFFSET + 190,
-    WarnIfDebugBuild = fenums::FUNC_PROC_ID_OFFSET + 191,
-    WidgetText = fenums::FUNC_PROC_ID_OFFSET + 192,
-    WidgetsGlobalThemePreferenceButtons = fenums::FUNC_PROC_ID_OFFSET + 193,
-    Window = fenums::FUNC_PROC_ID_OFFSET + 194,
-    WindowPlace = fenums::FUNC_PROC_ID_OFFSET + 195,
+    UiKeepPlace = fenums::FUNC_PROC_ID_OFFSET + 178,
+    UiMultiplyOpacity = fenums::FUNC_PROC_ID_OFFSET + 179,
+    UiScrollWithDelta = fenums::FUNC_PROC_ID_OFFSET + 180,
+    UiSetHeight = fenums::FUNC_PROC_ID_OFFSET + 181,
+    UiSetItemSpacing = fenums::FUNC_PROC_ID_OFFSET + 182,
+    UiSetMaxHeight = fenums::FUNC_PROC_ID_OFFSET + 183,
+    UiSetMaxWidth = fenums::FUNC_PROC_ID_OFFSET + 184,
+    UiSetMinHeight = fenums::FUNC_PROC_ID_OFFSET + 185,
+    UiSetMinWidth = fenums::FUNC_PROC_ID_OFFSET + 186,
+    UiSetMinWidthAvailable = fenums::FUNC_PROC_ID_OFFSET + 187,
+    UiSetWidth = fenums::FUNC_PROC_ID_OFFSET + 188,
+    UiWithLayout = fenums::FUNC_PROC_ID_OFFSET + 189,
+    Vertical = fenums::FUNC_PROC_ID_OFFSET + 190,
+    VerticalCentered = fenums::FUNC_PROC_ID_OFFSET + 191,
+    VerticalCenteredJustified = fenums::FUNC_PROC_ID_OFFSET + 192,
+    WarnIfDebugBuild = fenums::FUNC_PROC_ID_OFFSET + 193,
+    WidgetText = fenums::FUNC_PROC_ID_OFFSET + 194,
+    WidgetsGlobalThemePreferenceButtons = fenums::FUNC_PROC_ID_OFFSET + 195,
+    Window = fenums::FUNC_PROC_ID_OFFSET + 196,
+    WindowPlace = fenums::FUNC_PROC_ID_OFFSET + 197,
 }
 
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x29853ad2ed9797b5;
+pub const IDL_FINGERPRINT: u64 = 0x3365af50ce47db37;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {

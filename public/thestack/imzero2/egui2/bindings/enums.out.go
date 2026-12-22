@@ -183,30 +183,32 @@ const (
 	FuncProcIdUiClipToMaxRect                     FuncProcIdE = FuncProcIdOffset + 175
 	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 176
 	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 177
-	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 178
-	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 179
-	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 180
-	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 181
-	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 182
-	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 183
-	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 184
-	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 185
-	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 186
-	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 187
-	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 188
-	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 189
-	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 190
-	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 191
-	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 192
-	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 193
-	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 194
-	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 195
+	FuncProcIdUiKeepPlace                         FuncProcIdE = FuncProcIdOffset + 178
+	FuncProcIdUiMultiplyOpacity                   FuncProcIdE = FuncProcIdOffset + 179
+	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 180
+	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 181
+	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 182
+	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 183
+	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 184
+	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 185
+	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 186
+	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 187
+	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 188
+	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 189
+	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 190
+	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 191
+	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 192
+	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 193
+	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 194
+	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 195
+	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 196
+	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 197
 )
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x29853ad2ed9797b5
+const IdlFingerprint uint64 = 0x3365af50ce47db37
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 

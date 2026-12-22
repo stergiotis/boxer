@@ -193,6 +193,8 @@ status: draft
 | UiClipToMaxRect | Procedural | No | 0 | 0 | - | - |
 | UiClipToMaxRectX | Procedural | No | 0 | 0 | - | - |
 | UiDisable | Procedural | No | 0 | 0 | - | - |
+| UiKeepPlace | Procedural | No | 2 | 0 | - | - |
+| UiMultiplyOpacity | Procedural | No | 1 | 0 | - | - |
 | UiScrollWithDelta | Procedural | No | 2 | 0 | - | - |
 | UiSetHeight | Procedural | No | 1 | 0 | - | - |
 | UiSetItemSpacing | Procedural | No | 2 | 0 | - | - |
@@ -3238,6 +3240,33 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+
+---
+
+### UiKeepPlace
+
+- **Type:** Procedural
+- **Identity:** No
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| slot | plain | u64 |
+| keep | plain | b |
+
+---
+
+### UiMultiplyOpacity
+
+- **Type:** Procedural
+- **Identity:** No
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| factor | plain | f32 |
 
 ---
 

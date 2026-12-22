@@ -192,33 +192,6 @@ func TestListEscapeDismissesForTheToken(t *testing.T) {
 	assert.True(t, h.cp.Open(), "the next token is a new question")
 }
 
-// The host drops a text field's focus on Escape before its key capture runs,
-// so the Escape that closes the list arrives as a focus lost to the keyboard.
-func TestListEscapeArrivesAsAKeyboardFocusLoss(t *testing.T) {
-	h := newListHarness(t)
-	h.typ("SELECT LW_COMPONENT('S")
-	require.True(t, h.cp.Open())
-	left := func() CompletionEvents {
-		site := highlight.SiteAtIn(h.buf, h.caret)
-		return h.cp.Update(CompletionInput{
-			Editor:       Result{Buffer: h.buf, Caret: h.caret},
-			Result:       h.eng.Complete(sqlcomplete.Request{Site: site, Statement: h.buf, Caret: h.caret}),
-			KeyboardLeft: true,
-		})
-	}
-	ev := left()
-	assert.False(t, h.cp.Open(), "the list closes")
-	assert.True(t, ev.Refocus, "and the editor is owed the keyboard back")
-	h.typ("y")
-	assert.False(t, h.cp.Open(), "dismissed for the token, as by the key")
-
-	// With the list closed a focus that leaves is not the list's business,
-	// hint or no hint: Tab moves on from the editor this way.
-	require.True(t, h.cp.hintShown)
-	ev = left()
-	assert.False(t, ev.Refocus)
-}
-
 func TestListEnterStaysALineBreakWhereItWouldSurprise(t *testing.T) {
 	h := newListHarness(t)
 	// An eager list with nothing typed: the person has not chosen anything.
