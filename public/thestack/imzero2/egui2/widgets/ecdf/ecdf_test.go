@@ -1,11 +1,12 @@
 package ecdf
 
 import (
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,7 +41,7 @@ func TestResolvedFillsZeroFields(t *testing.T) {
 	assert.Equal(t, ecdfbands.BandMethodDKW, other.Method)
 	assert.Equal(t, 0.01, other.Alpha)
 	assert.Equal(t, "renamed", other.SeriesName)
-	assert.Equal(t, "renamed band", other.bandSeriesName())
+	assert.Equal(t, "renamed 99% band", other.bandSeriesName())
 	assert.Equal(t, base.EcdfStroke, other.EcdfStroke, "an unset field still takes the default")
 }
 
@@ -129,34 +130,81 @@ func TestFnAtXGridLinearInterpolation(t *testing.T) {
 	assert.Equal(t, 1.0, fnAtXGrid(xs, fn, 3))
 }
 
-// TestBandAtXSelectsPlateau verifies bandAtX picks the i-th
-// rectangle's plateau for x ∈ [xs[i], xs[i+1]] — matching what
-// emitBandRectangles draws — and clamps out-of-support x to the
-// nearest rectangle.
-func TestBandAtXSelectsPlateau(t *testing.T) {
-	xs := []float64{0, 1, 2, 3}
-	lower := []float64{0.1, 0.3, 0.5, 0.9} // index 3 is unused for plateaus
-	upper := []float64{0.2, 0.4, 0.7, 0.95}
-	// Plateau 0: x ∈ [0, 1].
-	lo, hi := bandAtX(xs, lower, upper, 0.5)
-	assert.Equal(t, 0.1, lo)
-	assert.Equal(t, 0.2, hi)
-	// Plateau 1: x ∈ [1, 2].
-	lo, hi = bandAtX(xs, lower, upper, 1.5)
-	assert.Equal(t, 0.3, lo)
-	assert.Equal(t, 0.4, hi)
-	// Plateau 2: x ∈ [2, 3].
-	lo, hi = bandAtX(xs, lower, upper, 2.5)
-	assert.Equal(t, 0.5, lo)
-	assert.Equal(t, 0.7, hi)
-	// Above last x_n — clamps to last drawn rectangle (index n-2).
-	lo, hi = bandAtX(xs, lower, upper, 10)
-	assert.Equal(t, 0.5, lo)
-	assert.Equal(t, 0.7, hi)
-	// Below x_0 — clamps to first rectangle.
-	lo, hi = bandAtX(xs, lower, upper, -5)
-	assert.Equal(t, 0.1, lo)
-	assert.Equal(t, 0.2, hi)
+// TestBandStepsAt reads each step from its left end on, a jump included, and
+// the open ends outside the data.
+func TestBandStepsAt(t *testing.T) {
+	b := bandSteps{
+		xs:     []float64{0, 1, 1, 3},
+		lower:  []float64{0.1, 0.3, 0.5, 0.9},
+		upper:  []float64{0.4, 0.6, 0.8, 1},
+		before: 0.2,
+	}
+	for _, tc := range []struct{ x, lo, hi float64 }{
+		{-5, 0, 0.2}, {0, 0.1, 0.4}, {0.5, 0.1, 0.4}, {1, 0.5, 0.8}, {2.9, 0.5, 0.8}, {3, 0.9, 1}, {10, 0.9, 1},
+	} {
+		lo, hi := b.at(tc.x)
+		assert.Equal(t, tc.lo, lo, "lower at %v", tc.x)
+		assert.Equal(t, tc.hi, hi, "upper at %v", tc.x)
+	}
+	xs, lower, upper := b.outline()
+	assert.Equal(t, []float64{0, 1, 1, 1, 1, 3}, xs)
+	assert.Equal(t, []float64{0.1, 0.1, 0.3, 0.3, 0.5, 0.5}, lower)
+	assert.Equal(t, []float64{0.4, 0.4, 0.6, 0.6, 0.8, 0.8}, upper)
+}
+
+// TestGridBandHoldsTheSampleBetweenGridPoints takes a grid far coarser than
+// the band is wide: the band drawn over it has to hold the sample's own F_n
+// and its DKW band at every x, not only at the grid points.
+func TestGridBandHoldsTheSampleBetweenGridPoints(t *testing.T) {
+	const n = 20_000
+	sorted := make([]float64, n)
+	for i := range sorted {
+		u := (float64(i) + 0.5) / n
+		sorted[i] = u * u * u // steep at the left, so grid steps are uneven
+	}
+	xs := make([]float64, 21)
+	fn := make([]float64, len(xs))
+	for i := range xs {
+		xs[i] = float64(i) / float64(len(xs)-1)
+		fn[i] = fnAtXSorted(sorted, xs[i])
+	}
+	b, err := Style{}.Resolved().gridBandSteps(xs, fn, n, BandPreview)
+	require.NoError(t, err)
+	eps := math.Sqrt(math.Log(2/0.05) / (2 * n))
+	for x := -0.1; x < 1.1; x += 0.0007 {
+		f := fnAtXSorted(sorted, x)
+		lo, hi := b.at(x)
+		assert.LessOrEqual(t, lo, max(f-eps, 0)+1e-12, "lower at %v", x)
+		assert.GreaterOrEqual(t, hi, min(f+eps, 1)-1e-12, "upper at %v", x)
+		g := fnAtXGrid(xs, fn, x)
+		assert.True(t, lo <= g && g <= hi, "the drawn curve leaves its band at %v", x)
+	}
+}
+
+// TestSampleBandStepsAgreeWithTheGridOfAllPoints: a grid that lists every
+// sample point knows as much as the sample, so both give one band.
+func TestSampleBandStepsAgreeWithTheGridOfAllPoints(t *testing.T) {
+	sorted := make([]float64, 30)
+	fn := make([]float64, len(sorted))
+	for i := range sorted {
+		sorted[i] = float64(i * i)
+		fn[i] = float64(i+1) / float64(len(sorted))
+	}
+	for _, m := range []ecdfbands.BandMethodE{ecdfbands.BandMethodBerkJones, ecdfbands.BandMethodDKW,
+		ecdfbands.BandMethodEqualPrecision, ecdfbands.BandMethodHigherCriticism} {
+		st := Style{Method: m}.Resolved()
+		s, err := st.sampleBandSteps(sorted)
+		require.NoError(t, err)
+		g, err := st.gridBandSteps(sorted, fn, len(sorted), BandExact)
+		require.NoError(t, err)
+		for x := 0.5; x < 900; x += 7 {
+			slo, shi := s.at(x)
+			glo, ghi := g.at(x)
+			assert.InDelta(t, slo, glo, 1e-9, "%v lower at %v", m, x)
+			// The sample knows F_n is still flat before the next point.
+			assert.LessOrEqual(t, shi, ghi+1e-9, "%v upper at %v", m, x)
+		}
+	}
 }
 
 // TestNearestIdxTieBreaks confirms the right-neighbour tie-break:

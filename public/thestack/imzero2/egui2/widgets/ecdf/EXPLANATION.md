@@ -32,9 +32,8 @@ For each `Render(sorted)` call:
 1. **Compute the band.** Calls `ecdfbands.BandsForSample(sorted,
    alpha, method)` once. The library caches by (n, α, method); the
    per-call cost is bounded by a slice copy out of the cache.
-2. **Emit n−1 PlotPolygon rectangles.** One per ECDF plateau:
-   `[Xs[i], Xs[i+1]] × [LowerCDF[i], UpperCDF[i]]`, four vertices
-   each. The whole band is a sequence of convex rectangles rather
+2. **Emit the band as n−1 rectangles.** One per step of `bandSteps`,
+   four vertices each. The whole band is a sequence of convex rectangles rather
    than a single closed staircase polygon — `egui_plot`'s
    tessellator produces visible triangulation artifacts on highly
    non-convex shapes, so per-rectangle emission is correct by
@@ -49,14 +48,26 @@ ordering inside the plot block's apply code).
 
 ## Rendering model
 
-The simultaneous band has the interpretation: at every x where
-F_n(x) = i/n, the true CDF F satisfies F(x) ∈ [a_i, b_i] with the
-chosen (1-α)·100% simultaneous coverage.
+The shaded area is meant to be read as it looks: with the chosen
+(1-α)·100% probability the whole true CDF runs inside it, between the
+points as well as at them. The legend carries the coverage, since a
+strip without a level is read as whatever the reader is used to.
 
-For visualisation, the band is a piecewise-constant step function
-on the F-axis: between adjacent order statistics X_(i) and X_(i+1),
-F is bounded by [LowerCDF[i], UpperCDF[i]]. Each plateau becomes
-one filled rectangle on the plot.
+The band is a step function (`bandSteps`), and the drawing and the hover
+readout use the same one:
+
+- **Raw sample.** Between X_(i) and X_(i+1), F is bounded by
+  [LowerCDF[i], UpperCDF[i]] of the `SampleBand`.
+- **Grid.** A grid does not say where between two of its points F_n
+  rises. F is monotone, so there it stays above the lower bound at the
+  point on the left and below the upper bound at the point on the
+  right. On a large sample this makes the band as wide as the grid is
+  coarse, visibly in steps; a finer grid narrows it. The upper bound of
+  the left point instead would draw a thinner band that the curve
+  leaves.
+
+Nothing is drawn left of the first and right of the last x. The readout
+gives the bounds there: [0, b] before the data, [a, 1] after it.
 
 The ECDF itself is the canonical 2n-vertex polyline: vertical jump
 of 1/n at each X_(i), horizontal extension between consecutive X's.
@@ -88,9 +99,8 @@ every frame and surfaces the derived ECDF statistics at the cursor:
 
 - `F_n(cursor.x)` via `fnAtXSorted` (binary search) or `fnAtXGrid`
   (piecewise-linear, matching what egui_plot's `PlotLine` draws).
-- The simultaneous band `[lower, upper]` at `cursor.x` via `bandAtX`
-  (binary search across the n−1 plateau staircase emitted by
-  `emitBandRectangles`).
+- The simultaneous band `[lower, upper]` at `cursor.x`, read from the
+  `bandSteps` that `Paint` draws.
 - The nearest order statistic `X_(NearestIdx+1)` (right-biased
   tie-break on equidistant ordering).
 

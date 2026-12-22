@@ -114,8 +114,9 @@ type GridBand struct {
 // For grid points where F_n is in (0, 1), the band is the per-p
 // band of the chosen family at the inverted critical value c. For
 // F_n == 0 the band lower edge is 0 and for F_n == 1 the upper edge is
-// 1; the edge opposite is the family's tail bound, which only Berk-Jones
-// and DKW have.
+// 1. Where the family itself has no bound, in the tails of
+// equal-precision and higher-criticism, an edge is the one of the
+// nearest grid point that has: F is monotone.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
 	if len(xs) != len(fnAt) {
 		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")
@@ -153,6 +154,7 @@ func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) 
 		lower[i] = lo
 		upper[i] = hi
 	}
+	clampMonotone(lower, upper)
 	b.Xs = append([]float64(nil), xs...)
 	b.LowerCDF = lower
 	b.UpperCDF = upper

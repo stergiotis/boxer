@@ -44,7 +44,7 @@ type Style struct {
 	EcdfStroke      color.Color
 	EcdfStrokeWidth float32
 	// SeriesName is the legend label of the curve; "" → "ECDF". The band's
-	// label is "<SeriesName> band".
+	// label is "<SeriesName> 95% band", with the coverage Alpha gives.
 	SeriesName string
 }
 
@@ -122,8 +122,11 @@ func (st Style) Resolved() (out Style) {
 	return
 }
 
-// bandSeriesName is the band's legend label.
-func (st Style) bandSeriesName() string { return st.SeriesName + " band" }
+// bandSeriesName is the band's legend label. It carries the coverage: a shaded
+// strip without one is read as whatever the reader is used to.
+func (st Style) bandSeriesName() string {
+	return fmt.Sprintf("%s %.6g%% band", st.SeriesName, (1-st.Alpha)*100)
+}
 
 // Paint declares the ECDF and, per in.Band, its confidence band into the
 // host's open plot. The band goes first (it sits under the curve), then the
@@ -142,11 +145,11 @@ func (st Style) paintSample(p *implot.Plot, sorted []float64, band BandKindE) (r
 		return
 	}
 	if band != BandNone {
-		b, err := ecdfbands.BandsForSample(sorted, st.Alpha, st.Method)
+		steps, err := st.sampleBandSteps(sorted)
 		if err != nil {
 			res.Err = eh.Errorf("ecdf band: %w", err)
 		} else {
-			st.emitBand(p, b.Xs, b.LowerCDF, b.UpperCDF)
+			st.emitBand(p, steps)
 		}
 	}
 	st.emitEcdfPolyline(p, sorted)
@@ -157,20 +160,12 @@ func (st Style) paintGrid(p *implot.Plot, xs, fnAt []float64, n int, band BandKi
 	if len(xs) < 2 {
 		return
 	}
-	switch band {
-	case BandExact:
-		g, err := ecdfbands.BandsForGrid(xs, fnAt, n, st.Alpha, st.Method)
+	if band != BandNone {
+		steps, err := st.gridBandSteps(xs, fnAt, n, band)
 		if err != nil {
 			res.Err = eh.Errorf("ecdf grid band: %w", err)
 		} else {
-			st.emitBand(p, g.Xs, g.LowerCDF, g.UpperCDF)
-		}
-	case BandPreview:
-		g, err := ecdfbands.DkwBandForGrid(xs, fnAt, n, st.Alpha)
-		if err != nil {
-			res.Err = eh.Errorf("ecdf preview band: %w", err)
-		} else {
-			st.emitBand(p, g.Xs, g.LowerCDF, g.UpperCDF)
+			st.emitBand(p, steps)
 		}
 	}
 	st.emitGridEcdfPolyline(p, xs, fnAt)
@@ -212,33 +207,22 @@ func CancelBandJob(key BandJobKey) {
 	cancelBandJob(key)
 }
 
-// emitBand declares the confidence band as one step-expanded
-// ShadedBetween: plateau i covers [xs[i], xs[i+1]] at constant
-// (lower[i], upper[i]), so duplicating each interior x makes the
-// per-segment quads exactly the per-plateau rectangles the bridge
-// version emitted as individual polygons (a plain two-curve fill
-// would slant across the plateaus). An optional staircase outline
-// follows when a band stroke is configured.
-func (st Style) emitBand(p *implot.Plot, xs, lower, upper []float64) {
-	n := len(xs)
-	if n < 2 {
+// emitBand declares the confidence band as one step-expanded ShadedBetween:
+// each interior x is there twice, so the per-segment quads are the rectangles
+// of the steps (a plain two-curve fill would slant across them). An optional
+// outline follows when a band stroke is configured.
+func (st Style) emitBand(p *implot.Plot, b bandSteps) {
+	if len(b.xs) < 2 {
 		return
 	}
-	ex := make([]float64, 0, 2*(n-1))
-	el := make([]float64, 0, 2*(n-1))
-	eu := make([]float64, 0, 2*(n-1))
-	for i := 0; i < n-1; i++ {
-		ex = append(ex, xs[i], xs[i+1])
-		el = append(el, lower[i], lower[i])
-		eu = append(eu, upper[i], upper[i])
-	}
+	ex, el, eu := b.outline()
 	p.SetNextColor(st.BandFill.Literal())
 	p.ShadedBetween(st.bandSeriesName(), ex, el, eu)
 	if st.BandStrokeWidth > 0 {
 		p.SetNextColor(st.BandStroke.Literal()).SetNextWeight(st.BandStrokeWidth)
-		p.Stairs(st.bandSeriesName(), xs, upper)
+		p.Line(st.bandSeriesName(), ex, eu)
 		p.SetNextColor(st.BandStroke.Literal()).SetNextWeight(st.BandStrokeWidth)
-		p.Stairs(st.bandSeriesName(), xs, lower)
+		p.Line(st.bandSeriesName(), ex, el)
 	}
 }
 
@@ -372,36 +356,24 @@ func At(p *implot.Plot, in Input) (out Crosshair) {
 		out.FnX = fnAtXSorted(in.Sorted, x)
 		out.BandN, out.SampleN = len(in.Sorted), len(in.Sorted)
 	}
-	switch {
-	case in.Band == BandNone:
-		out.BandKind = BandNone
-	case !fromGrid:
-		band, err := ecdfbands.BandsForSample(in.Sorted, st.Alpha, st.Method)
-		if err != nil {
-			out.BandKind = BandNone
-			return
-		}
-		out.LowerX, out.UpperX = bandAtX(band.Xs, band.LowerCDF, band.UpperCDF, x)
-		out.BandKind = BandExact
-		out.Method = st.Method
-	case in.Band == BandPreview:
-		g, err := ecdfbands.DkwBandForGrid(in.Xs, in.FnAt, in.N, st.Alpha)
-		if err != nil {
-			out.BandKind = BandNone
-			return
-		}
-		out.LowerX, out.UpperX = bandAtX(g.Xs, g.LowerCDF, g.UpperCDF, x)
-		out.BandKind = BandPreview
-		out.Method = ecdfbands.BandMethodDKW
-	default:
-		g, err := ecdfbands.BandsForGrid(in.Xs, in.FnAt, in.N, st.Alpha, st.Method)
-		if err != nil {
-			out.BandKind = BandNone
-			return
-		}
-		out.LowerX, out.UpperX = bandAtX(g.Xs, g.LowerCDF, g.UpperCDF, x)
-		out.BandKind = BandExact
-		out.Method = st.Method
+	if in.Band == BandNone {
+		return
+	}
+	var steps bandSteps
+	var err error
+	if fromGrid {
+		steps, err = st.gridBandSteps(in.Xs, in.FnAt, in.N, in.Band)
+	} else {
+		steps, err = st.sampleBandSteps(in.Sorted)
+	}
+	if err != nil {
+		return
+	}
+	out.LowerX, out.UpperX = steps.at(x)
+	if fromGrid && in.Band == BandPreview {
+		out.BandKind, out.Method = BandPreview, ecdfbands.BandMethodDKW
+	} else {
+		out.BandKind, out.Method = BandExact, st.Method
 	}
 	return
 }
