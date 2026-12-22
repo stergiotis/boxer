@@ -56,9 +56,14 @@ type completionState struct {
 	list *sqleditor.Completion
 	// paneEdit is a candidate clicked in the pane, applied by the next editor
 	// render: the pane draws after the editor, and an edit made then would be
-	// overwritten by the editor's own write-back.
-	paneEdit   sqlcomplete.Edit
-	paneEditOk bool
+	// overwritten by the editor's own write-back. paneEditFor is the buffer
+	// the clicked row was offered for, which the edit's offsets belong to.
+	paneEdit    sqlcomplete.Edit
+	paneEditFor string
+	paneEditOk  bool
+	// vocabAsked says a provider has asked the vocabulary probe, so the
+	// frames that follow look for its answer ([PlayApp.pollCompletionProbes]).
+	vocabAsked bool
 
 	// catalog is the endpoint half of the providers, one probe per question.
 	catalog *catalogProbe
@@ -129,6 +134,7 @@ func (inst *PlayApp) refreshCompletion(res sqleditor.Result) {
 		st.findings = st.engine.Validate(res.Buffer, res.Scope, res.Caret)
 		st.findingsFor = res.Buffer
 	}
+	inst.pollCompletionProbes()
 	key := completionKey{
 		buffer: res.Buffer,
 		caret:  res.Caret,
@@ -146,6 +152,23 @@ func (inst *PlayApp) refreshCompletion(res sqleditor.Result) {
 	})
 	st.resultKey = key
 	st.resultValid = true
+}
+
+// pollCompletionProbes asks the questions still open once more.
+//
+// A probe's answer is banked by the demand that finds it landed, and while
+// the buffer and the caret hold still nothing demands: the memo in
+// [PlayApp.refreshCompletion] answers before any provider runs. Without this
+// an answer that arrives after the person stopped typing would wait for their
+// next key, and a list that was armed for it would not open.
+func (inst *PlayApp) pollCompletionProbes() {
+	st := &inst.completion
+	st.catalog.poll()
+	if st.vocabAsked {
+		if _, ready := inst.vocab.demand(); ready {
+			st.vocabAsked = false
+		}
+	}
 }
 
 // completionProbeGen counts what the completion's probes have banked.
@@ -321,9 +344,10 @@ func (inst *PlayApp) addEndpointCompletionProviders(p *sqlcomplete.Providers) {
 	// it.
 	p.Expressions = func(table string) (items []sqlcomplete.Item, ready bool) {
 		st := &inst.completion
-		// Asked before the memo check: a catalog answer is banked by the
-		// demand that finds it landed, and banking it is what moves gen.
-		// Asked after, it would sit unbanked behind the memo it invalidates.
+		// Asked before the memo check, so that a question this position has
+		// is asked even where the items below are served from the memo. The
+		// answer is banked by a later demand — the next call here, or the
+		// frame's poll (pollCompletionProbes) — and banking it moves gen.
 		pairs, pairsReady := st.catalog.combinators()
 		// A listing that has not landed — a slow endpoint, a table it does
 		// not have — leaves the columns out rather than the answer: the
@@ -342,6 +366,7 @@ func (inst *PlayApp) addEndpointCompletionProviders(p *sqlcomplete.Providers) {
 		items = appendNear(items, cols, sqlcomplete.NearStatement)
 		items = append(items, inst.completionVocabularyItems()...)
 		installed, probeReady := inst.vocab.demandAll()
+		st.vocabAsked = !probeReady
 		if probeReady {
 			// Sorted iteration, not a map range: the order a map hands these
 			// back is randomised per range, so the sort below used to get a
@@ -452,7 +477,7 @@ func (inst *PlayApp) renderCompletionTab() {
 		Width:     st.paneW,
 	})
 	if res.Accepted {
-		st.paneEdit, st.paneEditOk = res.Edit, true
+		st.paneEdit, st.paneEditFor, st.paneEditOk = res.Edit, st.resultKey.buffer, true
 		// The edit sets the caret and asks for the focus, and a hidden tab's
 		// body is discarded uninterpreted (see InsertSqlAtCaret).
 		inst.raiseDockTab(dockTabEditor)
@@ -595,17 +620,19 @@ func (inst *PlayApp) completionList() *sqleditor.Completion {
 	return st.list
 }
 
-// advanceCompletion runs the list at the caret for this frame: last frame's
-// keys against what it showed, then this frame's answer (ADR-0432). ok says a
-// candidate was accepted and the buffer edited, so the caller must bind the
-// editor again before it derives anything further from the frame.
+// advanceCompletion runs the list at the caret for this frame: this frame's
+// answer, and last frame's keys and click (ADR-0432). ok says the buffer was
+// edited — a candidate accepted, or a line break handed back — so the caller
+// must bind the editor again before it derives anything further from the
+// frame.
 func (inst *PlayApp) advanceCompletion(res sqleditor.Result) (ok bool) {
 	st := &inst.completion
 	if st.paneEditOk {
-		// A click in the pane, made against last frame's buffer; refused by
-		// the editor if that is no longer the buffer it would land in.
+		// A click in the pane, on a row offered for the buffer of the frame
+		// it was drawn in. Dropped when this frame's buffer is another one:
+		// the edit's offsets would land somewhere else in it.
 		st.paneEditOk = false
-		if st.resultKey.buffer == res.Buffer && inst.editor.Replace(st.paneEdit) {
+		if st.paneEditFor == res.Buffer && inst.editor.Replace(st.paneEdit) {
 			return true
 		}
 	}
@@ -629,5 +656,7 @@ func (inst *PlayApp) advanceCompletion(res sqleditor.Result) (ok bool) {
 			inst.claimRunChord(!k.Shift(), k.Shift())
 		}
 	}
-	return ev.Accepted && inst.editor.Replace(ev.Edit)
+	// A line break the list took from the editor and did not use is applied
+	// the way a candidate is.
+	return (ev.Accepted || ev.LineBreak) && inst.editor.Replace(ev.Edit)
 }

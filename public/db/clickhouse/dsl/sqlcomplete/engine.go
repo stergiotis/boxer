@@ -54,6 +54,12 @@ type Result struct {
 	// finishes `GROUP`. A free expression position is not eager; a list of
 	// everything, opened unasked, is noise.
 	Eager bool
+	// OwnName reports that a name the engine cannot know may stand here as
+	// well as a candidate: an alias written without AS behind an operand, or
+	// a column at an expression position while no table's columns are among
+	// the candidates. What is typed there is not evidence that a candidate
+	// was meant (ADR-0432 §SD4).
+	OwnName bool
 	// Signature is the declared call the caret is inside, nil when it is
 	// inside none or the call's function declares no parameters here.
 	Signature *Signature
@@ -146,6 +152,8 @@ func (inst *Engine) Complete(req Request) (res Result) {
 
 	ks := keywordSite(req)
 	res.accept = acceptSiteOf(req, res.Partial, ks)
+	// What an accept replaces is what the answer is about.
+	res.Partial = res.accept.rng
 
 	d, of, callee, ordinal, why := inst.domainFor(req, ks.clause)
 	res.Callee = callee
@@ -169,6 +177,7 @@ func (inst *Engine) Complete(req Request) (res Result) {
 		case kwStart, kwAfterOperand, kwPartner:
 			res.Keywords = true
 			res.Eager = ks.pos == kwPartner
+			res.OwnName = ks.own
 			res.Callee, res.Ordinal = "", -1
 			if len(ks.words) == 0 {
 				res.Silent = "no keyword continues the statement here"
@@ -179,6 +188,10 @@ func (inst *Engine) Complete(req Request) (res Result) {
 		case kwName:
 			res.Callee, res.Ordinal = "", -1
 			res.Silent = "a name of your own goes here"
+			return
+		case kwValue:
+			res.Callee, res.Ordinal = "", -1
+			res.Silent = "a value of your own goes here"
 			return
 		}
 	}
@@ -202,7 +215,11 @@ func (inst *Engine) Complete(req Request) (res Result) {
 			why = "no " + d.Kind.String() + " is available here"
 		}
 	}
-	operandKeywords := !closed && ks.pos == kwOperand && len(ks.words) > 0 &&
+	// A call's argument that is not an expression and has nothing to offer
+	// keeps its reason: the words that open an operand are not offered in its
+	// place.
+	refused := why != "" && callee != "" && d.Kind != sqlvocab.DomainExpr
+	operandKeywords := !closed && !refused && ks.pos == kwOperand && len(ks.words) > 0 &&
 		(res.Domain.Kind == sqlvocab.DomainExpr || res.Domain.Kind == sqlvocab.DomainUnspecified)
 	own := statementItems(req, res.Domain.Kind, items)
 	if why != "" {
@@ -228,6 +245,10 @@ func (inst *Engine) Complete(req Request) (res Result) {
 	}
 	res.Eager = req.Site.Member != nil ||
 		(res.Domain.Kind != sqlvocab.DomainExpr && res.Domain.Kind != sqlvocab.DomainUnspecified)
+	// Until a table's columns are among the candidates, a word at an
+	// expression position may be a column the engine has not been told of.
+	res.OwnName = res.Domain.Kind == sqlvocab.DomainExpr && req.Site.Member == nil && req.Site.Literal == nil &&
+		!slices.ContainsFunc(out, func(it Item) bool { return it.Kind == ItemColumn })
 	inst.fill(&res, out, req.Site)
 	return
 }

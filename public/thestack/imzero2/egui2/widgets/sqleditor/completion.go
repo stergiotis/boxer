@@ -23,7 +23,7 @@ package sqleditor
 //	if ev.Refocus {
 //		ed.Refocus()                     // Escape closed the list; keep typing
 //	}
-//	if ev.Accepted && ed.Replace(ev.Edit) {
+//	if (ev.Accepted || ev.LineBreak) && ed.Replace(ev.Edit) {
 //		res = ed.Bind(…)                 // the buffer changed under this frame
 //		cp.Update(CompletionInput{…})    // and so did what the list is about
 //	}
@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/highlight"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlcomplete"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
@@ -117,9 +118,20 @@ type CompletionEvents struct {
 	Accepted bool
 	Edit     sqlcomplete.Edit
 	Item     sqlcomplete.Item
+	// LineBreak is true when a bare Enter was taken from the editor for a
+	// list that, by the time the key arrived, no longer accepts on Enter: it
+	// has closed, or the letter typed just before made the token the
+	// candidate itself. The key is the person's line break; Edit is the
+	// break at the caret, applied the way an accepted candidate is. Never
+	// set together with Accepted.
+	LineBreak bool
 	// Unhandled are captured keys the list did not use — Enter with a
 	// modifier held, which is the embedder's chord and was taken from the
 	// editor along with the bare key.
+	//
+	// A Tab taken for a list that has since closed is dropped: the focus
+	// move it would have been cannot be made a frame late, and there is
+	// nothing left to accept.
 	Unhandled []c.CapturedKey
 	// Refocus asks the embedder to give the editor the keyboard back
 	// ([Editor.Refocus]): the focus left on the Escape that closed the list,
@@ -139,15 +151,23 @@ type Completion struct {
 	scopeKey string
 
 	// What the list is about, as of the last Update: the engine's answer and
-	// the buffer it describes. A key or a click that arrives next frame is
-	// applied to this, and only if the buffer is still that one.
-	res      sqlcomplete.Result
-	buffer   string
-	caret    int
-	have     bool
-	focused  bool
-	unfocus  int
-	hovered  bool
+	// the buffer it describes. A click that arrives next frame is applied to
+	// this, and only if the buffer is still that one; a key is applied to
+	// the answer of the frame it arrives in.
+	res     sqlcomplete.Result
+	buffer  string
+	caret   int
+	have    bool
+	focused bool
+	unfocus int
+	hovered bool
+	// accepted says the last Update chose a candidate, so the buffer change
+	// that follows is the list's own edit.
+	accepted bool
+	// hidden says the list is open and the last Render had nowhere to draw
+	// it: the caret is scrolled out of the editor's view. It takes no keys
+	// then.
+	hidden   bool
 	armed    bool
 	clicked  int
 	clickOk  bool
@@ -165,9 +185,12 @@ type Completion struct {
 	query string
 
 	// dismissStart is the token start Escape or an accept closed the list
-	// for; it stays closed until the caret's token starts elsewhere.
+	// for; it stays closed until the caret's token starts elsewhere, or the
+	// token is erased — what is typed there next is another token.
+	// dismissTyped says the token has had letters since.
 	dismissStart int
 	dismissOk    bool
+	dismissTyped bool
 	hintShown    bool
 
 	list anchorSeq
@@ -214,6 +237,8 @@ func (inst *Completion) Selected() (item int, ok bool) {
 func (inst *Completion) Capture() (cap CompletionCapture) {
 	cap.Chords = keycodes.MaskOf(keycodes.Space)
 	switch {
+	case inst.open && inst.hidden:
+		// Not on screen: the keys are the editor's.
 	case inst.open && len(inst.res.Matches) > 0:
 		cap.Keys = keycodes.MaskOf(keycodes.ArrowUp, keycodes.ArrowDown,
 			keycodes.PageUp, keycodes.PageDown, keycodes.Escape)
@@ -231,9 +256,12 @@ func (inst *Completion) Capture() (cap CompletionCapture) {
 // line break (ADR-0432 §SD4).
 //
 // It accepts when the person asked for the list, moved in it, or has typed
-// something the candidate would change. It does not where nothing is typed
-// yet, and not where the token already is the candidate — someone who typed
-// `FROM` and pressed Enter wants the next line.
+// something that can only be a reach for a candidate. It does not where
+// nothing is typed yet; not where the token already is the candidate —
+// someone who typed `FROM` and pressed Enter wants the next line; and not
+// where what is typed may be a name of the person's own, which the engine
+// cannot know ([sqlcomplete.Result.OwnName]): the `o` of `FROM orders o` is an
+// alias more often than the start of ORDER BY. Tab accepts in all of these.
 func (inst *Completion) enterAccepts() bool {
 	i, ok := inst.Selected()
 	if !ok {
@@ -242,19 +270,39 @@ func (inst *Completion) enterAccepts() bool {
 	if inst.explicit || inst.moved {
 		return true
 	}
-	return inst.res.Typed != "" && !inst.res.Written(i, inst.buffer)
+	return inst.res.Typed != "" && !inst.res.OwnName && !inst.res.Written(i, inst.buffer)
 }
 
-// Update applies last frame's keys and click to what the list showed, then
-// decides from this frame's answer whether the list and the hint show.
+// insertedAtCaret reports whether now is was with text put in that ends at
+// the caret: what typing and pasting do, and what a buffer set from elsewhere
+// does only by chance.
+func insertedAtCaret(was string, now string, caret int) bool {
+	d := len(now) - len(was)
+	if d <= 0 || caret < d || caret > len(now) {
+		return false
+	}
+	return now[:caret-d] == was[:caret-d] && now[caret:] == was[caret-d:]
+}
+
+// Update applies last frame's click to what the list showed, decides from this
+// frame's answer whether the list and the hint show, and then applies last
+// frame's keys to that.
+//
+// The keys come after the answer because the buffer may have moved on under
+// them: a letter and the Tab behind it can arrive in one frame, and the Tab
+// is then for the best match of what the letter made — the person did not
+// wait for the list to redraw. A click names a row that was on screen, so it
+// counts only while the buffer is still the one that row was drawn for.
 //
 // It draws nothing, so the frame's [Frame] can still be changed by what it
 // reports: call it between [Editor.Bind] and [Editor.Render].
 func (inst *Completion) Update(in CompletionInput) (ev CompletionEvents) {
-	explicit := false
 	same := inst.have && inst.buffer == in.Editor.Buffer
+	// Whether the buffer change this frame brings is the list's own edit.
+	own := inst.accepted
+	inst.accepted = false
 	accept := func(sel int) {
-		if ev.Accepted || !inst.open || !same || sel < 0 || sel >= len(inst.res.Matches) {
+		if ev.Accepted || ev.LineBreak || !inst.open || sel < 0 || sel >= len(inst.res.Matches) {
 			return
 		}
 		i := inst.res.Matches[sel]
@@ -264,7 +312,8 @@ func (inst *Completion) Update(in CompletionInput) (ev CompletionEvents) {
 		}
 		ev.Accepted, ev.Edit, ev.Item = true, e, inst.res.Items[i]
 		// The token just written is not one to offer again.
-		inst.dismissStart, inst.dismissOk = e.Range.Start, true
+		inst.dismissStart, inst.dismissOk, inst.dismissTyped = e.Range.Start, true, true
+		inst.armed, inst.accepted = false, true
 		inst.close()
 	}
 	// Escape closes the list for its token. With only the hint up it is not
@@ -274,63 +323,60 @@ func (inst *Completion) Update(in CompletionInput) (ev CompletionEvents) {
 		if !inst.open {
 			return false
 		}
-		inst.dismissStart, inst.dismissOk = inst.openStart, true
+		inst.dismissStart, inst.dismissOk, inst.dismissTyped = inst.openStart, true, inst.res.Typed != ""
 		inst.close()
 		return true
 	}
 	if inst.clickOk {
 		inst.clickOk = false
-		accept(inst.clicked)
+		if same {
+			accept(inst.clicked)
+		}
 	}
 	if in.KeyboardLeft && !ev.Accepted && escape() {
 		ev.Refocus = true
 	}
-	if in.Editor.TabPressed && !in.Editor.TabShift {
-		accept(inst.sel)
-	}
+	explicit, escaped := false, false
 	for _, k := range in.Editor.Keys {
-		if k.Code == keycodes.Space && k.Command() {
-			explicit = true
-			continue
-		}
-		n := len(inst.res.Matches)
 		switch {
-		case k.Code == keycodes.Escape && escape():
-		case !inst.open || n == 0:
-			ev.Unhandled = append(ev.Unhandled, k)
-		case k.Code == keycodes.ArrowDown:
-			inst.move((inst.sel + 1) % n)
-		case k.Code == keycodes.ArrowUp:
-			inst.move((inst.sel + n - 1) % n)
-		case k.Code == keycodes.PageDown:
-			inst.move(min(inst.sel+CompletionRows, n-1))
-		case k.Code == keycodes.PageUp:
-			inst.move(max(inst.sel-CompletionRows, 0))
-		case k.Code == keycodes.Enter && k.Mods == 0:
-			accept(inst.sel)
-		default:
-			ev.Unhandled = append(ev.Unhandled, k)
+		case k.Code == keycodes.Space && k.Command():
+			explicit = true
+		case k.Code == keycodes.Escape && !escaped:
+			escaped = escape()
 		}
 	}
 
 	res := in.Result
 	start := res.Partial.Start
-	grew := inst.have && len(in.Editor.Buffer) > len(inst.buffer) && in.Editor.Buffer != inst.buffer
-	moved := inst.have && in.Editor.Buffer == inst.buffer && in.Editor.Caret != inst.caret
+	changed := inst.have && in.Editor.Buffer != inst.buffer
+	moved := inst.have && !changed && in.Editor.Caret != inst.caret
+	// A candidate the person chose is their typing as much as a letter is:
+	// what the position behind it offers opens the same way.
+	typed := changed && (own || insertedAtCaret(inst.buffer, in.Editor.Buffer, in.Editor.Caret))
 	switch {
 	case ev.Accepted:
 		inst.armed = false
-	case grew && in.Focused:
+	case typed && in.Focused:
 		// The answer for what was just typed may arrive later than the
 		// letter — a probe of the endpoint — so the edit stays in mind until
 		// the caret moves on.
 		inst.armed = true
-	case moved, !in.Focused:
+	case changed, moved, !in.Focused:
+		// A deletion, or a buffer set from elsewhere, is not a reason to
+		// open; neither is the caret walking through the text.
 		inst.armed = false
 	}
 
-	if inst.dismissOk && inst.dismissStart != start {
-		inst.dismissOk = false
+	if inst.dismissOk {
+		switch {
+		case inst.dismissStart != start:
+			inst.dismissOk = false
+		case res.Typed != "":
+			inst.dismissTyped = true
+		case inst.dismissTyped:
+			// The token the list was closed for has been erased.
+			inst.dismissOk = false
+		}
 	}
 	if inst.open && start != inst.openStart {
 		inst.close()
@@ -368,11 +414,50 @@ func (inst *Completion) Update(in CompletionInput) (ev CompletionEvents) {
 	inst.hintShown = res.Signature != nil && in.Focused
 
 	inst.res, inst.buffer, inst.caret, inst.have = res, in.Editor.Buffer, in.Editor.Caret, true
+
+	if in.Editor.TabPressed && !in.Editor.TabShift {
+		accept(inst.sel)
+	}
+	for _, k := range in.Editor.Keys {
+		n := len(inst.res.Matches)
+		live := inst.open && n > 0
+		switch {
+		case k.Code == keycodes.Space && k.Command():
+		case k.Code == keycodes.Escape && escaped:
+			// Used above, once.
+			escaped = false
+		case k.Code == keycodes.Enter && k.Mods == 0:
+			switch {
+			case ev.Accepted || ev.LineBreak:
+				ev.Unhandled = append(ev.Unhandled, k)
+			case live && inst.enterAccepts():
+				accept(inst.sel)
+			default:
+				// Taken from the editor for a list that does not accept on
+				// Enter any more: the person's line break.
+				at := min(max(in.Editor.Caret, 0), len(in.Editor.Buffer))
+				ev.LineBreak = true
+				ev.Edit = sqlcomplete.Edit{Range: highlight.Range{Start: at, Stop: at}, Text: "\n", Caret: at + 1}
+			}
+		case !live:
+			ev.Unhandled = append(ev.Unhandled, k)
+		case k.Code == keycodes.ArrowDown:
+			inst.move((inst.sel + 1) % n)
+		case k.Code == keycodes.ArrowUp:
+			inst.move((inst.sel + n - 1) % n)
+		case k.Code == keycodes.PageDown:
+			inst.move(min(inst.sel+CompletionRows, n-1))
+		case k.Code == keycodes.PageUp:
+			inst.move(max(inst.sel-CompletionRows, 0))
+		default:
+			ev.Unhandled = append(ev.Unhandled, k)
+		}
+	}
 	return
 }
 
 func (inst *Completion) close() {
-	inst.open, inst.explicit, inst.moved = false, false, false
+	inst.open, inst.explicit, inst.moved, inst.hidden = false, false, false, false
 	inst.list.hide()
 	inst.listOk = false
 }
@@ -405,6 +490,7 @@ func (inst *Completion) Render(ed *Editor) {
 		r.Primary.MaxX >= r.Clip.MinX && r.Primary.MinX <= r.Clip.MaxX
 	inst.hovered = false
 	for range c.IdScope(inst.ids.PrepareStr(inst.scopeKey)) {
+		inst.hidden = inst.open && !visible
 		if inst.open && visible {
 			inst.renderList(r, ed.CharWidth())
 		} else {

@@ -26,9 +26,11 @@ type sqlCompletionDemoState struct {
 	pane sqleditor.PaneState
 	eng  *sqlcomplete.Engine
 	sql  string
-	// edit is a candidate clicked in the pane, applied by the next frame.
-	edit   sqlcomplete.Edit
-	editOk bool
+	// edit is a candidate clicked in the pane, applied by the next frame;
+	// editFor is the buffer the row was offered for.
+	edit    sqlcomplete.Edit
+	editFor string
+	editOk  bool
 }
 
 var demoCompletionTypes = map[string]string{
@@ -115,7 +117,9 @@ func demoSqlCompletion(ids *c.WidgetIdStack, s *sqlCompletionDemoState) {
 	step := func(res sqleditor.Result, comp sqlcomplete.Result) (edited bool) {
 		if s.editOk {
 			s.editOk = false
-			return s.ed.Replace(s.edit)
+			if s.editFor == res.Buffer && s.ed.Replace(s.edit) {
+				return true
+			}
 		}
 		ev := s.list.Update(sqleditor.CompletionInput{
 			Editor: res, Result: comp,
@@ -124,7 +128,7 @@ func demoSqlCompletion(ids *c.WidgetIdStack, s *sqlCompletionDemoState) {
 		if ev.Refocus {
 			s.ed.Refocus()
 		}
-		return ev.Accepted && s.ed.Replace(ev.Edit)
+		return (ev.Accepted || ev.LineBreak) && s.ed.Replace(ev.Edit)
 	}
 	res, comp := bind()
 	if step(res, comp) {
@@ -152,7 +156,7 @@ func demoSqlCompletion(ids *c.WidgetIdStack, s *sqlCompletionDemoState) {
 		Width:     880,
 	})
 	if accepted.Accepted {
-		s.edit, s.editOk = accepted.Edit, true
+		s.edit, s.editFor, s.editOk = accepted.Edit, res.Buffer, true
 	}
 }
 

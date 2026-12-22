@@ -31,8 +31,9 @@ const (
 	// TierPrefixFold is the candidate's beginning in another case.
 	TierPrefixFold
 	// TierWordStart is every typed letter at the start of one of the
-	// candidate's words, or running on from the letter before it: `tdt` and
-	// `datetime` both reach `toDateTime`, `lwc` reaches `LW_COMPONENT`.
+	// candidate's words, or running on from the letter matched before it:
+	// `tdt` and `datetime` both reach `toDateTime`, `lwc` reaches
+	// `LW_COMPONENT`.
 	TierWordStart
 	// TierSubsequence is the typed letters in order, the first of them at the
 	// start of a word.
@@ -62,7 +63,8 @@ func (inst TierE) String() string {
 // foldByte lowers an ASCII letter. Bytes outside ASCII compare as they are:
 // the names matched here are SQL identifiers and registry keys, and a rune
 // fold would cost an allocation or a decode per comparison over a list that
-// runs to thousands.
+// runs to thousands. They are still matched a rune at a time ([unitAt]), so a
+// match never pairs the bytes of two different runes.
 func foldByte(b byte) byte {
 	if 'A' <= b && b <= 'Z' {
 		return b + ('a' - 'A')
@@ -77,8 +79,9 @@ func isAlnum(b byte) bool { return isLower(b) || isUpper(b) || isDigit(b) || b >
 
 // wordStart reports whether text[i] begins a word: the first byte, a letter or
 // digit after a separator (`_`, `.`, `:`, `/`, a space), a capital after a
-// lower-case letter or a digit, a capital that opens a lower-case run inside
-// capitals (the `D` of `toIPv4Default`), and a digit after a letter.
+// lower-case letter or a digit (the `O` of `toIPv4OrDefault`), a capital that
+// opens a lower-case run inside capitals (the `P` of `HTTPPath`), and a digit
+// after a letter.
 func wordStart(text string, i int) bool {
 	if i == 0 {
 		return true
@@ -143,65 +146,103 @@ func MatchText(text string, typed string) (tier TierE) {
 	return TierNone
 }
 
-// wordStartWalk matches each typed byte against the byte after the previous
-// match, or failing that against the next word start. Greedy: a candidate
-// only a backtracking walk would reach is left to the subsequence tier.
-func wordStartWalk(text string, typed string, pos *[]int) bool {
-	at := -1
-	for i := 0; i < len(typed); i++ {
-		want := foldByte(typed[i])
-		if next := at + 1; at >= 0 && next < len(text) && foldByte(text[next]) == want {
-			at = next
-		} else {
-			found := -1
-			for j := at + 1; j < len(text); j++ {
-				if foldByte(text[j]) == want && wordStart(text, j) {
-					found = j
-					break
-				}
-			}
-			if found < 0 {
-				return false
-			}
-			at = found
-		}
-		if pos != nil {
-			*pos = append(*pos, at)
+// unitLen is the number of bytes the rune at s[i] takes, cut to what s has
+// left. A byte that starts no rune counts as one.
+func unitLen(s string, i int) (n int) {
+	switch b := s[i]; {
+	case b < 0xC0:
+		n = 1
+	case b < 0xE0:
+		n = 2
+	case b < 0xF0:
+		n = 3
+	default:
+		n = 4
+	}
+	return min(n, len(s)-i)
+}
+
+// unitAt reports whether the n bytes of typed at i stand in text at j, ASCII
+// case ignored. A match never starts in the middle of one of text's runes.
+func unitAt(text string, j int, typed string, i int, n int) bool {
+	if j+n > len(text) || (text[j] >= 0x80 && text[j] < 0xC0) {
+		return false
+	}
+	for k := 0; k < n; k++ {
+		if foldByte(text[j+k]) != foldByte(typed[i+k]) {
+			return false
 		}
 	}
 	return true
 }
 
-// subsequenceWalk matches the first typed byte at a word start and the rest in
-// order after it, trying each word start in turn.
-func subsequenceWalk(text string, typed string, pos *[]int) bool {
-	first := foldByte(typed[0])
-	for start := 0; start < len(text); start++ {
-		if foldByte(text[start]) != first || !wordStart(text, start) {
-			continue
-		}
-		if pos != nil {
-			*pos = append((*pos)[:0], start)
-		}
-		at := start
-		ok := true
-		for i := 1; i < len(typed); i++ {
-			want := foldByte(typed[i])
-			found := -1
-			for j := at + 1; j < len(text); j++ {
-				if foldByte(text[j]) == want {
-					found = j
+func appendRun(pos *[]int, at int, n int) {
+	if pos == nil {
+		return
+	}
+	for k := 0; k < n; k++ {
+		*pos = append(*pos, at+k)
+	}
+}
+
+// wordStartWalk matches each typed rune against what follows the previous
+// match, or failing that against the next word start. Greedy: a candidate
+// only a backtracking walk would reach is left to the subsequence tier.
+func wordStartWalk(text string, typed string, pos *[]int) bool {
+	end := -1
+	for i := 0; i < len(typed); {
+		n := unitLen(typed, i)
+		at := -1
+		if end >= 0 && unitAt(text, end, typed, i, n) {
+			at = end
+		} else {
+			for j := max(end, 0); j < len(text); j++ {
+				if unitAt(text, j, typed, i, n) && wordStart(text, j) {
+					at = j
 					break
 				}
 			}
-			if found < 0 {
+			if at < 0 {
+				return false
+			}
+		}
+		appendRun(pos, at, n)
+		end = at + n
+		i += n
+	}
+	return true
+}
+
+// subsequenceWalk matches the first typed rune at a word start and the rest in
+// order after it, trying each word start in turn.
+func subsequenceWalk(text string, typed string, pos *[]int) bool {
+	first := unitLen(typed, 0)
+	for start := 0; start < len(text); start++ {
+		if !unitAt(text, start, typed, 0, first) || !wordStart(text, start) {
+			continue
+		}
+		if pos != nil {
+			*pos = (*pos)[:0]
+		}
+		appendRun(pos, start, first)
+		end := start + first
+		ok := true
+		for i := first; i < len(typed); {
+			n := unitLen(typed, i)
+			at := -1
+			for j := end; j < len(text); j++ {
+				if unitAt(text, j, typed, i, n) {
+					at = j
+					break
+				}
+			}
+			if at < 0 {
 				ok = false
 				break
 			}
-			at = found
-			if pos != nil {
-				*pos = append(*pos, at)
-			}
+			appendRun(pos, at, n)
+			end = at + n
+			i += n
 		}
 		if ok {
 			return true

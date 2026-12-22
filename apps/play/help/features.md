@@ -1701,17 +1701,26 @@ that before the endpoint's functions.
 | --- | --- |
 | **↑** **↓**, **PgUp** **PgDn** | move the selection |
 | **Tab** | accepts the selected candidate |
-| **Enter** | accepts it once you have typed part of it, moved in the list or opened it yourself; a line break otherwise |
+| **Enter** | accepts it once you have moved in the list or opened it yourself, or typed part of it where the word cannot be a name of your own; a line break otherwise |
 | **Esc** | closes the list for this token and keeps the caret where it is |
 | **Ctrl+Space** | opens the list anywhere, with the reason when nothing is offered |
 
 Accepting replaces the whole token with the candidate's own spelling, wherever
 the caret is in it. A string literal gets its closing quote, a function its
 opening parenthesis, a keyword the space after it — written in the case the
-statement's keywords are in. The list opens by itself only after typing, never
-when the caret merely moves, and where the choice is closed — a quoted
-argument's vocabulary, a field after a dot, `BY` after `GROUP` — it opens before
-the first letter. While it is closed the keys mean what they always do.
+statement's keywords are in, or in capitals when you typed one. The list opens
+by itself only after typing, never when the caret merely moves or text is
+erased, and where the choice is closed — a quoted argument's vocabulary, a
+field after a dot, `BY` after `GROUP` — it opens before the first letter. While
+it is closed the keys mean what they always do.
+
+Enter leaves a word alone that may be your own name. Directly behind a table
+or a selected expression a word can be its alias, so `FROM orders o` and Enter
+is a line break and not `ORDER BY`; the same holds for a word where an
+expression goes while the columns of the statement's table are not listed
+yet. Tab accepts there. Behind an alias, and behind an expression in `WHERE`,
+`GROUP BY` and the clauses after them, a typed word can only be a keyword, and
+Enter accepts it.
 
 Inside a call this build declares, a line above the caret names the call's
 parameters, the one the caret is in emphasised, for as long as the editor has
@@ -1726,8 +1735,8 @@ Where nothing can answer exactly, the tab says so instead of showing a guess,
 and so does the list when opened with Ctrl+Space. "waiting for the endpoint"
 means a catalogue listing has not come back yet; "member access on a name needs
 the statement's scope" means the background parse has not caught up; "a name of
-your own goes here" means the position takes an alias. None of those are an
-empty list. While the columns of the statement's table have not been listed,
+your own goes here" means the position takes an alias, and "a value of your
+own goes here" a number or a setting's value. None of those are an empty list. While the columns of the statement's table have not been listed,
 an expression position is answered without them.
 
 The editor says the same thing on the token itself. A literal that resolves

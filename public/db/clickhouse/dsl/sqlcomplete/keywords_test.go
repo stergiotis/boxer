@@ -36,6 +36,9 @@ var keywordFill = map[string]string{
 	"BY": "BY b", "OFFSET": "OFFSET 1", "WITH TIES": "WITH TIES", "TIES": "TIES",
 	"WHEN": "WHEN 1 THEN 2", "THEN": "THEN 1", "ELSE": "ELSE 1", "END": "END",
 	"ALL": "ALL SELECT 1", "NOT NULL": "NOT NULL",
+	"PARTITION BY": "PARTITION BY p", "TO": "TO 9", "STEP": "STEP 1",
+	"SECOND": "SECOND", "MINUTE": "MINUTE", "HOUR": "HOUR", "DAY": "DAY", "WEEK": "WEEK",
+	"MONTH": "MONTH", "QUARTER": "QUARTER", "YEAR": "YEAR",
 }
 
 func keywordsOf(res sqlcomplete.Result) (out []string) {
@@ -145,6 +148,53 @@ func TestOfferedKeywordsParse(t *testing.T) {
 				"NOT LIKE": "NOT LIKE 'a' AS z SELECT z", "ILIKE": "ILIKE 'a' AS z SELECT z",
 				"BETWEEN": "BETWEEN 1 AND 2 AS z SELECT z", "IS NULL": "IS NULL AS z SELECT z", "IS NOT NULL": "IS NOT NULL AS z SELECT z"}},
 		{buf: `select a from t |`, has: []string{"WHERE"}, only: true},
+
+		// Words the lex tier calls keywords and a query uses as names.
+		{buf: `SELECT a FROM t1 JOIN u ON t1.id = u.id wh|`, has: []string{"WHERE"}, only: true},
+		{buf: `SELECT date fr|`, has: []string{"FROM"}, only: true},
+		{buf: `SELECT id, type, key |`, has: []string{"FROM", "AS"}, only: true},
+		{buf: `SELECT a FROM events |`, has: []string{"WHERE", "AS"}, hasNot: []string{"ON"}, only: true},
+		{buf: `SELECT first, last FROM t ORDER BY first |`, has: []string{"ASC", "DESC", "LIMIT"}, only: true},
+		{buf: `SELECT format FROM t |`, has: []string{"WHERE", "FORMAT"}, only: true},
+		{buf: `WITH totals |`, has: []string{"AS"}, hasNot: []string{"SELECT"}, only: true,
+			fill: map[string]string{"AS": "AS (SELECT 1) SELECT 1", "AND": "AND y AS z SELECT z", "OR": "OR y AS z SELECT z",
+				"IN": "IN (1) AS z SELECT z", "NOT IN": "NOT IN (1) AS z SELECT z", "LIKE": "LIKE 'a' AS z SELECT z",
+				"NOT LIKE": "NOT LIKE 'a' AS z SELECT z", "ILIKE": "ILIKE 'a' AS z SELECT z",
+				"BETWEEN": "BETWEEN 1 AND 2 AS z SELECT z", "IS NULL": "IS NULL AS z SELECT z", "IS NOT NULL": "IS NOT NULL AS z SELECT z"}},
+		{buf: `SELECT sample, offset FROM t WHERE offset |`, has: []string{"AND", "GROUP BY"}, hasNot: []string{"SAMPLE"}, only: true},
+
+		// What a construct has taken already is not offered again, and what
+		// it still needs comes before anything else.
+		{buf: `SELECT a FROM t WHERE a BETWEEN 1 |`, has: []string{"AND"}, hasNot: []string{"OR", "GROUP BY", "IN"}, only: true,
+			fill: map[string]string{"AND": "AND 2"}},
+		{buf: `SELECT a FROM t WHERE a BETWEEN 1 AND 2 |`, has: []string{"AND", "GROUP BY"}, only: true},
+		{buf: `SELECT a FROM t CROSS JOIN u |`, has: []string{"WHERE", "GROUP BY", "JOIN"}, hasNot: []string{"ON", "USING"}, only: true},
+		{buf: `SELECT a FROM t LIMIT 10 OFFSET 5 |`, has: []string{"SETTINGS", "FORMAT"}, hasNot: []string{"OFFSET", "BY", "WITH TIES"}, only: true},
+		{buf: `SELECT a FROM t LIMIT 5, 10 |`, has: []string{"SETTINGS"}, hasNot: []string{"OFFSET", "BY"}, only: true},
+		{buf: `SELECT a FROM t SAMPLE 0.1 |`, has: []string{"WHERE", "OFFSET"}, hasNot: []string{"AS", "FINAL", "SAMPLE"}, only: true,
+			fill: map[string]string{"OFFSET": "OFFSET 0.5"}},
+		{buf: `SELECT a FROM t SAMPLE 0.1 OFFSET 0.5 |`, has: []string{"WHERE"}, hasNot: []string{"OFFSET", "SAMPLE"}, only: true},
+		{buf: `SELECT a FROM t ORDER BY a WITH FILL |`, has: []string{"FROM", "TO", "STEP", "LIMIT"}, hasNot: []string{"ASC", "WITH FILL"}, only: true,
+			fill: map[string]string{"FROM": "FROM 1"}},
+		{buf: `SELECT a FROM t ORDER BY a WITH FILL FROM 1 |`, has: []string{"TO", "STEP", "LIMIT"}, hasNot: []string{"ASC", "DESC", "NULLS FIRST", "WITH FILL", "FROM"}, only: true},
+		{buf: `SELECT a FROM t ORDER BY a WITH FILL FROM 1 TO 9 |`, has: []string{"STEP", "LIMIT"}, hasNot: []string{"TO", "ASC"}, only: true},
+		{buf: `SELECT a FROM t ORDER BY a WITH FILL STEP 1 |`, has: []string{"LIMIT"}, hasNot: []string{"STEP", "TO", "ASC"}, only: true},
+		{buf: `SELECT sum(a) OVER (|) FROM t`, has: []string{"PARTITION BY", "ORDER BY"}, hasNot: []string{"SELECT", "CASE"}, only: true},
+		{buf: `SELECT sum(a) OVER (PARTITION |) FROM t`, has: []string{"BY"}, only: true},
+		{buf: `SELECT sum(a) OVER (PARTITION BY |) FROM t`, has: []string{"CASE"}, hasNot: []string{"SELECT"}, fill: map[string]string{"CASE": "CASE WHEN 1 THEN 2 END", "NOT": "NOT a", "NULL": "NULL"}},
+		{buf: `SELECT sum(a) OVER (PARTITION BY a |) FROM t`, has: []string{"ORDER BY", "AND"}, hasNot: []string{"PARTITION BY", "GROUP BY"}, only: true},
+		{buf: `SELECT sum(a) OVER (PARTITION BY a ORDER BY b |) FROM t`, has: []string{"ASC", "DESC"}, hasNot: []string{"ORDER BY"}, only: true},
+		{buf: `SELECT INTERVAL 1 |`, has: []string{"DAY", "HOUR"}, hasNot: []string{"AS", "FROM"}, only: true},
+		{buf: `SELECT INTERVAL 1 DAY |`, has: []string{"AS", "FROM"}, hasNot: []string{"DAY"}, only: true},
+		{buf: `SELECT CASE WHEN a THEN CASE WHEN b THEN 1 END |`, has: []string{"WHEN", "ELSE", "END"}, hasNot: []string{"FROM"}, only: true,
+			fill: map[string]string{"END": "", "ELSE": "ELSE 1", "WHEN": "WHEN 1 THEN 2"}, tail: " END"},
+
+		// Text after the caret bounds what fits in front of it.
+		{buf: `SELECT a |, b FROM t`, has: []string{"AS"}, hasNot: []string{"AND", "FROM", "WHERE"}, only: true},
+		{buf: `SELECT a FROM t WHERE a = 1 |b = 2`, has: []string{"AND", "OR"}, hasNot: []string{"IS NULL", "BETWEEN"}, only: true,
+			fill: map[string]string{"AND": "AND", "OR": "OR", "IN": "IN (1) AND", "NOT IN": "NOT IN (1) AND", "LIKE": "LIKE 'a' AND",
+				"NOT LIKE": "NOT LIKE 'a' AND", "ILIKE": "ILIKE 'a' AND", "GROUP BY": "GROUP BY g HAVING", "HAVING": "HAVING",
+				"ORDER BY": "ORDER BY", "LIMIT": "LIMIT 1 BY", "SETTINGS": "SETTINGS"}},
 	}
 	for _, c := range cases {
 		t.Run(c.buf, func(t *testing.T) {
@@ -197,11 +247,65 @@ func TestKeywordsStayOutWhereTheyDoNotBelong(t *testing.T) {
 		`SELECT CAST(x AS |`,
 		`SELECT a FROM t WHERE a INTERVAL |`,
 		`INSERT INTO t |`,
+		`SELECT LW_COMPONENT('SysMem', |`,
+		`SELECT a FROM t SETTINGS max_threads = |`,
+		`SELECT a FROM t SAMPLE |`,
+		`SELECT a FROM t LIMIT 10 OFFSET |`,
 	} {
 		t.Run(buf, func(t *testing.T) {
 			res := e.Complete(req(t, buf))
 			assert.Emptyf(t, keywordsOf(res), "silent: %q", res.Silent)
 			assert.False(t, res.Keywords)
+		})
+	}
+}
+
+// Where an operand has ended and nothing the walk knows may follow it, the
+// answer is a silence with its reason — not the position's vocabulary a second
+// time, and not the clauses that come after the one the caret is in the
+// middle of.
+func TestNothingFollowsHere(t *testing.T) {
+	e := testEngine(t)
+	for _, buf := range []string{
+		`SELECT a FROM t FORMAT JSON |`,
+		`SELECT * FORMAT JSON |`,
+		`SELECT a FROM t SETTINGS max_threads |`,
+		`SELECT a FROM t SETTINGS max_threads = 1, max_block_size |`,
+		`SELECT a FROM t WHERE a = 1 | AND b = 2`,
+		`SELECT a FROM t WHERE a | = 1`,
+		`SELECT sum(a) OVER (PARTITION BY a ORDER BY b DESC |) FROM t`,
+	} {
+		t.Run(buf, func(t *testing.T) {
+			res := e.Complete(req(t, buf))
+			assert.Emptyf(t, res.Items, "offered %v", keywordsOf(res))
+			assert.NotEmpty(t, res.Silent)
+			assert.False(t, res.Eager)
+		})
+	}
+}
+
+// A word typed where a name of the person's own may stand is not evidence
+// that a candidate was meant (ADR-0432 §SD4).
+func TestOwnName(t *testing.T) {
+	e := testEngine(t)
+	cases := []struct {
+		buf  string
+		want bool
+	}{
+		{`SELECT a FROM parts p|`, true},
+		{`SELECT a FROM orders o|`, true},
+		{`SELECT total t|`, true},
+		{`SELECT a FROM t AS x wh|`, false},
+		{`SELECT a FROM t WHERE a gr|`, false},
+		{`SELECT a FROM t GROUP |`, false},
+		{`SELECT a FROM t ORDER BY a de|`, false},
+		{`SELECT a FROM t JOIN u ON t.a = u.a wh|`, false},
+		{`SELECT a |, b FROM t`, true},
+		{`SELECT a |b FROM t`, false},
+	}
+	for _, c := range cases {
+		t.Run(c.buf, func(t *testing.T) {
+			assert.Equal(t, c.want, e.Complete(req(t, c.buf)).OwnName)
 		})
 	}
 }
@@ -223,6 +327,12 @@ func TestKeywordCase(t *testing.T) {
 		{`SELECT a FROM t gr|`, "GROUP BY", "GROUP BY "},
 		{`select a from t gr|`, "GROUP BY", "group by "},
 		{`select a from t order by a de| limit 1`, "DESC", "desc"},
+		// Names and functions the lex tier calls keywords say nothing about
+		// the case the statement writes its keywords in.
+		{`SELECT id, date FROM events |`, "WHERE", "WHERE "},
+		{`SELECT if(a, 1, 2), any(b), left(s, 2) |`, "FROM", "FROM "},
+		{`SELECT t.select, t.from |`, "FROM", "FROM "},
+		{`select Id, Date from Events |`, "WHERE", "where "},
 	}
 	for _, c := range cases {
 		t.Run(c.buf, func(t *testing.T) {

@@ -81,11 +81,17 @@ matching selects among those candidates and adds none.
 2. it equals the name ignoring case;
 3. it is a prefix of the name;
 4. it is a prefix ignoring case;
-5. its letters are the starts of the name's words, in order — `tdt` for
+5. each of its letters is the start of one of the name's words or runs on from
+   the letter matched before it, in order — `tdt` and `datetime` for
    `toDateTime`, `lwc` for `LW_COMPONENT`; a word starts after a separator, at
-   a capital after a lower-case letter, and at a digit after a letter;
+   a capital after a lower-case letter or a digit, at a capital that opens a
+   lower-case run inside capitals, and at a digit after a letter;
 6. its letters occur in the name in order, the first of them at the start of a
    word.
+
+Only ASCII case is ignored. A name with letters beyond ASCII is matched a
+letter at a time all the same, so the emphasised part of a name is always
+whole letters.
 
 Within a tier the nearer candidate comes first (`Item.Near`): a name of the
 statement — its columns, aliases and sources — before the build's vocabulary,
@@ -112,15 +118,26 @@ caret in the middle of a token completes it rather than splitting it.
 
 What is written around the name follows from the position:
 
-- inside an unterminated string literal the closing quote is added; where one
+- inside an unterminated string literal the closing quote is added, and the
+  rest of a word the caret stands in goes with the token; where a quote
   already follows, the caret steps over it;
-- a function name gets its opening parenthesis unless one follows;
-- a keyword gets the space that separates it from what comes next, unless the
-  line or a closing parenthesis ends there, and is written in the case of the
-  statement's keywords, or upper case when the person typed a capital;
+- a function name gets its opening parenthesis unless one follows, and the
+  caret steps into one that follows directly;
+- a keyword gets the space that separates it from what comes next, unless a
+  line break, a closing parenthesis, a comma or a semicolon follows. A keyword
+  of several words whose later words are already there — `ord` in front of
+  `BY` — gets only the missing ones;
+- a keyword is written in upper case when the person typed a capital,
+  otherwise in the case of the statement's keywords, and where the statement
+  has none yet in the case of the letters typed. The statement's case is read
+  from clause words and operators only: the lexer also calls a column named
+  `date` and a function named `if` keywords, and those say nothing about it;
+- where nothing is replaced and something stands directly before the caret —
+  the `IS` of `a IS` — a space sets the candidate apart from it;
 - a member of a literal vocabulary is quoted only where a call's argument
-  takes a literal and none is open; after `FORMAT` or in `SETTINGS` it is a
-  bare word.
+  takes a literal and none is open, and written in front of a literal that is
+  already there it replaces that literal; after `FORMAT` or in `SETTINGS` it
+  is a bare word.
 
 The edit is in the coordinates of the buffer the engine was asked about.
 `Editor.Replace` applies it to the bound view and asks the text field for the
@@ -129,31 +146,54 @@ the rest of the frame reads one buffer and one caret.
 
 ### SD4 — When the list opens, and which keys it takes
 
-The list opens when the buffer grew while the editor held the focus and the
-engine offers something, and either something is typed or the position is one
-where the choice is closed: a literal argument's vocabulary, a member after a
-dot, the word that must follow another (`GROUP` then `BY`). It does not open
-on caret movement, on a deletion, or at an empty expression position, where
-it would list everything on every space.
+The list opens when the person typed while the editor held the focus — text
+was put into the buffer that ends at the caret, or a candidate was accepted —
+and the engine offers something, and either something is typed or the position
+is one where the choice is closed: a literal argument's vocabulary, a member
+after a dot, the word that must follow another (`GROUP` then `BY`). It does
+not open on caret movement, on a deletion, on a buffer changed from somewhere
+other than the caret, or at an empty expression position, where it would list
+everything on every space. A list whose caret is scrolled out of the editor's
+view is not drawn and takes no keys.
 
 Ctrl+Space opens it anywhere, and is the one case where it stays open with
 nothing in it, to show the engine's reason for offering nothing.
 
 Escape closes it for the token it was opened on; typing more of the same token
-does not bring it back. A token just accepted is not offered again. With the
-list closed Escape is the editor's own key again and leaves the field, as it
-did before; the hint is shown only while the editor has the focus.
+does not bring it back, and erasing the token ends the dismissal. A token just
+accepted is not offered again. With the list closed Escape is the editor's own
+key again and leaves the field, as it did before; the hint is shown only while
+the editor has the focus.
 
 The arrow and page keys move the selection, which starts at the best match and
 returns there when the typed text changes. Tab accepts whenever the list is
 open. Enter accepts when the person asked for the list, moved in it, or has
-typed something the candidate would change; otherwise it stays a line break,
-so that `FROM` followed by Enter is a new line and an eagerly opened list
-never swallows one. Capturing Enter takes the embedder's Enter chords with it;
-the list hands them back, and play routes Ctrl+Enter to Run as before.
+typed something that can only be a reach for a candidate. It stays a line
+break:
 
-A key acts on what the list showed when it was pressed, and only if the buffer
-is still that one: keys arrive a frame after the press.
+- where nothing is typed, so an eagerly opened list never swallows one;
+- where the token already is the candidate — a keyword in either case — so
+  `FROM` followed by Enter is a new line;
+- where the typed word may be a name of the person's own, which the engine
+  cannot know (`Result.OwnName`): an alias behind a table or a selected
+  expression, and any word at an expression position while no table's columns
+  are among the candidates. `FROM orders o` followed by Enter keeps the alias
+  and does not become `ORDER BY`. The price is that `FROM t wh` followed by
+  Enter is a line break as well; Tab accepts there, and behind an alias Enter
+  does.
+
+Capturing Enter takes the embedder's Enter chords with it; the list hands them
+back, and play routes Ctrl+Enter to Run as before.
+
+Keys arrive a frame after the press and act on the answer for the buffer of
+the frame they arrive in. A letter and the Tab behind it can arrive together,
+and the Tab then accepts the best match of what the letter made. Enter is
+judged again on arrival: where it no longer accepts — the letter before it
+completed the token, or closed the list — the list hands it back as the line
+break it was, for the embedder to apply. A Tab with nothing left to accept is
+dropped. A click names a row that was drawn, so it counts only while the
+buffer is the one the row was drawn for; the same holds for a click in the
+pane.
 
 ### SD5 — Keywords per clause, pinned by the grammar
 
@@ -165,17 +205,37 @@ the operators that may follow an operand, the rest of the current clause, the
 clauses that may still come in their order, and the words that open an
 operand.
 
+The lexer calls several hundred words keywords, and a query uses most of them
+as names: `id`, `date`, `type`, `events`. The walk takes a word for a keyword
+only when it has a rule for that word and the word does not follow a dot;
+every other word is a name.
+
+What is written after the caret bounds the offer as well. A clause that
+already follows is not offered, and neither is the word that stands right
+after the caret. In the middle of an item — before an operator, a comma or
+another operand — only what fits in front of that token is offered, which
+before an operator is nothing.
+
 The walk works on tokens, so it answers on a buffer that does not parse, which
 is when completion is asked for. Its claim to being a source of truth in
 ADR-0190 §SD1's sense is a test: for a list of positions, every keyword
 offered is written into the statement with a filler behind it and the result
 must parse with grammar1. A keyword the grammar would refuse there fails the
-test rather than reaching a person.
+test rather than reaching a person. The claim reaches as far as the list does:
+a construct the test does not place the caret in is one where a wrong offer
+can still appear.
 
 Where the walk cannot tell what follows it offers nothing: inside a string
 literal, after a member dot, inside `CAST(… AS`, and where a declared argument
 takes a literal. After `AS` the engine says that a name of the person's own
-goes there. `WINDOW` and `QUALIFY` are not offered.
+goes there, and after `SAMPLE`, `OFFSET` and a setting's `=` that a value of
+their own does. A closed vocabulary is offered once: behind the format's name
+or a setting's name the answer is a silence, not the list again. Inside
+`OVER (…)` the offer is the window's own `PARTITION BY` and `ORDER BY`; frame
+clauses, `WINDOW` and `QUALIFY` are not offered.
+
+Beside the keywords, the walk reports where a bare name may follow an operand
+— an alias written without `AS` — which is what §SD4's rule for Enter reads.
 
 ### SD6 — A call the vocabulary does not declare takes expressions
 
@@ -189,6 +249,10 @@ listing of the statement's table has not landed. Without it the columns are
 missing and the functions and vocabulary are offered; a table the endpoint
 does not have would otherwise keep the list shut for the rest of the
 statement. `complete_sql` names the missing listing in `not_ready` as before.
+
+A listing that lands after the last keystroke reaches the list without another
+key: play asks its open catalogue questions again on every frame, and draws
+frames while one is in flight.
 
 ### SD7 — The statement's own names
 
@@ -208,7 +272,8 @@ listing has no declared parameters and gets no hint.
 ## Consequences
 
 - `sqlcomplete.Result` loses `Prefix` and `TabCompletion` and gains `Typed`,
-  `Matches`, `Keywords`, `Eager`, `Signature`, `Accept` and `Written`.
+  `Matches`, `Keywords`, `Eager`, `OwnName`, `Signature`, `Accept` and
+  `Written`.
   `sqleditor.PaneResult` reports an edit where it reported a suffix.
   Embedders of the pane follow; in this repository that is play and the
   widget demo.
@@ -227,6 +292,11 @@ listing has no declared parameters and gets no hint.
   shell is the active one, which covers the case it can see.
 - Loose matching makes the pane's "matching rows" a wider set than the prefix
   rows it marked before.
+- A case-exact prefix ranks above a prefix in another case whatever their
+  nearness: `tod` selects the endpoint's `today` before a column `toDate`
+  would be. That is §SD2's order read literally, and it is kept.
+- Enter does less than in editors where it always accepts: after a table or a
+  selected expression that has no alias, a typed keyword is taken with Tab.
 
 Deferred:
 
@@ -242,7 +312,10 @@ Deferred:
 - a documentation panel beside the list — the pane carries that text;
 - Ctrl+Space where the platform takes the chord;
 - Shift+Enter while the list holds Enter, which is dropped;
-- `WINDOW` and `QUALIFY`;
+- `WINDOW`, `QUALIFY` and window frames;
+- whether the host keeps state for each place the list has been anchored at:
+  a moved anchor is a new window to the host, as it is for the block editor's
+  overlays, and nobody has measured what a long session leaves behind;
 - a word-start match that backtracks: the walk is greedy, so a name whose
   early letters also match later ones can fall to the subsequence tier.
 
@@ -272,13 +345,21 @@ Deferred:
 - **Enter always accepts.** One rule fewer. A list that opened on its own
   would then eat line breaks, which is the behaviour that makes people turn
   completion off.
+- **Enter accepts wherever something is typed.** This was the first rule
+  built. A review found it replacing names the person meant to keep: the
+  alias in `FROM parts p` became `PREWHERE`, and `SELECT id` became
+  `identity(` before the table's columns were known.
 
 ## Status
 
-Proposed 2026-12-21 and built the same day. The engine's matching, accept and
-keyword walk are covered by the tests of `sqlcomplete`, including the parse of
-every offered keyword; the list's state machine by the tests of `sqleditor`
-against scripted keys; play's wiring by its tests and by the scene
+Proposed 2026-12-21 and built the same day. A review of the build on
+2026-12-22 found the keyword walk misreading keyword-named columns, offers the
+grammar refuses in constructs the test did not cover, accepts that ran words
+together, and Enter replacing aliases; the sections above describe the
+behaviour after those were fixed. The engine's matching, accept and keyword
+walk are covered by the tests of `sqlcomplete`, including the parse of every
+offered keyword; the list's state machine by the tests of `sqleditor` against
+scripted keys; play's wiring by its tests and by the scene
 `apps/play/scenes/completion-pane/04_list.scene.md`, which types into the
 headless host, accepts with Enter and Tab and checks the buffer. The list was
 not used by a person at a desktop host, and its look was judged from the

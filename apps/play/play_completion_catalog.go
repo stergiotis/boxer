@@ -54,14 +54,40 @@ type catalogProbe struct {
 	// decodes, because parsing the type string twice would be the only other
 	// way to have both.
 	types map[string]chtype.Type
+	// pending is each lane's last question that had no answer yet, for
+	// [catalogProbe.poll]. One per lane, because a lane serves one question
+	// at a time: asking an older one again would supersede the newer.
+	pending map[string]catalogDemand
+}
+
+// catalogDemand is a question as [catalogProbe.demand] takes it.
+type catalogDemand struct {
+	key    string
+	sql    string
+	decode func(view laneView) []sqlcomplete.Item
 }
 
 func newCatalogProbe(client *Client) (inst *catalogProbe) {
 	return &catalogProbe{
-		client: client,
-		lanes:  make(map[string]*nodeLane, 8),
-		memo:   make(map[string][]sqlcomplete.Item, 16),
-		types:  make(map[string]chtype.Type, 256),
+		client:  client,
+		lanes:   make(map[string]*nodeLane, 8),
+		memo:    make(map[string][]sqlcomplete.Item, 16),
+		types:   make(map[string]chtype.Type, 256),
+		pending: make(map[string]catalogDemand, 8),
+	}
+}
+
+// poll asks each lane's open question again, so that an answer which has
+// landed is banked without waiting for a provider to ask. A question that is
+// never answered — a table the endpoint does not have reads as zero rows —
+// stays open; asking it again starts nothing, because the lane already
+// serves it.
+func (inst *catalogProbe) poll() {
+	if inst == nil {
+		return
+	}
+	for lane, d := range inst.pending {
+		inst.demand(lane, d.key, d.sql, d.decode)
 	}
 }
 
@@ -87,10 +113,14 @@ func (inst *catalogProbe) demand(lane string, key string, sql string, decode fun
 		// Zero rows is indistinguishable here from an unanswered probe, and
 		// both read as not-ready. That errs toward silence, which is the side
 		// §SD1 asks to err on.
+		inst.pending[lane] = catalogDemand{key: key, sql: sql, decode: decode}
 		return nil, false
 	}
 	items = decode(view)
 	inst.memo[key] = items
+	if inst.pending[lane].key == key {
+		delete(inst.pending, lane)
+	}
 	return items, true
 }
 

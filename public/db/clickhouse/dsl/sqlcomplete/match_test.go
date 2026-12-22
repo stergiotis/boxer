@@ -1,6 +1,7 @@
 package sqlcomplete_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlcomplete"
@@ -38,6 +39,17 @@ func TestMatchText(t *testing.T) {
 		{"toDateTime", "xyz", sqlcomplete.TierNone, nil},
 		{"toDateTime", "toDateTimes", sqlcomplete.TierNone, nil},
 		{"SysMem", "sysmem", sqlcomplete.TierExactFold, []int{0, 1, 2, 3, 4, 5}},
+		{"HTTPPath", "hp", sqlcomplete.TierWordStart, []int{0, 4}},
+		// Beyond ASCII a match is whole runes: the bytes of two different
+		// ones are never paired, and what is emphasised can be cut out of
+		// the name.
+		{"è_é", "é", sqlcomplete.TierWordStart, []int{3, 4}},
+		{"è_é", "è", sqlcomplete.TierPrefix, []int{0, 1}},
+		{"абв", "б", sqlcomplete.TierNone, nil},
+		{"абв", "ав", sqlcomplete.TierSubsequence, []int{0, 1, 4, 5}},
+		{"größe_max", "gm", sqlcomplete.TierWordStart, []int{0, 8}},
+		{"größe_max", "grö", sqlcomplete.TierPrefix, []int{0, 1, 2, 3}},
+		{"日本_語", "語", sqlcomplete.TierWordStart, []int{7, 8, 9}},
 	}
 	for _, c := range cases {
 		t.Run(c.text+"/"+c.typed, func(t *testing.T) {
@@ -170,7 +182,7 @@ func TestAccept(t *testing.T) {
 		{"the whole token goes, not only what is before the caret", ex, `SELECT to|tl FROM t`, "total", `SELECT total| FROM t`},
 		{"another case is corrected", ex, `SELECT TOTAL|`, "total", `SELECT total|`},
 		{"a function opens its call", ex, `SELECT |`, "toDateTime", `SELECT toDateTime(|`},
-		{"a parenthesis already there is kept", ex, `SELECT toD|(x)`, "toDateTime", `SELECT toDateTime|(x)`},
+		{"a parenthesis already there is kept and entered", ex, `SELECT toD|(x)`, "toDateTime", `SELECT toDateTime(|x)`},
 		{"a parenthesis after a blank is kept too", ex, `SELECT toD| (x)`, "toDateTime", `SELECT toDateTime| (x)`},
 		{"an open literal is closed", kinds, `SELECT LW_COMPONENT('Sys|`, "SysMem", `SELECT LW_COMPONENT('SysMem'|`},
 		{"an open literal is closed before what follows", kinds, `SELECT LW_COMPONENT('sm|) FROM t`, "SysMem", `SELECT LW_COMPONENT('SysMem'|) FROM t`},
@@ -180,6 +192,17 @@ func TestAccept(t *testing.T) {
 		{"a keyword brings its blank", ex, `SELECT total fr|`, "FROM", `SELECT total FROM |`},
 		{"a blank already there is stepped over", ex, `SELECT total fr| t`, "FROM", `SELECT total FROM |t`},
 		{"a keyword before a line end adds nothing", ex, "SELECT total fr|\nt", "FROM", "SELECT total FROM|\nt"},
+		{"a keyword before a comma adds nothing", ex, `SELECT a FROM t ORDER BY a de|, b`, "DESC", `SELECT a FROM t ORDER BY a DESC|, b`},
+		{"a keyword before a semicolon adds nothing", ex, `SELECT a FROM t ORDER BY a de|;`, "DESC", `SELECT a FROM t ORDER BY a DESC|;`},
+		{"a keyword's second word already there is not written twice", ex, `SELECT a FROM t ord| BY a`, "ORDER BY", `SELECT a FROM t ORDER |BY a`},
+		{"in whatever case it is there", ex, `select a from t gr| by a`, "GROUP BY", `select a from t group |by a`},
+		{"a word that ends at the caret is not run into", ex, `SELECT a FROM t WHERE a IS|`, "NULL", `SELECT a FROM t WHERE a IS NULL |`},
+		{"nor a NOT", ex, `SELECT a FROM t WHERE a NOT|`, "IN", `SELECT a FROM t WHERE a NOT IN |`},
+		{"nor a number", ex, `SELECT a FROM t LIMIT 10|`, "OFFSET", `SELECT a FROM t LIMIT 10 OFFSET |`},
+		{"nor an operator before an operand", ex, `SELECT a FROM t WHERE a = 1 AND|`, "total", `SELECT a FROM t WHERE a = 1 AND total|`},
+		{"a keyword stands apart from a bracket", ex, `SELECT a FROM t WHERE (a)|`, "AND", `SELECT a FROM t WHERE (a) AND |`},
+		{"a literal in front of one already there replaces it", kinds, `SELECT LW_COMPONENT(|'SysCPU')`, "SysMem", `SELECT LW_COMPONENT('SysMem'|)`},
+		{"an open literal's own tail goes with it", kinds, `SELECT LW_COMPONENT('Sys|Mem`, "SysMem", `SELECT LW_COMPONENT('SysMem'|`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -206,6 +229,17 @@ func TestWritten(t *testing.T) {
 	rq = req(t, `SELECT now|`)
 	res = e.Complete(rq)
 	assert.True(t, res.Written(1, rq.Statement), "the opening parenthesis is not part of the spelling")
+
+	// A keyword is written in whatever case it stands; a name is not.
+	rq = req(t, `SELECT total from|`)
+	res = e.Complete(rq)
+	i := slices.IndexFunc(res.Items, func(it sqlcomplete.Item) bool { return it.Text == "FROM" })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, "FROM", res.Items[i].Insert)
+	assert.True(t, res.Written(i, rq.Statement))
+	rq = req(t, `SELECT TOTAL|`)
+	res = e.Complete(rq)
+	assert.False(t, res.Written(0, rq.Statement))
 }
 
 func TestSignature(t *testing.T) {

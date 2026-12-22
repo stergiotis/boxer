@@ -1,6 +1,7 @@
 package sqlcomplete
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/highlight"
@@ -23,6 +24,12 @@ import (
 // parse. It reads the tokens at the caret's own bracket level — the statement,
 // or the subquery or argument list the caret is inside — and where the token
 // before the caret is one it does not know, it offers no keyword at all.
+//
+// The lex tier calls several hundred words keywords, most of which are
+// ordinary column and table names in a query: `id`, `date`, `type`, `key`,
+// `events`. The walk takes a word for a keyword only when it is one of the
+// words it has a rule for ([kwKnown]) and does not follow a dot; every other
+// word is a name, which is what it is far more often.
 //
 // WINDOW and QUALIFY are not offered: grammar1 and the server take them at
 // different places among the clauses, so no position is right for both.
@@ -50,6 +57,9 @@ const (
 	kwPartner
 	// kwName is where the person writes a name of their own (after `AS`).
 	kwName
+	// kwValue is where the person writes a value of their own: a setting's
+	// value, a sampling ratio.
+	kwValue
 )
 
 // kwSite is the walk's answer.
@@ -64,6 +74,9 @@ type kwSite struct {
 	// the nearest one is written in lower case.
 	cased bool
 	lower bool
+	// own reports that a name of the person's own may stand here as well as a
+	// keyword: an alias written without AS.
+	own bool
 }
 
 // clauseE orders the clauses of one SELECT as grammar1's selectStmt takes them.
@@ -94,7 +107,67 @@ var (
 	kwOperandOpen = []string{"CASE", "NOT", "NULL"}
 	kwJoinOpen    = []string{"JOIN", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN", "FULL JOIN", "CROSS JOIN"}
 	kwSetOps      = []string{"UNION ALL", "UNION DISTINCT", "EXCEPT", "INTERSECT"}
+	kwUnits       = []string{"SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH", "QUARTER", "YEAR"}
 )
+
+func wordSet(words ...string) map[string]struct{} {
+	m := make(map[string]struct{}, len(words))
+	for _, w := range words {
+		m[w] = struct{}{}
+	}
+	return m
+}
+
+var (
+	// kwKnown are the words the walk has a rule for. A word the lex tier
+	// calls a keyword and this set does not hold is a name.
+	kwKnown = wordSet("SELECT", "DISTINCT", "ALL", "FROM", "JOIN", "ON", "USING", "PREWHERE", "WHERE",
+		"HAVING", "BY", "AND", "OR", "IN", "LIKE", "ILIKE", "BETWEEN", "WHEN", "THEN", "ELSE", "CASE",
+		"END", "NOT", "IS", "NULL", "TRUE", "FALSE", "GROUP", "ORDER", "PARTITION", "UNION", "INTERSECT",
+		"EXCEPT", "INNER", "CROSS", "OUTER", "ARRAY", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI", "ANY",
+		"ASOF", "NULLS", "WITH", "AS", "ASC", "ASCENDING", "DESC", "DESCENDING", "FIRST", "LAST",
+		"FINAL", "TOTALS", "ROLLUP", "CUBE", "TIES", "FILL", "LIMIT", "OFFSET", "SETTINGS", "FORMAT",
+		"SAMPLE", "GLOBAL", "OVER", "EXISTS", "INTERVAL", "MATERIALIZED")
+	// kwAfter are known words that are keywords only behind another: a column
+	// may be called `first` or `totals`.
+	kwAfter = map[string]string{
+		"FIRST": "NULLS", "LAST": "NULLS",
+		"TIES": "WITH", "TOTALS": "WITH", "ROLLUP": "WITH", "CUBE": "WITH", "FILL": "WITH",
+	}
+	// kwCaseWords are the words whose spelling says which case the statement
+	// writes its keywords in. The rest of kwKnown double as names too often
+	// to go by.
+	kwCaseWords = wordSet("SELECT", "DISTINCT", "FROM", "JOIN", "ON", "USING", "PREWHERE", "WHERE",
+		"HAVING", "BY", "AND", "OR", "IN", "LIKE", "BETWEEN", "WHEN", "THEN", "ELSE", "CASE", "END",
+		"NOT", "IS", "NULL", "GROUP", "ORDER", "UNION", "INTERSECT", "EXCEPT", "INNER", "CROSS",
+		"OUTER", "WITH", "AS", "ASC", "DESC", "LIMIT", "OFFSET", "SETTINGS")
+	// kwOperatorWords are the keywords that continue an expression.
+	kwOperatorWords = wordSet("AND", "OR", "NOT", "IN", "LIKE", "ILIKE", "BETWEEN", "IS")
+	// kwPostfix are the offered words that take nothing on their right, or
+	// not an operand; kwItemTail the words that may stand between an item and
+	// the comma after it.
+	kwPostfix = wordSet("IS NULL", "IS NOT NULL", "BETWEEN", "ASC", "DESC", "NULLS FIRST", "NULLS LAST",
+		"FINAL", "WITH ROLLUP", "WITH CUBE", "WITH TOTALS", "WITH TIES", "WITH FILL",
+		"UNION ALL", "UNION DISTINCT", "EXCEPT", "INTERSECT", "FORMAT")
+	kwItemTail = wordSet("AS", "ASC", "DESC", "NULLS FIRST", "NULLS LAST", "FINAL")
+)
+
+// newKwTok is the walk's view of a span. prev is the significant token before
+// it, upper-cased.
+func newKwTok(s highlight.Span, prev string) (t kwTok) {
+	t = kwTok{up: strings.ToUpper(s.Text), cat: s.Category, word: isWordSpan(s)}
+	if !t.keyword() {
+		return
+	}
+	_, known := kwKnown[t.up]
+	if need, conditional := kwAfter[t.up]; conditional && prev != need {
+		known = false
+	}
+	if !known || prev == "." {
+		t.cat = highlight.CatIdentifier
+	}
+	return
+}
 
 // kwTok is one significant token at the caret's bracket level.
 type kwTok struct {
@@ -189,6 +262,10 @@ func levelAt(req Request) (lv kwLevel) {
 	}
 	stack := make([]level, 1, 8)
 	i := 0
+	prev := ""
+	// The case before the last token set it, for a token that turns out to
+	// be a function's name.
+	casedWas, lowerWas, lastCased := false, false, false
 	for ; i < len(spans); i++ {
 		s := spans[i]
 		if s.Start >= from {
@@ -204,10 +281,14 @@ func levelAt(req Request) (lv kwLevel) {
 				if last := &stack[top].toks[n-1]; last.keyword() {
 					if _, plain := kwNotCallee[last.up]; !plain {
 						last.cat = highlight.CatFunctionName
+						if lastCased {
+							lv.cased, lv.lower = casedWas, lowerWas
+						}
 					}
 				}
 			}
 			stack = append(stack, level{open: s.Text[0]})
+			prev, lastCased = s.Text, false
 			continue
 		case ")", "]", "}":
 			if len(stack) > 1 {
@@ -218,10 +299,13 @@ func levelAt(req Request) (lv kwLevel) {
 		case ";":
 			stack = stack[:1]
 			stack[0].toks = stack[0].toks[:0]
+			prev, lastCased = s.Text, false
 			continue
 		}
-		tok := kwTok{up: strings.ToUpper(s.Text), cat: s.Category, word: isWordSpan(s)}
-		if tok.keyword() {
+		tok := newKwTok(s, prev)
+		prev, lastCased = tok.up, false
+		if _, says := kwCaseWords[tok.up]; says && tok.keyword() {
+			casedWas, lowerWas, lastCased = lv.cased, lv.lower, true
 			lv.cased, lv.lower = true, s.Text != tok.up
 		}
 		stack[top].toks = append(stack[top].toks, tok)
@@ -240,6 +324,8 @@ func levelAt(req Request) (lv kwLevel) {
 		}
 	}
 	depth := 0
+	// The token being completed stands between the two halves.
+	prev = ""
 	for ; i < len(spans); i++ {
 		s := spans[i]
 		if s.Start < to || s.Category == highlight.CatWhitespace || s.Category == highlight.CatComment || s.Stop <= s.Start {
@@ -259,8 +345,10 @@ func levelAt(req Request) (lv kwLevel) {
 			return
 		}
 		if depth == 0 {
-			lv.after = append(lv.after, kwTok{up: strings.ToUpper(s.Text), cat: s.Category, word: isWordSpan(s)})
+			tok := newKwTok(s, prev)
+			lv.after = append(lv.after, tok)
 		}
+		prev = strings.ToUpper(s.Text)
 	}
 	return
 }
@@ -276,10 +364,34 @@ type kwState struct {
 	// limitBy is set once the level has had its `LIMIT n BY`, after which a
 	// LIMIT is the plain one.
 	limitBy bool
-	// caseDepth counts CASE without END; caseLast is the last of CASE, WHEN,
-	// THEN, ELSE inside the innermost open one.
-	caseDepth int
-	caseLast  string
+	// cases holds, for every CASE without its END, the last of CASE, WHEN,
+	// THEN, ELSE met inside it; the innermost is last.
+	cases []string
+	// between counts BETWEEN without the AND that belongs to it.
+	between int
+}
+
+// caseLast is the last of CASE, WHEN, THEN, ELSE in the innermost open CASE,
+// empty outside one.
+func (inst kwState) caseLast() string {
+	if n := len(inst.cases); n > 0 {
+		return inst.cases[n-1]
+	}
+	return ""
+}
+
+// kwTailWords are the keywords that end an item without being an operand:
+// what a later clause may follow directly.
+var kwTailWords = wordSet("ASC", "ASCENDING", "DESC", "DESCENDING", "FIRST", "LAST", "FINAL",
+	"TOTALS", "ROLLUP", "CUBE", "TIES", "FILL", "ALL")
+
+// ends reports whether a clause may start after the token.
+func (inst kwTok) ends() bool {
+	if inst.ender() || inst.up == "*" {
+		return true
+	}
+	_, tail := kwTailWords[inst.up]
+	return tail && inst.keyword()
 }
 
 func isSetOp(toks []kwTok, i int, cur clauseE) bool {
@@ -311,26 +423,31 @@ func (inst *kwState) run(toks []kwTok, top bool) {
 		if !t.keyword() {
 			continue
 		}
-		prev := ""
+		var before kwTok
 		if i > 0 {
-			prev = toks[i-1].up
+			before = toks[i-1]
 		}
+		prev := before.up
 		if isSetOp(toks, i, inst.clause) {
 			*inst = kwState{}
 			continue
 		}
 		switch t.up {
 		case "CASE":
-			inst.caseDepth++
-			inst.caseLast = "CASE"
+			inst.cases = append(inst.cases, "CASE")
 		case "END":
-			if inst.caseDepth > 0 {
-				inst.caseDepth--
-				inst.caseLast = ""
+			if n := len(inst.cases); n > 0 {
+				inst.cases = inst.cases[:n-1]
 			}
 		case "WHEN", "THEN", "ELSE":
-			if inst.caseDepth > 0 {
-				inst.caseLast = t.up
+			if n := len(inst.cases); n > 0 {
+				inst.cases[n-1] = t.up
+			}
+		case "BETWEEN":
+			inst.between++
+		case "AND":
+			if inst.between > 0 {
+				inst.between--
 			}
 		case "WITH":
 			if inst.clause == clauseNone {
@@ -349,7 +466,8 @@ func (inst *kwState) run(toks []kwTok, top bool) {
 			case prev == "ARRAY" && inst.clause >= clauseSelect && inst.clause <= clauseArrayJoin:
 				inst.clause = clauseArrayJoin
 			case inst.clause == clauseFrom:
-				inst.fromSub, inst.join = 't', true
+				// A cross join takes no condition.
+				inst.fromSub, inst.join = 't', prev != "CROSS"
 			}
 		case "ON":
 			if inst.clause == clauseFrom && inst.join {
@@ -380,7 +498,9 @@ func (inst *kwState) run(toks []kwTok, top bool) {
 		case "SETTINGS":
 			inst.advance(clauseSettings)
 		case "FORMAT":
-			if top && inst.clause >= clauseSelect && (i+1 >= len(toks) || toks[i+1].up != "(") {
+			// A column may be called format; the clause starts only where an
+			// item has ended.
+			if top && inst.clause >= clauseSelect && before.ends() {
 				inst.clause = clauseFormat
 			}
 		}
@@ -525,7 +645,7 @@ func (inst kwState) siteClause() string {
 // operandWords are the keywords that may open an operand here: none where the
 // operand is a table, a number or a setting.
 func operandWords(st kwState, query bool) []string {
-	if !query || st.caseDepth > 0 {
+	if !query || len(st.cases) > 0 {
 		return kwOperandOpen
 	}
 	switch st.clause {
@@ -573,11 +693,118 @@ func keywordSite(req Request) (ks kwSite) {
 		st.run(lv.before, false)
 		st.clause = clauseNone
 	}
-	ks.pos, ks.words = classify(lv, st, query)
+	ks.pos, ks.words = classify(lv, st, query, &ks.own)
+	if ks.pos == kwAfterOperand && len(lv.after) > 0 {
+		ks.words, ks.own = fitBefore(ks.words, ks.own, lv.after[0])
+	}
 	return
 }
 
-func classify(lv kwLevel, st kwState, query bool) (pos kwPosE, words []string) {
+// fitBefore narrows what may follow an operand to what also fits in front of
+// the token already written after the caret.
+//
+// Before a word that opens something of its own — a clause, a join — nothing
+// is narrowed: [nextClause] has bounded the clauses already. Ahead of an
+// operand everything that takes one on its right still fits, the next clause
+// included: `SELECT a |t` is where FROM is missing. Ahead of a comma only
+// what ends an item fits, and ahead of an operator nothing does.
+func fitBefore(words []string, own bool, next kwTok) (out []string, ownOut bool) {
+	_, operator := kwOperatorWords[next.up]
+	switch {
+	case next.keyword() && !operator:
+		// The word after the caret is not offered in front of itself.
+		for _, w := range words {
+			if first, _, _ := strings.Cut(w, " "); first != next.up {
+				out = append(out, w)
+			}
+		}
+		return out, own
+	case next.keyword():
+	case next.up == ",":
+		for _, w := range words {
+			if _, fits := kwItemTail[w]; fits {
+				out = append(out, w)
+			}
+		}
+		return out, own
+	case next.ender() || next.word:
+		for _, w := range words {
+			if _, postfix := kwPostfix[w]; !postfix {
+				out = append(out, w)
+			}
+		}
+	}
+	return out, false
+}
+
+// kwIs reports whether the token is the given word: as a keyword where the
+// walk knows the word as one, as any word otherwise (`TO`, `STEP`). "," asks
+// for a comma.
+func kwIs(t kwTok, w string) bool {
+	if t.up != w {
+		return false
+	}
+	if w == "," {
+		return true
+	}
+	if _, known := kwKnown[w]; known {
+		return t.keyword()
+	}
+	return t.word
+}
+
+// kwSince is the tail of toks behind the last token that is one of the given
+// words; all of toks when none is.
+func kwSince(toks []kwTok, words ...string) []kwTok {
+	for i := len(toks) - 1; i >= 0; i-- {
+		for _, w := range words {
+			if kwIs(toks[i], w) {
+				return toks[i+1:]
+			}
+		}
+	}
+	return toks
+}
+
+// kwHas reports whether word stands among toks.
+func kwHas(toks []kwTok, word string) bool {
+	return slices.ContainsFunc(toks, func(t kwTok) bool { return kwIs(t, word) })
+}
+
+// classifyWindow answers inside the parentheses of an OVER: a window's
+// definition, which is not a query and has two clauses of its own.
+func classifyWindow(lv kwLevel) (pos kwPosE, words []string) {
+	b := lv.before
+	if len(b) == 0 {
+		return kwStart, []string{"PARTITION BY", "ORDER BY"}
+	}
+	p := b[len(b)-1]
+	switch {
+	case p.keyword() && (p.up == "PARTITION" || p.up == "ORDER"):
+		return kwPartner, []string{"BY"}
+	case p.keyword() && p.up == "BY", p.up == ",":
+		return kwOperand, kwOperandOpen
+	case p.keyword() && (p.up == "ASC" || p.up == "DESC"):
+		return kwAfterOperand, nil
+	case p.ender():
+		switch {
+		case kwHas(b, "ORDER"):
+			return kwAfterOperand, append([]string{"ASC", "DESC"}, kwOperators...)
+		case kwHas(b, "PARTITION"):
+			return kwAfterOperand, append([]string{"ORDER BY"}, kwOperators...)
+		}
+		// A name alone is the window this one is based on.
+		return kwAfterOperand, []string{"PARTITION BY", "ORDER BY"}
+	case !p.word:
+		return kwOperand, kwOperandOpen
+	}
+	return
+}
+
+func classify(lv kwLevel, st kwState, query bool, own *bool) (pos kwPosE, words []string) {
+	if !lv.top && lv.opener.keyword() && lv.opener.up == "OVER" {
+		return classifyWindow(lv)
+	}
 	if len(lv.before) == 0 {
 		switch {
 		case lv.top:
@@ -598,6 +825,32 @@ func classify(lv kwLevel, st kwState, query bool) (pos kwPosE, words []string) {
 	if len(lv.before) > 1 {
 		pp = lv.before[len(lv.before)-2]
 	}
+	if p.keyword() {
+		// Words that are keywords in one clause and names in the others.
+		source := query && st.clause == clauseFrom && st.fromSub == 't'
+		switch p.up {
+		case "SAMPLE", "FINAL":
+			if !source {
+				p.cat = highlight.CatIdentifier
+			}
+		case "OFFSET":
+			if !source && !(query && st.clause == clauseLimit) {
+				p.cat = highlight.CatIdentifier
+			}
+		case "TOTALS", "ROLLUP", "CUBE":
+			if !query || st.clause != clauseGroupBy {
+				p.cat = highlight.CatIdentifier
+			}
+		case "FILL":
+			if !query || st.clause != clauseOrderBy {
+				p.cat = highlight.CatIdentifier
+			}
+		case "TIES":
+			if !query || st.clause != clauseLimit {
+				p.cat = highlight.CatIdentifier
+			}
+		}
+	}
 	operand := operandWords(st, query)
 
 	switch {
@@ -607,11 +860,13 @@ func classify(lv kwLevel, st kwState, query bool) (pos kwPosE, words []string) {
 		// A star where an operand is expected is the column star, and ends
 		// one; anywhere else it multiplies.
 		if len(lv.before) == 1 || !pp.ender() {
-			return afterOperand(lv, st, query, p, pp)
+			return afterOperand(lv, st, query, p, pp, own)
 		}
 		return kwOperand, operand
 	case p.ender():
-		return afterOperand(lv, st, query, p, pp)
+		return afterOperand(lv, st, query, p, pp, own)
+	case p.up == "=" && query && st.clause == clauseSettings:
+		return kwValue, nil
 	case !p.word:
 		return kwOperand, operand
 	case !p.keyword():
@@ -646,6 +901,8 @@ func classify(lv kwLevel, st kwState, query bool) (pos kwPosE, words []string) {
 	case "FROM", "JOIN", "ON", "USING", "PREWHERE", "WHERE", "HAVING", "BY",
 		"AND", "OR", "IN", "LIKE", "ILIKE", "BETWEEN", "WHEN", "THEN", "ELSE", "CASE":
 		return kwOperand, operand
+	case "SAMPLE", "OFFSET":
+		return kwValue, nil
 	case "NOT":
 		switch {
 		case pp.keyword() && pp.up == "IS":
@@ -700,16 +957,25 @@ func classify(lv kwLevel, st kwState, query bool) (pos kwPosE, words []string) {
 		return kwName, nil
 	case "ASC", "ASCENDING", "DESC", "DESCENDING", "FIRST", "LAST", "FINAL",
 		"TOTALS", "ROLLUP", "CUBE", "TIES", "FILL":
-		return afterOperand(lv, st, query, p, pp)
+		return afterOperand(lv, st, query, p, pp, own)
 	}
 	return
 }
 
-// afterOperand lists what may follow an operand that has just ended.
-func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kwPosE, words []string) {
+// afterOperand lists what may follow an operand that has just ended. own is
+// set where a bare name — an alias without AS — may follow as well.
+func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok, own *bool) (pos kwPosE, words []string) {
 	pos = kwAfterOperand
-	if st.caseDepth > 0 {
-		switch st.caseLast {
+	if st.between > 0 {
+		// The bound of a BETWEEN: its AND, and nothing else until that.
+		return pos, []string{"AND"}
+	}
+	interval := func(t kwTok) bool { return kwIs(t, "INTERVAL") }
+	if interval(pp) && p.cat != highlight.CatStringLit {
+		return kwPartner, kwUnits
+	}
+	if len(st.cases) > 0 {
+		switch st.caseLast() {
 		case "CASE":
 			words = []string{"WHEN"}
 		case "WHEN":
@@ -727,16 +993,30 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 	}
 	next := nextClause(lv.after, st.clause, lv.top)
 	later := laterClauses(st.clause, next, lv.top)
-	// A name straight after an operand, or after AS, is that operand's alias.
+	// A name straight after an operand, or after AS, is that operand's alias;
+	// the unit of an interval is not.
+	unit := len(lv.before) > 2 && interval(lv.before[len(lv.before)-3])
 	aliased := (pp.keyword() && pp.up == "AS") ||
-		(p.word && !p.keyword() && pp.ender() && pp.up != "*")
+		(p.word && !p.keyword() && pp.ender() && pp.up != "*" && !unit)
 	// A word that belongs to the clause's own tail, like an alias, has its
 	// operand's operators behind it; a column star takes none.
 	tail := aliased || (p.keyword() && !p.ender()) || p.up == "*"
+	// last is the token before the caret where it is a keyword: a column may
+	// be called `first` or `totals`.
+	last := ""
+	if p.keyword() {
+		last = p.up
+	}
 	add := func(ws ...string) { words = append(words, ws...) }
 	ops := func() {
 		if !tail {
 			add(kwOperators...)
+		}
+	}
+	alias := func() {
+		if !tail {
+			add("AS")
+			*own = true
 		}
 	}
 	switch st.clause {
@@ -749,9 +1029,7 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 			ops()
 		}
 	case clauseSelect:
-		if !tail {
-			add("AS")
-		}
+		alias()
 		ops()
 		add(later...)
 	case clauseFrom:
@@ -759,13 +1037,19 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 		case 'o':
 			ops()
 		case 't':
-			if !tail {
-				add("AS")
+			// One source: its alias, then FINAL, then SAMPLE, in that order.
+			ref := kwSince(lv.before, "FROM", "JOIN", ",")
+			switch {
+			case kwHas(ref, "SAMPLE"):
+				if !kwHas(ref, "OFFSET") {
+					add("OFFSET")
+				}
+			case kwHas(ref, "FINAL"):
+				add("SAMPLE")
+			default:
+				alias()
+				add("FINAL", "SAMPLE")
 			}
-			if p.up != "FINAL" {
-				add("FINAL")
-			}
-			add("SAMPLE")
 			if st.join {
 				add("ON", "USING")
 			}
@@ -775,9 +1059,7 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 			add(later...)
 		}
 	case clauseArrayJoin:
-		if !tail {
-			add("AS")
-		}
+		alias()
 		ops()
 		add(later...)
 	case clausePrewhere, clauseWhere, clauseHaving, clauseLimitBy:
@@ -785,7 +1067,7 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 		add(later...)
 	case clauseGroupBy:
 		ops()
-		switch p.up {
+		switch last {
 		case "TOTALS":
 		case "ROLLUP", "CUBE":
 			add("WITH TOTALS")
@@ -794,9 +1076,27 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 		}
 		add(later...)
 	case clauseOrderBy:
+		item := kwSince(lv.before, "BY", ",")
+		if kwHas(item, "FILL") {
+			// The item is being filled: its bounds and step, in their order.
+			fill := kwSince(item, "FILL")
+			if kwIs(p, "TO") || kwIs(p, "STEP") {
+				return kwOperand, kwOperandOpen
+			}
+			switch {
+			case kwHas(fill, "STEP"):
+			case kwHas(fill, "TO"):
+				add("STEP")
+			case kwHas(fill, "FROM"):
+				add("TO", "STEP")
+			default:
+				add("FROM", "TO", "STEP")
+			}
+			add(later...)
+			return
+		}
 		ops()
-		switch p.up {
-		case "FILL":
+		switch last {
 		case "FIRST", "LAST":
 			add("WITH FILL")
 		case "ASC", "ASCENDING", "DESC", "DESCENDING":
@@ -806,7 +1106,12 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 		}
 		add(later...)
 	case clauseLimit:
-		if p.up != "TIES" {
+		lim := kwSince(lv.before, "LIMIT")
+		switch {
+		case last == "TIES":
+		case kwHas(lim, "OFFSET"), kwHas(lim, ","):
+			// The offset is written, one way or the other.
+		default:
 			if !st.limitBy {
 				add("BY")
 			}
@@ -814,7 +1119,13 @@ func afterOperand(lv kwLevel, st kwState, query bool, p kwTok, pp kwTok) (pos kw
 		}
 		add(later...)
 	case clauseSettings:
-		add(later...)
+		// Behind a setting's name comes its `=`, which is no keyword; behind
+		// its value the query may go on.
+		if pp.up == "=" {
+			add(later...)
+		}
+	case clauseFormat:
+		// The format is named; nothing follows it here.
 	default:
 		pos = kwNowhere
 	}

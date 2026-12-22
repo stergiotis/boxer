@@ -288,20 +288,26 @@ func TestCompletionPaneEditIsAppliedOnce(t *testing.T) {
 	app.editor.SetCaretForTest(uint64(len(app.sql)))
 	f, _ := app.sqlEditorFrame(4, "")
 	res := app.editor.Bind(f)
-	app.completion.resultKey.buffer = res.Buffer
+	app.refreshCompletion(res)
 
 	edit := sqlcomplete.Edit{Range: highlight.Range{Start: 7, Stop: 10}, Text: "total", Caret: 12}
-	app.completion.paneEdit, app.completion.paneEditOk = edit, true
+	app.completion.paneEdit, app.completion.paneEditFor, app.completion.paneEditOk = edit, res.Buffer, true
 	require.True(t, app.advanceCompletion(res))
 	assert.Equal(t, "SELECT total", app.sql)
 	assert.False(t, app.completion.paneEditOk)
 
-	// The buffer moved on between the click and the render: nothing is done.
-	app.completion.paneEdit, app.completion.paneEditOk = edit, true
-	app.completion.resultKey.buffer = "SELECT something else"
+	// The buffer moved on between the click and the render — an operation
+	// set it, say: nothing is done. The frame runs in the order the renderer
+	// runs it, so the answer is already this buffer's when the edit is
+	// looked at; what refuses it is the buffer the row was clicked for.
+	app.completion.paneEdit, app.completion.paneEditFor, app.completion.paneEditOk = edit, "SELECT tot", true
+	app.sql = "SELECT 1 + 2"
 	f, _ = app.sqlEditorFrame(4, "")
-	assert.False(t, app.advanceCompletion(app.editor.Bind(f)))
-	assert.Equal(t, "SELECT total", app.sql)
+	res = app.editor.Bind(f)
+	app.refreshCompletion(res)
+	assert.False(t, app.advanceCompletion(res))
+	assert.Equal(t, "SELECT 1 + 2", app.sql)
+	assert.False(t, app.completion.paneEditOk)
 }
 
 // TestCompareFoldMatchesLoweringBothSides pins the claim compareFold is written

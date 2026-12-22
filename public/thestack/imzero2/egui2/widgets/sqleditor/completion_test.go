@@ -21,8 +21,10 @@ type listHarness struct {
 	buf     string
 	caret   int
 	focused bool
-	cp      *Completion
-	eng     *sqlcomplete.Engine
+	// offscreen stands for a caret scrolled out of the editor's view.
+	offscreen bool
+	cp        *Completion
+	eng       *sqlcomplete.Engine
 }
 
 func newListHarness(t *testing.T) *listHarness {
@@ -62,20 +64,24 @@ func newListHarness(t *testing.T) *listHarness {
 	return h
 }
 
-func (h *listHarness) update(keys []c.CapturedKey, tab bool) CompletionEvents {
+func (h *listHarness) update(keys []c.CapturedKey, tab bool) (ev CompletionEvents) {
 	site := highlight.SiteAtIn(h.buf, h.caret)
-	return h.cp.Update(CompletionInput{
+	ev = h.cp.Update(CompletionInput{
 		Editor:  Result{Buffer: h.buf, Caret: h.caret, Keys: keys, TabPressed: tab},
 		Result:  h.eng.Complete(sqlcomplete.Request{Site: site, Statement: h.buf, Caret: h.caret}),
 		Focused: h.focused,
 	})
+	// What Render finds where there is a host and the caret is scrolled out
+	// of the editor's view.
+	h.cp.hidden = h.cp.open && h.offscreen
+	return
 }
 
 // frame is one frame: last frame's keys, and the edit an accept reports
 // applied the way [Editor.Replace] applies it.
 func (h *listHarness) frame(keys ...c.CapturedKey) (ev CompletionEvents) {
 	ev = h.update(keys, false)
-	if ev.Accepted {
+	if ev.Accepted || ev.LineBreak {
 		h.buf = ev.Edit.Apply(h.buf)
 		h.caret = ev.Edit.Caret
 		h.update(nil, false)
@@ -294,16 +300,138 @@ func TestListClosesWhenTheCaretLeavesTheToken(t *testing.T) {
 	assert.False(t, h.cp.Open())
 }
 
-func TestListIgnoresAKeyForABufferThatMovedOn(t *testing.T) {
+// A key is for the buffer as it is when the key arrives: a letter and the Tab
+// behind it can come in one frame, and the Tab then takes the best match of
+// what the letter made.
+func TestListKeyAppliesToThePresentBuffer(t *testing.T) {
 	h := newListHarness(t)
 	h.typ("SELECT to")
 	require.True(t, h.cp.Open())
-	// The key was pressed against `to`; by the time it arrives the buffer
-	// holds something else.
-	h.buf = "SELECT to FROM events"
+	assert.Equal(t, "total", h.selected())
+	h.buf, h.caret = "SELECT tod", len("SELECT tod")
+	require.True(t, h.tab().Accepted)
+	assert.Equal(t, "SELECT today(", h.buf, "not the `total` that was selected when the Tab was pressed")
+
+	// Where the letter closed the list, the Tab has nothing to accept and
+	// the Enter is a line break.
+	h = newListHarness(t)
+	h.typ("SELECT to")
+	require.True(t, h.cp.Open())
+	h.buf, h.caret = "SELECT tox", len("SELECT tox")
+	ev := h.tab()
+	assert.False(t, ev.Accepted)
+	assert.Equal(t, "SELECT tox", h.buf)
+
+	h = newListHarness(t)
+	h.typ("SELECT to")
+	h.buf, h.caret = "SELECT tox", len("SELECT tox")
+	ev = h.frame(key(keycodes.Enter))
+	assert.False(t, ev.Accepted)
+	assert.True(t, ev.LineBreak)
+	assert.Equal(t, "SELECT tox\n", h.buf)
+	assert.Equal(t, len(h.buf), h.caret)
+}
+
+// The mask that took an Enter is a frame older than the key. Where the
+// letter typed in between made the token the candidate itself, the Enter is
+// the line break it would have been had the mask kept up.
+func TestListEnterIsRecheckedWhenItArrives(t *testing.T) {
+	h := newListHarness(t)
+	h.typ("SELECT a FROM events e WHER")
+	require.True(t, h.cp.Open())
+	assert.Equal(t, "WHERE", h.selected())
+	require.True(t, h.cp.Capture().Keys.Has(keycodes.Enter))
+	h.buf += "E"
+	h.caret++
 	ev := h.frame(key(keycodes.Enter))
 	assert.False(t, ev.Accepted)
-	assert.Equal(t, "SELECT to FROM events", h.buf)
+	assert.True(t, ev.LineBreak)
+	assert.Equal(t, "SELECT a FROM events e WHERE\n", h.buf)
+
+	// A fully typed keyword in the other case is written too.
+	h = newListHarness(t)
+	h.typ("SELECT a FROM events e where")
+	require.True(t, h.cp.Open())
+	assert.False(t, h.cp.Capture().Keys.Has(keycodes.Enter))
+	assert.True(t, h.cp.Capture().Tab)
+}
+
+// Where what is typed may be a name of the person's own — an alias behind a
+// table — Enter stays a line break until they choose (ADR-0432 §SD4).
+func TestListEnterLeavesANameOfYourOwn(t *testing.T) {
+	h := newListHarness(t)
+	h.typ("SELECT a FROM parts p")
+	require.True(t, h.cp.Open())
+	assert.Equal(t, "PREWHERE", h.selected())
+	cap := h.cp.Capture()
+	assert.False(t, cap.Keys.Has(keycodes.Enter), "p may be the table's alias")
+	assert.True(t, cap.Tab)
+	h.frame(key(keycodes.ArrowDown))
+	h.frame(key(keycodes.ArrowUp))
+	assert.True(t, h.cp.Capture().Keys.Has(keycodes.Enter), "a moved selection is a choice")
+
+	// Behind the alias a word can only be a keyword.
+	h = newListHarness(t)
+	h.typ("SELECT a FROM parts p wh")
+	require.True(t, h.cp.Open())
+	assert.True(t, h.cp.Capture().Keys.Has(keycodes.Enter))
+	require.True(t, h.frame(key(keycodes.Enter)).Accepted)
+	assert.Equal(t, "SELECT a FROM parts p WHERE ", h.buf)
+}
+
+func TestListDoesNotOpenOnADeletion(t *testing.T) {
+	h := newListHarness(t)
+	h.typ("SELECT a FROM x")
+	require.False(t, h.cp.Open(), "no table starts with x")
+	h.buf, h.caret = "SELECT a FROM ", len("SELECT a FROM ")
+	h.frame()
+	assert.False(t, h.cp.Open(), "the closed set behind FROM is offered on typing, not on erasing")
+	h.typ("e")
+	assert.True(t, h.cp.Open())
+}
+
+// A buffer that grows from elsewhere — an operation, a snippet placed away
+// from the caret — is not the person typing.
+func TestListDoesNotOpenOnAnEditFromElsewhere(t *testing.T) {
+	h := newListHarness(t)
+	h.buf, h.caret = "SELECT a FROM ", len("SELECT a FROM ")
+	h.frame()
+	h.buf = "SELECT a, b FROM "
+	h.caret = len(h.buf)
+	h.frame()
+	assert.False(t, h.cp.Open())
+}
+
+// A dismissal is for the token it was made on. Erased and written anew, the
+// token is another one.
+func TestListDismissalEndsWithItsToken(t *testing.T) {
+	h := newListHarness(t)
+	h.typ("SELECT to")
+	require.True(t, h.cp.Open())
+	h.frame(key(keycodes.Escape))
+	require.False(t, h.cp.Open())
+	h.typ("d")
+	require.False(t, h.cp.Open(), "dismissed for the token")
+	for len(h.buf) > len("SELECT ") {
+		h.buf = h.buf[:len(h.buf)-1]
+		h.caret = len(h.buf)
+		h.frame()
+	}
+	require.False(t, h.cp.Open())
+	h.typ("ts")
+	assert.True(t, h.cp.Open(), "a new word at the same place is a new token")
+}
+
+func TestListOffScreenTakesNoKeys(t *testing.T) {
+	h := newListHarness(t)
+	h.typ("SELECT to")
+	require.True(t, h.cp.Capture().Tab)
+	h.offscreen = true
+	h.frame()
+	cap := h.cp.Capture()
+	assert.False(t, cap.Tab)
+	assert.Zero(t, cap.Keys)
+	assert.True(t, cap.Chords.Has(keycodes.Space))
 }
 
 func TestListHandsBackAChordItDoesNotOwn(t *testing.T) {
