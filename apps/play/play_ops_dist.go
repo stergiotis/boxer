@@ -135,7 +135,7 @@ func (inst *PlayApp) distView() (v distOpsView) {
 			haveHist: d.haveHist, truncated: d.truncated}
 		inst.paneViews.distGen = d.foldGen
 	}
-	return distOpsView{fold: inst.paneViews.dist, view: d.view, selected: d.selected}
+	return distOpsView{fold: inst.paneViews.dist, view: d.drawnView(), selected: d.selected}
 }
 
 // distViewAvailability is which views a fold admits, by the pane's rules.

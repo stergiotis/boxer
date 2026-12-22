@@ -363,7 +363,7 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	}
 	// One view is drawn at a time, so all four take the same box.
 	h := inst.plotHeight()
-	switch inst.view {
+	switch inst.drawnView() {
 	case 1:
 		inst.renderShift(w, h)
 	case 2:
@@ -373,6 +373,16 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	default:
 		inst.renderEcdf(w, h)
 	}
+}
+
+// drawnView is the chosen view, or the ECDF while the fold does not admit
+// that one. The choice itself is kept, so it is back with the next result
+// that admits it.
+func (inst *DistDriver) drawnView() (view int) {
+	if len(inst.series) > 0 && !distViewAvailability(len(inst.series), inst.sharedGrid, inst.haveHist)[inst.view].Available {
+		return 0
+	}
+	return inst.view
 }
 
 // plotHeight is the plot box's height: the preferred one, or the pane when the
@@ -394,12 +404,13 @@ func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 		name string
 		ok   bool
 	}{{"ECDF", true}, {"Shift", shiftOK}, {"Boxen", true}, {"Histogram", inst.haveHist}}
+	drawn := inst.drawnView()
 	for range c.HorizontalTop().KeepIter() {
 		for i, v := range views {
 			if !v.ok {
 				continue
 			}
-			sel := inst.view == i
+			sel := drawn == i
 			if c.Button(inst.ids.PrepareSeq(uint64(0xd150+i)), c.Atoms().Text(v.name).Keep()).
 				Selected(sel).FrameWhenInactive(false).Frame(true).SendResp().HasPrimaryClicked() {
 				// Through set_dist_options (ADR-0270 §SD6).

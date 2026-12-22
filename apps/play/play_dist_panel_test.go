@@ -196,3 +196,38 @@ func TestDistPlotHeightNeverExceedsPane(t *testing.T) {
 			"a %vpt pane must not drive the box under implot's minimum", pane)
 	}
 }
+
+// A view kept from an earlier result is drawn only while the present one
+// admits it. The Shift view reads every series at the baseline's grid
+// positions, so on differing grids it indexed past the end.
+func TestDistDrawnViewFollowsTheFold(t *testing.T) {
+	schema := distTestSchema()
+	k, reason := resolveDistColumns(schema)
+	require.Empty(t, reason)
+	fold := func(d *DistDriver, at int64, ps ...[]float64) {
+		labels, ns := make([]string, len(ps)), make([]uint64, len(ps))
+		for i := range ps {
+			labels[i], ns[i] = string(rune('a'+i)), 100
+		}
+		d.noteExecuted(time.Unix(at, 0))
+		d.rebuild(distTestRecord(t, schema, labels, ns, ps, ps), schema, k)
+		require.Empty(t, d.foldErr)
+	}
+	narrow, wide := []float64{0.25, 0.75}, []float64{0.1, 0.25, 0.5, 0.75, 0.9}
+
+	d := NewDistDriver(c.NewWidgetIdStack())
+	shift, hist := distViewNames[1], distViewNames[3]
+	require.NoError(t, d.setOptions(SetDistOptionsArgs{View: &shift}), "kept before anything folds")
+
+	fold(d, 1, narrow, wide)
+	assert.Equal(t, 0, d.drawnView(), "differing grids")
+	fold(d, 2, wide)
+	assert.Equal(t, 0, d.drawnView(), "one series")
+	fold(d, 3, wide, wide)
+	assert.Equal(t, 1, d.drawnView(), "the chosen view is back with a result that admits it")
+
+	d = NewDistDriver(c.NewWidgetIdStack())
+	require.NoError(t, d.setOptions(SetDistOptionsArgs{View: &hist}))
+	fold(d, 1, wide, wide)
+	assert.Equal(t, 0, d.drawnView(), "no histogram columns")
+}
