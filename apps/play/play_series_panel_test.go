@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/stergiotis/boxer/public/analytics/timeseries/mssmooth"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -281,20 +284,20 @@ func TestEnvelopeKeepsEndpoints(t *testing.T) {
 // carries no samples.
 func TestSeriesSegmentsBreakAtNullsAndGaps(t *testing.T) {
 	valid := []bool{true, true, true, true, true, true}
-	assert.Equal(t, []seriesSegment{{0, 6}}, buildSeriesSegments(valid, nil),
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 6}}, buildSeriesSegments(valid, nil),
 		"a clean lane is one run")
 
-	assert.Equal(t, []seriesSegment{{0, 2}, {3, 6}},
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 2}, {lo: 3, hi: 6}},
 		buildSeriesSegments([]bool{true, true, false, true, true, true}, nil),
 		"a null breaks the line rather than being interpolated across")
 
-	assert.Equal(t, []seriesSegment{{0, 3}, {3, 6}}, buildSeriesSegments(valid, []int{3}),
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 3}, {lo: 3, hi: 6}}, buildSeriesSegments(valid, []int{3}),
 		"a grid gap breaks it too, so the draw never spans the hole")
 
 	assert.Empty(t, buildSeriesSegments([]bool{false, false}, nil))
 
 	// A break landing on a null must not emit an empty run.
-	assert.Equal(t, []seriesSegment{{0, 2}, {3, 5}},
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 2}, {lo: 3, hi: 5}},
 		buildSeriesSegments([]bool{true, true, false, true, true}, []int{2}))
 }
 
@@ -409,4 +412,54 @@ func TestSeriesPlotHeightsSplitThePane(t *testing.T) {
 		seriesH, _ = d.plotHeights()
 		assert.GreaterOrEqualf(t, seriesH, seriesPlotMinH, "lone box, %vpt pane", pane)
 	}
+}
+
+// Thinning is for drawing. The curve that is thinned is the smoothed full
+// series, so the smoothing does not depend on the zoom or the pane's width.
+func TestSeriesIsSmoothedBeforeItIsThinned(t *testing.T) {
+	const n = 20_000
+	d := NewSeriesDriver(c.NewWidgetIdStack(), nil)
+	d.smooth.On = true
+	vals, valid := make([]float64, n), make([]bool, n)
+	d.t = make([]float64, n)
+	for i := range n {
+		d.t[i], valid[i] = float64(i), true
+		vals[i] = math.Sin(float64(i)/900) + 0.4*math.Sin(float64(i)*2.1)
+		if i%97 == 0 {
+			vals[i] += 5 // spikes on one side: the extremes are no fair sample
+		}
+	}
+	d.lanes = []seriesLane{{label: "v", vals: vals, valid: valid, segs: buildSeriesSegments(valid, nil)}}
+	kernel, err := mssmooth.NewKernel(4, d.smooth.HalfWidth())
+	require.NoError(t, err)
+	want, err := kernel.Smooth(vals, nil)
+	require.NoError(t, err)
+
+	for _, view := range [][2]float64{{0, n}, {4000, 9000}, {500, 18_000}} {
+		for _, width := range []int{300, 800} {
+			l := d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run {
+				r.T, r.V = envelopeDecimate(r.T, r.V, view[0], view[1], width)
+				return r
+			})
+			require.Less(t, len(l.Raw.T), n)
+			require.Less(t, len(l.Settled.T), n)
+			for _, r := range []trendsmooth.Run{l.Settled, l.Edge} {
+				require.NotEmpty(t, r.T)
+				for i, at := range r.T {
+					require.Equal(t, want[int(at)], r.V[i], "view %v width %d: at %v", view, width, at)
+				}
+			}
+			m := float64(d.smooth.HalfWidth())
+			assert.Equal(t, n-m-1, l.Edge.T[0], "the tail is the trailing half-width, wherever the view ends")
+			assert.Equal(t, l.Edge.T[0], l.Settled.T[len(l.Settled.T)-1], "the two parts meet")
+		}
+	}
+
+	// Another half-width is another curve; off is none.
+	before := d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r })
+	d.smooth.SetHalfWidth(d.smooth.HalfWidth() + 8)
+	after := d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r })
+	assert.NotEqual(t, before.Settled.V[n/2], after.Settled.V[n/2])
+	d.smooth.On = false
+	assert.Empty(t, d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r }).Settled.V)
 }

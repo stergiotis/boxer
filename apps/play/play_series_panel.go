@@ -181,6 +181,12 @@ type seriesLane struct {
 // seriesSegment is a half-open [lo, hi) run of samples.
 type seriesSegment struct {
 	lo, hi int
+	// smoothed is the whole run through the kernel of half-width smoothedAt,
+	// nil when the smoother declined it. It is kept until the half-width
+	// changes or the result is folded again: a run can be as long as the
+	// result, and only what is drawn of it depends on the frame.
+	smoothed   []float64
+	smoothedAt int32
 }
 
 // SeriesDriver owns the Series tab state: the folded series, its cache key,
@@ -839,30 +845,58 @@ func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit S
 		if _, _, pw, _, ok := p.PlotAreaPrev(); ok && pw > 1 {
 			areaW = int(pw)
 		}
+		thin := func(r trendsmooth.Run) trendsmooth.Run { return r }
+		if inst.decimate && haveRange {
+			thin = func(r trendsmooth.Run) trendsmooth.Run {
+				r.T, r.V = envelopeDecimate(r.T, r.V, xMin, xMax, areaW)
+				return r
+			}
+		}
 		for li := range inst.lanes {
 			lane := &inst.lanes[li]
 			cl := color.Hex(styletokens.QualitativeCycle(li).AsHex())
-			for _, s := range lane.segs {
-				ts, vs := inst.t[s.lo:s.hi], lane.vals[s.lo:s.hi]
-				inst.sourced += len(ts)
-				if inst.decimate && haveRange {
-					ts, vs = envelopeDecimate(ts, vs, xMin, xMax, areaW)
-				}
-				inst.drawn += len(ts)
-				// Only the run that ends the series carries a live edge: it
-				// is the only place the smoother's boundary extrapolation
-				// meets data that has not arrived yet.
-				if s.hi == len(inst.t) {
-					inst.smooth.LineWithEdge(p, lane.label, ts, vs, cl, 1.6)
-					continue
-				}
-				inst.smooth.Line(p, lane.label, ts, vs, cl, 1.6)
+			for si, s := range lane.segs {
+				l := inst.laneLayers(lane, si, thin)
+				inst.sourced += s.hi - s.lo
+				inst.drawn += len(l.Raw.T)
+				inst.smooth.DrawLayers(p, lane.label, l, cl, 1.6)
 			}
 		}
 		if x, _, ok := p.Clicked(); ok {
 			inst.publishNearest(x, k, emit)
 		}
 	}
+}
+
+// laneLayers is what is drawn of one run: the raw values and, with smoothing
+// on, the smoothed curve, each reduced by thin. The full run is smoothed and
+// the result thinned, never the reverse (see [trendsmooth.Layers]).
+//
+// Only the run that ends the series carries a live edge: it is the only place
+// the smoother's boundary extrapolation meets data that has not arrived yet.
+func (inst *SeriesDriver) laneLayers(lane *seriesLane, si int, thin func(r trendsmooth.Run) trendsmooth.Run) (l trendsmooth.Layers) {
+	s := &lane.segs[si]
+	ts, vs := inst.t[s.lo:s.hi], lane.vals[s.lo:s.hi]
+	l.Raw = thin(trendsmooth.Run{T: ts, V: vs})
+	if !inst.smooth.On {
+		return
+	}
+	if hw := inst.smooth.HalfWidth(); s.smoothedAt != hw {
+		s.smoothed, _ = inst.smooth.Smoothed(vs, nil)
+		s.smoothedAt = hw
+	}
+	if len(s.smoothed) == 0 {
+		return
+	}
+	settled, edge := trendsmooth.Run{T: ts, V: s.smoothed}, trendsmooth.Run{}
+	if s.hi == len(inst.t) {
+		settled, edge = inst.smooth.SplitEdge(settled)
+	}
+	l.Settled = thin(settled)
+	if len(edge.V) > 0 {
+		l.Edge = thin(edge)
+	}
+	return
 }
 
 // publishNearest maps a click in plot space back to a RESULT ROW and writes

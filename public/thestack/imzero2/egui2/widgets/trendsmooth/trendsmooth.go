@@ -177,20 +177,11 @@ func Render(in Input) (res Result) {
 // cl must be a literal color: the faint underlay is derived from its
 // [color.Color.Literal] value.
 func (inst *State) Line(p *implot.Plot, label string, t []float64, vals []float64, cl color.Color, weight float32) {
-	if inst.On {
-		if k := inst.ensureKernel(); k != nil {
-			smoothed, err := k.Smooth(vals, inst.buf(len(vals)))
-			if err == nil {
-				p.SetNextColor(cl.Literal()&^uint32(0xff) | faintAlpha).SetNextWeight(1.0)
-				p.Line(label, t, vals)
-				p.SetNextColor(cl.Literal()).SetNextWeight(weight + 0.5)
-				p.Line(label, t, smoothed)
-				return
-			}
-		}
+	l := Layers{Raw: Run{T: t, V: vals}}
+	if smoothed, ok := inst.frameSmoothed(vals); ok {
+		l.Settled = Run{T: t, V: smoothed}
 	}
-	p.SetNextColor(cl.Literal()).SetNextWeight(weight)
-	p.Line(label, t, vals)
+	inst.DrawLayers(p, label, l, cl, weight)
 }
 
 // LineWithEdge is [State.Line] with the extrapolation-backed tail drawn
@@ -210,30 +201,87 @@ func (inst *State) Line(p *implot.Plot, label string, t []float64, vals []float6
 // With smoothing off, or on any smoothing error, this is [State.Line]: there
 // is no extrapolation to mark.
 func (inst *State) LineWithEdge(p *implot.Plot, label string, t []float64, vals []float64, cl color.Color, weight float32) {
-	m := int(inst.halfWidth)
-	if !inst.On || len(vals) <= 2*m+1 {
-		inst.Line(p, label, t, vals, cl, weight)
-		return
+	l := Layers{Raw: Run{T: t, V: vals}}
+	if smoothed, ok := inst.frameSmoothed(vals); ok {
+		l.Settled, l.Edge = inst.SplitEdge(Run{T: t, V: smoothed})
+	}
+	inst.DrawLayers(p, label, l, cl, weight)
+}
+
+// Run is one polyline: a value per time.
+type Run struct {
+	T []float64
+	V []float64
+}
+
+// Layers is one series the way [State.DrawLayers] draws it: the raw values,
+// the settled part of the smoothed curve, and the extrapolation-backed tail.
+// Without Settled the raw values are drawn as the series itself.
+//
+// It is for a caller that thins what it draws. Thinning has to come after
+// smoothing: the kernel counts samples, so on a thinned series its width in
+// time depends on the zoom, and thinning by extremes hands it a biased
+// sample. Such a caller takes [State.Smoothed] of the full series, splits it
+// with [State.SplitEdge] and thins each Run on its own.
+type Layers struct {
+	Raw     Run
+	Settled Run
+	Edge    Run
+}
+
+// Smoothed is vals through the kernel of the present half-width, written to
+// dst when that has the capacity. ok is false when smoothing is off and when
+// the smoother declines, as it does on a NaN.
+func (inst *State) Smoothed(vals []float64, dst []float64) (smoothed []float64, ok bool) {
+	if !inst.On {
+		return nil, false
 	}
 	k := inst.ensureKernel()
 	if k == nil {
-		inst.Line(p, label, t, vals, cl, weight)
-		return
+		return nil, false
 	}
-	smoothed, err := k.Smooth(vals, inst.buf(len(vals)))
-	if err != nil {
-		inst.Line(p, label, t, vals, cl, weight)
+	smoothed, err := k.Smooth(vals, dst)
+	return smoothed, err == nil
+}
+
+// frameSmoothed is Smoothed into a buffer that lives for the frame.
+func (inst *State) frameSmoothed(vals []float64) (smoothed []float64, ok bool) {
+	if !inst.On {
+		return nil, false
+	}
+	return inst.Smoothed(vals, inst.buf(len(vals)))
+}
+
+// SplitEdge parts a smoothed series that ends at the present into the settled
+// curve and the trailing half-width, which leans on extrapolation. The two
+// SHARE the sample at the split, so the join is continuous rather than a gap
+// that reads as missing data. A series no longer than the kernel has no
+// settled part to tell apart, and comes back whole without an edge.
+func (inst *State) SplitEdge(smoothed Run) (settled Run, edge Run) {
+	m := int(inst.halfWidth)
+	if len(smoothed.V) <= 2*m+1 {
+		return smoothed, Run{}
+	}
+	cut := len(smoothed.V) - m
+	return Run{T: smoothed.T[:cut], V: smoothed.V[:cut]}, Run{T: smoothed.T[cut-1:], V: smoothed.V[cut-1:]}
+}
+
+// DrawLayers declares the lines of one series on p, all under the one label.
+// cl must be a literal color, as for [State.Line].
+func (inst *State) DrawLayers(p *implot.Plot, label string, l Layers, cl color.Color, weight float32) {
+	if len(l.Settled.V) == 0 {
+		p.SetNextColor(cl.Literal()).SetNextWeight(weight)
+		p.Line(label, l.Raw.T, l.Raw.V)
 		return
 	}
 	p.SetNextColor(cl.Literal()&^uint32(0xff) | faintAlpha).SetNextWeight(1.0)
-	p.Line(label, t, vals)
-	// The two smoothed segments SHARE the sample at the split, so the join is
-	// continuous rather than a one-pixel gap that reads as missing data.
-	cut := len(smoothed) - m
+	p.Line(label, l.Raw.T, l.Raw.V)
 	p.SetNextColor(cl.Literal()).SetNextWeight(weight + 0.5)
-	p.Line(label, t[:cut], smoothed[:cut])
-	p.SetNextColor(cl.Literal()&^uint32(0xff) | edgeAlpha).SetNextWeight(weight + 0.5)
-	p.Line(label, t[cut-1:], smoothed[cut-1:])
+	p.Line(label, l.Settled.T, l.Settled.V)
+	if len(l.Edge.V) > 0 {
+		p.SetNextColor(cl.Literal()&^uint32(0xff) | edgeAlpha).SetNextWeight(weight + 0.5)
+		p.Line(label, l.Edge.T, l.Edge.V)
+	}
 }
 
 // ensureKernel returns the cached kernel, rebuilding when the half-width
