@@ -844,3 +844,32 @@ func TestBranchBandRootsAndChains(t *testing.T) {
 		}
 	}
 }
+
+// Row k is drawn over [k, k+1), the deepest row included: a window that
+// starts inside it shows it.
+func TestVisibleRowsInsideTheDeepestRow(t *testing.T) {
+	for _, tc := range []struct {
+		orient icicle.OrientationE
+		sign   float64
+	}{{icicle.OrientIcicle, -1}, {icicle.OrientFlame, 1}} {
+		lay := mustLayout(t, icicle.Options{Orientation: tc.orient})
+		s := newState(t, lay, Opts{})
+		last := len(lay.Rows) - 1
+		window := func(from, to float64) (int, int, bool) {
+			f := icicleFrame()
+			f.plotY = func(px float32) float64 {
+				if px == f.areaY {
+					return tc.sign * from
+				}
+				return tc.sign * to
+			}
+			return s.visibleRows(f)
+		}
+		if lo, hi, ok := window(float64(last)+0.2, float64(last)+0.8); !ok || lo != last || hi != last {
+			t.Errorf("orient %d, inside row %d: got [%d,%d,%v]", tc.orient, last, lo, hi, ok)
+		}
+		if lo, hi, ok := window(float64(last)+1.1, float64(last)+2); ok {
+			t.Errorf("orient %d, past the last row: got [%d,%d], want nothing", tc.orient, lo, hi)
+		}
+	}
+}
