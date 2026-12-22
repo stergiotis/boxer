@@ -386,7 +386,7 @@ func (inst *Engine) notDrawn() (reason string) {
 // means for a call.
 func stallNote(d time.Duration) (note string) {
 	return "the window has drawn no frame for " + d.Round(time.Second).String() +
-		"; the desktop may have stopped drawing the host, and calls wait for its next frame"
+		"; the desktop may have stopped drawing the host. A queued call applies on its next frame, and is lost if the window is closed before"
 }
 
 // awaitView waits up to wait (or until ctx is cancelled) for a snapshot that

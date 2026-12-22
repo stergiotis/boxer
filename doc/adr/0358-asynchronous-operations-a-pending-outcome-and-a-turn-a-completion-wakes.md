@@ -246,6 +246,14 @@ the conversation without a task, since it is the harness's own work. The
 person's Stop ends running sub-runs, unlike app work. Child threads, which
 this record deferred, are taken as sub-runs inside the window.
 
+### 2026-12-22 — A command declares what it settles with
+
+An async command whose handler returned nothing yet declared no result, and the
+harness hands on only results the catalog declares. What such a command settled
+with therefore never reached the model, in nine apps. `appops.Settles` now
+gives the command's specification the type it settles with when the command
+declared none.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — operations and phases.

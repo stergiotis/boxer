@@ -2,6 +2,7 @@ package appops
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -159,5 +160,26 @@ func TestAnExternalReadResultCanBeConfined(t *testing.T) {
 		_, confined, err := snap.ExternalRead(app.OperationCall{}, "probe", args)
 		require.NoError(t, err)
 		assert.Equal(t, want, confined, text)
+	}
+}
+
+// A command whose handler has nothing to return yet answers with what it
+// settles with, and the catalog declares that: a host hands on no result of
+// an operation that declares none.
+func TestAnAsyncCommandDeclaresWhatItSettlesWith(t *testing.T) {
+	type answer struct{ Rows int }
+	s := NewSet(func(inst *int) int { return *inst })
+	Command(s, app.OperationSpec{Name: "start", Version: 1, Summary: "start", Async: true},
+		func(inst *int, call app.OperationCall, in None) (None, error) { return None{}, nil })
+	Settles(s, "start", func(inst *int, call app.OperationCall) (answer, bool, error) { return answer{Rows: 3}, true, nil })
+	Command(s, app.OperationSpec{Name: "quiet", Version: 1, Summary: "quiet", Async: true},
+		func(inst *int, call app.OperationCall, in None) (None, error) { return None{}, nil })
+	Settles(s, "quiet", func(inst *int, call app.OperationCall) (None, bool, error) { return None{}, true, nil })
+	for _, spec := range s.Catalog().Operations {
+		if spec.Name == "start" {
+			assert.Equal(t, reflect.TypeFor[answer](), spec.Result)
+		} else {
+			assert.Nil(t, spec.Result)
+		}
 	}
 }
