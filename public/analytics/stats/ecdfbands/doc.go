@@ -4,8 +4,9 @@
 //
 // Multiple band-shape families are supported. Each is defined by a
 // pivot statistic whose acceptance region maps to a per-order-statistic
-// pair of bounds (L_i, H_i) on the unit interval; the simultaneous
-// 100(1-α)% band is the locus of those bounds:
+// pair of bounds (L_i, H_i) on the unit interval. H_i is taken where F_n
+// is still (i-1)/n, so that the 100(1-α)% coverage is simultaneous over
+// every x and not only over the sample points:
 //
 //   - BandMethodBerkJones — Berk & Jones (1979) binomial-KL pointwise
 //     statistic; tail-tight, dominates the Kolmogorov-Smirnov statistic
@@ -54,6 +55,8 @@
 //   - Berk, R.H. & Jones, D.H. (1979). "Goodness-of-fit test statistics
 //     that dominate the Kolmogorov statistics."
 //     Z. Wahrscheinlichkeitstheorie verw. Gebiete 47, 47-59.
+//   - Owen, A.B. (1995). "Nonparametric likelihood confidence bands for a
+//     distribution function." JASA 90, 516-521.
 //   - Massart, P. (1990). "The tight constant in the
 //     Dvoretzky-Kiefer-Wolfowitz inequality." Ann. Probab. 18, 1269-1283.
 //   - Stepanova, N. & Wang, T. (2008). "On the optimality of the

@@ -134,7 +134,7 @@ func invertCriticalValue(
 			err = eb.Build().Int("done", done).Int("total", total).Errorf("ecdf band inversion cancelled: %w", err)
 			return
 		}
-		family.boundaries(n, cAt, lower, upper)
+		rankBoundaries(family, n, cAt, lower, upper)
 		if p, err = CrossingProbability(lower, upper, algo); err != nil {
 			return
 		}
@@ -200,7 +200,7 @@ func invertCriticalValue(
 		}
 	}
 	c = 0.5 * (cLo + cHi)
-	family.boundaries(n, c, lower, upper)
+	rankBoundaries(family, n, c, lower, upper)
 	if onProgress != nil {
 		onProgress(total, total)
 	}

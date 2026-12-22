@@ -12,7 +12,8 @@ import (
 // confidence band on the CDF computed from an iid sorted sample.
 // The band is consumable as a step function: between adjacent order
 // statistics Xs[i] and Xs[i+1], F is bounded by LowerCDF[i] and
-// UpperCDF[i].
+// UpperCDF[i], and from the last one on by the last pair. The coverage is
+// that of all of these at once, not of the sample points alone.
 //
 // Fields:
 //
@@ -58,7 +59,9 @@ func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b Samp
 	}
 	b.Xs = append([]float64(nil), sorted...)
 	b.LowerCDF = lower
-	b.UpperCDF = upper
+	// upper[i] bounds F at Xs[i]. Up to the next value F may rise as far as
+	// the bound there, and past the last one there is none.
+	b.UpperCDF = append(upper[1:n:n], 1)
 	b.Method = method
 	b.Alpha = alpha
 	b.CritC = c
@@ -68,8 +71,9 @@ func BandsForSample(sorted []float64, alpha float64, method BandMethodE) (b Samp
 // GridBand bundles a simultaneous confidence band evaluated at an
 // explicit set of x positions where the empirical CDF value F_n is
 // known — the streaming-friendly counterpart to SampleBand. The
-// interpretation is identical: at each xs[i], F(xs[i]) is contained
-// in [LowerCDF[i], UpperCDF[i]] with simultaneous (1-α)·100% coverage.
+// guarantee is the same: F(x) is contained in [LowerCDF[i], UpperCDF[i]]
+// at each xs[i], and at any other x with the same F_n, with simultaneous
+// (1-α)·100% coverage over all x.
 //
 // Fields:
 //
@@ -109,9 +113,9 @@ type GridBand struct {
 // The returned GridBand's LowerCDF / UpperCDF have length len(xs).
 // For grid points where F_n is in (0, 1), the band is the per-p
 // band of the chosen family at the inverted critical value c. For
-// F_n == 0 the band lower edge is 0 and the upper edge is the
-// family's "rank-zero" tail bound; for F_n == 1 the lower edge is
-// the family's "rank-n" tail bound and the upper edge is 1.
+// F_n == 0 the band lower edge is 0 and for F_n == 1 the upper edge is
+// 1; the edge opposite is the family's tail bound, which only Berk-Jones
+// and DKW have.
 func BandsForGrid(xs, fnAt []float64, n int, alpha float64, method BandMethodE) (b GridBand, err error) {
 	if len(xs) != len(fnAt) {
 		err = eb.Build().Int("xsLen", len(xs)).Int("fnAtLen", len(fnAt)).Errorf("xs and fnAt length mismatch")

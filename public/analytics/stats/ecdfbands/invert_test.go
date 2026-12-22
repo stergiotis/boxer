@@ -183,3 +183,52 @@ func TestMethodRanking(t *testing.T) {
 		assert.Less(t, ratio, 3.0, "method=%d too wide at midpoint", method)
 	}
 }
+
+// TestInversionSmallSamples: every family has a band from the least n at
+// which its statistic has a rank to look at. That is one for Berk-Jones and
+// DKW, and two for the variance-weighted ones, whose last rank has no
+// variance. DKW's bracket and the equal-precision trim both failed here.
+func TestInversionSmallSamples(t *testing.T) {
+	for method, least := range map[BandMethodE]int{
+		BandMethodBerkJones: 1, BandMethodDKW: 1, BandMethodEqualPrecision: 2, BandMethodHigherCriticism: 2,
+	} {
+		for n := least; n <= 12; n++ {
+			for _, alpha := range []float64{0.001, 0.01, 0.05, 0.10, 0.5} {
+				_, lower, upper, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmAuto)
+				if !assert.NoError(t, err, "%v n=%d α=%v", method, n, alpha) {
+					continue
+				}
+				p, err := CrossingProbability(lower, upper, CrossingAlgorithmAuto)
+				require.NoError(t, err)
+				assert.InDelta(t, 1-alpha, p, 1e-6, "%v n=%d α=%v", method, n, alpha)
+			}
+		}
+	}
+}
+
+// TestKSReferenceSmallSamples extends the KS table to the sizes the DKW
+// bracket used to miss. At n = 1 the value is exact: 1 - α/2.
+func TestKSReferenceSmallSamples(t *testing.T) {
+	for _, r := range []struct {
+		n        int
+		alpha, d float64
+	}{
+		{1, 0.05, 0.975}, {2, 0.05, 0.84189}, {3, 0.05, 0.70760}, {4, 0.05, 0.62394},
+		{1, 0.01, 0.995}, {2, 0.01, 0.92929}, {3, 0.01, 0.82900}, {4, 0.01, 0.73424}, {5, 0.01, 0.66853},
+	} {
+		c, _, _, err := criticalValueAndBands(r.n, r.alpha, BandMethodDKW, CrossingAlgorithmAuto)
+		if assert.NoError(t, err, "n=%d α=%v", r.n, r.alpha) {
+			assert.InDelta(t, r.d, c, 1e-4, "n=%d α=%v", r.n, r.alpha)
+		}
+	}
+}
+
+// TestBJCriticalValueOfOne: one draw is in the band with probability
+// 1 - 2·exp(-c), so the critical value is ln(2/α).
+func TestBJCriticalValueOfOne(t *testing.T) {
+	for _, alpha := range []float64{0.01, 0.05, 0.5} {
+		c, _, _, err := criticalValueAndBands(1, alpha, BandMethodBerkJones, CrossingAlgorithmAuto)
+		require.NoError(t, err)
+		assert.InDelta(t, math.Log(2/alpha), c, 1e-9, "α=%v", alpha)
+	}
+}

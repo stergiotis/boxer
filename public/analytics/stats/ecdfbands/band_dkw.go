@@ -10,38 +10,18 @@ import (
 //	T_n^DKW = sup_x √n |F_n(x) - F(x)|
 //
 // and the simultaneous band at level α is the symmetric ε-strip
-// around i/n with
+// around F_n with
 //
 //	ε(α, n) = √( ln(2/α) / (2n) )
 //
 // which is closed-form and tight: P(T_n^DKW > √n · ε) ≤ α.
 //
 // The critical value parameter c is ε itself (the half-width of the
-// band). criticalValueBracket returns the closed-form ε directly so
-// the outer root-finder spends one bracket evaluation, not its full
-// bisection budget, on this family.
+// band), refined by the outer root-finder from the closed form down to
+// the exact finite-sample value.
 type dkwFamily struct{}
 
 func (dkwFamily) name() string { return "dkw" }
-
-func (dkwFamily) boundaries(n int, c float64, lower, upper []float64) {
-	for i := range n {
-		p := float64(i+1) / float64(n)
-		lo := p - c
-		hi := p - 1.0/float64(n) + c
-		// Clamp to [0, 1]; the band edges can otherwise spill past
-		// the unit interval for small n or large alpha.
-		if lo < 0 {
-			lo = 0
-		}
-		if hi > 1 {
-			hi = 1
-		}
-		lower[i] = lo
-		upper[i] = hi
-	}
-	clampMonotone(lower, upper)
-}
 
 // bandAtP evaluates the DKW band edge for arbitrary p ∈ [0, 1].
 // Symmetric ε-strip clipped to the unit interval; closed form.
@@ -52,13 +32,15 @@ func (dkwFamily) bandAtP(n int, c, p float64) (lo, hi float64) {
 	return
 }
 
-// criticalValueBracket returns a degenerate bracket around the
-// closed-form ε so the outer root-finder converges in one step on
-// DKW. The actual finite-sample-exact ε differs slightly from the
-// asymptotic formula by O(1/n) — the bisection refines it.
+// criticalValueBracket spans every value the critical ε can take. From
+// below, sup|F_n - F| is never less than 1/(2n), so a band that narrow
+// holds no sample. From above, Massart's bound makes the closed-form ε
+// cover at least 1-α at every n; past 1 the band is all of [0, 1]. The
+// exact value lies below the closed form by an amount that grows as n
+// shrinks — by 0.12 at n = 2, α = 0.05 — so no fixed distance from it
+// brackets every n.
 func (dkwFamily) criticalValueBracket(n int, alpha float64) (lo, hi float64) {
-	eps := dkwEpsilon(n, alpha)
-	lo = math.Max(0, eps-0.05)
-	hi = math.Min(1, eps+0.05)
+	lo = 1 / (2 * float64(n))
+	hi = math.Min(1, dkwEpsilon(n, alpha)+0.05)
 	return
 }

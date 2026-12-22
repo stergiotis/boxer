@@ -10,14 +10,16 @@ import (
 //	T_n^EP = sup_{t ∈ [η_n, 1-η_n]} √n |F_n(t) - F(t)| / √(F(t)(1-F(t)))
 //
 // where η_n > 0 trims a vanishing fraction of the tails to keep the
-// weight √(F(1-F)) bounded away from zero. Under U(0,1) the band
-// acceptance region at level c is
+// weight √(F(1-F)) bounded away from zero. The band at level c, with
+// the variance estimated at p = F_n, is
 //
-//	|U_{(i)} - p_i| ≤ c · √(p_i (1-p_i) / n)  for p_i ∈ [η_n, 1-η_n]
+//	|F - p| ≤ c · √(p (1-p) / n)  for p ∈ [η_n, 1-η_n]
 //
-// and the trivial U_{(i)} ∈ [0, 1] outside the trimmed central
-// interval. The asymmetric square-root width gives uniform precision:
-// same fractional miss tolerance at p_i = 0.5 and p_i = 0.1.
+// and the trivial [0, 1] outside the trimmed central interval, where a
+// rank keeps only the bound that sorting implies: the upper edge of the
+// first active p, or the lower edge of the last. The square-root width
+// gives uniform precision: same fractional miss tolerance at p = 0.5
+// and p = 0.1.
 //
 // We use η_n = log(n)/n. This is the standard Stepanova-Wang trim
 // rate — vanishing as n → ∞ (so the asymptotic envelope coincides
@@ -30,32 +32,13 @@ type equalPrecisionFamily struct{}
 
 func (equalPrecisionFamily) name() string { return "equalprecision" }
 
-func (equalPrecisionFamily) boundaries(n int, c float64, lower, upper []float64) {
-	eta := epEta(n)
-	for i := range n {
-		p := float64(i+1) / float64(n)
-		var lo, hi float64
-		if p < eta || p > 1-eta {
-			lo = 0
-			hi = 1
-		} else {
-			lo, hi = varianceWeightedEdge(n, c, p)
-		}
-		lower[i] = lo
-		upper[i] = hi
-	}
-	clampMonotone(lower, upper)
-}
-
 // bandAtP evaluates the EP band edge for arbitrary p ∈ [0, 1].
 // Inside the central trimmed interval [η, 1-η] the band is the
 // variance-weighted ε-strip; outside it reverts to the trivial
-// [0, 1]. The η used here matches the discrete `boundaries`
-// implementation so streaming evaluation and per-rank evaluation
-// agree at the rank lattice.
+// [0, 1].
 func (equalPrecisionFamily) bandAtP(n int, c, p float64) (lo, hi float64) {
 	eta := epEta(n)
-	if p <= eta || p >= 1-eta {
+	if p < eta || p > 1-eta {
 		lo = 0
 		hi = 1
 		return
@@ -64,17 +47,16 @@ func (equalPrecisionFamily) bandAtP(n int, c, p float64) (lo, hi float64) {
 	return
 }
 
-// epEta returns the per-n EP tail trim level. Caps at 0.5 so the
-// active central interval [η, 1-η] is never empty.
+// epEta returns the per-n EP tail trim level: log(n)/n, capped at the
+// middle rank's p so that at least one rank stays active. The cap binds
+// at n = 3 only, where log(3)/3 would trim both 1/3 and 2/3. A sample of
+// one has no active rank at any trim, and no band.
 func epEta(n int) float64 {
 	if n <= 1 {
 		return 0.5
 	}
 	eta := math.Log(float64(n)) / float64(n)
-	if eta > 0.5 {
-		eta = 0.5
-	}
-	return eta
+	return math.Min(eta, float64(n/2)/float64(n))
 }
 
 // criticalValueBracket: the asymptotic null of T_n^EP is (Darling 1955)

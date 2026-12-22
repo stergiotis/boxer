@@ -93,7 +93,7 @@ func runCrossprobCPP(t *testing.T, bin string, lower, upper []float64) float64 {
 func genBJBounds(n int, c float64) (lower, upper []float64) {
 	lower = make([]float64, n)
 	upper = make([]float64, n)
-	berkJonesFamily{}.boundaries(n, c, lower, upper)
+	rankBoundaries(berkJonesFamily{}, n, c, lower, upper)
 	return
 }
 

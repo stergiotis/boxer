@@ -6,33 +6,21 @@ import (
 
 // berkJonesFamily implements the Berk & Jones (1979) test statistic
 //
-//	T_n^BJ = max_{i=1..n} n · D(p_i ‖ U_{(i)})  with  p_i = i/n
+//	T_n^BJ = sup_x n · D(F_n(x) ‖ F(x))
 //
 // and D the binomial Kullback-Leibler divergence. The critical value
-// c parametrising the per-rank acceptance region is the level of T_n^BJ
-// itself: U_{(i)} is in the band iff n · D(p_i ‖ U_{(i)}) ≤ c.
+// c is the level of T_n^BJ itself: F(x) is in the band iff
+// n · D(F_n(x) ‖ F(x)) ≤ c. This is the likelihood band of Owen (1995)
+// with the edges as Jager and Wellner take them.
 //
-// Because D(p_i ‖ q) is strictly convex in q with a unique minimum at
-// q = p_i and explodes at q ∈ {0, 1} for interior p_i, the band edges
-// are well-defined as the two roots of n · D(p_i ‖ q) = c on either
-// side of p_i. We find them by bisection in q-space — about 50
+// Because D(p ‖ q) is strictly convex in q with a unique minimum at
+// q = p and explodes at q ∈ {0, 1} for interior p, the band edges
+// are well-defined as the two roots of n · D(p ‖ q) = c on either
+// side of p. We find them by bisection in q-space — about 50
 // iterations each suffice to reach 1e-15 relative tolerance.
 type berkJonesFamily struct{}
 
 func (berkJonesFamily) name() string { return "berkjones" }
-
-func (berkJonesFamily) boundaries(n int, c float64, lower, upper []float64) {
-	if n <= 0 {
-		return
-	}
-	target := c / float64(n)
-	for i := 1; i <= n; i++ {
-		p := float64(i) / float64(n)
-		lower[i-1] = bjLowerEdge(p, target)
-		upper[i-1] = bjUpperEdge(p, target)
-	}
-	clampMonotone(lower, upper)
-}
 
 // bjLowerEdge returns the unique q ∈ (0, p] solving D(p ‖ q) = target.
 //
@@ -99,17 +87,25 @@ func bjUpperEdge(p, target float64) float64 {
 }
 
 // clampMonotone enforces non-decreasing lower/upper sequences and
-// the lower[i] ≤ upper[i] invariant. The Berk-Jones band by
-// construction satisfies both for c that is the same across ranks,
-// but tiny ulp-level drift in the bisection endpoints can violate
-// non-strict monotonicity; this brushes those off.
+// the lower[i] ≤ upper[i] invariant, without changing which sorted
+// samples the band accepts. An order statistic is at least the one
+// before it and at most the one after it, so a lower edge carries
+// forward to the later ranks and an upper edge back to the earlier
+// ones. Carrying an upper edge forward instead would widen the band:
+// one rank with the trivial edge 1 would free every rank after it.
+//
+// For Berk-Jones and DKW this only brushes off ulp-level drift; for
+// the families with trivial edges at some ranks it gives those ranks
+// the bound their neighbours imply.
 func clampMonotone(lower, upper []float64) {
 	for i := 1; i < len(lower); i++ {
 		if lower[i] < lower[i-1] {
 			lower[i] = lower[i-1]
 		}
-		if upper[i] < upper[i-1] {
-			upper[i] = upper[i-1]
+	}
+	for i := len(upper) - 2; i >= 0; i-- {
+		if upper[i] > upper[i+1] {
+			upper[i] = upper[i+1]
 		}
 	}
 	for i, lo := range lower {
@@ -122,8 +118,7 @@ func clampMonotone(lower, upper []float64) {
 // bandAtP evaluates the BJ band edge for arbitrary p ∈ [0, 1]. At
 // the boundaries the binomial KL inverts in closed form:
 // D(0, q) = -log(1-q) gives q ≤ 1 - exp(-c/n); D(1, q) = -log q
-// gives q ≥ exp(-c/n). Interior p uses the same bisection helpers
-// as boundaries().
+// gives q ≥ exp(-c/n).
 func (berkJonesFamily) bandAtP(n int, c, p float64) (lo, hi float64) {
 	target := c / float64(n)
 	switch {
