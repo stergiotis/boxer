@@ -67,7 +67,8 @@ func InsertCell(nb *Notebook, at int, spec CellSpec) (text []byte, err error) {
 }
 
 // ReplaceCell is nb's text with cell i written anew from spec; the cells
-// around it keep their bytes. A record's id is part of its cell, so
+// around it keep their bytes, and a record that stays one keeps the blank
+// lines it has above its id. A record's id is part of its cell, so
 // replacing a record by a record of another name renames it, and what read
 // it by the old name no longer does.
 func ReplaceCell(nb *Notebook, i int, spec CellSpec) (text []byte, err error) {
@@ -78,7 +79,30 @@ func ReplaceCell(nb *Notebook, i int, spec CellSpec) (text []byte, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if was := &nb.Cells[i]; was.Kind == CellKindRecord && spec.Kind == CellKindRecord {
+		cell = spaceAboveId(cell, blankAboveId(nb.Src[was.Start:was.Stop]))
+	}
 	return splice(nb.Src, nb.Cells[i].Start, nb.Cells[i].Stop, cell), nil
+}
+
+// blankAboveId counts the blank lines between a record's fence and the line of
+// its id, its last.
+func blankAboveId(record []byte) (n int) {
+	lines := strings.Split(strings.TrimRight(string(record), " \t\r\n"), "\n")
+	for i := len(lines) - 2; i >= 0 && strings.TrimSpace(lines[i]) == ""; i-- {
+		n++
+	}
+	return
+}
+
+// spaceAboveId is a record as [Writer] writes it, its id on the line after the
+// fence, with n blank lines between the two.
+func spaceAboveId(record []byte, n int) (out []byte) {
+	at := strings.LastIndex(string(record), "\n^")
+	if n == 0 || at < 0 {
+		return record
+	}
+	return []byte(string(record[:at]) + strings.Repeat("\n", n) + string(record[at:]))
 }
 
 // RemoveCell is nb's text without cell i. A record is removed with its id;

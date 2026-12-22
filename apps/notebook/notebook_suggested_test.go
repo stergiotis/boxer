@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/suggestions"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/linediff"
 )
 
 // suggester stands in for the dispatcher: what it holds, what the window said
@@ -88,7 +89,13 @@ func TestASuggestedWriteIsDrawnAtItsCell(t *testing.T) {
 	assert.Equal(t, st.keys[totals.Cell], by["replace"].at)
 	assert.False(t, by["replace"].above)
 	assert.Equal(t, "fixed totals", by["replace"].note)
-	assert.NotEmpty(t, by["replace"].diff)
+	var changed []string
+	for _, l := range by["replace"].diff {
+		if l.Op == linediff.OpAdd || l.Op == linediff.OpDel {
+			changed = append(changed, l.Text)
+		}
+	}
+	assert.Len(t, changed, 2, "the statement alone: %v", changed)
 	assert.Empty(t, by["replace"].why)
 	assert.Zero(t, by["append"].at)
 	assert.NotEmpty(t, by["insert"].diff)
