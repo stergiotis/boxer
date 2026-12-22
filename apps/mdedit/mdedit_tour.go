@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	// gallerySrcW pins the source column in the demo scene. The live app uses
-	// a resizable side panel instead; see renderGallery for why the two hosts
-	// cannot share a layout.
+	// gallerySrcW pins the source column in the demo scene. The live app
+	// derives the width from its window (App.sourceWidth); see renderGallery
+	// for why the two hosts cannot share a layout.
 	gallerySrcW = float32(400)
 	// galleryOutlineW pins the outline column. The live app derives it from
 	// the window instead; here the stage width is fixed, so it is too.
@@ -66,8 +66,8 @@ that fights the reader for the scrollbar.
 Filed under #release/notes — and note that C#sharp and issue #4 are prose,
 not tags.
 
-> [!note] No file I/O
-> Text arrives by paste and leaves by copy.
+> [!note] Files and snapshots
+> Open and save through the file picker, or load from a snapshot.
 
 ` + "```go" + `
 func main() {
@@ -84,10 +84,10 @@ func init() {
 		Stage:    [2]float32{980, 660},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindMixed,
-		Description: "A markdown editing surface composed from pieces that already existed: the source is a " +
-			"plain monospace TextEdit, the preview is a markdown.Doc reparsed whenever the buffer changes, " +
-			"and moving the caret into a different section scrolls the preview to it. The live app puts the " +
-			"two in a resizable split and adds a dirty marker and a clipboard export.",
+		Description: "A markdown editor's source, outline and preview: the source is a TextEdit coloured and " +
+			"set by the markdown lexer, the preview is a markdown.Doc reparsed whenever the buffer changes, " +
+			"and moving the caret into a different section scrolls the preview to it. The live app sizes the " +
+			"panes from its window and adds Source, Read and Blocks modes and a browser of stored snapshots.",
 		Init:           mdTourInit,
 		RenderStateful: mdTourRender,
 		SourceFunc:     (*App).renderPreview,

@@ -19,10 +19,15 @@ wikilinks, highlights and frontmatter.
 The window keeps a draft of its own. What you type is stored as you go and
 comes back when the window next opens, whether or not it was ever saved to a
 file; the phase chip in the summary row reads *modified* while the buffer
-differs from the last point it was saved, copied out or restored, and
-opens the document's state machine on a click. A document another app
+differs from the last point it was saved, opened, copied out or restored,
+and opens the document's state machine on a click. A document another app
 handed over, or one a scene seeded, is kept apart from that draft and stays
 unsaved until you save or copy it.
+
+When the stored draft cannot be read, or arrives after the window already
+holds text, the window leaves it as it is, says so in the status line, and
+does not store what you write there: save that to a file. The next window
+tries the stored draft again.
 
 ## Modes
 
@@ -45,10 +50,11 @@ the window's and does not persist.
 The first row is the document's gestures, then formatting. **Open**,
 **Save** and **Save as** go through the system file picker; the app never
 sees your filesystem, only the file you pick, and opening a file does not
-bind it for saving — the first save asks where once. **Upload** persists
-the document as rows another app can query; **Send to play** does the same
-and opens the SQL playground on a query that reads it back. **Copy** puts
-the whole document on the clipboard.
+bind it for saving — the first save asks where once. A file that is not
+UTF-8 text is refused, since saving it again would damage it. **Upload**
+persists the document as rows another app can query; **Send to play** does
+the same and opens the SQL playground on a query that reads it back.
+**Copy** puts the whole document on the clipboard.
 
 The formatting buttons wrap the selection — bold, italic, inline code,
 strikethrough, highlight, link — or insert a placeholder to type over when

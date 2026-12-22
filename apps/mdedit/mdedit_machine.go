@@ -257,9 +257,9 @@ func (inst *App) phaseLine() (s string) {
 	case phaseRestoring:
 		return "reading the persisted document…"
 	case phaseClean:
-		return tipDirty
+		return tipClean
 	case phaseModified:
-		return "the buffer differs from the last checkpoint: a save, a completed copy to the clipboard, or the restore"
+		return tipModified
 	case phaseFollowing:
 		return "the opened file is watched; a change on disk is reloaded while the buffer is clean"
 	case phaseOpening:

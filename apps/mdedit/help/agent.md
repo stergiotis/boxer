@@ -13,9 +13,10 @@ mdedit holds no model grant of its own. An agent reaches the window through
 its operations catalog under a task grant the person approved, reads the
 document, and proposes a replacement that the person applies or discards
 (ADR-0269, ADR-0318). Nothing an agent does through the catalog changes the
-buffer by itself. The catalog has three operations of its own over two
-resources, `document` and `proposal`, and the two the mounted document
-machine adds, `document_state` and `document_machine`, over the resource
+buffer by itself. The catalog has three operations of its own,
+`get_document`, `propose_edit` and `get_proposal`, over two resources,
+`document` and `proposal`, and the two the mounted document machine adds,
+`document_state` and `document_machine`, over the resource
 `document_state`; `keelson('operations')` lists them with their arguments,
 and this page says how to use them together.
 
@@ -25,7 +26,8 @@ A query over a snapshot of the window. It returns the markdown source as
 `Text`, its `Length` in bytes, a `Revision` that names that exact text, the
 selection as `Selection` with its byte offsets `SelectionStart` and
 `SelectionStop` (equal when nothing is selected), and `Modified`, which says
-the buffer differs from the last point it was saved, copied out or restored.
+the buffer differs from the last point it was saved, opened, copied out or
+restored.
 
 The text is bounded at 256 KiB. A longer document comes back cut at a
 character boundary with `Truncated` set; `Length` and `Revision` still
@@ -81,7 +83,7 @@ phase and every declared edge. The phases:
 | Phase | Meaning |
 | --- | --- |
 | `restoring` | the persisted draft is being read, right after the window opens |
-| `clean` | the buffer is the checkpoint: saved, copied to the clipboard, or restored |
+| `clean` | the buffer is the checkpoint: saved, opened, copied to the clipboard, or restored |
 | `modified` | the buffer differs from the checkpoint; `get_document` reports it as `Modified` |
 | `following` | clean, and the file it was opened from is watched; a change on disk is reloaded |
 | `opening` | the file picker is up, or the file is being read (**Open**) |

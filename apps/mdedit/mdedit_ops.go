@@ -54,7 +54,7 @@ type Document struct {
 	Selection      string `desc:"the selected text; empty when nothing is selected"`
 	SelectionStart int    `desc:"the selection's first byte; equal to SelectionStop when nothing is selected"`
 	SelectionStop  int    `desc:"the byte after the selection"`
-	Modified       bool   `desc:"the document has changes not yet saved"`
+	Modified       bool   `desc:"the document differs from the last point it was saved, opened, copied out or restored"`
 	Truncated      bool   `desc:"the text (and the selection) was cut at the byte cap; Length and Revision are the whole document's"`
 }
 

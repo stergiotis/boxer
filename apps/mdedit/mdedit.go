@@ -1,19 +1,19 @@
 // Package mdedit is a keelson app for writing Obsidian-flavored markdown
-// beside its rendered form. The source pane is a plain monospace TextEdit, the
-// preview is a markdown.Doc reparsed whenever the buffer changes, and the
-// caret drives the preview's scroll at heading granularity.
+// beside its rendered form. The source pane is a TextEdit coloured and set by
+// the markdown lexer, the preview is a markdown.Doc reparsed whenever the
+// buffer changes, and the caret drives the preview's scroll at heading
+// granularity. Blocks mode edits the same text one rendered block at a time
+// (widgets/mdblocks).
 //
-// The app is a composition of pieces that already existed — the obsidian
-// goldmark stack, the markdown widget, the ADR-0130 TextEdit seam, the
-// clipboard Powerbox — and adds no IDL method, no Rust and no dependency.
-// ADR-0178 records the decision, the measured reparse costs behind the update
-// policy, and what the later milestones reach; this package re-argues none of
-// it.
+// ADR-0178 records the decisions, among them the measured reparse costs behind
+// the update policy; this package re-argues none of it.
 //
-// The first cut has no file I/O by design. Text arrives through egui's own
-// paste, which is the widget's business and needs no capability, and leaves
-// through runtime.clipboard.write. The buffer is persisted to the app's own keelson
-// store — not the filesystem — so it survives the window.
+// A document comes from a file through the Powerbox (mdedit_file.go), from a
+// lading snapshot (mdedit_files.go), from another app's launch config, or by
+// typing and egui's own paste. It leaves by a save, through the clipboard
+// broker, or as boxer.facts rows (mdedit_sendplay.go). The buffer is also kept
+// in the app's keelson store, so a draft survives its window; a window opened
+// on a handed-over document stays out of that store.
 //
 // Two constraints shape the implementation and are easy to undo by accident:
 // markdown.Parse issues FFI opcodes as it lowers the AST, so it may only run
@@ -144,8 +144,9 @@ const (
 // block of prose.
 const (
 	tipMountCommand = "Copy the command that mounts this document's snapshot read-only with rclone, the document and its images side by side. It runs `boxer fs sftp-stdio` with your shell's ClickHouse settings, so it needs rclone 1.64 or later and a `boxer` executable on PATH; change " + mountCommandDir + " to an empty directory of yours."
-	tipCopy         = "Copy the whole document to the clipboard. This is the only way text leaves the app — there is no file I/O in this cut."
-	tipDirty        = "Whether the buffer differs from the last checkpoint: a completed copy to the clipboard, or the document restored when the window opened. With no file to be out of step with, that is the only thing the marker can honestly mean."
+	tipCopy         = "Copy the whole document to the clipboard. A completed copy counts as a checkpoint, like a save: the document no longer reads as modified."
+	tipClean        = "the buffer is as it was last saved, opened, loaded, restored or copied whole to the clipboard"
+	tipModified     = "the buffer has changed since it was last saved, opened, loaded, restored or copied whole to the clipboard"
 
 	tipOutline = "The heading outline. Headings nest by level and a section folds away; clicking one scrolls the preview to it and takes the caret with it."
 
