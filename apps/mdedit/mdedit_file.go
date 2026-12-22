@@ -38,7 +38,9 @@ package mdedit
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
@@ -70,6 +72,14 @@ const (
 	// call sites below read as prose.
 	dialogTimeout   = fsbroker.DialogTimeout
 	transferTimeout = fsbroker.HandleOpTimeout
+
+	// discardConfirmFor is how long the first click of a two-click discard
+	// stays armed: long enough to read the status line and click again.
+	discardConfirmFor = 10 * time.Second
+
+	// discardOpen is the Open button as confirmReplace knows it; a snapshot
+	// load is known by its load key.
+	discardOpen = "open"
 )
 
 // Hover help for the file row.
@@ -99,8 +109,10 @@ const (
 // render thread. Assembled off-thread and read under inst.mu.
 type fileResult struct {
 	op fileOpE
-	// text is the document read by fileOpOpen.
+	// text is the document read by fileOpOpen, and base the buffer it was
+	// asked to replace.
 	text string
+	base string
 	// saved is the snapshot that actually landed, for fileOpSave. The
 	// checkpoint is what reached the disk, not what the buffer holds when the
 	// reply arrives — the reader may have typed while the write was in
@@ -117,16 +129,15 @@ type fileResult struct {
 	// not an error and must not be logged or coloured like one.
 	cancelled bool
 	// dropHandle asks the render thread to forget the bound file, set only
-	// when the BROKER refused a write — the handle is then demonstrably not
-	// somewhere to save. An explicit flag rather than reading handle == "":
-	// a "Save as" whose dialog failed also carries no handle, and clearing
-	// the binding there would throw away a file that is still perfectly good
-	// because the reader changed their mind about saving elsewhere.
+	// when the BROKER refused a write through the bound handle — that handle
+	// is then demonstrably not somewhere to save. A "Save as" that was
+	// cancelled or refused says nothing about the bound file and leaves it
+	// alone.
 	dropHandle bool
-	// followOk says the opened file is now being followed on disk
-	// (mdedit_follow.go); followErr is why not. Following is an enhancement,
-	// not the gesture — its failure never fails the open.
-	followOk  bool
+	// follow is the opened file's follow (mdedit_follow.go), nil with
+	// followErr saying why there is none. Following is an enhancement, not
+	// the gesture — its failure never fails the open.
+	follow    *followState
 	followErr error
 	// followEnds says a save went to a file that could not be shown to be the
 	// followed one, so the follow has to stop: it would otherwise reload the
@@ -221,21 +232,11 @@ func readReplyError(reply []byte) (reason string, isErr bool) {
 // Gestures
 // ---------------------------------------------------------------------------
 
-// fileInFlight reports whether a dialog or a transfer is already running. The
-// buttons render regardless and the click is dropped instead — a control that
-// vanishes mid-gesture is harder to understand than one that ignores a second
-// press.
-func (inst *App) fileInFlight() (busy bool) {
-	inst.mu.Lock()
-	busy = inst.fileBusy
-	inst.mu.Unlock()
-	return
-}
-
 // fileUnsettled reports whether a file gesture is running or its result still
-// waits for the render thread. What else replaces the buffer — a followed
-// reload, a snapshot load — waits for it: until a save has landed, which file
-// the document belongs to is undecided.
+// waits for the render thread. Another gesture's click is dropped meanwhile,
+// and what else replaces the buffer — a followed reload, a snapshot load —
+// waits: until a save has landed, which file the document belongs to is
+// undecided.
 func (inst *App) fileUnsettled() (unsettled bool) {
 	inst.mu.Lock()
 	unsettled = inst.fileBusy || inst.fileDone
@@ -243,11 +244,12 @@ func (inst *App) fileUnsettled() (unsettled bool) {
 	return
 }
 
-// beginFile claims the single in-flight slot, reporting false when something
-// else already holds it.
+// beginFile claims the single in-flight slot, reporting false while another
+// gesture is unsettled. A result not applied yet counts: a save begun over it
+// would write the buffer an open is about to replace.
 func (inst *App) beginFile(op fileOpE, status string) (ok bool) {
 	inst.mu.Lock()
-	if inst.fileBusy {
+	if inst.fileBusy || inst.fileDone {
 		inst.mu.Unlock()
 		return false
 	}
@@ -258,14 +260,46 @@ func (inst *App) beginFile(op fileOpE, status string) (ok bool) {
 	return true
 }
 
-// finishFile publishes a result to the render thread.
+// finishFile publishes a result to the render thread. After Unmount no frame
+// takes it, so a follow it carries ends here.
 func (inst *App) finishFile(res fileResult) {
 	inst.mu.Lock()
 	inst.fileBusy = false
 	inst.fileOp = fileOpNone
 	inst.fileDone = true
 	inst.fileRes = res
+	left := inst.unmounted
 	inst.mu.Unlock()
+	if left {
+		teardownFollow(inst.ioCtx, inst.bus, res.follow)
+	}
+}
+
+// readHandle reads the text of the file behind a granted read handle.
+func (inst *App) readHandle(handle string) (text string, err error) {
+	body, err := app.RequestWithin(inst.ioCtx, inst.bus, transferTimeout, handle+opRead, nil)
+	if err != nil {
+		return "", err
+	}
+	if reason, isErr := readReplyError(body); isErr {
+		return "", errFile(reason)
+	}
+	return documentText(body)
+}
+
+// closeHandle gives a granted handle back, best effort. Blocks on the bus.
+func (inst *App) closeHandle(handle string) {
+	_, _ = app.RequestWithin(inst.ioCtx, inst.bus, transferTimeout, handle+opClose, nil)
+}
+
+// documentText is a file's bytes as a document. The editor's widget replaces
+// bytes that are not UTF-8 and hands the replacements back with the first
+// edit, so a save would write them over the file: such a file is refused.
+func documentText(body []byte) (text string, err error) {
+	if !utf8.Valid(body) {
+		return "", errFile("the file is not UTF-8 text")
+	}
+	return string(body), nil
 }
 
 // openFile raises the read dialog and loads whatever the user picks.
@@ -284,18 +318,18 @@ func (inst *App) openFile() {
 		inst.noBus("Opening a file")
 		return
 	}
-	if !inst.confirmReplace("Open again to discard them") {
+	if !inst.confirmReplace(discardOpen, "Open again to discard them") {
 		return
 	}
 	if !inst.beginFile(fileOpOpen, "choose a file to open…") {
 		return
 	}
-	// The current follow stays until the new file has been read: a cancelled
-	// dialog or a failed read leaves the document on screen, and with it the
-	// file it follows. drainFollow holds meanwhile.
-	bus := inst.bus
+	// The current follow stays until the new document takes the buffer: a
+	// cancelled dialog or a failed read leaves the document on screen, and
+	// with it the file it follows. drainFollow holds meanwhile.
+	bus, base := inst.bus, inst.src
 	go func() {
-		res := fileResult{op: fileOpOpen}
+		res := fileResult{op: fileOpOpen, base: base}
 		defer func() { inst.finishFile(res) }()
 		// Run to completion: the broker requests take no context.
 		_ = task.RunToCompletion(inst.tasks, task.SpawnOpts{Kind: "mdedit.open", Title: "open a file"}, func() error {
@@ -315,41 +349,18 @@ func (inst *App) openFile() {
 			}
 			res.displayName = dr.DisplayName
 
-			body, rerr := app.RequestWithin(inst.ioCtx, bus, transferTimeout, dr.HandleSubjectPrefix+opRead, nil)
-			if rerr != nil {
-				res.err = rerr
-				// The read failed but the grant stands; close it rather than
-				// leaving standing authority behind a failed gesture.
-				_, _ = app.RequestWithin(inst.ioCtx, bus, transferTimeout, dr.HandleSubjectPrefix+opClose, nil)
-				return res.err
+			// The handle is kept while the file can be followed: the broker
+			// watches the file for it and re-reads ride it. Otherwise, or
+			// when the read failed, it goes back.
+			res.follow, res.followErr = inst.startFollow(dr.HandleSubjectPrefix)
+			res.text, res.err = inst.readHandle(dr.HandleSubjectPrefix)
+			switch {
+			case res.follow == nil:
+				inst.closeHandle(dr.HandleSubjectPrefix)
+			case res.err != nil:
+				teardownFollow(inst.ioCtx, bus, res.follow)
+				res.follow = nil
 			}
-			if reason, isErr := readReplyError(body); isErr {
-				res.err = errFile(reason)
-				_, _ = app.RequestWithin(inst.ioCtx, bus, transferTimeout, dr.HandleSubjectPrefix+opClose, nil)
-				return res.err
-			}
-			res.text = string(body)
-
-			// From here the open stands, and the previous file's follow ends
-			// before the new one starts: both file their events into
-			// inst.follow.
-			inst.mu.Lock()
-			prevFollow := inst.follow
-			inst.follow = followState{}
-			inst.mu.Unlock()
-			teardownFollow(inst.ioCtx, bus, prevFollow.handle, prevFollow.unsub)
-
-			// The handle is KEPT — the departure from M4's close-after-read —
-			// because it is what the file is followed through: the broker
-			// watches the file for this handle and re-reads ride it. If the
-			// follow cannot start, the old economy returns: nothing will read
-			// twice, so the handle goes back.
-			if ferr := inst.startFollow(dr.HandleSubjectPrefix); ferr != nil {
-				res.followErr = ferr
-				_, _ = app.RequestWithin(inst.ioCtx, bus, transferTimeout, dr.HandleSubjectPrefix+opClose, nil)
-				return res.err
-			}
-			res.followOk = true
 			return res.err
 		})
 	}()
@@ -378,16 +389,18 @@ func (inst *App) saveFile(chooseFile bool) {
 	suggested := suggestedFileName(inst.headings())
 	// What the save is compared with when a dialog names its target: the
 	// followed file, by handle and by the name it was opened under.
-	inst.mu.Lock()
-	followed := inst.follow.handle
-	inst.mu.Unlock()
+	followed := ""
+	if inst.follow != nil {
+		followed = inst.follow.handle
+	}
 	followedName := inst.readName
 	go func() {
+		asked := handle == ""
 		res := fileResult{op: fileOpSave, handle: handle}
 		defer func() { inst.finishFile(res) }()
 		// Run to completion, like the open.
 		_ = task.RunToCompletion(inst.tasks, task.SpawnOpts{Kind: "mdedit.save", Title: "save to a file"}, func() error {
-			if res.handle == "" {
+			if asked {
 				reqBytes, merr := fsbroker.MarshalDialogRequest(fsbroker.DialogRequest{SuggestedName: suggested})
 				if merr != nil {
 					res.err = merr
@@ -418,23 +431,19 @@ func (inst *App) saveFile(chooseFile bool) {
 			sameName := followed != "" && res.displayName == followedName
 			heldBefore := sameName && inst.followedHolds(followed, snapshot)
 
-			ack, werr := app.RequestWithin(inst.ioCtx, bus, transferTimeout, res.handle+opWrite, []byte(snapshot))
-			if werr != nil {
-				res.err = werr
-				return res.err
-			}
-			wr, perr := fsbroker.UnmarshalDialogReply(ack)
-			if perr != nil {
-				res.err = perr
-				return res.err
-			}
-			if !wr.Granted {
-				// A refused write invalidates the handle as a place to save: it
-				// may have been closed or revoked under us. Dropping it sends the
-				// next Save back through the dialog rather than retrying against
-				// something the broker has already declined.
-				res.dropHandle = true
-				res.err = errFile(wr.Reason)
+			var refused bool
+			refused, res.err = inst.writeThrough(res.handle, snapshot)
+			if res.err != nil {
+				if asked {
+					// The document never became this file's; the one it was
+					// bound to, if any, stands.
+					inst.closeHandle(res.handle)
+				} else {
+					// The bound handle may have been closed or revoked under
+					// us. Dropping it sends the next Save back through the
+					// dialog rather than retrying what the broker declined.
+					res.dropHandle = refused
+				}
 				return res.err
 			}
 			res.saved = snapshot
@@ -445,6 +454,23 @@ func (inst *App) saveFile(chooseFile bool) {
 	}()
 }
 
+// writeThrough writes text through a granted write handle; refused says the
+// broker declined it, rather than did not answer.
+func (inst *App) writeThrough(handle string, text string) (refused bool, err error) {
+	ack, err := app.RequestWithin(inst.ioCtx, inst.bus, transferTimeout, handle+opWrite, []byte(text))
+	if err != nil {
+		return false, err
+	}
+	wr, err := fsbroker.UnmarshalDialogReply(ack)
+	if err != nil {
+		return false, err
+	}
+	if !wr.Granted {
+		return true, errFile(wr.Reason)
+	}
+	return false, nil
+}
+
 // followedHolds reads the followed file and reports whether it holds exactly
 // text. Asked before and after a write, it is how a save finds out whether it
 // went to the followed file: the broker names files by basename only, and two
@@ -452,14 +478,48 @@ func (inst *App) saveFile(chooseFile bool) {
 // nothing, and the caller then ends the follow — a lost follow costs an Open,
 // a wrong one costs the document. Runs on the save goroutine.
 func (inst *App) followedHolds(handle string, text string) (yes bool) {
-	body, err := app.RequestWithin(inst.ioCtx, inst.bus, transferTimeout, handle+opRead, nil)
-	if err != nil {
-		return false
-	}
-	if _, isErr := readReplyError(body); isErr {
-		return false
-	}
-	return string(body) == text
+	held, err := inst.readHandle(handle)
+	return err == nil && held == text
+}
+
+// newDocument is a document that takes the window's buffer: its text, the
+// name it is shown under, and what comes with it.
+type newDocument struct {
+	text string
+	name string
+	// snapshot and images are set for a document read from a snapshot.
+	snapshot *snapshotRef
+	images   *snapshotImages
+	// follow is set for a file that is followed on disk.
+	follow *followState
+}
+
+// replaceDocument makes d the window's document: everything that belonged to
+// the previous one — its follow, its save target, its snapshot, a load still
+// running — goes with it. The one way a document other than the restored or
+// handed-over one gets into the buffer. The autosave carries d into the
+// store by itself, since the store holds other text.
+func (inst *App) replaceDocument(d newDocument) {
+	inst.stopFollow()
+	inst.unbindFile()
+	inst.cancelSnapshotLoad()
+	inst.rebindBuffer(d.text)
+	inst.saved = d.text
+	// The caret has nowhere meaningful to be in a document the reader has
+	// not seen; the top is where they will start reading.
+	inst.requestCaret(0, 0, false)
+	inst.readName, inst.readFromSnapshot = d.name, d.snapshot != nil
+	inst.nbHand.name = ""
+	inst.snapRef = d.snapshot
+	inst.setSnapshotImages(d.images)
+	inst.follow, inst.followActive = d.follow, d.follow != nil
+}
+
+// editedSince reports whether the buffer holds unsaved edits made after base,
+// the text a load was asked to replace. Such edits are kept: nobody agreed to
+// discard them.
+func (inst *App) editedSince(base string) (yes bool) {
+	return inst.dirty() && inst.src != base
 }
 
 // unbindFile forgets the save target, because another document took the
@@ -469,15 +529,17 @@ func (inst *App) unbindFile() {
 	handle := inst.writeHandle
 	inst.writeHandle = ""
 	inst.boundName = ""
+	inst.releaseHandle(handle)
+}
+
+// releaseHandle is closeHandle from the render thread; "" is no handle.
+func (inst *App) releaseHandle(handle string) {
 	if handle == "" || inst.bus == nil {
 		return
 	}
-	bus := inst.bus
 	// A retired scope starts nothing, and needs nothing: the window is
 	// leaving, and its grants go with its bus client.
-	_ = inst.spawn(func(context.Context) {
-		_, _ = app.RequestWithin(inst.ioCtx, bus, transferTimeout, handle+opClose, nil)
-	})
+	_ = inst.spawn(func(context.Context) { inst.closeHandle(handle) })
 }
 
 // headings is the preview's heading list, or nil before the first parse.
@@ -515,11 +577,7 @@ func (inst *App) applyFileResult(res fileResult) {
 			inst.fail(sourceFile, problems.Problem{Code: codeSaveFailed, Cause: res.err,
 				Message: "The document was not saved. Save again, or Save as to choose another file."})
 			if res.dropHandle {
-				// The broker refused the write, so the binding is no longer
-				// somewhere to save — and its name goes with it. Every other
-				// failure leaves both alone.
-				inst.writeHandle = ""
-				inst.boundName = ""
+				inst.unbindFile()
 			}
 		}
 		return
@@ -527,26 +585,12 @@ func (inst *App) applyFileResult(res fileResult) {
 
 	switch res.op {
 	case fileOpOpen:
-		// The buffer the editor holds was computed here rather than typed, so
-		// it needs the same override the find-and-replace rewrite uses.
-		inst.rebindBuffer(res.text)
-		inst.saved = res.text
-		// The opened document is not the persisted one, so let the autosave
-		// carry it into the store rather than leaving the two out of step
-		// until the next keystroke.
-		inst.persistedSrc = ""
-		// The caret has nowhere meaningful to be in a document the reader has
-		// not seen; the top is where they will start reading.
-		inst.requestCaret(0, 0, false)
-		inst.unbindFile()
-		inst.readName = res.displayName
-		inst.readFromSnapshot = false
-		inst.cancelSnapshotLoad()
-		inst.setSnapshotImages(nil)
-		inst.snapRef = nil
-		inst.followActive = res.followOk
-		inst.diskChanged = false
-		inst.diskGone = false
+		if inst.editedSince(res.base) {
+			inst.dropFollow(res.follow)
+			inst.armDiscard(discardOpen, "kept what you typed; "+res.displayName+" was not opened — Open again to discard your edits")
+			return
+		}
+		inst.replaceDocument(newDocument{text: res.text, name: res.displayName, follow: res.follow})
 		// The open stands; only the following half may be missing, which
 		// loses nothing on screen: a note, not an error.
 		inst.board().Check(sourceFollow, res.followErr, problems.Problem{Code: codeFollowUnavailable, Severity: problems.SeverityInfo,
@@ -556,7 +600,10 @@ func (inst *App) applyFileResult(res fileResult) {
 			inst.setStatus("opened " + res.displayName)
 		}
 	case fileOpSave:
-		inst.writeHandle = res.handle
+		if inst.writeHandle != res.handle {
+			inst.releaseHandle(inst.writeHandle)
+			inst.writeHandle = res.handle
+		}
 		// Only a dialog names the file; a silent save through the existing
 		// handle carries no name and must not clear the one the dialog gave.
 		if res.displayName != "" {
@@ -574,9 +621,11 @@ func (inst *App) applyFileResult(res fileResult) {
 		}
 		// A re-read that finished while the save ran holds the text the save
 		// replaced; the save's own event brings a fresh one.
-		inst.mu.Lock()
-		inst.follow.reloadDone = false
-		inst.mu.Unlock()
+		if inst.follow != nil {
+			inst.mu.Lock()
+			inst.follow.reloadDone = false
+			inst.mu.Unlock()
+		}
 	}
 }
 
@@ -611,33 +660,39 @@ func (inst *App) fileBadge() (label, tip string, show bool) {
 // confirmReplace is the shared two-click guard for every gesture that
 // REPLACES the buffer — Open, and a snapshot load: on a modified document the
 // first click refuses and says so (hint completes the sentence "unsaved
-// changes — …"), a second click straight after means it. Two clicks rather
-// than a dialog for the reason openFile's comment records.
-func (inst *App) confirmReplace(hint string) (ok bool) {
-	if inst.dirty() && !inst.confirmDiscard {
-		inst.confirmDiscard = true
-		inst.confirmDiscardSrc = inst.src
-		inst.setStatus("unsaved changes — " + hint)
+// changes — …"), a second click on the same gesture straight after means it.
+// Two clicks rather than a dialog for the reason openFile's comment records.
+func (inst *App) confirmReplace(gesture string, hint string) (ok bool) {
+	if inst.dirty() && !inst.discardArmed(gesture) {
+		inst.armDiscard(gesture, "unsaved changes — "+hint)
 		return false
 	}
 	inst.confirmDiscard = false
 	return true
 }
 
-// clearDiscardConfirm disarms the two-click confirmation. Called once a
-// frame from the render body, so the arming only survives a click made
-// straight after the refusal: an armed confirmation that outlived a keystroke
-// or another gesture would turn a later, unrelated replace into a silent
-// discard, which is the failure the confirmation exists to prevent.
-//
-// The buffer's own text is the discriminator rather than a timer — the reader
-// having typed since is what makes the warning stale, not how long they took
-// to read it.
+// armDiscard refuses to replace the buffer, saying why, and lets the next
+// click of gesture do it.
+func (inst *App) armDiscard(gesture string, status string) {
+	inst.confirmDiscard = true
+	inst.confirmDiscardGesture = gesture
+	inst.confirmDiscardSrc = inst.src
+	inst.confirmDiscardAt = time.Now()
+	inst.setStatus(status)
+}
+
+// discardArmed reports whether gesture's next click discards the buffer.
+func (inst *App) discardArmed(gesture string) (yes bool) {
+	return inst.confirmDiscard && inst.confirmDiscardGesture == gesture
+}
+
+// clearDiscardConfirm disarms the two-click confirmation once the reader has
+// typed or discardConfirmFor has passed. Called once a frame from the render
+// body: an armed confirmation that outlived either would turn a later,
+// unrelated click into a silent discard, which is the failure the
+// confirmation exists to prevent.
 func (inst *App) clearDiscardConfirm() {
-	if !inst.confirmDiscard {
-		return
-	}
-	if inst.src != inst.confirmDiscardSrc {
+	if inst.src != inst.confirmDiscardSrc || time.Since(inst.confirmDiscardAt) > discardConfirmFor {
 		inst.confirmDiscard = false
 	}
 }

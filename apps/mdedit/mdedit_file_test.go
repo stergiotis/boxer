@@ -859,14 +859,12 @@ func TestFile_SecondOpenEndsTheFirstFollow(t *testing.T) {
 	inst.mu.Unlock()
 	require.NotEqual(t, firstHandle, secondHandle)
 
-	// The first handle is dead: closed broker-side and its cap revoked, so a
-	// read through it must fail one way or the other.
-	body, err := app.RequestWithin(t.Context(), inst.bus, time.Second, firstHandle+opRead, nil)
-	if err == nil {
-		reason, isErr := readReplyError(body)
-		require.True(t, isErr, "the first handle must refuse after the second open")
-		assert.Contains(t, reason, "unknown handle")
-	}
+	// The first handle goes back off the render thread: closed broker-side
+	// and its cap revoked, so a read through it fails one way or the other.
+	require.Eventually(t, func() bool {
+		_, err := inst.readHandle(firstHandle)
+		return err != nil
+	}, 2*time.Second, 10*time.Millisecond, "the first handle must refuse after the second open")
 }
 
 // TestFile_UnmountClosesTheFollowHandle: the broker-side pump is not stopped

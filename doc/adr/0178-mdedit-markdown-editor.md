@@ -938,6 +938,30 @@ through read handles only, so it needs a change there; the same change could
 say whether two handles name one file, which would retire the content
 comparison.
 
+### 2026-12-22 — what may replace the document, and what goes with it
+
+An Open and a snapshot load now go through one step, `App.replaceDocument`,
+which ends the previous document's follow, save target and snapshot. The rules
+that decide whether they may, and the neighbouring ones:
+
+- **The kept document is not written over unseen.** Nothing is autosaved
+  until the restore has been applied. When the restore fails, or finds the
+  window already typed into, the window lets go of the store, as one opened
+  on a handed-over document does: it is not autosaved, says so on the problem
+  board, and the kept document comes back in the next window. Before, the
+  first keystroke replaced it. The cost is that such a window's text is kept
+  only by a Save.
+- **Text typed while an Open or a snapshot load runs is kept.** The load is
+  dropped, and repeating the gesture discards the edits.
+- **A discard confirmation belongs to one gesture** and lapses after
+  `discardConfirmFor`, besides on typing.
+- **A file that is not UTF-8 is refused.** The editor's widget replaces the
+  bytes it cannot decode, and a save would write the replacements.
+- **A *Save as* that fails leaves the save target alone**, and one that lands
+  gives the previous write handle back.
+- **The file is watched before it is read**, and its events are filed in the
+  follow's own state from the start, so a change made during the open is seen.
+
 ## References
 
 - [ADR-0176](./0176-native-tree-widget.md) — the tree widget the outline

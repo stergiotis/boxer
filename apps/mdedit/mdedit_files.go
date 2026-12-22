@@ -84,11 +84,11 @@ type filesState struct {
 	loadFS   fs.FS
 	loadPath string
 	loadRef  snapshotRef
-	// loadHanded marks a handover's load: it replaces the buffer only while
-	// the buffer still holds loadHandedText, the text the launch carried, so
-	// edits made while it ran are kept.
-	loadHanded     bool
-	loadHandedText string
+	// loadBase is the text the load was asked to replace, so edits made
+	// while it ran are kept. loadHanded marks a handover's load, whose base
+	// is the text the launch carried.
+	loadBase   string
+	loadHanded bool
 	// loadLocation is a handover's location, queued again when its text
 	// lands (mdedit_link.go).
 	loadLocation string
@@ -264,7 +264,7 @@ func (inst *App) pickMount(rows []mountRow) (row mountRow) {
 // same way) and starts the read on a lane. fsys is a Locked view, safe from
 // the lane's goroutine.
 func (inst *App) requestSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, path string) {
-	if !inst.confirmReplace("activate again to discard them") {
+	if !inst.confirmReplace(snapshotLoadKey(ref, path), "activate again to discard them") {
 		return
 	}
 	inst.handedSnap = nil
@@ -279,18 +279,23 @@ func (inst *App) cancelSnapshotLoad() {
 		f.load.Invalidate()
 	}
 	f.loadKey, f.loadLabel, f.loadFS, f.loadPath, f.loadRef = "", "", nil, "", snapshotRef{}
-	f.loadHanded, f.loadHandedText, f.loadLocation = false, "", ""
+	f.loadBase, f.loadHanded, f.loadLocation = "", false, ""
 	inst.handedSnap = nil
+}
+
+// snapshotLoadKey names the load of path from the snapshot ref names.
+func snapshotLoadKey(ref snapshotRef, path string) (key string) {
+	return fmt.Sprintf("%016x@%d:%s", ref.mount.Value(), ref.snap.UnixNano(), path)
 }
 
 // startSnapshotLoad starts the read of path from fsys, the snapshot ref
 // names, on the lane; drainSnapshotLoad lands it as the document called label.
 func (inst *App) startSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, path string) {
 	f := &inst.files
-	f.loadKey = fmt.Sprintf("%016x@%d:%s", ref.mount.Value(), ref.snap.UnixNano(), path)
+	f.loadKey = snapshotLoadKey(ref, path)
 	f.loadLabel = label
 	f.loadFS, f.loadPath, f.loadRef = fsys, path, ref
-	f.loadHanded, f.loadHandedText = false, ""
+	f.loadBase, f.loadHanded = inst.src, false
 	inst.setStatus("loading " + path + "…")
 	// Kick off the load now; the render path polls the result.
 	_, _, _, _ = f.load.Demand(f.loadKey, func(ctx context.Context) (string, error) {
@@ -305,7 +310,7 @@ func (inst *App) startSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, pa
 			return "", eb.Build().Str("path", path).Int64("size", h.Size).Int64("cap", maxSnapshotDocBytes).
 				Errorf("mdedit: file exceeds the editor's size cap")
 		}
-		return string(h.Data), nil
+		return documentText(h.Data)
 	})
 }
 
@@ -324,53 +329,29 @@ func (inst *App) drainSnapshotLoad() {
 	if busy || !done {
 		return
 	}
-	f.load.Invalidate()
-	key := f.loadKey
-	f.loadKey = ""
-	label := f.loadLabel
-	f.loadLabel = ""
-	handed, handedText, location := f.loadHanded, f.loadHandedText, f.loadLocation
-	f.loadHanded, f.loadHandedText, f.loadLocation = false, "", ""
-	if err != nil {
-		if handed {
-			inst.reportHandedSnapshot(err)
-		} else {
-			inst.fail(sourceLoad, problems.Problem{Code: codeLoadFailed, Cause: err,
-				Message: "The file was not loaded from the snapshot; the document on screen is unchanged."})
-		}
-		return
-	}
-	if handed && inst.src != handedText {
+	key, label, base, handed, location := f.loadKey, f.loadLabel, f.loadBase, f.loadHanded, f.loadLocation
+	fsys, ref := f.loadFS, f.loadRef
+	ref.path = f.loadPath
+	inst.cancelSnapshotLoad()
+	switch {
+	case err != nil && handed:
+		inst.reportHandedSnapshot(err)
+	case err != nil:
+		inst.fail(sourceLoad, problems.Problem{Code: codeLoadFailed, Cause: err,
+			Message: "The file was not loaded from the snapshot; the document on screen is unchanged."})
+	case handed && inst.src != base:
 		// Typed into while the read ran: the edits stay, and the images
 		// still come from the snapshot the text was handed with.
-		inst.setSnapshotImages(newSnapshotImages(f.loadFS, f.loadPath, key))
-		ref := f.loadRef
-		ref.path = f.loadPath
+		inst.setSnapshotImages(newSnapshotImages(fsys, ref.path, key))
 		inst.snapRef = &ref
-		f.loadFS, f.loadRef = nil, snapshotRef{}
 		inst.setStatus("kept your edits to the handed-over text; its images come from " + label)
-		return
-	}
-	// The same trio an Open lands, plus ending any follow — the snapshot is
-	// pinned, and the read handle being followed belongs to a different
-	// document now, as the save target does.
-	inst.stopFollow()
-	inst.unbindFile()
-	inst.rebindBuffer(text)
-	inst.saved = text
-	inst.persistedSrc = ""
-	inst.requestCaret(0, 0, false)
-	inst.readName = label
-	inst.readFromSnapshot = true
-	inst.setSnapshotImages(newSnapshotImages(f.loadFS, f.loadPath, key))
-	ref := f.loadRef
-	ref.path = f.loadPath
-	inst.snapRef = &ref
-	f.loadFS, f.loadRef = nil, snapshotRef{}
-	inst.setStatus("loaded " + label)
-	// The handed text may have differed from the snapshot's; the location
-	// refers to the latter, so it is resolved again over it.
-	if handed {
+	case inst.editedSince(base):
+		inst.armDiscard(key, "kept what you typed; "+label+" was not loaded — activate it again to discard your edits")
+	default:
+		inst.replaceDocument(newDocument{text: text, name: label, snapshot: &ref, images: newSnapshotImages(fsys, ref.path, key)})
+		inst.setStatus("loaded " + label)
+		// The handed text may have differed from the snapshot's; the
+		// location refers to the latter, so it is resolved again over it.
 		inst.queueLocation(location)
 	}
 }
@@ -438,5 +419,5 @@ func (inst *App) pollHandedSnapshot() (busy bool) {
 // startHandedLoad reads the handed-over document from fsys, its snapshot.
 func (inst *App) startHandedLoad(fsys fs.FS, h *handedSnapshot) {
 	inst.startSnapshotLoad(fsys, h.name, snapshotRef{mount: h.mount, snap: h.snap}, h.path)
-	inst.files.loadHanded, inst.files.loadHandedText, inst.files.loadLocation = true, h.text, h.location
+	inst.files.loadBase, inst.files.loadHanded, inst.files.loadLocation = h.text, true, h.location
 }

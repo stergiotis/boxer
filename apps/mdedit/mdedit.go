@@ -354,11 +354,13 @@ type App struct {
 	// where the databinding is registered — see App.rebindBuffer.
 	rebindSrc bool
 
-	// confirmDiscard is the armed half of Open's two-click confirmation, and
-	// confirmDiscardSrc the buffer it was armed against — typing disarms it.
-	// See App.clearDiscardConfirm.
-	confirmDiscard    bool
-	confirmDiscardSrc string
+	// confirmDiscard is the armed half of the two-click confirmation:
+	// for which gesture, against which buffer and since when. See
+	// App.confirmReplace and App.clearDiscardConfirm.
+	confirmDiscard        bool
+	confirmDiscardGesture string
+	confirmDiscardSrc     string
+	confirmDiscardAt      time.Time
 
 	// writeHandle is the runtime.fs.handle.{uuid} prefix a save dialog granted, empty
 	// until the reader has chosen a file. Holding it is what makes the second
@@ -380,12 +382,12 @@ type App struct {
 
 	// followActive says the opened file is being followed on disk, and
 	// diskChanged / diskGone are what following found while the buffer held
-	// unsaved edits. Render-thread only; the cross-goroutine half lives in
-	// follow (mdedit_follow.go), under mu.
+	// unsaved edits. Render-thread only, as is the follow pointer, nil for
+	// none; what crosses goroutines is inside it (mdedit_follow.go).
 	followActive bool
 	diskChanged  bool
 	diskGone     bool
-	follow       followState
+	follow       *followState
 
 	// readFromSnapshot marks readName as a lading-snapshot source rather than
 	// a Powerbox-named file — the badge tooltip says which contract applies.
@@ -497,8 +499,12 @@ type App struct {
 	// fileOp names the gesture in flight while fileBusy, for the phase.
 	fileOp fileOpE
 
+	// unmounted says no frame will take a file result any more.
+	unmounted bool
+
 	// restoreBusy is the store read Mount spawned, until applyRestore takes
-	// its answer; render-thread only. The phase shows it as restoring.
+	// its answer; render-thread only. The phase shows it as restoring, and
+	// nothing is persisted meanwhile.
 	restoreBusy bool
 
 	// The document's phase, mirrored each frame from the flags above
@@ -659,10 +665,15 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	// revocation silences no pump — so the close must be explicit, and a
 	// goroutine started here would race that client teardown.
 	inst.mu.Lock()
-	f := inst.follow
-	inst.follow = followState{}
+	inst.unmounted = true
+	var pending *followState
+	if inst.fileDone {
+		pending = inst.fileRes.follow
+	}
 	inst.mu.Unlock()
-	teardownFollow(inst.ioCtx, inst.bus, f.handle, f.unsub)
+	teardownFollow(inst.ioCtx, inst.bus, inst.follow)
+	teardownFollow(inst.ioCtx, inst.bus, pending)
+	inst.follow = nil
 
 	// The files pane's lanes: cancel what runs, release the connection the
 	// conn lane owns (its dispose closes the stores).
@@ -671,7 +682,15 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.files.conn.Close()
 	inst.resetNotebook()
 
-	if inst.store == nil || inst.src == inst.persistedSrc {
+	// A restore still out decides whether this window may write the store at
+	// all; one that does not answer in time leaves the kept document alone.
+	for i := 0; i < 100 && inst.restoreBusy; i++ {
+		inst.applyRestore()
+		if inst.restoreBusy {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if inst.store == nil || inst.restoreBusy || inst.src == inst.persistedSrc {
 		return
 	}
 	// Wait out an autosave already in flight. Its snapshot is older than this
@@ -700,6 +719,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 
 func (inst *App) renderBody() {
 	inst.drainAsync()
+	inst.applyRestore()
 	inst.drainFollow()
 	inst.drainSnapshotLoad()
 	if inst.pollHandedSnapshot() || inst.pollSnapshotImages() {
@@ -825,7 +845,7 @@ func (inst *App) renderBar() {
 		// Save leads the row (L2); Open turns to the error role while its
 		// two-click confirmation is armed, since the second click discards.
 		openKind := c.ButtonKindSecondary
-		if inst.confirmDiscard {
+		if inst.discardArmed(discardOpen) {
 			openKind = c.ButtonKindDanger
 		}
 		for range c.HoverText(tipOpen).KeepIter() {
@@ -837,7 +857,7 @@ func (inst *App) renderBar() {
 		for range c.HoverText(tipSaveAs).KeepIter() {
 			saveAsClicked = c.Button(inst.ids.PrepareStr("saveas"), atomsSaveAs).SendResp().HasPrimaryClicked()
 		}
-		if !inst.fileInFlight() {
+		if !inst.fileUnsettled() {
 			switch {
 			case openClicked:
 				inst.openFile()
@@ -1219,18 +1239,15 @@ func (inst *App) renderSource() {
 		}
 		_ = b.SendRespValCursor(&inst.src, &inst.cursor)
 
-		// Both overrides are applied HERE, immediately after the emit, and not
-		// in drainAsync with everything else. OverrideDatabindingSPtr resolves
-		// the pointer through the databindings registered for THIS frame, and
-		// SendRespValCursor is what registers them — applied any earlier they
-		// would find nothing to override, and the frontend's cached buffer
-		// would win at the next Sync.
-		inst.applyRestore()
+		// The override is applied HERE, immediately after the emit.
+		// OverrideDatabindingSPtr resolves the pointer through the
+		// databindings registered for THIS frame, and SendRespValCursor is
+		// what registers them — applied any earlier it would find nothing to
+		// override, and the frontend's cached buffer would win at the next
+		// Sync.
 		if inst.rebindSrc {
-			// A find-and-replace rewrite (M3). Same mechanism as the restore,
-			// different origin: the editor is holding a buffer this app
-			// computed, so its own copy has to be dropped rather than pushed
-			// back over it.
+			// The buffer was rewritten by the app (rebindBuffer): the
+			// editor's own copy is dropped rather than pushed back over it.
 			c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.src)
 			inst.rebindSrc = false
 		}
@@ -1484,9 +1501,11 @@ func copyNote(what string, rec clipboardbroker.CopyRecord) (note string) {
 }
 
 // autosave persists the buffer at most once per autosaveEvery, and only when
-// it differs from what last landed in the store.
+// it differs from what last landed in the store. Nothing is written before
+// the restore has been applied: until then the store holds a document this
+// window has not shown.
 func (inst *App) autosave() {
-	if inst.store == nil || inst.src == inst.persistedSrc {
+	if inst.store == nil || inst.restoreBusy || inst.src == inst.persistedSrc {
 		return
 	}
 	now := time.Now()
@@ -1597,34 +1616,37 @@ func (inst *App) drainAsync() {
 	}
 }
 
-// applyRestore installs a restored document, if one arrived and the reader has
-// not already started writing.
+// applyRestore takes the store's answer to Mount's read. The kept document
+// goes into a window nothing was put in yet. When it cannot — the read failed,
+// or the window already holds something — neither text is lost: the window
+// lets go of the store, as one opened on a handed-over document does, so its
+// autosave never writes over a document nobody saw. Render goroutine only.
 func (inst *App) applyRestore() {
 	inst.mu.Lock()
 	done, ok, text, rErr := inst.restoreDone, inst.restoreOk, inst.restoreText, inst.restoreErr
 	inst.restoreDone, inst.restoreErr = false, nil
 	inst.mu.Unlock()
-	if done {
-		inst.restoreBusy = false
-		if rErr != nil {
-			inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreFailed, Severity: problems.SeverityWarning, Cause: rErr,
-				Message: "The document kept from the last session could not be read; the window starts empty."})
-		}
-	}
-	if !done || !ok {
+	if !done {
 		return
 	}
-	// A restore never clobbers work in progress. The store is read from Mount
-	// and may answer several frames later; if the reader typed in the meantime
-	// their buffer wins and the persisted copy is dropped.
-	if inst.src != "" {
-		return
+	inst.restoreBusy = false
+	untouched := inst.src == "" && inst.readName == "" && !inst.fileBound()
+	switch {
+	case rErr != nil:
+		inst.store = nil
+		inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreFailed, Severity: problems.SeverityWarning, Cause: rErr,
+			Message: "The document kept from the last session could not be read. It is left as it is, and this window is not autosaved: Save keeps what is written here."})
+	case !ok:
+		// Nothing was kept: the store is this window's to write.
+	case untouched:
+		inst.rebindBuffer(text)
+		inst.saved = text
+		inst.persistedSrc = text
+	case text == "" || text == inst.src:
+		inst.persistedSrc = text
+	default:
+		inst.store = nil
+		inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreLate, Severity: problems.SeverityWarning,
+			Message: "This window already held text when the document kept from the last session arrived. The kept one is left as it is and comes back in the next window; this one is not autosaved: Save keeps what is written here."})
 	}
-	inst.src = text
-	inst.saved = text
-	inst.persistedSrc = text
-	// The editor's frontend holds its own cache of the buffer and would
-	// overwrite this assignment at the next Sync. The override tells it to
-	// drop that cache for this widget.
-	c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.src)
 }
