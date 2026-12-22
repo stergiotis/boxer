@@ -85,7 +85,7 @@ func (inst *segment) render(rc *renderCtx) {
 		// scroll to. [c.AddSpace] takes no widget id, so this does not
 		// disturb the id-derivation order (EXPLANATION.md) and needs no
 		// consumer scope-key bump.
-		if !atDocStart {
+		if !atDocStart && !rc.omitGaps {
 			c.AddSpace(headingGap(inst.headingLevel))
 		}
 		// Scroll-to-section dispatch: scrollToSlug is consumed when it
@@ -109,7 +109,9 @@ func (inst *segment) render(rc *renderCtx) {
 		}
 		rc.headingIdx++
 		renderRuns(inst.runs, rc)
-		c.AddSpace(headingGapBelow(inst.headingLevel))
+		if !rc.omitGaps {
+			c.AddSpace(headingGapBelow(inst.headingLevel))
+		}
 	case segKindParagraph:
 		renderRuns(inst.runs, rc)
 	case segKindCodeBlock:

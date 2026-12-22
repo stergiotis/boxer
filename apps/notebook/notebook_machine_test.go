@@ -1,6 +1,8 @@
 package notebook
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,38 +14,47 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
 func TestThePhaseFollowsWhatTheWindowHolds(t *testing.T) {
-	nb, err := mdnotebook.Read([]byte("```sql\nSELECT 1 AS one\n```\n^one\n"))
-	require.NoError(t, err)
+	t.Cleanup(egui2test.Install())
+	open := func(t *testing.T, inst *App) {
+		require.NoError(t, inst.openSample("minimal"))
+		read(t, inst)
+	}
 	for _, tc := range []struct {
 		name string
-		set  func(inst *App)
+		set  func(t *testing.T, inst *App)
 		want phaseE
 	}{
-		{"nothing", func(*App) {}, phaseEmpty},
-		{"a snapshot being opened", func(inst *App) { inst.opening = &snapshotRef{path: "a.md"} }, phaseOpening},
-		{"a text that is not a notebook", func(inst *App) { inst.doc = &document{} }, phaseUnreadable},
-		{"not read yet", func(inst *App) { inst.doc, inst.nb = &document{}, nb }, phaseReading},
-		{"sealed", func(inst *App) { inst.doc, inst.nb, inst.checked = &document{}, nb, true }, phaseSealed},
-		{"stale", func(inst *App) {
-			inst.doc, inst.nb, inst.checked = &document{}, nb, true
-			inst.check = notebookview.Check{Stale: []string{"one"}}
-		}, phaseStale},
-		{"a problem outranks the age of what is stored", func(inst *App) {
-			inst.doc, inst.nb, inst.checked = &document{}, nb, true
-			inst.check = notebookview.Check{Stale: []string{"one"}, Problems: []string{"a blob is missing"}}
-		}, phaseUnsealed},
-		{"an open outranks what is shown", func(inst *App) {
-			inst.doc, inst.nb, inst.checked = &document{}, nb, true
+		{"nothing", func(*testing.T, *App) {}, phaseEmpty},
+		{"a snapshot being opened", func(_ *testing.T, inst *App) { inst.opening = &snapshotRef{path: "a.md"} }, phaseOpening},
+		{"a text that is not a notebook", func(_ *testing.T, inst *App) { inst.doc = &document{} }, phaseUnreadable},
+		{"stored results being read", func(t *testing.T, inst *App) { require.NoError(t, inst.openSample("minimal")) }, phaseReading},
+		{"as stored", open, phaseStored},
+		{"a text edited", func(t *testing.T, inst *App) {
+			open(t, inst)
+			edit(t, inst, "More.")
+		}, phaseUnstored},
+		{"a query edited", func(t *testing.T, inst *App) {
+			open(t, inst)
+			changed(t, inst, strings.Replace(string(inst.doc.text), "numbers(24)", "numbers(12)", 1))
+		}, phaseNeedsRun},
+		{"a run", func(t *testing.T, inst *App) {
+			open(t, inst)
+			require.NoError(t, inst.cells.desk.ask())
+		}, phaseRunning},
+		{"an open outranks what is shown", func(t *testing.T, inst *App) {
+			open(t, inst)
 			inst.opening = &snapshotRef{path: "a.md"}
 		}, phaseOpening},
 	} {
 		inst := newApp()
-		tc.set(inst)
+		inst.run = func(context.Context, string) ([]byte, error) { return nil, context.Canceled }
+		tc.set(t, inst)
 		assert.Equal(t, tc.want, inst.observePhase(), tc.name)
+		inst.opening = nil
+		require.NoError(t, inst.Unmount(nil))
 	}
 }
 
@@ -59,7 +70,7 @@ func TestEveryPhaseIsReachable(t *testing.T) {
 	assert.Equal(t, phaseReading, inst.phaseMachine.Current(), "opening a sample mirrors its phase")
 	read(t, inst)
 	inst.mirrorPhase()
-	assert.Equal(t, phaseSealed, inst.phaseMachine.Current())
+	assert.Equal(t, phaseStored, inst.phaseMachine.Current())
 	require.NoError(t, inst.Unmount(nil))
 }
 
@@ -93,7 +104,7 @@ func TestTheWorkingsetOpensTheNotebookAgain(t *testing.T) {
 	// An edited sample travels as its text.
 	sql, err := mdnotebook.Buffer(inst.nb)
 	require.NoError(t, err)
-	_, err = inst.setRecords(sql+" LIMIT 1", "")
+	_, err = inst.setRecords(thePerson, sql+" LIMIT 1", "")
 	require.NoError(t, err)
 	cfg, dirty, err := inst.ComposeWorkingset()
 	require.NoError(t, err)
@@ -133,6 +144,6 @@ func TestTheTourEntryDrawsTheSample(t *testing.T) {
 		defer c.CurrentApplicationState.StateManager.ScriptReset()
 		tourRender(inst.ids, inst)
 	})
-	assert.Equal(t, phaseSealed, inst.phaseMachine.Current())
+	assert.Equal(t, phaseStored, inst.phaseMachine.Current())
 	require.NoError(t, inst.Unmount(nil))
 }

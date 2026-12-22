@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"time"
 
@@ -52,6 +53,9 @@ type Options struct {
 	// and nothing else, for a host whose own status row says it. Each
 	// stale or refused cell still says so in its header.
 	StatusHidden bool
+	// ProblemsHidden leaves out the list of problems under the last cell, for
+	// a host that says each where it belongs ([View.Faults]).
+	ProblemsHidden bool
 	// LinkClaims lets the host take the links it recognises in the
 	// notebook's prose, as [markdown.Input.LinkClaims] does; a click on one
 	// arrives in [Events.Links]. The view claims `val:` links itself. Nil
@@ -161,6 +165,8 @@ type preparedCell struct {
 	// duration is a recording's length.
 	duration time.Duration
 	mediaErr string
+	// problems are what the cell's settings got wrong.
+	problems []string
 }
 
 // Prepared is a notebook read and answered, ready to be drawn: its records
@@ -178,7 +184,14 @@ type Prepared struct {
 	cells    []preparedCell
 	images   map[string]decodedImage
 	problems []string
+	faults   []mdnotebook.Problem
 	stale    []string
+	partial  bool
+}
+
+func (inst *Prepared) fault(p mdnotebook.Problem) {
+	inst.faults = append(inst.faults, p)
+	inst.problems = append(inst.problems, problemText(p))
 }
 
 // Notebook is the notebook that was prepared.
@@ -230,7 +243,7 @@ func (inst *Prepared) Check() (ck Check) {
 		}
 	}
 	for i := range inst.cells {
-		if err := inst.cells[i].refusal; err != nil && !errors.Is(err, errNotRun) {
+		if err := inst.cells[i].refusal; err != nil && !notRun(err) {
 			ck.Refused = append(ck.Refused, "cell "+strconv.Itoa(i)+", sql "+inst.nb.Cells[i].Renderer+": "+err.Error())
 		}
 	}
@@ -275,6 +288,17 @@ type Source struct {
 	// figure that waits for one, are then not problems: each says it was
 	// not run, and the status row is left out. Records is not read.
 	Unrun bool
+	// Partial says some of Records are not there yet: a record without a
+	// result was not run, which is no problem, and neither is a cell or a
+	// figure that waits for it. Without it a record that is not handed over
+	// is one the host forgot.
+	Partial bool
+	// Keep is an earlier preparation of the same notebook over the same
+	// Files, still held by its view. What it decoded and answered is used
+	// again where the text and the records behind it are the same, so an
+	// edit of one cell costs that cell. It must not be released while this
+	// one is prepared.
+	Keep *Prepared
 	// Glosses is the catalog a column's gloss and a figure's are resolved
 	// in; nil is [gloss.Default].
 	Glosses *gloss.Catalog
@@ -314,6 +338,11 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 		report = func(uint64, uint64, string) {}
 	}
 	p = &Prepared{bound: src.Records != nil && !src.Unrun, unrun: src.Unrun, images: make(map[string]decodedImage)}
+	p.partial = p.bound && src.Partial
+	keep := src.Keep
+	if keep == nil {
+		keep = &Prepared{}
+	}
 	report(0, 0, "reading the stored results")
 	if p.bound {
 		if text, changed := mdnotebook.Relabel(nb, src.Records, cat); changed {
@@ -321,7 +350,7 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 				nb = drawn
 			}
 		}
-		p.loaded = mdnotebook.Bind(nb, src.Records, src.Files)
+		p.loaded = mdnotebook.BindSkipping(nb, src.Records, src.Files, keep.decoded)
 	} else {
 		files := src.Files
 		if files == nil {
@@ -337,7 +366,10 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 			// that was not run.
 			continue
 		}
-		p.problems = append(p.problems, problemText(prob))
+		if p.partial && prob.Record != "" {
+			continue
+		}
+		p.fault(prob)
 	}
 	p.stale = mdnotebook.StaleRecords(nb, p.loaded)
 	p.cells = make([]preparedCell, len(nb.Cells))
@@ -360,31 +392,42 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 				pc.refusal = errNotRun
 				continue
 			}
-			pc.result, pc.refusal = mdnotebook.Evaluate(cell.Body, p.loaded.Records)
-			if pc.result != nil {
-				if cell.Renderer == RendererKV {
-					pc.fields = fieldsOf(pc.result.Main, cat)
-				} else {
-					pc.cols = columnsOf(pc.result.Main, cat)
-					if spec, ok := heatOf(pc.result); ok {
-						for _, text := range spec.problems {
-							p.problems = append(p.problems, problemText(mdnotebook.Problem{Cell: i, Text: text}))
-						}
-						for _, name := range applyHeat(pc.cols, pc.result.Main, spec) {
-							p.problems = append(p.problems, problemText(mdnotebook.Problem{Cell: i, Text: "heat names column " + strconv.Quote(name) + ", which the cell does not show"}))
-						}
-					}
+			if had := keep.answered(cell, p.loaded.Records); had != nil {
+				*pc = *had
+				pc.result = had.result.Retained()
+			} else {
+				pc.answer(cell, p.loaded.Records, cat)
+			}
+			if p.partial && pc.refusal != nil {
+				if waits := mdnotebook.WaitsFor(nb, cell.Body, p.loaded.Records); waits != "" {
+					pc.refusal = &waitsError{record: waits}
 				}
-				pc.maxHeight = cellHeight(pc.result)
+			}
+			for _, text := range pc.problems {
+				p.fault(mdnotebook.Problem{Cell: i, Text: text})
+			}
+		case mdnotebook.CellKindRecord:
+			if rec, found := p.loaded.Records[cell.Name]; found && p.bound {
+				// Drawn by a host that shows a record's result
+				// ([View.Result]).
+				pc.cols = columnsOf(rec, cat)
 			}
 		case mdnotebook.CellKindMedia:
-			pc.overview, pc.duration, pc.mediaErr = overviewOf(p.loaded.Assets[cell.Path])
+			if had := keep.recording(cell.Path); had != nil {
+				*pc = *had
+			} else {
+				pc.overview, pc.duration, pc.mediaErr = overviewOf(p.loaded.Assets[cell.Path])
+			}
 		}
 	}
 	if len(nb.Images) > 0 {
 		report(0, 0, "decoding the images")
 	}
 	for _, img := range nb.Images {
+		if had, held := keep.images[img.Path]; held {
+			p.images[img.Path] = had
+			continue
+		}
 		a := p.loaded.Assets[img.Path]
 		if _, seen := p.images[img.Path]; seen || a.Err != nil {
 			// One that could not be read is a problem already (Load).
@@ -392,7 +435,7 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 		}
 		pixels, w, h, err := imagedecode.DecodeRGBA8(a.Data, imagedecode.DefaultMaxPixels)
 		if err != nil {
-			p.problems = append(p.problems, problemText(mdnotebook.Problem{Cell: img.Cell, Text: "image " + img.Path + ": " + err.Error()}))
+			p.fault(mdnotebook.Problem{Cell: img.Cell, Text: "image " + img.Path + ": " + err.Error()})
 			continue
 		}
 		p.images[img.Path] = decodedImage{pixels: pixels, w: w, h: h}
@@ -400,6 +443,75 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	// Decoded: the files' bytes are not needed again.
 	p.loaded.Assets = nil
 	return p
+}
+
+// answer evaluates a presentation cell over records.
+func (inst *preparedCell) answer(cell *mdnotebook.Cell, records map[string]arrow.RecordBatch, cat *gloss.Catalog) {
+	inst.result, inst.refusal = mdnotebook.Evaluate(cell.Body, records)
+	if inst.result == nil {
+		return
+	}
+	if cell.Renderer == RendererKV {
+		inst.fields = fieldsOf(inst.result.Main, cat)
+	} else {
+		inst.cols = columnsOf(inst.result.Main, cat)
+		if spec, ok := heatOf(inst.result); ok {
+			inst.problems = append(inst.problems, spec.problems...)
+			for _, name := range applyHeat(inst.cols, inst.result.Main, spec) {
+				inst.problems = append(inst.problems, "heat names column "+strconv.Quote(name)+", which the cell does not show")
+			}
+		}
+	}
+	inst.maxHeight = cellHeight(inst.result)
+}
+
+// answered is the earlier answer to cell's statement, where it stands over
+// the records it was read from; nil for none.
+func (inst *Prepared) answered(cell *mdnotebook.Cell, records map[string]arrow.RecordBatch) *preparedCell {
+	for i := range inst.cells {
+		pc := &inst.cells[i]
+		if pc.result == nil {
+			continue
+		}
+		if o := &inst.nb.Cells[i]; o.Kind != cell.Kind || o.Renderer != cell.Renderer || o.Body != cell.Body {
+			continue
+		}
+		for _, name := range pc.result.Reads {
+			if rec, held := records[name]; !held || rec != inst.loaded.Records[name] {
+				return nil
+			}
+		}
+		return pc
+	}
+	return nil
+}
+
+// recording is the recording of that path as it was decoded, nil for one
+// that was not.
+func (inst *Prepared) recording(path string) *preparedCell {
+	for i := range inst.cells {
+		if inst.nb.Cells[i].Path == path && inst.cells[i].overview != nil {
+			return &inst.cells[i]
+		}
+	}
+	return nil
+}
+
+// relation is the record cell i shows as a table, nil for none.
+func (inst *Prepared) relation(i int) arrow.RecordBatch {
+	if res := inst.cells[i].result; res != nil {
+		return res.Main
+	}
+	if cell := &inst.nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord && inst.bound {
+		return inst.loaded.Records[cell.Name]
+	}
+	return nil
+}
+
+// decoded says the file was read and decoded.
+func (inst *Prepared) decoded(path string) bool {
+	_, image := inst.images[path]
+	return image || inst.recording(path) != nil
 }
 
 // cellView is one cell as it is drawn.
@@ -444,7 +556,9 @@ type cellView struct {
 	// notebook; gridFrames counts the frames it was drawn in, and gridSeen
 	// is the share of it in view when its columns were last fitted
 	// (renderGrid).
+	// relation is what it shows, borrowed.
 	grid       recordtable.State
+	relation   arrow.RecordBatch
 	gridFrames int
 	gridSeen   float32
 }
@@ -513,6 +627,72 @@ func (inst *View) ScrollToOffset(offset int) { inst.scrollOffset = offset }
 // per request, not every frame, as it does [View.ScrollToSection].
 func (inst *View) ScrollToCell(i int) { inst.scrollCell, inst.scrollCellSet = i, true }
 
+// Statement draws cell i's statement alone, highlighted, with no header, frame
+// or fold. With [View.Result] and [View.Refusal] it is what a host that draws
+// cells its own way builds them from: call it from inside [Options.Cell], in
+// place of that cell's draw.
+func (inst *View) Statement(i int) {
+	for range c.IdScope(inst.ids.PrepareStr(inst.cells[i].foldKey)) {
+		inst.statementOf(&inst.nb.Cells[i], &inst.cells[i])
+	}
+}
+
+// Result draws what cell i shows, alone: a presentation cell's answer, or a
+// record's rows as a table where the notebook was prepared over records its
+// host holds. It draws nothing where [View.Refusal] has something to say.
+func (inst *View) Result(i int) {
+	cell, cv := &inst.nb.Cells[i], &inst.cells[i]
+	for range c.IdScope(inst.ids.PrepareStr(cv.foldKey)) {
+		switch {
+		case cv.refusal != nil:
+		case cell.Kind == mdnotebook.CellKindPresentation:
+			inst.renderAnswer(cell, cv)
+		case cell.Kind == mdnotebook.CellKindRecord && cv.cols != nil:
+			inst.renderGrid(cv, inst.loaded.Records[cell.Name])
+		case cell.Kind == mdnotebook.CellKindMedia && cv.mediaErr == "":
+			inst.recording(i, cell, cv)
+		}
+	}
+}
+
+// Refusal is why cell i shows nothing, "" for a cell that does; waits says it
+// waits for a record that was not run, which is a state and not a fault.
+func (inst *View) Refusal(i int) (text string, waits bool) {
+	cv := &inst.cells[i]
+	switch {
+	case cv.refusal != nil:
+		kind, text := refusalText(cv.refusal)
+		return text, kind == kindNotRun
+	case cv.unrun && !cv.stored:
+		return "Not run yet.", true
+	}
+	return cv.mediaErr, false
+}
+
+// Reads are the records cell i draws from: the ones a presentation cell's
+// answer was read from, or the one it waits for, and the ones the figures of
+// a prose cell name.
+func (inst *View) Reads(i int) (records []string) {
+	cv := &inst.cells[i]
+	var waits *waitsError
+	switch {
+	case inst.nb.Cells[i].Kind == mdnotebook.CellKindProse:
+		for _, v := range inst.nb.Vals {
+			if v.Cell == i && !slices.Contains(records, v.Record) {
+				records = append(records, v.Record)
+			}
+		}
+	case cv.result != nil:
+		return cv.result.Reads
+	case errors.As(cv.refusal, &waits):
+		return []string{waits.record}
+	}
+	return
+}
+
+// Prepared is what the view draws, for [Source.Keep]; the view owns it.
+func (inst *View) Prepared() *Prepared { return inst.prepared }
+
 // Close releases what the view holds of the notebook.
 func (inst *View) Close() {
 	closeRenderers(inst.cells)
@@ -533,6 +713,14 @@ func (inst *View) Notebook() *mdnotebook.Notebook { return inst.nb }
 // text and its frontmatter disagree on, blobs that could not be read, and
 // figures whose label is no longer the rendering of their value.
 func (inst *View) Problems() []string { return inst.problems }
+
+// Faults are the problems with the cell each is in, -1 for the frontmatter.
+func (inst *View) Faults() []mdnotebook.Problem {
+	if inst.prepared == nil {
+		return nil
+	}
+	return inst.prepared.faults
+}
 
 // imageResolver answers the markdown widget's parse from the images
 // [Prepare] decoded.
@@ -648,6 +836,9 @@ func (inst *View) Set(p *Prepared) {
 			if rec, found := inst.loaded.Records[cell.Name]; found {
 				cv.title += " — " + shape(rec)
 				cv.stored = true
+			} else if p.partial {
+				cv.unrun = true
+				cv.title += " — not run"
 			} else if inst.bound {
 				cv.title += " — not bound"
 			} else if inst.unrun {
@@ -700,9 +891,14 @@ func (inst *View) Set(p *Prepared) {
 			}
 		}
 		if kept != nil && cell.Kind != mdnotebook.CellKindProse {
-			// The statement's parse, when it was drawn.
+			// The statement's parse, when it was drawn, and the table over
+			// the same rows: fitted once, it does not fit again.
 			cv.doc = kept.doc
+			if rec := p.relation(i); rec != nil && rec == kept.relation {
+				cv.grid, cv.gridFrames, cv.gridSeen = kept.grid, kept.gridFrames, kept.gridSeen
+			}
 		}
+		cv.relation = p.relation(i)
 		cv.folded = inst.folds[cv.foldKey]
 	}
 	closeRenderers(was)
@@ -835,13 +1031,31 @@ func overviewOf(a mdnotebook.Asset) (overview *peaks.Overview, duration time.Dur
 // were not computed ([Source.Unrun]).
 var errNotRun = errors.New("the records were not run, so the cell has nothing to draw yet")
 
-// kindNotRun is refusalText's kind for errNotRun: a state, not a fault.
+// waitsError is the refusal of a cell that reads a record without a result
+// ([Source.Partial]).
+type waitsError struct{ record string }
+
+func (inst *waitsError) Error() string {
+	return "it reads " + inst.record + ", which was not run yet"
+}
+
+// notRun says a refusal is a state and not a fault.
+func notRun(err error) bool {
+	var w *waitsError
+	return errors.Is(err, errNotRun) || errors.As(err, &w)
+}
+
+// kindNotRun is refusalText's kind where notRun holds.
 const kindNotRun = "not run"
 
 // refusalText is what a cell shows in place of a result it has not got.
 func refusalText(err error) (kind string, text string) {
 	if errors.Is(err, errNotRun) {
 		return kindNotRun, "The records were not run, so the cell has nothing to draw yet."
+	}
+	var w *waitsError
+	if errors.As(err, &w) {
+		return kindNotRun, "Reads `" + w.record + "`, which was not run yet."
 	}
 	var r *mdnotebook.Refusal
 	if errors.As(err, &r) {

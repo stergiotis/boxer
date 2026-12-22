@@ -1,7 +1,6 @@
 package notebook
 
 import (
-	"context"
 	"io/fs"
 	"strings"
 	"testing"
@@ -29,7 +28,7 @@ func TestTheCatalogRegisters(t *testing.T) {
 	m, ok := app.LookupManifest(AppId)
 	require.True(t, ok)
 	require.NotNil(t, m.Operations)
-	for _, name := range []string{opGetDocument, opCheckNotebook, opSetRecords, opShowFace, opOpenSample, opOpenSnapshot, opCollectNotebook, opRunLive, opShowStored, opGetReading, "notebook_state", "notebook_machine"} {
+	for _, name := range []string{opGetDocument, opCheckNotebook, opSetRecords, opShowView, opShowCell, opReplaceCell, opGetSelection, opOpenSample, opOpenSnapshot, opCollectNotebook, opRunLive, opShowStored, opGetReading, "notebook_state", "notebook_machine"} {
 		spec, found := m.Operations.Lookup(name)
 		require.True(t, found, name)
 		assert.True(t, spec.Agents, name)
@@ -55,20 +54,28 @@ func command(t *testing.T, h app.OperationsHandlerI, op string, args any) error 
 	return err
 }
 
-// read polls the window's lanes until the text on hand was read.
+// read polls the window until the text on hand and its stored results are
+// read.
 func read(t *testing.T, inst *App) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	for !inst.checked || !inst.pane.isClassified() {
+	for inst.poll() || inst.cells.loading || (inst.nb != nil && inst.cells.readsNow() == nil) {
 		require.True(t, time.Now().Before(deadline), "the notebook was not read in time")
-		inst.poll()
 		time.Sleep(2 * time.Millisecond)
 	}
 }
 
-// A sample is opened, read as sealed, and its records worked on: a buffer
-// written back changes the record cells alone, and the check then names
-// what collection owes.
+// changed writes a text as the person.
+func changed(t *testing.T, inst *App, text string) {
+	t.Helper()
+	was, err := inst.setText(thePerson, []byte(text), "")
+	require.NoError(t, err)
+	require.True(t, was)
+}
+
+// A sample is opened with its stored results, and its records worked on: a
+// buffer written back changes the record cells alone, and the check then
+// names what a run owes.
 func TestASampleIsReadCheckedAndItsRecordsSet(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
@@ -85,14 +92,11 @@ func TestASampleIsReadCheckedAndItsRecordsSet(t *testing.T) {
 	assert.Equal(t, "sample minimal.md", doc.Origin)
 	assert.Equal(t, []string{"readings", "totals"}, doc.Records)
 	assert.False(t, doc.Edited)
-	assert.Equal(t, faceNameRead, doc.Face)
 
-	_, err = query[CheckReport](t, h, opCheckNotebook)
-	require.ErrorContains(t, err, "still being read")
 	read(t, inst)
 	ck, err := query[CheckReport](t, h, opCheckNotebook)
 	require.NoError(t, err)
-	assert.True(t, ck.Sealed, "%+v", ck)
+	assert.True(t, ck.Ready, "%+v", ck)
 
 	// The notebook's own buffer changes nothing.
 	nb, err := mdnotebook.Read([]byte(doc.Text))
@@ -109,23 +113,22 @@ func TestASampleIsReadCheckedAndItsRecordsSet(t *testing.T) {
 	require.NoError(t, command(t, h, opSetRecords, SetRecordsArgs{Sql: strings.Replace(sql, "numbers(24)", "numbers(12)", 1)}))
 	edited, err := query[Document](t, h, opGetDocument)
 	require.NoError(t, err)
-	assert.NotEqual(t, doc.Revision, edited.Revision)
+	assert.Greater(t, edited.Revision, doc.Revision)
 	assert.True(t, edited.Edited)
 	assert.Contains(t, edited.Text, "numbers(12)")
 	read(t, inst)
 	ck, err = query[CheckReport](t, h, opCheckNotebook)
 	require.NoError(t, err)
-	assert.False(t, ck.Sealed)
-	assert.Equal(t, []string{"readings"}, ck.Stale)
-	assert.Equal(t, []string{"totals reads readings"}, ck.Derived)
+	assert.False(t, ck.Ready)
+	assert.Equal(t, []string{"readings: edited", "totals: reads readings, which was edited since"}, ck.NeedsRun)
 
 	// A buffer no notebook holds, and one that drops a record.
 	require.ErrorContains(t, command(t, h, opSetRecords, SetRecordsArgs{Sql: "SELECT {x:Int64} AS a"}), "parameter")
 	require.ErrorContains(t, command(t, h, opSetRecords, SetRecordsArgs{Sql: "SELECT 1 AS hours, 1.0 AS mean_ms"}), "does not hold the record readings")
 
-	require.ErrorContains(t, command(t, h, opShowFace, ShowFaceArgs{Face: "both"}), "read or records")
-	require.NoError(t, command(t, h, opShowFace, ShowFaceArgs{Face: faceNameRecords}))
-	assert.Equal(t, faceRecords, inst.face)
+	require.ErrorContains(t, command(t, h, opShowView, ShowViewArgs{View: "both"}), "a view is")
+	require.NoError(t, command(t, h, opShowView, ShowViewArgs{View: "changes"}))
+	assert.Contains(t, inst.views.open(), "changes")
 	require.NoError(t, inst.Unmount(nil))
 }
 
@@ -142,33 +145,32 @@ func TestSnapshotRef(t *testing.T) {
 	}
 }
 
-// A collection runs each record once, publishes the notebook's text with
-// the files it names under the tier the caller states, and the window
-// turns to the snapshot that was written. The server and the store's write
-// path are stood in for: what is checked is what the window asks of them.
-func TestCollectPublishesTheNotebookUnderTheStatedTier(t *testing.T) {
+// storing polls the window until the notebook that is being stored was.
+func storing(t *testing.T, inst *App) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for inst.collect.done < inst.collect.seq {
+		require.True(t, time.Now().Before(deadline), "storing did not end in time")
+		inst.landCollect()
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// Storing publishes the notebook with the results on screen under the tier
+// the caller states, with nothing run, and the window holds the snapshot
+// that was written. The server and the store's write path are stood in for:
+// what is checked is what the window asks of them.
+func TestStoringPublishesWhatIsOnScreenUnderTheStatedTier(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
 	h := inst.Operations()
 	require.ErrorContains(t, command(t, h, opCollectNotebook, CollectArgs{Tier: "AMBER"}), "no notebook is open")
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
+	read(t, inst)
 	require.ErrorContains(t, command(t, h, opCollectNotebook, CollectArgs{Tier: "AMBER"}), "no bus")
 
-	// The server answers the i-th statement with what the sample stores for
-	// its i-th record.
-	var stored [][]byte
-	for _, name := range inst.records() {
-		ref, found := inst.nb.Record(name)
-		require.True(t, found)
-		blob, err := fs.ReadFile(samples.FS(), ref.Blob)
-		require.NoError(t, err)
-		stored = append(stored, blob)
-	}
 	var asked []string
-	inst.run = func(_ context.Context, statement string) ([]byte, error) {
-		asked = append(asked, statement)
-		return stored[len(asked)-1], nil
-	}
+	inst.run = storedServer(t, []byte(strings.Replace(string(sampleText(t, "minimal")), "numbers(24)", "numbers( 24 )", 1)), samples.FS(), "", &asked)
 	var published []ladingpublish.Request
 	inst.publish = func(req ladingpublish.Request) (ladingpublish.Result, error) {
 		published = append(published, req)
@@ -176,28 +178,27 @@ func TestCollectPublishesTheNotebookUnderTheStatedTier(t *testing.T) {
 	}
 	require.ErrorContains(t, command(t, h, opCollectNotebook, CollectArgs{Tier: "secret"}), "a tier is")
 
-	// An edited record, so the collection has something to cure.
+	// An edited query has no current result, so there is nothing to store
+	// until it was run.
 	sql, err := mdnotebook.Buffer(inst.nb)
 	require.NoError(t, err)
 	require.NoError(t, command(t, h, opSetRecords, SetRecordsArgs{Sql: strings.Replace(sql, "numbers(24)", "numbers( 24 )", 1)}))
 	read(t, inst)
-	require.Equal(t, []string{"readings"}, inst.check.Stale)
+	require.ErrorContains(t, command(t, h, opCollectNotebook, CollectArgs{Tier: "green"}), "2 queries need running first")
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
+	ran(t, inst)
+	require.Len(t, asked, 2, "each query is computed once")
+	assert.True(t, strings.HasSuffix(asked[0], "FORMAT ArrowStream"), asked[0])
 
 	require.NoError(t, command(t, h, opCollectNotebook, CollectArgs{Tier: "green"}))
-	deadline := time.Now().Add(10 * time.Second)
-	for inst.collect.done < inst.collect.seq {
-		require.True(t, time.Now().Before(deadline), "the collection did not end in time")
-		inst.landCollect()
-		time.Sleep(2 * time.Millisecond)
-	}
+	storing(t, inst)
 	require.Empty(t, inst.collect.lastErr)
-	require.Len(t, asked, 2, "each record is computed once")
-	assert.True(t, strings.HasSuffix(asked[0], "FORMAT ArrowStream"), asked[0])
+	assert.Len(t, asked, 2, "storing runs nothing")
 	require.Len(t, published, 1)
 	req := published[0]
 	assert.EqualValues(t, agentrun.TierGreen, req.Tier)
 	assert.False(t, req.Confined)
-	assert.Zero(t, req.Mount, "the first collection mints a mount")
+	assert.Zero(t, req.Mount, "the first time mints a mount")
 	assert.Equal(t, "minimal", req.Name)
 
 	// What was published is a sealed notebook: its text at the root, its
@@ -215,29 +216,32 @@ func TestCollectPublishesTheNotebookUnderTheStatedTier(t *testing.T) {
 	assert.Empty(t, mdnotebook.Problems(nb, ld))
 	assert.Empty(t, ld.Stale)
 	assert.Contains(t, string(tree["minimal.md"].Data), "numbers( 24 )")
+	for _, ref := range nb.Records {
+		assert.False(t, ref.At.IsZero(), "%s states when it was computed", ref.Name)
+	}
 
-	// The window turns to the snapshot, and writes its mount the next time.
-	require.NotNil(t, inst.opening)
-	assert.Equal(t, "2a@1731500000000000000:minimal.md", inst.opening.String())
-	assert.Contains(t, inst.note, "collected 2 records")
+	// The window holds the snapshot, in place, and writes its mount the next
+	// time.
+	assert.Nil(t, inst.opening)
+	assert.Equal(t, "snapshot 2a@1731500000000000000:minimal.md", inst.doc.origin)
+	assert.False(t, inst.doc.edited)
+	read(t, inst)
+	assert.Equal(t, phaseStored, inst.observePhase())
+	assert.Contains(t, inst.note, "Stored until")
 	assert.EqualValues(t, 0x2a, inst.collect.mount)
-	// The store is not at hand in a test: the open is not followed.
-	inst.opening = nil
+	assert.Empty(t, inst.kept.docs)
+	inst.syncDoc()
+	assert.False(t, inst.doc.edited, "holding the snapshot is no edit")
 
-	// A publish the store refuses is said so, and nothing is opened.
+	// A publish the store refuses is said so, and the notebook stays.
 	inst.publish = func(ladingpublish.Request) (ladingpublish.Result, error) {
 		return ladingpublish.Result{}, &ladingpublish.RefusedError{Result: ladingpublish.Result{Refused: true, Reason: "the tier is above the store's ceiling"}}
 	}
-	asked = nil
 	require.NoError(t, command(t, h, opCollectNotebook, CollectArgs{Tier: "RED"}))
-	for inst.collect.done < inst.collect.seq {
-		require.True(t, time.Now().Before(deadline), "the collection did not end in time")
-		inst.landCollect()
-		time.Sleep(2 * time.Millisecond)
-	}
+	storing(t, inst)
 	assert.Contains(t, inst.collect.lastErr, "above the store's ceiling")
-	// The person reads it on the board, as an event of the collection that
-	// stays until dismissed; the earlier outcome note is let go.
+	// The person reads it on the board, as an event that stays until
+	// dismissed; the earlier outcome note is let go.
 	ev, ok := inst.problems.Snapshot().Source(sourceCollect).Worst()
 	require.True(t, ok)
 	assert.Equal(t, codeCollectFailed, ev.Code)
@@ -246,7 +250,7 @@ func TestCollectPublishesTheNotebookUnderTheStatedTier(t *testing.T) {
 	assert.Empty(t, inst.note)
 	require.True(t, inst.problems.Dismiss(ev.Id))
 	assert.True(t, inst.problems.Snapshot().Empty())
-	assert.Nil(t, inst.opening)
+	assert.Equal(t, "snapshot 2a@1731500000000000000:minimal.md", inst.doc.origin)
 	require.NoError(t, inst.Unmount(nil))
 }
 
@@ -277,8 +281,8 @@ func TestALaunchConfigHandsANotebookOver(t *testing.T) {
 	read(t, inst)
 	ck, err := query[CheckReport](t, inst.Operations(), opCheckNotebook)
 	require.NoError(t, err)
-	assert.False(t, ck.Sealed, "the text has no file beside it: nothing it stores is found")
-	assert.NotEmpty(t, ck.Problems)
+	assert.False(t, ck.Ready, "the text has no file beside it: nothing it stores is found")
+	assert.NotEmpty(t, ck.Stored)
 	require.NoError(t, inst.Unmount(nil))
 
 	other := newApp()
@@ -315,7 +319,7 @@ func TestACommittedNotebookIsHandedOverWithItsStoredResults(t *testing.T) {
 	read(t, inst)
 	ck, err := query[CheckReport](t, inst.Operations(), opCheckNotebook)
 	require.NoError(t, err)
-	assert.True(t, ck.Sealed, "the book's files are the notebook's: %v", ck.Problems)
+	assert.True(t, ck.Ready, "the book's files are the notebook's: %+v", ck)
 
 	// The window is named again by the book, not by a copy of the text.
 	inst.touched = true

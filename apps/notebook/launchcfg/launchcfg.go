@@ -29,7 +29,7 @@ const Kind = "notebookLaunch"
 //
 // Text may be empty when the document is named: the window shows the text
 // that lies there. A Text that differs from it is an edit of it, shown over
-// the stored results and not stored until the notebook is collected. A
+// the stored results and not stored itself. A
 // Text that names no place has no stored result.
 type NotebookLaunch struct {
 	_ struct{} `kind:"notebookLaunch"`
@@ -46,4 +46,8 @@ type NotebookLaunch struct {
 	Path      string `lw:"notebookLaunchPath,stringArray"`
 
 	Book string `lw:"notebookLaunchBook,stringArray"`
+
+	// History is the changes before Text, as the window kept them when it was
+	// closed; empty from another app.
+	History string `lw:"notebookLaunchHistory,textArray"`
 }

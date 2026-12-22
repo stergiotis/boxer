@@ -1,15 +1,14 @@
 package notebook
 
 import (
-	"context"
 	"io/fs"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/apps/notebook/nbdraft"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -23,7 +22,7 @@ func edit(t *testing.T, inst *App, line string) (text string) {
 	t.Helper()
 	require.NotNil(t, inst.doc)
 	text = string(inst.doc.text) + "\n" + line + "\n"
-	require.True(t, inst.setText([]byte(text)))
+	changed(t, inst, text)
 	return
 }
 
@@ -53,10 +52,10 @@ func TestAnEditedNotebookOutlivesTheNextOneOpened(t *testing.T) {
 	list, err := query[Edited](t, h, opListEdited)
 	require.NoError(t, err)
 	require.Len(t, list.Notebooks, 1, "the one on screen is not in the list")
-	assert.Equal(t, EditedNotebook{Id: 1, Name: "report.md", Origin: "sample report.md"}, list.Notebooks[0])
+	assert.Equal(t, EditedNotebook{Id: list.Notebooks[0].Id, Name: "report.md", Origin: "sample report.md"}, list.Notebooks[0])
 
-	require.ErrorContains(t, command(t, h, opOpenEdited, OpenEditedArgs{Id: 7}), "list_edited")
-	require.NoError(t, command(t, h, opOpenEdited, OpenEditedArgs{Id: 1}))
+	require.ErrorContains(t, command(t, h, opOpenEdited, OpenEditedArgs{Id: 777}), "list_edited")
+	require.NoError(t, command(t, h, opOpenEdited, OpenEditedArgs{Id: list.Notebooks[0].Id}))
 	assert.Equal(t, report, string(inst.doc.text))
 	assert.True(t, inst.doc.edited)
 	assert.Equal(t, []string{"minimal.md"}, keptNames(inst), "the two change places")
@@ -138,44 +137,63 @@ func TestAKeptSnapshotKeepsItsConnection(t *testing.T) {
 	assert.Empty(t, inst.stores)
 }
 
-// A collection stores the text it ran over, so that document is not kept
-// when the snapshot takes its place; an edit made while it ran is.
-func TestACollectedNotebookIsNotKept(t *testing.T) {
+// A stored notebook is not kept beside its snapshot, whether it is on screen
+// or another one took its place; an edit made while it was stored is.
+func TestAStoredNotebookIsNotKept(t *testing.T) {
 	t.Cleanup(egui2test.Install())
-	for _, editedMeanwhile := range []bool{false, true} {
-		inst := newApp()
-		require.NoError(t, inst.openSample("minimal"))
-		edit(t, inst, "Edited.")
-		var asked int
-		names := inst.records()
-		nb := inst.nb
-		inst.run = func(context.Context, string) ([]byte, error) {
-			ref, _ := nb.Record(names[asked])
-			asked++
-			return fs.ReadFile(samples.FS(), ref.Blob)
-		}
-		inst.publish = func(req ladingpublish.Request) (ladingpublish.Result, error) {
-			return ladingpublish.Result{Mount: 0x2a, SnapNanos: 1731500000000000000, Files: uint64(len(req.Files))}, nil
-		}
-		require.NoError(t, inst.startCollect(agentrun.TierGreen))
-		if editedMeanwhile {
+	for _, tc := range []struct {
+		name      string
+		meanwhile func(t *testing.T, inst *App)
+		kept      int
+		origin    string
+		edited    bool
+	}{
+		{"as it was", func(*testing.T, *App) {}, 0, "snapshot 2a@1731500000000000000:minimal.md", false},
+		{"edited meanwhile", func(t *testing.T, inst *App) { edit(t, inst, "And again.") }, 0, "sample minimal.md", true},
+		{"left meanwhile", func(t *testing.T, inst *App) { require.NoError(t, inst.openSample("report")) }, 0, "sample report.md", false},
+		{"edited and left", func(t *testing.T, inst *App) {
 			edit(t, inst, "And again.")
-		}
-		deadline := time.Now().Add(10 * time.Second)
-		for inst.collect.done < inst.collect.seq {
-			require.True(t, time.Now().Before(deadline), "the collection did not end in time")
-			inst.landCollect()
-			time.Sleep(2 * time.Millisecond)
-		}
-		require.Empty(t, inst.collect.lastErr)
-		inst.opening = nil
-		inst.setDocument(&document{name: "minimal.md", origin: "snapshot of it", text: []byte("# Collected\n"), fsys: emptyFS{}})
-		if editedMeanwhile {
-			require.Len(t, inst.kept.docs, 1)
-			assert.True(t, strings.HasSuffix(string(inst.kept.docs[0].text), "And again.\n"))
-		} else {
-			assert.Empty(t, inst.kept.docs)
-		}
-		require.NoError(t, inst.Unmount(nil))
+			require.NoError(t, inst.openSample("report"))
+		}, 1, "sample report.md", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := newApp()
+			require.NoError(t, inst.openSample("minimal"))
+			read(t, inst)
+			edit(t, inst, "Edited.")
+			read(t, inst)
+			inst.publish = func(req ladingpublish.Request) (ladingpublish.Result, error) {
+				return ladingpublish.Result{Mount: 0x2a, SnapNanos: 1731500000000000000, Files: uint64(len(req.Files))}, nil
+			}
+			require.NoError(t, inst.startCollect(agentrun.TierGreen))
+			tc.meanwhile(t, inst)
+			storing(t, inst)
+			require.Empty(t, inst.collect.lastErr)
+			assert.Len(t, inst.kept.docs, tc.kept)
+			assert.Equal(t, tc.origin, inst.doc.origin)
+			assert.Equal(t, tc.edited, inst.doc.edited)
+			require.NoError(t, inst.Unmount(nil))
+		})
 	}
+}
+
+// A kept notebook comes back with its revisions, and the marks of what an
+// agent changed in it.
+func TestAKeptNotebookKeepsItsRevisions(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	h := inst.Operations()
+	require.NoError(t, inst.openSample("minimal"))
+	read(t, inst)
+	require.NoError(t, command(t, h, opEditDraft, nbdraft.EditDraftArgs{OldText: "numbers(24)", NewText: "numbers(12)", Note: "half the day"}))
+	require.Len(t, inst.cells.marks, 1)
+	require.NoError(t, inst.openSample("report"))
+	require.Len(t, inst.kept.docs, 1)
+	require.NoError(t, inst.openEdited(inst.kept.docs[0].keptId))
+	revs, err := query[nbdraft.Revisions](t, h, opListRevisions)
+	require.NoError(t, err)
+	require.Len(t, revs.Revisions, 2)
+	assert.Equal(t, "half the day", revs.Revisions[0].Note)
+	assert.Len(t, inst.cells.marks, 1)
+	require.NoError(t, inst.Unmount(nil))
 }

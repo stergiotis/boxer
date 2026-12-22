@@ -1,19 +1,20 @@
 package notebook
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
-	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
-	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -23,43 +24,17 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	"github.com/stergiotis/boxer/public/keelson/runtime/suggestions"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
-
-// faceE is which of the two ways the document is shown.
-type faceE uint8
-
-const (
-	// faceRead is the cell stack over what the notebook stores.
-	faceRead faceE = iota
-	// faceRecords is the embedded play over the notebook's records.
-	faceRecords
-)
-
-const (
-	faceNameRead    = "read"
-	faceNameRecords = "records"
-)
-
-func (inst faceE) String() string {
-	if inst == faceRecords {
-		return faceNameRecords
-	}
-	return faceNameRead
-}
 
 // playMaxHistory bounds the embedded play's result history.
 const playMaxHistory = 25
@@ -79,11 +54,21 @@ type document struct {
 	// book names the document in a registered book of notebooks, nil for
 	// one that is not committed (ADR-0415 §SD5).
 	book *appbook.Ref
-	// edited says the text is no longer the one that was opened: a buffer
-	// was taken back into it. handed says the text came with a launch and
-	// is of no snapshot, book or file: the window holds the only copy.
+	// id names the document in this window: the edits of one share it.
+	id uint64
+	// base is the text its origin holds, and edited says that text is not it.
+	// handed says the text came with a launch or was begun here and is of no
+	// snapshot, book or file: the window holds the only copy.
+	base   []byte
 	edited bool
 	handed bool
+	// titled says the name follows the notebook's title: one begun here.
+	titled bool
+	// sheet is the text with its revisions, marks and undo as it was left,
+	// nil for a document that was not set aside; history is the revisions a
+	// closed window kept.
+	sheet   *sheet
+	history string
 	// store is the connection a snapshot's files are read through, nil for
 	// a document of no snapshot.
 	store *storeConn
@@ -108,12 +93,6 @@ type opened struct {
 	store *storeConn
 }
 
-// reading is one text read and answered, off the render goroutine.
-type reading struct {
-	prepared *notebookview.Prepared
-	check    notebookview.Check
-}
-
 // App is one window.
 type App struct {
 	// ioCtx is app.ContextOf(mountCtx): the ctx its persist and bus calls
@@ -122,9 +101,11 @@ type App struct {
 	ids   *c.WidgetIdStack
 	bus   app.BusI
 	log   zerolog.Logger
-	face  faceE
+	// frame is the frame being drawn, what a command clicked in a cell goes
+	// to the catalog through; nil outside one.
+	frame app.FrameContextI
 
-	// The embedded play is built at the first use of the Records face,
+	// The embedded play is built at the first use of the queries view,
 	// from what Mount kept: the environment's endpoint binds late.
 	runId       string
 	instanceKey uint64
@@ -135,10 +116,20 @@ type App struct {
 	// innerOf is the text whose records the embedded play's buffer was last
 	// given.
 	innerOf string
+	// innerSame remembers whether play's buffer differs from the notebook.
+	innerSame sameMemo
 
+	// doc is the document on screen. Its text, and nb and textKey, follow the
+	// cells (syncDoc). docSeq is the last document id given out.
 	doc     *document
 	nb      *mdnotebook.Notebook
 	textKey string
+	docSeq  uint64
+	// cells is the notebook on hand: its cells, who changed them, the results
+	// and the runs (notebook_stack.go, notebook_desk.go).
+	cells *cellStack
+	// said is what the board was last told of the notebook.
+	said saidOfNotebook
 	// fol is the file the document on screen was opened from, followed.
 	fol followState
 
@@ -153,16 +144,8 @@ type App struct {
 	// (notebook_kept.go).
 	kept keptState
 
-	// pane is the Read face: the cell stack over the stored reading or a
-	// live one (notebook_live.go). check is the stored reading's check and
-	// checked whether one has landed for the text on screen, mirrored from
-	// the pane each frame.
-	pane    *Pane
-	check   notebookview.Check
-	checked bool
-
 	// collect is the window's collection (notebook_collect.go); tasks is
-	// where its run is a task. run and publish stand in for the server and
+	// where its work is a task. run and publish stand in for the server and
 	// the store's write path in a test; nil takes the real ones.
 	collect collectState
 	tasks   task.TaskApiI
@@ -172,6 +155,12 @@ type App struct {
 	// destination is the grant destination a run's statements reach
 	// (RunDestination), a field so a test can name one.
 	destination func() string
+	// sealedNames are the sealed tables the queries of sealedNamesOf name.
+	sealedNames   []string
+	sealedNamesOf string
+	// pageSeal has the results on screen written into the notebook the page
+	// is of.
+	pageSeal bgjob.Keyed[*sealedText]
 
 	// browse is the store's list a notebook is opened from, shown in the
 	// window by a command of the Notebook menu: shown says it is open, seq
@@ -187,8 +176,7 @@ type App struct {
 	doors doorsState
 
 	// externalEdit is the notebook's text handed to the host's editor app,
-	// whose saves come back as the text (ADR-0365): how prose and
-	// presentation cells are edited. It ends when the window turns to
+	// whose saves come back as the text (ADR-0365). It ends when the window turns to
 	// another document.
 	externalEdit externaledit.Editing
 
@@ -196,6 +184,8 @@ type App struct {
 	// in place of the snapshot's when it lands, as an edit of it.
 	handed     string
 	handedName string
+	// handedHistory is the revisions that came with it.
+	handedHistory string
 	// scope is the window's lifetime, where a hand-over's round trip runs;
 	// ownScope says the host gave none. handNote is what the last one came
 	// to, handErr how it failed, both written off the frame under mu, and
@@ -205,12 +195,18 @@ type App struct {
 	mu       sync.Mutex
 	handNote string
 	handErr  error
-	handBusy bool
+	// handFailed is the sentence for handErr.
+	handFailed string
+	handBusy   bool
 
 	// phaseMachine mirrors where the notebook stands (notebook_machine.go)
 	// and phaseChip shows it in the status row.
 	phaseMachine *fsmview.Machine[phaseE]
 	phaseChip    *fsmview.View[phaseE]
+
+	// suggestedTo is what agents suggest to the window, nil without a host
+	// that holds it (notebook_suggested.go).
+	suggestedTo *suggestions.Window
 
 	// player plays the notebook's recordings (notebook_recordings.go);
 	// built at Mount, nil in a window that was not mounted.
@@ -221,7 +217,7 @@ type App struct {
 	touched bool
 
 	// problems is the window's problem board (ADR-0413), drawn by chip in
-	// the status row; the live pane publishes on it too.
+	// the status row; the notebook's runs publish on it too.
 	problems *problems.Board
 	chip     problemview.State
 	// browseBadge is the state of the badge on the store's listing.
@@ -232,8 +228,17 @@ type App struct {
 	// empty board, and after the chip while it is newer than every record.
 	note   string
 	noteAt time.Time
-	// faceRaise asks the dock to bring face's tab forward once.
-	faceRaise bool
+	// views are the dock's tabs and what each holds (notebook_views.go).
+	views viewsState
+
+	// agents is what the catalog remembers of calls that settle later, and
+	// the memos what its queries read (notebook_ops.go).
+	agents       agentCalls
+	readMemo     readMemo
+	resultMemo   *resultView
+	resultMemoOf resultKey
+	cellMemo     []CellInfo
+	cellMemoOf   cellsKey
 
 	// page is the Page tab: the notebook as one HTML page
 	// (notebook_html.go).
@@ -245,26 +250,45 @@ var _ app.OperationsAppI = (*App)(nil)
 var _ app.WorkingsetComposerI = (*App)(nil)
 
 func newApp() (inst *App) {
-	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine(), destination: RunDestination}
+	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine(), destination: RunDestination, views: newViews()}
 	inst.collect.tier = defaultTier()
-	inst.pane = newPane(paneConfig{identity: string(AppId), scopeKey: "notebook", catalog: true, menus: true,
-		run: func() mdnotebook.RunFunc { return inst.run }, rewrite: func() mdnotebook.RewriteFunc { return inst.rewrite }})
+	inst.setCells(newCellStack(inst.ids))
 	// A window that is not mounted (a test) still has a board; Mount
 	// replaces it with the instance's.
 	inst.setBoard(problems.NewBoard(AppId, 0, zerolog.Nop()))
 	return
 }
 
-// setBoard makes b the window's board and the live pane's.
-func (inst *App) setBoard(b *problems.Board) {
-	inst.problems = b
-	inst.pane.setProblems(b, sourceLive, "")
+// setCells makes cells the window's, with the window's ways to run, to say
+// and to ask the server.
+func (inst *App) setCells(cells *cellStack) {
+	inst.cells = cells
+	cells.ask = inst.runGesture
+	cells.answer = inst.answerSuggested
+	cells.say = inst.setNote
+	cells.send = func() (run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc) {
+		if inst.run != nil {
+			return inst.run, inst.rewrite
+		}
+		return runOnServer()
+	}
+	cells.desk.changed = func(changed map[uint64]bool) {
+		cells.cellsChanged(changed)
+		inst.syncDoc()
+	}
 }
 
-// The board's sources and codes (ADR-0413 §SD2). The document and the
-// records' buffer are conditions; the rest are events of a gesture.
+// setBoard makes b the window's board, and the one its runs publish on.
+func (inst *App) setBoard(b *problems.Board) {
+	inst.problems, inst.cells.board = b, b
+}
+
+// The board's sources and codes (ADR-0413 §SD2). The document, the notebook
+// and the queries' buffer are conditions; the rest are events of a gesture.
 const (
 	sourceDocument = "document"
+	sourceNotebook = "notebook"
+	sourceTyping   = "typing"
 	sourceRecords  = "records"
 	sourceOpen     = "snapshot"
 	sourceCollect  = "collect"
@@ -279,6 +303,7 @@ const (
 	anchorBrowse = "browse"
 
 	codeNotANotebook       = "not_a_notebook"
+	codeNotebookFaults     = "notebook_faults"
 	codeNoBuffer           = "records_no_buffer"
 	codeSnapshotUnreadable = "snapshot_unreadable"
 	codeCollectFailed      = "collect_failed"
@@ -290,6 +315,7 @@ const (
 	codeMountFailed        = "mount_failed"
 	codeStoreUnreadable    = "store_unreadable"
 	codeBookUnreadable     = "book_unreadable"
+	codeTypingLost         = "typing_lost"
 	codeFileNotOpened      = "file_not_opened"
 	codeNotExported        = "not_exported"
 )
@@ -335,14 +361,17 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.runId = ctx.RunId()
 	inst.instanceKey = ctx.InstanceKey()
 	inst.tasks = task.ForApp(ctx)
+	// The cells draw with the host's id stack.
+	inst.setCells(newCellStack(inst.ids))
 	inst.setBoard(problems.Attach(ctx))
+	inst.suggestedTo = suggestions.Attach(ctx)
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
 	}
 	inst.player = nowplaying.New(inst.bus, inst.scope.Go)
-	inst.pane.mount(ctx)
-	inst.pane.recordings = inst.recordings()
+	inst.cells.tasks = inst.tasks
+	inst.cells.view.Opts.Recordings = inst.recordings()
 	// A caller's launch config wins over the seeds, and a seed over a
 	// restored workingset (ADR-0135 §SD7, ADR-0148 §SD5).
 	file := seededFile.Load()
@@ -377,7 +406,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.collect.job.Cancel()
 	inst.browse.list.Close()
 	inst.open.Close()
-	inst.pane.close()
+	inst.cells.close()
 	inst.page.close()
 	if inst.inner != nil {
 		inst.inner.Close()
@@ -419,29 +448,119 @@ func (inst *App) openSample(name string) (err error) {
 	return
 }
 
-// setText puts text in place of the document's, as an edit of it: the
-// records it changed are stale until the notebook is collected.
-func (inst *App) setText(text []byte) (changed bool) {
-	if inst.doc == nil || string(text) == string(inst.doc.text) {
-		return false
+// setText puts text in place of the document's, as w's. A result whose query
+// it changed stays on screen and says so. A text that is not a notebook is
+// refused where one is open.
+func (inst *App) setText(w writer, text []byte, note string) (changed bool, err error) {
+	if inst.doc == nil {
+		return false, app.RefuseOperation("no notebook is open")
 	}
-	doc := *inst.doc
-	doc.text, doc.edited = text, true
-	inst.show(&doc)
-	inst.touched = true
-	return true
+	if inst.nb == nil {
+		// What is open could not be read: the new text is read in its place.
+		if bytes.Equal(text, inst.doc.text) {
+			return false, nil
+		}
+		doc := *inst.doc
+		doc.text, doc.edited, doc.sheet = text, true, nil
+		inst.show(&doc)
+		inst.touched = true
+		return true, nil
+	}
+	return inst.cells.changeText(w, string(text), note)
 }
 
-// setDocument puts another document in the window: what the one before it
-// holds that nothing else holds is kept (notebook_kept.go).
+// syncDoc has the document follow the cells' text. A document is not changed
+// in place: a job may be reading the one before.
+func (inst *App) syncDoc() {
+	inst.nb = inst.cells.nb
+	if inst.doc == nil || string(inst.doc.text) == inst.cells.sheet.text() {
+		return
+	}
+	doc := *inst.doc
+	doc.text = []byte(inst.cells.sheet.text())
+	doc.edited = !bytes.Equal(doc.text, doc.base)
+	if name := nameOfTitle(inst.nb.Title); doc.titled && name != "" {
+		doc.name = name
+	}
+	inst.doc = &doc
+	inst.textKey = doc.origin + "\x00" + mdnotebook.BlobHash(doc.text)
+	inst.touched = true
+}
+
+// nameOfTitle is a file name made of a notebook's title, "" for one of no
+// letters.
+func nameOfTitle(title string) (name string) {
+	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for _, w := range words {
+		if len(name)+len(w) > 60 {
+			break
+		}
+		if name != "" {
+			name += "-"
+		}
+		name += w
+	}
+	if name != "" {
+		name += ".md"
+	}
+	return
+}
+
+// rename calls the document by another file name, and no longer by its title.
+func (inst *App) rename(name string) {
+	if inst.doc.name == name {
+		return
+	}
+	doc := *inst.doc
+	doc.name, doc.titled = name, false
+	inst.doc, inst.touched = &doc, true
+}
+
+// newNotebook begins a notebook of no origin.
+func (inst *App) newNotebook() {
+	inst.dropOpening()
+	inst.browse.shown = false
+	inst.setDocument(&document{name: "notebook.md", origin: "begun in this window", fsys: emptyFS{}, handed: true, titled: true})
+}
+
+// setDocument puts another document in the window: what was typed goes into
+// the one before it, and what that one holds that nothing else holds is kept
+// (notebook_kept.go).
 func (inst *App) setDocument(doc *document) {
+	if err := inst.settleTyping(); err != nil {
+		inst.fail(sourceTyping, problems.Problem{Code: codeTypingLost, Cause: err,
+			Message: "Another notebook was opened while a cell was being edited, and what was typed last could not be written into it."})
+	}
+	if doc.id == 0 {
+		inst.docSeq++
+		doc.id = inst.docSeq
+	}
 	inst.keepUnsaved(doc)
 	inst.show(doc)
 }
 
+// settleTyping writes what the person typed, in a cell or in the source, into
+// the notebook.
+func (inst *App) settleTyping() (err error) {
+	if inst.doc == nil {
+		return nil
+	}
+	if inst.views.source.dirty() {
+		text := inst.views.source.buf
+		inst.views.source.drop()
+		_, err = inst.setText(thePerson, []byte(text), "")
+	}
+	if inst.nb != nil && inst.cells.openKey() != 0 {
+		if cErr := inst.cells.commit(); err == nil {
+			err = cErr
+		}
+	}
+	return
+}
+
 // show makes doc the window's document and reads its text.
 func (inst *App) show(doc *document) {
-	if inst.doc != nil && inst.doc.origin != doc.origin {
+	if inst.doc != nil && inst.doc.id != doc.id {
 		// A text handed to the editor was the other document's, and so was
 		// a recording that plays.
 		inst.externalEdit.End()
@@ -449,25 +568,34 @@ func (inst *App) show(doc *document) {
 			inst.player.Stop()
 		}
 	}
+	if doc.base == nil && !doc.edited {
+		doc.base = doc.text
+	}
 	inst.doc = doc
-	inst.nb = nil
-	inst.checked, inst.check = false, notebookview.Check{}
 	inst.textKey = doc.origin + "\x00" + mdnotebook.BlobHash(doc.text)
 	inst.problems.Clear(sourceRecords)
-	nb, err := mdnotebook.Read(doc.text)
-	inst.problems.Check(sourceDocument, err, problems.Problem{Code: codeNotANotebook,
-		Message: "The text could not be read as a notebook, so nothing of it is shown. Fix the text and open it again."})
-	if err != nil {
-		inst.pane.setDocument(nil, nil, inst.textKey)
-		return
+	inst.views.source.drop()
+	inst.cells.storedAt = time.Time{}
+	if doc.ref != nil {
+		inst.cells.storedAt = doc.ref.snap
 	}
-	inst.nb = nb
-	inst.pane.setDocument(nb, doc.fsys, inst.textKey)
+	err := inst.cells.show(doc.name, string(doc.text), doc.history, doc.fsys)
+	inst.problems.Check(sourceDocument, err, problems.Problem{Code: codeNotANotebook,
+		Message: "The text could not be read as a notebook. Change it in the Source view, or open another one."})
+	if err == nil && doc.sheet != nil {
+		inst.cells.sheet = *doc.sheet
+		doc.sheet = nil
+	}
+	inst.cells.reset()
+	inst.nb = inst.cells.nb
+	if inst.nb == nil {
+		inst.views.show(viewSource)
+	}
 }
 
 // setRecords writes a play buffer into the document's record cells
-// (mdnotebook.SetRecords) and reports how many statements changed.
-func (inst *App) setRecords(sql string, sink string) (changed bool, err error) {
+// (mdnotebook.SetRecords) and reports whether a statement changed.
+func (inst *App) setRecords(w writer, sql string, sink string) (changed bool, err error) {
 	if inst.doc == nil || inst.nb == nil {
 		return false, app.RefuseOperation("no notebook is open")
 	}
@@ -475,20 +603,7 @@ func (inst *App) setRecords(sql string, sink string) (changed bool, err error) {
 	if err != nil {
 		return false, app.RefuseOperation(err.Error())
 	}
-	return inst.setText(text), nil
-}
-
-// records are the notebook's record names, in document order.
-func (inst *App) records() (names []string) {
-	if inst.nb == nil {
-		return
-	}
-	for i := range inst.nb.Cells {
-		if cell := &inst.nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord {
-			names = append(names, cell.Name)
-		}
-	}
-	return
+	return inst.setText(w, text, "")
 }
 
 // ensurePlay builds the embedded play at its first use and gives it the
@@ -506,7 +621,7 @@ func (inst *App) ensurePlay() {
 		client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
 		sql, err := mdnotebook.Buffer(inst.nb)
 		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
-			Message: "The notebook's records do not make a play buffer, so the Records face has nothing to show. Fix the record the cause names."})
+			Message: "The notebook's queries cannot be read as one buffer, so Queries in play has nothing to show. Change the query the cause names."})
 		if err != nil {
 			inst.innerFailedOf = inst.textKey
 			return
@@ -571,30 +686,99 @@ func (inst *App) poll() (busy bool) {
 			inst.setDocument(o.doc)
 			inst.releaseStores()
 			if inst.handed != "" {
-				if inst.setText([]byte(inst.handed)) {
-					inst.setNote("the text that was handed over is shown over the snapshot's stored results; what it changed is not stored until the notebook is collected")
-				}
+				text := inst.handed
 				inst.handed = ""
+				if inst.handedHistory != "" && inst.nb != nil {
+					// The changes are of the text that was handed over: the
+					// document is read as that one, over the snapshot's files.
+					doc := *inst.doc
+					doc.text, doc.edited, doc.history = []byte(text), text != string(doc.base), inst.handedHistory
+					inst.handedHistory = ""
+					inst.show(&doc)
+				} else if changed, tErr := inst.setText(thePerson, []byte(text), "handed over"); tErr != nil {
+					inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(text), fsys: emptyFS{}, handed: true})
+				} else if changed {
+					inst.setNote("The text that was handed over is shown over the snapshot's stored results.")
+				}
 			}
 		}
 	}
-	busy = inst.pane.poll()
-	inst.check, inst.checked = inst.pane.storedCheck, inst.pane.storedChecked
+	inst.agents.polls++
+	working := func() bool { return inst.nb != nil && (inst.cells.runBusy() || inst.cells.next != nil) }
+	was := working()
+	busy = inst.cells.poll()
+	if was || working() {
+		inst.agents.busyAt = inst.agents.polls
+	}
+	inst.tellBoard()
 	return busy
 }
 
-const (
-	labelRead      = "Read"
-	labelRecords   = "Records"
-	labelTakeBack  = "Take the buffer back"
-	labelCollect   = "Collect…"
-	labelCollectGo = "Collect and publish"
-	tipCollect     = "Run every record once on the server and publish the notebook with its stored results as a new snapshot. Asks for the confidentiality tier first."
-	tipTier        = "The tier is your statement of how confidential the stored results are: the window cannot know what the records read. The store refuses a tier above its ceiling."
-	tipTakeBack    = "Write the buffer's statements into the notebook's record cells. Prose and presentation cells are kept. A record whose statement changed is stale until the notebook is collected."
-)
+// saidOfNotebook is what the board was told of the notebook, to tell it
+// again only when that changed.
+type saidOfNotebook struct {
+	docId uint64
+	text  string
+	drawn *notebookview.Prepared
+	load  int
+}
+
+// tellBoard publishes what is wrong with the notebook: what the text and its
+// files disagree on, and what the results on screen do not answer. Each names
+// its cell.
+func (inst *App) tellBoard() {
+	if inst.doc == nil || inst.nb == nil {
+		if inst.said != (saidOfNotebook{}) {
+			inst.said = saidOfNotebook{}
+			inst.problems.Clear(sourceNotebook)
+		}
+		return
+	}
+	now := saidOfNotebook{docId: inst.doc.id, text: inst.textKey, drawn: inst.cells.view.Prepared(), load: len(inst.cells.stored.problems)}
+	if now == inst.said {
+		return
+	}
+	inst.said = now
+	faults := inst.faults()
+	if len(faults) == 0 {
+		inst.problems.Clear(sourceNotebook)
+		return
+	}
+	p := problems.Problem{Code: codeNotebookFaults, Severity: problems.SeverityWarning, Message: "The notebook has a problem: " + faults[0] + "."}
+	if len(faults) > 1 {
+		p.Message = "The notebook has " + strconv.Itoa(len(faults)) + " problems."
+		p.Items = faults
+	}
+	inst.problems.Set(sourceNotebook, p)
+}
+
+// maxFaults bounds the problems of a notebook that are listed.
+const maxFaults = 60
+
+// faults are the notebook's problems in words, each with its cell.
+func (inst *App) faults() (faults []string) {
+	add := func(text string) {
+		text = strings.TrimSuffix(text, ".")
+		if len(faults) < maxFaults && !slices.Contains(faults, text) {
+			faults = append(faults, text)
+		}
+	}
+	for _, p := range inst.cells.view.Faults() {
+		if p.Cell >= 0 && p.Cell < len(inst.nb.Cells) {
+			add(cellTitle(inst.nb, p.Cell) + ": " + p.Text)
+		} else {
+			add(p.Text)
+		}
+	}
+	for _, p := range inst.cells.stored.problems {
+		add(p)
+	}
+	return
+}
 
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
+	inst.frame = ctx
+	defer func() { inst.frame = nil }()
 	inst.landCollect()
 	inst.landHandOver()
 	// Asked before the outcome is taken, so that a door that ends between the
@@ -610,221 +794,69 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		// A change on disk arrives with no input to wake the window.
 		c.RequestRepaintAfter(followTickSecs)
 	}
-	inst.renderStatus(ctx)
+	inst.readSuggested()
+	inst.renderStatus()
 	if empty := inst.doc == nil && inst.opening == nil; empty {
 		// An empty window reads in the order of the work: the ways in, then
 		// the list one of them shows.
-		inst.renderEmpty(ctx)
-		inst.renderBrowse(ctx)
-		inst.renderDoorRow()
+		// A dock with one pane, so that the window keeps its size when the
+		// notebook takes the pane's place.
+		for dock := range c.DockArea(inst.ids.PrepareStr("first")) {
+			_ = dock.InitRoot(firstTab)
+			dock.HideTabBarWhenAlone(firstTab)
+			for range dock.Tab(firstTab, viewNotebook.label()) {
+				inst.renderFirst(ctx)
+				inst.renderBrowse(ctx)
+				inst.renderDoorRow()
+			}
+		}
 		return
 	}
 	inst.renderBrowse(ctx)
 	inst.renderDoorRow()
 	inst.renderCollect(ctx)
 	inst.renderSwitcher(ctx)
-	switch {
-	case inst.doc == nil:
+	if inst.doc == nil {
 		c.Label("Opening the notebook from the snapshot…").Send()
-	case inst.nb == nil:
-		// The board holds why, in the status row.
-		c.Label("The text could not be read as a notebook.").Wrap().Send()
-	default:
-		err = inst.renderFaces(ctx)
+		return
 	}
-	return
-}
-
-// The dock's tabs: the two faces of the document (keelson-ux C1, a switch
-// between views is the dock's), and the page it is exported as, a tab that
-// opens and closes.
-const (
-	dockTabRead uint64 = iota + 1
-	dockTabRecords
-	dockTabPage
-)
-
-// renderFaces draws the two faces as the dock's tabs. The face the window
-// holds follows the tab on screen; show_face, an agent's call, brings its
-// tab forward once.
-func (inst *App) renderFaces(ctx app.FrameContextI) (err error) {
-	for dock := range c.DockArea(inst.ids.PrepareStr("faces")) {
-		dock.InitRoot(dockTabRead, dockTabRecords, dockTabPage)
-		raise := inst.faceRaise
-		pg := &inst.page
-		if pg.shown && dock.CloseRequested(dockTabPage) {
-			pg.close()
-		}
-		switch {
-		case pg.wantsFront():
-			dock.ActivateTab(dockTabPage)
-		case raise:
-			tab := dockTabRead
-			if inst.face == faceRecords {
-				tab = dockTabRecords
-			}
-			dock.ActivateTab(tab)
-		}
-		inst.faceRaise = false
-		for range dock.Tab(dockTabRead, labelRead) {
-			if !raise {
-				inst.face = faceRead
-			}
-			inst.pane.renderBody()
-		}
-		for range dock.Tab(dockTabRecords, labelRecords) {
-			if !raise {
-				inst.face = faceRecords
-			}
-			err = inst.renderRecords(ctx)
-		}
-		if pg.shown {
-			dock.Closable(dockTabPage)
-			// The tab scrolls its page itself, and not at all while it
-			// shows one cell alone.
-			for range dock.TabNoScroll(dockTabPage, labelPage) {
-				for range c.IdScope(inst.ids.PrepareStr("page-tab")) {
-					inst.renderPage(ctx)
-				}
-			}
-		}
-	}
-	return
-}
-
-// showFace makes face the window's face and brings its tab forward.
-func (inst *App) showFace(face faceE) {
-	inst.face, inst.faceRaise = face, true
+	return inst.renderViews(ctx)
 }
 
 // gesture runs a command of the catalog as the person, or directly where no
 // host serves the catalog (a tour, a test): one path for a click and an
 // agent (ADR-0269 §SD8).
 func gesture[In any](ctx app.FrameContextI, op string, in In, direct func()) {
+	if ctx == nil {
+		direct()
+		return
+	}
 	if _, gErr := appops.Gesture[In, appops.None](ctx, op, in); gErr != nil {
 		direct()
 	}
 }
 
-// RenderMenus are the window's menus, in the menu bar the host draws: the
-// document's commands under Notebook, how the Read face draws it under View
-// (keelson-ux C1, rare commands are the menu bar's). Every item is listed in
-// every state; one that does not apply is greyed with the reason in its
-// hover (C4).
-func (inst *App) RenderMenus(ctx app.FrameContextI) {
-	for range c.MenuButton(atomsMenuNotebook).KeepIter() {
-		for range c.IdScope(inst.ids.PrepareStr("menu-notebook")) {
-			inst.renderNotebookMenu(ctx)
+// runGesture has the named queries run as the person; none is every one that
+// has no current result.
+func (inst *App) runGesture(names ...string) {
+	gesture(inst.frame, opRunLive, RunArgs{Queries: names}, func() {
+		if err := inst.cells.desk.ask(names...); err != nil {
+			inst.setNote("Nothing was run: " + errorBrief(err) + ".")
 		}
-	}
-	for range c.MenuButton(atomsMenuView).KeepIter() {
-		for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
-			inst.pane.renderViewMenu(inst.nb != nil)
-		}
+	})
+}
+
+func weakLabel(s string) {
+	for rt := range c.RichTextLabel(s) {
+		rt.Weak()
 	}
 }
 
-var (
-	atomsMenuNotebook = c.Atoms().Text("Notebook").Keep()
-	atomsMenuView     = c.Atoms().Text("View").Keep()
-)
-
-// menuItem draws one command of a menu, greyed with why in its hover when
-// why is not ""; it says whether the command was chosen.
-func (inst *App) menuItem(key string, label string, tip string, why string) (chosen bool) {
-	return menuItem(inst.ids, key, label, tip, why)
-}
-
-func menuItem(ids *c.WidgetIdStack, key string, label string, tip string, why string) (chosen bool) {
-	if why != "" {
-		tip = why
+func countOf(n int, one string, many string) string {
+	if n == 1 {
+		return "1 " + one
 	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		chosen = c.Button(ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
-const whyNoNotebook = "No notebook is open."
-
-func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
-	inst.renderOpenMenu(ctx)
-	c.Separator().Send()
-	inst.renderEditMenuItem()
-	// The other way to keep a notebook: one file, with what it names.
-	why := ""
-	label := labelExport
-	switch {
-	case inst.nb == nil:
-		why = whyNoNotebook
-	case inst.bus == nil:
-		why = "Export needs a host."
-	case inst.doorBusy() == doorExporting:
-		label, why = labelExporting, whyDoorExports
-	case inst.doorBusy() != "":
-		why = whyDoorOpens
-	}
-	if inst.menuItem("export", label, tipExport, why) {
-		inst.exportFile()
-	}
-	why = ""
-	if inst.nb == nil {
-		why = whyNoNotebook
-	}
-	if inst.menuItem("export-html", labelExportHTML, tipExportHTML, why) {
-		inst.showPage()
-	}
-	c.Separator().Send()
-	why = ""
-	switch {
-	case inst.nb == nil:
-		why = whyNoNotebook
-	case inst.collect.job.Running():
-		why = "The notebook is being collected."
-	case inst.collect.armed:
-		why = "The collection waits for its tier, above the notebook."
-	}
-	if inst.menuItem("collect", labelCollect, tipCollect, why) {
-		inst.collect.armed = true
-	}
-}
-
-// renderEditMenuItem is the way to edit the text: the host's editor app
-// where it registers one (ADR-0365), else the hand-over to mdedit.
-func (inst *App) renderEditMenuItem() {
-	if _, ok := externaledit.Editor(); ok && inst.doc != nil && inst.bus != nil {
-		if r := editexternally.Render(editexternally.Input{
-			Ids: inst.ids, ScopeKey: "editExternally", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.scope.TailContext(),
-			Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(),
-		}); r.Replace {
-			if inst.setText([]byte(r.Text)) {
-				inst.setNote("the editor's save is the notebook's text; what it changed is not stored until the notebook is collected")
-			}
-		}
-		return
-	}
-	if inst.doc == nil || inst.bus == nil {
-		why := whyNoNotebook
-		if inst.doc != nil {
-			why = "Editing the text needs a host."
-		}
-		_ = inst.menuItem("editInMdedit", labelEditInMdedit, tipEditInMdedit, why)
-		return
-	}
-	inst.renderEditInMdedit()
-}
-
-// renderTakeBack is the Records face's own command, above the play it
-// takes the buffer from.
-func (inst *App) renderTakeBack(ctx app.FrameContextI) {
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(inst.ids.PrepareStr("takeBack"), c.Atoms().Text(labelTakeBack).Keep()).HoverText(tipTakeBack).
-			SendResp().HasPrimaryClicked() {
-			sql := inst.inner.BufferSql()
-			gesture(ctx, opSetRecords, SetRecordsArgs{Sql: sql}, func() { inst.takeBack(sql) })
-		}
-		weakLabel("Edit the records here; taking the buffer back writes them into the notebook's text.")
-	}
+	return strconv.Itoa(n) + " " + many
 }
 
 // openSampleGesture opens the sample name as the person.
@@ -836,66 +868,6 @@ func (inst *App) openSampleGesture(ctx app.FrameContextI, name string) {
 	})
 }
 
-func weakLabel(s string) {
-	for rt := range c.RichTextLabel(s) {
-		rt.Weak()
-	}
-}
-
-// renderCollect draws the confirmation of a collection, where the person
-// states the tier, and the row of a running one.
-func (inst *App) renderCollect(ctx app.FrameContextI) {
-	cs := &inst.collect
-	if cs.job.Running() {
-		bgjobrow.Render(bgjobrow.Input{Job: &cs.job, Ids: inst.ids, ScopeKey: "collectJob", Cancel: true, Title: "Collecting", RateUnit: "records"})
-		return
-	}
-	if !cs.armed || inst.nb == nil {
-		return
-	}
-	reason := inst.collectable()
-	follows := []string{"Collecting runs the " + itoa(uint64(len(inst.records()))) + " records on the server and publishes the notebook with its stored results to the lading store, " +
-		"where everyone who reads the store reads them."}
-	var notes []decision.Note
-	if inst.bufferDiffers() {
-		notes = append(notes, decision.Note{Tone: styletokens.ToneWarning,
-			Text: "The Records face holds statements the text does not: collection runs the text. Take the buffer back first to collect what is in the buffer."})
-	}
-	r := decision.Render(decision.Input{Ids: inst.ids, ScopeKey: "collect", Origin: decision.OriginConfirm,
-		Title: "How confidential is what the records read?", Subject: inst.doc.name, Follows: follows, Notes: notes,
-		Form: func() {
-			bar := selector.Segmented(inst.ids, "tier", &cs.tier)
-			for _, tier := range collectTiers {
-				bar = bar.OptionIcon(tier, "", tier.String(), tipTier)
-			}
-			bar.Send()
-		},
-		Options: []decision.Option{
-			{Key: "collect", Label: labelCollectGo, Role: decision.RoleAffirm, Tooltip: tipCollect, Disabled: reason != "", Why: notCollected(reason)},
-			{Key: "cancel", Label: "Cancel", Role: decision.RoleDecline},
-		}})
-	switch r.Chosen {
-	case "collect":
-		tier := cs.tier
-		gesture(ctx, opCollectNotebook, CollectArgs{Tier: tier.String()}, func() {
-			if sErr := inst.startCollect(tier); sErr != nil {
-				inst.fail(sourceCollect, problems.Problem{Code: codeCollectRefused, Message: "Not collected: " + sErr.Error() + "."})
-			}
-		})
-	case "cancel":
-		cs.armed = false
-	}
-}
-
-// notCollected is why a collection cannot start, as a sentence; "" for
-// none.
-func notCollected(reason string) string {
-	if reason == "" {
-		return ""
-	}
-	return "Not collected: " + reason + "."
-}
-
 // openSnapshot makes the window open the notebook ref names; the read runs
 // on a lane and lands in a later frame.
 func (inst *App) openSnapshot(ref snapshotRef) {
@@ -905,7 +877,6 @@ func (inst *App) openSnapshot(ref snapshotRef) {
 	inst.opening = &ref
 	inst.touched = true
 	inst.browse.shown = false
-	inst.setNote("opening " + ref.String())
 }
 
 // renderBrowse draws the list a command of the Notebook menu shows: the
@@ -975,150 +946,4 @@ func (inst *App) renderStored(ctx app.FrameContextI) {
 			gesture(ctx, opOpenSnapshot, OpenSnapshotArgs{Snapshot: ref.String()}, func() { inst.openSnapshot(ref) })
 		}
 	}
-}
-
-// bufferDiffers says the embedded play's buffer would change the text if
-// it were taken back. Asked while the confirmation of a collection is
-// open, where the answer matters: collection runs the text.
-func (inst *App) bufferDiffers() bool {
-	if inst.inner == nil || inst.nb == nil || inst.doc == nil {
-		return false
-	}
-	text, err := mdnotebook.SetRecords(inst.nb, inst.inner.BufferSql(), "")
-	// A buffer the text cannot take is one the person is still working on.
-	return err != nil || string(text) != string(inst.doc.text)
-}
-
-// collectTiers are the tiers the confirmation offers, lowest first.
-var collectTiers = []agentrun.TierE{agentrun.TierClear, agentrun.TierGreen, agentrun.TierAmber, agentrun.TierAmberStrict, agentrun.TierRed}
-
-// takeBack is the person's take-back where no host serves the catalog.
-func (inst *App) takeBack(sql string) {
-	changed, err := inst.setRecords(sql, "")
-	inst.noteTakeBack(changed, err)
-}
-
-func (inst *App) noteTakeBack(changed bool, err error) {
-	switch {
-	case err != nil:
-		inst.fail(sourceTakeBack, problems.Problem{Code: codeNotTakenBack, Cause: err,
-			Message: "The buffer was not taken back into the text; the cause names the record. Change the buffer and take it back again."})
-	case changed:
-		inst.setNote("the buffer's statements are in the text; the records they changed are stale until the notebook is collected")
-	default:
-		inst.setNote("the buffer holds the notebook's statements as they are; nothing changed")
-	}
-}
-
-func (inst *App) renderStatus(ctx app.FrameContextI) {
-	for range c.HorizontalTop().KeepIter() {
-		inst.renderPhase()
-		if inst.doc != nil {
-			if inst.doc.edited {
-				badge.New(inst.ids.PrepareStr("edited"), "edited").Tone(badge.ToneWarning).
-					Tooltip("The text is no longer the one that was opened: a buffer was taken back into it.").Send()
-			}
-			c.Label(inst.doc.origin).Send()
-			if inst.checked {
-				c.Label(checkLine(inst.records(), inst.check)).Send()
-			}
-			if inst.nb != nil {
-				inst.pane.renderReading(ctx)
-			}
-		}
-	}
-	inst.pane.renderRunRow()
-	// The board's chip and the outcome of the last gesture (ADR-0413
-	// §SD5): the note alone over an empty board, after the chip while it is
-	// the newer.
-	if snap := inst.problems.Snapshot(); !snap.Empty() || inst.note != "" {
-		for range c.HorizontalTop().KeepIter() {
-			if r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "notebook-problems", Problems: snap, State: &inst.chip,
-				Note: inst.note, NoteAt: inst.noteAt}); r.Dismiss != 0 {
-				inst.problems.Dismiss(r.Dismiss)
-			}
-		}
-	}
-}
-
-// checkLine is the check in one line: what a scene reads.
-// It counts the records and names only what stands between the notebook
-// and being sealed.
-func checkLine(records []string, ck notebookview.Check) (s string) {
-	s = countOf(len(records), "record", "records")
-	for _, part := range []struct {
-		n         int
-		one, many string
-	}{
-		{len(ck.Problems), "problem", "problems"},
-		{len(ck.Stale) + len(ck.Derived), "stale", "stale"},
-		{len(ck.Refused), "cell refused", "cells refused"},
-	} {
-		if part.n > 0 {
-			s += " · " + countOf(part.n, part.one, part.many)
-		}
-	}
-	return
-}
-
-func countOf(n int, one string, many string) string {
-	if n == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(n) + " " + many
-}
-
-// renderEmpty is the window with nothing open: what a notebook is, and the
-// ways in the person most likely wants, each also an item of the Notebook
-// menu, which lists them all.
-func (inst *App) renderEmpty(ctx app.FrameContextI) {
-	c.Label("No notebook is open.").Send()
-	weakLabel("A notebook is a report that keeps its query results beside its text. Open one from a file or from the lading store, or start with a sample; the Notebook menu lists every way in.")
-	why := inst.fileWhy()
-	busy := inst.doorBusy() == doorOpening
-	for range c.Horizontal().KeepIter() {
-		label := docdoors.LabelOpenFile
-		if busy {
-			label = docdoors.LabelOpenFileBusy
-		}
-		for range c.EnabledUi(why == "" && !busy).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("emptyOpenFile"), c.Atoms().Text(label).Keep()).Kind(c.ButtonKindPrimary).HoverText(tipFile).
-				SendResp().HasPrimaryClicked() && why == "" && !busy {
-				inst.openFile()
-			}
-		}
-		if c.Button(inst.ids.PrepareStr("emptyOpenStored"), c.Atoms().Text(docdoors.LabelOpenStored).Keep()).HoverText(tipStored).
-			SendResp().HasPrimaryClicked() {
-			inst.showStored()
-		}
-		if c.Button(inst.ids.PrepareStr("emptyOpenSample"), c.Atoms().Text(labelSampleOne).Keep()).Kind(c.ButtonKindTertiary).HoverText(tipSampleReport).
-			SendResp().HasPrimaryClicked() {
-			inst.openSampleGesture(ctx, emptySample)
-		}
-	}
-	if why != "" {
-		// Why the first button is greyed, beside it.
-		weakLabel(why + " A file cannot be opened here.")
-	}
-}
-
-// statementModes are whether the Read face shows a cell's statement: the
-// notebook, or the report.
-var statementModes = []struct {
-	label string
-	value notebookview.StatementsE
-}{
-	{"shown", notebookview.StatementsShown},
-	{"hidden", notebookview.StatementsHidden},
-}
-
-func (inst *App) renderRecords(ctx app.FrameContextI) (err error) {
-	inst.ensurePlay()
-	if inst.inner == nil {
-		// The board holds why, in the status row.
-		c.Label("The notebook's records do not make a buffer.").Wrap().Send()
-		return
-	}
-	inst.renderTakeBack(ctx)
-	return inst.inner.Frame(ctx)
 }

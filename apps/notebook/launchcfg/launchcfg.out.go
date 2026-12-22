@@ -39,6 +39,7 @@ var (
 	kindNotebookLaunchSnapshot uint64
 	kindNotebookLaunchPath     uint64
 	kindNotebookLaunchBook     uint64
+	kindNotebookLaunchHistory  uint64
 )
 
 func init() {
@@ -48,6 +49,7 @@ func init() {
 	kindNotebookLaunchSnapshot = vdd.MembNotebookLaunchSnapshot.GetId().Value()
 	kindNotebookLaunchPath = vdd.MembNotebookLaunchPath.GetId().Value()
 	kindNotebookLaunchBook = vdd.MembNotebookLaunchBook.GetId().Value()
+	kindNotebookLaunchHistory = vdd.MembNotebookLaunchHistory.GetId().Value()
 	buscodec.Register[NotebookLaunch](notebookLaunchBusCodec)
 }
 
@@ -117,6 +119,7 @@ type NotebookLaunchColumns struct {
 	SnapNanos []int64
 	Path      []string
 	Book      []string
+	History   []string
 }
 
 // Len returns the number of rows currently in the batch.
@@ -138,6 +141,7 @@ func (c *NotebookLaunchColumns) Append(row NotebookLaunch) {
 	c.SnapNanos = append(c.SnapNanos, row.SnapNanos)
 	c.Path = append(c.Path, row.Path)
 	c.Book = append(c.Book, row.Book)
+	c.History = append(c.History, row.History)
 }
 
 // Row reconstructs entity i as an AoS NotebookLaunch record. Inverse of
@@ -153,6 +157,7 @@ func (c *NotebookLaunchColumns) Row(i int) (row NotebookLaunch) {
 	row.SnapNanos = c.SnapNanos[i]
 	row.Path = c.Path[i]
 	row.Book = c.Book[i]
+	row.History = c.History[i]
 	return
 }
 
@@ -292,6 +297,9 @@ func NotebookLaunchBuildEntities[
 		textArraySecAttr_Name := textArraySec.BeginAttributeSingle(c.Name[i])
 		textArraySecAttr_Name.AddMembershipLowCardRefP(kindNotebookLaunchName)
 		textArraySecAttr_Name.EndAttributeP()
+		textArraySecAttr_History := textArraySec.BeginAttributeSingle(c.History[i])
+		textArraySecAttr_History.AddMembershipLowCardRefP(kindNotebookLaunchHistory)
+		textArraySecAttr_History.EndAttributeP()
 		textArraySec.EndSection()
 		// --- u64Array. ---
 		u64ArraySec := dml.GetSectionU64Array()
@@ -338,6 +346,9 @@ func NotebookLaunchEmitSectionTextArray[
 	textArraySecAttr_Name := textArraySec.BeginAttributeSingle(row.Name)
 	textArraySecAttr_Name.AddMembershipLowCardRefP(kindNotebookLaunchName)
 	textArraySecAttr_Name.EndAttributeP()
+	textArraySecAttr_History := textArraySec.BeginAttributeSingle(row.History)
+	textArraySecAttr_History.AddMembershipLowCardRefP(kindNotebookLaunchHistory)
+	textArraySecAttr_History.EndAttributeP()
 	return
 }
 
@@ -536,6 +547,9 @@ func NotebookLaunchFillFromArrow[
 		var textArrayNameVal string
 		var textArrayNameCount int
 		var textArrayNameLastAttr int64
+		var textArrayHistoryVal string
+		var textArrayHistoryCount int
+		var textArrayHistoryLastAttr int64
 		ntextArray := textArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 		for attrJ := int64(0); attrJ < ntextArray; attrJ++ {
 			for membID := range textArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -562,6 +576,17 @@ func NotebookLaunchFillFromArrow[
 						return
 					}
 					textArrayNameVal = val
+				case kindNotebookLaunchHistory:
+					if textArrayHistoryLastAttr != attrJ+1 {
+						textArrayHistoryLastAttr = attrJ + 1
+						textArrayHistoryCount++
+					}
+					val, valErr := textArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+					if valErr != nil {
+						err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookLaunchHistory").Str("field", "History").Errorf("slot textArray@notebookLaunchHistory (field History) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+						return
+					}
+					textArrayHistoryVal = val
 				}
 			}
 		}
@@ -575,6 +600,11 @@ func NotebookLaunchFillFromArrow[
 			return
 		}
 		c.Name = append(c.Name, textArrayNameVal)
+		if textArrayHistoryCount != 1 {
+			err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookLaunchHistory").Int("got", textArrayHistoryCount).Errorf("slot textArray@notebookLaunchHistory (field History) carries %d attributes but the DTO admits exactly 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayHistoryCount)
+			return
+		}
+		c.History = append(c.History, textArrayHistoryVal)
 		// --- u64Array. ---
 		var u64ArrayMountVal uint64
 		var u64ArrayMountCount int
@@ -717,6 +747,9 @@ func NotebookLaunchReadRow[
 	var textArrayNameVal string
 	var textArrayNameCount int
 	var textArrayNameLastAttr int64
+	var textArrayHistoryVal string
+	var textArrayHistoryCount int
+	var textArrayHistoryLastAttr int64
 	ntextArray := textArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < ntextArray; attrJ++ {
 		for membID := range textArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -743,6 +776,17 @@ func NotebookLaunchReadRow[
 					return
 				}
 				textArrayNameVal = val
+			case kindNotebookLaunchHistory:
+				if textArrayHistoryLastAttr != attrJ+1 {
+					textArrayHistoryLastAttr = attrJ + 1
+					textArrayHistoryCount++
+				}
+				val, valErr := textArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookLaunchHistory").Str("field", "History").Errorf("slot textArray@notebookLaunchHistory (field History) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				textArrayHistoryVal = val
 			}
 		}
 	}
@@ -765,6 +809,16 @@ func NotebookLaunchReadRow[
 		present = true
 	} else {
 		absentSlots = append(absentSlots, "textArray@notebookLaunchName")
+	}
+	if textArrayHistoryCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "textArray").Str("membership", "notebookLaunchHistory").Int("got", textArrayHistoryCount).Errorf("slot textArray@notebookLaunchHistory (field History) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", textArrayHistoryCount)
+		return
+	}
+	if textArrayHistoryCount == 1 {
+		row.History = textArrayHistoryVal
+		present = true
+	} else {
+		absentSlots = append(absentSlots, "textArray@notebookLaunchHistory")
 	}
 	// --- u64Array. ---
 	var u64ArrayMountVal uint64

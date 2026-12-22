@@ -285,7 +285,7 @@ name is `if(…)`.
   - The command: `buffer --sent` prints the canonical spelling and asks
     the server nothing for a notebook without a handle.
   - The scene
-    [chat-notebookcreator](../../apps/notebookcreator/scenes/chat-notebookcreator.scene.md):
+    [03_check_a_chats_part](../../apps/notebook/scenes/03_check_a_chats_part.scene.md):
     a record with `gloss(…)` runs and its figures are cited.
 - **Gap.** No test holds the canonicalising pass's column names to a
   server; the hand check of the Context is the evidence there is. A column

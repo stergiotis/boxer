@@ -90,6 +90,25 @@ func RemoveCell(nb *Notebook, i int) (text []byte, err error) {
 	return splice(nb.Src, nb.Cells[i].Start, nb.Cells[i].Stop, nil), nil
 }
 
+// ReplaceSpan is nb's text with cells from up to, not with, to replaced by
+// text as it is, nothing for a removal: how cells that were taken out of a
+// text, or changed in it, are put back ([Notebook.Text] is their text).
+// from and to alike write text before that cell.
+func ReplaceSpan(nb *Notebook, from int, to int, text []byte) (out []byte, err error) {
+	if from < 0 || from > to || to > len(nb.Cells) {
+		return nil, cellRangeError(nb, from, true)
+	}
+	start := len(nb.Src)
+	if from < len(nb.Cells) {
+		start = nb.Cells[from].Start
+	}
+	stop := start
+	if to > from {
+		stop = nb.Cells[to-1].Stop
+	}
+	return splice(nb.Src, start, stop, text), nil
+}
+
 func cellRangeError(nb *Notebook, i int, insert bool) (err error) {
 	n := len(nb.Cells)
 	if n == 0 && !insert {

@@ -112,11 +112,11 @@ func TestAnEditedFollowedFileIsNotReloaded(t *testing.T) {
 	minimal := sampleBytes(t, "minimal.md")
 	require.NoError(t, os.WriteFile(path, minimal, 0o644))
 	openFollowed(t, inst, svc, path)
-	inst.doc.edited = true
+	changed(t, inst, string(minimal)+"\nMine.\n")
 
 	require.NoError(t, os.WriteFile(path, append(append([]byte(nil), minimal...), "\nMore.\n"...), 0o644))
 	framesUntil(t, inst, "the change is noted", func() bool { return strings.Contains(inst.note, "your edits stay") })
-	assert.Equal(t, minimal, inst.doc.text)
+	assert.Contains(t, string(inst.doc.text), "Mine.")
 	assert.Equal(t, "", inst.doorBusy(), "nothing is read again")
 }
 

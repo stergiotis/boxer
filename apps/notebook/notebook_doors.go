@@ -7,9 +7,9 @@ package notebook
 // store holds; Open from the file, Open committed and Open sample are
 // submenus of the notebooks of the file read last, a registered book and
 // the samples. A file of several notebooks opens its first, and the
-// switcher over the faces moves between them without reading it again. Export… writes the open notebook
-// and what it names as one file. Collect… publishes to the store
-// (notebook_collect.go).
+// switcher over the notebook moves between them without reading it again.
+// Export… writes the open notebook, with the results on screen, as one file.
+// Store results… publishes to the store (notebook_collect.go).
 
 import (
 	"bytes"
@@ -42,20 +42,16 @@ import (
 )
 
 const (
-	tipFile         = "Open a notebook from one file: a file Export… wrote, which holds the notebook with its stored results, or a notebook's text alone."
-	tipStored       = "List the notebooks the lading store holds, the newest snapshot of each mount, and open one with its stored results."
-	tipSampleReport = "Open the sample report, which ships with this build: a report that leads with its figures."
-	labelSamples    = "Open sample"
-	labelSampleOne  = "Open the sample report"
-	// The sample an empty window offers by a button; the menu lists them all.
-	emptySample = "report"
+	tipFile      = "Open a notebook from one file: a file Export… wrote, which holds the notebook with its stored results, or a notebook's text alone."
+	tipStored    = "List the notebooks the lading store holds, the newest snapshot of each mount, and open one with its stored results."
+	labelSamples = "Open sample"
 
 	whyNoCommitted   = "This build commits no notebook besides the samples."
 	whyNoFileList    = "No file that holds several notebooks was opened."
-	whySwitchCollect = "A collection is running; switch when it has ended."
+	whySwitchCollect = "The notebook is being stored; switch when that has ended."
 	labelExport      = "Export…"
 	labelExporting   = "Exporting…"
-	tipExport        = "Write the notebook and every file it names — its stored results, recordings and images — as one file, to hand on or to keep. Open file… opens it again."
+	tipExport        = "Write the notebook and every file it names — the results on screen, recordings and images — as one file, to hand on or to keep. Open file… opens it again."
 	exportSuffix     = ".lading.arrow"
 	exportInlineMax  = uint64(1) << 30
 
@@ -94,9 +90,9 @@ type fileOpened struct {
 
 // sampleTips say what each sample is, in its item's hover.
 var sampleTips = map[string]string{
-	"minimal":   "A notebook in two records.",
+	"minimal":   "Two queries, their results and a sentence with a figure from them.",
 	"report":    "A report that leads with its figures.",
-	"renderers": "One cell per renderer.",
+	"renderers": "Every way a result can be drawn.",
 }
 
 // doorsState is the committed notebooks of the menu, the file of several
@@ -623,19 +619,34 @@ func (inst *App) exportFile() {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeNotExported, Message: "Not exported: " + reason + "."})
 		return
 	}
-	nb, doc := inst.nb, inst.doc
+	if err := inst.settleTyping(); err != nil {
+		inst.fail(sourceFileDoor, problems.Problem{Code: codeNotExported, Cause: err, Message: "Not exported: the cell being edited could not be written into the notebook."})
+		return
+	}
+	doc := inst.doc
+	missing := len(inst.cells.needed)
+	s := inst.sealing()
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
 	inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
-		func(ctx context.Context, report bgjob.Reporter) (s saved, err error) {
+		func(ctx context.Context, report bgjob.Reporter) (out saved, err error) {
 			report(0, 0, "writing "+doc.name+" and the files it names")
-			files := notebookFiles(nb, doc)
+			sealed, err := s.seal()
+			if err != nil {
+				return
+			}
+			files := sealed.files
+			files[doc.name] = sealed.text
 			mount, err := exportMount(doc)
 			if err != nil {
 				return
 			}
-			s.data, err = writeDump(ctx, files, mount)
-			s.note = func(name string) string {
-				return "exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + "; Open file… opens it"
+			out.data, err = writeDump(ctx, files, mount)
+			out.note = func(name string) string {
+				note := "Exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + ". Open file… opens it."
+				if missing > 0 {
+					note += " " + countOf(missing, "query was", "queries were") + " exported without a current result."
+				}
+				return note
 			}
 			return
 		}))
@@ -675,14 +686,6 @@ func pickAndWrite(ctx context.Context, bus app.BusI, suggested string, data []by
 		name = suggested
 	}
 	return name, false, nil
-}
-
-// notebookFiles is the notebook's own tree: its text at the root and every
-// file it names beside it, read from where the notebook was opened.
-func notebookFiles(nb *mdnotebook.Notebook, doc *document) (files map[string][]byte) {
-	files = filesBeside(nb, doc.fsys)
-	files[doc.name] = doc.text
-	return
 }
 
 // filesBeside are the files a notebook names beside its text — stored

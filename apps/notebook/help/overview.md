@@ -9,286 +9,247 @@ title: The notebook window
 
 # The notebook window
 
-A sealed notebook (ADR-0371) is a markdown report that holds its own data:
-prose, **records** — SQL statements whose results were computed once and
-stored beside the text — and **presentation cells** that pick columns of a
-record and name them for a renderer. This window shows one notebook two
-ways, lets its statements be worked on, and collects it: computes the
-records and stores the results.
+For someone fluent in SQL who has to find something out and tell others what
+the data shows, alone or with a chat that writes along. Write a query, run
+it, say in your own words what it shows, and keep text and results together
+in one notebook. You know the tables; you need not know the notebook's file
+format or this window.
 
-## Where things are
+The window was checked with scripted scenes, in both themes and at two
+sizes. It has not been tried with a person who writes notebooks.
 
-The layout below was checked on 2026-12-07 with scripted scenes, in both
-themes and at two window sizes; the ways to open a notebook were moved
-into the menu on 2026-12-13 and checked with one scene, in one theme and at
-one size. Neither has been tried with a person who reads or writes
-notebooks.
+## The window at a glance
 
-The **Notebook** menu holds the document's commands: the ways to open a
-notebook, the way to edit the text, **Export…** and **Collect…**. The
-**View** menu holds how the Read face draws the notebook. Under the menus,
-the status row says where the notebook stands and offers **Run live**;
-under it are the two faces, **Read** and **Records**, as tabs.
+A notebook is a page of **cells**, top to bottom:
+
+- **text**: prose, headings, lists, and figures — numbers in a sentence that
+  come from a query's result;
+- **queries**: one `SELECT` each, with a name other queries read it by;
+- **charts and tables**: a drawing of one query's result.
+
+The row above the page has the one button the window is for, **Run**, then
+where the notebook stands, its name, how many changes of an agent's wait for
+you, and what is wrong. The **Notebook** menu opens, stores and exports. The
+**Edit** menu has undo, adding, moving and removing a cell. The **View** menu
+opens the outline and the list of changes beside the page, and the source,
+the queries in play and the exported page as tabs in its place.
+
+## Writing
+
+A window with nothing open asks what you want to find out. **Start with a
+query** begins a notebook with a query to write; **Ask a chat…** opens a chat
+with the question begun for you; the others open what exists.
+
+- **Click a cell to select it.** Its commands appear beside it.
+- **Click it again, or press Enter, to edit it** where it stands. There is no
+  separate editing mode for the page. A click in a chart or a table is the
+  chart's: open its statement with **Edit**, beside it, or Enter.
+- **Escape closes the cell** and keeps what you typed. Up and Down then move
+  the selection.
+- **Add below**, beside a selected cell, puts a new one after it: text, a
+  query, a chart or a table. **Add a cell** at the end does the same there.
+  An added cell left empty is dropped.
+- **Ctrl+Z** takes back your own last change, never an agent's. Inside an
+  open cell it undoes typing.
+
+A chart or a table only picks columns of one query's result and names them.
+A filter, an order or a sum belongs in a query. What each renderer reads is
+in play's help under **Notebook renderers**; how to write a figure is on the
+page **Writing a notebook**.
+
+The **Source** view holds the whole text as markdown. What you change there
+becomes the notebook's with **Apply**, and **Discard** drops it. The
+**Queries in play** view is a play window over the notebook's queries, to try
+them on live data; **Use these queries** writes them back. A play buffer that
+drops one of the queries, or orders two the other way round, is refused.
+**Edit in mdedit** hands the text to the editor, whose **Open in notebook**
+opens it in a notebook window again.
+
+## Running
+
+**Run** computes the queries that have no current result, on the server the
+`CLICKHOUSE_*` variables name. It only reads, and nothing is stored. **Run
+this**, beside a query, computes that one. **Ctrl+Enter** does so from inside
+it.
+
+- A query is computed together with the queries it reads and those that read
+  one of these, so two results that belong together are of the same run.
+- Each result appears when it is there. One query that fails leaves the
+  others' new results standing; the failure is said beside it, in the
+  server's words.
+- A result that is no longer of its query stays on screen, dimmed, until the
+  query runs again. The query says why: not run, edited, or reading one that
+  was edited.
+- Queries that read outside the server (`url(…)`, `file(…)`, `remote(…)`) or
+  change it are refused, and the row says what forced it.
+- One result is bounded at 1,048,576 rows and 256 MiB. A query over either
+  fails; it is not cut short.
+
+Two results of different runs may disagree over a table that is being
+written to. The time beside a query says when its result was computed.
+
+**Show stored results**, in the View menu, lets your runs go and shows what
+the notebook was opened with.
+
+## When a chat writes along
+
+A chat with this window among its windows changes single cells, and you see
+each change where it was made: a mark in the margin with who changed it.
+**Keep** and **Revert**, beside the cell, settle it; editing the cell yourself
+keeps it too. **Keep all**, in the row above, settles every one. The count
+beside it leads from one change to the next; the page never scrolls to a
+change by itself.
+
+The cell you are editing is yours. A write to it is turned away, and a note
+beside it says so; cells elsewhere may change meanwhile, and what you are
+reading stays where it is.
+
+A chat can also be held to suggesting: choose **suggest** in the **Window**
+menu, or **Ask first** in the chat's settings. Nothing is written then until
+you say so. Each change it wants to make is shown at its cell with what would
+go and what would come. **Accept** writes it, and Ctrl+Z takes it back like a
+change of your own; it needs no **Keep**. **Reject** leaves the notebook as it
+is and tells the chat. A suggestion for a cell you have changed since cannot
+be accepted, and says so. The row above counts the ones that wait and leads to
+the next. What is not a change of a cell, such as another name or a run, is
+asked about in a card of the desktop's.
+
+The **Changes** view lists every revision, yours and an agent's, with its
+note. Any of them can be looked at and brought back.
+
+## Storing the results
+
+**Store results…**, in the Notebook menu, puts the notebook with the results
+on screen into the lading store, as a new snapshot. **Nothing is run again:**
+what is stored is what you looked at, each result with the time it was
+computed. A notebook with a query that has no current result says how many
+need running first.
+
+It asks how confidential the results are — CLEAR, GREEN, AMBER, AMBER+STRICT
+or RED. The window cannot know what the queries read, so the tier is your
+statement. Everyone who reads the store can read the snapshot until it
+expires. The store refuses a tier above its ceiling, and data that is sealed
+in this desktop is refused before anything is written. An earlier snapshot is
+never changed, nor is a file the notebook was opened from.
+
+## Giving it to someone
+
+- **Export…** writes one file with the text and everything it names: the
+  results on screen, recordings and images. **Open file…** opens it in any
+  notebook window. A file the notebook names that cannot be read is left out,
+  and the notebook then reports it missing wherever it is opened.
+- **Export as HTML…** shows the **Page** view, the notebook as a browser will
+  show it to someone who has no notebook window: prose, pictures and tables,
+  without the queries. **Save…** takes a picture of each chart, for which the
+  window shows them one at a time, and asks where to write. Controls in a
+  picture do nothing, a table is cut at 1000 rows and says so, and the page
+  cannot be opened as a notebook again.
 
 ## Opening a notebook
 
-A notebook is opened with its stored results beside its text. Every way in
-is an item of the Notebook menu, the same items whatever is open; one that
-does not apply is greyed and says why in its hover.
+Every way in is an item of the Notebook menu; one that does not apply is
+greyed and says why.
 
-- **Open file…** asks for one file: a file **Export…** wrote, which
-  carries the notebook and every file it names; a file `boxer fs dump`
-  wrote from a notebook's folder, which carries the folder; or a notebook's
-  text alone, which is then shown without its stored results. While the
-  file is read, a row under the menu bar says what it is doing — reading
-  its snapshot, looking for notebooks — with **Cancel**, which leaves what
-  was open on screen.
-- A file that holds several notebooks opens its first. A **Notebook**
-  choice above the tabs names the one open, and *2 of 3 in* the file
-  beside it; choosing another switches to it without reading the file
-  again. **Open from the file**, a submenu of the same notebooks, offers
-  them while another document is open. A notebook edited and switched away
-  from is marked *(edited)* and found again as it was left. Neither
-  switches while a collection runs.
-- While a notebook of a file Open file… read is on screen, the window
-  follows the file: when it changes on disk, it is read again and the
-  same notebook shown from it, and the note says so. A window that holds
-  an edit of the file is not reloaded; the note says the file changed, and
-  Open file… takes the version on disk. A file a browser tab was given is
-  not followed.
-- **Open from the store…** lists the markdown files of the lading store in
-  the window — the newest snapshot of each mount, at its root and one
-  folder down — where a file that holds a record is a notebook. A click
-  opens one; **Refresh** reads the store again and **Close** puts the list
-  away.
-- **Open committed** is a submenu of the notebooks this build ships, each
-  named by its title, with its book and its path in it in the hover; these
-  are the documents the launcher's notebooklets are made from. A build that
-  commits none besides the samples greys the item.
-- **Open edited** is a submenu of the notebooks with work in them that
-  another one took the place of, whoever opened it: each as it was left,
-  with the time. A notebook counts as edited once its text changed here; a
-  text another window handed over is kept as well, since this window holds
-  the only copy. They are kept while the window is open and are gone when
-  it closes: collect or export the ones to keep. The window remembers only
-  the notebook on screen. A notebook that was collected is in the store and
-  is not listed.
-- **Open sample** is a submenu of the three samples: `minimal`, a notebook
-  in two records; `report`, a report that leads with its figures; and
-  `renderers`, one cell per renderer.
+- **Open file…** takes a file **Export…** wrote, a dump of a notebook's folder
+  (`boxer fs dump`), or a notebook's text alone, which has no results yet.
+  The window follows the file: when it changes on disk it is read again,
+  unless you edited the notebook here.
+- **Open from the file** and the choice above the page switch among the
+  notebooks of a file that holds several.
+- **Open from the store…** lists the notebooks of the lading store, the
+  newest snapshot of each mount, at its root and one folder down.
+- **Open committed** lists the notebooks this build ships.
+- **Open edited** lists edited notebooks that another one took the place of,
+  as they were left, without the results of their runs. They are gone when
+  the window closes: store or export the ones to keep.
+- **Open sample** has `minimal`, `report` and `renderers`.
 
-A window with nothing open offers three of these as buttons: **Open
-file…**, **Open from the store…** and **Open the sample report**.
+A window that is closed remembers its notebook and your edits, and the next
+one opens on it. It does not remember the results of your runs: store or
+export them. A new window can be given a notebook with the variable
+`BOXER_NOTEBOOK_SNAPSHOT`, as `<mount, hex>@<snapshot, unix nanoseconds>:<path>`,
+and another app opens one here with the launch kind `notebookLaunch`. A
+window in a browser tab opens the file its link names.
 
-A window in a browser tab has no file dialog: there the tab opens the file
-its link names, one of the files it was built with. Preparing the stored
-results of a large notebook draws the same row in place of the cells,
-counting the cells answered.
+## Where the notebook stands
 
-A new window is
-given one with the variable `BOXER_NOTEBOOK_SNAPSHOT`, as
-`<mount, hex>@<snapshot, unix nanoseconds>:<path>`.
-Another app opens a notebook here by the launch kind `notebookLaunch`,
-as mdedit's **Open in notebook** does.
+| Phase | Meaning |
+| --- | --- |
+| nothing open | the window has no notebook |
+| opening | a notebook is being read from a file or the store |
+| not a notebook | the text cannot be read as one; change it in the Source view |
+| reading results | the stored results are being read |
+| needs running | a query has no current result |
+| running | a run is under way |
+| not stored | every query has a current result, or there is none, and the store does not have the notebook as it stands |
+| storing | the results are being written to the store |
+| stored | text and results are what the store, or the file, holds |
 
-## The two faces
+A click on the phase opens all of them with the gesture that leads from one
+to the next. What is wrong stands at the end of the row, the worst first; a
+click lists it.
 
-- **Read** draws the notebook from what it stores, until it is run live
-  (below). No server is asked for the stored reading. A
-  record is a line that unfolds to its statement, a presentation cell is
-  its picture, and a figure in a sentence is the stored value. **Show
-  statements**, in the View menu, draws each cell's statement (the
-  notebook) or none (the report). Every cell has a header, and a
-  click on it folds the whole cell — statement and result — to that line,
-  which still says what the cell is and whether it is stale or refused.
-  **Fold all** and **Unfold all**, in the View menu, do it for every cell; a fold is kept when
-  the text changes.
-  A recording has its waveform, and under it play or pause and the
-  position over its length. A click on the waveform moves the playhead, or
-  starts the recording there. One recording plays at a time, through the
-  output the host gives; where nothing is heard the row says why, and the
-  playhead moves all the same.
-- **Records** is a play window whose buffer is the notebook's records:
-  each record a `WITH` query in document order, the last the buffer's own
-  `SELECT`. Run it, bind panes to its nodes and change the statements
-  against live data, as in any play window. Its bar has no Open…, Save
-  as applet… or Copy as notebook: the buffer is the notebook's, and the
-  Notebook menu opens and keeps it.
+## Words
 
-**Take the buffer back**, at the top of the Records face, writes the buffer's
-statements into the record cells of their names. Prose, presentation cells
-and a record whose statement did not change keep their text. A query the
-buffer adds becomes a record cell after the one before it. A buffer that
-drops one of the notebook's records, or orders two of them the other way
-round, is refused and the status row's problem says which record: both
-are edits of the text around the statements.
+The window uses words of its own for three things the notebook's format
+(ADR-0371), its file and the operations below name differently.
 
-## Reading it live
-
-**Run live**, in the status row, computes every record on the server the
-`CLICKHOUSE_*` variables name — the statements collection sends, read-only
-— and shows the notebook over the results. Nothing is stored and nothing
-is published. The status row's chip says which reading is on screen:
-**sealed** (or **stale**, **not sealed**) for the stored one, **live** for
-a run's, with when it was computed beside it. A live reading is not sealed and has no pin; a figure in a
-sentence shows the value the run computed.
-
-What is on screen is replaced only when every record answered. A run that
-fails or is cancelled leaves the earlier reading in place, and the status
-row's problem names the record and its error until a run answers. **Run again** repeats a run; nothing runs
-on a timer. **Show stored** returns to what the notebook stores, and lets
-the live reading go. A text that changes — a buffer taken back, an
-editor's save, another notebook opened — drops the live reading too: its
-records were computed from statements the text no longer holds.
-
-Only a notebook whose records read runs live. One whose records reach
-outside the server (`url(…)`, `file(…)`, `remote(…)`) or change it is
-refused, and **Run live** says what forced it; such a notebook is collected.
-The check reads the records in the background once a notebook is open; for
-a notebook of many records it takes a moment, and until it ends **Run live**
-is disabled and says the records are still being checked.
-One record's result is bounded at 1,048,576 rows and 256 MiB; a record
-over either fails the run rather than being cut short.
-
-The records are separate requests, each over the tables as it finds them,
-so two cells over a table that is being written to can disagree.
-
-## Editing the text
-
-The window has no editor for prose and presentation cells; the text is
-edited elsewhere and comes back.
-
-- **Edit in mdedit**, in the Notebook menu, opens mdedit on the notebook's text, with the snapshot
-  the notebook is of. There, **Open in notebook** opens a notebook window
-  on the text as it then stands. Each hand-over opens a window, and neither
-  window follows the other afterwards.
-- Where the host registers an editor app of its own, the Notebook menu offers
-  **Edit in** that editor instead. Each save there replaces the text here, unless
-  the text was changed here meanwhile; then the save waits until it is
-  taken or the text here is kept.
-
-A text that comes back is shown over the stored results of the snapshot it
-left with, and the status row says **edited**: a record whose statement
-changed is stale, and nothing is stored until the notebook is collected. A
-text that left without a snapshot, as a sample's does, comes back alone and
-finds no stored result beside it.
-
-## Collecting
-
-**Collect…**, in the Notebook menu, asks first, in the window: it says how many records will run,
-and asks for the **confidentiality tier** of what they read — CLEAR, GREEN,
-AMBER, AMBER+STRICT or RED. The window cannot know what the records read,
-so the tier is your statement; it starts on the highest tier the store may
-hold. **Collect and publish** then runs every record once on the server
-the `CLICKHOUSE_*` variables name, each statement as it is written, and
-publishes the notebook with its stored results to the lading store as a
-new snapshot. Everyone who reads the store reads them. The window opens
-the snapshot that was written, and the status row names it.
-
-A collection is refused before anything runs when a record reads sealed
-data, which the store does not hold. The store refuses a tier above its
-ceiling, and the status row's problem says so. A running collection has a row with
-**Cancel**.
-
-A notebook that was opened from a snapshot is not changed by a collection:
-a snapshot never changes, and a file on disk the snapshot was taken from
-is not written. A notebook that is a file is collected on the command
-line, `boxer markdown notebook collect`.
-
-A window that is closed remembers its notebook: one of a snapshot by the
-snapshot and a committed one by its book and path, with its text when that
-was edited here, and a text that is of neither whole. The next window opens
-on it. A notebook that was opened from a file is remembered as its text:
-open the file again for its stored results.
-
-## Exporting
-
-**Export…** writes the open notebook as one file: its text and every file
-it names — stored results, recordings, images — read from where the
-notebook was opened. Nothing is run and no store is written; the file is
-what the window shows, the edited text included. It is a lading dump of one
-snapshot, so **Open file…** opens it in any notebook window, and a store can
-load it. A file the notebook names that cannot be read is left out, and
-the notebook then reports it missing wherever the file is opened.
-
-**Export as HTML…** writes the notebook for a reader who has no notebook
-window: one HTML file a browser opens with nothing beside it. It opens the
-**Page** tab, which shows the notebook as the page lays it out — the prose,
-each cell a renderer draws as a picture, a table as a table, without the
-statements. **Save…** takes the pictures: the tab shows each drawn cell
-alone for a moment, then the save dialog opens. The page is what the
-notebook stores, not a live reading, and nothing is run. It holds its
-images, recordings and the fonts the window draws in, so its size starts
-at the fonts'. A picture is the cell as the window draws it, in the
-window's theme and with the cell's controls, which do nothing in a page. A
-cell that scrolls in the window, such as a board with many lanes or a long
-list of facts, is drawn whole: a wide one scrolls sideways in the page. A
-plot, a map or a graph is the view the window opens on. A table is cut at 1000 rows and says so. Nothing in the page can be opened
-as a notebook again: **Export…** is the file for that.
-
-## The status row
-
-The chip says where the notebook stands: **nothing open**, **opening** a
-snapshot, **reading** the stored results, **sealed** when the notebook
-shows what it stores, **stale** when a record was edited since collection
-and nothing else is wrong, **not sealed** for a problem or a cell with no
-answer, **not a notebook** for a text that cannot be read as one, and
-**collecting**, **running live** while a run computes the records, and
-**live** while the Read face shows what a run computed. A click on it opens
-the phases and the gesture behind each move. The line beside it counts the records and names only what stands
-between the notebook and being sealed: problems, stale records and
-presentation cells with no answer. **edited** says a buffer was taken back
-since the notebook was opened.
-
-Under it, the line says what the last gesture came to. When something is
-wrong it shows the window's problems instead, the worst first, and a click
-lists them with their causes. A gesture that failed — a collection, a
-hand-over, a take-back — stays on the list until it is dismissed. A text
-that is not a notebook, records that make no buffer and a live run that did
-not answer go by themselves once the cause is gone.
-
-A record whose statement was edited is **stale**, and so is every record
-that reads it: what is stored is still shown, and marked, until the
-notebook is collected.
+| In the window | In the format, the file and the operations |
+| --- | --- |
+| query | record |
+| chart, table | presentation cell |
+| Store results | collect, seal |
 
 ## Operating the window as an agent
 
-The window's catalog has the operations over the document. The operations
-over a buffer are play's, in a play window.
+Read the page **Writing a notebook** before writing one: it has the format
+and the order of work. The operations of a play buffer are play's, in a play
+window.
 
 | Operation | Kind | What it does | Refused when |
 | --- | --- | --- | --- |
-| `get_document` | query | the notebook's text, where it was opened from, its records in order, and a revision that names the text | no notebook is open |
-| `check_notebook` | query | whether the notebook is sealed, and what is not: problems, stale records, records that read a stale one, presentation cells with no answer | no notebook is open; the text is not a notebook; the stored results are still being read |
-| `set_records` | command, document | writes a play buffer into the record cells by name; the buffer's own `SELECT` is the last record, or the one `Sink` names | no notebook is open; the buffer is not a notebook's (a parameter, a `SET`, a `WITH` expression); it drops or reorders a record |
-| `collect_notebook` | command, consequential, async | runs every record once on the server and publishes the notebook with its stored results as a new snapshot under the `Tier` the caller states; settles with the snapshot, and the person confirms an agent's call | no notebook is open; a collection is running; the tier is not one of the five; a record reads sealed data; the window has no bus; the task's grant does not list the server; the store refuses the tree |
-| `run_live` | command, run, async | computes every record on the server, read-only, and shows the notebook over the results on the Read face; nothing is stored. Settles with the reading | no notebook is open; a run is under way; the task's grant does not list the server; the records do not classify read; a record fails or is over its bound (the earlier reading stays) |
-| `show_stored` | command, view | shows what the notebook stores again and lets the live reading go | no notebook is open |
-| `get_reading` | query | which reading the Read face shows, when a live one was computed, how the last run ended, the records' class (`checking` until it is known) and why a notebook may not run live | no notebook is open |
-| `show_face` | command, view | shows the read face or the records face | the face is neither |
-| `open_snapshot` | command, document | opens a notebook of a lading snapshot, named as `<mount, hex>@<snapshot, unix nanoseconds>:<path>`; the read lands in a later frame | the name is not of that form |
-| `list_committed` | query | the notebooks committed with this build, each by its book and its path in it | never |
-| `open_committed` | command, document | opens a committed notebook in place of the document, with the results its book stores | the book or the path is missing; no registered book holds the notebook |
-| `list_in_file` | query | the notebooks of the file of several notebooks read last, by path, the one open, and the ones edited and switched away from | no such file was opened |
-| `open_in_file` | command, document | opens another notebook of that file in place of the document, with its stored results; an edited one is found as it was left | no such file was opened; the file holds no notebook at the path; a collection is running |
-| `list_edited` | query | the edited notebooks another one took the place of, each by an id, its name and where it was opened from; not the one on screen | never |
-| `open_edited` | command, document | brings one of them back as it was left, in place of the document | no such id is kept |
-| `notebook_state` | query | the notebook's current phase, the edges out of it and the last 16 transitions | never |
+| `get_document` | query | the text, its revision, where it was opened from and its records; or the text of an earlier `revision` | no notebook is open; no such revision is kept |
+| `list_cells` | query | the cells in order: kind, name or renderer, lines, the `hash` that names its text, where its result stands | no notebook is open; the text is not a notebook |
+| `get_selection` | query | the cell the person selected or is editing, which is what "this" means when they speak of one | never |
+| `check_notebook` | query | what stands between the notebook and one that reads: problems, records without a current result, cells with no answer, figures that name nothing; `ready` when nothing does | no notebook is open |
+| `list_revisions` | query | the revisions, newest first: who, the note, lines added and removed | no notebook is open |
+| `list_renderers` | query | the renderers a presentation cell may name | never |
+| `list_formats` | query | the formats a figure or a column may ask for | never |
+| `get_reading` | query | where each record stands, by which run and when it was computed; how the last run ended; why the records may not run | no notebook is open |
+| `describe_records` | query | the columns and row count of each result on screen | no record has a result on screen |
+| `sample_record` | query | up to 20 first rows of one result | the record has no result on screen |
+| `check` | query | one value of a result on screen, for a cited claim; the server is not asked | the statement asks for more than one column of one row; no result on screen |
+| `new_notebook` | command, document | begins an empty notebook; an edited one is kept under `list_edited` | the person is editing the source or a cell |
+| `write_draft` | command, document | replaces the whole text | the person is editing the source or a new cell; the cell they are editing would change |
+| `edit_draft` | command, document | replaces quoted passages | a passage does not occur, or occurs several times; as `write_draft` |
+| `insert_cell` | command, document | puts a cell before the one named by `before` and `before_was`, or at the end | the cell named is no longer there; the record's name is taken or not an identifier |
+| `replace_cell` | command, document | writes one cell, named by `cell` and the text or hash it had, `was` | the cell has another text by now; the person is editing it |
+| `remove_cell` | command, document | removes one, named the same way | as `replace_cell` |
+| `revert_draft` | command, document | makes an earlier revision's text the current one, as a new revision | no such revision is kept |
+| `rename_draft` | command, document | gives the notebook its file name | the name is not lower-case letters, digits, `-` and `_` |
+| `set_records` | command, document | writes a play buffer into the record cells by name; the buffer's own `SELECT` is the last record, or the one `sink` names | the buffer holds a parameter, a `SET` or a `WITH` expression; it drops or reorders a record |
+| `show_view` | command, view | brings a view to the front: `notebook`, `outline`, `changes`, `source`, `queries`, `page` | there is no such view |
+| `show_cell` | command, view | selects a cell and brings it into view; settles when it is there | there is no such cell; the person is editing one |
+| `run_live` | command, run, async | computes the named records, or those without a current result; read-only, nothing is stored; settles with each record's rows and columns | a run is under way; a record does not only read; the grant lacks the server; a record fails, and then the others keep what they answered |
+| `show_stored` | command, view | lets the results of the runs go | no notebook is open |
+| `collect_notebook` | command, consequential, async | stores the notebook with the results on screen as a new snapshot under the `tier` the caller states; runs nothing; the person confirms an agent's call | a record has no current result; the tier is not one of the five; a record reads sealed data; the grant lacks the server; the store refuses it |
+| `open_sample` | command, document | opens a sample | no sample of that name |
+| `open_snapshot` | command, document | opens a notebook of a lading snapshot, named as `<mount, hex>@<snapshot, unix nanoseconds>:<path>`; it lands in a later frame | the name is not of that form |
+| `list_committed` | query | the notebooks committed with this build, by book and path | never |
+| `open_committed` | command, document | opens one with the results its book stores | no registered book holds it |
+| `list_in_file` | query | the notebooks of the file read last, the one open, the edited ones | no file of several notebooks was opened |
+| `open_in_file` | command, document | opens another notebook of that file | the file holds none at the path; the notebook is being stored |
+| `list_edited` | query | the edited notebooks another one took the place of | never |
+| `open_edited` | command, document | brings one back as it was left | no such id is kept |
+| `notebook_state` | query | the phase, the edges out of it and the last transitions | never |
 | `notebook_machine` | query | every phase and every edge | never |
-| `open_sample` | command, document | opens a sample in place of the document | no sample of that name |
 
-To work on a notebook's statements: read the text with `get_document`,
-hand it to a play window with play's `set_notebook`, change and run the
-buffer there, read it with play's `get_state`, and write it back here with
-`set_records`. Then `check_notebook` says which records are stale, and
-`collect_notebook` cures them. To see the report over the data as it
-stands without storing anything, `run_live`, then `get_reading`. State the tier of the most confidential
-table the records read; when that is not known, ask the person.
+Three resources have a revision: `document`, the text; `reading`, the results
+on screen; and `view`, the open views and the selected cell. An operation
+that replaces the whole text is a conflict when `document` moved since you
+read it. The three cell operations are held to the cell's text instead.
 
-A run and a collection need the ClickHouse server among the destinations
-of the task's grant. The request that opens the window asks for it; a call
-refused for it says which destination to ask for. Opening another notebook
-loses no edit: `list_edited` lists the ones set aside.
-
-What a presentation cell may hold, and what each renderer reads, is in
-play's help under **Notebook renderers**.
+Run and storing need the ClickHouse server among the destinations of the
+task's grant. The request that opens the window asks for it; a call refused
+for it says which destination to ask for. State the tier of the most
+confidential table the records read; when that is not known, ask the person.

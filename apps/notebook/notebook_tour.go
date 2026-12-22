@@ -1,7 +1,7 @@
 // Demo-registry enrollment for the notebook window (ADR-0057): the window
 // on a sample, without window chrome, so the screenshot driver and the
 // gallery see it. No host serves the catalog and there is no bus, so the
-// buttons take their direct fallbacks and collection says it has no store
+// buttons take their direct fallbacks and Store results… says it has no store
 // to reach.
 
 package notebook
@@ -24,13 +24,13 @@ func init() {
 	registry.Register(registry.Demo{
 		Name:     "notebook-report",
 		Category: "Data",
-		Title:    icons.PhNotebook + " Notebook — a sealed report",
+		Title:    icons.PhNotebook + " Notebook — a report",
 		Stage:    [2]float32{1100, 820},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindDX,
-		Description: "The notebook window (ADR-0371 §SD10) on the report sample: the Read face draws the notebook from what it " +
-			"stores, with no server asked, and the status row says it is sealed. The Records face is a play instance over the " +
-			"notebook's records. Without a host there is no store, so Collect says what stands in its way.",
+		Description: "The notebook window (ADR-0433) on the report sample: the document over the results it stores, with no server " +
+			"asked. A click selects a cell and shows what can be done with it; a second one, or Enter, opens it where it stands. " +
+			"Without a host there is no store and no chat, and the menus say so.",
 		Init:           tourInit,
 		RenderStateful: tourRender,
 		SourceFunc:     (*App).Frame,

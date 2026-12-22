@@ -7,8 +7,9 @@ status: draft
 ---
 
 > **Status: draft — pre-human-review.** Compiled 2026-12-21 as background to
-> an ADR that has not been written: what the notebook window should be for a
-> person who writes, runs and reads notebooks in it, alone or with an agent.
+> [ADR-0433](../adr/0433-one-notebook-window.md), which holds the decisions: what the notebook window
+> should be for a person who writes, runs and reads notebooks in it, alone or
+> with an agent.
 > The maintainer took the recommended answer to each question of §12 on
 > 2026-12-21. The rest is a plan, not a decision: it stays open to what the
 > prototype of §10 finds.
@@ -228,13 +229,14 @@ a person coming back from another window has one place to start.
 **Ask first.** The proposal stands on the cell as a diff with **Accept** and
 **Reject**. This cannot be built in the app alone: suggestions live in the
 dispatcher, and a window is not told of them. It also meets ADR-0431
-(proposed), whose SD2 says a suggestion has no form in a window. The addition it needs is small: *a
-window that draws a suggestion counts as one that shows the question's form*.
-That is easier to add while the ADR is proposed. Until then the host's card
-asks, as today.
+§SD2, which says a suggestion has no form in a window. The addition it needs is
+small: *a window that draws a suggestion counts as one that shows the
+question's form*. ADR-0431 is accepted, so this is a dated entry there. (Built
+2026-12-22, with that entry; ADR-0433 §SD7 has what was decided.)
 
 **Both at once.** The person wins on the cell they have open; the agent goes on
-everywhere else. This needs no change to the runtime:
+everywhere else. This needs no change to the runtime, provided the app does
+not report the notebook as being edited: the host would then refuse every cell.
 
 - Cell edits name the text they replace, and that text is their precondition.
   They are declared `AnyRevision`; the handler refuses with a sentence naming
@@ -264,13 +266,14 @@ end it for every earlier agent change.
 
 - **Store results…** stores what is on screen, with the times shown. The export
   already seals the live reading this way; collection would do the same rather
-  than run everything again. If a result is outdated the command is disabled,
+  than run everything again. The stored format has no time per result, so it
+  gains one (ADR-0433 §SD8). If a result is outdated the command is disabled,
   and says “2 queries need running first” beside itself.
 - **Export page…** and **Export file…** stay in the Notebook menu. The page can
   be looked at first in the Page view.
 - The outcome names the place: “Stored for 30 days · open from the store…”.
 - The draft is always kept and never needs saving. How it is kept past the
-  48 KiB the creator allows is an open decision (§12).
+  48 KiB the window allows is an open decision (§12).
 
 ## 8 What becomes of the parts
 
@@ -283,7 +286,7 @@ end it for every earlier agent change.
 | Edit in mdedit | stays in the menu, for a long text |
 | Notebooklets and the embedded pane | unchanged: the same drawing, without editing |
 
-[ADR-0424](../adr/0424-notebook-creator-app.md) (proposed) chose a separate app
+[ADR-0424](../adr/0424-notebook-creator-app.md) (superseded by ADR-0433) chose a separate app
 because one catalog would carry two meanings: a finished notebook that is read,
 and a draft an agent writes. Once the person edits in place that difference is
 gone, since every notebook is a text both may change. Its deferral of a
@@ -318,7 +321,11 @@ Each step is usable alone and ends in a check that can stop the plan.
 | 5 | Chart form, store what is on screen, outline, first-open page | — |
 | 6 | An embedded chat pane, if Ask… proves too far away | nobody uses Ask… |
 
-An ADR is due before step 2, with the prototype's findings in it.
+ADR-0433 holds the decisions step 2 rests on. As of 2026-12-22 steps 0 to 4 are
+built and the creator is removed. Of step 5, storing what is on screen, the
+outline and the first-open page are built. The draft store that step 3 was to
+end with is not: the window keeps 48 KiB, as the creator did. Step 6 and the
+chart form are open.
 
 ## 11 How it is checked
 
@@ -349,10 +356,8 @@ what the other answer would have meant.
 
 ## 13 What the prototype showed
 
-Step 1 was built on 2026-12-21 as a gallery entry, *Notebook cells edited in
-place (prototype)*, which no window uses. The scene
-`apps/notebook/scenes/07_cells_edited_in_place.scene.md` drives it in both
-themes. A scripted agent wrote 16 times, 150 ms apart, to a text above the open
+Step 1 was built on 2026-12-21 as a gallery entry of its own with a scene, and
+removed once the window of step 2 had what it tried. A scripted agent wrote 16 times, 150 ms apart, to a text above the open
 cell and one near it, and put tables in, while the trace typed. The figures are
 single runs on a headless host and count the Go side of a frame only.
 
@@ -368,7 +373,9 @@ drawn, and the scroll that makes up for it comes later still. Two ways remain:
 a small operation in the client that shifts the content in the pass that
 measures it, or drawing the new version unseen first and swapping it in with
 its scroll. The first is the smaller change and serves any page that grows
-above the reader. It is recommended, and belongs in the ADR.
+above the reader. It was tried the same day on a separate build: the open cell
+was at most 1.0 point off where it had been 28, and did not move on the long
+text. ADR-0433 §SD4 takes it.
 
 Also found:
 
@@ -376,7 +383,7 @@ Also found:
   field's focus before the capture looks for it. The prototype takes the loss of
   the keyboard without a click as the key. The block editor's own handling of
   Escape was not reached either. The remedy is in the client: the field has to
-  claim the key, as a focusable frame already does.
+  claim the key, as a focusable frame already does, and now does so.
 - **A cell that stands in as space is not in the accessibility tree.** A
   driver, a scene and a screen reader reach it by scrolling. The outline of §3
   matters more for this.

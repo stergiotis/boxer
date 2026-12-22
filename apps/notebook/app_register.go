@@ -1,31 +1,31 @@
-// Package notebook is the window a sealed notebook is worked on in
-// (ADR-0371 §SD10): one document shown two ways. The Read face is the cell
-// stack over what the notebook stores, with no server asked. The Records
-// face is a play instance whose buffer is the notebook's records; taking
-// the buffer back writes the statements into the text and leaves prose and
-// presentation cells as they are.
+// Package notebook is the window a notebook is written, run and read in
+// (ADR-0433): one document, which a person edits cell by cell where it stands
+// and an agent changes through the window's operations, each change marked on
+// its cell until the person has settled it.
 //
-// The Read face is a pane (notebook_live.go) that also reads the notebook
-// live (ADR-0380): its records computed on the server, read-only, and shown
-// as a bound notebook, with nothing stored. Another app embeds the same
-// pane by NewEmbedded (notebook_embed.go).
+// Three layers hold it. The sheet is the text as two writers change it
+// (notebook_sheet.go); the desk puts the queries' results and the runs beside
+// it (notebook_desk.go, notebook_results.go); the cellStack draws the two and
+// takes the person's gestures (notebook_stack.go). App is the window around
+// them: which document is open, its other views (notebook_views.go), its menus
+// and the row above it, and the catalog (notebook_ops.go). None of the three
+// layers knows about windows.
 //
-// A notebook is opened from a lading snapshot, where its blobs lie beside
-// it, or from the samples of package mdnotebook/samples.
+// What leaves the window, a stored snapshot (ADR-0371), a file or a page,
+// holds the results that are on screen (notebook_seal.go). Nothing is run for
+// it.
 //
-// Collection runs every record once on the server and publishes the text
-// with its blobs as a new snapshot; the person states the tree's
-// confidentiality tier when they confirm it (notebook_collect.go).
+// Pane is the read-only notebook another app embeds by NewEmbedded
+// (notebook_embed.go, notebook_live.go): the document over its stored results
+// or over one run of all its records (ADR-0380). It does not edit.
 //
-// The text is edited elsewhere and comes back: in the editor app the host
-// registers, whose saves replace the text (ADR-0365), or in mdedit, which
-// is handed the text and hands it back by this app's launch config
+// The text can also be edited elsewhere and come back: in the editor app the
+// host registers, whose saves replace the text (ADR-0365), or in mdedit
 // (notebook_handover.go).
 //
 // deferred: serving the embedded play's catalog from this window, as an
-// applet window does. An agent works a notebook's statements in a play
-// window of its own and hands the buffer here; the forwarding follows the
-// first use that needs one window.
+// applet window does. An agent works a notebook's statements here, or in a
+// play window of its own whose buffer set_records takes.
 package notebook
 
 import (
@@ -33,6 +33,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/notebook/launchcfg"
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
@@ -41,6 +42,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
+	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 )
 
 // helpFS embeds the help book (apps/notebook/help/*.md): F1 opens it for
@@ -59,10 +61,10 @@ var manifest = app.Manifest{
 	Version:  "0.1.0",
 	Display:  "Notebook",
 	Title:    "Notebook",
-	Summary:  "Read a sealed notebook and work on its records in play",
+	Summary:  "Write queries, run them and say what they show, in one notebook",
 	Icon:     icons.PhNotebook,
 	Topics:   []app.TopicT{app.TopicData},
-	Keywords: []string{"notebook", "report", "sealed", "live", "records", "markdown", "adr-0371", "adr-0380"},
+	Keywords: []string{"notebook", "report", "sealed", "live", "queries", "records", "sql", "write", "markdown", "adr-0371", "adr-0380", "adr-0433"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturityIncubating,
 	// LaunchKind takes a notebook another app hands over (launchcfg).
@@ -71,14 +73,15 @@ var manifest = app.Manifest{
 	// with its text when that was edited here.
 	Workingset: true,
 	Operations: ops.Catalog(),
-	// An agent opens the window to run a notebook's records or collect
-	// them, both on the environment's server, so the request that opens it
-	// asks for that server too.
+	// An agent opens the window to write a notebook and run its records on
+	// the environment's server, so the request that opens it asks for that
+	// server too.
 	LaunchDestinations: RunDestinations,
 	Help:               help.MustSub(helpFS, "help"),
 	Caps: append(append(task.ProducerCaps(), externaledit.ClientCaps("notebook: hand the notebook's text to the host's editor app and take each save back")...),
 		app.SubjectFilter{Pattern: ladingpublish.Subject(mountTag), Direction: app.CapDirectionPub,
-			Reason: "notebook: publish a collected notebook and its stored results to the lading store, under the notebook mount tag (ADR-0371 §SD10)"},
+			Reason: "notebook: Store results… — publish the notebook with the results on screen to the lading store, under the notebook mount tag (ADR-0371 §SD10)"},
+		windowopen.OpenCap("notebook: Ask a chat… — open a chat window with a question about the notebook begun, and hand the text to an mdedit window"),
 		audioout.OpenCap("notebook: play a recording the notebook holds"),
 		fsbroker.DialogReadCap("notebook: Open file… — open a notebook from a file the person chooses"),
 		fsbroker.DialogWriteCap("notebook: Export… — write the notebook and the files it names as one file the person chooses"),
@@ -88,11 +91,11 @@ var manifest = app.Manifest{
 		app.SubjectFilter{Pattern: "runtime.ch.server.read.lading", Direction: app.CapDirectionPub,
 			Reason: "notebook: open a notebook and the stored results beside it from a lading snapshot"},
 		app.SubjectFilter{Pattern: "runtime.ch.server.read.records", Direction: app.CapDirectionPub,
-			Reason: "notebook: collection runs each record's statement once on the server the environment names (ADR-0371 §SD10), and a live reading runs them read-only (ADR-0380 §SD3)"},
+			Reason: "notebook: Run sends the notebook's queries, read-only, to the server the environment names (ADR-0380 §SD3)"},
 	),
 	SurfaceHints: app.SurfaceHints{
-		PreferredWidth:  1280,
-		PreferredHeight: 860,
+		PreferredWidth:  styletokens.SurfaceWorkspace.W,
+		PreferredHeight: styletokens.SurfaceWorkspace.H,
 	},
 }
 

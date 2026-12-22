@@ -1,22 +1,23 @@
 package notebook
 
-// Collection (ADR-0371 §SD8, §SD10): each record's statement is run once on
-// the server, as the command line runs it, and the text with every file it
-// names is published as a new snapshot under the app's mount tag. The
-// window then opens that snapshot.
+// Storing (ADR-0371 §SD8, §SD10; ADR-0433 SD8): the notebook is published
+// with the results that are on screen, as a new snapshot under the app's
+// mount tag. Nothing is run. The operations and the format call this
+// collection. The window then holds that snapshot.
 //
 // The person states the tree's confidentiality tier when they confirm
-// (ADR-0341 §SD3): the stored results are whatever the records read, which
+// (ADR-0341 §SD3): the stored results are whatever the queries read, which
 // the window cannot know. Whether the tree is confined is not stated but
-// derived: a notebook whose records name sealed data is refused before
-// anything runs, since the store holds none.
+// derived: a notebook whose queries name sealed data is refused, since the
+// store holds none.
 
 import (
+	"bytes"
 	"context"
 	"io"
-	"io/fs"
+	"maps"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/stergiotis/boxer/apps/play"
@@ -28,8 +29,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // mountTag is the tag of the mounts collected notebooks are published
@@ -47,9 +50,6 @@ var mountClaim = tagmint.MustClaim("notebookMount", mountTag, 1<<31)
 // idStreams lists the streams this package claims, for the golden.
 var idStreams = []tagmint.ClaimedTagValue{mountClaim}
 
-// blobDirSuffix follows a notebook's stem to name the folder of its blobs.
-const blobDirSuffix = ".blobs"
-
 // collected is one collection that was published.
 type collected struct {
 	ref     snapshotRef
@@ -57,13 +57,16 @@ type collected struct {
 	files   uint64
 	bytes   uint64
 	expires string
+	// sealed is what was written, and doc the document it is of.
+	sealed *sealedText
+	doc    *document
 }
 
-// collectState is the window's collection: the confirmation, the run and
+// collectState is the window's storing: the confirmation, the job and
 // what the last one came to.
 type collectState struct {
 	job bgjob.Runner[collected]
-	// armed says the confirmation row is shown; tier is what it states.
+	// armed says the confirmation is shown; tier is what it states.
 	armed bool
 	tier  agentrun.TierE
 	// seq counts collections started, done the ones that ended; last and
@@ -72,11 +75,8 @@ type collectState struct {
 	seq, done uint64
 	last      *collected
 	lastErr   string
-	// from is the document the latest collection runs over, and stored the
-	// one the last that was published ran over: its text is in the store,
-	// so it is not kept when the snapshot takes its place.
-	from   *document
-	stored *document
+	// from is the document that is being stored.
+	from *document
 	// mount is a mount of this window's own from an earlier collection,
 	// written again as a new snapshot; zero mints one.
 	mount uint64
@@ -115,166 +115,214 @@ func publishOnBus(ctx context.Context, bus app.BusI) func(req ladingpublish.Requ
 	}
 }
 
-// collectable says whether a collection may start, and why not.
-func (inst *App) collectable() (reason string) {
+// storable says why the notebook cannot be stored now, "" when it can.
+func (inst *App) storable() (reason string) {
 	switch {
 	case inst.doc == nil || inst.nb == nil:
 		return "no notebook is open"
 	case inst.collect.job.Running():
-		return "a collection is running; wait for it to end"
-	case len(inst.records()) == 0:
-		return "the notebook has no record to collect"
-	case inst.publish == nil && inst.bus == nil:
+		return "the notebook is being stored already; wait for it to end"
+	}
+	if _, reason = inst.cells.sealable(); reason != "" {
+		return
+	}
+	if inst.publish == nil && inst.bus == nil {
 		return "this host gives the window no bus to reach the lading store through"
 	}
-	sql, err := mdnotebook.Buffer(inst.nb)
-	if err != nil {
-		return "the notebook's records: " + err.Error()
+	if inst.sealedNamesOf != inst.textKey {
+		inst.sealedNamesOf, inst.sealedNames = inst.textKey, nil
+		if sql, err := mdnotebook.Buffer(inst.nb); err == nil {
+			inst.sealedNames = play.SealedNames(sql)
+		}
 	}
-	if sealed := play.SealedNames(sql); len(sealed) > 0 {
-		return "a record reads sealed data (" + strings.Join(sealed, ", ") + "), which the lading store does not hold"
+	if len(inst.sealedNames) > 0 {
+		return "a query reads sealed data (" + strings.Join(inst.sealedNames, ", ") + "), which the lading store does not hold"
 	}
 	return ""
 }
 
-// startCollect starts a collection that asserts tier. A refusal names what
-// stands in the way; nothing has run then.
+// sentence makes a reason one.
+func sentence(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return strings.ToUpper(reason[:1]) + reason[1:] + "."
+}
+
+// whyNoStore is storable for a person.
+func (inst *App) whyNoStore() string { return sentence(inst.storable()) }
+
+// startCollect starts storing the notebook under tier. A refusal names what
+// stands in the way.
 func (inst *App) startCollect(tier agentrun.TierE) (err error) {
-	if reason := inst.collectable(); reason != "" {
+	if reason := inst.storable(); reason != "" {
 		return app.RefuseOperation(reason)
 	}
 	if tier > agentrun.TierRed {
 		return app.RefuseOperation("a tier is CLEAR, GREEN, AMBER, AMBER+STRICT or RED")
 	}
-	run, rewrite, publish := inst.run, inst.rewrite, inst.publish
-	if run == nil {
-		run, rewrite = runOnServer()
-	}
+	publish := inst.publish
 	if publish == nil {
 		publish = publishOnBus(inst.ioCtx, inst.bus)
 	}
-	nb, doc, mount := inst.nb, inst.doc, inst.collect.mount
-	total := uint64(len(inst.records()))
+	doc, mount, s := inst.doc, inst.collect.mount, inst.sealing()
 	inst.collect.armed = false
 	inst.collect.from = doc
 	inst.collect.seq++
 	inst.collect.lastErr = ""
 	inst.setNote("")
-	inst.collect.job.StartReporting(inst.tasks, bgjob.Spec{Kind: "notebook.collect", Title: "Collect " + doc.name},
+	inst.collect.job.StartReporting(inst.tasks, bgjob.Spec{Kind: "notebook.collect", Title: "Store " + doc.name},
 		func(ctx context.Context, report bgjob.Reporter) (*collected, error) {
-			var ran uint64
-			counted := func(ctx context.Context, statement string) ([]byte, error) {
-				report(ran, total, "record "+itoa(ran+1)+" of "+itoa(total))
-				stream, rErr := run(ctx, statement)
-				ran++
-				return stream, rErr
+			report(0, 0, "reading what the notebook names")
+			sealed, sErr := s.seal()
+			if sErr != nil {
+				return nil, sErr
 			}
-			return collectAndPublish(ctx, nb, doc, mount, tier, counted, rewrite, publish, func() { report(total, total, "publishing the snapshot") })
+			if cErr := ctx.Err(); cErr != nil {
+				return nil, cErr
+			}
+			report(0, 0, "writing the snapshot")
+			return publishSealed(sealed, doc, mount, tier, publish)
 		})
 	return nil
 }
 
-// collectAndPublish collects nb and publishes its text with every file it
-// names: the new blobs, and what it kept — a stored result no cell
-// computes, a recording, an image — read from where the notebook was
-// opened. The tree is the notebook's own: its text at the root and its
-// files beside it.
-//
-// n is the notebook's records, f its files: the work is one statement per
-// record on the server and O(bytes of f) here.
-func collectAndPublish(ctx context.Context, nb *mdnotebook.Notebook, doc *document, mount uint64, tier agentrun.TierE,
-	run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc, publish func(ladingpublish.Request) (ladingpublish.Result, error), publishing func()) (out *collected, err error) {
-	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-	col, err := mdnotebook.Collect(ctx, nb, stem+blobDirSuffix, run, rewrite)
-	if err != nil {
-		return nil, err
-	}
-	sealed, err := mdnotebook.Read(col.Text)
-	if err != nil {
-		return nil, eh.Errorf("read the collected text: %w", err)
-	}
-	files := map[string][]byte{doc.name: col.Text}
-	for p, data := range col.Blobs {
-		files[p] = data
-	}
-	keep := func(p string) {
-		if _, have := files[p]; have || p == "" || strings.Contains(p, "://") {
-			return
-		}
-		// A file that cannot be read is a problem of the notebook as it was
-		// opened, and stays one in the snapshot.
-		if data, rErr := fs.ReadFile(doc.fsys, path.Clean(p)); rErr == nil {
-			files[path.Clean(p)] = data
-		}
-	}
-	for _, r := range col.Records {
-		keep(r.Blob)
-	}
-	for i := range sealed.Cells {
-		if cell := &sealed.Cells[i]; cell.Kind == mdnotebook.CellKindMedia {
-			keep(cell.Path)
-		}
-	}
-	for _, img := range sealed.Images {
-		keep(img.Path)
-	}
-	req := ladingpublish.Request{Mount: mount, Name: stem, Tier: uint8(tier)}
-	paths := make([]string, 0, len(files))
-	for p := range files {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
+// publishSealed publishes the notebook's own tree: its text at the root and
+// the files it names beside it.
+func publishSealed(sealed *sealedText, doc *document, mount uint64, tier agentrun.TierE, publish func(ladingpublish.Request) (ladingpublish.Result, error)) (out *collected, err error) {
+	files := maps.Clone(sealed.files)
+	files[doc.name] = sealed.text
+	req := ladingpublish.Request{Mount: mount, Name: strings.TrimSuffix(doc.name, path.Ext(doc.name)), Tier: uint8(tier)}
+	for _, p := range slices.Sorted(maps.Keys(files)) {
 		req.Files = append(req.Files, ladingpublish.File{Path: p, Data: files[p]})
 	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	publishing()
 	res, err := publish(req)
 	if err != nil {
 		return nil, err
 	}
-	out = &collected{
+	return &collected{
 		ref:     snapshotRef{mount: identifier.TaggedId(res.Mount), snap: res.Snap(), path: doc.name},
+		records: queriesOf(sealed.nb),
 		files:   res.Files,
 		bytes:   res.Bytes,
 		expires: res.Expires().Format("2006-01-02"),
-	}
-	for _, r := range col.Records {
-		out.records = append(out.records, r.Name)
-	}
-	return out, nil
+		sealed:  sealed,
+		doc:     doc,
+	}, nil
 }
 
-// landCollect takes a finished collection: the window opens the snapshot
-// that was written, and the status row says how it ended.
+// landCollect takes a notebook that was stored: the window holds that
+// snapshot from here on, where the person is in it, unless they changed the
+// text or opened another notebook meanwhile.
 func (inst *App) landCollect() {
 	cs := &inst.collect
 	if res, _, ok := cs.job.TakeResult(); ok {
 		cs.done, cs.last, cs.lastErr = cs.seq, res, ""
 		cs.mount = res.ref.mount.Value()
-		cs.stored = cs.from
-		inst.dropKept(cs.stored)
-		ref := res.ref
-		inst.opening = &ref
 		inst.touched = true
-		inst.setNote("collected " + itoa(uint64(len(res.records))) + " records and published " + itoa(res.files) +
-			" files to the lading store as " + ref.String() + ", kept until " + res.expires)
+		note := "Stored until " + res.expires + ". Open from the store… finds it, as " + res.ref.path + "."
+		inst.kept.docs = slices.DeleteFunc(inst.kept.docs, func(d *document) bool {
+			return d.id == res.doc.id && bytes.Equal(d.text, res.doc.text)
+		})
+		if inst.doc != nil && inst.doc.id == res.doc.id {
+			if bytes.Equal(inst.doc.text, res.doc.text) {
+				inst.holdStored(res)
+			} else {
+				note += " What you changed since is not in it."
+			}
+		}
+		inst.setNote(note)
 		return
 	}
 	if cs.done < cs.seq {
 		if snap := cs.job.Snapshot(); snap.State == bgjob.StateFailed || snap.State == bgjob.StateIdle {
 			cs.done, cs.last = cs.seq, nil
-			cs.lastErr = "the collection was cancelled"
+			cs.lastErr = "it was cancelled"
 			if snap.Err != nil {
 				cs.lastErr = snap.Err.Error()
 				inst.fail(sourceCollect, problems.Problem{Code: codeCollectFailed, Cause: snap.Err,
-					Message: "The notebook was not collected, and nothing was published. Fix what the cause names and collect again."})
+					Message: "The notebook was not stored. What is on screen stays; store it again once the cause is dealt with."})
 			} else {
 				inst.fail(sourceCollect, problems.Problem{Code: codeCollectCancelled, Severity: problems.SeverityWarning,
-					Message: "The collection was cancelled, and nothing was published."})
+					Message: "Storing was cancelled, and nothing was stored."})
 			}
 		}
+	}
+}
+
+// holdStored makes the document on screen the snapshot that was written of
+// it. The results stay the ones that are drawn.
+func (inst *App) holdStored(res *collected) {
+	doc := document{id: res.doc.id, name: res.ref.path, origin: "snapshot " + res.ref.String(), text: res.sealed.text, base: res.sealed.text,
+		fsys: res.sealed.fsys, ref: &res.ref}
+	inst.doc = &doc
+	inst.textKey = doc.origin + "\x00" + mdnotebook.BlobHash(doc.text)
+	st := inst.cells
+	st.files = doc.fsys
+	for _, ref := range res.sealed.records {
+		if h, held := st.held[ref.Name]; held && res.sealed.runs[ref.Name] == h.run {
+			h.blob = ref.Blob
+			st.held[ref.Name] = h
+		}
+	}
+	// The text differs in what it says of its results only: no cell changed.
+	if _, err := st.changeText(thePerson, string(doc.text), "stored"); err != nil {
+		inst.log.Warn().Err(err).Msg("notebook: the stored text was not taken over")
+	}
+	st.refresh()
+	inst.releaseStores()
+}
+
+const (
+	labelCollect   = "Store results…"
+	labelCollectGo = "Store results"
+	tipCollect     = "Put the notebook with the results on screen into the lading store, as a new snapshot. Nothing is run. Asks first how confidential the results are."
+	tipTier        = "The tier is your statement of how confidential the stored results are: the window cannot know what the queries read. The store refuses a tier above its ceiling."
+)
+
+// collectTiers are the tiers the confirmation offers, lowest first.
+var collectTiers = []agentrun.TierE{agentrun.TierClear, agentrun.TierGreen, agentrun.TierAmber, agentrun.TierAmberStrict, agentrun.TierRed}
+
+// renderCollect draws the question the person answers to store the notebook,
+// and the row of a job that stores it.
+func (inst *App) renderCollect(ctx app.FrameContextI) {
+	cs := &inst.collect
+	if cs.job.Running() {
+		bgjobrow.Render(bgjobrow.Input{Job: &cs.job, Ids: inst.ids, ScopeKey: "collectJob", Cancel: true, Title: "Storing the notebook"})
+		return
+	}
+	if !cs.armed || inst.nb == nil {
+		return
+	}
+	why := inst.whyNoStore()
+	r := decision.Render(decision.Input{Ids: inst.ids, ScopeKey: "collect", Origin: decision.OriginConfirm,
+		Title: "How confidential are these results?", Subject: inst.doc.name,
+		Follows: []string{"The notebook and the results on screen go to the lading store as a new snapshot, where everyone who reads the store can read them. " +
+			"It is kept until it expires; the store says when."},
+		Form: func() {
+			bar := selector.Segmented(inst.ids, "tier", &cs.tier)
+			for _, tier := range collectTiers {
+				bar = bar.OptionIcon(tier, "", tier.String(), tipTier)
+			}
+			bar.Send()
+		},
+		Options: []decision.Option{
+			{Key: "collect", Label: labelCollectGo, Role: decision.RoleAffirm, Tooltip: tipCollect, Disabled: why != "", Why: why},
+			{Key: "cancel", Label: "Cancel", Role: decision.RoleDecline},
+		}})
+	switch r.Chosen {
+	case "collect":
+		if err := inst.settleTyping(); err != nil {
+			inst.setNote("Nothing was stored: " + errorBrief(err) + ".")
+			return
+		}
+		tier := cs.tier
+		gesture(ctx, opCollectNotebook, CollectArgs{Tier: tier.String()}, func() {
+			if sErr := inst.startCollect(tier); sErr != nil {
+				inst.fail(sourceCollect, problems.Problem{Code: codeCollectRefused, Message: "Nothing was stored: " + sErr.Error() + "."})
+			}
+		})
+	case "cancel":
+		cs.armed = false
 	}
 }

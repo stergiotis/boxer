@@ -1,13 +1,12 @@
 package notebook
 
-// Hand-overs between this window and mdedit (ADR-0371 §SD10). A notebook's
-// prose and presentation cells are written in an editor, and this window
-// has none: it hands the text to mdedit by mdedit's launch config, with the
-// snapshot the document is of, and takes a text the same way by its own
-// (launchcfg). Each hand-over opens a window; neither window follows the
-// other afterwards.
+// Hand-overs between this window and others (ADR-0371 §SD10, ADR-0430). The
+// text goes to mdedit by mdedit's launch config, with the snapshot the
+// document is of, and comes back the same way by this app's own (launchcfg);
+// a question goes to a chat. Each hand-over opens a window; neither window
+// follows the other afterwards.
 //
-// Where the host registers an editor app, the toolbar offers that instead
+// Where the host registers an editor app, the Edit menu offers that instead
 // (ADR-0365), and its saves come back into this window's text.
 
 import (
@@ -18,15 +17,14 @@ import (
 
 	mdlaunch "github.com/stergiotis/boxer/apps/mdedit/launchcfg"
 	"github.com/stergiotis/boxer/apps/notebook/launchcfg"
+	"github.com/stergiotis/boxer/apps/notebook/nbdraft"
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
-	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
 // emptyFS is the directory of a notebook that has none: every file it
@@ -61,7 +59,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 		// The snapshot is read first: the stored results are beside it. A
 		// text that came along replaces the snapshot's when it lands.
 		inst.opening = &snapshotRef{mount: identifier.TaggedId(l.Mount), snap: time.Unix(0, l.SnapNanos), path: path.Clean(l.Path)}
-		inst.handed, inst.handedName = l.Text, name
+		inst.handed, inst.handedName, inst.handedHistory = l.Text, name, l.History
 	case l.Book != "" && l.Path != "":
 		// A committed notebook is read where it lies, so the results it
 		// stores come with it. A book this build does not hold leaves the
@@ -70,6 +68,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 		doc, rErr := committedDocument(ref, l.Text)
 		switch {
 		case rErr == nil:
+			doc.history = l.History
 			inst.setDocument(doc)
 		case l.Text != "":
 			inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true})
@@ -81,7 +80,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 			return false, nil
 		}
 	case l.Text != "":
-		inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true})
+		inst.setDocument(&document{name: name, origin: "handed over as " + name, text: []byte(l.Text), fsys: emptyFS{}, handed: true, history: l.History})
 	default:
 		return false, nil
 	}
@@ -96,7 +95,7 @@ func committedDocument(ref appbook.Ref, text string) (doc *document, err error) 
 	if err != nil {
 		return
 	}
-	doc = &document{name: path.Base(ref.Path), origin: "book " + ref.Book + " · " + ref.Path, text: resolved.Text, fsys: resolved.Files, book: &ref}
+	doc = &document{name: path.Base(ref.Path), origin: "book " + ref.Book + " · " + ref.Path, text: resolved.Text, base: resolved.Text, fsys: resolved.Files, book: &ref}
 	if text != "" && text != string(resolved.Text) {
 		doc.text, doc.edited = []byte(text), true
 	}
@@ -105,33 +104,14 @@ func committedDocument(ref appbook.Ref, text string) (doc *document, err error) 
 
 const (
 	labelEditInMdedit = "Edit in mdedit"
-	tipEditInMdedit   = "Open mdedit on the notebook's text, with the snapshot it is of. Write prose and presentation cells there; Open in notebook brings the text back to a notebook window."
+	tipEditInMdedit   = "Open mdedit on the notebook's text, with the snapshot it is of. Open in notebook there brings the text back to a notebook window."
 )
-
-// renderEditInMdedit draws the hand-over to mdedit where the host
-// registers no editor app of its own: one way to edit the text at a time.
-func (inst *App) renderEditInMdedit() {
-	if inst.doc == nil || inst.bus == nil {
-		return
-	}
-	if _, ok := externaledit.Editor(); ok {
-		return
-	}
-	for range c.HoverText(tipEditInMdedit).KeepIter() {
-		if c.Button(inst.ids.PrepareStr("editInMdedit"), c.Atoms().Text(labelEditInMdedit).Keep()).SendResp().HasPrimaryClicked() {
-			inst.editInMdedit()
-		}
-	}
-}
 
 // editInMdedit asks the window host for an mdedit window on the text. The
 // request runs off the render goroutine and the status row says what it
 // came to once the host answered.
 func (inst *App) editInMdedit() {
-	inst.mu.Lock()
-	busy := inst.handBusy
-	inst.mu.Unlock()
-	if busy || inst.doc == nil || inst.bus == nil {
+	if inst.doc == nil || inst.bus == nil {
 		return
 	}
 	l := mdlaunch.MdeditLaunch{Text: string(inst.doc.text), Name: inst.doc.name}
@@ -144,21 +124,32 @@ func (inst *App) editInMdedit() {
 			Message: "The text could not be handed to mdedit, so no window was opened."})
 		return
 	}
-	bus := inst.bus
+	inst.openWindow(mdlaunch.AppId, mdlaunch.Kind, cfg, "Opening mdedit…", "Opened in mdedit. Open in notebook there brings the text back.",
+		"mdedit was not opened: the window host did not answer the request.")
+}
+
+// openWindow asks the window host for a window of another app, off the
+// frame; the row above the notebook says what came of it.
+func (inst *App) openWindow(target app.AppIdT, kind string, cfg []byte, opening string, opened string, failed string) {
 	inst.mu.Lock()
+	busy := inst.handBusy
 	inst.handBusy = true
 	inst.mu.Unlock()
-	inst.setNote("opening mdedit…")
+	if busy {
+		return
+	}
+	bus := inst.bus
+	inst.setNote(opening)
 	started := inst.scope.Go(func(context.Context) {
-		_, oErr := windowopen.RequestOpen(inst.ioCtx, bus, mdlaunch.AppId, mdlaunch.Kind, cfg)
+		_, oErr := windowopen.RequestOpen(inst.ioCtx, bus, target, kind, cfg)
 		inst.mu.Lock()
+		defer inst.mu.Unlock()
 		inst.handBusy = false
 		if oErr != nil {
-			inst.handErr = oErr
+			inst.handErr, inst.handFailed = oErr, failed
 		} else {
-			inst.handNote = "opened in mdedit; Open in notebook there brings the text back"
+			inst.handNote = opened
 		}
-		inst.mu.Unlock()
 	})
 	if !started {
 		inst.mu.Lock()
@@ -175,8 +166,11 @@ func (inst *App) editInMdedit() {
 // which is named by its book. A sample that was not edited is not kept: an
 // empty window offers it.
 func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
+	if tErr := inst.settleTyping(); tErr != nil {
+		inst.log.Warn().Err(tErr).Msg("notebook: what was typed last is not kept")
+	}
 	doc := inst.doc
-	if !inst.touched || doc == nil || (doc.sample != "" && !doc.edited) {
+	if !inst.touched || doc == nil || (doc.sample != "" && !doc.edited) || (len(doc.text) == 0 && !doc.edited) {
 		return nil, false, nil
 	}
 	l := launchcfg.NotebookLaunch{Name: doc.name}
@@ -188,6 +182,11 @@ func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
 	}
 	if (doc.ref == nil && doc.book == nil) || doc.edited {
 		l.Text = string(doc.text)
+		// The envelope around the fields is a few hundred bytes. A history
+		// past the room is kept from its newest change back.
+		if l.History, err = inst.cells.draft.History(nbdraft.KeptMaxBytes - len(l.Text) - len(l.Name) - 512); err != nil {
+			return nil, false, err
+		}
 	}
 	cfg, err = buscodec.Encode(l)
 	if err != nil {
@@ -199,7 +198,7 @@ func (inst *App) ComposeWorkingset() (cfg []byte, dirty bool, err error) {
 // landHandOver takes the outcome of a hand-over into the status row.
 func (inst *App) landHandOver() {
 	inst.mu.Lock()
-	note, hErr := inst.handNote, inst.handErr
+	note, hErr, failed := inst.handNote, inst.handErr, inst.handFailed
 	inst.handNote, inst.handErr = "", nil
 	inst.mu.Unlock()
 	if note != "" {
@@ -207,6 +206,6 @@ func (inst *App) landHandOver() {
 	}
 	if hErr != nil {
 		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: hErr,
-			Message: "mdedit was not opened: the window host did not answer the request."})
+			Message: failed})
 	}
 }

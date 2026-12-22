@@ -6,8 +6,9 @@ package notebook
 // of no snapshot, book or file, would be lost with that: it is kept instead,
 // as it was left, and Open edited in the Notebook menu brings it back.
 //
-// What is kept lives as long as the window. A collection stores the text it
-// ran over, so that document is no longer kept.
+// What is kept is the text with its changes, marks and undo, and it lives as
+// long as the window; the results of its runs are let go. One whose text was
+// stored is no longer kept.
 //
 // deferred: a store for drafts that outlives the window; it is an ADR of its
 // own.
@@ -24,7 +25,7 @@ import (
 const (
 	labelOpenEdited = "Open edited"
 	whyNoEdited     = "No edited notebook was left for another one."
-	tipEdited       = "As it was left. It is kept while this window is open, and stored only when it is collected or exported."
+	tipEdited       = "As it was left, without the results of its runs. It is kept while this window is open."
 )
 
 // keptState is the documents set aside, oldest first.
@@ -51,15 +52,20 @@ func (inst *document) keptTitle() string {
 // and it holds work nothing else holds.
 func (inst *App) keepUnsaved(next *document) {
 	cur := inst.doc
-	if cur == nil || cur == next || !cur.unsaved() || cur == inst.collect.stored {
+	if cur == nil || cur == next || !cur.unsaved() || len(cur.text) == 0 {
 		return
+	}
+	if inst.nb != nil {
+		sh := inst.cells.sheet
+		sh.setOpen(0)
+		cur.sheet = &sh
 	}
 	inst.keep(cur)
 	what := "edited"
 	if !cur.edited {
 		what = "handed-over"
 	}
-	inst.setNote("the " + what + " " + cur.name + " is kept while this window is open; " + labelOpenEdited + ", in the Notebook menu, brings it back")
+	inst.setNote("The " + what + " " + cur.name + " is kept while this window is open. " + labelOpenEdited + ", in the Notebook menu, brings it back.")
 }
 
 // keep adds doc to the kept documents. One that is the same text from the
@@ -131,8 +137,8 @@ func (inst *App) dropOpening() {
 }
 
 // releaseStores closes the store connections no document reads its files
-// through any more: not the one on screen, a kept one, or the one a
-// collection runs over.
+// through any more: not the one on screen, a kept one, or the one that is
+// being stored.
 func (inst *App) releaseStores() {
 	inst.stores = slices.DeleteFunc(inst.stores, func(sc *storeConn) bool {
 		uses := func(d *document) bool { return d != nil && d.store == sc }

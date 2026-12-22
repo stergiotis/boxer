@@ -186,6 +186,9 @@ func SlugHeading(text string) (slug string) {
 
 // Input is one frame's render request for a parsed [Doc].
 type Input struct {
+	// OmitHeadingGaps leaves out the air above and under a heading, for a
+	// host of [RenderBlock] that sets it itself, from [Doc.BlockGaps].
+	OmitHeadingGaps bool
 	// Ids is the host's widget id stack. Render opens one IdScope under it
 	// keyed by ScopeKey, so two documents under one parent differ by
 	// ScopeKey alone (ADR-0267 W4).
@@ -458,6 +461,8 @@ func visibleSegments(segments []segment, headings []HeadingInfo, accept func(slu
 // instance is allocated per Render call and threaded by pointer;
 // idSeq is bumped at each id-needing widget.
 type renderCtx struct {
+	// omitGaps leaves a heading's air to the host (Input.OmitHeadingGaps).
+	omitGaps  bool
 	ids       *c.WidgetIdStack
 	idSeq     uint64
 	imageMaxW uint32

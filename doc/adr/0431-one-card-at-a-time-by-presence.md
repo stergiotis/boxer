@@ -217,6 +217,26 @@ it. SD2, SD3, SD7 and SD8 were corrected for them, and SD11 was added.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-22 — A window may show the form of a suggestion
+
+§SD2 said that suggestions have no form in a window. A window can now draw the
+suggestions made to it and pass on the person's answer
+([ADR-0433](./0433-one-notebook-window.md) §SD7), and one that does counts as a
+window that shows the question's form: while it is the active one, no card opens
+and the control says "in this window".
+
+- The rule holds for the item as a whole. One change the window does not draw
+  keeps the card.
+- It holds only while the window draws. A paused or stalled window loses it.
+- Grant requests, widenings and confirmations still have no form in a window,
+  nor does a suggestion that writes outside the app.
+- §SD6's half second and §SD7's one-at-a-time hold for an answer given in the
+  window; the dispatcher checks both.
+- §SD7's staleness no longer covers a command declared to take any revision:
+  the app holds such a write to what it names, and refuses it there.
+
 ## References
 
 - [ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)

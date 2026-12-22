@@ -32,16 +32,16 @@ func TestAnAgentsRunNeedsTheServerInItsGrant(t *testing.T) {
 		_, err = h.ApplyCommand(app.OperationCall{Writer: "task:t1", OnBehalfOf: &app.OnBehalfOf{Task: "t1", Destinations: dests}}, op, raw)
 		return err
 	}
-	for op, args := range map[string]any{opRunLive: struct{}{}, opCollectNotebook: CollectArgs{Tier: "GREEN"}} {
+	for op, args := range map[string]any{opRunLive: RunArgs{}, opCollectNotebook: CollectArgs{Tier: "GREEN"}} {
 		var r *app.OperationRefusal
 		require.ErrorAs(t, call(op, args, "clickhouse:other"), &r, op)
 		assert.Equal(t, []string{"clickhouse:db.test"}, r.Destinations, op)
 	}
-	assert.Zero(t, inst.pane.runSeq)
+	assert.Zero(t, inst.cells.runSeq)
 	assert.Zero(t, inst.collect.seq)
 	assert.Zero(t, asked.Load())
-	require.NoError(t, call(opRunLive, struct{}{}, "clickhouse:db.test"))
-	assert.EqualValues(t, 1, inst.pane.runSeq)
+	require.NoError(t, call(opRunLive, RunArgs{}, "clickhouse:db.test"))
+	assert.EqualValues(t, 1, inst.cells.runSeq)
 	require.NoError(t, CheckRunDestination(app.OperationCall{Writer: "person"}, "clickhouse:db.test", "a run"))
 	require.NoError(t, CheckRunDestination(app.OperationCall{OnBehalfOf: &app.OnBehalfOf{Task: "t1"}}, "", "a run"), "no server is named")
 	require.NoError(t, inst.Unmount(nil))

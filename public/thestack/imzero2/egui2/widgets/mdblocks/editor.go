@@ -858,11 +858,22 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		if i > 0 {
 			c.AddSpace(gap)
 		}
+		above, below := float32(0), float32(0)
+		if e.opts.Flush && blk.kind != kindRaw && blk.docIndex >= 0 {
+			// Drawn flush, the blocks stand where the reader has them.
+			above, below = e.doc.BlockGaps(blk.docIndex)
+		}
+		if above > 0 {
+			c.AddSpace(above)
+		}
 		if editing && !inGap && blk.start == edStart && blk.stop == edStop {
 			if e.sub.kind != subNone {
 				e.renderSub(i)
 			} else {
 				e.renderEditor()
+			}
+			if below > 0 {
+				c.AddSpace(below)
 			}
 			drawnEditor = true
 			continue
@@ -872,6 +883,9 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		links = append(links, blockLinks...)
 		if clicked {
 			e.pendingOpen, e.pendingOpenOk = i, true
+		}
+		if below > 0 {
+			c.AddSpace(below)
 		}
 	}
 	if editing && !drawnEditor {
@@ -919,7 +933,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 			case blk.docIndex < 0:
 				markdown.RenderFrontmatter(e.doc)
 			default:
-				res := markdown.RenderBlock(markdown.Input{Ids: e.ids, ScopeKey: "block", Doc: e.doc, LinkClaims: e.opts.LinkClaims, LinkHover: e.opts.LinkHover}, blk.docIndex)
+				res := markdown.RenderBlock(markdown.Input{Ids: e.ids, ScopeKey: "block", Doc: e.doc, LinkClaims: e.opts.LinkClaims, LinkHover: e.opts.LinkHover, OmitHeadingGaps: e.opts.Flush}, blk.docIndex)
 				links = res.Links
 				e.pendingTasks = append(e.pendingTasks, res.Tasks...)
 			}

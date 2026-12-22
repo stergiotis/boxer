@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/apps/notebook/nbdraft"
 	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -34,7 +35,7 @@ func sizesRecord(rows int) arrow.RecordBatch {
 	for i := 0; i < rows; i++ {
 		name := "part"
 		if i == 0 {
-			name = strings.Repeat("é", shapeCellMaxBytes)
+			name = strings.Repeat("é", nbdraft.ShapeCellMaxBytes)
 		}
 		b.Field(0).(*array.StringBuilder).Append(name)
 		if i == 1 {
@@ -61,14 +62,14 @@ func streamOf(t testing.TB, rec arrow.RecordBatch) []byte {
 func TestShapeOfARecord(t *testing.T) {
 	rec := sizesRecord(ShapeSampleRows + 15)
 	defer rec.Release()
-	sh := shapeOf("sizes", rec)
+	sh := nbdraft.ShapeOf("sizes", rec)
 	assert.Equal(t, "sizes", sh.Name)
 	assert.EqualValues(t, ShapeSampleRows+15, sh.Rows)
 	assert.Equal(t, []RecordColumn{{Name: "name", Type: "utf8"}, {Name: "size", Type: "uint64"}}, sh.Columns)
 	require.Len(t, sh.Sample, ShapeSampleRows)
 	require.Len(t, sh.Nulls, ShapeSampleRows)
 	assert.True(t, strings.HasSuffix(sh.Sample[0][0], "…"), "a long cell is cut")
-	assert.LessOrEqual(t, len(sh.Sample[0][0]), shapeCellMaxBytes+len("…"))
+	assert.LessOrEqual(t, len(sh.Sample[0][0]), nbdraft.ShapeCellMaxBytes+len("…"))
 	assert.Equal(t, "100", sh.Sample[0][1])
 	assert.Equal(t, "", sh.Sample[1][1])
 	assert.Equal(t, []int32{1}, sh.Nulls[1])
@@ -77,7 +78,7 @@ func TestShapeOfARecord(t *testing.T) {
 	// A record with no NULL lists none.
 	one := rec.NewSlice(2, 3)
 	defer one.Release()
-	assert.Nil(t, shapeOf("one", one).Nulls)
+	assert.Nil(t, nbdraft.ShapeOf("one", one).Nulls)
 }
 
 // until polls the pane as its host's frames would until done says so.

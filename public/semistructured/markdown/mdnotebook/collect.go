@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -342,7 +344,7 @@ func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, rew
 			sent[st.name] = StatementHash(st.text)
 		}
 	}
-	return seal(nb, records, sent, blobDir, nil)
+	return seal(nb, records, sent, nil, blobDir, nil)
 }
 
 // ComputeOptions are how [Compute] sends a notebook's records. The zero
@@ -368,6 +370,14 @@ type ComputeOptions struct {
 	// Rewrite, when not nil, is applied to each record's own statement
 	// before the records are composed and sent.
 	Rewrite RewriteFunc
+	// Sent, when not nil, is told the hash of the statement that is sent for
+	// a record Rewrite was applied to, before anything is ([RecordRef.Sent]).
+	Sent func(record string, hash string)
+	// Only, when not empty, names the records to compute, with Every set.
+	// A statement still carries the records before it, so what is asked for
+	// is computed as in a run of all. A caller that puts the results beside
+	// earlier ones names a whole group ([Reads.Group]).
+	Only []string
 }
 
 // RecordError is a record [Compute] failed on, and why.
@@ -441,6 +451,9 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 // compute is [Compute], returning beside the results the statements as
 // they were sent.
 func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions) (records map[string]arrow.RecordBatch, sts []recordStatement, err error) {
+	if len(opts.Only) > 0 && !opts.Every {
+		return nil, nil, eh.Errorf("a run of some records is a run with Every set")
+	}
 	if opts.Every {
 		sts = recordStatementsEvery(nb)
 	} else if sts, err = recordStatements(nb); err != nil {
@@ -449,6 +462,11 @@ func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 	if opts.Rewrite != nil {
 		if err = rewriteStatements(ctx, sts, opts.Rewrite, opts.Every); err != nil {
 			return nil, nil, err
+		}
+		for _, st := range sts {
+			if opts.Sent != nil && st.rewritten && (len(opts.Only) == 0 || slices.Contains(opts.Only, st.name)) {
+				opts.Sent(st.name, StatementHash(st.text))
+			}
 		}
 	}
 	send := func(ctx context.Context, composed string) (rec arrow.RecordBatch, err error) {
@@ -541,12 +559,36 @@ func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 // A record is stored as an Arrow stream of one batch without schema
 // metadata, so the same rows are the same blob whoever stores them.
 func Seal(nb *Notebook, records map[string]arrow.RecordBatch, blobDir string, cat *gloss.Catalog) (out *Collected, err error) {
-	return seal(nb, records, nil, blobDir, cat)
+	return seal(nb, records, nil, nil, blobDir, cat)
+}
+
+// ComputedRecord is a record's result with what is known of the run that
+// computed it, for [SealComputed].
+type ComputedRecord struct {
+	Record arrow.RecordBatch
+	// Sent is the hash of the statement that was sent, "" when it was the
+	// written one or is not known ([RecordRef.Sent]).
+	Sent string
+	// At is when it was computed; the zero time is not written.
+	At time.Time
+}
+
+// SealComputed is [Seal] over results of runs that may be of several times:
+// each record's entry says when it was computed. A record whose result is of
+// an earlier statement than its cell holds is the caller's to leave out, as
+// the entry names the cell's statement.
+func SealComputed(nb *Notebook, results map[string]ComputedRecord, blobDir string, cat *gloss.Catalog) (out *Collected, err error) {
+	records := make(map[string]arrow.RecordBatch, len(results))
+	sent, at := make(map[string]string, len(results)), make(map[string]time.Time, len(results))
+	for name, r := range results {
+		records[name], sent[name], at[name] = r.Record, r.Sent, r.At
+	}
+	return seal(nb, records, sent, at, blobDir, cat)
 }
 
 // seal is [Seal] with, per record, the hash of the statement that was sent
-// for it, where that is known.
-func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]string, blobDir string, cat *gloss.Catalog) (out *Collected, err error) {
+// for it and the time it was computed, where they are known.
+func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]string, at map[string]time.Time, blobDir string, cat *gloss.Catalog) (out *Collected, err error) {
 	// The records that have a cell in document order, then the rest by name.
 	names := make([]string, 0, len(records))
 	of := make(map[string]string, len(records))
@@ -579,7 +621,7 @@ func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]st
 		}
 		p := path.Join(blobDir, BlobHash(blob)+RecordExt)
 		out.Blobs[p] = blob
-		ref := RecordRef{Name: name, Blob: p, Of: of[name]}
+		ref := RecordRef{Name: name, Blob: p, Of: of[name], At: storedTime(at[name])}
 		if h := sent[name]; h != ref.Of {
 			ref.Sent = h
 		}
@@ -599,6 +641,14 @@ func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]st
 	}
 	out.Text = append(writeFrontmatter(nb.Src[:nb.BodyStart], listed), body...)
 	return out, nil
+}
+
+// storedTime is a result's time as an entry holds it: UTC, to the second.
+func storedTime(at time.Time) time.Time {
+	if at.IsZero() {
+		return at
+	}
+	return at.UTC().Truncate(time.Second)
 }
 
 // Relabel is nb's text with every figure's label the rendering of its value
@@ -769,6 +819,10 @@ func writeFrontmatter(head []byte, records []RecordRef) (out []byte) {
 		}
 		if r.Sent != "" {
 			entry.WriteString(", sent: " + yamlScalar(r.Sent))
+		}
+		if !r.At.IsZero() {
+			// Quoted: unquoted, a YAML reader takes it for a timestamp.
+			entry.WriteString(", at: " + strconv.Quote(r.At.Format(time.RFC3339)))
 		}
 		entry.WriteString("}\n")
 	}

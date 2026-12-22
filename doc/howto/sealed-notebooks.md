@@ -182,20 +182,21 @@ the text. The widget gallery's notebook demo draws a fixture, and
 
 A notebook can also be read over the data as it stands, without storing
 anything ([ADR-0380](../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
-proposed). **Run live** on the notebook window's Read face computes every
-record on the server the `CLICKHOUSE_*` variables name — the statements
-collection sends, read-only — and shows the notebook over the results. The
-line above the cells says whether the reading is *stored* or *live*, and
-when a live one was computed; **Show stored** returns to what the notebook
-stores.
+proposed). **Run** above the notebook computes its records on the server the
+`CLICKHOUSE_*` variables name — the statements collection sends, read-only —
+and shows the notebook over the results. **Run this** beside a query computes
+that query with what it reads and what reads it, and leaves the other results
+with their times ([ADR-0433](../adr/0433-one-notebook-window.md) §SD5). Each
+query says how many rows it has and when they were computed; a result whose
+query has changed since is dimmed.
 
 - Only a notebook whose records classify *read* runs live. One whose
   records reach outside the server or change it is refused with what
   forced it, and is collected instead.
 - A record's result is bounded (`notebook.LiveMaxRows`, `LiveMaxBytes`).
   A record over the bound fails the run; it is not cut short.
-- A run that fails keeps the reading that was on screen and names the
-  record.
+- A record that fails keeps the result that was on screen and says why; the
+  other groups of the run show their new results.
 - The records are separate requests, so two cells over a table that is
   being written to can disagree.
 
@@ -274,25 +275,22 @@ inst.view.Set(notebookview.PrepareFrom(nb, notebookview.Source{Records: records,
 
 The gallery's "notebook written by a programme" demo is this, end to end.
 
-## A notebook an agent writes
+## A notebook written in the window
 
-The notebook creator (`apps/notebookcreator`,
-[ADR-0424](../adr/0424-notebook-creator-app.md), proposed) is a window
-with one draft and no editor. An agent in the chat opens it, writes the
-text through the window's operations — whole, by a fragment, or cell by
-cell — runs the records live and reads back their columns and first rows
-before it writes the cells and figures over them. The window shows the
-notebook as it reads, the source, each revision with the lines it
-changed, and the problems; a person reverts there. **Open in notebook**
-hands the text to a notebook window for step 4, and the window's
-**Notebook** menu exports the draft with the results of its last run as
-one file or one HTML page, or its text alone.
+The notebook window writes as well as reads
+([ADR-0433](../adr/0433-one-notebook-window.md)). A person edits a cell where
+it stands. An agent in the chat changes cells through the window's operations,
+and each of its changes is marked on the cell until the person keeps or reverts
+it. Its help has a page for each: the overview, and *Writing a notebook*, the
+same rules as steps 1 and 2 above, which is what an agent is taught.
 
-- **The format the agent is taught** is the window's help page *Writing a
-  notebook*, the same rules as steps 1 and 2 above.
-- **A draft is bounded** at 48 KiB of text and holds text cells only.
-- **Nothing is stored by a run.** The figures on screen are a live
-  reading until the notebook window collects or the person exports.
+- **Nothing is stored by a run.** **Store results…** in the **Notebook** menu
+  publishes the results on screen as a new snapshot, without running anything
+  again. It waits while a query has no current result. The frontmatter then
+  keeps, beside each blob, `at`: the time that result was computed.
+- **The menu also exports** the notebook with its results as one file or one
+  HTML page, or its text alone.
+- **What a closed window keeps** is bounded at 48 KiB of text.
 
 ## What a cell refuses, and where it belongs
 

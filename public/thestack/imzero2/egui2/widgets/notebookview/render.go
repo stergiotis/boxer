@@ -1,8 +1,9 @@
 package notebookview
 
 import (
-	"errors"
 	"strings"
+
+	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -30,8 +31,10 @@ const (
 	// still count as in view: the margin under its last row, or part of
 	// that row, which the table still draws and so measures.
 	gridInViewSlack = recordtable.DefaultRowHeight
-	// gridFitHalf is the share of a table in view that fits it a first time.
-	gridFitHalf = 0.5
+	// gridFitShare is the share of a table in view that fits it a first time:
+	// a few rows of one at its greatest height, which a small window may show
+	// no more of.
+	gridFitShare = 1.0 / 3
 	// gridTopSlack is how far above the view a table's top may lie, for the
 	// rounding of the two rects, and the table still count as shown.
 	gridTopSlack = 1
@@ -138,7 +141,7 @@ func (inst *View) renderStatus() {
 }
 
 func (inst *View) renderProblems() {
-	if len(inst.problems) == 0 {
+	if len(inst.problems) == 0 || inst.Opts.ProblemsHidden {
 		return
 	}
 	c.Separator().Send()
@@ -171,7 +174,7 @@ func (inst *View) cellFrame(cell *mdnotebook.Cell, cv *cellView) c.FrameFluid {
 // with it.
 func cellTone(cell *mdnotebook.Cell, cv *cellView) (rule styletokens.RGBA8, wrong bool) {
 	switch {
-	case errors.Is(cv.refusal, errNotRun), cv.unrun && cell.Kind == mdnotebook.CellKindRecord && !cv.stored:
+	case cv.refusal != nil && notRun(cv.refusal), cv.unrun && cell.Kind == mdnotebook.CellKindRecord && !cv.stored:
 		// Not run is a state the header names, not a fault.
 		return styletokens.NeutralBorderDefault, true
 	case cv.refusal != nil, cv.mediaErr != "", cell.Kind == mdnotebook.CellKindRecord && !cv.stored:
@@ -384,9 +387,12 @@ func (inst *View) claims(url string) bool {
 // statement draws a cell's statement, where statements are shown. It is
 // parsed when it is first drawn: a report never parses one.
 func (inst *View) statement(cell *mdnotebook.Cell, cv *cellView) {
-	if inst.Opts.Statements != StatementsShown {
-		return
+	if inst.Opts.Statements == StatementsShown {
+		inst.statementOf(cell, cv)
 	}
+}
+
+func (inst *View) statementOf(cell *mdnotebook.Cell, cv *cellView) {
 	if cv.doc == nil {
 		// The statement alone: the id line is not part of what is shown.
 		cv.doc = markdown.Parse([]byte("```sql\n" + strings.TrimRight(cell.Body, "\n") + "\n```\n"))
@@ -408,13 +414,18 @@ func (inst *View) renderResult(cell *mdnotebook.Cell, cv *cellView) {
 	if cv.staleRead != "" {
 		weakLabel(cv.staleRead)
 	}
+	inst.renderAnswer(cell, cv)
+}
+
+// renderAnswer draws a presentation cell's answer.
+func (inst *View) renderAnswer(cell *mdnotebook.Cell, cv *cellView) {
 	if inst.renderDrawn(cell, cv) {
 		return
 	}
 	if cv.fellBack != "" {
 		weakLabel(cv.fellBack)
 	}
-	inst.renderGrid(cv)
+	inst.renderGrid(cv, cv.result.Main)
 }
 
 // renderDrawn draws what a cell's renderer draws of its result, and says
@@ -454,17 +465,17 @@ func (inst *View) renderDrawn(cell *mdnotebook.Cell, cv *cellView) (drawn bool) 
 // scrolled out of the page draws none but its first: a fit there would size
 // its columns to that row. So until it has fitted, the grid records where
 // it lay and what of the page was shown, and fits on a frame after one that
-// showed at least half of it from its top, and again, once, after one that
+// showed at least a third of it from its top, and again, once, after one that
 // showed it whole or filling the view from its top down.
 //
 // The table stays in its own Ui on every frame, fitted or not: egui keeps a
 // table's widths under an id derived from the Ui around it, and a table
 // moved out of that Ui would start over with a fit of its own.
-func (inst *View) renderGrid(cv *cellView) {
+func (inst *View) renderGrid(cv *cellView, rec arrow.RecordBatch) {
 	cv.gridFrames++
 	if cv.gridSeen >= 1 {
 		for range c.Vertical().KeepIter() {
-			inst.grid("main", cv, false)
+			inst.grid("main", cv, rec, false)
 		}
 		return
 	}
@@ -476,7 +487,7 @@ func (inst *View) renderGrid(cv *cellView) {
 		clip, okClip := sm.GetUiRect(clipSeq)
 		if okTable && okClip {
 			seen := shownShare(table, clip)
-			if seen >= 1 || (seen >= gridFitHalf && cv.gridSeen < gridFitHalf) {
+			if seen >= 1 || (seen >= gridFitShare && cv.gridSeen < gridFitShare) {
 				refit, cv.gridSeen = true, seen
 			}
 		}
@@ -484,7 +495,7 @@ func (inst *View) renderGrid(cv *cellView) {
 	// A Ui of its own, so its rect is the table's.
 	for range c.Vertical().KeepIter() {
 		c.CaptureUiClipRect(clipSeq)
-		inst.grid("main", cv, refit)
+		inst.grid("main", cv, rec, refit)
 		c.CaptureUiRect(tableSeq)
 	}
 }
@@ -528,9 +539,9 @@ func (inst *View) resultMaxHeight(cv *cellView) float32 {
 // its columns again: its first fit measures the rows of its first frame,
 // which are fewer than the rows it goes on to show, so a column whose first
 // values are its shortest comes out too narrow.
-func (inst *View) grid(key string, cv *cellView, refit bool) {
+func (inst *View) grid(key string, cv *cellView, rec arrow.RecordBatch, refit bool) {
 	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: key, Record: cv.result.Main, Columns: cv.cols, State: &cv.grid, MaxHeight: inst.resultMaxHeight(cv), Selected: -1, Refit: refit,
+		Ids: inst.ids, ScopeKey: key, Record: rec, Columns: cv.cols, State: &cv.grid, MaxHeight: inst.resultMaxHeight(cv), Selected: -1, Refit: refit,
 		WrapText: true,
 	})
 	if res.Err != nil {

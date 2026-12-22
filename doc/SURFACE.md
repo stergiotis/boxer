@@ -23,12 +23,12 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 321 |
+| [Experimental](#experimental) | 320 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 231 |
+| [Unclassified](#unclassified) | 232 |
 
 ## Stable
 
@@ -204,7 +204,6 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `apps/mdedit/launchcfg` — Package launchcfg is mdedit's launch configuration (ADR-0178, update of 2026-10-03): the leeway-declared DTO a launch request may carry (ADR-0135) — a document another app hands over, opened as a document of its own beside the one mdedit keeps.
 - `apps/mdedit/mdeditlink` — Package mdeditlink is the `mdedit://` link (ADR-0347): the one string that names a document in a lading snapshot, a place in it and the view mode to show it in, and the one way every app follows it — a launch request for a new mdedit window.
 - `apps/notebook/launchcfg` — Package launchcfg is the notebook window's launch configuration (ADR-0371 §SD10): the leeway-declared DTO a launch request may carry (ADR-0135) — a notebook another app hands over.
-- `apps/notebookcreator/launchcfg` — Package launchcfg is the notebook creator's launch configuration (ADR-0424): the leeway-declared DTO a launch request may carry (ADR-0135) — a draft another app hands over, and what a closed window keeps as its workingset (ADR-0148).
 - `apps/play/launchcfg` — Package launchcfg holds play's own app id and re-exports the playground's launch contract, which moved to public/keelson/runtime/playground (ADR-0361 §SD4).
 - `apps/sqlappletcreator/appletcreatecfg` — Package appletcreatecfg is the launch contract of the SQL applet creator (ADR-0132 Update "O4" / ADR-0135 §SD7): the target app id, the config kind, and the typed arguments an app opens a creator window with over `runtime.windowhost.open`.
 - `apps/tally/launchcfg` — Package launchcfg is tally's launch configuration (ADR-0200 §SD9): the leeway-declared DTO a launch request may carry (ADR-0135) and a workingset restores (ADR-0148) — the two panes' locations, the synchronized-browsing flag and the target pane.
@@ -808,8 +807,8 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 ### apps
 
 - `apps/appstate` — Package appstate is the app-state manager window (ADR-0185 §SD6): what each app keeps across restarts — persisted values, saved workingsets, column-width overrides — read from keelson('app_state'), with a delete per entry and a forget per app through the runtime.appstate seam.
-- `apps/notebook` — Package notebook is the window a sealed notebook is worked on in (ADR-0371 §SD10): one document shown two ways.
-- `apps/notebookcreator` — Package notebookcreator is the window a notebook is written in by the chat's model (ADR-0424): the role the chat's artefact has for a markdown document (ADR-0282), for a notebook of prose, records and presentation cells (ADR-0371).
+- `apps/notebook` — Package notebook is the window a notebook is written, run and read in (ADR-0433): one document, which a person edits cell by cell where it stands and an agent changes through the window's operations, each change marked on its cell until the person has settled it.
+- `apps/notebook/nbdraft` — Package nbdraft is what a window that writes a notebook knows without the window: the revisions that led to a text, what is wrong with it as a notebook, the edits an agent's write makes, and how its cells, records and figures are listed.
 - `apps/notebooklet` — Package notebooklet mints a committed notebook as a launcher entry (ADR-0380 §SD6): one notebook, one app of kind notebooklet, whose window is the notebook read live and nothing else — no Records face, no collection, no store.
 
 ### caching
@@ -959,6 +958,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/queryrunsvc` — Package queryrunsvc is the query-run capture service (ADR-0115 S1): a stateless, idempotent, loopback-only HTTP endpoint that a ClickHouse-owned refreshable materialized view pulls.
 - `public/keelson/runtime/runid` — Package runid mints and validates the identity of a query run — the E4 extension point of doc/explanation/query-system-requirements.md.
 - `public/keelson/runtime/statestore` — Package statestore is the typed surface of the two state kinds that are not persist values: saved workingsets (ADR-0148) and table column-width overrides (ADR-0151).
+- `public/keelson/runtime/suggestions` — Package suggestions lets a window show the changes a task suggests to it, where they apply, and hand the person's answer back (ADR-0433 §SD7).
 - `public/keelson/runtime/task/estimator` — Package estimator is the throughput + humanized-form computation that gates emission inside a task.Handle.
 - `public/keelson/runtime/task/supervisor` — Package supervisor is the ADR-0038 M3 audit + heartbeat layer for the task primitive.
 - `public/keelson/runtime/topo` — Package topo is the appliance topology vocabulary (ADR-0126): the component-marking contract and the compiled-in component registry.

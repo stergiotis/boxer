@@ -22,6 +22,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -94,6 +95,30 @@ func settle(t *testing.T, inst *App) {
 	inst.landDoors()
 }
 
+// namedFiles are the files the window's notebook names, by path.
+func namedFiles(t *testing.T, inst *App) (files map[string][]byte) {
+	t.Helper()
+	files = make(map[string][]byte)
+	var names []string
+	for _, img := range inst.nb.Images {
+		names = append(names, img.Path)
+	}
+	for _, ref := range inst.nb.Records {
+		names = append(names, ref.Blob)
+	}
+	for i := range inst.nb.Cells {
+		if inst.nb.Cells[i].Kind == mdnotebook.CellKindMedia {
+			names = append(names, inst.nb.Cells[i].Path)
+		}
+	}
+	for _, name := range names {
+		b, err := fs.ReadFile(inst.doc.fsys, name)
+		require.NoError(t, err, name)
+		files[name] = b
+	}
+	return
+}
+
 // The notebooks committed with a build are listed by book and path and
 // opened with the files their book stores; a page of prose in a book is
 // not a notebook.
@@ -121,7 +146,7 @@ func TestCommittedNotebooksAreListedAndOpened(t *testing.T) {
 	read(t, inst)
 	ck, err := query[CheckReport](t, inst.Operations(), opCheckNotebook)
 	require.NoError(t, err)
-	assert.True(t, ck.Sealed, "the book's files are the notebook's: %v", ck.Problems)
+	assert.True(t, ck.Ready, "the book's files are the notebook's: %+v", ck)
 
 	// What no book holds is refused, and the document stays.
 	require.Error(t, command(t, inst.Operations(), opOpenCommitted, OpenCommittedArgs{Book: book, Path: "no-such.md"}))
@@ -182,12 +207,12 @@ func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
 	require.NoError(t, from.openSample("report"))
 	read(t, from)
 	require.Empty(t, from.exportable())
-	files := notebookFiles(from.nb, from.doc)
+	files := namedFiles(t, from)
 	require.Greater(t, len(files), 1, "the report names stored results")
 	from.exportFile()
 	settle(t, from)
 	require.Empty(t, from.problemText(sourceFileDoor))
-	assert.Contains(t, from.note, "exported report.md")
+	assert.Contains(t, from.note, "Exported report.md")
 	bus.mu.Lock()
 	dump := bus.wrote
 	assert.Equal(t, "report"+exportSuffix, bus.asked)
@@ -205,11 +230,13 @@ func TestAnExportedNotebookIsOpenedWithItsResults(t *testing.T) {
 	read(t, to)
 	ck, err := query[CheckReport](t, to.Operations(), opCheckNotebook)
 	require.NoError(t, err)
-	assert.True(t, ck.Sealed, "the file's results are the notebook's: %v", ck.Problems)
+	assert.True(t, ck.Ready, "the file's results are the notebook's: %+v", ck)
 	for p, want := range files {
 		got, rErr := fs.ReadFile(to.doc.fsys, p)
 		require.NoError(t, rErr, p)
-		assert.Equal(t, want, got, p)
+		if p != to.doc.name {
+			assert.Equal(t, want, got, p)
+		}
 	}
 	assert.False(t, strings.Contains(to.note, "text alone"))
 	require.NoError(t, to.Unmount(nil))
@@ -313,7 +340,7 @@ func TestASeededFileIsOpenedAtMount(t *testing.T) {
 	withDialogs(t, from, bus)
 	require.NoError(t, from.openSample("report"))
 	read(t, from)
-	files := notebookFiles(from.nb, from.doc)
+	files := namedFiles(t, from)
 	from.exportFile()
 	settle(t, from)
 	bus.mu.Lock()
@@ -341,7 +368,9 @@ func TestASeededFileIsOpenedAtMount(t *testing.T) {
 	for p, want := range files {
 		got, rErr := fs.ReadFile(to.doc.fsys, p)
 		require.NoError(t, rErr, p)
-		assert.Equal(t, want, got, p)
+		if p != to.doc.name {
+			assert.Equal(t, want, got, p)
+		}
 	}
 	require.NoError(t, to.Unmount(mc))
 }
@@ -472,7 +501,7 @@ func TestAFileOfSeveralNotebooksIsSwitchedWithin(t *testing.T) {
 	assert.Equal(t, report, inst.doc.text)
 
 	// An edit is kept across a switch.
-	require.True(t, inst.setText(append(append([]byte{}, report...), "\nMore prose.\n"...)))
+	changed(t, inst, string(report)+"\nMore prose.\n")
 	edited := string(inst.doc.text)
 	chooseInMenu(inst, fileRowItem(inst, 0))
 	assert.Equal(t, "file folder.lading.arrow · a.md", inst.doc.origin)
@@ -503,7 +532,11 @@ func TestAnEmptyWindowOpensFromItsButtons(t *testing.T) {
 	sm := c.CurrentApplicationState.StateManager
 	press := func(inst *App, child string) {
 		sm.ScriptReset()
-		sm.ScriptResponse(widgethandle.Make(inst.ids.PrepareStr(child).Derive()), c.PrimaryClickedResponseFlags)
+		var h widgethandle.WidgetHandle
+		for range c.IdScope(inst.ids.PrepareStr("first")) {
+			h = widgethandle.Make(inst.ids.PrepareStr(child).Derive())
+		}
+		sm.ScriptResponse(h, c.PrimaryClickedResponseFlags)
 		require.NoError(t, inst.Frame(tourFrameCtx))
 		sm.ScriptReset()
 	}
@@ -520,8 +553,8 @@ func TestAnEmptyWindowOpensFromItsButtons(t *testing.T) {
 	require.NoError(t, inst.Unmount(nil))
 
 	inst = newApp()
-	press(inst, "emptyOpenSample")
+	press(inst, "sample-report")
 	require.NotNil(t, inst.doc)
-	assert.Equal(t, "sample "+emptySample+".md", inst.doc.origin)
+	assert.Equal(t, "sample report.md", inst.doc.origin)
 	require.NoError(t, inst.Unmount(nil))
 }

@@ -54,6 +54,19 @@ type Result struct {
 	Reads []string
 }
 
+// Retained is the same answer over references of its own, for a caller that
+// keeps it past the one it was handed; both are released.
+func (inst *Result) Retained() (res *Result) {
+	if inst == nil {
+		return nil
+	}
+	inst.Main.Retain()
+	for _, m := range inst.Members {
+		m.Record.Retain()
+	}
+	return &Result{Main: inst.Main, Members: append([]Member(nil), inst.Members...), Reads: inst.Reads}
+}
+
 // Release releases the result's records.
 func (inst *Result) Release() {
 	if inst == nil {
