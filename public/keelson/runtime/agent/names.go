@@ -16,6 +16,8 @@ type windowNames struct {
 	// alike counts the open windows of a title, perApp those of an app.
 	alike  map[string]int
 	perApp map[app.AppIdT]int
+	// stalled are the windows that have gone without a frame, as a paused one.
+	stalled map[uint64]bool
 }
 
 // windowNames reads the open windows once, for the names of one frame.
@@ -32,6 +34,12 @@ func (inst *Service) windowNames() (n windowNames) {
 		n.titles[i.Key] = title
 		n.alike[title]++
 		n.perApp[i.App]++
+		if i.Stalled > 0 {
+			if n.stalled == nil {
+				n.stalled = make(map[uint64]bool, 1)
+			}
+			n.stalled[i.Key] = true
+		}
 	}
 	return
 }

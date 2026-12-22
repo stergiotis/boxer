@@ -24,7 +24,8 @@ import (
 // the Window menu carries in every window a task works in (ADR-0416), and the
 // dialog in which the person decides a request. Both are drawn by the window
 // host on the render goroutine, outside every app's window body, so neither
-// an app nor an agent can draw or click them.
+// an app nor an agent can draw or click them. What a window shows and answers
+// of the suggestions to it is in windowforms.go.
 
 // Chrome draws the service's host chrome; install it on the window host
 // with SetAgentChrome.

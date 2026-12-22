@@ -217,7 +217,7 @@ func (inst *Chrome) promote() {
 			continue
 		}
 		switch {
-		case opened, e.HasForm && inst.svc.Presence.IsActive(e.Instance):
+		case opened, inst.svc.Presence.IsActive(e.FormIn):
 			held[e.Key] = true
 		case e.Acked:
 		case e.Kind == attention.KindUrgency || status.Opens(e.Level == attention.LevelCritical, true):
@@ -238,7 +238,7 @@ func (inst *Chrome) endCard(left []attention.Left) {
 		if l.Key != inst.card {
 			continue
 		}
-		if l.Decided || (!l.Expired && !inst.outcome().Answered && inst.personIn(l.Instance)) {
+		if l.Decided || (!l.Expired && !inst.outcome().Answered && (inst.personIn(l.Instance) || inst.personIn(l.FormIn))) {
 			inst.closeCard()
 			return
 		}
@@ -265,7 +265,7 @@ func (inst *Chrome) answering(now time.Time) bool {
 		return false
 	}
 	e, waits := inst.find(inst.answerKey)
-	if waits && now.Before(inst.answerUntil) && inst.svc.Presence.IsActive(e.Instance) {
+	if waits && now.Before(inst.answerUntil) && inst.svc.Presence.IsActive(e.FormIn) {
 		return true
 	}
 	inst.answerKey = ""
@@ -456,7 +456,7 @@ func (inst *Chrome) RenderControl(ids *c.WidgetIdStack) {
 		label = levelGlyph(inst.entries[0].Level) + " Your turn · " + strconv.Itoa(n)
 		here := 0
 		for _, e := range inst.entries {
-			if e.HasForm && inst.svc.Presence.InFront(e.Instance) {
+			if inst.svc.Presence.InFront(e.FormIn) {
 				here++
 			}
 		}
@@ -887,7 +887,7 @@ func (inst *Chrome) renderCard(now time.Time, ids *c.WidgetIdStack) (open bool) 
 			if !ended {
 				for range c.EnabledUi(settling == 0).KeepIter() {
 					if inst.raisable(e) {
-						went = c.Button(ids.PrepareStr("attention-card-window"), c.Atoms().Text("Open window").Keep()).Small().HoverText("Show the window that asks, with the whole form where it has one.").SendResp().HasPrimaryClicked()
+						went = c.Button(ids.PrepareStr("attention-card-window"), c.Atoms().Text("Open window").Keep()).Small().HoverText("Show the window that has the whole form, or the one that asks.").SendResp().HasPrimaryClicked()
 					}
 					inst.renderLater(e, now, ids, "card")
 				}
@@ -908,8 +908,8 @@ func (inst *Chrome) renderCard(now time.Time, ids *c.WidgetIdStack) (open bool) 
 		inst.closeCard()
 		inst.read = time.Time{}
 	case went:
-		inst.raiseW(e.Instance)
-		if e.HasForm {
+		inst.raiseW(windowOf(e))
+		if e.FormIn != 0 {
 			// The question is left to its form there (ADR-0431 §SD8).
 			inst.answerKey, inst.answerUntil = key, now.Add(answerHold)
 			inst.closeCard()
@@ -923,7 +923,16 @@ func (inst *Chrome) renderCard(now time.Time, ids *c.WidgetIdStack) (open bool) 
 
 // raisable is whether the card offers the window that asks.
 func (inst *Chrome) raisable(e attention.Entry) bool {
-	return inst.raiseW != nil && e.Instance != 0
+	return inst.raiseW != nil && windowOf(e) != 0
+}
+
+// windowOf is the window an item's card leads to: the one with its form, else
+// the one that asks.
+func windowOf(e attention.Entry) uint64 {
+	if e.FormIn != 0 {
+		return e.FormIn
+	}
+	return e.Instance
 }
 
 // nameOf says which conversation an item belongs to, as a quotation of its

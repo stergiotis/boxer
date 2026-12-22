@@ -68,6 +68,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sessiondata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/suggestions"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmetricsbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmscrape"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
@@ -457,6 +458,9 @@ type Runtime struct {
 	// openRunning opens it on the Running tab under a filter, for a slow
 	// window's notice (ADR-0351 §SD6); nil where showRunning is.
 	openRunning func(filter string) (err error)
+	// suggested gives each window the changes suggested to it (ADR-0433
+	// §SD7).
+	suggested suggestions.Host
 	// workstateletMenu is the Window menu's "Save desktop as workstatelet"
 	// (ADR-0369 §SD7); nil where captures cannot be stored.
 	workstateletMenu *hostchrome.WorkstateletMenu
@@ -1082,6 +1086,9 @@ func (rt *Runtime) bootWindowHost() (err error) {
 	}
 	// Every app's problem board is listed (problems.Attach).
 	host.SetMountValue(problems.MountKey{}, rt.Problems)
+	// A window may show what a task suggests to it (suggestions.Attach); the
+	// dispatcher, which holds it, starts later.
+	host.SetMountValue(suggestions.MountKey{}, &rt.suggested)
 	// Workstatelets (ADR-0369): the host opens a minted document's
 	// windows, and where the persist service runs a capture of the desktop
 	// is stored and minted. Before the seeds below, so a workstatelet named
@@ -1588,6 +1595,7 @@ func (rt *Runtime) bootAgent(att *attention.Service) {
 		// The person's side: the badge in each window a task works in and
 		// the dialog in which requests are decided (ADR-0269 §SD5).
 		rt.Host.SetAgentChrome(svc.Chrome())
+		rt.suggested.SetSource(svc)
 		if rt.Attention != nil {
 			rt.Attention.AddSource(svc, svc.Chrome())
 		}

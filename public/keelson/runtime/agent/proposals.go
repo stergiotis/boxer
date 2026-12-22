@@ -43,10 +43,11 @@ func (inst *Service) proposals(key uint64, confirm bool) (out []proposalRef) {
 	return
 }
 
-// stale reports whether a revision the proposal expects has moved. The
-// caller holds mu.
+// stale reports whether a revision the proposal expects has moved. A command
+// that takes any revision is not stale: the window applies it whatever moved,
+// and refuses it itself where its arguments no longer fit. The caller holds mu.
 func (inst *Service) stale(rec *callRec) (moved bool) {
-	if inst.cfg.Host == nil || len(rec.proposal.expects) == 0 {
+	if inst.cfg.Host == nil || len(rec.proposal.expects) == 0 || rec.spec.AnyRevision {
 		return
 	}
 	revs, ok := inst.cfg.Host.OpsRevisions(rec.instance)
@@ -64,6 +65,12 @@ func (inst *Service) stale(rec *callRec) (moved bool) {
 // accept routes a proposal the person accepted; a stale one ends as stale. why
 // says what kept it from being routed, empty for nothing.
 func (inst *Service) accept(p proposalRef) (why string) {
+	return inst.acceptAs(p, ConsentDialogPerson)
+}
+
+// acceptAs is accept with the consent it is recorded under: where the person
+// gave it.
+func (inst *Service) acceptAs(p proposalRef, consent string) (why string) {
 	inst.mu.Lock()
 	rec := p.rec
 	p.t.followParent()
@@ -80,7 +87,7 @@ func (inst *Service) accept(p proposalRef) (why string) {
 	req := rec.req
 	req.Expects = rec.proposal.expects
 	rec.proposal.taken = true
-	rec.consent = ConsentDialogPerson
+	rec.consent = consent
 	e := rec.entry
 	inst.grantEventAsked(inst.ctx, trail.GrantEventConfirmed, "person", proposalReason(rec), p.t, nil, rec.asked())
 	inst.mu.Unlock()

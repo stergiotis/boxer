@@ -219,6 +219,9 @@ type proposal struct {
 	// taken marks a proposal the person accepted while it is being routed;
 	// the phase moves when the instance has queued it.
 	taken bool
+	// args are the arguments as the window's handler gets them, once a
+	// window asked what is suggested to it.
+	args []byte
 }
 
 type task struct {

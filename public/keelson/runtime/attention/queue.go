@@ -27,9 +27,10 @@ type Item struct {
 	Updated  time.Time
 	Bound    time.Time
 	BoundWhy string
-	// HasForm is whether the window Instance shows a form for the item, so
-	// no card is needed while it is in front of the person (ADR-0431 §SD2).
-	HasForm bool
+	// FormIn is the window that shows a form for the item, 0 for none, so no
+	// card is needed while it is in front of the person (ADR-0431 §SD2): the
+	// one that asks, or the one a suggestion would change.
+	FormIn uint64
 }
 
 // SourceI is a host service holding decisions the person owes. The queue
@@ -384,7 +385,7 @@ func (inst *Queue) TakeOpens(open []Entry) (keys []string) {
 			continue
 		}
 		st := inst.state[e.Key]
-		if st == nil || st.opened || st.acked || (e.HasForm && presence.IsActive(e.Instance)) {
+		if st == nil || st.opened || st.acked || presence.IsActive(e.FormIn) {
 			continue
 		}
 		st.opened = true

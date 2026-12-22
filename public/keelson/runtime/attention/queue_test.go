@@ -174,7 +174,7 @@ func TestTheQueueTellsWhatLeft(t *testing.T) {
 // once they work elsewhere, and not while they are away (ADR-0431 §SD2).
 func TestAFormInFrontOpensNoCard(t *testing.T) {
 	src := &fakeSource{items: []Item{
-		{Key: "form", Kind: KindConfirmation, Created: t0, Instance: 7, HasForm: true},
+		{Key: "form", Kind: KindConfirmation, Created: t0, Instance: 7, FormIn: 7},
 		{Key: "no-form", Kind: KindConfirmation, Created: t0, Instance: 7},
 	}}
 	p := NewPresence(0, t0)
@@ -202,7 +202,7 @@ func TestASeenItemDoesNotOpenByItself(t *testing.T) {
 // A question with its form in the active window keeps its opening while the
 // person is away: their absence does not spend it (ADR-0431 §SD2).
 func TestAwayDoesNotSpendAFormsOpening(t *testing.T) {
-	src := &fakeSource{items: []Item{{Key: "form", Kind: KindConfirmation, Created: t0, Instance: 7, HasForm: true}}}
+	src := &fakeSource{items: []Item{{Key: "form", Kind: KindConfirmation, Created: t0, Instance: 7, FormIn: 7}}}
 	p := NewPresence(0, t0)
 	q := NewQueue(nil, 0)
 	q.AddSource(src)

@@ -115,25 +115,33 @@ func (inst *Service) WaitingItems() iter.Seq[attention.Item] {
 			items = append(items, itemOf(p, confirmationKey(p), attention.KindConfirmation, app.OperationEffectConsequential,
 				names.asker(inst.display(p.t.actor), p.t.actor, p.t.actorInstance)+" asks to "+p.rec.spec.Summary+" in "+names.window(p.rec.instance)))
 		}
-		suggested := make(map[string]int, 2)
+		for w := range inst.forms {
+			if _, open := names.titles[w]; !open {
+				delete(inst.forms, w)
+			}
+		}
+		suggested := make(map[string][]proposalRef, 2)
 		suggestions := inst.proposals(0, false)
 		newest := make(map[string]time.Time, 2)
 		for _, p := range suggestions {
 			key := suggestionsKey(p.t, p.rec.instance)
-			suggested[key]++
+			suggested[key] = append(suggested[key], p)
 			newest[key] = p.rec.created // oldest first
 		}
 		for _, p := range suggestions {
 			// One item per task and window, as old as its oldest change.
 			key := suggestionsKey(p.t, p.rec.instance)
-			n := suggested[key]
-			if n == 0 {
+			mine := suggested[key]
+			if len(mine) == 0 {
 				continue
 			}
 			delete(suggested, key)
 			it := itemOf(p, key, attention.KindSuggestion, app.OperationEffectUnspecified,
-				suggestionsHeadline(inst.display(p.t.actor), p, n, names))
+				suggestionsHeadline(inst.display(p.t.actor), p, len(mine), names))
 			it.Updated = newest[key]
+			if inst.drawnInWindow(mine, p.rec.instance, names) {
+				it.FormIn = p.rec.instance
+			}
 			items = append(items, it)
 		}
 		inst.mu.Unlock()

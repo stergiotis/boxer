@@ -231,7 +231,7 @@ func (inst *Questions) WaitingItems() iter.Seq[Item] {
 				summary += " in " + clip(p.q.Title, 60)
 			}
 			items = append(items, Item{Key: questionKeyPrefix + k, Kind: p.q.Kind, App: p.app, Instance: p.instance,
-				Conversation: p.q.Conversation, Summary: summary, Created: p.created, HasForm: p.instance != 0})
+				Conversation: p.q.Conversation, Summary: summary, Created: p.created, FormIn: p.instance})
 		}
 		inst.mu.Unlock()
 		for _, it := range items {

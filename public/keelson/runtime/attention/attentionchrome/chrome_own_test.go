@@ -178,7 +178,7 @@ func TestACardStaysForAnAnswerNotCarriedOut(t *testing.T) {
 func TestTheNextCardWaitsForTheFormThePersonWentTo(t *testing.T) {
 	now := time.Now()
 	src := &items{list: []attention.Item{
-		{Key: "form", Kind: attention.KindConfirmation, Created: now.Add(-time.Minute), Instance: 7, HasForm: true},
+		{Key: "form", Kind: attention.KindConfirmation, Created: now.Add(-time.Minute), Instance: 7, FormIn: 7},
 		{Key: "next", Kind: attention.KindConfirmation, Created: now, Instance: 9}}}
 	svc := &attention.Service{Queue: attention.NewQueue(nil, 0), Presence: attention.NewPresence(0, now)}
 	svc.Queue.AddSource(src)
