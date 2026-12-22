@@ -39,13 +39,18 @@ func (r Range) sanitize() Range {
 	if r.Min > r.Max {
 		r.Min, r.Max = r.Max, r.Min
 	}
-	if r.Size() < minRangeSize {
-		c := (r.Min + r.Max) / 2
-		return Range{c - minRangeSize/2, c + minRangeSize/2}
+	c := r.Min + (r.Max-r.Min)/2
+	if least := minRangeSize * max(1, math.Abs(c)); r.Size() < least {
+		// Twice the least size, so that a second call keeps the range.
+		return Range{c - least, c + least}
 	}
 	return r
 }
 
+// minRangeSize is the least size of a visible range, for values beyond 1 as a
+// fraction of the value. A fixed size is below the spacing of float64 at
+// large values: 1e-12 is lost from 8192 on, and a Unix timestamp is 1.7e9.
+// This fraction leaves some thousands of float64 steps in the range.
 const minRangeSize = 1e-12
 
 // AxisFlags configures one axis at Setup time.

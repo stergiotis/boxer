@@ -1,6 +1,7 @@
 package implot
 
 import (
+	"image/color"
 	"math"
 	"testing"
 
@@ -57,5 +58,62 @@ func TestHistogram2D_AutoRangeDoesNotMutateConfig(t *testing.T) {
 	last := p.series[len(p.series)-1].heat.cm
 	if last.DataMax != 4 {
 		t.Errorf("second frame range max: got %v want 4", last.DataMax)
+	}
+}
+
+// The texture is coloured from the values, the shape and the colormap, so a
+// change of any of them has to change the signature that guards the cache.
+func TestHeatSignature_CoversWhatThePixelsDependOn(t *testing.T) {
+	const rows, cols = 100, 50
+	values := make([]float64, rows*cols)
+	for i := range values {
+		values[i] = float64(i + 1)
+	}
+	base := func() heatFrame {
+		return heatFrame{values: values, rows: rows, cols: cols, cm: colormap.NewConfig([]uint32{0x000000ff, 0xffffffff}, 1, 5000)}
+	}
+	ref := base()
+	want := ref.signature(rows * cols)
+	if same := base(); same.signature(rows*cols) != want {
+		t.Fatal("equal declarations differ in signature")
+	}
+	for name, change := range map[string]func(h *heatFrame){
+		"scale":     func(h *heatFrame) { h.cm.Scale = colormap.ScaleLogE },
+		"data min":  func(h *heatFrame) { h.cm.DataMin = 2 },
+		"data max":  func(h *heatFrame) { h.cm.DataMax = 10000 },
+		"palette":   func(h *heatFrame) { h.cm.Palette = []uint32{0x000000ff, 0xff00ffff} },
+		"stops":     func(h *heatFrame) { h.cm.Palette = []uint32{0x000000ff, 0xffffffff, 0xffffffff} },
+		"bad":       func(h *heatFrame) { h.cm.BadColor = color.NRGBA{R: 255, A: 255} },
+		"underflow": func(h *heatFrame) { h.cm.UnderflowColor = color.NRGBA{R: 255, A: 255} },
+		"overflow":  func(h *heatFrame) { h.cm.OverflowColor = color.NRGBA{R: 255, A: 255} },
+		"shape":     func(h *heatFrame) { h.rows, h.cols = cols, rows },
+		"value":     func(h *heatFrame) { h.values = append([]float64{7}, values[1:]...) },
+		"negated": func(h *heatFrame) {
+			neg := make([]float64, len(values))
+			for i, v := range values {
+				neg[i] = -v
+			}
+			h.values = neg
+		},
+	} {
+		h := base()
+		change(&h)
+		if h.signature(rows*cols) == want {
+			t.Errorf("%s: the signature did not change", name)
+		}
+	}
+}
+
+func TestHeatCells_RefusesShapesItCannotDraw(t *testing.T) {
+	values := make([]float64, 10)
+	for _, shape := range [][2]int{{-1, 10}, {10, -1}, {-2, -5}, {0, 10}, {10, 0}, {2, 6}, {math.MaxInt, 4}} {
+		h := heatFrame{values: values, rows: shape[0], cols: shape[1]}
+		if n, ok := h.cells(); ok {
+			t.Errorf("%d×%d over 10 values: accepted as %d cells", shape[0], shape[1], n)
+		}
+	}
+	h := heatFrame{values: values, rows: 2, cols: 5}
+	if n, ok := h.cells(); !ok || n != 10 {
+		t.Errorf("2×5 over 10 values: %d, %v", n, ok)
 	}
 }

@@ -262,7 +262,8 @@ type Plot struct {
 	dataXMax       float64
 	dataYMin       float64
 	dataYMax       float64
-	dataOk         bool
+	dataXOk        bool
+	dataYOk        bool
 	slotByLabel    map[string]int
 	nextSlot       int
 	digitalOffset  float32

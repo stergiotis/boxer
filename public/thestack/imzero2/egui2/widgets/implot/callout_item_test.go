@@ -323,3 +323,21 @@ func BenchmarkPointLabelsUnchangedFrame(b *testing.B) {
 		})
 	}
 }
+
+// The labels go round the legend's box, so a layout is good for the corner
+// the legend stood in and for no other.
+func TestPointLabelSigFollowsTheLegendsCorner(t *testing.T) {
+	p := newTestPlot()
+	p.legendW, p.legendH = 80, 40
+	require.True(t, p.legendInArea())
+	p.PointLabels([]float64{1}, []float64{1}, []string{"a"}, 3)
+	seen := map[uint64]legendCornerE{}
+	for k := range legendCornerCount {
+		p.st.legendCorner = k
+		sig := p.pointLabelSig()
+		if other, dup := seen[sig]; dup {
+			t.Errorf("corners %d and %d have one signature", other, k)
+		}
+		seen[sig] = k
+	}
+}

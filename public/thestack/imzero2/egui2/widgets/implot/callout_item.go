@@ -282,7 +282,7 @@ func labelObstacles(p *Plot) iter.Seq2[*seriesFrame, int] {
 }
 
 // pointLabelSig hashes what the frame's point-label layout is made of
-// besides the view: the options, the legend's box, the obstacles and every
+// besides the view: the options, the legend's box and corner, the obstacles and every
 // label by its text and its point. Two frames with the same signature and
 // the same view have the same layout.
 func (p *Plot) pointLabelSig() (sig uint64) {
@@ -294,6 +294,7 @@ func (p *Plot) pointLabelSig() (sig uint64) {
 	}
 	if p.legendInArea() {
 		sig = mix64(mix64(sig, uint64(math.Float32bits(p.legendW))), uint64(math.Float32bits(p.legendH)))
+		sig = mix64(sig, uint64(p.st.legendCorner))
 	}
 	for s, n := range labelObstacles(p) {
 		sig = mix64(mix64(sig, uint64(s.kind)<<32|uint64(uint32(n))), uint64(math.Float32bits(s.radius)))

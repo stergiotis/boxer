@@ -43,6 +43,8 @@ func (p *Plot) Boxes(label string, args []float64, q1s []float64, medians []floa
 			}
 			p.fitX(args[i] - widths[i]/2)
 			p.fitX(args[i] + widths[i]/2)
+			p.fitY(q1s[i])
+			p.fitY(q3s[i])
 			if !math.IsNaN(wmins[i]) {
 				p.fitY(wmins[i])
 			}

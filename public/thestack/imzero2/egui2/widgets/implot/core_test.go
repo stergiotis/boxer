@@ -427,3 +427,41 @@ func TestLocateTicksWritesLargeValuesInOneUnit(t *testing.T) {
 		})
 	}
 }
+
+// A range that holds one value is widened far enough to be told apart from
+// the value in float64, however large the value is. A fixed widening of 1e-12
+// vanished from 8192 upwards, and a single sample at a Unix timestamp drew
+// nothing and left the axis without pan or zoom.
+func TestSanitize_DegenerateRangeAtLargeValues(t *testing.T) {
+	for _, v := range []float64{0, 1, 5, 4096, 8191.5, 8192, 1e4, 1.7e9, 1.7e12, 1e300} {
+		for _, c := range []float64{v, -v} {
+			r := Range{c, c}.sanitize()
+			if !(r.Min < c && c < r.Max) {
+				t.Errorf("sanitize([%v, %v]) = %+v, want a range around the value", c, c, r)
+				continue
+			}
+			if again := r.sanitize(); again != r {
+				t.Errorf("sanitize is not settled at %v: %+v, then %+v", c, r, again)
+			}
+			tr := newTransform(Range{c, c}, Range{c, c}, ScaleLinear, ScaleLinear, 0, 0, 800, 400)
+			if !tr.valid() {
+				t.Errorf("transform at %v is not valid", c)
+			}
+			if x := tr.pxX(c); math.Abs(float64(x)-400) > 1 {
+				t.Errorf("the value %v is drawn at x = %v, want the middle, 400", c, x)
+			}
+		}
+	}
+}
+
+// The locators answer for the widened range of a single timestamp.
+func TestSanitize_DegenerateTimestampHasTicksWithinReason(t *testing.T) {
+	rng := Range{1.7e9, 1.7e9}.sanitize()
+	opts := tickOpts{sizePx: 800, pxPerMajor: tickPxPerMajorX, fit: true}
+	for _, scale := range []ScaleE{ScaleLinear, ScaleTime, ScaleLog10} {
+		ax := axisState{scale: scale, rng: rng}
+		if n := len(ax.locateTicksScaled(opts, nil)); n > 200 {
+			t.Errorf("scale %v: %d ticks on 800 px", scale, n)
+		}
+	}
+}

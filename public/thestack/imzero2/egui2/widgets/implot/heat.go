@@ -1,6 +1,7 @@
 package implot
 
 import (
+	imgcolor "image/color"
 	"math"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -204,22 +205,60 @@ func bin2D(xs []float64, ys []float64, xBins int, yBins int) (values []float64, 
 	return values, x0, x1, y0, y1, true
 }
 
-// hashF64s is an FNV-1a content signature over the value bits, used by the
-// texture route to skip recolorize+reupload for unchanged grids.
-func hashF64s(vs []float64) uint64 {
-	h := uint64(1469598103934665603)
+const hashSeed = uint64(1469598103934665603)
+
+// hashMix adds one 64-bit word to a content signature: a step of FNV-1a on
+// words, then a shift. Without the shift the high bits of a word never reach
+// the low ones, and two changed signs cancel each other.
+func hashMix(h uint64, word uint64) uint64 {
+	h ^= word
+	h *= 1099511628211
+	return h ^ h>>32
+}
+
+func hashF64s(vs []float64) (h uint64) {
+	h = hashSeed
 	for _, v := range vs {
-		h ^= math.Float64bits(v)
-		h *= 1099511628211
+		h = hashMix(h, math.Float64bits(v))
 	}
-	return h
+	return
+}
+
+// cells is the number of cells the declaration draws; ok is false when the
+// shape is empty or asks for more values than there are.
+func (h *heatFrame) cells() (n int, ok bool) {
+	// Divided, not multiplied: the product of two large counts overflows.
+	if h.rows <= 0 || h.cols <= 0 || h.rows > len(h.values)/h.cols {
+		return 0, false
+	}
+	return h.rows * h.cols, true
+}
+
+// signature covers what the texture's pixels depend on: the first n values,
+// the grid's shape and every setting of the colormap.
+func (h *heatFrame) signature(n int) (sig uint64) {
+	sig = hashF64s(h.values[:n])
+	sig = hashMix(sig, uint64(h.rows))
+	sig = hashMix(sig, uint64(h.cols))
+	cm := h.cm
+	sig = hashMix(sig, uint64(cm.Scale))
+	sig = hashMix(sig, math.Float64bits(cm.DataMin))
+	sig = hashMix(sig, math.Float64bits(cm.DataMax))
+	for _, col := range []imgcolor.NRGBA{cm.BadColor, cm.UnderflowColor, cm.OverflowColor} {
+		sig = hashMix(sig, uint64(col.R)<<24|uint64(col.G)<<16|uint64(col.B)<<8|uint64(col.A))
+	}
+	sig = hashMix(sig, uint64(len(cm.Palette)))
+	for _, stop := range cm.Palette {
+		sig = hashMix(sig, uint64(stop))
+	}
+	return
 }
 
 // emitHeatmap renders one heatmap declaration through the SD5 routing.
 func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 	h := s.heat
-	n := h.rows * h.cols
-	if n == 0 || len(h.values) < n {
+	n, ok := h.cells()
+	if !ok {
 		return
 	}
 	pxL, pxR := tr.pxX(h.x0), tr.pxX(h.x1)
@@ -251,7 +290,7 @@ func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 	// the content signature moves; ship pixels only on a version change or
 	// when the host reports the texture starved (hidden-tab discard, LRU).
 	ht := p.st.heatTexFor(s.label)
-	hash := hashF64s(h.values[:n])
+	hash := h.signature(n)
 	if hash != ht.hash || len(ht.pix) != n {
 		if cap(ht.pix) < n {
 			ht.pix = make([]uint32, n)

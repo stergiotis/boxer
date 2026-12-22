@@ -94,6 +94,9 @@ func (p *Plot) BarsHRef(label string, xs []float64, ys []float64, height float64
 // touch. The values themselves fit through addSeries.
 func (p *Plot) addBars(s seriesFrame) {
 	p.addSeries(s, true, true)
+	if p.st.hidden[s.label] {
+		return
+	}
 	pos, fitPos, fitRef := s.xs, p.fitX, p.fitY
 	if s.kind == kindBarsH {
 		pos, fitPos, fitRef = s.ys, p.fitY, p.fitX
@@ -113,8 +116,16 @@ func (p *Plot) addBars(s seriesFrame) {
 // convex quads — a whole-polygon fill would be concave).
 func (p *Plot) Shaded(label string, xs []float64, ys []float64, yref float64) *Plot {
 	p.addSeries(seriesFrame{kind: kindShaded, label: label, xs: xs, ys: ys, yref: yref}, true, true)
-	p.fitY(yref)
+	p.fitRefY(label, yref)
 	return p
+}
+
+// fitRefY widens the y auto-fit to a series' reference value, which its marks
+// reach whenever they are drawn, so not while the legend hides them.
+func (p *Plot) fitRefY(label string, yref float64) {
+	if !p.st.hidden[label] {
+		p.fitY(yref)
+	}
 }
 
 // Stairs declares a step-after series (one polyline opcode).
@@ -126,7 +137,7 @@ func (p *Plot) Stairs(label string, xs []float64, ys []float64) *Plot {
 // Stems declares vertical stems from yref to ys with a circle head.
 func (p *Plot) Stems(label string, xs []float64, ys []float64, yref float64) *Plot {
 	p.addSeries(seriesFrame{kind: kindStems, label: label, xs: xs, ys: ys, yref: yref}, true, true)
-	p.fitY(yref)
+	p.fitRefY(label, yref)
 	return p
 }
 
@@ -155,7 +166,7 @@ func (p *Plot) ErrorBars(label string, xs []float64, ys []float64, neg []float64
 	if !p.st.hidden[label] {
 		n := min(len(xs), len(ys), len(neg), len(pos))
 		for i := range n {
-			if math.IsNaN(xs[i]) || math.IsNaN(ys[i]) {
+			if whiskerMissing(xs[i], ys[i], neg[i], pos[i]) {
 				continue
 			}
 			p.fitY(ys[i] - neg[i])
@@ -172,7 +183,7 @@ func (p *Plot) ErrorBarsH(label string, xs []float64, ys []float64, neg []float6
 	if !p.st.hidden[label] {
 		n := min(len(xs), len(ys), len(neg), len(pos))
 		for i := range n {
-			if math.IsNaN(xs[i]) || math.IsNaN(ys[i]) {
+			if whiskerMissing(xs[i], ys[i], neg[i], pos[i]) {
 				continue
 			}
 			p.fitX(xs[i] - neg[i])
@@ -180,6 +191,12 @@ func (p *Plot) ErrorBarsH(label string, xs []float64, ys []float64, neg []float6
 		}
 	}
 	return p
+}
+
+// whiskerMissing reports an error bar that is not drawn: one whose point or
+// whose extent is NaN.
+func whiskerMissing(x float64, y float64, neg float64, pos float64) bool {
+	return math.IsNaN(x) || math.IsNaN(y) || math.IsNaN(neg) || math.IsNaN(pos)
 }
 
 // ShadedBetween declares a filled region between two curves sharing xs —
@@ -284,14 +301,23 @@ func (p *Plot) addSeries(s seriesFrame, fitXs bool, fitYs bool) {
 	p.series = append(p.series, s)
 }
 
+// fitX widens the x auto-fit to v. A value that is not finite is no place on
+// an axis, and one of them would take the whole fit with it.
 func (p *Plot) fitX(v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return
+	}
 	p.dataXMin = math.Min(p.dataXMin, v)
 	p.dataXMax = math.Max(p.dataXMax, v)
-	p.dataOk = true
+	p.dataXOk = true
 }
 
+// fitY is fitX for the y axis.
 func (p *Plot) fitY(v float64) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return
+	}
 	p.dataYMin = math.Min(p.dataYMin, v)
 	p.dataYMax = math.Max(p.dataYMax, v)
-	p.dataOk = true
+	p.dataYOk = true
 }

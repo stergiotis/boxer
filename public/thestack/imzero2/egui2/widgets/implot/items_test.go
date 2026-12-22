@@ -2,7 +2,11 @@ package implot
 
 import (
 	"math"
+	"strconv"
 	"testing"
+
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
 // newTestPlot builds a bare Plot for the declaration/fit layer, which is
@@ -116,7 +120,7 @@ func TestErrorBarsFit(t *testing.T) {
 	hp := newTestPlot()
 	hp.st.hidden["e"] = true
 	hp.ErrorBars("e", []float64{1}, []float64{5}, []float64{1}, []float64{2})
-	if hp.dataOk {
+	if hp.dataXOk || hp.dataYOk {
 		t.Error("hidden error bars contributed to fit")
 	}
 }
@@ -231,5 +235,88 @@ func TestContrastText(t *testing.T) {
 	}
 	if contrastText(0x101010ff) != colContrastLite {
 		t.Error("dark fill must get light text")
+	}
+}
+
+// Each axis is fitted to the data declared for it. An axis nothing was
+// declared for keeps the range it has, which is the caller's or [0, 1].
+func TestFitLeavesAnAxisWithoutDataAlone(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	nan := math.NaN()
+	ids := c.NewWidgetIdStack()
+	for name, tc := range map[string]struct {
+		limits, bare AxisE
+		declare      func(p *Plot)
+	}{
+		"vertical lines":   {AxisY1, AxisY1, func(p *Plot) { p.InfLinesV("l", []float64{3, 7}) }},
+		"horizontal lines": {AxisX1, AxisX1, func(p *Plot) { p.InfLinesH("l", []float64{3, 7}) }},
+		"digital":          {AxisY1, AxisY1, func(p *Plot) { p.Digital("d", []float64{3, 7}, []float64{0, 1}) }},
+	} {
+		for _, set := range []bool{true, false} {
+			p := Begin(ids, "##fit-"+name+strconv.FormatBool(set), 400, 300)
+			if set {
+				p.SetupAxisLimits(tc.limits, 20, 80, CondOnce)
+			}
+			tc.declare(p)
+			p.End()
+			got, other := p.st.y.rng, p.st.x.rng
+			if tc.bare == AxisX1 {
+				got, other = other, got
+			}
+			want := Range{0, 1}
+			if set {
+				want = Range{20, 80}
+			}
+			if got != want || other != (Range{3, 7}) {
+				t.Errorf("%s, limits set %v: axis without data %v want %v; the other %v want [3 7]", name, set, got, want, other)
+			}
+			Release(p.ScopeId())
+		}
+	}
+	// Boxes without whiskers have a body to fit.
+	p := newTestPlot()
+	p.Boxes("b", []float64{1}, []float64{4}, []float64{5}, []float64{6}, []float64{nan}, []float64{nan}, []float64{1}, []uint32{0xff}, 0, 1)
+	if p.dataYMin != 4 || p.dataYMax != 6 {
+		t.Errorf("whiskerless box fits y = [%v, %v], want [4, 6]", p.dataYMin, p.dataYMax)
+	}
+}
+
+// One value that is not a number is one value left out of the fit.
+func TestFitSkipsNonFinite(t *testing.T) {
+	nan := math.NaN()
+	p := newTestPlot()
+	p.ErrorBars("e", []float64{1, 2, 3}, []float64{5, 6, 7}, []float64{1, nan, 1}, []float64{2, 1, nan})
+	if p.dataYMin != 4 || p.dataYMax != 7 {
+		t.Errorf("ErrorBars y = [%v, %v], want [4, 7]", p.dataYMin, p.dataYMax)
+	}
+	p = newTestPlot()
+	p.ErrorBarsH("e", []float64{5, 6, 7}, []float64{1, 2, 3}, []float64{1, nan, 1}, []float64{2, 1, nan})
+	if p.dataXMin != 4 || p.dataXMax != 7 {
+		t.Errorf("ErrorBarsH x = [%v, %v], want [4, 7]", p.dataXMin, p.dataXMax)
+	}
+	p = newTestPlot()
+	p.Line("l", []float64{1, 2, math.Inf(1)}, []float64{math.Inf(-1), 3, 4})
+	if p.dataXMin != 1 || p.dataXMax != 2 || p.dataYMin != 3 || p.dataYMax != 4 {
+		t.Errorf("Line fits x [%v, %v] y [%v, %v], want [1, 2] and [3, 4]", p.dataXMin, p.dataXMax, p.dataYMin, p.dataYMax)
+	}
+}
+
+// A series hidden through its legend row takes its reference value and its
+// bar bodies out of the fit with it.
+func TestHiddenSeriesDoNotFit(t *testing.T) {
+	xs, ys := []float64{10, 20}, []float64{100, 200}
+	for name, declare := range map[string]func(p *Plot){
+		"bars":   func(p *Plot) { p.Bars("h", xs, ys, 4) },
+		"barsh":  func(p *Plot) { p.BarsH("h", ys, xs, 4) },
+		"shaded": func(p *Plot) { p.Shaded("h", xs, ys, -50) },
+		"stems":  func(p *Plot) { p.Stems("h", xs, ys, -50) },
+	} {
+		p := newTestPlot()
+		p.st.hidden["h"] = true
+		p.Line("seen", []float64{1, 2}, []float64{3, 4})
+		declare(p)
+		if p.dataXMin != 1 || p.dataXMax != 2 || p.dataYMin != 3 || p.dataYMax != 4 {
+			t.Errorf("%s: a hidden series moved the fit to x [%v, %v] y [%v, %v]", name, p.dataXMin, p.dataXMax, p.dataYMin, p.dataYMax)
+		}
 	}
 }

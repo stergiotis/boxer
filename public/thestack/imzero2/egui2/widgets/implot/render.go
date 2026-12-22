@@ -43,12 +43,17 @@ func (p *Plot) End() {
 		(st.x.flags&AxisFlagsFollow != 0 && !st.x.touched)
 	fitY := st.y.fitNext || st.y.flags&AxisFlagsAutoFit != 0 || (!st.initialized && !st.y.hasRange) ||
 		(st.y.flags&AxisFlagsFollow != 0 && !st.y.touched)
-	if p.dataOk {
-		if fitX {
-			st.x.rng = Range{p.dataXMin, p.dataXMax}.sanitize()
-		}
-		if fitY {
-			st.y.rng = Range{p.dataYMin, p.dataYMax}.sanitize()
+	// Per axis: InfLinesV and Digital declare data for x alone, InfLinesH for
+	// y alone, and the other axis keeps the range it has.
+	if fitX && p.dataXOk {
+		st.x.rng = Range{p.dataXMin, p.dataXMax}.sanitize()
+	}
+	if fitY && p.dataYOk {
+		st.y.rng = Range{p.dataYMin, p.dataYMax}.sanitize()
+	}
+	for _, ax := range [...]*axisState{&st.x, &st.y} {
+		if ax.rng == (Range{}) {
+			ax.rng = Range{0, 1} // neither set nor fitted so far
 		}
 	}
 	st.x.fitNext, st.y.fitNext = false, false
@@ -648,7 +653,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		}
 		n := min(len(s.xs), len(s.ys), len(s.neg), len(s.pos))
 		for i := range n {
-			if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+			if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) {
 				continue
 			}
 			px := tr.pxX(s.xs[i])
@@ -665,7 +670,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		}
 		n := min(len(s.xs), len(s.ys), len(s.neg), len(s.pos))
 		for i := range n {
-			if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+			if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) {
 				continue
 			}
 			py := tr.pxY(s.ys[i])
