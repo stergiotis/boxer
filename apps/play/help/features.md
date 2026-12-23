@@ -135,7 +135,7 @@ query.
 
 ### Marking the subquery
 
-**View ▸ Mark the subquery at the caret**, off by default, turns on the editor's
+**View > Mark the subquery at the caret**, off by default, turns on the editor's
 full account of that gesture, and adds a **Run subquery** button beside Run. It
 changes nothing about what Run or Ctrl+Enter do.
 
@@ -311,7 +311,7 @@ outside the endpoint (a `url(…)`, a `remote(…)`) is refused before it runs,
 naming the knob and what raised the class. The playground itself sets no
 ceiling: its editor already accepts arbitrary SQL.
 
-**View ▸ Hide the SET lines** (when the query has parameters)
+**View > Hide the SET lines** (when the query has parameters)
 collapses the `SET param_*` lines: the prelude renders as a read-only label above
 the editor and you edit it only through the widgets, while the editor binds to the
 query body. Toggle it off to hand-edit the `SET` lines directly.
@@ -399,23 +399,23 @@ apply is greyed, and its hover says why.
 - Run is **refused** — with an actionable hint in the status bar — when the query
   references a placeholder that neither a `SET` nor a signal fills (see
   **Signals**); nothing is sent, since the server could only reject it.
-- **Query ▸ Open…** shows where a buffer is opened from. *Committed* lists the applets
+- **Query > Open…** shows where a buffer is opened from. *Committed* lists the applets
   this build ships and *Stored* the ones the applet store keeps, each by its
   title with where it comes from beside it; a click replaces the buffer with
   that applet's SQL. **File…** (shown when the host wired the file capability)
   opens a file picker and replaces the buffer with the chosen file's contents.
   A sealed notebook (ADR-0371) — markdown with `sql` fences that carry an id —
   is loaded as the buffer of its records: each record a WITH query, the last
-  the statement's own SELECT. **Query ▸ Save as applet…** keeps the buffer the other
+  the statement's own SELECT. **Query > Save as applet…** keeps the buffer the other
   way, in the store.
-- **Query ▸ Copy as notebook** copies the buffer the other way: each WITH query as a
+- **Query > Copy as notebook** copies the buffer the other way: each WITH query as a
   record cell, the buffer's own SELECT as the record `main`, and one table
   cell over it. Pasted into a file, `boxer markdown notebook collect`
   computes and stores the results. A buffer with parameters, a WITH
   expression or a node computed in play is refused, with the part a notebook
   cannot hold in the status bar. **Notebook renderers** lists the panes a
   notebook's cell can name and what each reads.
-- **Query ▸ Edit in** `<editor>` (shown when the host registers one editor app, such as
+- **Query > Edit in** `<editor>` (shown when the host registers one editor app, such as
   a terminal; ADR-0365) hands the buffer to that app. Each save there
   replaces the buffer while it still holds what was handed over; if you
   edited it here meanwhile, the save waits until you take it or keep yours.
@@ -424,7 +424,7 @@ apply is greyed, and its hover says why.
 - Results land in the **Table** tab and feed every result pane whose contract
   they meet (see [How a pane reads the query](#how-a-pane-reads-the-query)); the
   **status bar** names the outcome.
-- **Query ▸ Show conditions as columns** (off by default; ADR-0121) rewrites the statement so
+- **Query > Show conditions as columns** (off by default; ADR-0121) rewrites the statement so
   that each OR-free part of its `WHERE` comes back as a named result column,
   so every row says which part of the query admitted it. It applies to
   retrieval queries over a known schema and is offered only where the

@@ -90,7 +90,7 @@ them is the selected row's place among the held rows, counted from the
 oldest. The field at the end of the row takes a time to go to.
 
 The **detail strip** below it is the window exactly: one lane per kind (or
-status, with **View ▸ Colour by status**), the five busiest and *other*,
+status, with **View > Colour by status**), the five busiest and *other*,
 each cell deeper with more rows, the hours outside Mon–Fri 08:00–18:00 shaded. Drag on the
 thin strip under its axis to narrow the window to the brushed span; click
 a cell to select the newest row in it.
