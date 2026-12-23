@@ -4,7 +4,7 @@ audience: contributor
 status: draft
 scene:
   launch: agentconsole
-  size: 1400x900
+  size: 1440x900
   env:
     BOXER_ATTENTION_OPEN_OWN: "false"
     BOXER_AGENT_COORDINATORS: agentconsole

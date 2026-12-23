@@ -4,7 +4,7 @@ audience: contributor
 status: draft
 scene:
   launch: agentconsole
-  size: 1400x900
+  size: 1900x900
   requires: [clickhouse]
   env:
     BOXER_AGENT_TEST_GRANTS: "true"
@@ -32,11 +32,10 @@ turn does not refresh what the task read, so it reads again before writing.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0270: play's catalog, and the agent limits on a run"}
-{"do":"click","name":"App","role":"text_input","whenEnabled":true,"comment":"the console's app field; a window's first frame reports its controls disabled"}
-{"do":"focus","name":"App","role":"text_input"}
-{"do":"key","text":"A","modifiers":16}
-{"do":"type","name":"App","role":"text_input","text":"play"}
-{"do":"click","name":"Open","role":"button","settleMs":2500}
+{"do":"click","value":"Operations demo","role":"combo_box","whenEnabled":true,"settleMs":400,"comment":"the choice of app; a window's first frame reports its controls disabled"}
+{"do":"click","name":"SQL playground","role":"button","settleMs":300}
+{"do":"key","text":"Escape","settleMs":300,"comment":"an accessibility click leaves the popup open"}
+{"do":"click","name":"Open a window","role":"button","settleMs":2500}
 {"do":"read","valueContains":"opened window","role":"label","pattern":"opened window (?P<play>\\d+)"}
 {"do":"click","name":"Request grant","role":"button"}
 {"do":"wait","valueContains":"grant task-","role":"label"}
@@ -62,7 +61,7 @@ turn does not refresh what the task read, so it reads again before writing.
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"Operation","role":"text_input","text":"describe_result"}
 {"do":"click","name":"Call","role":"button","comment":"k4: the result"}
-{"do":"read","valueContains":"\"columns\"","role":"label","pattern":"\"rows\":\"(?P<rows>\\d+)\""}
+{"do":"read","valueContains":"\"columns\"","role":"label","pattern":"\"rows\": \"(?P<rows>\\d+)\""}
 {"do":"expect","of":"rows","eq":3}
 {"do":"capture","text":"agentconsole-play"}
 {"do":"click","name":"Run","role":"button","settleMs":1500,"comment":"the person's Run, through the catalog's run handler"}
@@ -74,7 +73,7 @@ turn does not refresh what the task read, so it reads again before writing.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"sql\":\"SELECT * FROM keelson('windows')\"}"}
 {"do":"click","name":"Call","role":"button","comment":"k5: refused, the person changed what the task read"}
 {"do":"wait","valueContains":"k5 · set_sql · refused · paused: person changed result","role":"label"}
-{"do":"click","name":"Turn","role":"button","comment":"the turn reports the person's run and lifts the pause"}
+{"do":"click","name":"Start a turn","role":"button","comment":"the turn reports the person's run and lifts the pause"}
 {"do":"wait","valueContains":"person changed result in window","role":"label"}
 {"do":"focus","name":"Operation","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
@@ -106,7 +105,7 @@ turn does not refresh what the task read, so it reads again before writing.
 {"do":"type","name":"Operation","role":"text_input","text":"query_state"}
 {"do":"click","name":"Call","role":"button","comment":"k9: the result's lifecycle, as the mounted machine reports it"}
 {"do":"wait","valueContains":"k9 · query_state · completed","role":"label"}
-{"do":"wait","valueContains":"\"current\":\"rows (stale)\"","role":"label","nth":0,"comment":"the buffer moved since the run"}
+{"do":"wait","valueContains":"\"current\": \"rows (stale)\"","role":"label","nth":0,"comment":"the buffer moved since the run"}
 {"do":"focus","name":"Operation","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"Operation","role":"text_input","text":"list_functions"}
@@ -115,7 +114,7 @@ turn does not refresh what the task read, so it reads again before writing.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"where\":\"client\"}"}
 {"do":"click","name":"Call","role":"button","comment":"k10: the vocabulary the host wired"}
 {"do":"wait","valueContains":"k10 · list_functions · completed","role":"label"}
-{"do":"wait","valueContains":"\"where\":\"client\"","role":"label","nth":0}
+{"do":"wait","valueContains":"\"where\": \"client\"","role":"label","nth":0}
 {"do":"focus","name":"Operation","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
 {"do":"type","name":"Operation","role":"text_input","text":"list_snippets"}
@@ -124,6 +123,6 @@ turn does not refresh what the task read, so it reads again before writing.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"search\":\"memberships\"}"}
 {"do":"click","name":"Call","role":"button","comment":"k11: snippets found by words"}
 {"do":"wait","valueContains":"k11 · list_snippets · completed","role":"label"}
-{"do":"wait","valueContains":"\"library\":\"snippets\"","role":"label","nth":0}
+{"do":"wait","valueContains":"\"library\": \"snippets\"","role":"label","nth":0}
 {"do":"capture","text":"agentconsole-play-limit"}
 ```

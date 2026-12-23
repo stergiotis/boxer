@@ -4,7 +4,7 @@ audience: contributor
 status: draft
 scene:
   launch: agentconsole
-  size: 1400x900
+  size: 1440x900
   env:
     BOXER_AGENT_COORDINATORS: "agentconsole"
     BOXER_ATTENTION_OPEN_OWN: "false"
@@ -43,12 +43,12 @@ own answer. Both change the note, and accepting both applies both.
 {"do":"type","name":"Operation","role":"text_input","text":"set_note"}
 {"do":"focus","name":"Arguments","role":"multiline_text_input"}
 {"do":"key","text":"A","modifiers":16}
-{"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"text\": \"first\"}"}
+{"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"text\":\"first\"}"}
 {"do":"click","name":"Call","role":"button"}
 {"do":"wait","valueContains":"k2 · set_note · proposed","role":"label"}
 {"do":"focus","name":"Arguments","role":"multiline_text_input"}
 {"do":"key","text":"A","modifiers":16}
-{"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"text\": \"second\"}"}
+{"do":"type","name":"Arguments","role":"multiline_text_input","text":"{\"text\":\"second\"}"}
 {"do":"click","name":"Call","role":"button"}
 {"do":"wait","valueContains":"k3 · set_note · proposed","role":"label"}
 {"do":"wait","name":"\ue3de Busy · \ue57e Your turn · 1","role":"button","comment":"one item, and the hand, not the warning sign: nothing critical waits"}

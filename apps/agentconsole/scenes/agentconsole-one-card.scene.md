@@ -42,10 +42,10 @@ the count, and F8 brings it back.
 {"do":"click","name":"Call","role":"button","comment":"k3"}
 {"do":"wait","contains":"critical · 1 of 2","role":"window","comment":"the second changes the count, not the card"}
 {"do":"capture","text":"agentconsole-one-card"}
-{"do":"click","x":713,"y":244,"settleMs":60,"comment":"Confirm k2, by position: the second press lands where the first did"}
-{"do":"click","x":713,"y":244,"settleMs":700,"comment":"a double press: k3 took the card, and its buttons are off"}
+{"do":"click","x":45,"y":685,"settleMs":60,"comment":"Confirm k2, by position: the second press lands where the first did"}
+{"do":"click","x":45,"y":685,"settleMs":700,"comment":"a double press: k3 took the card, and its buttons are off"}
 {"do":"wait","valueContains":"k2 · copy_note · rendered","role":"label"}
-{"do":"wait","valueContains":"k3 · copy_note · proposed","role":"label"}
+{"do":"wait","value":"k3  copy_note: proposed","role":"label","comment":"the Result pane shows the newest call"}
 {"do":"wait","contains":"Your turn — critical","role":"window","comment":"k3 would have opened by itself, so it is shown next"}
 {"do":"capture","text":"agentconsole-one-card-next"}
 {"do":"click","id":5293837280446062759,"settleMs":600,"comment":"the card's cross: seen"}

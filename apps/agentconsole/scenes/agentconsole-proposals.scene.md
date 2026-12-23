@@ -4,7 +4,7 @@ audience: contributor
 status: draft
 scene:
   launch: agentconsole
-  size: 1400x900
+  size: 1440x900
   env:
     BOXER_ATTENTION_OPEN_OWN: "false"
     BOXER_AGENT_COORDINATORS: agentconsole
@@ -51,7 +51,7 @@ confirmation in its own dialog, in act mode as well.
 {"do":"click","name":"suggest","settleMs":500,"comment":"the person lowers the task to suggest"}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","contains":"agent · suggest · paused","role":"button","comment":"the person's undo changed what the task read, so the task is paused"}
-{"do":"click","name":"Turn","role":"button","comment":"the coordinator's turn lists the undo and lifts the pause"}
+{"do":"click","name":"Start a turn","role":"button","comment":"the coordinator's turn lists the undo and lifts the pause"}
 {"do":"wait","valueContains":"person changed note in window 2 (undo set_note)","role":"label"}
 {"do":"click","name":"Call","role":"button","comment":"k3: set_note again, without reading first: it expects the revision the undo moved"}
 {"do":"wait","valueContains":"k3 · set_note · proposed","role":"label"}
