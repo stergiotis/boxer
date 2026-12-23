@@ -11,7 +11,7 @@
 //! bit 1 ctrl, bit 2 alt, bit 3 command). Only bits 0 and 3 are honoured:
 //! `command` is already Ctrl on Linux and Windows and Cmd on macOS, which is
 //! what every platform's shortcut convention means; Alt and bare Ctrl produce
-//! `Event::Text` on some platforms (Option on macOS, AltGr), so a chord over
+//! `Event::Text` on some platforms (Option on macOS, `AltGr`), so a chord over
 //! them would need text suppression, which ADR-0177 §SD10 keeps out of this
 //! channel. A byte without the command bit matches nothing: there is no such
 //! thing as a chord on a bare letter here.

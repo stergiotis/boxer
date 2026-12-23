@@ -23,7 +23,7 @@ mod tests {
     fn focused_after_escape(mask: u64) -> bool {
         let ctx = egui::Context::default();
         let id = egui::Id::new("field");
-        let mut pass = |events: Vec<egui::Event>, focus: bool| {
+        let pass = |events: Vec<egui::Event>, focus: bool| {
             let mut text = String::from("abc");
             let input = egui::RawInput {
                 events,

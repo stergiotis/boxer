@@ -76,9 +76,9 @@ mod tests {
                     .open(true)
                     .show(|ui| {
                         if wrapped {
-                            menu_body(ui, list)
+                            menu_body(ui, list);
                         } else {
-                            list(ui)
+                            list(ui);
                         }
                     })
                     .expect("the menu is open")
