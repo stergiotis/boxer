@@ -192,7 +192,7 @@ scene:
   launch: play                 # the app alias
   size: 1600x1000
   env: {BOXER_PLAY_FOCUS_TABLE: "1", BOXER_PLAY_AUTORUN: "1"}
-  requires: [clickhouse, "table:default.some_table"]   # unmet → skipped, not failed; "exists:<table>" needs no rows; "durable-host" always skips (trail, watchbill worker)
+  requires: [clickhouse, "table:default.some_table"]   # unmet → skipped, not failed; "exists:<table>" needs no rows; "mount:<name>" a lading mount of that name; "durable-host" always skips (trail, watchbill worker)
   fallbackFont: Noto Naskh Arabic   # optional: replaces the CJK fallback face; not installed → skipped
   matrix: {themes: [dark, light]}   # optional: one launch per theme (and per size, with `sizes`); see Layout checks
 ---
