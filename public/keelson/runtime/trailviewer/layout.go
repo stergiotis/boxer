@@ -2,13 +2,13 @@ package trailviewer
 
 import (
 	"fmt"
-	"math/bits"
 	"strconv"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 )
 
@@ -50,75 +50,32 @@ const (
 	rowTabId    uint64 = 0x300
 )
 
-// dockFollow keeps the front tab of one strip and the window's value for it
-// the same. The dock does not say which tab is in front; a tab's body does,
-// by a probe that reports only when the body was drawn, one frame late.
-type dockFollow struct {
-	started bool
-	value   uint8
-	// was is the tabs drawn on the frame before, a bit each.
-	was uint32
-	// raising says the value was set by something other than a click on the
-	// strip, and its tab has not come to the front yet.
-	raising bool
-}
-
-// step takes the window's value and the tabs drawn last frame. picked is a
-// tab the person brought to the front, to be made the value.
-func (inst *dockFollow) step(value uint8, drawn uint32) (picked uint8, ok bool) {
-	fresh := drawn &^ inst.was
-	inst.was = drawn
-	front := drawn&(1<<value) != 0
-	if !inst.started || value != inst.value {
-		inst.started, inst.value, inst.raising = true, value, true
-	}
-	if front {
-		inst.raising = false
-		return
-	}
-	if !inst.raising && fresh != 0 {
-		return uint8(bits.TrailingZeros32(fresh)), true
-	}
-	return
-}
-
-// tabSeq keys the probe of one tab's body.
-func (inst *App) tabSeq(id uint64) uint64 {
-	return c.ProbeSeq("trailviewer-"+strconv.FormatUint(inst.instance, 10), "tab-"+strconv.FormatUint(id, 16))
+// probes are the probes of this window's tab bodies.
+func (inst *App) probes() dockfront.Probes {
+	return dockfront.Probes{Scope: "trailviewer-" + strconv.FormatUint(inst.instance, 10)}
 }
 
 // markTab arms the probe of one tab's body; it is the first thing in it.
-func (inst *App) markTab(id uint64) { c.CaptureUiAvailableRect(inst.tabSeq(id)) }
-
-// drawnTabs is which of n tabs from base on had their body drawn last frame,
-// a bit each.
-func (inst *App) drawnTabs(base uint64, n int) (drawn uint32) {
-	for i := range n {
-		if r, ok := c.CurrentApplicationState.StateManager.GetUiRect(inst.tabSeq(base + uint64(i))); ok && r.MaxX > r.MinX {
-			drawn |= 1 << i
-		}
-	}
-	return
-}
+func (inst *App) markTab(id uint64) { inst.probes().Mark(id) }
 
 // syncDocks reads which tabs were in front last frame and makes a click on
 // one the window's value. It runs before the tabs are declared.
 func (inst *App) syncDocks() {
-	tabs := inst.drawnTabs(viewTabBase, len(AllTabs))
+	tabs := inst.probes().Drawn(viewTabBase, len(AllTabs))
 	detailTabs := uint32(1)<<(TabCompare+1) - 1
 	inst.viewsDrawn = tabs &^ detailTabs
-	if t, ok := inst.followView.step(uint8(inst.tabs.View), inst.viewsDrawn); ok {
+	if t, ok := inst.followView.Step(uint8(inst.tabs.View), inst.viewsDrawn); ok {
 		inst.setTabGesture(TabE(t))
 	}
-	if s, ok := inst.followSide.step(uint8(inst.side), inst.drawnTabs(listTabBase, len(sideNames))); ok {
+	if s, ok := inst.followSide.Step(uint8(inst.side), inst.probes().Drawn(listTabBase, len(sideNames))); ok {
 		inst.setSideGesture(sideE(s))
 	}
 	if !inst.hasSelected {
 		// The pane is made anew by the next selection.
-		inst.followDetail = dockFollow{}
+		inst.followDetail = dockfront.Follow{}
 		return
 	}
-	if t, ok := inst.followDetail.step(uint8(inst.tabs.Detail), tabs&detailTabs); ok {
+	if t, ok := inst.followDetail.Step(uint8(inst.tabs.Detail), tabs&detailTabs); ok {
 		inst.setTabGesture(TabE(t))
 	}
 }
@@ -150,9 +107,9 @@ func (inst *App) renderDock() {
 		dock.Split(root, c.DockRight, rowSplit, rowTabId)
 		// One tab is brought forward per frame; the other strip's waits.
 		switch {
-		case inst.followView.raising:
+		case inst.followView.Raising():
 			dock.ActivateTab(viewTabBase + uint64(inst.tabs.View))
-		case inst.followSide.raising:
+		case inst.followSide.Raising():
 			dock.ActivateTab(listTabBase + uint64(inst.side))
 		}
 		for _, t := range ViewTabs {
@@ -243,7 +200,7 @@ func (inst *App) renderSide(side sideE, exc exceptionSet) {
 // buttons and a tab's body.
 func (inst *App) renderRowPane() {
 	head, width := float32(rowHeadMax), float32(rowPaneW)
-	if p, ok := c.CurrentApplicationState.StateManager.GetUiRect(inst.tabSeq(rowTabId)); ok {
+	if p, ok := c.CurrentApplicationState.StateManager.GetUiRect(inst.probes().Seq(rowTabId)); ok {
 		head, width = max((p.MaxY-p.MinY)*rowHeadShare, rowHeadMin), p.MaxX-p.MinX
 	}
 	inst.markTab(rowTabId)
@@ -279,7 +236,7 @@ func (inst *App) renderRowTabs() {
 			ids = append(ids, viewTabBase+uint64(t))
 		}
 		dock.InitRoot(ids...)
-		if inst.followDetail.raising {
+		if inst.followDetail.Raising() {
 			dock.ActivateTab(viewTabBase + uint64(inst.tabs.Detail))
 		}
 		for _, t := range DetailTabs {

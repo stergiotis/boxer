@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 232 |
+| [Unclassified](#unclassified) | 233 |
 
 ## Stable
 
@@ -1057,6 +1057,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/colwidth` — Package colwidth resolves table column widths from user-set overrides, per ADR-0151.
 - `public/thestack/imzero2/egui2/definition` — Package definition holds the FFFI2 IDL definitions for egui2 widgets, blocks, plots, and helper scaffolding.
 - `public/thestack/imzero2/egui2/demo/wasmspike` — Command wasmspike is the Go frame producer of the keelson-wasm-frame-cost trial (ADR-0077 SD2, the Phase-0 spike).
+- `public/thestack/imzero2/egui2/dockfront` — Package dockfront keeps the tab in front of a dock and an app's own value for it the same.
 - `public/thestack/imzero2/egui2/keycodes` — Package keycodes is the key vocabulary imzero2 widgets capture over the FFI (ADR-0177 SD4, extended by ADR-0279 §SD2).
 - `public/thestack/imzero2/egui2/widgets/axisruler` — Package axisruler paints a linear tick axis — a baseline, tick marks, and text labels — along one side of a rectangular plot area.
 - `public/thestack/imzero2/egui2/widgets/basemap` — Package basemap resolves the shared slippy-map basemap tile server from the BOXER_MAP_TILE_* environment variables: as a TileSource for the portolan map widget, and as the "basemap" destination of the host's HTTP egress service (ADR-0262), which the widget's tiles are fetched through.

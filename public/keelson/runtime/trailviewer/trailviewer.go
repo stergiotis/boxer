@@ -46,6 +46,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/audit"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fieldview"
@@ -172,9 +173,9 @@ type App struct {
 	// The dock (layout.go): the views drawn last frame, a bit each, and what
 	// keeps each strip's front tab and the state above the same.
 	viewsDrawn   uint32
-	followView   dockFollow
-	followSide   dockFollow
-	followDetail dockFollow
+	followView   dockfront.Follow
+	followSide   dockfront.Follow
+	followDetail dockfront.Follow
 	frames       int
 
 	// The analytic views (analytics.go, tree.go), the saved views
