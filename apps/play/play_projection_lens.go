@@ -140,7 +140,7 @@ func (inst *Projector) renderViewSelector() {
 // affordance the graph's layout row carries in the graph view.
 func (inst *Projector) renderLensControls() {
 	ids := inst.ids
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.SliderF64(ids.PrepareStr("projectionLensValues"), inst.lensValues, 0, 1).
 			Text("structure ↔ values").SendRespVal(&inst.lensValues)
 		if inst.show != projectionViewRow {

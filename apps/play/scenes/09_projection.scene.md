@@ -35,7 +35,7 @@ SELECT * FROM boxer.facts LIMIT 1500
 {"do":"click","name":"Compute projection","role":"button","settleMs":600}
 {"do":"read","valueContains":"cluster(s)","role":"label","pattern":"(?P<clusters>\\d+) cluster\\(s\\)"}
 {"do":"expect","of":"clusters","min":1}
-{"do":"read","id":2002713745237583988,"pattern":"^(?P<phase>idle|extracting|running|cancelling|done|failed|cancelled)$","comment":"the projector chip: a badge whose text is the phase, anchored by its id (projector-fsm/chip) since its text is what is read"}
+{"do":"read","id":9723637237330315677,"pattern":"^(?P<phase>idle|extracting|running|cancelling|done|failed|cancelled)$","comment":"the projector chip: a badge whose text is the phase, anchored by its id (projector-fsm/chip) since its text is what is read"}
 {"do":"expect","of":"phase","is":"done"}
 {"do":"capture","text":"09_projection","settleMs":5000}
 ```

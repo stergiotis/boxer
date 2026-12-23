@@ -889,8 +889,9 @@ func (inst *PlayApp) renderProjection(rec arrow.RecordBatch, selectedRow int64, 
 
 	// Toolbar row: Compute / Cancel + status text. While cancelling, the
 	// Cancel button is replaced by a muted "Cancelling…" label so the user
-	// sees their click was registered.
-	for range c.Horizontal().KeepIter() {
+	// sees their click was registered. The pane is often narrow, so the row
+	// wraps, as those of the layout and the lens do.
+	for range c.HorizontalWrapped().KeepIter() {
 		switch snap.status {
 		case projectorStatusExtracting, projectorStatusRunning:
 			c.Spinner().Size(14).Send()
@@ -1034,7 +1035,7 @@ func (inst *Projector) renderGraph(snap projectorSnapshot, selectedRow int64, co
 	inst.renderViewSelector()
 	if inst.show != projectionViewGraph {
 		inst.renderLensControls()
-		c.Label(inst.statusLine(res)).Send()
+		c.Label(inst.statusLine(res)).Wrap().Send()
 		if res.clusters.NumClusters > 0 {
 			inst.renderExplanation(res)
 		}
@@ -1045,7 +1046,7 @@ func (inst *Projector) renderGraph(snap projectorSnapshot, selectedRow int64, co
 
 	// Layout controls: the exaggeration slider is the one knob of the
 	// model (ADR-0230 §SD2); its value has published meanings.
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.SliderF64(ids.PrepareStr("projectionExag"), inst.exaggeration, 1, 30).
 			Text("exaggeration (1 t-SNE · 4 UMAP · 30 ForceAtlas2)").SendRespVal(&inst.exaggeration)
 		if c.Button(ids.PrepareStr("projectionFit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
@@ -1072,7 +1073,7 @@ func (inst *Projector) renderGraph(snap projectorSnapshot, selectedRow int64, co
 			inst.renderPublish()
 		}
 	}
-	c.Label(inst.statusLine(res)).Send()
+	c.Label(inst.statusLine(res)).Wrap().Send()
 	if res.clusters.NumClusters > 0 {
 		inst.renderExplanation(res)
 	}
