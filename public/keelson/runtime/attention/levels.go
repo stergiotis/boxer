@@ -155,6 +155,9 @@ func ScaleOf(kind string) (s ScaleE, known bool) {
 		}
 		return ScaleAttention, true
 	}
+	if _, ok := lookupAppKind(kind); ok {
+		return ScaleAttention, true
+	}
 	return
 }
 
@@ -362,6 +365,9 @@ func DefaultLevel(ev Event) (l LevelE) {
 	}
 	k, ok := agentrun.ParseKind(ev.Kind)
 	if !ok {
+		if spec, found := lookupAppKind(ev.Kind); found {
+			return spec.Default
+		}
 		return LevelData
 	}
 	switch k {

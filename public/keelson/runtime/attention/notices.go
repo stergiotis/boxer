@@ -59,6 +59,8 @@ type Notice struct {
 	Instance uint64     `json:"instance,omitempty"`
 	Level    LevelE     `json:"level,omitempty"`
 	Created  time.Time  `json:"created"`
+	// Untrusted marks notices carrying externally authored text (ADR-0434 §SD2).
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 // ofConversation is whether the notice is a conversation's, reported by its
@@ -120,6 +122,9 @@ func (inst *Notices) Notify(sender app.AppIdT, instance uint64, n Notice, now ti
 		return
 	}
 	n.Title, n.Text = clip(n.Title, MaxLabelRunes), clip(n.Text, MaxLabelRunes)
+	if spec, ok := lookupAppKind(n.Kind); ok && spec.Untrusted {
+		n.Untrusted = true
+	}
 	n.App, n.Instance, n.Level, n.Created = sender, instance, level, now
 	n.Job, n.Window, n.Item = "", 0, ""
 	inst.mu.Lock()
