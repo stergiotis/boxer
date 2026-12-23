@@ -42,8 +42,8 @@ mode is the window's and does not persist.
 
 - **Split** — the source beside the preview, the editing layout. The
   preview reparses as you type and scrolls to the section the caret is in.
-- **Source** — the source alone, full width. The outline stays, since it
-  moves the caret.
+- **Source** — the source alone. The outline still works, since it moves the
+  caret.
 - **Read** — the preview alone. Nothing edits here, so formatting, inserting
   and replacing are greyed; find still counts matches and takes the preview
   to them.
@@ -91,9 +91,13 @@ attempt clears — the snapshot store out of reach, an autosave that did not
 land — goes by itself once the attempt succeeds. The Files view carries a
 count of its own problems beside its contents.
 
-The side panel shows one view at a time, chosen by its tabs: the outline or
-the files. It needs a window wide enough to spare it, and hides itself
-below that.
+The **outline** and the **files** open from the *View* menu as tabs beside the
+text, one, both or neither. Drag a tab to put it somewhere else, below the
+text for one, or to have both in sight; the cross on it closes it. The lines
+between the panes can be dragged too, the one between source and preview
+included. A pane that is closed, or gone with a change of mode, comes back as
+wide as it was; a tab that was dragged elsewhere comes back beside the text. A
+new window starts from the usual layout.
 
 *File › Open in notebook* applies to a sealed notebook, a document that
 holds a record. It opens the notebook window on the text
@@ -145,7 +149,12 @@ text it would rewrite is on screen.
 
 ## Files, proposals and the disk
 
-The **files** view browses the lading snapshot store, read-only: a
+The **files** view browses the lading snapshot store, the place that keeps
+copies of folders, read-only. *Refresh* reads the list again, for a snapshot
+taken since. The store is set up outside the editor: the environment variable
+`CLICKHOUSE_ENDPOINT` names the server when the desktop starts, and
+`boxer fs snapshot --mount new --name <name> <dir>` takes a snapshot of a folder;
+nothing else in the editor needs it. A
 document loaded from a snapshot is bound to no file, and *Save as* gives it
 one. For such a document, and one handed over with its snapshot, *File ›
 Copy the rclone mount command* copies the command that mounts that snapshot
@@ -172,9 +181,9 @@ pane shows the bytes.
 
 A **proposal** is a change another program suggests for a range of the
 document; it appears in a pane along the bottom with the proposed text
-rendered. *Apply* replaces the range, and is refused if the buffer changed
-since the proposal was made; *Discard* drops it; *Copy* takes the text to
-the clipboard and leaves the buffer alone.
+rendered. *Accept* replaces the range, and is greyed if the document changed
+since the proposal was made; *Reject* drops it; *Copy* takes the text to
+the clipboard and leaves the question open.
 
 When the document is opened from a file, the file is watched. A change on
 disk while the buffer holds unsaved edits is not loaded, and the phase chip

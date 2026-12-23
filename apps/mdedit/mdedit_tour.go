@@ -14,11 +14,10 @@ import (
 
 const (
 	// gallerySrcW pins the source column in the demo scene. The live app
-	// derives the width from its window (App.sourceWidth); see renderGallery
-	// for why the two hosts cannot share a layout.
+	// has a dock there (App.renderDock); see renderGallery for why the two
+	// hosts cannot share a layout.
 	gallerySrcW = float32(400)
-	// galleryOutlineW pins the outline column. The live app derives it from
-	// the window instead; here the stage width is fixed, so it is too.
+	// galleryOutlineW pins the outline column.
 	//
 	// Wider than the flat list needed. The outline renders through the tree
 	// widget now, so the column pays for a disclosure control, a per-level
@@ -100,11 +99,11 @@ func mdTourInit(ids *c.WidgetIdStack) (state any) {
 	inst.ids = ids
 	inst.src = sampleDoc
 	inst.saved = sampleDoc
-	// The scene shows the side panel's outline — the heading tree, its
+	// The scene shows the outline — the heading tree, its
 	// indents and its disclosure controls — and the gallery stage is wide
 	// enough to earn it. Left fully expanded, which is the state a reader
 	// first meets.
-	inst.showSide, inst.sideView = true, sideOutline
+	inst.showOutline = true
 	// The stage's width: no window reports one here, and the bar drops what
 	// does not fit.
 	inst.winW = galleryStageW
@@ -134,8 +133,8 @@ func mdTourRender(ids *c.WidgetIdStack, state any) {
 //
 // It deliberately does not reuse renderBody. The gallery's interactive driver
 // wraps each demo in an unbounded scroll area with no CentralPanel region, and
-// egui side panels size against a CentralPanel — inside a bare scroll area
-// they collapse to a sliver and clip their contents. The tour's driver bounds
+// the window's panels and its dock size against one — inside a bare scroll
+// area they collapse to a sliver and clip their contents. The tour's driver bounds
 // its rect and would hide that entirely, so the panels would look correct in
 // every screenshot and be broken in the gallery. A pinned-width column beside
 // an unconstrained one behaves in both.

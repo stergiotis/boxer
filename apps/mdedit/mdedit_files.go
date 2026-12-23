@@ -49,6 +49,8 @@ const (
 	// its own frame; filesMountMinPx is the least it takes in a narrow panel.
 	filesMountSlackPx = float32(8)
 	filesMountMinPx   = float32(80)
+	// filesRefreshPx is what it leaves for the Refresh button beside it.
+	filesRefreshPx = float32(100)
 
 	// filesConnectTimeout bounds the lazy connect and the mount listing.
 	filesConnectTimeout = 15 * time.Second
@@ -56,6 +58,8 @@ const (
 
 const (
 	tipFiles = "Browse the lading snapshot store (boxer fs snapshot) and load a file into the editor. Read-only: the source is a pinned snapshot, so a loaded document is not bound to any file — Save as gives it one."
+
+	tipFilesRefresh = "Read the list of folders and their latest snapshots again."
 
 	tipFilesMount = "Which mount to browse, at its latest snapshot. Names come from the mount policy; unnamed mounts show their id."
 
@@ -113,10 +117,10 @@ func (inst *App) renderFiles() {
 		// The hint, not a modal: the pane explains itself and the app is
 		// otherwise unaffected.
 		inst.board().Check(sourceStore, cerr, problems.Problem{Code: codeStoreUnreachable, Anchor: anchorFiles,
-			Message: "The snapshot store could not be reached, so the Files view lists nothing. Check CLICKHOUSE_ENDPOINT and press Retry."})
+			Message: "The snapshot store is not available."})
 		inst.renderFilesBadge()
 		renderEmptyState(icons.PhFolderDashed, "No snapshot store",
-			"Set CLICKHOUSE_ENDPOINT to a server with a lading store, and take a snapshot with `boxer fs snapshot <dir> --mount …`.")
+			"This desktop has no store for copies of folders, or it did not answer. Retry asks again. The help (F1) says how one is set up; writing and saving need none.")
 		if c.Button(inst.ids.PrepareStr("files-retry"), c.Atoms().Text("Retry").Keep()).
 			Small().SendResp().HasPrimaryClicked() {
 			f.conn.Invalidate()
@@ -158,15 +162,20 @@ func (inst *App) renderFiles() {
 	inst.board().Clear(sourceMounts)
 	if len(rows) == 0 {
 		renderEmptyState(icons.PhFolderDashed, "No snapshots yet",
-			"Take one with `boxer fs snapshot <dir> --mount …`, or export an artefact from chat.")
+			"A snapshot is a stored copy of a folder. Exporting from a chat makes one; the help (F1) says how to take one of a folder.")
+		inst.renderFilesRefresh()
 		return
 	}
 
-	row := inst.pickMount(rows)
+	var row mountRow
+	for range c.Horizontal().KeepIter() {
+		row = inst.pickMount(rows)
+		inst.renderFilesRefresh()
+	}
 	snap, ok := row.latest()
 	if !ok {
 		renderEmptyState(icons.PhFolderDashed, "No complete snapshot",
-			"The mount has no snapshot that finished writing; one still being written is not listed.")
+			"No snapshot of it has finished writing. One still being written is not listed.")
 		return
 	}
 	fsys, verr := sc.view(row.id, snap.Snap)
@@ -221,6 +230,15 @@ func (inst *App) renderFiles() {
 	}
 }
 
+// renderFilesRefresh is the way to a snapshot taken since the list was read:
+// the lane keeps its first answer until it is invalidated.
+func (inst *App) renderFilesRefresh() {
+	if c.Button(inst.ids.PrepareStr("files-refresh"), c.Atoms().Text("Refresh").Keep()).
+		Small().HoverText(tipFilesRefresh).SendResp().HasPrimaryClicked() {
+		inst.files.mounts.Invalidate()
+	}
+}
+
 // pickMount renders the mount picker and resolves the pinned selection
 // against the current rows: the picked mount when it still exists, else the
 // first.
@@ -242,7 +260,7 @@ func (inst *App) pickMount(rows []mountRow) (row mountRow) {
 		for range c.ComboBox(inst.ids.PrepareStr("files-mount"),
 			c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(row.label()).Keep()).
-			Width(max(inst.sideInnerWidth()-filesMountSlackPx, filesMountMinPx)).Truncate().
+			Width(max(inst.filesInnerWidth()-filesMountSlackPx-filesRefreshPx, filesMountMinPx)).Truncate().
 			KeepIter() {
 			for i := range rows {
 				clicked := c.Button(inst.ids.PrepareStr("fm-"+fmt.Sprintf("%016x", rows[i].id.Value())),

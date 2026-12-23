@@ -962,6 +962,15 @@ that decide whether they may, and the neighbouring ones:
 - **The file is watched before it is read**, and its events are filed in the
   follow's own state from the start, so a change made during the open is seen.
 
+### 2026-12-23 — the panes are a dock after all
+
+ADR-0437 (proposed) §SD7 makes the source, the preview, the outline and the
+files tabs of one dock, against the first of the alternatives above and in
+place of the side panel of 2026-10-28. The objection was to tabs that hide
+the source or the preview; they stand side by side as two leaves. What the
+fixed shares were for, a pane that recovers when a small window grows, the
+dock does by itself, since it keeps each divider as a share.
+
 ## References
 
 - [ADR-0176](./0176-native-tree-widget.md) — the tree widget the outline

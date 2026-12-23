@@ -43,6 +43,11 @@ func (inst *App) renderBlocks() {
 	// Find's matches, painted by the open block (the rendered ones paint
 	// nothing); the slice is rebuilt only when the match list moves.
 	inst.blocks.SetMatches(inst.blockMatches(), inst.find.idx)
+	if inst.pendingCaretOk && inst.pendingCaret == (caretRequest{}) {
+		// caretToTop: the widget shows a new document from its top with
+		// nothing open, and a block nobody clicked stays closed.
+		inst.pendingCaretOk = false
+	}
 	if inst.pendingCaretOk {
 		// A jump from the outline or from find: the widget opens the block
 		// holding the offset. Focus is the requester's call, as it is for the

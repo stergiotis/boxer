@@ -10,42 +10,45 @@ package mdedit
 // rebind is invisible to the editor's own undo (ADR-0178 M3's standing
 // caveat), so a change the reader has not looked at must not be one. The
 // proposal lands in a bottom pane rendered as markdown beside the live
-// preview, and Apply splices it over exactly the span it names — refusing
+// preview, and Accept splices it over exactly the span it names — greyed
 // when the buffer has moved since, because a splice computed against one
-// buffer must not land on another. Discard and Copy are the other two
-// verdicts.
+// buffer must not land on another. Reject and Copy are the other two answers.
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
+	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
 
 const (
 	// proposalPaneFrac is the pane's share of the window height, with a
 	// fallback for the frames before the window probe reports. Derived every
-	// frame, the app's standing rule for pane sizes (see sourceSplitFrac).
-	proposalPaneFrac       = float32(0.32)
-	proposalPaneFallbackPx = float32(260)
-	proposalPaneMinPx      = float32(160)
+	// frame: egui's resizable panel keeps the size a small window squeezed it
+	// to.
+	proposalPaneFrac       = float32(0.42)
+	proposalPaneFallbackPx = float32(300)
+	proposalPaneMinPx      = float32(240)
 )
 
 const (
-	tipProposalApply = "Replace the text the proposal names with it. Refused if the buffer changed since it was proposed. A rebind from outside the editor — not an edit its undo describes."
+	tipProposalCopy = "Copy the suggested text to the clipboard. The question stays open."
 
-	tipProposalDiscard = "Drop the proposal. The buffer is untouched."
-
-	tipProposalCopy = "Copy the proposed text to the clipboard, leaving the buffer and its dirty marker alone."
+	whyProposalStale = "The document changed since this was suggested, so it no longer fits. Copy it, or reject it."
 )
 
-var (
-	atomsProposalApply   = c.Atoms().Text("Apply").Keep()
-	atomsProposalDiscard = c.Atoms().Text("Discard").Keep()
-	atomsProposalCopy    = c.Atoms().Text("Copy").Keep()
+// The options of the question, as decision.Result names them.
+const (
+	proposalAccept = "accept"
+	proposalReject = "reject"
+	proposalCopy   = "copy"
 )
 
 // The verdicts get_proposal reports for the last proposal.
@@ -59,9 +62,9 @@ const (
 type proposal struct {
 	title   string
 	content string
-	// writer and reason are who proposed it and why, as the call named
-	// them (app.OperationCall).
-	writer string
+	// reason is why it was proposed, as the call named it
+	// (app.OperationCall). Who proposed it is the trail's to say: the call
+	// names a task by its id, which means nothing to a writer.
 	reason string
 }
 
@@ -131,7 +134,7 @@ func (inst *App) offerProposal(p proposal, start, stop int) {
 	x.pending = &p
 	x.reqSrc, x.reqStart, x.reqStop = inst.src, start, stop
 	x.resDoc, x.resDocSrc = nil, ""
-	inst.setStatus("proposed: " + p.title)
+	inst.setStatus("suggested: " + p.title)
 }
 
 // ensureProposalDoc parses the proposal for preview, text-keyed like the main
@@ -149,80 +152,110 @@ func (inst *App) ensureProposalDoc() {
 	x.resDocSrc = x.pending.content
 }
 
-// renderProposalPane draws the verdict pane: header (what is proposed, by
-// whom, the verdict buttons), then the proposal rendered as markdown —
-// beside the live preview, which is the comparison Apply is judged on.
-// Callers own the enclosing panel.
+// renderProposalPane asks the question a proposal puts to the person: what is
+// suggested and why, what accepting does, the answers, then the suggested
+// text rendered, beside the live preview it is judged against. Callers own
+// the enclosing panel.
 func (inst *App) renderProposalPane() {
 	x := &inst.prop
 	if x.pending == nil {
 		return
 	}
-
-	for range c.HorizontalTop().KeepIter() {
-		c.Label(x.pending.title).Selectable(false).Send()
-		c.Label(inst.proposalSummaryLine()).Selectable(false).Send()
-
-		apply, discard, copyRes := false, false, false
-		for range c.HoverText(tipProposalApply).KeepIter() {
-			apply = c.Button(inst.ids.PrepareStr("proposal-apply"), atomsProposalApply).
-				SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipProposalCopy).KeepIter() {
-			copyRes = c.Button(inst.ids.PrepareStr("proposal-copy"), atomsProposalCopy).
-				SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipProposalDiscard).KeepIter() {
-			discard = c.Button(inst.ids.PrepareStr("proposal-discard"), atomsProposalDiscard).
-				SendResp().HasPrimaryClicked()
-		}
-		switch {
-		case apply:
-			inst.applyProposal()
-		case discard:
-			inst.discardProposal()
-		case copyRes && !inst.exportInFlight():
+	inst.ensureProposalDoc()
+	res := decision.Render(inst.proposalQuestion())
+	switch res.Chosen {
+	case proposalAccept:
+		inst.applyProposal()
+	case proposalReject:
+		inst.discardProposal()
+	case proposalCopy:
+		if !inst.exportInFlight() {
 			// A proposal arrives through the catalog, which agents drive:
 			// the model's text until the person applies it.
-			inst.copyToClipboard("the proposal", x.pending.content, agentrun.Label{Level: agentrun.LevelOwnModel}, false)
+			inst.copyToClipboard("the suggested text", x.pending.content, agentrun.Label{Level: agentrun.LevelOwnModel}, false)
 		}
-	}
-	if x.pending == nil {
-		return
-	}
-
-	inst.ensureProposalDoc()
-	for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-		// Its own scope key: the main preview renders the same widget kinds
-		// in the same window.
-		markdown.Render(markdown.Input{Ids: inst.ids, ScopeKey: "proposal-preview", Doc: x.resDoc})
 	}
 }
 
-// proposalSummaryLine is the pane header's provenance readout: who proposed
-// it, what it replaces, and the reason the call gave.
-func (inst *App) proposalSummaryLine() (s string) {
+// proposalQuestion is the waiting proposal as a decision (ADR-0404 §SD3).
+func (inst *App) proposalQuestion() (in decision.Input) {
 	x := &inst.prop
-	var b strings.Builder
-	b.WriteString("from ")
-	b.WriteString(x.pending.writer)
-	b.WriteString(" · ")
-	switch {
-	case x.reqStart == 0 && x.reqStop == len(x.reqSrc):
-		b.WriteString("replaces the document")
-	case x.reqStart == x.reqStop:
-		b.WriteString("inserts at byte ")
-		b.WriteString(itoa(x.reqStart))
-	default:
-		b.WriteString("replaces ")
-		b.WriteString(itoa(x.reqStop - x.reqStart))
-		b.WriteString(" bytes")
+	in = decision.Input{
+		Ids: inst.ids, ScopeKey: "proposal", Origin: decision.OriginRequest, Unframed: true,
+		Title:   "An agent suggests: " + x.pending.title,
+		Follows: []string{"Accept " + spanDeed(x.reqSrc, x.reqStart, x.reqStop, x.pending.content) + " " + inst.proposalUndo() + " Reject leaves the document as it is."},
+		Options: []decision.Option{
+			{Key: proposalAccept, Label: "Accept", Icon: icons.PhCheck, Role: decision.RoleAffirm},
+			{Key: proposalReject, Label: "Reject", Role: decision.RoleDecline},
+			{Key: proposalCopy, Label: "Copy", Tooltip: tipProposalCopy, Role: decision.RoleOther},
+		},
+		Detail: func() {
+			for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
+				// Its own scope key: the main preview renders the same
+				// widget kinds in the same window.
+				res := markdown.Render(markdown.Input{Ids: inst.ids, ScopeKey: "proposal-preview", Doc: x.resDoc, LinkClaims: applink.Claimed, LinkHover: inst.linkHover})
+				for _, l := range res.Links {
+					inst.followLink(l.URL)
+				}
+			}
+		},
 	}
 	if x.pending.reason != "" {
-		b.WriteString(" · ")
-		b.WriteString(x.pending.reason)
+		// Its words, not the window's.
+		in.Subject = "“" + x.pending.reason + "”"
 	}
-	return b.String()
+	if x.pending.content == "" {
+		in.Detail = nil
+	}
+	if inst.src != x.reqSrc {
+		in.Options[0].Disabled, in.Options[0].Why = true, whyProposalStale
+	}
+	return
+}
+
+// proposalInField says that accepting goes through the source pane's field,
+// whose undo then describes it. The field has no splice of nothing, so a
+// removal goes the other way.
+func (inst *App) proposalInField() bool {
+	return inst.editorVisible() && inst.prop.pending.content != ""
+}
+
+func (inst *App) proposalUndo() string {
+	if inst.proposalInField() {
+		return "Ctrl+Z in the source takes it back."
+	}
+	return "Undo does not take it back."
+}
+
+// spanDeed says what putting content in place of src[start:stop] does, in the
+// lines a writer counts.
+func spanDeed(src string, start, stop int, content string) string {
+	verb, tail := "replaces", " with the text below."
+	if content == "" {
+		verb, tail = "removes", "."
+	}
+	if start == stop {
+		return "adds the text below at line " + itoa(lineOf(src, start)) + "."
+	}
+	if start == 0 && stop == len(src) {
+		return verb + " the whole document" + tail
+	}
+	from, to := lineOf(src, start), lineOf(src, stop-1)
+	if from == to {
+		if !wholeLines(src, start, stop) {
+			return verb + " part of line " + itoa(from) + tail
+		}
+		return verb + " line " + itoa(from) + tail
+	}
+	return verb + " lines " + itoa(from) + " to " + itoa(to) + tail
+}
+
+// lineOf is the line off is on, counted from 1.
+func lineOf(src string, off int) int { return 1 + strings.Count(src[:off], "\n") }
+
+// wholeLines says src[start:stop] begins and ends at line ends.
+func wholeLines(src string, start, stop int) bool {
+	return (start == 0 || src[start-1] == '\n') && (stop == len(src) || src[stop] == '\n' || src[stop-1] == '\n')
 }
 
 // spliceResult replaces src[start:stop] with content — Apply's one pure step.
@@ -243,13 +276,17 @@ func (inst *App) applyProposal() {
 	}
 	if inst.src != x.reqSrc {
 		inst.fail(sourceProposal, problems.Problem{Code: codeProposalStale, Severity: problems.SeverityWarning,
-			Message: "The proposal was not applied: the document changed since it was made. Copy it or discard it instead."})
+			Message: "The suggestion was not put in the document, which changed since it was made. Copy it or reject it instead."})
 		return
 	}
-	title := x.pending.title
-	if inst.rebindBuffer(spliceResult(inst.src, x.reqStart, x.reqStop, x.pending.content)) {
-		inst.setStatus("applied: " + title)
+	if inst.proposalInField() {
+		lo := mdline.ByteToChar(inst.src, x.reqStart)
+		inst.srcEdit = sourceEdit{src: inst.src, lo: lo, hi: mdline.ByteToChar(inst.src, x.reqStop),
+			text: x.pending.content, caret: lo + utf8.RuneCountInString(x.pending.content)}
+	} else {
+		inst.rebindBuffer(spliceResult(inst.src, x.reqStart, x.reqStop, x.pending.content))
 	}
+	inst.setStatus("accepted: " + x.pending.title)
 	inst.closeProposal(outcomeApplied)
 }
 

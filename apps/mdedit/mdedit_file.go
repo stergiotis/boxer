@@ -505,9 +505,7 @@ func (inst *App) replaceDocument(d newDocument) {
 	inst.cancelSnapshotLoad()
 	inst.rebindBuffer(d.text)
 	inst.saved = d.text
-	// The caret has nowhere meaningful to be in a document the reader has
-	// not seen; the top is where they will start reading.
-	inst.requestCaret(0, 0, false)
+	inst.caretToTop()
 	inst.readName, inst.readFromSnapshot = d.name, d.snapshot != nil
 	inst.nbHand.name = ""
 	inst.snapRef = d.snapshot

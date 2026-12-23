@@ -11,7 +11,7 @@ title: Operating mdedit as an agent
 
 mdedit holds no model grant of its own. An agent reaches the window through
 its operations catalog under a task grant the person approved, reads the
-document, and proposes a replacement that the person applies or discards
+document, and proposes a replacement that the person accepts or rejects
 (ADR-0269, ADR-0318). Nothing an agent does through the catalog changes the
 buffer by itself. The catalog has three operations of its own,
 `get_document`, `propose_edit` and `get_proposal`, over two resources,
@@ -94,25 +94,28 @@ phase and every declared edge. The phases:
 A gesture that is cancelled or fails returns to the phase it interrupted;
 a failure is on the window's problem list, which the status line shows. Typing moves `clean` or `following` to
 `modified`; a completed copy or save moves it back. A proposal an agent
-makes does not move the phase until the person applies it, which is an
+makes does not move the phase until the person accepts it, which is an
 edit like any other.
 
 ## What the person sees
 
 The proposal opens a pane along the bottom of the window with the title,
-a provenance line (who proposed it, what it replaces, the reason the call
-gave) and the replacement rendered as markdown beside the live preview.
-Three buttons decide it:
+the reason the call gave in quotes, the lines it replaces, and the
+replacement rendered as markdown beside the live preview. A title and a
+reason written for the document's writer are the ones that help here.
+Three buttons answer it:
 
-- **Apply** splices the replacement over the span. It is refused if the
-  buffer changed since the proposal was made (the problem list says so);
-  the person copies or discards instead. An apply is a rebind from outside
-  the editor, so the editor's own undo does not describe it.
-- **Discard** drops the proposal and leaves the buffer untouched.
+- **Accept** splices the replacement over the span (`applied` in
+  `get_proposal`). It is greyed if the document changed since the proposal
+  was made; the person copies or rejects instead. While the source pane is
+  on screen, Ctrl+Z in it takes an accepted replacement back; in Read and
+  Blocks, and for a removal, undo does not describe it.
+- **Reject** drops the proposal and leaves the document untouched
+  (`discarded`).
 - **Copy** puts the proposed text on the clipboard, labelled as model
-  output, and leaves the buffer and its modified marker alone.
+  output, and leaves the question open.
 
-Apply and Discard are the only ways a proposal reaches or leaves the
+Accept and Reject are the only ways a proposal reaches or leaves the
 document; there is no operation that applies one.
 
 ## Send to play

@@ -54,7 +54,7 @@ const (
 	codeFolderUnlisted      = "folder_unlisted"
 	codeSnapshotNotViewable = "snapshot_not_viewable"
 
-	// anchorFiles is the side panel's Files view.
+	// anchorFiles is the Files view.
 	anchorFiles = "files"
 )
 

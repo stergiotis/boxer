@@ -70,29 +70,9 @@ const (
 	// token — the persist service rejects dotted keys.
 	docKey = "document"
 
-	// sourceSplitFrac is the share of the window the source pane takes, and
-	// windowFallbackWidthPx stands in for one frame before the window probe
-	// reports.
-	//
-	// The split is recomputed from the measured window every frame and applied
-	// with ExactSize, rather than left to egui's resizable side panel. A
-	// SidePanel keeps its width in retained state and CLAMPS that state when
-	// the window shrinks — destructively. `DefaultSize` only seeds the first
-	// frame, so once a narrow window has squeezed the panel down, widening the
-	// window again leaves the source pane stuck at its clamped width, a ribbon
-	// a few characters wide beside a preview that took everything. Deriving
-	// the width instead means every resize lands somewhere sane and nothing
-	// can get stuck.
-	//
-	// The cost is the drag handle: a pinned panel is not user-resizable. A
-	// split the reader can drag would need its own retained fraction and a
-	// splitter widget, which is a bigger thing than this fix.
-	sourceSplitFrac       = float32(0.46)
+	// windowFallbackWidthPx stands in for the window's width in the frame
+	// before its probe reports.
 	windowFallbackWidthPx = float32(1100)
-
-	// sourceMinWidthPx keeps the source pane usable in a narrow window, down
-	// to the point where an even split is all that is left to give.
-	sourceMinWidthPx = float32(220)
 
 	// autosaveEvery throttles the persist. The buffer changes on every
 	// keystroke and the store is reached over the bus, so persisting per edit
@@ -273,14 +253,16 @@ type App struct {
 	pendingLocation   string
 	pendingLocationOk bool
 
-	// showSide is the reader's toggle for the side panel and sideView the
-	// tab it shows (mdedit_side.go). The panel also needs the window to be
-	// wide enough — see App.sideVisible.
-	showSide bool
-	sideView sideViewE
-	// sidePaneW is the panel's measured content width, which the views fit
-	// their widest controls to.
-	sidePaneW float32
+	// showOutline and showFiles are the views the person has open beside the
+	// text (mdedit_side.go); filesPaneW is the files view's measured width,
+	// which its picker is fitted to.
+	showOutline, showFiles bool
+	filesPaneW             float32
+	// previewPaneW is the preview's measured width.
+	previewPaneW float32
+	// previewShare and sideShare are where the person dragged the dividers,
+	// 0 while they stand where they were declared.
+	previewShare, sideShare float32
 
 	// viewMode is which panes render — see viewModeE. Session-scoped: a fresh
 	// window opens in the split.
@@ -301,7 +283,7 @@ type App struct {
 	paneH float32
 
 	// winW / winH are the window's inner size, from a probe taken before the
-	// panels claim it. The width drives the source/preview split, the height
+	// panels claim it. The width drives what the bar has room for, the height
 	// the proposal pane.
 	winW float32
 	winH float32
@@ -405,7 +387,7 @@ type App struct {
 	// document is one (mdedit_notebook.go).
 	notebook notebookState
 
-	// files is the side panel's files view state (mdedit_files.go).
+	// files is the files view's state (mdedit_files.go).
 	files filesState
 
 	// stats is the word / character / reading-time readout, recomputed with
@@ -421,6 +403,11 @@ type App struct {
 	// editorFieldId is the source TextEdit's widget id from the last frame,
 	// the handle its captured keys are read back under (mdedit_keys.go).
 	editorFieldId uint64
+
+	// sourceId is that id, derived once. Split draws the field in a side
+	// panel and Source in the central one, under different id scopes; the
+	// field keeps its caret and its undo by id, so both use this one.
+	sourceId uint64
 
 	// blocks is the block editor the Blocks mode hosts (mdedit_blocks.go),
 	// built on first use.
@@ -438,9 +425,8 @@ type App struct {
 	pendingCaretOk bool
 
 	// numberAction is the outline's stashed numbering gesture, applied at the
-	// top of the NEXT frame — the outline renders after the source pane, so a
-	// rebind issued from its buttons would miss the frame's databinding
-	// override (see mdedit_number.go).
+	// top of the NEXT frame, before anything is derived from the buffer it
+	// rewrites (see mdedit_number.go).
 	numberAction numberActionE
 
 	// status is the one-line report under the action bar: the outcome of
@@ -542,6 +528,14 @@ type caretRequest struct {
 func (inst *App) requestCaret(start, stop int, focus bool) {
 	inst.pendingCaret = caretRequest{Start: start, Stop: stop, Focus: focus}
 	inst.pendingCaretOk = true
+}
+
+// caretToTop puts the caret where a reader starts in a document they have not
+// seen. A field nobody has been in reports its caret at the end of its text,
+// which would take the preview and the outline to the last section.
+func (inst *App) caretToTop() {
+	inst.cursor = 0
+	inst.requestCaret(0, 0, false)
 }
 
 var _ app.AppI = (*App)(nil)
@@ -647,6 +641,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 func (inst *App) adoptDocument(text string, name string) {
 	inst.store = nil
 	inst.src = text
+	inst.caretToTop()
 	inst.cancelSnapshotLoad()
 	inst.setSnapshotImages(nil)
 	inst.snapRef = nil
@@ -747,8 +742,8 @@ func (inst *App) renderBody() {
 	inst.trackCaretSection()
 	inst.autosave()
 
-	// Probe the window before anything claims it, so the split below is a
-	// share of the whole rather than of whatever is left.
+	// Probe the window before anything claims it, so the bar and the proposal
+	// pane are fitted to the whole rather than to whatever is left.
 	if w, h, ok := c.CapturePaneSize(inst.paneProbeSeq("window")); ok && w > 0 {
 		inst.winW = w
 		if h > 0 {
@@ -770,8 +765,8 @@ func (inst *App) renderBody() {
 	// them.
 	inst.refreshDerived()
 
-	// The proposal pane spans the window bottom, declared before the side
-	// panels for two reasons: full width (a rendered proposal wants room),
+	// The proposal pane spans the window bottom, declared before the dock
+	// for two reasons: full width (a rendered proposal wants room),
 	// and ORDER — an Apply click in it rebinds the buffer, and the rebind's
 	// databinding override only lands if the editor's emit comes after it in
 	// the same frame.
@@ -782,49 +777,8 @@ func (inst *App) renderBody() {
 		}
 	}
 
-	// Panels must be declared before the central region claims what is left.
-	// renderSource owns its own scroll area so its pane probe measures the
-	// panel rather than the scrolled content.
-	//
-	// Each view mode only ever SKIPS panels and lets the central region absorb
-	// what they released — no width math changes per mode, because every pane
-	// derives from the measured window each frame rather than retaining a
-	// size, which is what makes mode switching safe (see sourceSplitFrac).
-	if inst.viewMode == viewSplit {
-		for range c.PanelLeftInside(inst.ids.PrepareStr("sourcepane")).
-			ExactSize(inst.sourceWidth()).KeepIter() {
-			inst.renderSource()
-		}
-	}
-	// The side panel is declared before the central region too, so an
-	// outline click can still reach the preview in the same frame. It stays
-	// in every mode — in the source-only one the outline still navigates the
-	// caret.
-	if inst.sideVisible() {
-		for range c.PanelRightInside(inst.ids.PrepareStr("sidepane")).
-			ExactSize(inst.sideWidth()).KeepIter() {
-			inst.renderSide()
-		}
-	}
 	for range c.PanelCentralInside().KeepIter() {
-		if inst.viewMode == viewBlocks {
-			inst.renderBlocks()
-			continue
-		}
-		if !inst.previewVisible() {
-			// Source-only: the editor takes the central region and with it the
-			// full remainder. renderSource is pane-agnostic — it probes
-			// whatever pane it renders in.
-			inst.renderSource()
-			continue
-		}
-		// Hscroll for the same reason as the source pane: markdown holds
-		// things that do not wrap — a wide table, a long fenced line — and an
-		// unscrollable horizontal axis would push their width back out into
-		// the window's minimum instead of scrolling them.
-		for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-			inst.renderPreview()
-		}
+		inst.renderDock()
 	}
 }
 
@@ -945,21 +899,6 @@ func (inst *App) ensureHighlight() {
 	inst.hlStyled, inst.hlStyledOk = codeview.BuildStyledSections(secs)
 }
 
-// sourceWidth is the source pane's width for this frame: a fixed share of the
-// measured window, floored so a narrow window still leaves something to write
-// in, and never more than half of what there is to divide.
-func (inst *App) sourceWidth() (px float32) {
-	winW := inst.winW
-	if winW <= 0 {
-		winW = windowFallbackWidthPx
-	}
-	px = winW * sourceSplitFrac
-	if px < sourceMinWidthPx {
-		px = min(sourceMinWidthPx, winW*0.5)
-	}
-	return
-}
-
 // paneProbeSeq is the r21 slot for the editor's pane probe. Never
 // CaptureAvailableSize: that register is one process-wide scalar that the
 // frame's last capture wins, so anything else on screen that probes would size
@@ -997,6 +936,9 @@ func (inst *App) measureRowHeight() {
 // scrolled content instead.
 func (inst *App) renderSource() {
 	inst.measureRowHeight()
+	if inst.sourceId == 0 {
+		inst.sourceId = inst.ids.PrepareStr("editor").Derive()
+	}
 	// Last frame's captured keys, before the editor is emitted: a rebind they
 	// issue has to precede the emit to land in this frame's override.
 	inst.applyEditorKeys()
@@ -1038,12 +980,13 @@ func (inst *App) renderSource() {
 	// axis severs that path — the editor takes the width it is given and
 	// reports nothing upward.
 	for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-		b := c.TextEdit(inst.ids.PrepareStr("editor"), inst.src, true).
+		b := c.TextEdit(c.MakeAbsoluteIdHighEntropy(inst.sourceId), inst.src, true).
 			CodeEditor().
 			DesiredWidth(width).
 			DesiredRows(rows).
 			HintText(hintSource).
 			ReportCursor().
+			Frame(false). // the dock draws one around the pane
 			// The keyboard the pane answers for (mdedit_keys.go): Enter
 			// plainly, Tab, and the formatting letters only under the
 			// command modifier.
@@ -1104,8 +1047,12 @@ func (inst *App) renderPreview() {
 	if inst.renderNotebook() {
 		return
 	}
-	if inst.doc == nil {
-		c.Label("Nothing to preview yet.").Send()
+	if inst.doc == nil || strings.TrimSpace(inst.src) == "" {
+		where := "Write in the source pane, or open a file from the File menu."
+		if !inst.editorVisible() {
+			where = "Choose Split to write, or open a file from the File menu."
+		}
+		renderEmptyState(icons.PhBookOpen, "Nothing to read yet", where)
 		return
 	}
 	// markdown.Render opens its own scope under ScopeKey, so the preview and
@@ -1114,11 +1061,10 @@ func (inst *App) renderPreview() {
 	// every surface (ADR-0409); every other link stays a
 	// hyperlink.
 	in := markdown.Input{Ids: inst.ids, ScopeKey: "preview", Doc: inst.doc, LinkClaims: applink.Claimed, LinkHover: inst.linkHover}
-	if inst.viewMode == viewRead {
-		// The reading mode owns the whole window, so the design system's
-		// column fits; Split's preview pane may be narrower than it, and an
-		// oversized centred column would overflow the pane's left edge.
-		in.Measure = markdown.ReadingMeasure()
+	if m := markdown.ReadingMeasure(); inst.viewMode == viewRead && (inst.previewPaneW <= 0 || inst.previewPaneW >= m) {
+		// The design system's column, where the pane has room for it: a
+		// centred column wider than its pane loses its left edge.
+		in.Measure = m
 	}
 	if slug, changed := inst.takeScrollTarget(); changed {
 		in.ScrollToSection = slug
@@ -1484,6 +1430,7 @@ func (inst *App) applyRestore() {
 		// Nothing was kept: the store is this window's to write.
 	case untouched:
 		inst.rebindBuffer(text)
+		inst.caretToTop()
 		inst.saved = text
 		inst.persistedSrc = text
 	case text == "" || text == inst.src:

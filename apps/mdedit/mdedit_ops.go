@@ -102,7 +102,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			return readDocument(sn), nil
 		})
 	appops.Command(s, app.OperationSpec{Name: opProposeEdit, Version: 1,
-		Summary: "propose replacing a span of the document; the person reviews it and applies or discards it",
+		Summary: "propose replacing a span of the document; the person reviews it and accepts or rejects it",
 		Effect:  app.OperationEffectView, Reads: []string{resDocument}, Writes: []string{resProposal}, Agents: true,
 		Follows: []string{"the proposal pane opens; a proposal still waiting is superseded"},
 		Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance},
@@ -111,7 +111,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err != nil {
 				return
 			}
-			inst.offerProposal(proposal{title: in.Title, content: in.Replacement, writer: call.Writer, reason: call.Reason}, in.Start, in.Stop)
+			inst.offerProposal(proposal{title: in.Title, content: in.Replacement, reason: call.Reason}, in.Start, in.Stop)
 			return
 		})
 	appops.Query(s, app.OperationSpec{Name: opGetProposal, Version: 1, Summary: "read whether a proposal is waiting and what became of the last one",

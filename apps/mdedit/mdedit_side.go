@@ -1,102 +1,206 @@
 package mdedit
 
 import (
+	"strconv"
+
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/mdoutline"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
-// sideViewE is which view the side panel shows. One panel with a tab strip
-// rather than a column per view: the views compete for the same width
-// beside the preview, and a toggle per view read as a setting rather than as
-// a place to go.
-type sideViewE uint8
+// The window's body is a dock (ADR-0437 §SD7): the text, in Split the preview
+// beside it, and the outline and the files as tabs the person opens, drags
+// and closes. The text's tab is always there and shows whatever the mode
+// edits or reads, so a change of mode moves nothing else.
 
+// The tabs of the window's dock.
 const (
-	sideOutline sideViewE = iota
-	sideFiles
+	tabText uint64 = iota + 1
+	tabPreview
+	tabOutline
+	tabFiles
+	tabEnd
 )
 
+// What the text keeps beside the preview, and the two of them beside a side
+// view, until the person drags the divider.
 const (
-	// sidePanelFrac is the panel's share of the window, taken from the
-	// preview rather than from the source — the source pane's width is what
-	// the writer is working in. One share for every view, so switching tabs
-	// does not move the panes beside it.
-	sidePanelFrac = float32(0.24)
-
-	// sidePanelMinWindowPx is the width below which the panel hides itself. A
-	// fixed share of a narrow window is a column too thin to read a heading
-	// in, and it would take that width from the two panes that are doing the
-	// work. Hiding is not a failure mode here; it is the honest answer to
-	// "there is no room".
-	sidePanelMinWindowPx = float32(760)
+	dockPreviewShare = float32(0.5)
+	dockSideShare    = float32(0.7)
 )
 
-// sideVisible reports whether the panel renders this frame: the reader has
-// it switched on AND the window is wide enough to give it a share.
-func (inst *App) sideVisible() (yes bool) { return inst.showSide && inst.sideFits() }
-
-// sideFits says the window is wide enough to spare the panel.
-func (inst *App) sideFits() (yes bool) {
-	winW := inst.winW
-	if winW <= 0 {
-		winW = windowFallbackWidthPx
-	}
-	return winW >= sidePanelMinWindowPx
+// sideViews are the views beside the text, in the order their tabs stand.
+var sideViews = []struct {
+	tab             uint64
+	key, title, tip string
+}{
+	{tabOutline, "outline", "Outline", tipOutline},
+	{tabFiles, "files", "Files", tipFiles},
 }
 
-// sideWidth is the panel's width for this frame, derived every frame for the
-// reason the source split is: a retained panel width clamps destructively and
-// never recovers.
-func (inst *App) sideWidth() (px float32) {
-	winW := inst.winW
-	if winW <= 0 {
-		winW = windowFallbackWidthPx
+// sideOpen is where the open flag of one of [sideViews] is.
+func (inst *App) sideOpen(tab uint64) *bool {
+	if tab == tabFiles {
+		return &inst.showFiles
 	}
-	return winW * sidePanelFrac
+	return &inst.showOutline
 }
 
-// sideInnerWidth is the width the panel's content has: the measurement once
-// it lands, the panel's share less its margins before.
-func (inst *App) sideInnerWidth() (px float32) {
-	if inst.sidePaneW > 0 {
-		return inst.sidePaneW
-	}
-	return inst.sideWidth() - 2*styletokens.PaddingOuter(styletokens.ActiveDensity())
-}
-
-// renderSide draws the panel: the tab strip, then the chosen view. The
-// outline tab names its count, so the strip says what the tab would show.
-// Callers own the enclosing panel.
-func (inst *App) renderSide() {
-	if w, _, ok := c.CapturePaneSize(inst.paneProbeSeq("side-pane")); ok && w > 0 {
-		inst.sidePaneW = w
-	}
-	var headings []markdown.HeadingInfo
-	if inst.doc != nil {
-		headings = inst.doc.Headings()
-	}
-	selector.Segmented(inst.ids, "side-tabs", &inst.sideView).
-		Style(selector.StyleSelectable).
-		Gap(styletokens.GapInline(styletokens.ActiveDensity())).
-		OptionIcon(sideOutline, icons.PhListBullets, outlineSummary(headings), tipOutline).
-		OptionIcon(sideFiles, icons.PhFolders, "Files", tipFiles).
-		SendResp()
-	c.Separator().Send()
-	switch inst.sideView {
-	case sideFiles:
-		inst.renderFiles()
-	default:
-		if mdoutline.Count(headings) == 0 {
-			renderEmptyState(icons.PhListBullets, "No headings yet",
-				"A line starting with # is a heading; the outline lists them, nested by level.")
-			return
+// renderDock is everything between the bar and the status row.
+func (inst *App) renderDock() {
+	inst.keepShares()
+	marks := inst.dockMarks()
+	for dock := range c.DockArea(inst.ids.PrepareStr("dock")) {
+		// Declared whole, open or not, so that a view that opens has a place
+		// to go to (ADR-0404 §SD8).
+		root := dock.InitRoot(tabText)
+		_ = dock.Split(root, c.DockRight, shareOr(inst.sideShare, dockSideShare), tabOutline, tabFiles)
+		_ = dock.Split(root, c.DockRight, shareOr(inst.previewShare, dockPreviewShare), tabPreview)
+		dock.HideTabBarWhenAlone(tabText)
+		dock.HideTabBarWhenAlone(tabPreview)
+		// Every body scrolls itself. The side views come before the text:
+		// what a click in them asks of it is then done in the same frame.
+		for _, v := range sideViews {
+			open := inst.sideOpen(v.tab)
+			if *open && dock.CloseRequested(v.tab) {
+				*open = false
+			}
+			if !*open {
+				continue
+			}
+			title := v.title
+			if v.tab == tabOutline {
+				title = outlineSummary(inst.headings())
+			}
+			dock.Closable(v.tab)
+			for range dock.TabNoScroll(v.tab, title) {
+				marks.Mark(v.tab)
+				if v.tab == tabFiles {
+					inst.renderFilesTab()
+				} else {
+					inst.renderOutlineTab()
+				}
+			}
 		}
-		inst.renderOutline()
+		for range dock.TabNoScroll(tabText, "Text") {
+			marks.Mark(tabText)
+			switch inst.viewMode {
+			case viewBlocks:
+				inst.renderBlocks()
+			case viewRead:
+				inst.renderPreviewPane()
+			default:
+				inst.renderSource()
+			}
+		}
+		if inst.viewMode == viewSplit {
+			for range dock.TabNoScroll(tabPreview, "Preview") {
+				marks.Mark(tabPreview)
+				inst.renderPreviewPane()
+			}
+		}
 	}
+}
+
+// dockMarks are the probes that say where each tab's body was drawn.
+func (inst *App) dockMarks() dockfront.Probes {
+	return dockfront.Probes{Scope: "mdedit-" + strconv.FormatUint(inst.paneProbeSeq("dock"), 16)}
+}
+
+// keepShares remembers where the person dragged the dividers. The dock drops
+// a divider with the tab beside it and makes it again as declared, so what is
+// declared is the share last seen.
+func (inst *App) keepShares() {
+	marks := inst.dockMarks()
+	var at [tabEnd]c.UiRectValue
+	for t := tabText; t < tabEnd; t++ {
+		at[t], _ = c.CurrentApplicationState.StateManager.GetUiRect(marks.Seq(t))
+	}
+	text, right := at[tabText], at[tabText]
+	if share, ok := dividerShare(text, text, at[tabPreview]); ok {
+		inst.previewShare = keepShare(inst.previewShare, dockPreviewShare, share)
+		right = at[tabPreview]
+	}
+	for _, v := range sideViews {
+		if share, ok := dividerShare(text, right, at[v.tab]); ok {
+			inst.sideShare = keepShare(inst.sideShare, dockSideShare, share)
+		}
+	}
+}
+
+// dividerShare is what the panes from left to right keep of the width they
+// have together with next, which stands right beside them at their height; not
+// ok for any other arrangement.
+func dividerShare(left, right, next c.UiRectValue) (share float32, ok bool) {
+	// Two margins and a divider between them, or a tab strip above one alone.
+	const near = 40
+	if left.MaxX <= left.MinX || next.MaxX <= next.MinX ||
+		next.MinX < right.MaxX || next.MinX > right.MaxX+near ||
+		max(left.MinY-next.MinY, next.MinY-left.MinY) > near {
+		return
+	}
+	// The rects are the bodies'; the panes reach a margin further, half of
+	// what is between two of them.
+	margin := (next.MinX - right.MaxX) / 2
+	return (right.MaxX + margin - left.MinX + margin) / (next.MaxX - left.MinX + 2*margin), true
+}
+
+// keepShare takes a share that differs from the one in use by more than a
+// rounding, so closing and opening does not creep.
+func keepShare(now, declared, seen float32) float32 {
+	if d := seen - shareOr(now, declared); d > -0.002 && d < 0.002 {
+		return now
+	}
+	return seen
+}
+
+func shareOr(share, declared float32) float32 {
+	if share <= 0 {
+		return declared
+	}
+	return share
+}
+
+// renderPreviewPane is the preview in its scroll area. It scrolls sideways
+// too: a wide table or a long fenced line does not wrap.
+func (inst *App) renderPreviewPane() {
+	if w, _, ok := c.CapturePaneSize(inst.paneProbeSeq("preview-pane")); ok && w > 0 {
+		inst.previewPaneW = w
+	}
+	for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
+		inst.renderPreview()
+	}
+}
+
+func (inst *App) renderOutlineTab() {
+	if mdoutline.Count(inst.headings()) == 0 {
+		renderEmptyState(icons.PhListBullets, "No headings yet",
+			"A line starting with # is a heading; the outline lists them, nested by level.")
+		return
+	}
+	inst.renderOutline()
+}
+
+func (inst *App) renderFilesTab() {
+	if w, _, ok := c.CapturePaneSize(inst.paneProbeSeq("files-pane")); ok && w > 0 {
+		inst.filesPaneW = w
+	}
+	inst.renderFiles()
+}
+
+// filesInnerWidth is the width the files view has: the measurement once it
+// lands, the share the view opens with before.
+func (inst *App) filesInnerWidth() float32 {
+	if inst.filesPaneW > 0 {
+		return inst.filesPaneW
+	}
+	winW := inst.winW
+	if winW <= 0 {
+		winW = windowFallbackWidthPx
+	}
+	return winW*(1-dockSideShare) - 2*styletokens.PaddingOuter(styletokens.ActiveDensity())
 }
 
 // renderEmptyState is what a view shows when it has nothing to show: what is

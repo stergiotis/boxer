@@ -3,6 +3,7 @@ package mdedit
 import (
 	"errors"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"strconv"
 	"strings"
 	"testing"
@@ -329,50 +330,6 @@ func TestDrainAsync_PersistFailureRetries(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Split sizing
-// ---------------------------------------------------------------------------
-
-// TestSourceWidth_TracksTheWindow is the regression guard on the defect this
-// sizing exists for: egui's resizable SidePanel clamps its retained width when
-// the window shrinks and never grows it back, so a squeezed pane stayed a
-// ribbon once the window was wide again. Deriving the width from the measured
-// window every frame means every size maps to a share and nothing is retained
-// to get stuck.
-func TestSourceWidth_TracksTheWindow(t *testing.T) {
-	inst := &App{}
-
-	inst.winW = 1200
-	wide := inst.sourceWidth()
-	assert.InDelta(t, 1200*sourceSplitFrac, wide, 0.01)
-
-	// Squeezed, then restored: the wide answer must come back exactly.
-	inst.winW = 400
-	narrow := inst.sourceWidth()
-	assert.Less(t, narrow, wide)
-
-	inst.winW = 1200
-	assert.Equal(t, wide, inst.sourceWidth(), "the split must recover when the window does")
-}
-
-func TestSourceWidth_NarrowWindowKeepsBothPanes(t *testing.T) {
-	inst := &App{}
-	// Below the floor, the source may take at most half — a floor that ignored
-	// the window would starve the preview instead of the source.
-	inst.winW = 300
-	assert.LessOrEqual(t, inst.sourceWidth(), float32(150))
-	assert.Greater(t, inst.sourceWidth(), float32(0))
-}
-
-func TestSourceWidth_BeforeTheProbeReports(t *testing.T) {
-	inst := &App{}
-	// winW is zero on the first frame; the fallback must still be positive and
-	// leave room for the preview.
-	got := inst.sourceWidth()
-	assert.Greater(t, got, float32(0))
-	assert.Less(t, got, windowFallbackWidthPx)
-}
-
-// ---------------------------------------------------------------------------
 // Source highlighting (M1)
 // ---------------------------------------------------------------------------
 
@@ -622,26 +579,51 @@ func TestOutlineClickDoesNotFightTheCaret(t *testing.T) {
 	assert.False(t, ok, "the target is consumed once, not re-issued every frame")
 }
 
-func TestSideVisibility(t *testing.T) {
+func TestSideViewsOpenOnTheirOwn(t *testing.T) {
 	inst := &App{}
-	inst.winW = 1200
+	for _, v := range sideViews {
+		assert.False(t, *inst.sideOpen(v.tab), "%s is closed when the window opens", v.title)
+	}
+	*inst.sideOpen(tabFiles) = true
+	assert.True(t, inst.showFiles)
+	assert.False(t, inst.showOutline, "each view has its own switch")
+}
 
-	assert.False(t, inst.sideVisible(), "off by default")
+func TestFilesInnerWidth(t *testing.T) {
+	inst := &App{winW: 1000}
+	guess := inst.filesInnerWidth()
+	assert.Greater(t, guess, float32(200), "before the pane is measured, the share it opens with")
+	assert.Less(t, guess, 1000*(1-dockSideShare))
+	inst.filesPaneW = 420
+	assert.Equal(t, float32(420), inst.filesInnerWidth(), "then what the person made it")
+}
 
-	inst.showSide = true
-	assert.True(t, inst.sideVisible(), "on, in a wide window")
+func TestDividerShare(t *testing.T) {
+	rect := func(x0, y0, x1, y1 float32) c.UiRectValue {
+		return c.UiRectValue{MinX: x0, MinY: y0, MaxX: x1, MaxY: y1}
+	}
+	text, preview := rect(0, 100, 390, 600), rect(410, 100, 800, 600)
+	share, ok := dividerShare(text, text, preview)
+	assert.True(t, ok)
+	assert.InDelta(t, 0.5, share, 0.001)
 
-	inst.winW = sidePanelMinWindowPx - 1
-	assert.False(t, inst.sideVisible(), "a narrow window hides it rather than starving the panes")
+	side := rect(820, 124, 1000, 600) // under its tab strip
+	share, ok = dividerShare(text, preview, side)
+	assert.True(t, ok)
+	assert.InDelta(t, 820.0/1020, share, 0.001)
 
-	inst.winW = sidePanelMinWindowPx
-	assert.True(t, inst.sideVisible(), "the threshold is inclusive")
+	_, ok = dividerShare(text, preview, rect(0, 620, 800, 700))
+	assert.False(t, ok, "a view dragged below the text says nothing about the declared divider")
+	_, ok = dividerShare(text, preview, rect(1020, 124, 1200, 600))
+	assert.False(t, ok, "nor one with another view between")
+	_, ok = dividerShare(text, preview, c.UiRectValue{})
+	assert.False(t, ok, "nor does one that is not drawn")
+}
 
-	inst.sideView = sideFiles
-	assert.True(t, inst.sideVisible(), "one panel, whichever tab it shows")
-	w := inst.sideWidth()
-	inst.sideView = sideOutline
-	assert.Equal(t, w, inst.sideWidth(), "switching tabs does not move the panes beside it")
+func TestKeepShare(t *testing.T) {
+	assert.Zero(t, keepShare(0, 0.7, 0.701), "a rounding: as declared")
+	assert.Equal(t, float32(0.55), keepShare(0, 0.7, 0.55))
+	assert.Equal(t, float32(0.55), keepShare(0.55, 0.7, 0.551), "a view closed and opened again does not creep")
 }
 
 func TestOutlineSummaryCountsNamedHeadings(t *testing.T) {

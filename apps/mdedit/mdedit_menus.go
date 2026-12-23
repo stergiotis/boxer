@@ -285,17 +285,9 @@ func (inst *App) renderViewMenu() {
 		selector.RadioValue(inst.ids.PrepareStr(m.key), &inst.viewMode, m.mode).Text(m.label).Tooltip(m.tip).Send()
 	}
 	c.Separator().Send()
-	for _, s := range []struct {
-		key, label, tip string
-		view            sideViewE
-	}{{"outline", "Outline", tipOutline, sideOutline}, {"files", "Files", tipFiles, sideFiles}} {
-		on := inst.showSide && inst.sideView == s.view
-		why := ""
-		if !on && !inst.sideFits() {
-			why = "The window is too narrow for a panel beside the text."
-		}
-		if inst.menuCheck(s.key, s.label, s.tip, on, why) {
-			inst.showSide, inst.sideView = !on, s.view
+	for _, v := range sideViews {
+		if open := inst.sideOpen(v.tab); inst.menuCheck(v.key, v.title, v.tip, *open, "") {
+			*open = !*open
 		}
 	}
 }
