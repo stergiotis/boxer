@@ -57,6 +57,19 @@ func internRgb(r, g, b uint8) color.Color {
 	return color.FromRetainedHolder(holder.Untype(), uint32(r)<<24|uint32(g)<<16|uint32(b)<<8|0xff)
 }
 
+// internPlain is the colour of text no category claims. On a dark surface it
+// is the light grey the palettes were chosen beside. On a light one it is the
+// theme's body text: a grey capped to lightCodeMaxL is still a grey, close to
+// the one a text input draws its hint in, so a typed text read as a
+// placeholder.
+func internPlain() color.Color {
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		p := styletokens.NeutralTextPrimary
+		return internRgb(p.R, p.G, p.B)
+	}
+	return internRgb(212, 212, 212)
+}
+
 // forLightSurface re-tunes a colour the per-language palettes chose for a
 // dark surface so it reads on a light one (the fresh theme, ADR-0258):
 // the hue and chroma stay, the OKLab lightness is capped at lightCodeMaxL,

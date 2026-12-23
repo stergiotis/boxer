@@ -14,17 +14,17 @@ import (
 var mdColors [markdownhighlight.CategoryCount]color.Color
 
 func init() {
-	defaultColor := internRgb(212, 212, 212) // light gray
-	blue := internRgb(86, 156, 214)          // headings, blockquote bars
-	teal := internRgb(78, 201, 176)          // heading text, callout type
-	lightBlue := internRgb(156, 220, 254)    // link labels, wikilink targets
-	yellow := internRgb(220, 220, 170)       // emphasis, list markers
-	orange := internRgb(206, 145, 120)       // strong, URLs, frontmatter values
-	green := internRgb(181, 206, 168)        // code block bodies
-	dimGreen := internRgb(106, 153, 85)      // inline code, fence delim, comments
-	purple := internRgb(197, 134, 192)       // ==highlight==
-	gray := internRgb(128, 128, 128)         // strikethrough, frontmatter scaffolding
-	bang := internRgb(231, 144, 78)          // ! embed marker — warm accent
+	defaultColor := internPlain()
+	blue := internRgb(86, 156, 214)       // headings, blockquote bars
+	teal := internRgb(78, 201, 176)       // heading text, callout type
+	lightBlue := internRgb(156, 220, 254) // link labels, wikilink targets
+	yellow := internRgb(220, 220, 170)    // emphasis, list markers
+	orange := internRgb(206, 145, 120)    // strong, URLs, frontmatter values
+	green := internRgb(181, 206, 168)     // code block bodies
+	dimGreen := internRgb(106, 153, 85)   // inline code, fence delim, comments
+	purple := internRgb(197, 134, 192)    // ==highlight==
+	gray := internRgb(128, 128, 128)      // strikethrough, frontmatter scaffolding
+	bang := internRgb(231, 144, 78)       // ! embed marker — warm accent
 
 	mdColors[markdownhighlight.CategoryPlain] = defaultColor
 	mdColors[markdownhighlight.CategoryWhitespace] = defaultColor

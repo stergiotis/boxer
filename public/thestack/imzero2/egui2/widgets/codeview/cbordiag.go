@@ -18,15 +18,15 @@ import (
 var cborDiagColors [diag.CategoryError + 1]color.Color
 
 func init() {
-	defaultColor := internRgb(212, 212, 212) // light gray
-	lightBlue := internRgb(156, 220, 254)    // map keys (matches JSON keys)
-	orange := internRgb(206, 145, 120)       // text strings (matches string literals)
-	teal := internRgb(78, 201, 176)          // byte strings (matches Go type names)
-	number := internRgb(181, 206, 168)       // integers, floats (matches number literals)
-	purple := internRgb(197, 134, 192)       // false / true / null / undefined / simple(n)
-	blue := internRgb(86, 156, 214)          // tag numbers (matches keywords)
-	dimGreen := internRgb(106, 153, 85)      // comments
-	red := internRgb(244, 71, 71)            // the error span
+	defaultColor := internPlain()
+	lightBlue := internRgb(156, 220, 254) // map keys (matches JSON keys)
+	orange := internRgb(206, 145, 120)    // text strings (matches string literals)
+	teal := internRgb(78, 201, 176)       // byte strings (matches Go type names)
+	number := internRgb(181, 206, 168)    // integers, floats (matches number literals)
+	purple := internRgb(197, 134, 192)    // false / true / null / undefined / simple(n)
+	blue := internRgb(86, 156, 214)       // tag numbers (matches keywords)
+	dimGreen := internRgb(106, 153, 85)   // comments
+	red := internRgb(244, 71, 71)         // the error span
 
 	cborDiagColors[diag.CategoryFiller] = defaultColor
 	cborDiagColors[diag.CategoryStructural] = defaultColor

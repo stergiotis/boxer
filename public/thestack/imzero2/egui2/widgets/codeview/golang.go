@@ -22,19 +22,19 @@ var goColors [gohighlight.CategoryWhitespace + 1]color.Color
 var goSpec highlighterSpec
 
 func init() {
-	defaultColor := internRgb(212, 212, 212) // light gray
-	blue := internRgb(86, 156, 214)          // keywords, control flow
-	teal := internRgb(78, 201, 176)          // type names
-	lightBlue := internRgb(156, 220, 254)    // identifiers / fields
-	yellow := internRgb(220, 220, 170)       // function names
-	purple := internRgb(197, 134, 192)       // numeric / control literals (true/false/nil)
-	orange := internRgb(206, 145, 120)       // string literals
-	rune_ := internRgb(206, 145, 120)        // rune literals (same family as strings)
-	number := internRgb(181, 206, 168)       // number literals
-	dimGreen := internRgb(106, 153, 85)      // comments
-	docGreen := internRgb(96, 139, 78)       // doc comments — slightly darker
-	buildTag := internRgb(155, 155, 155)     // //go: directives — neutral
-	gold := internRgb(220, 220, 170)         // labels — share function color
+	defaultColor := internPlain()
+	blue := internRgb(86, 156, 214)       // keywords, control flow
+	teal := internRgb(78, 201, 176)       // type names
+	lightBlue := internRgb(156, 220, 254) // identifiers / fields
+	yellow := internRgb(220, 220, 170)    // function names
+	purple := internRgb(197, 134, 192)    // numeric / control literals (true/false/nil)
+	orange := internRgb(206, 145, 120)    // string literals
+	rune_ := internRgb(206, 145, 120)     // rune literals (same family as strings)
+	number := internRgb(181, 206, 168)    // number literals
+	dimGreen := internRgb(106, 153, 85)   // comments
+	docGreen := internRgb(96, 139, 78)    // doc comments — slightly darker
+	buildTag := internRgb(155, 155, 155)  // //go: directives — neutral
+	gold := internRgb(220, 220, 170)      // labels — share function color
 
 	goColors[gohighlight.CategoryPlain] = defaultColor
 	goColors[gohighlight.CategoryKeyword] = blue
