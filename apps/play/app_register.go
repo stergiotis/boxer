@@ -625,6 +625,20 @@ func (inst *PlayLauncher) Frame(ctx app.FrameContextI) (err error) {
 	return
 }
 
+// RenderMenus are the window's menus, in the menu bar the host draws
+// (app.MenuBarAppI).
+func (inst *PlayLauncher) RenderMenus(ctx app.FrameContextI) {
+	if inst.inner == nil {
+		return
+	}
+	inst.inner.menusHosted = true
+	inst.inner.gestureCtx = ctx
+	inst.inner.renderMenus()
+	inst.inner.gestureCtx = nil
+}
+
+var _ app.MenuBarAppI = (*PlayLauncher)(nil)
+
 // launchDatasetNames maps each of the launch's dataset aliases to the name
 // the window binds it under: its DatasetNames entry, or itself.
 func launchDatasetNames(launch *launchcfg.PlayLaunch) (names map[string]string) {

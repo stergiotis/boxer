@@ -163,8 +163,10 @@ there is no stepper widget, §8).
 question or an object the reader asks about. One strip holds what fits at
 the window's surface size without clipping; past about seven, group them
 or move the rest to a menu. A view that cannot show the current result is
-not offered as a peer: list it in a menu with the reason it does not
-apply, as play's *Panes* menu does. Two tab levels at most, and one tab
+not offered as a peer: list it with what it needs. Where the reader would
+not know what to change, the list stands beside the result and an entry
+that does not fit still opens, on a guide that says how; play's *Views*
+list does this (ADR-0434, proposed). Two tab levels at most, and one tab
 style per level.
 
 - Don't: mark inapplicable tabs with a private sign (a trailing " -") and
@@ -452,8 +454,8 @@ unverified number.
       say what it is for and what to do first (J1, E3)
 - [ ] Reading order is the order of work; follow-up actions sit by the
       result (J2); dependent steps are drawn as steps (J3)
-- [ ] Tabs are peers that fit the strip; inapplicable views are in a menu
-      with their reason; at most two levels (J4)
+- [ ] Tabs are peers that fit the strip; inapplicable views are listed
+      with what they need; at most two levels (J4)
 - [ ] Every empty pane says what will be there and how to fill it (J5);
       required input is counted and located (J6)
 - [ ] The job fits one window at its surface size (J7); outcomes are

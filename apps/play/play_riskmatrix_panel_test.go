@@ -76,7 +76,7 @@ func TestRiskMatrixAcceptContract(t *testing.T) {
 
 	_, reason = p.AcceptForChannel(chMain, kanbanSchema(strField("id"),
 		strField("p_lo"), f64Field("p_hi"), f64Field("impact_lo"), f64Field("impact_hi")), sigNone())
-	assert.Contains(t, reason, "must be numeric")
+	assert.Contains(t, reason, "`p_lo` to be a number or decimal")
 
 	_, reason = p.AcceptForChannel(chMain, kanbanSchema(strField("id"),
 		f64Field("p_lo"), f64Field("p_hi"), f64Field("impact_lo"), f64Field("impact_hi"),
@@ -197,7 +197,7 @@ func TestToleranceAcceptContract(t *testing.T) {
 		strField("scenario"), f64Field("recovery_hours")), sigNone())
 	require.Empty(t, reason)
 	_, reason = p.AcceptForChannel(chMain, kanbanSchema(strField("service"), f64Field("tolerance_hours")), sigNone())
-	assert.Contains(t, reason, "`scenario`, `recovery_hours`")
+	assert.Contains(t, reason, "`scenario` and a column `recovery_hours`")
 	_, reason = p.AcceptForChannel(chMain, kanbanSchema(strField("service"), strField("tolerance_hours"),
 		strField("scenario"), f64Field("recovery_hours")), sigNone())
 	assert.Contains(t, reason, "number of hours")

@@ -24,6 +24,7 @@ SELECT * FROM by_kind ORDER BY kind
 
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
+{"do":"click","name":"Query","role":"button","settleMs":400,"comment":"the menu"}
 {"do":"click","name":"Copy as notebook","role":"button"}
 {"do":"wait","valueContains":"copied notebook","role":"label"}
 {"do":"capture","text":"40_notebook_buffer"}

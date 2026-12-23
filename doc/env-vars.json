@@ -2314,7 +2314,7 @@
     {
       "name": "BOXER_PLAY_DOCK_SPLITS",
       "type": "string",
-      "description": "initial dock split fractions, as comma-separated zone=fraction pairs (zones: editor, tools, side, bottom; fraction in (0,1), the share the leaf split from keeps — editor=0.3 gives the editor row 30% of the height); unnamed zones keep their default; a malformed pair fails the mount",
+      "description": "initial dock split fractions, as comma-separated zone=fraction pairs (zones: editor, tools, side, bottom, views; fraction in (0,1), the share the leaf split from keeps — editor=0.3 gives the editor row 30% of the height — except views, which names the width of the view list); unnamed zones keep their default; a malformed pair fails the mount",
       "category": "boxer-play",
       "sensitive": false,
       "origin": {
@@ -2708,6 +2708,17 @@
       }
     },
     {
+      "name": "BOXER_PLAY_FOCUS_VIEWS",
+      "type": "string",
+      "description": "non-empty makes Views the default-active tab in its dock leaf (scripted screenshots)",
+      "category": "boxer-play",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/play"
+      }
+    },
+    {
       "name": "BOXER_PLAY_FOCUS_VOCABULARY",
       "type": "string",
       "description": "non-empty makes Vocabulary the default-active tab in its dock leaf (scripted screenshots)",
@@ -2831,7 +2842,7 @@
     {
       "name": "BOXER_PLAY_TAB_ZONES",
       "type": "string",
-      "description": "re-zone tabs at launch, as comma-separated id=zone pairs (zones: body, editor, tools, side, bottom; id * names every tab; later pairs win), e.g. \"*=body\" for one full-panel leaf; a pair naming an unknown tab or zone fails the mount",
+      "description": "re-zone tabs at launch, as comma-separated id=zone pairs (zones: body, editor, tools, side, bottom, views; id * names every tab; later pairs win), e.g. \"*=body\" for one full-panel leaf; a pair naming an unknown tab or zone fails the mount",
       "category": "boxer-play",
       "sensitive": false,
       "origin": {

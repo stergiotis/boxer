@@ -264,8 +264,8 @@ func resolveKanbanColumns(schema *arrow.Schema) (k kanbanClaim, reason string) {
 			k.subCol = ci
 		}
 	}
-	if k.laneCol < 0 || k.titleCol < 0 {
-		return k, kanbanContractHint(k)
+	if reason = kanbanFormat.reject(chMain, schema); reason != "" {
+		return k, reason
 	}
 	if len(dotCols) > kanbanMaxDots {
 		names := make([]string, 0, len(dotCols))
@@ -283,22 +283,6 @@ func resolveKanbanColumns(schema *arrow.Schema) (k kanbanClaim, reason string) {
 		k.dots = append(k.dots, spec)
 	}
 	return k, ""
-}
-
-// kanbanContractHint is the reject shown when the required columns are absent —
-// the pane's one teaching moment, so it names both the contract and a query
-// that satisfies it.
-func kanbanContractHint(k kanbanClaim) string {
-	var missing []string
-	if k.laneCol < 0 {
-		missing = append(missing, "`"+kanbanLaneCol+"`")
-	}
-	if k.titleCol < 0 {
-		missing = append(missing, "`"+kanbanTitleCol+"`")
-	}
-	return fmt.Sprintf("The board needs a %s column. Name them in the query — e.g. SELECT status AS lane, name AS title FROM t — "+
-		"and optionally add `subtitle` and up to %d `dot_<label>` integer tallies (`dot_open@warning`).",
-		strings.Join(missing, " and a "), kanbanMaxDots)
 }
 
 // resolveKanbanDot resolves one `dot_*` column to its legend entry. pos is the

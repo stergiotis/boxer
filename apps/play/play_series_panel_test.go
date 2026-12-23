@@ -45,14 +45,14 @@ func TestSeriesClaimRejectsWithAReason(t *testing.T) {
 		strField("host"),
 		f64Field("cpu"),
 	))
-	assert.Contains(t, reason, "time column")
+	assert.Contains(t, reason, "a column with a time")
 	// The reject names what the result ACTUALLY carries, so it says what is
 	// wrong with this result rather than restating the contract.
 	assert.Contains(t, reason, "`cpu`")
 
 	_, reason = resolveSeriesColumns(seriesSchema(tsField("t"),
 		strField("host")))
-	assert.Contains(t, reason, "numeric column")
+	assert.Contains(t, reason, "a column with a number")
 	assert.Contains(t, reason, "`t`", "the reject names the axis it found")
 }
 

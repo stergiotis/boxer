@@ -38,9 +38,6 @@ import (
 // `WHERE has(stack, {selection_key:String})`. A nodes-form result publishes
 // the frame's `id`, which is what such a query joins on (hierTree.KeyOf).
 
-// icicleForm is this pane's vocabulary in a shared reject message.
-var icicleForm = hierForm{noun: "flame view", elem: "frame"}
-
 // icicleIDSalt namespaces the panel's pane probe — distinct from the other
 // panels' salts; the per-instance idSeed (nextVizSeed) keeps two live PlayApps
 // apart.
@@ -93,7 +90,7 @@ const icicleMaxDepth = hierMaxDepth
 
 // resolveIcicleColumns resolves the shared contract in this pane's vocabulary.
 func resolveIcicleColumns(schema *arrow.Schema) (cl icicleClaim, reason string) {
-	return resolveHierarchy(schema, icicleForm)
+	return resolveHierarchy(schema, &icicleFormat)
 }
 
 // buildIcicleTree builds the shared flat tree and presents it as the widget's
@@ -663,6 +660,7 @@ func icicleQty(v float64, unit string) string {
 // as the World and Kanban tabs, plus the executed timestamp handed to the driver
 // as its tree-cache key.
 func (inst *PlayApp) renderIcicleTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(iciclePaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -671,20 +669,17 @@ func (inst *PlayApp) renderIcicleTab(rec arrow.RecordBatch, schema *arrow.Schema
 		inst.renderResultsFailed()
 		return
 	}
+	panel := iciclePanel{driver: inst.icicleDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query with a `stack` array and a `value` column — or one row per " +
-			"node with `id`, `parent` and `value` — to see a flame view.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.icicleDriver.noteExecuted(executed)
-	reject := dispatchPanel(iciclePanel{driver: inst.icicleDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("icicle"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

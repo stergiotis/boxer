@@ -24,7 +24,7 @@ Slippy map widget (ADR-0204) — the gallery demo on a stub tile server: Leaflet
 {"do":"wait","contains":"portolan (slippy","settleMs":400}
 {"do":"click","contains":"portolan (slippy","comment":"expand the demo's section"}
 {"do":"wait","valueContains":"loading false","role":"label","settleMs":500,"comment":"every tile of the first view landed"}
-{"do":"drag","x":380,"y":473,"toX":500,"toY":533,"steps":16,"durationMs":600,"settleMs":1500,"comment":"a pan by the drag verb (ADR-0204 §SD10); the map is the only widget under that point"}
+{"do":"drag","x":710,"y":473,"toX":804,"toY":533,"steps":16,"durationMs":600,"settleMs":1500,"comment":"a pan by the drag verb (ADR-0204 §SD10); the map is the only widget under that point"}
 {"do":"wait","valueContains":"loading false","role":"label","settleMs":400,"comment":"the tiles the pan uncovered landed too"}
 {"do":"capture","text":"35_portolan","comment":"the map after the pan: stub tiles, overlays, the readout below"}
 ```

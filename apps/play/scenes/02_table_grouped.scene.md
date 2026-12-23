@@ -35,7 +35,7 @@ FROM numbers(24)
 {"do":"wait","valueContains":"rows 1–24 of 24","role":"label","comment":"flat: the pager counts rows"}
 
 {"do":"note","text":"--- group by the first column from the picker ---"}
-{"do":"click","role":"combo_box","value":"+ column","settleMs":400}
+{"do":"click","role":"combo_box","value":"Group by","settleMs":400}
 {"do":"click","name":"+ bucket","settleMs":400,"comment":"the picker lists the drawn columns not yet grouped"}
 {"do":"key","text":"Escape","settleMs":300,"comment":"the combo's popup stays open after a pick; Escape closes it, as the chat scene does"}
 {"do":"wait","valueContains":"rows 1–27 of 27","role":"label","comment":"three bucket groups and 24 rows: the pager counts lines"}
@@ -49,7 +49,7 @@ FROM numbers(24)
 {"do":"wait","valueContains":"rows 1–27 of 27","role":"label"}
 
 {"do":"note","text":"--- a second level nests in the first; its null group sits last in each bucket ---"}
-{"do":"click","role":"combo_box","value":"+ column","settleMs":400}
+{"do":"click","role":"combo_box","value":"then by","settleMs":400}
 {"do":"click","name":"+ kind","settleMs":400}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","valueContains":"rows 1–36 of 36","role":"label","comment":"24 rows, 3 buckets, 3 kinds under each: k0, k1 and the null group"}

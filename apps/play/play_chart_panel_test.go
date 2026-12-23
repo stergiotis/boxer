@@ -97,41 +97,39 @@ func TestResolveChartColumnsGridAndRejects(t *testing.T) {
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: "name", Type: arrow.BinaryTypes.String},
 		{Name: "note", Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "at least one numeric column")
+	assert.Contains(t, reason, "a column with a number")
 	assert.Contains(t, reason, "`name` utf8", "the hint names what this result carries")
 
 	// `x` but nothing to draw against it.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColX, Type: arrow.BinaryTypes.String},
 		{Name: "label", Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "at least one numeric column besides `x`")
+	assert.Contains(t, reason, "a column with a number")
 
 	// `z` present but not a value.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColX, Type: arrow.BinaryTypes.String},
 		{Name: chartColY, Type: arrow.BinaryTypes.String},
 		{Name: chartColZ, Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "must be numeric")
+	assert.Contains(t, reason, "`z` to be a number")
 
 	// `z` without `y`.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColX, Type: arrow.BinaryTypes.String},
 		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64}}, nil))
-	assert.Contains(t, reason, "`x`, `y` and `z`")
-	assert.Contains(t, reason, "no `y`")
+	assert.Contains(t, reason, "needs a column `y`.")
 
 	// `z` and `y` but no `x`. The lanes reading numbers the rows when `x` is
 	// absent; the grid reading must NOT, so this stays a reject and says why.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColY, Type: arrow.PrimitiveTypes.Uint8},
 		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64}}, nil))
-	assert.Contains(t, reason, "no `x`")
-	assert.Contains(t, reason, "every row would be its own cell")
+	assert.Contains(t, reason, "needs a column `x`.")
 
 	// Neither key.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64}}, nil))
-	assert.Contains(t, reason, "no `x` and no `y`")
+	assert.Contains(t, reason, "a column `x` and a column `y`")
 }
 
 // §SD2: with no `x` column the rows number themselves. The claim is otherwise
@@ -165,8 +163,8 @@ func TestResolveChartColumnsImplicitX(t *testing.T) {
 	// the abscissa is free, so the message must not ask for one.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: "name", Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "at least one numeric column to draw")
-	assert.NotContains(t, reason, "besides `x`")
+	assert.Contains(t, reason, "a column with a number")
+	assert.NotContains(t, reason, "column `x`")
 }
 
 // §SD2: a numeric or temporal key sorts ascending because it has an intrinsic

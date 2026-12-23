@@ -18,10 +18,6 @@ import (
 // It reuses that file's icicleTestRec fixture: same package, and a second
 // record builder would be a second thing to keep true.
 
-// treemapTestForm is a second vocabulary, so the tests can tell that the
-// messages are parameterised rather than merely reworded.
-var treemapTestForm = hierForm{noun: "treemap", elem: "cell"}
-
 func TestHierColorKindOf(t *testing.T) {
 	cases := []struct {
 		name string
@@ -59,7 +55,7 @@ func TestResolveHierarchyColorColumn(t *testing.T) {
 		icicleTestCol{name: "color", num: []float64{7}},
 	)
 	defer numeric.Release()
-	cl, reason := resolveHierarchy(numeric.Schema(), treemapTestForm)
+	cl, reason := resolveHierarchy(numeric.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	assert.Equal(t, 2, cl.colorCol)
 	assert.Equal(t, hierColorNumeric, cl.colorKind)
@@ -70,7 +66,7 @@ func TestResolveHierarchyColorColumn(t *testing.T) {
 		icicleTestCol{name: "color", str: []string{"net"}},
 	)
 	defer categorical.Release()
-	cl, reason = resolveHierarchy(categorical.Schema(), treemapTestForm)
+	cl, reason = resolveHierarchy(categorical.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	assert.Equal(t, hierColorCategorical, cl.colorKind)
 }
@@ -86,7 +82,7 @@ func TestResolveHierarchyUnusableColorIsIgnored(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, reason := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	assert.Empty(t, reason, "an unusable colour must not reject the result")
 	assert.Equal(t, hierModeFolded, cl.mode)
 	assert.Equal(t, -1, cl.colorCol)
@@ -102,20 +98,19 @@ func TestResolveHierarchyUnusableColorIsIgnored(t *testing.T) {
 func TestResolveHierarchyMessagesTakeTheFormsNoun(t *testing.T) {
 	neither := icicleTestRec(t, icicleTestCol{name: "x", num: []float64{1}})
 	defer neither.Release()
-	_, reason := resolveHierarchy(neither.Schema(), treemapTestForm)
+	_, reason := resolveHierarchy(neither.Schema(), &treemapFormat)
 	assert.Contains(t, reason, "treemap")
 	assert.NotContains(t, reason, "flame view")
 
 	noValue := icicleTestRec(t, icicleTestCol{name: "stack", paths: [][]string{{"a"}}})
 	defer noValue.Release()
-	_, reason = resolveHierarchy(noValue.Schema(), treemapTestForm)
+	_, reason = resolveHierarchy(noValue.Schema(), &treemapFormat)
 	assert.Contains(t, reason, "treemap")
-	assert.Contains(t, reason, "cell's own quantity", "the element noun comes from the form too")
+	assert.Contains(t, reason, "`value`")
 
-	// The same schema, asked by the other pane, says frame.
-	_, reason = resolveHierarchy(noValue.Schema(), icicleForm)
+	// The same schema, asked by the other pane.
+	_, reason = resolveHierarchy(noValue.Schema(), &icicleFormat)
 	assert.Contains(t, reason, "flame view")
-	assert.Contains(t, reason, "frame's own quantity")
 }
 
 // Folded mode: a row's colour lands on the node its VALUE lands on — the
@@ -133,7 +128,7 @@ func TestBuildHierarchyFoldedColorLandsOnTheTerminalNode(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, reason := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	tr, st := buildHierarchy(rec, cl)
 	require.Equal(t, hierColorCategorical, tr.ColorKind)
@@ -159,7 +154,7 @@ func TestBuildHierarchyFoldedSynthesisedInteriorHasNoColor(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, _ := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, _ := resolveHierarchy(rec.Schema(), &treemapFormat)
 	tr, _ := buildHierarchy(rec, cl)
 	assert.Equal(t, "leafish", tr.ColorKey[hierNodeByPath(tr, "a", "b", "c")])
 	for _, path := range [][]string{{"a"}, {"a", "b"}} {
@@ -180,7 +175,7 @@ func TestBuildHierarchyFoldedColorConflictKeepsTheFirst(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, _ := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, _ := resolveHierarchy(rec.Schema(), &treemapFormat)
 	tr, st := buildHierarchy(rec, cl)
 	require.Equal(t, 1, tr.Len(), "three rows on one path are one node")
 	assert.Equal(t, 7.0, tr.Self[0], "the values still sum")
@@ -197,7 +192,7 @@ func TestBuildHierarchyNodesColorIsPerRow(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, reason := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	require.Equal(t, hierModeNodes, cl.mode)
 	tr, st := buildHierarchy(rec, cl)
@@ -220,7 +215,7 @@ func TestBuildHierarchyNodesColorSurvivesDroppedRows(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, _ := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, _ := resolveHierarchy(rec.Schema(), &treemapFormat)
 	tr, st := buildHierarchy(rec, cl)
 	require.Equal(t, 2, tr.Len())
 	assert.Equal(t, 1, st.droppedPath)
@@ -236,7 +231,7 @@ func TestBuildHierarchyNumericColorRejectsNonFinite(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, _ := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, _ := resolveHierarchy(rec.Schema(), &treemapFormat)
 	tr, _ := buildHierarchy(rec, cl)
 	require.Len(t, tr.ColorNum, 2)
 	assert.True(t, math.IsNaN(tr.ColorNum[0]), "a non-finite colour reads as no colour, not as a value")
@@ -252,7 +247,7 @@ func TestBuildHierarchyWithoutColorCarriesNoSlices(t *testing.T) {
 	)
 	defer rec.Release()
 
-	cl, _ := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, _ := resolveHierarchy(rec.Schema(), &treemapFormat)
 	tr, _ := buildHierarchy(rec, cl)
 	assert.Equal(t, hierColorNone, tr.ColorKind)
 	assert.Nil(t, tr.ColorNum)
@@ -289,7 +284,7 @@ func TestHierTreeKeyOf(t *testing.T) {
 		icicleTestCol{name: "value", num: []float64{0, 1}},
 	)
 	defer rec.Release()
-	cl, reason := resolveHierarchy(rec.Schema(), treemapTestForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	tr, _ := buildHierarchy(rec, cl)
 	assert.Equal(t, []string{"Root", "Leaf"}, tr.Labels)
@@ -302,7 +297,7 @@ func TestHierTreeKeyOf(t *testing.T) {
 		icicleTestCol{name: "value", num: []float64{1}},
 	)
 	defer folded.Release()
-	cl, reason = resolveHierarchy(folded.Schema(), treemapTestForm)
+	cl, reason = resolveHierarchy(folded.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	tr, _ = buildHierarchy(folded, cl)
 	assert.Empty(t, tr.Keys)

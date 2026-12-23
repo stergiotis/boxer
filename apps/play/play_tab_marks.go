@@ -285,6 +285,9 @@ func declaredWrites(spec *TabSpec) (out []SignalID) {
 // most one mark. Dock identity is the DockID, so a varying title is safe.
 func (inst *PlayApp) tabTitle(spec *TabSpec, f *TabFrame) (title string) {
 	title = inst.boundTabTitle(spec)
+	if inst.viewListed(spec) {
+		return // the view list says it in words
+	}
 	if g := tabMark(spec, inst.tabVerdictFor(spec, f)).glyph(); g != "" {
 		title += " " + g
 	}

@@ -533,6 +533,7 @@ func (inst *PlayApp) renderNetworkTab() {
 // CTEs demanded on their lanes, then the PanelI dispatch, with the pending
 // build reported instead of a rejection while the edges are still coming.
 func (inst *PlayApp) renderGraphContractTab(p PanelI) {
+	inst.renderGuideReturn(p.ID())
 	inputs, release := inst.graphChannelInputs()
 	defer release()
 
@@ -544,8 +545,10 @@ func (inst *PlayApp) renderGraphContractTab(p PanelI) {
 			}
 			return
 		}
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
+		if inst.netSource != nil && inst.netSource.edgesErr != nil {
+			c.Label("The `edges` CTE failed: " + inst.netSource.edgesErr.Error()).Wrap().Send()
+			return
 		}
+		inst.renderPaneReject(p, reject, inputs, inst.frameSchema)
 	}
 }

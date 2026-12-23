@@ -396,19 +396,7 @@ func resolveNetworkEdges(schema *arrow.Schema) (ec networkEdgesClaim, reason str
 			}
 		}
 	}
-	if ec.srcCol < 0 || ec.tgtCol < 0 {
-		var missing []string
-		if ec.srcCol < 0 {
-			missing = append(missing, "`source`")
-		}
-		if ec.tgtCol < 0 {
-			missing = append(missing, "`target`")
-		}
-		reason = fmt.Sprintf("The graph's `edges` CTE needs a %s column. Name them in the query — e.g. "+
-			"WITH edges AS (SELECT a AS source, b AS target FROM t) SELECT * FROM edges — and optionally add a "+
-			"`vertices` CTE (`id`, `label`, `group`, `shape`, `tone`) to decorate the nodes.",
-			strings.Join(missing, " and a "))
-	}
+	reason = networkFormat.reject(chEdges, schema)
 	return
 }
 
@@ -528,9 +516,7 @@ func resolveNetworkVertices(schema *arrow.Schema) (vc networkVerticesClaim, reas
 			}
 		}
 	}
-	if vc.idCol < 0 {
-		reason = "the `vertices` CTE needs an `id` column"
-	}
+	reason = networkFormat.reject(chVertices, schema)
 	return
 }
 

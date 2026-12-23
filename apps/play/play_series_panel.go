@@ -374,18 +374,8 @@ func resolveSeriesColumns(schema *arrow.Schema) (k seriesClaim, reason string) {
 			k.vCols = append(k.vCols, ci)
 		}
 	}
-	if k.tCol < 0 {
-		reason = "A series needs a time column — a DateTime64 or a Date. The first one " +
-			"in the result becomes the x axis. Note that a plain DateTime arrives as " +
-			"a bare UInt32 (epoch seconds) and cannot be told from a count, so wrap it: " +
-			"`toDateTime64(toStartOfMinute(t), 3)`. " + seriesShapeHint(schema)
-		return
-	}
-	if len(k.vCols) == 0 {
-		reason = "A series needs at least one numeric column to draw against " +
-			"`" + schema.Field(k.tCol).Name + "`. Every number in the result becomes a lane; " +
-			seriesShapeHint(schema)
-		return
+	if reason = seriesFormat.reject(chMain, schema); reason != "" {
+		reason += ". " + seriesShapeHint(schema)
 	}
 	return
 }
@@ -398,9 +388,9 @@ func seriesShapeHint(schema *arrow.Schema) (hint string) {
 		names = append(names, "`"+f.Name+"` "+f.Type.String())
 	}
 	if len(names) == 0 {
-		return "this result has no columns."
+		return "This result has no columns."
 	}
-	return "this result has " + strings.Join(names, ", ") + "."
+	return "This result has " + strings.Join(names, ", ") + "."
 }
 
 // acceptSeriesScores accepts the optional score channel: a temporal column
@@ -416,9 +406,7 @@ func acceptSeriesScores(schema *arrow.Schema) (claim ChannelClaim, reason string
 			k.vCols = append(k.vCols, ci)
 		}
 	}
-	if k.tCol < 0 || len(k.vCols) == 0 {
-		reason = "A `scores` CTE needs a time column and a numeric `score` column — " +
-			"what tsAnomalyScores(t, v, window) emits."
+	if reason = seriesFormat.reject(chScores, schema); reason != "" {
 		return
 	}
 	claim = k
@@ -437,9 +425,9 @@ func acceptSeriesSpans(schema *arrow.Schema) (claim ChannelClaim, reason string)
 		}
 	}
 	if have < 3 {
-		reason = fmt.Sprintf("A `spans` CTE needs %q, %q and %q — the Timeline band contract, "+
-			"which tsAnomalySpans(t, v, window, k) emits.",
-			timelineSlotBandFrom, timelineSlotBandTo, timelineSlotBandColor)
+		if reason = seriesFormat.reject(chSpans, schema); reason == "" {
+			reason = "The `spans` CTE names its columns without a gloss."
+		}
 		return
 	}
 	claim = struct{}{}
@@ -1095,6 +1083,7 @@ func (inst *SeriesDriver) gridScaffold() (sql string) {
 // renderSeriesTab is the dock-tab entry (spec.Render): frame plumbing around
 // the PanelI dispatch, mirroring the Distribution tab.
 func (inst *PlayApp) renderSeriesTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(seriesPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -1103,18 +1092,13 @@ func (inst *PlayApp) renderSeriesTab(rec arrow.RecordBatch, schema *arrow.Schema
 		inst.renderResultsFailed()
 		return
 	}
+	panel := seriesPanel{driver: inst.seriesDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query returning a time column and at least one number (ADR-0163) to draw a series.") {
-			rt.Small().Weak()
-		}
-		// The fixture lab belongs HERE too, and arguably most of all: an
-		// empty workbench is exactly when a labelled series with known
-		// ground truth is worth having, and a lab reachable only once you
-		// already have data would be a lab for people who do not need it.
 		inst.noteFixtureLab()
-		inst.seriesDriver.renderFixtureLab()
+		inst.renderPaneGuide(panel, "", nil, nil, inst.seriesDriver.renderFixtureLab)
 		return
 	}
+
 	inst.seriesDriver.noteExecuted(executed)
 	// What the score channel's node IS — a client call or an ordinary CTE —
 	// is resolved here, where the split and the resolved params both exist.
@@ -1146,11 +1130,8 @@ func (inst *PlayApp) renderSeriesTab(rec arrow.RecordBatch, schema *arrow.Schema
 		}
 	}
 	inst.seriesDriver.auxNotes = notes
-	reject := dispatchPanel(seriesPanel{driver: inst.seriesDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneGuide(panel, reject, inputs, schema, inst.seriesDriver.renderFixtureLab)
 	}
 }
 

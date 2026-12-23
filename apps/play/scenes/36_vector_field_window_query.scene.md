@@ -49,6 +49,6 @@ SELECT count() FROM vector_field
 {"do":"wait","valueContains":"at level","role":"label","timeoutMs":30000,"settleMs":1500}
 {"do":"click","contains":"Window query","role":"button"}
 {"do":"sleep","settleMs":6000,"comment":"a second window opens over the bus and runs its statement; the tree gains it only once it has drawn"}
-{"do":"wait","name":"Hide prelude","role":"check_box","timeoutMs":20000,"comment":"only a buffer with a SET prelude gets this toggle: the second window has parsed the statement and pinned its parameters"}
+{"do":"wait","valueContains":"ff_factor : Int64","role":"label","timeoutMs":20000,"comment":"the second window has parsed the statement and pinned its parameters"}
 {"do":"capture","text":"36_vector_field_window_query"}
 ```

@@ -231,8 +231,8 @@ func resolveDistColumns(schema *arrow.Schema) (k distClaim, reason string) {
 			}
 		}
 	}
-	if k.seriesCol < 0 || k.nCol < 0 || k.psCol < 0 || k.qsCol < 0 {
-		return k, distContractHint(k)
+	if reason = distFormat.reject(chMain, schema); reason != "" {
+		return k, reason
 	}
 	histPresent := 0
 	for _, ci := range []int{k.histLoCol, k.histHiCol, k.histWCol} {
@@ -245,24 +245,6 @@ func resolveDistColumns(schema *arrow.Schema) (k distClaim, reason string) {
 			distsql.ColHistLo, distsql.ColHistHi, distsql.ColHistW)
 	}
 	return k, ""
-}
-
-// distContractHint is the reject shown when required columns are absent — it
-// names the contract and a query shape that satisfies it.
-func distContractHint(k distClaim) string {
-	var missing []string
-	for _, m := range []struct {
-		col  int
-		name string
-	}{{k.seriesCol, distsql.ColSeries}, {k.nCol, distsql.ColN}, {k.psCol, distsql.ColPs}, {k.qsCol, distsql.ColQs}} {
-		if m.col < 0 {
-			missing = append(missing, "`"+m.name+"`")
-		}
-	}
-	return fmt.Sprintf("Distributions need %s columns (ADR-0161): one row per series, "+
-		"e.g. SELECT 'latency' AS series, count(x) AS n, [0.25,0.5,0.75] AS ps, quantilesTDigest(0.25,0.5,0.75)(x) AS qs FROM t "+
-		"— or let SELECT descriptiveStatistics(x) FROM t write them.",
-		strings.Join(missing, ", "))
 }
 
 func isFloatListType(dt arrow.DataType) bool {
@@ -768,6 +750,7 @@ func distSeriesFill(i int) color.Color {
 // renderDistTab is the dock-tab entry (spec.Render): frame plumbing around
 // the PanelI dispatch, mirroring the Kanban tab minus its lanes channel.
 func (inst *PlayApp) renderDistTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(distPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -776,20 +759,17 @@ func (inst *PlayApp) renderDistTab(rec arrow.RecordBatch, schema *arrow.Schema, 
 		inst.renderResultsFailed()
 		return
 	}
+	panel := distPanel{driver: inst.distDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query emitting the distribution contract (`series`, `n`, `ps`, `qs` — ADR-0161) to see distributions.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.distDriver.noteExecuted(executed)
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("dist"), rec: rec, schema: schema, sig: inst.frameSig},
 	}
-	reject := dispatchPanel(distPanel{driver: inst.distDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

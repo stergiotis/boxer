@@ -97,10 +97,10 @@ func TestChatAcceptContract(t *testing.T) {
 
 	_, reason := p.AcceptForChannel(chMain, schemaWith(strField("sender"), strField("body")), nil)
 	assert.Contains(t, reason, "`ts`")
-	assert.Contains(t, reason, "SELECT sent_at AS ts", "the reject names a query that satisfies the contract")
+	assert.Contains(t, reason, "author AS sender", "the reject names a query that satisfies the contract")
 
 	_, reason = p.AcceptForChannel(chMain, schemaWith(strField("ts"), strField("sender"), strField("body")), nil)
-	assert.Contains(t, reason, "`ts` must be a DateTime")
+	assert.Contains(t, reason, "`ts` to be a date and time")
 
 	_, reason = p.AcceptForChannel(chMain, schemaWith(chatTsField("ts"), strField("sender"), strField("body"), strField("system")), nil)
 	assert.Contains(t, reason, "`system` must be a Bool or a UInt8")
@@ -119,13 +119,13 @@ func TestChatAcceptContract(t *testing.T) {
 	assert.Equal(t, int64(-1), k.selRow)
 
 	_, reason = p.AcceptForChannel(chParticipants, schemaWith(strField("name")), nil)
-	assert.Contains(t, reason, "`participants` CTE needs a `sender`")
+	assert.Contains(t, reason, "a column `sender` in the `participants` CTE")
 	rc, reason := p.AcceptForChannel(chParticipants, schemaWith(strField("sender"), strField("color")), nil)
 	require.Empty(t, reason)
 	assert.Equal(t, chatRosterClaim{keyCol: 0, nameCol: -1, colorCol: 1}, rc)
 
 	_, reason = p.AcceptForChannel(chReactions, schemaWith(strField("id")), nil)
-	assert.Contains(t, reason, "`reactions` CTE needs an `id` and a `key`")
+	assert.Contains(t, reason, "a column `key` in the `reactions` CTE")
 	xc, reason := p.AcceptForChannel(chReactions, schemaWith(strField("key"), strField("id")), nil)
 	require.Empty(t, reason)
 	assert.Equal(t, chatReactionsClaim{idCol: 1, keyCol: 0, senderCol: -1}, xc)

@@ -116,15 +116,6 @@ const (
 	hierColorCategorical
 )
 
-// hierForm is the panel-specific vocabulary a reject message is written in, so
-// one resolver can speak as the pane the reader is looking at.
-type hierForm struct {
-	// noun names the view: "flame view", "treemap".
-	noun string
-	// elem names one thing in it: "frame", "cell".
-	elem string
-}
-
 // hierClaim is the resolved contract a schema yielded: the mode plus the column
 // indices the builder consumes. -1 marks an absent optional column.
 type hierClaim struct {
@@ -338,7 +329,7 @@ func hierStackAt(arr arrow.Array, row int, dst []string) (out []string, ok bool)
 // available does a mistyped `stack` become the message, because "wrap it in an
 // array" is a more useful thing to say than "add a stack column" to a query that
 // visibly has one.
-func resolveHierarchy(schema *arrow.Schema, form hierForm) (cl hierClaim, reason string) {
+func resolveHierarchy(schema *arrow.Schema, form *paneFormat) (cl hierClaim, reason string) {
 	cl = hierClaim{stackCol: -1, idCol: -1, parentCol: -1, labelCol: -1, valueCol: -1, unitCol: -1, colorCol: -1,
 		colorMinCol: -1, colorMaxCol: -1, colorUnitCol: -1}
 	stackIsPath := false
@@ -383,20 +374,12 @@ func resolveHierarchy(schema *arrow.Schema, form hierForm) (cl hierClaim, reason
 		cl.mode = hierModeFolded
 	case cl.idCol >= 0 && cl.parentCol >= 0:
 		cl.mode = hierModeNodes
-	case cl.stackCol >= 0:
-		reason = "The " + form.noun + "'s `stack` column must be an array — the path from the root, " +
-			"outermost first. Wrap it, e.g. `splitByChar('/', path) AS stack`."
-		return
-	default:
-		reason = "Run a query with a hierarchy to see a " + form.noun + ": either a `stack` array plus a `value` " +
-			"— e.g. WITH s AS (SELECT splitByChar('/', path) AS stack, sum(bytes) AS value FROM t GROUP BY 1) " +
-			"SELECT * FROM s — or one row per node carrying `id`, `parent` and `value`."
-		return
 	}
-	if cl.valueCol < 0 {
+	// A list `stack` or an `id` with a `parent` settles the reading, so what is
+	// left to refuse is what the declaration calls missing.
+	if cl.mode == hierModeNone || cl.valueCol < 0 {
 		cl.mode = hierModeNone
-		reason = "The " + form.noun + " needs a `value` column carrying each " + form.elem + "'s own quantity — " +
-			"add one, e.g. `sum(bytes) AS value`."
+		reason = form.reject(chMain, schema)
 	}
 	return
 }

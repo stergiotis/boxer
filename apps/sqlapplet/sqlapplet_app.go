@@ -33,7 +33,7 @@ const appletMaxHistory = 25
 // is chrome by the same criterion as Snippets and goes with it, but it cannot
 // be listed here: its slug is the contributor's, chosen in another repository
 // and unknown at this line. attenuateTabs removes it by its Contributed mark.
-var chromeTabIDs = []string{"editor", "history", "datasets", "preview", "snippets", "map", "graph", "diagnostics", "passes", "docs", "flow", "vocabulary", "glosses", "completion", "model"}
+var chromeTabIDs = []string{"editor", "history", "datasets", "preview", "snippets", "map", "graph", "diagnostics", "passes", "docs", "flow", "vocabulary", "glosses", "completion", "model", "views"}
 
 // orderedResultTabIDs is resultTabIDs in play's registration order, for
 // deterministic removal when an explicit `tabs:` list prunes the set.

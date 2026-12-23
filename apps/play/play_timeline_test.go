@@ -140,7 +140,7 @@ func TestResolveContract(t *testing.T) {
 				timelineSlotTimeEnd, tsMS(),
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `"_tl_time_end" requires "_tl_time"`,
+			wantRejectSub: "(spans) needs a column `_tl_time`",
 		},
 		{
 			name: "Orphan _tl_label without _tl_time",
@@ -148,7 +148,7 @@ func TestResolveContract(t *testing.T) {
 				timelineSlotLabel, arrow.BinaryTypes.String,
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `"_tl_label" requires "_tl_time"`,
+			wantRejectSub: "(named moments) needs a column `_tl_time`",
 		},
 		{
 			name: "Orphan _tl_time_end + _tl_label both without _tl_time",
@@ -157,7 +157,7 @@ func TestResolveContract(t *testing.T) {
 				timelineSlotLabel, arrow.BinaryTypes.String,
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `both require "_tl_time"`,
+			wantRejectSub: "needs a column `_tl_time`",
 		},
 		{
 			name: "No _tl_* slots at all",
@@ -166,13 +166,13 @@ func TestResolveContract(t *testing.T) {
 				"another", arrow.BinaryTypes.String,
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `expected a "_tl_time"`,
+			wantRejectSub: "needs a column `_tl_time`",
 		},
 		{
 			name:          "Nil schema",
 			schema:        nil,
 			wantMode:      timelineModeNone,
-			wantRejectSub: `expected a "_tl_time"`,
+			wantRejectSub: "Run a query",
 		},
 		{
 			name: "Type mismatch on _tl_time (Int64)",
@@ -180,7 +180,7 @@ func TestResolveContract(t *testing.T) {
 				timelineSlotTime, arrow.PrimitiveTypes.Int64,
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `"_tl_time" must be a Timestamp column`,
+			wantRejectSub: "`_tl_time` to be a date and time, and it is int64",
 		},
 		{
 			name: "Type mismatch on _tl_time_end (String)",
@@ -189,7 +189,7 @@ func TestResolveContract(t *testing.T) {
 				timelineSlotTimeEnd, arrow.BinaryTypes.String,
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `"_tl_time_end" must be a Timestamp column`,
+			wantRejectSub: "`_tl_time_end` to be a date and time, and it is utf8",
 		},
 		{
 			name: "Type mismatch on _tl_label (Int64)",
@@ -198,7 +198,7 @@ func TestResolveContract(t *testing.T) {
 				timelineSlotLabel, arrow.PrimitiveTypes.Int64,
 			),
 			wantMode:      timelineModeNone,
-			wantRejectSub: `"_tl_label" must be a String / Binary column`,
+			wantRejectSub: "`_tl_label` to be a text, and it is int64",
 		},
 		{
 			name: "Type mismatch on _tl_lane (Float64)",

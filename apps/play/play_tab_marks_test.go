@@ -251,6 +251,8 @@ func TestTabTitleComposesBindingAndMark(t *testing.T) {
 	require.Equal(t, "World", world.Title)
 
 	f := &TabFrame{Schema: markWorldOK}
+	assert.Equal(t, "World", app.tabTitle(&world, f), "the view list carries the mark in words")
+	require.NoError(t, app.Tabs().Remove(viewsTabID))
 	assert.Equal(t, "World *", app.tabTitle(&world, f))
 
 	app.bindTab("world", mainNodeID)

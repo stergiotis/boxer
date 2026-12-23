@@ -107,6 +107,9 @@ type WorldDriver struct {
 	// onOptions routes the value and projection combos through
 	// set_world_options (ADR-0270 §SD6); nil applies them directly.
 	onOptions func(SetWorldOptionsArgs)
+	// refuse draws a result whose texts name no countries, which only the
+	// data tells; nil draws the reason alone.
+	refuse func(reason string)
 }
 
 // worldFold is one extraction as get_world reads it.
@@ -128,7 +131,7 @@ type worldFold struct {
 
 // worldNoCountryReason is the data-level reject: the schema has a text
 // column, and none of them resolves to countries.
-const worldNoCountryReason = "No column resolves to countries (needs ISO 3166 alpha-2/alpha-3 codes or country names in at least half of its sampled distinct values)."
+const worldNoCountryReason = "No text column of this result holds countries."
 
 // valueCol pseudo-values, distinct from a real column index (≥ 0):
 // worldValueAuto picks the first numeric column; worldValuePresence opts out of
@@ -184,7 +187,7 @@ func (inst worldPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig 
 			return
 		}
 	}
-	reason = "The world map needs a text column carrying ISO country codes or country names."
+	reason = worldFormat.reject(chMain, schema)
 	return
 }
 
@@ -201,6 +204,10 @@ func (inst *WorldDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, emi
 		if inst.widget.Atlas() == nil {
 			// Widget renders the load error itself.
 			inst.widget.RenderFill(worldFallbackW, worldFallbackH)
+			return
+		}
+		if inst.refuse != nil {
+			inst.refuse(worldNoCountryReason)
 			return
 		}
 		for rt := range c.RichTextLabel(worldNoCountryReason) {

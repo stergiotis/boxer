@@ -14,7 +14,7 @@ see the **Overview**, for a verified query set see **Example queries**, and for
 ready-to-run fragments see **Snippets**. This page describes each feature in turn.
 
 The window is a rearrangeable, splittable dock of tabs between a pinned top bar
-(Run, Load, connection) and a status bar (the query-state inspector). They fall
+(Run, the query endpoint, and what the query still needs) and a status bar (the query-state inspector). They fall
 into three groups: the **editor** (Editor, History), the **tool panes** beside
 it (Docs, Preview, Flow, Passes, Diagnostics, Snippets, Vocabulary,
 Completion, Glosses — each reads the buffer, or something derived
@@ -133,9 +133,9 @@ buffer restored from the last session, or one seeded by `BOXER_PLAY_SQL`, has
 its caret at offset 0 — the head of the buffer, which resolves to the whole
 query.
 
-### The Subquery toggle
+### Marking the subquery
 
-The **Subquery** checkbox in the top bar, off by default, turns on the editor's
+**View ▸ Mark the subquery at the caret**, off by default, turns on the editor's
 full account of that gesture, and adds a **Run subquery** button beside Run. It
 changes nothing about what Run or Ctrl+Enter do.
 
@@ -311,7 +311,7 @@ outside the endpoint (a `url(…)`, a `remote(…)`) is refused before it runs,
 naming the knob and what raised the class. The playground itself sets no
 ceiling: its editor already accepts arbitrary SQL.
 
-The **Hide prelude** checkbox (top bar, shown only when the query has parameters)
+**View ▸ Hide the SET lines** (when the query has parameters)
 collapses the `SET param_*` lines: the prelude renders as a read-only label above
 the editor and you edit it only through the widgets, while the editor binds to the
 query body. Toggle it off to hand-edit the `SET` lines directly.
@@ -377,6 +377,21 @@ appears below the editor under an `AFFORDANCES` divider. Today this covers the
 and reports the match count against a shared **test input** field you type into —
 so you can tune the patterns without leaving the panel.
 
+## The menus
+
+What you do now and then is in the window's menu bar. An item that does not
+apply is greyed, and its hover says why.
+
+- **Query** runs the statement or the subquery at the caret, opens, saves or
+  copies the buffer, hands it to the host's editor app, publishes the result as
+  a bundle, and sends its rows to tally.
+- **View** opens and closes the tool panes beside the editor. Docs, Diagnostics
+  and Snippets are open at first; Preview, Flow, Passes, Vocabulary, Completion
+  and Glosses wait there. It also holds the two settings of the editor, **Mark
+  the subquery at the caret** and **Hide the SET lines**. The result panes have
+  a list of their own, **Views**.
+- **Window** is the host's.
+
 ## Running a query
 
 - **Run** executes the editor SQL; while it runs the button becomes **Cancel** with
@@ -384,31 +399,32 @@ so you can tune the patterns without leaving the panel.
 - Run is **refused** — with an actionable hint in the status bar — when the query
   references a placeholder that neither a `SET` nor a signal fills (see
   **Signals**); nothing is sent, since the server could only reject it.
-- **Open…** shows where a buffer is opened from. *Committed* lists the applets
+- **Query ▸ Open…** shows where a buffer is opened from. *Committed* lists the applets
   this build ships and *Stored* the ones the applet store keeps, each by its
   title with where it comes from beside it; a click replaces the buffer with
   that applet's SQL. **File…** (shown when the host wired the file capability)
   opens a file picker and replaces the buffer with the chosen file's contents.
   A sealed notebook (ADR-0371) — markdown with `sql` fences that carry an id —
   is loaded as the buffer of its records: each record a WITH query, the last
-  the statement's own SELECT. **Save as applet…** keeps the buffer the other
+  the statement's own SELECT. **Query ▸ Save as applet…** keeps the buffer the other
   way, in the store.
-- **Copy as notebook** copies the buffer the other way: each WITH query as a
+- **Query ▸ Copy as notebook** copies the buffer the other way: each WITH query as a
   record cell, the buffer's own SELECT as the record `main`, and one table
   cell over it. Pasted into a file, `boxer markdown notebook collect`
   computes and stores the results. A buffer with parameters, a WITH
   expression or a node computed in play is refused, with the part a notebook
   cannot hold in the status bar. **Notebook renderers** lists the panes a
   notebook's cell can name and what each reads.
-- **Edit in** `<editor>` (shown when the host registers one editor app, such as
+- **Query ▸ Edit in** `<editor>` (shown when the host registers one editor app, such as
   a terminal; ADR-0365) hands the buffer to that app. Each save there
   replaces the buffer while it still holds what was handed over; if you
   edited it here meanwhile, the save waits until you take it or keep yours.
-  **Stop editing** ends it.
+  Meanwhile the top bar shows where the edit stands, and **Stop editing**
+  there ends it.
 - Results land in the **Table** tab and feed every result pane whose contract
   they meet (see [How a pane reads the query](#how-a-pane-reads-the-query)); the
   **status bar** names the outcome.
-- **Conditions** (top bar, off by default; ADR-0121) rewrites the statement so
+- **Query ▸ Show conditions as columns** (off by default; ADR-0121) rewrites the statement so
   that each OR-free part of its `WHERE` comes back as a named result column,
   so every row says which part of the query admitted it. It applies to
   retrieval queries over a known schema and is offered only where the
@@ -529,11 +545,24 @@ it. An **optional** CTE that ran but does not match, such as a `vertices` CTE
 without an `id`, is left out and the pane draws without it, with one line above
 the picture naming the CTE and what it lacked.
 
-The tab titles carry one mark each: `-` when the pane cannot draw what the
-last Run would hand it, `*` when it writes a signal the buffer reads, and `!`
-when it writes a name the buffer reads that nothing has filled yet (or, on a
-tool pane, when it has something to report). A pane is never marked merely
-because nothing has run.
+The **Views** list left of the result names every one of these tabs, under the
+question it answers: rows, amounts and time, places, structure, connections,
+items, risk, and the query itself. Beside each stands *fits*, or what the result
+lacks for it (*needs lane, title*, *needs a CTE edges*); the hover has the whole
+reason. *drives the query* says that using the view writes a signal the buffer
+reads, *the query waits for it* that nothing has filled that signal yet. Nothing
+is said about a view before a query has run. A view that can only tell from the
+values, such as World with a text column that holds no countries, says *fits*
+until it has drawn the result once.
+
+Click a view to open it as a tab beside the others; its tab has a button that
+closes it. A view that does not fit opens on a guide: the columns it reads, which
+of yours could fill them, and an example. A window opens with **Table**.
+
+An applet has no list. There every view it offers is a tab, and the title carries
+one mark: `-` when the view cannot draw the result, `*` when it writes a signal
+the buffer reads, `!` when nothing has filled that signal yet. A tool pane with
+something to report carries `!` everywhere.
 
 Clicks publish signals (see [Signals](#signals-live-parameters)). The panes
 whose marks are result rows (Table, Projection, Timeline, World, Kanban, Bow-tie,
@@ -560,7 +589,7 @@ Above the grid, the pager pages through large results and lets you pick the page
 are sized from a sample of the first rows and are drag-resizable.
 
 **Group by** on the pager row groups the rows held ([ADR-0336](../../../doc/adr/0336-recordtable-row-grouping-a-line-sequence-over-the-permutation.md)):
-pick a column from **+ column** to add a level, nested in the one before;
+pick a column from it, and another from **then by** to add a level nested in the one before;
 each level's chip shows its direction, and a click cycles it: reversed,
 then dropped. A band per group carries its chevron, its
 key and the number of rows under it, the null group last; the rows under an
@@ -1618,7 +1647,7 @@ of its error, and Diagnostics has the full text. Clicking a pass shows its
 description, properties, provenance and outcome on this buffer. A **rewrite
 cost** section breaks the last Run into compile, server and transfer time and
 the rewrite into its passes. Play's own steps (parameter extraction, SQL-valued
-parameter splicing, the **Conditions** rewrite, appending `FORMAT`) appear in
+parameter splicing, the **Show conditions as columns** rewrite, appending `FORMAT`) appear in
 the outcomes but have no box on the spine.
 
 ### History

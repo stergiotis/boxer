@@ -50,7 +50,7 @@ func treemapForest(t *testing.T, p *PlayApp) arrow.RecordBatch {
 		icicleTestCol{name: "stack", paths: [][]string{{"disk", "db"}, {"disk", "other"}, {"net", "eth0"}}},
 		icicleTestCol{name: "value", num: []float64{1, 2, 4}},
 	)
-	cl, reason := resolveHierarchy(rec.Schema(), treemapForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	p.treemapDriver.noteExecuted(time.Unix(1, 0))
 	p.treemapDriver.syncTree(rec, rec.Schema(), cl, nil)
@@ -164,7 +164,7 @@ func TestTreemapPinPublishesTheNodesId(t *testing.T) {
 	p := l.inner
 	rec := hierLabelledNodes(t)
 	defer rec.Release()
-	cl, reason := resolveHierarchy(rec.Schema(), treemapForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 	d := p.treemapDriver
 	d.noteExecuted(time.Unix(1, 0))

@@ -2179,6 +2179,17 @@ repository. Without the mark there is no name to remove the pane by, which is
 how sqlapplet's applet windows first showed a host's library beside a query
 they cannot edit (ADR-0132 Update 2026-09-19).
 
+### 2026-12-22 — The marks and the *Panes* menu give way to a list in play's own window
+
+ADR-0434 (proposed) §SD6 puts a list of the views beside the result. In a
+window that has the list, the shape mark and the signal marks of the
+2026-07-27 update are words in it, the *Panes* menu is gone, and the strip
+holds only the views that are open. The verdicts are the same ones: the list
+reads the rows the menu read (`paneRows`). The filter to accepting panes,
+descoped there because a tab that reappeared lost its place, stays descoped for
+another reason: a view that does not fit is what teaches its format. A play
+embedded without the list keeps the strip and the marks of that update.
+
 ## References
 
 Internal:

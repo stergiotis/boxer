@@ -100,16 +100,14 @@ func resolveChatColumns(schema *arrow.Schema) (k chatClaim, reason string) {
 	k = chatClaim{tsCol: -1, senderCol: -1, bodyCol: -1, idCol: -1, replyCol: -1, systemCol: -1,
 		deletedCol: -1, editedCol: -1, statusCol: -1, convCol: -1, selRow: -1}
 	if schema == nil {
-		return k, chatContractHint(k)
+		return k, "Run a query to see the transcript."
 	}
 	for ci, f := range schema.Fields() {
 		switch pathColumnLabel(f.Name) {
 		case chatTsCol:
-			ts, ok := f.Type.(*arrow.TimestampType)
-			if !ok {
-				return k, fmt.Sprintf("`%s` must be a DateTime or DateTime64; it is %s. toDateTime64(...) yields one.", f.Name, f.Type)
+			if ts, ok := f.Type.(*arrow.TimestampType); ok {
+				k.tsCol, k.tsUnit = ci, ts.Unit
 			}
-			k.tsCol, k.tsUnit = ci, ts.Unit
 		case chatSenderCol:
 			k.senderCol = ci
 		case chatBodyCol:
@@ -131,7 +129,7 @@ func resolveChatColumns(schema *arrow.Schema) (k chatClaim, reason string) {
 		case chatEditedAtCol:
 			ts, ok := f.Type.(*arrow.TimestampType)
 			if !ok {
-				return k, fmt.Sprintf("`%s` must be a DateTime or DateTime64; it is %s.", f.Name, f.Type)
+				return k, fmt.Sprintf("`%s` must be a DateTime64; it is %s.", f.Name, f.Type)
 			}
 			k.editedCol, k.editedUnit = ci, ts.Unit
 		case chatStatusCol:
@@ -142,29 +140,7 @@ func resolveChatColumns(schema *arrow.Schema) (k chatClaim, reason string) {
 			k.extraCols = append(k.extraCols, ci)
 		}
 	}
-	if k.tsCol < 0 || k.senderCol < 0 || k.bodyCol < 0 {
-		return k, chatContractHint(k)
-	}
-	return k, ""
-}
-
-// chatContractHint is the reject shown when a required column is absent —
-// the pane's teaching moment, so it names the contract and a query that
-// satisfies it.
-func chatContractHint(k chatClaim) string {
-	var missing []string
-	if k.tsCol < 0 {
-		missing = append(missing, "`"+chatTsCol+"`")
-	}
-	if k.senderCol < 0 {
-		missing = append(missing, "`"+chatSenderCol+"`")
-	}
-	if k.bodyCol < 0 {
-		missing = append(missing, "`"+chatBodyCol+"`")
-	}
-	return fmt.Sprintf("The chat needs a %s column. Name them in the query — e.g. SELECT sent_at AS ts, author AS sender, text AS body FROM t — "+
-		"and optionally `id`, `reply_to`, `system`, `deleted`, `edited_at`, `status` and `conversation`; a `reactions` CTE (id, key, sender) and a `participants` CTE (sender, name, color) join in.",
-		strings.Join(missing, ", a "))
+	return k, chatFormat.reject(chMain, schema)
 }
 
 // resolveChatRoster claims the participants channel: a `sender` column, and
@@ -184,10 +160,7 @@ func resolveChatRoster(schema *arrow.Schema) (k chatRosterClaim, reason string) 
 			k.colorCol = ci
 		}
 	}
-	if k.keyCol < 0 {
-		return k, "the `participants` CTE needs a `sender` column (plus optional `name` and `color`)"
-	}
-	return k, ""
+	return k, chatFormat.reject(chParticipants, schema)
 }
 
 // resolveChatReactions claims the reactions channel: `id` and `key`, and
@@ -207,10 +180,7 @@ func resolveChatReactions(schema *arrow.Schema) (k chatReactionsClaim, reason st
 			k.senderCol = ci
 		}
 	}
-	if k.idCol < 0 || k.keyCol < 0 {
-		return k, "the `reactions` CTE needs an `id` and a `key` column (plus an optional `sender`)"
-	}
-	return k, ""
+	return k, chatFormat.reject(chReactions, schema)
 }
 
 // ChatDriver owns the Chat tab state: the folded model, the widget state,
@@ -999,6 +969,7 @@ func chatCaptionLine(caption, text string, tone gloss.ToneE) {
 // transcript. The same guards as the Kanban tab; the two optional CTEs are
 // demanded on their own lanes and offered as channels.
 func (inst *PlayApp) renderChatTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, result ResultID) {
+	inst.renderGuideReturn(chatPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -1007,12 +978,12 @@ func (inst *PlayApp) renderChatTab(rec arrow.RecordBatch, schema *arrow.Schema, 
 		inst.renderResultsFailed()
 		return
 	}
+	panel := chatPanel{app: inst}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query naming `ts`, `sender` and `body` columns to see a transcript.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	d := inst.chatDriver
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("chat"), rec: rec, schema: schema, sig: inst.frameSig, result: result},
@@ -1049,11 +1020,8 @@ func (inst *PlayApp) renderChatTab(rec arrow.RecordBatch, schema *arrow.Schema, 
 	} else {
 		d.reactionsBusy, d.reactionsErr = false, nil
 	}
-	reject := dispatchPanel(chatPanel{app: inst}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }
 

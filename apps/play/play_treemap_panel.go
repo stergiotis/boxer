@@ -42,9 +42,6 @@ import (
 // spans many rows and no single row cursor would be honest about it. The key
 // is the row's `id` in nodes form and the label in folded form (hierTree.KeyOf).
 
-// treemapForm is this pane's vocabulary in a shared reject message.
-var treemapForm = hierForm{noun: "treemap", elem: "cell"}
-
 // treemapIDSalt namespaces the panel's pane probe — distinct from the other
 // panels' salts; the per-instance idSeed (nextVizSeed) keeps two live PlayApps
 // apart.
@@ -308,7 +305,7 @@ func (inst treemapPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, si
 		reason = "Run a query with a `stack` array and a `value` (or `id`/`parent`/`value`) to see a treemap."
 		return
 	}
-	cl, r := resolveHierarchy(schema, treemapForm)
+	cl, r := resolveHierarchy(schema, &treemapFormat)
 	if r != "" {
 		reason = r
 		return
@@ -1320,6 +1317,7 @@ func treemapQty(v float64, unit string) string {
 // Kanban and Icicle tabs, plus the executed timestamp handed to the driver as
 // its tree-cache key.
 func (inst *PlayApp) renderTreemapTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(treemapPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -1328,20 +1326,17 @@ func (inst *PlayApp) renderTreemapTab(rec arrow.RecordBatch, schema *arrow.Schem
 		inst.renderResultsFailed()
 		return
 	}
+	panel := treemapPanel{driver: inst.treemapDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query with a `stack` array and a `value` column — or one row per " +
-			"node with `id`, `parent` and `value` — to see a treemap.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.treemapDriver.noteExecuted(executed)
-	reject := dispatchPanel(treemapPanel{driver: inst.treemapDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("treemap"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

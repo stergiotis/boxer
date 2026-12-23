@@ -113,7 +113,7 @@ func (inst filesPanel) Channels() []ChannelSpec {
 
 func (inst filesPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig SignalEnvI) (claim ChannelClaim, reason string) {
 	if schema == nil {
-		reason = pathContractHint
+		reason = pathNoResult
 		return
 	}
 	k, r := resolvePathRows(schema)
@@ -373,6 +373,7 @@ func (inst *filesDriver) flushWidths() {
 // renderFilesTab is the Files dock tab body: the active result as a browsable
 // tree of paths.
 func (inst *PlayApp) renderFilesTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(filesPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -381,19 +382,17 @@ func (inst *PlayApp) renderFilesTab(rec arrow.RecordBatch, schema *arrow.Schema,
 		inst.renderResultsFailed()
 		return
 	}
+	panel := filesPanel{driver: inst.filesDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel(pathContractHint) {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.filesDriver.noteFrame(executed, inst.density, inst.colWidthRes)
-	reject := dispatchPanel(filesPanel{driver: inst.filesDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("files"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

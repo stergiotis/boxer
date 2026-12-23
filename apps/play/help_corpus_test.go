@@ -37,6 +37,7 @@ func TestHelpCorpusIndexes(t *testing.T) {
 		"howto-example-queries": false,
 		helpOperationsDoc:       false,
 		helpRenderersDoc:        false,
+		helpFormatsDoc:          false,
 	}
 	for _, d := range b.Docs() {
 		if _, expected := want[d.Path]; !expected {
@@ -95,6 +96,9 @@ func TestHelpCorpusSQLBlocksParse(t *testing.T) {
 		}
 	}
 }
+
+// helpFormatsDoc is the help topic that lists the format each pane draws.
+const helpFormatsDoc = "reference-pane-formats"
 
 // helpOperationsDoc is the help topic that lists the catalog for an agent
 // (keelson-app A4). TestHelpCorpusNamesEveryOperation keeps it equal to the

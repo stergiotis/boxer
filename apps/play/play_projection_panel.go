@@ -19,6 +19,9 @@ type projectionPanel struct {
 
 func (inst projectionPanel) ID() PanelID { return "projection" }
 
+// Needs is the view list's short form of the panel's reject.
+func (inst projectionPanel) Needs() string { return "needs a leeway table" }
+
 // Channels: one required "main" channel — the rows to embed.
 func (inst projectionPanel) Channels() []ChannelSpec {
 	return []ChannelSpec{{ID: chMain, Required: true, Label: "rows"}}

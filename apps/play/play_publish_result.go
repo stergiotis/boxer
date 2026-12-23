@@ -96,7 +96,7 @@ func addPublishResultOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 		// writes is outside, which is what makes it consequential.
 		Effect: app.OperationEffectConsequential, Reads: []string{opsResResult}, Agents: true, Async: true,
 		Consent: app.OperationConsent{Class: app.ConsentClassPublish, Arg: "bundle"},
-		Gesture: "Publish in the top bar",
+		Gesture: "Publish the result… in the Query menu",
 		Follows: []string{"only a whole main result is published: one the row cap cut short is refused, as is one still loading or failed",
 			"the call answers once the bundle is live, with its revision; list_bundles reports this window's last publish too",
 			"the bundle lives as long as this window, and publishing again under its alias replaces it",

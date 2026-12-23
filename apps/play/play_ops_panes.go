@@ -96,6 +96,7 @@ func tabZoneName(z TabZoneE) (name string) {
 func (inst *PlayApp) paneStatusState(spec *TabSpec, ps *PaneState) {
 	ps.Zone = tabZoneName(spec.Zone)
 	ps.Lazy = spec.Lazy
+	ps.Open = inst.viewOpen(spec)
 	ps.Visible = inst.paneVisible(spec)
 	if ps.Visible {
 		ps.Rect = inst.paneRect(spec.ID)
@@ -254,21 +255,24 @@ var paneOperations = map[string][]string{
 	"graph":           {opGetQueryGraph, opObserveNode, opBindPane, opSetSignal, opDeleteSignal},
 	"detail":          {opGetDetail},
 	tablePaneId:       {opGetTable, opSetTableOptions},
-	chartPaneId:       {opGetChart, opSetChartOptions},
-	distPaneId:        {opGetDist, opSetDistOptions},
-	seriesPaneId:      {opGetSeries, opSetSeriesOptions},
-	timelinePaneId:    {opGetTimeline, opSetTimelineOptions, opSetTimelineWindow},
-	treemapPaneId:     {opGetTreemap, opSetTreemapOptions, opSelectTreemapNode},
-	iciclePaneId:      {opGetIcicle, opSetIcicleOptions, opSelectIcicleFrame},
-	kanbanPaneId:      {opGetKanban},
-	cardsPaneId:       {opGetCards, opSetCardsOptions},
-	worldPaneId:       {opGetWorld, opSetWorldOptions},
-	vectorfieldPaneId: {opGetVectorfield, opSetVectorfieldView},
-	networkPaneId:     {opGetNetwork, opSetNetworkOptions, opSelectNetworkNode},
-	graphviewPaneId:   {opGetGraphview, opSetGraphviewOptions, opSelectGraphviewNodes},
-	sankeyPaneId:      {opGetSankey, opSetSankeyOptions, opSelectSankeyNode},
-	filesPaneId:       {opGetFiles, opSetFilesOptions, opSelectFilesPath},
-	chatPaneId:        {opGetChatPane},
+	chartPaneId:       {opDescribePane, opGetChart, opSetChartOptions},
+	distPaneId:        {opDescribePane, opGetDist, opSetDistOptions},
+	seriesPaneId:      {opDescribePane, opGetSeries, opSetSeriesOptions},
+	timelinePaneId:    {opDescribePane, opGetTimeline, opSetTimelineOptions, opSetTimelineWindow},
+	treemapPaneId:     {opDescribePane, opGetTreemap, opSetTreemapOptions, opSelectTreemapNode},
+	iciclePaneId:      {opDescribePane, opGetIcicle, opSetIcicleOptions, opSelectIcicleFrame},
+	kanbanPaneId:      {opDescribePane, opGetKanban},
+	cardsPaneId:       {opDescribePane, opGetCards, opSetCardsOptions},
+	worldPaneId:       {opDescribePane, opGetWorld, opSetWorldOptions},
+	vectorfieldPaneId: {opDescribePane, opGetVectorfield, opSetVectorfieldView},
+	networkPaneId:     {opDescribePane, opGetNetwork, opSetNetworkOptions, opSelectNetworkNode},
+	graphviewPaneId:   {opDescribePane, opGetGraphview, opSetGraphviewOptions, opSelectGraphviewNodes},
+	sankeyPaneId:      {opDescribePane, opGetSankey, opSetSankeyOptions, opSelectSankeyNode},
+	filesPaneId:       {opDescribePane, opGetFiles, opSetFilesOptions, opSelectFilesPath},
+	chatPaneId:        {opDescribePane, opGetChatPane},
+	"bowtie":          {opDescribePane},
+	"riskmatrix":      {opDescribePane},
+	"tolerance":       {opDescribePane},
 	mapPaneId:         {opGetMap, opSetMapView, opSetMapOptions},
 	projectionPaneId:  {opGetProjection, opExplainClusters, opGetArchetypes, opComputeProjection, opCancelProjection, opPublishProjection},
 }

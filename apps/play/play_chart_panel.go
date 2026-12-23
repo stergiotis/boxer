@@ -843,20 +843,12 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 	// cell keys and `z` is the value. It is claimed by name, so a `z` that
 	// cannot BE a cell value is a mistake worth naming rather than ignoring.
 	if k.zCol >= 0 {
-		if !chrows.IsNumeric(schema.Field(k.zCol).Type) {
-			reason = fmt.Sprintf("Column `z` is a heatmap's cell value and must be numeric; it is %s. "+
-				"Cast it, or rename it if this result is not a grid.", schema.Field(k.zCol).Type)
-			return
-		}
-		// Both keys must be REAL columns. The lanes reading numbers the rows
-		// when `x` is absent, and that substitution is wrong here rather than
-		// merely unhelpful: one cell key per row puts every row in a column of
-		// its own, which is a diagonal, not a grid.
-		if k.yCol < 0 || k.xCol < 0 {
-			reason = "A heatmap needs `x`, `y` and `z` — the two cell keys and the cell value " +
-				"(ADR-0172), e.g. `SELECT toHour(ts) AS x, toDayOfWeek(ts) AS y, count() AS z " +
-				"FROM t GROUP BY x, y`. This result has `z` but no " + chartMissingGridKeys(k) + ". " +
-				"A grid key is never filled in by the row number: every row would be its own cell."
+		// Both keys must be real columns as well. The lanes reading numbers the
+		// rows when `x` is absent, and that substitution is wrong here: one
+		// cell key per row puts every row in a column of its own, which is a
+		// diagonal, not a grid.
+		if reason = chartFormat.reject(chMain, schema); reason != "" {
+			reason += ". " + chartShapeHint(schema)
 			return
 		}
 		k.reading = chartReadingGrid
@@ -907,34 +899,11 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 		return
 	}
 	if len(k.laneCols) == 0 {
-		if k.xCol >= 0 {
-			reason = "A chart needs at least one numeric column besides `x` to draw against it. " +
-				"Every number in the result becomes a series labelled by its own column name. " +
-				chartShapeHint(schema)
-			return
-		}
-		// Without `x` the abscissa is free — the rows number themselves — so
-		// what is missing is the value, and saying THAT is the difference
-		// between a message about the query and one about the contract.
-		reason = "A chart needs at least one numeric column to draw. With no `x` column the rows " +
-			"number themselves 1, 2, 3 … in the order the query returned them, but there is still " +
-			"nothing to draw against that. " + chartShapeHint(schema)
+		reason = chartFormat.reject(chMain, schema) + ". " + chartShapeHint(schema)
 		return
 	}
 	k.reading = chartReadingLanes
 	return
-}
-
-// chartMissingGridKeys names which cell keys a `z`-carrying result is short of,
-// so the reject is about this result rather than about the contract.
-func chartMissingGridKeys(k chartClaim) (missing string) {
-	switch {
-	case k.xCol < 0 && k.yCol < 0:
-		return "`x` and no `y`"
-	case k.xCol < 0:
-		return "`x`"
-	}
-	return "`y`"
 }
 
 // chartShapeHint names what the result actually carries (the Series tab's
@@ -2607,6 +2576,7 @@ func chartNum(v float64) string {
 // renderChartTab is the dock-tab entry (spec.Render): frame plumbing around the
 // PanelI dispatch, mirroring the Distribution tab's.
 func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(chartPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -2616,10 +2586,7 @@ func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema,
 		return
 	}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query with at least one numeric column — plus an `x` to draw " +
-			"it against, or `x`, `y` and `z` for a heatmap (ADR-0172) — to see a chart.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(chartPanel{driver: inst.chartDriver}, "", nil, nil)
 		return
 	}
 	inst.chartDriver.noteExecuted(executed)
@@ -2637,10 +2604,8 @@ func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema,
 		}
 	}
 	inst.chartDriver.laneNotes = notes
-	reject := dispatchPanel(chartPanel{driver: inst.chartDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	panel := chartPanel{driver: inst.chartDriver}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

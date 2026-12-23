@@ -134,7 +134,7 @@ author.
    reads `keelson('…')` tables, switch the endpoint to *Keelson
    introspection* first (Endpoint ▸) — the saved document records the
    endpoint you authored against.
-2. Open **Save applet** in the top bar, fill slug, title, and optionally an
+2. Choose **Query ▸ Save as applet…**, fill slug, title, and optionally an
    icon, and press Save. The store service validates exactly as the
    committed corpus gate does; a refusal names its reason (unparseable
    buffer, slug collision with a committed applet, malformed slug, a

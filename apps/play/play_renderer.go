@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,8 +20,6 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/apps/play/launchcfg"
-	"github.com/stergiotis/boxer/apps/sqlappletcreator/appletcreatecfg"
-	tallylaunch "github.com/stergiotis/boxer/apps/tally/launchcfg"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
@@ -41,9 +40,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/basemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docheader"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
@@ -143,6 +140,7 @@ const (
 	dockTabTolerance  uint64 = 36
 	dockTabBowtie     uint64 = 37
 	dockTabDatasets   uint64 = 38
+	dockTabViews      uint64 = 39
 )
 
 type PlayApp struct {
@@ -204,6 +202,10 @@ type PlayApp struct {
 
 	sql         string
 	lastSentSql string
+	// guides is each pane's guide while it cannot draw the result, and
+	// guideSwap the query a guide replaced (play_pane_guide.go).
+	guides    map[PanelID]*paneGuide
+	guideSwap guideSwap
 
 	// docs is the Docs pane's lookup driver — cache, debounce, and the
 	// installed DocsSourceI (ClickHouse's system.documentation by default;
@@ -382,8 +384,13 @@ type PlayApp struct {
 	// after pendingDockActivate is consumed so ComposeLaunch can report an
 	// active tab (ADR-0148 §SD8). Not the dock's own notion of focus — that
 	// lives on the Rust side; see raiseDockTab.
-	raisedTab  uint64
-	requestRun bool
+	raisedTab uint64
+	// openViews are the views on the strip (play_view_list.go).
+	openViews   map[string]bool
+	viewsSeeded bool
+	// menusHosted says the host draws the window's menus (RenderMenus).
+	menusHosted bool
+	requestRun  bool
 	// requestSubquery narrows the pending requestRun to the innermost query
 	// the caret is in (the Ctrl+Shift+Enter gesture). Consumed with the run
 	// request it qualifies.
@@ -830,8 +837,7 @@ type PlayApp struct {
 	saveAppletBusy bool
 
 	// toolbarMinimal attenuates the top bar to the applet surface
-	// (ADR-0132 §SD3): Open…, the endpoint switcher, the prelude and
-	// conditions toggles disappear, and the "Open in Playground" escape
+	// (ADR-0132 §SD3): the endpoint switcher and the menus disappear, and the "Open in Playground" escape
 	// hatch appears. Set via SetToolbarMinimal between construction and
 	// mount.
 	toolbarMinimal bool
@@ -1731,6 +1737,7 @@ func (inst *PlayApp) render() error {
 	for range c.PanelTopInside(ids.PrepareStr("topbar")).Resizable(false).KeepIter() {
 		inst.renderTopBar(schema)
 		inst.renderDoors()
+		inst.renderPublishPanel()
 		// The params strip (ADR-0132 §SD3): with the Editor tab removed, the
 		// param widgets — normally drawn above the SQL editor — re-home here,
 		// pinned. Exactly one site renders per frame (the editor path when
@@ -1765,6 +1772,7 @@ func (inst *PlayApp) render() error {
 			// reorder over the body zone, and every tab body renders from
 			// the same per-frame view. First Render freezes the set (D4).
 			inst.tabs.freeze()
+			inst.seedOpenViews()
 			inst.audioFollowResult(resultID)
 			frame := TabFrame{
 				Rec: rec, Schema: schema, NumRows: numRows,
@@ -1809,6 +1817,9 @@ func (inst *PlayApp) render() error {
 			if bottom := zoneTabOrder(inst.tabs.byZone(TabZoneBottom), focused); len(bottom) > 0 {
 				_ = dock.Split(bodyLeaf, c.DockBelow, inst.dockSplits.Bottom, bottom...)
 			}
+			if views := zoneTabOrder(inst.tabs.byZone(TabZoneViews), focused); len(views) > 0 {
+				_ = dock.Split(bodyLeaf, c.DockLeft, inst.dockSplits.Views, views...)
+			}
 			if side := zoneTabOrder(inst.tabs.byZone(TabZoneSide), focused); len(side) > 0 {
 				_ = dock.Split(bodyLeaf, c.DockRight, inst.dockSplits.Side, side...)
 			}
@@ -1816,6 +1827,15 @@ func (inst *PlayApp) render() error {
 				_ = dock.Split(rootLeaf, c.DockRight, inst.dockSplits.Tools, tools...)
 			}
 			for _, spec := range inst.tabs.all() {
+				if inst.closable(&spec) {
+					if dock.CloseRequested(spec.DockID) {
+						inst.closeView(&spec)
+					}
+					if !inst.viewOpen(&spec) {
+						continue
+					}
+					dock.Closable(spec.DockID)
+				}
 				// Per-tab frame view (slice 6c): a bound tab renders its
 				// node's lane view instead of the active result, and its
 				// dock title names the node — plus, since the 2026-07-27
@@ -2340,10 +2360,9 @@ func (inst *PlayApp) autoShotTick() {
 }
 
 // renderTopBar is the pinned controls row at the window top: Run/Cancel
-// with the loading spinner, the Open… button (its File… only when the
-// runtime wired a bus client), and the ClickHouse connection label.
-// History/Detail/Projection visibility lives in the DockArea tab bar,
-// so the legacy toggle buttons are gone.
+// with the loading spinner, Live, what the query still needs, and the query
+// endpoint. What is used now and then is in the window's menus
+// (play_menus.go; ADR-0434 (proposed) §SD7).
 func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 	ids := inst.ids
 	for range c.Horizontal().KeepIter() {
@@ -2455,118 +2474,23 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 			}
 		}
 
-		// Open in tally — the mirror of tally's own "Open in play"
-		// (ADR-0222 §SD6). Offered when the buffer names a lading macro,
-		// because that is what makes its rows describe files a browser can
-		// show; a buffer over anything else has nothing for tally to browse.
-		// Off the frame goroutine, the Open in Playground rule.
-		if inst.offerOpenInTally(inst.sql) {
+		// Open in tally on an applet's bar; play's own window has it in the
+		// Query menu.
+		if inst.toolbarMinimal && inst.offerOpenInTally(inst.sql) {
 			c.Separator().Vertical().Send()
-			inst.openTallyMu.Lock()
-			tallyBusy := inst.openTallyBusy
-			inst.openTallyMu.Unlock()
-			if tallyBusy {
+			if inst.tallyBusy() {
 				c.Label("Opening…").Send()
-			} else {
-				for range c.HoverText("Browse this query's rows as files: tally opens on the paths it returns, with preview, recorded attributes and history for the one you select.").KeepIter() {
-					if c.Button(ids.PrepareStr("openTally"), c.Atoms().Text("Open in tally").Keep()).
-						SendResp().HasPrimaryClicked() {
-						sql := inst.sql
-						inst.client.Go(func(context.Context) {
-							inst.requestOpenTally(tallylaunch.TallyLaunch{
-								At:       time.Now().UTC(),
-								Sql:      sql,
-								SqlLabel: "from play",
-								Tab:      tallylaunch.TabResults,
-								Target:   "A",
-							})
-						})
-					}
-				}
+			} else if c.Button(ids.PrepareStr("openTally"), c.Atoms().Text(labelOpenTally).Keep()).
+				HoverText(tipOpenTally).SendResp().HasPrimaryClicked() {
+				inst.openInTally()
 			}
 		}
 
-		// Open… (ADR-0415 §SD7): the panel under this bar lists the applets
-		// whose buffer can be opened, and its File… kicks the
-		// runtime.fs.dialog.read request that puts a pending entry on the
-		// broker's queue (the picker overlay lives at the host level).
-		if !inst.toolbarMinimal && !inst.bufferHosted {
+		// A host without a menu bar, such as an embedder that drives this
+		// PlayApp itself, gets the menus here.
+		if !inst.menusHosted && !inst.toolbarMinimal {
 			c.Separator().Vertical().Send()
-			if c.Button(ids.PrepareStr("openBuffer"), c.Atoms().Text(docdoors.LabelOpen).Keep()).
-				Selected(inst.doors.shown).HoverText(tipOpenBuffer).
-				SendResp().HasPrimaryClicked() {
-				inst.showDoors(!inst.doors.shown)
-			}
-		}
-
-		// Save as applet (ADR-0132 "O4" / ADR-0135 §SD7) — opens the
-		// standalone authoring window (apps/sqlappletcreator) over
-		// runtime.windowhost.open, seeded with the current buffer; the slug/title/icon
-		// form that used to live inline here moved out with the O4 seam.
-		// Authoring surface only: attenuated windows are consumers, and the
-		// launch needs the bus. Off the frame goroutine, the clipboard rule.
-		if inst.bus != nil && !inst.toolbarMinimal && !inst.bufferHosted {
-			c.Separator().Vertical().Send()
-			inst.saveAppletMu.Lock()
-			saveBusy := inst.saveAppletBusy
-			inst.saveAppletMu.Unlock()
-			if saveBusy {
-				c.Label("Opening creator…").Send()
-			} else if c.Button(ids.PrepareStr("saveApplet"),
-				c.Atoms().Text("Save as applet…").Keep()).
-				SendResp().HasPrimaryClicked() {
-				// Carry the endpoint so a buffer authored against the
-				// in-process introspection endpoint composes with the right
-				// frontmatter; the env-default target stays default. Same
-				// probe as the Open in Playground button; classified off the
-				// frame goroutine — see runsOnIntrospection.
-				sql := inst.sql
-				inst.client.Go(func(context.Context) {
-					endpoint := ""
-					if inst.runsOnIntrospection(sql) {
-						endpoint = appletcreatecfg.EndpointIntrospection
-					}
-					inst.requestSaveApplet(appletcreatecfg.AppletCreate{
-						At:       time.Now().UTC(),
-						Sql:      sql,
-						Endpoint: endpoint,
-					})
-				})
-			}
-			// The buffer as a notebook's records (ADR-0371 §SD6), to paste
-			// into a notebook's text: play_notebook_buffer.go.
-			if c.Button(ids.PrepareStr("copyNotebook"),
-				c.Atoms().Text("Copy as notebook").Keep()).
-				SendResp().HasPrimaryClicked() {
-				inst.personCopyNotebook()
-			}
-		}
-
-		if inst.client != nil && !inst.toolbarMinimal {
-			c.Separator().Vertical().Send()
-			inst.renderEndpointSwitcher()
-		}
-
-		// The Panes menu (the 2026-07-27 Update): the strip's marks with room
-		// to explain themselves. Not offered under toolbarMinimal, where an
-		// applet's pane set is the author's decision rather than the reader's
-		// to navigate.
-		if !inst.toolbarMinimal {
-			c.Separator().Vertical().Send()
-			inst.renderPanesMenu(schema)
-			inst.renderPublishMenu()
-		}
-
-		// Hide-prelude toggle (visible only when there's at least one
-		// param slot — no point in offering it for queries with no
-		// placeholders, nor under toolbarMinimal, where no editor shows
-		// a prelude to hide). Mutates the canonical state on the next
-		// frame; the editor binding flips at the start of the next
-		// renderEditorTab.
-		if len(inst.paramSlots) > 0 && !inst.toolbarMinimal {
-			c.Separator().Vertical().Send()
-			c.Checkbox(ids.PrepareStr("hidePrelude"), inst.paramHidePrelude, "Hide prelude").
-				SendRespVal(&inst.paramHidePrelude)
+			inst.renderMenus()
 		}
 
 		// The `main` live toggle (slice 5e, D2): offered when the buffer has
@@ -2578,60 +2502,35 @@ func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 				SendRespVal(&inst.liveMain)
 		}
 
-		// The conditions toggle (ADR-0121), off by default: it rewrites an
-		// information-retrieval query so each condition of its WHERE becomes a
-		// result column. Offered only where a rewrite could happen — the pass
-		// needs the schema probe installLeewayNameResolution builds — and it
-		// pushes to the Client, which owns the flag the query path reads.
-		if inst.client != nil && inst.client.conditionsPass.Apply != nil && !inst.toolbarMinimal {
+		// While the buffer is with the host's editor app, where the edit
+		// stands and what a waiting save asks are drawn here; the gesture
+		// that starts one is in the Query menu.
+		if inst.externalEdit.Active() || inst.externalEdit.Conflict() {
 			c.Separator().Vertical().Send()
-			c.Checkbox(ids.PrepareStr("exposeConditions"), inst.exposeConditions, "Conditions").
-				SendRespVal(&inst.exposeConditions)
-			// Pushed unconditionally rather than on an observed change:
-			// SendRespVal does not write the field synchronously, so comparing
-			// it against a value read moments earlier never sees the flip. The
-			// store is a plain atomic; paying it per frame is cheaper than a
-			// timing assumption about when the response lands.
-			inst.client.SetExposeConditions(inst.exposeConditions)
-		}
-
-		// Subquery mode: a display toggle for the run-subquery gesture, off by
-		// default. The gesture works either way — what this turns on is the
-		// editor saying, before you press it, which query would run and what
-		// travels with it. Offered only where there is an editor to decorate.
-		if inst.editorTabPresent() && !inst.toolbarMinimal {
-			c.Separator().Vertical().Send()
-			for range c.HoverText("Marks the query the caret is in: its extent, the WITH items and SET prelude it closes over, and any reference to an outer table alias that would not resolve if it ran alone. The gutter's | says when running it alone would differ from Run. Adds a Run subquery button; changes nothing about what Run or Ctrl+Enter do.").KeepIter() {
-				c.Checkbox(ids.PrepareStr("subqueryMode"), inst.subqueryMode, "Subquery").
-					SendRespVal(&inst.subqueryMode)
-			}
-		}
-
-		// Edit in the host's editor app: the buffer is handed over and each
-		// save replaces it, unless the buffer was edited here meanwhile.
-		// Drawn only where the host registers one editor app.
-		if _, ok := externaledit.Editor(); ok && inst.editorTabPresent() && !inst.toolbarMinimal && inst.bus != nil {
-			c.Separator().Vertical().Send()
-			current := inst.sql
-			if inst.pendingSnippetReplace != "" {
-				current = inst.pendingSnippetReplace
-			}
-			if r := editexternally.Render(editexternally.Input{
-				Ids: ids, ScopeKey: "editExternally", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.ioCtx,
-				Name: "query.sql", Text: current,
-			}); r.Replace {
-				inst.ReplaceSql(r.Text)
-			}
+			inst.renderEditExternally()
 		}
 
 		// Unfilled inputs (D3): the buffer references a name nothing fills —
 		// a Run would be refused, so say what to do while still typing.
 		if unfilled := inst.unfilledInputs(); len(unfilled) > 0 {
 			c.Separator().Vertical().Send()
-			for rt := range c.RichTextLabel("unfilled: {" + strings.Join(unfilled, "}, {") +
-				"} — fill it in PARAMETERS, or SET param_<name> = …") {
-				rt.Small().Weak()
+			const show = 3
+			names := strings.Join(unfilled[:min(len(unfilled), show)], ", ")
+			if len(unfilled) > show {
+				names += " and " + strconv.Itoa(len(unfilled)-show) + " more"
 			}
+			for range c.HoverText("The query reads {" + strings.Join(unfilled, "}, {") +
+				"}, and nothing has filled it. Fill it in PARAMETERS, or write SET param_<name> = … above the query.").KeepIter() {
+				for rt := range c.RichTextLabel("needs a value: " + names) {
+					rt.Small()
+				}
+			}
+		}
+
+		// Last, because its text takes the room that is left.
+		if inst.client != nil && !inst.toolbarMinimal {
+			c.Separator().Vertical().Send()
+			inst.renderEndpointSwitcher()
 		}
 	}
 }
@@ -2699,13 +2598,6 @@ func (inst *PlayApp) renderEndpointSwitcher() {
 		label += "  · " + note
 		full += "\n" + note
 	}
-	// The label is truncated twice over (runes here, pixels by Truncate), and
-	// a host:port that differs only in its tail is exactly the case where
-	// that hurts. Hover carries the untruncated text.
-	for range c.HoverText(full).KeepIter() {
-		c.Label(label).Truncate().Send()
-	}
-
 	local := introspect.LocalQueryEndpoint()
 	for range c.MenuButton(c.Atoms().Text("Endpoint").Keep()).KeepIter() {
 		for rt := range c.RichTextLabel("pinned: " + base) {
@@ -2772,6 +2664,13 @@ func (inst *PlayApp) renderEndpointSwitcher() {
 				inst.client.ReloadSchemas()
 			}
 		}
+	}
+
+	// The label is truncated twice over (runes here, pixels by Truncate), and
+	// a host:port that differs only in its tail is exactly the case where
+	// that hurts. Hover carries the untruncated text.
+	for range c.HoverText(full).KeepIter() {
+		c.Label(label).Truncate().Send()
 	}
 }
 
@@ -3325,9 +3224,10 @@ func (inst *PlayApp) renderTableTab(rec arrow.RecordBatch, schema *arrow.Schema,
 	//
 	// The pager and the raw toggle share one row: each used to take its own,
 	// and in an applet window where the table shares the height with three
-	// other panes, the second row was a table row fewer.
+	// other panes, the second row was a table row fewer. It wraps where the
+	// pane is too narrow for both.
 	page, size := inst.pager.CurrentPage(), inst.pager.PageSize()
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		if ev := inst.pager.Render(); ev.Changed {
 			newPage, newSize := inst.pager.CurrentPage()+1, inst.pager.PageSize()
 			inst.pager.SetPageSize(size)
@@ -3389,6 +3289,7 @@ func (inst *PlayApp) renderProjectionTab(rec arrow.RecordBatch, loading bool, er
 // debug from the panel) or, on a claim, the panel body. Same empty/error guards
 // as the other result tabs.
 func (inst *PlayApp) renderTimelineTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error) {
+	inst.renderGuideReturn(timelinePaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -3397,23 +3298,20 @@ func (inst *PlayApp) renderTimelineTab(rec arrow.RecordBatch, schema *arrow.Sche
 		inst.renderResultsFailed()
 		return
 	}
+	panel := timelinePanel{driver: inst.timeline}
 	if rec == nil {
-		// Timeline-specific empty state: pair the generic "run a query"
-		// hint with the column contract so first-time users see what
-		// shape of SELECT the panel expects without leaving the tab.
-		for range c.Vertical().KeepIter() {
-			c.Label("Run a query to see the timeline.").Send()
-			c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
-			inst.timeline.RenderContractHelp()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
+	}
+	inputs := map[ChannelID]channelInput{
+		chEvents: {node: inst.resolvedTabNode("timeline"), rec: rec, schema: schema, sig: inst.frameSig},
 	}
 	// Negotiate the events contract BEFORE demanding the bands node (SD2 at
 	// the margin: a rejected timeline must not run the bands query).
 	// resolveContract is the same pure, schema-only check AcceptForChannel
 	// runs during dispatch below.
 	if ct := resolveContract(schema); ct.Mode == timelineModeNone {
-		inst.renderTimelineReject(ct.Reject)
+		inst.renderPaneReject(panel, ct.Reject, inputs, schema)
 		return
 	}
 	// Demand the bands node (its own lane) for the chBands channel; since 5d
@@ -3426,28 +3324,11 @@ func (inst *PlayApp) renderTimelineTab(rec arrow.RecordBatch, schema *arrow.Sche
 	if bandsRec != nil {
 		defer bandsRec.Release()
 	}
-	inputs := map[ChannelID]channelInput{
-		chEvents: {node: inst.resolvedTabNode("timeline"), rec: rec, schema: schema, sig: inst.frameSig},
-	}
 	if bandsRec != nil || bandsSchema != nil {
 		inputs[chBands] = channelInput{node: bandsNodeID, rec: bandsRec, schema: bandsSchema, sig: inst.frameSig}
 	}
-	if reject := dispatchPanel(timelinePanel{driver: inst.timeline}, inputs, inst.sigEmit); reject != "" {
-		inst.renderTimelineReject(reject)
-		return
-	}
-}
-
-// renderTimelineReject shows a contract-reject reason + the contract help —
-// the debug-in-panel affordance, shared by the pre-negotiation and dispatch
-// reject paths.
-func (inst *PlayApp) renderTimelineReject(reason string) {
-	for range c.Vertical().KeepIter() {
-		for rt := range c.RichTextLabel(reason) {
-			rt.Strong()
-		}
-		c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
-		inst.timeline.RenderContractHelp()
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }
 
@@ -3456,6 +3337,7 @@ func (inst *PlayApp) renderTimelineReject(reason string) {
 // the observed node — same guards as the Table tab, plus the executed
 // timestamp handed to the driver as its extraction-cache key.
 func (inst *PlayApp) renderWorldTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(worldPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -3464,20 +3346,19 @@ func (inst *PlayApp) renderWorldTab(rec arrow.RecordBatch, schema *arrow.Schema,
 		inst.renderResultsFailed()
 		return
 	}
+	panel := worldPanel{driver: inst.worldDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query with a country column (ISO code or name) to see the world map.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.worldDriver.noteExecuted(executed)
-	reject := dispatchPanel(worldPanel{driver: inst.worldDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("world"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	inst.worldDriver.refuse = func(reason string) { inst.renderPaneReject(panel, reason, inputs, schema) }
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }
 
@@ -3485,6 +3366,7 @@ func (inst *PlayApp) renderWorldTab(rec arrow.RecordBatch, schema *arrow.Schema,
 // a board. A plain PanelI observer with the same guards as the World tab, plus
 // the executed timestamp handed to the driver as its fold-cache key.
 func (inst *PlayApp) renderKanbanTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(kanbanPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -3494,9 +3376,7 @@ func (inst *PlayApp) renderKanbanTab(rec arrow.RecordBatch, schema *arrow.Schema
 		return
 	}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query naming a `lane` and a `title` column to see a board.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(kanbanPanel{driver: inst.kanbanDriver}, "", nil, nil)
 		return
 	}
 	inst.kanbanDriver.noteExecuted(executed)
@@ -3515,11 +3395,9 @@ func (inst *PlayApp) renderKanbanTab(rec arrow.RecordBatch, schema *arrow.Schema
 	if lanesRec != nil || lanesSchema != nil {
 		inputs[chLanes] = channelInput{node: kanbanLanesNodeID, rec: lanesRec, schema: lanesSchema, sig: inst.frameSig}
 	}
-	reject := dispatchPanel(kanbanPanel{driver: inst.kanbanDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	panel := kanbanPanel{driver: inst.kanbanDriver}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }
 

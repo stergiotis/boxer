@@ -48,7 +48,7 @@ SELECT count() FROM vector_field
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"wait","valueContains":"regional grid 0.25° × 0.25° · 17 steps","role":"label","timeoutMs":30000,"comment":"described: regional, seventeen steps"}
 {"do":"wait","valueContains":"at level","role":"label","settleMs":2500,"comment":"a window and the per-step summary have arrived"}
-{"do":"drag","x":400,"y":669,"toX":1000,"toY":669,"steps":10,"durationMs":500,"settleMs":600,"comment":"a drag that starts on the top band sets the loop range"}
+{"do":"drag","x":726,"y":657,"toX":1194,"toY":657,"steps":10,"durationMs":500,"settleMs":600,"comment":"a drag that starts on the top band sets the loop range"}
 {"do":"wait","valueContains":"· range ","role":"label","comment":"the readout names the range"}
 {"do":"click","contains":"Play","role":"button"}
 {"do":"wait","valueContains":"between steps","role":"label","timeoutMs":20000,"settleMs":1500,"comment":"playback entered a bracket, which it does only once both of its steps have windows"}

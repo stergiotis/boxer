@@ -1,7 +1,7 @@
 package play
 
-// The person's own publish (ADR-0288 §SD4): a Publish menu in
-// the top bar with the form publish_result takes — the bundle's name and
+// The person's own publish (ADR-0288 §SD4): Query ▸ Publish the
+// result… opens the form publish_result takes — the bundle's name and
 // the panes it opens on. It runs as a gesture through play's catalog, the
 // handler an agent's call runs, so the person's publish is logged and
 // audited as theirs.
@@ -16,45 +16,58 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
-// publishMenu is the Publish menu's state. The launcher sets last, which
-// also offers the menu: an embedded play serves no publish_result.
+// publishMenu is the publish form's state. The launcher sets last;
+// without it the item is greyed, as in an embedded play, which serves no
+// publish_result.
 type publishMenu struct {
 	last    func() (last LastPublish)
 	bundle  string
 	panes   string
+	shown   bool
 	refusal string
 }
 
-// renderPublishMenu draws the Publish menu when the window serves
-// publish_result and a gesture can reach it.
-func (inst *PlayApp) renderPublishMenu() {
-	if inst.publish.last == nil || inst.gestureCtx == nil {
+const (
+	tipPublish    = "Publish the main result as a bundle, which another window opens by name."
+	whyNoPublish  = "Publishing needs a host."
+	tipPublishTab = "The result panes the bundle opens on, by name; the table when empty."
+)
+
+// renderPublishPanel draws the form under the top bar while it is open.
+func (inst *PlayApp) renderPublishPanel() {
+	if !inst.publish.shown || inst.publish.last == nil {
 		return
 	}
 	ids := inst.ids
-	c.Separator().Vertical().Send()
-	for range c.MenuButton(c.Atoms().Text("Publish").Keep()).KeepIter() {
-		c.Label("Publish the main result as a bundle another window opens by name").Send()
+	for range c.HorizontalWrapped().KeepIter() {
+		for rt := range c.RichTextLabel("Publish the result as a bundle") {
+			rt.Strong()
+		}
+		c.Label("Name").Send()
 		c.TextEdit(ids.PrepareStr("publishBundle"), inst.publish.bundle, false).
-			DesiredWidth(220).HintText("bundle name").
+			DesiredWidth(160).HintText("bundle name").AccessibleName("Bundle name").
 			SendRespVal(&inst.publish.bundle)
+		c.Label("Panes").Send()
 		c.TextEdit(ids.PrepareStr("publishPanes"), inst.publish.panes, false).
-			DesiredWidth(220).HintText("panes, e.g. table, chart (table when empty)").
+			DesiredWidth(200).HintText("table").AccessibleName("Panes").
 			SendRespVal(&inst.publish.panes)
-		if c.Button(ids.PrepareStr("publishGo"), c.Atoms().Text("Publish bundle").Keep()).
+		if c.Button(ids.PrepareStr("publishGo"), c.Atoms().Text("Publish").Keep()).HoverText(tipPublishTab).
 			SendResp().HasPrimaryClicked() {
 			inst.personPublish()
 		}
-		if line := inst.publishStatusLine(); line != "" {
-			for rt := range c.RichTextLabel(line) {
-				rt.Small().Weak()
-			}
+		if c.Button(ids.PrepareStr("publishClose"), c.Atoms().Text("Close").Keep()).Kind(c.ButtonKindGhost).
+			SendResp().HasPrimaryClicked() {
+			inst.publish.shown = false
 		}
 	}
+	if line := inst.publishStatusLine(); line != "" {
+		menuWeak(line)
+	}
+	c.Separator().Send()
 }
 
 // personPublish is the person's Publish: publish_result through the
-// gesture path, its refusal kept for the menu to show.
+// gesture path, its refusal kept for the form to show.
 func (inst *PlayApp) personPublish() {
 	in := PublishResultArgs{Bundle: strings.TrimSpace(inst.publish.bundle), Tabs: splitPanes(inst.publish.panes)}
 	_, err := appops.Gesture[PublishResultArgs, PublishResultOutcome](inst.gestureCtx, opPublishResult, in)
