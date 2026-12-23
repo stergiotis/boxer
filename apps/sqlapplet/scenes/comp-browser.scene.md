@@ -6,6 +6,11 @@ scene:
   launch: "subject_alias = 'comp-browser'"
   size: 1600x1100
   env: {BOXER_SQLAPPLET_WINDOW_SIZE: "1560x1020"}
+  layoutExceptions:
+    - invariant: outside
+      role: button
+      name: "—"
+      reason: the table scrolls sideways; its last column begins past the window's edge
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
