@@ -32,7 +32,7 @@ type PublishedSnapshot struct {
 	HistTotalBytes       []float64 // total mapped (≈ sum of bands)
 	HistGoroutines       []float64
 
-	// Latest scalars for instant readouts and the top bar.
+	// Latest scalars for instant readouts and the status row.
 	Goroutines       uint64
 	GomaxProcs       uint64
 	HeapObjectsBytes uint64

@@ -36,14 +36,17 @@ read at all, so the dashboard's own cost drops to its rendering. Pause, the
 host's act on one window, is a different thing and leaves the sampler
 running.
 
-The top bar also carries the Go version and platform, `GOMAXPROCS` against
-the CPU count, `GOGC` (or *off*), the memory limit (or *off*), the live
-goroutine count, live heap and GC cycle count, the trend-smoothing overlay
-(which acts on the rate and latency plots only, draws the raw series faintly
-underneath, and opens off), the time of the last sample, and *⊙
-self-measured*: imzrt runs inside the process it measures, so its own
-sampling and rendering are in these numbers. A count of *metric(s) n/a*
-appears when the running Go version lacks one of the curated metrics.
+The top bar also has the trend-smoothing overlay, which acts on the rate and
+latency plots only, draws the raw series faintly underneath, and opens off.
+
+The status row at the foot of the window carries what is wrong, when
+something is, and *⊙ self-measured*: imzrt runs inside the process it
+measures, so its own sampling and rendering are in these numbers. After that
+come the live goroutine count, live heap and GC cycle count, `GOMAXPROCS`
+against the CPU count, `GOGC` (or *off*), the memory limit (or *off*), the Go
+version and platform, and the time of the last sample. A count of *metrics not
+available* appears when the running Go version lacks some of the curated
+metrics.
 
 ## What is sampled
 

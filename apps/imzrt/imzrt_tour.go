@@ -109,12 +109,15 @@ func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	st.app.renderTourScene(snap, s, st.scene)
 }
 
-// renderTourScene draws the top bar plus one panel full-width (no dock), so each
+// renderTourScene draws the top bar, the status row and one panel full-width (no dock), so each
 // scene captures a single tab cleanly. Mirrors interactive layout otherwise.
 func (inst *App) renderTourScene(snap *PublishedSnapshot, s *Sampler, scene string) {
 	inst.smooth.BeginFrame()
 	for range c.PanelTopInside(inst.ids.PrepareStr("imzrt-topbar")).Resizable(false).KeepIter() {
-		inst.renderTopBar(snap, s)
+		inst.renderTopBar(s)
+	}
+	for range c.PanelBottomInside(inst.ids.PrepareStr("imzrt-status")).Resizable(false).KeepIter() {
+		inst.renderStatusRow(snap)
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {

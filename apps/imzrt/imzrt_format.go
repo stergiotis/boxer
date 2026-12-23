@@ -30,7 +30,7 @@ func humanDuration(sec float64) (s string) {
 }
 
 // humanCount renders a cardinal count (goroutines, objects) with a decimal
-// suffix so wide values stay compact in the dense top bar.
+// suffix so wide values stay compact in the dense status row.
 func humanCount(n uint64) (s string) {
 	switch {
 	case n >= 1_000_000_000:

@@ -446,7 +446,7 @@ func (inst *App) renderProfilesPanel() {
 			}
 		}
 		// A failed capture or handover is on the problem board, counted in
-		// the header's badge and the top bar's chip; the note of the last
+		// the header's badge and the status row's chip; the note of the last
 		// successful handover stays unless the newest one failed.
 		if openSnap.State != bgjob.StateFailed && lastNote != "" {
 			c.Label(lastNote).Send()
