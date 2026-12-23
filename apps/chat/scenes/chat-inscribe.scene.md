@@ -29,15 +29,16 @@ it from the Window menu.
 The cascade widens the demo window, its text wraps onto fewer lines, and
 the callout keeps the place the button had before: a mark follows its
 window, not a widget moving inside it (ADR-0297 §SD4). The script names the
-button as `#8` of the tree; a change to the demo's layout moves it, which
-the first capture shows.
+button by its role and name, and the callout's line in the transcript says
+which part of the tree the mark was put on; the scene reads that it is the
+button.
 
 ```jsonl trace
 {"do":"note","text":"chat: the coordinator points out the demo's Clear button"}
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button"}
 {"do":"wait","valueContains":"I marked the Clear button","role":"label","settleMs":1500}
-{"do":"read","valueContains":"Pointing at Clear","role":"label","pattern":"(?P<call>callout \"clear\")$","comment":"the callout completed: a refusal would add its phase"}
+{"do":"read","valueContains":"Pointing at Clear","role":"label","pattern":"(?P<call>callout \"clear\" on button \"Clear\")$","comment":"the callout completed, on the button and not on the label beside it: a refusal would add its phase"}
 {"do":"wait","valueContains":"2 agent marks","role":"label","comment":"the status bar says marks are up, beside its Clear"}
 {"do":"capture","text":"chat-inscribe-marks","settleMs":800}
 {"do":"click","name":"Window","role":"button","nth":0,"comment":"the desktop's Window menu; the chat window has one of its own after it"}

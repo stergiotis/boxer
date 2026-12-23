@@ -71,6 +71,22 @@ func TestScriptedPlaceholders(t *testing.T) {
 	assert.Equal(t, int32(2), r.InputTokens)
 }
 
+// "$part:<role> <name>" is the part of the latest window tree that draws
+// that widget, whatever its position; one the tree does not have stays as
+// written, so the call is refused and the scene sees it.
+func TestScriptedTreeParts(t *testing.T) {
+	c, err := NewScriptedClient([]byte(`{"tool":"point_out","args":{"a":"$part:button Clear","b":"$part:label Clear","c":"$part:button Clear all"}}`))
+	require.NoError(t, err)
+	tree := "tree t1\n#0 window \"Demo\" [0,0 300x200] · Window\n  #7 label \"Clear\" [1,1 9x9] · Label\n  #9 button \"Clear\" [1,20 40x18] · Button"
+	r, err := c.Complete(context.Background(), openaichat.CompletionRequest{Messages: []openaichat.Message{
+		{Role: openaichat.ChatRoleTool, Content: "#1 button \"Clear\" [0,0 1x1] · Button"},
+		{Role: openaichat.ChatRoleTool, Content: tree},
+		{Role: openaichat.ChatRoleTool, Content: "{}"},
+	}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"a":"#9","b":"#7","c":"$part:button Clear all"}`, r.ToolCalls[0].Arguments)
+}
+
 func TestAScriptedReplyWaitsItsDelay(t *testing.T) {
 	cli, err := NewScriptedClient([]byte(`{"content":"slow","delayMs":50}`))
 	require.NoError(t, err)

@@ -88,7 +88,11 @@ func TestANodeAnchorIsRelativeToItsWindowAsRecorded(t *testing.T) {
 	_, local, err = nodeAnchor(tr, "#1")
 	require.NoError(t, err)
 	assert.Equal(t, rect(20, 40, 40, 18), local)
+	assert.Equal(t, `button "Save"`, nodeText(tr, "#1"))
+	assert.Equal(t, `label "saved"`, nodeText(tr, "#1.1"))
+	assert.Empty(t, nodeText(tr, "#0"))
 	for _, bad := range []string{"#9", "#1.5", "x"} {
+		assert.Empty(t, nodeText(tr, bad), bad)
 		_, _, err = nodeAnchor(tr, bad)
 		assert.Error(t, err, bad)
 	}

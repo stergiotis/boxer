@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
+	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/capture"
 )
 
@@ -96,8 +97,9 @@ func (inst *coordinator) keepTree(t capture.Tree) (ref string) {
 // treeAnchor resolves a part of a kept tree — "#12" for a message, "#12.3"
 // for its fourth widget — to the window it lies in and its rect relative to
 // that window's top-left corner, as the window stood when the tree was
-// taken. Code does the arithmetic, not the model.
-func (inst *coordinator) treeAnchor(ref string, node string) (window uint64, local [4]float32, err error) {
+// taken, and says what the tree draws there. Code does the arithmetic, not
+// the model.
+func (inst *coordinator) treeAnchor(ref string, node string) (window uint64, local [4]float32, what string, err error) {
 	inst.mu.Lock()
 	var t *capture.Tree
 	for i := range inst.trees {
@@ -110,7 +112,26 @@ func (inst *coordinator) treeAnchor(ref string, node string) (window uint64, loc
 		err = errors.New("no window tree " + strconv.Quote(ref) + "; read_window_tree gives one")
 		return
 	}
-	return nodeAnchor(*t, node)
+	window, local, err = nodeAnchor(*t, node)
+	return window, local, nodeText(*t, node), err
+}
+
+// nodeText is the role and name of the widget at a part of the tree, as the
+// outline spells them, "" for a part without one: a container, or a table
+// row.
+func nodeText(t capture.Tree, node string) string {
+	opPart, widgetPart, hasWidget := strings.Cut(strings.TrimPrefix(node, "#"), ".")
+	op, err := strconv.Atoi(opPart)
+	if err != nil || op < 0 || op >= len(t.Ops) {
+		return ""
+	}
+	for k, w := range t.Ops[op].Widgets {
+		if hasWidget && strconv.Itoa(k) != widgetPart || !hasWidget && noiseRoles[w.Role] && w.Name == "" && w.Value == "" {
+			continue
+		}
+		return widgetText(capture.TreeWidget{Role: w.Role, Name: appops.CutText(cmp.Or(w.Name, w.Value), 40)})
+	}
+	return ""
 }
 
 func nodeAnchor(t capture.Tree, node string) (window uint64, local [4]float32, err error) {
