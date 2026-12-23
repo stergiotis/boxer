@@ -12,7 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 )
 
-// play_menus.go is the window's menus (ADR-0436 (proposed) §SD7, ADR-0416):
+// play_menus.go is the window's menus (ADR-0436 §SD7, ADR-0416):
 // Query holds what is done with the statement and its result, View what the
 // window shows. An item is listed in every state and is
 // greyed with the reason in its hover where it does not apply. An embedded

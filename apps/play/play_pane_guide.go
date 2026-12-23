@@ -12,7 +12,7 @@ import (
 )
 
 // play_pane_guide.go draws what a pane shows when it cannot draw the result
-// (ADR-0436 (proposed) §SD3): what it draws, the columns it reads against the
+// (ADR-0436 §SD3): what it draws, the columns it reads against the
 // ones the result has, the reader's query rewritten to fit, and an example.
 
 // paneGuide is one pane's guide between frames.

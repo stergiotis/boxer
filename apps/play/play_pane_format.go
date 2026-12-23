@@ -14,7 +14,7 @@ import (
 )
 
 // play_pane_format.go is a pane's accepted format as data (ADR-0436
-// (proposed) §SD1): what the pane reads, in which columns, of which kind. The
+// §SD1): what the pane reads, in which columns, of which kind. The
 // pane's own check, the guide a pane draws when it cannot draw a result
 // (play_pane_guide.go) and describe_pane (play_ops_pane_format.go) read the
 // same declaration.

@@ -447,5 +447,5 @@ withdrawn, deferred — is described in the
 | [0433](./0433-one-notebook-window.md) | One notebook window: a person and an agent change the same cells where they stand | accepted | 2026-12-21 |  |
 | [0434](./0434-app-declared-attention-kinds-and-untrusted-notices.md) | App-declared attention kinds on the attention scale and untrusted notices | proposed | 2026-12-22 |  |
 | [0435](./0435-system-menu-and-warnings.md) | The desktop keeps warnings in sight and puts the runtime's readings in a System menu | proposed | 2026-12-23 |  |
-| [0436](./0436-panes-declare-the-format-they-draw.md) | play's panes declare the format they draw, and every surface teaches from it | proposed | 2026-12-22 |  |
+| [0436](./0436-panes-declare-the-format-they-draw.md) | play's panes declare the format they draw, and every surface teaches from it | accepted | 2026-12-22 |  |
 | [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | proposed | 2026-12-23 |  |

@@ -2362,7 +2362,7 @@ func (inst *PlayApp) autoShotTick() {
 // renderTopBar is the pinned controls row at the window top: Run/Cancel
 // with the loading spinner, Live, what the query still needs, and the query
 // endpoint. What is used now and then is in the window's menus
-// (play_menus.go; ADR-0436 (proposed) §SD7).
+// (play_menus.go; ADR-0436 §SD7).
 func (inst *PlayApp) renderTopBar(schema *arrow.Schema) {
 	ids := inst.ids
 	for range c.Horizontal().KeepIter() {

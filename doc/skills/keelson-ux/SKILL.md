@@ -166,7 +166,7 @@ or move the rest to a menu. A view that cannot show the current result is
 not offered as a peer: list it with what it needs. Where the reader would
 not know what to change, the list stands beside the result and an entry
 that does not fit still opens, on a guide that says how; play's *Views*
-list does this (ADR-0436, proposed). Two tab levels at most, and one tab
+list does this (ADR-0436). Two tab levels at most, and one tab
 style per level.
 
 - Don't: mark inapplicable tabs with a private sign (a trailing " -") and

@@ -2181,7 +2181,7 @@ they cannot edit (ADR-0132 Update 2026-09-19).
 
 ### 2026-12-22 — The marks and the *Panes* menu give way to a list in play's own window
 
-ADR-0436 (proposed) §SD6 puts a list of the views beside the result. In a
+ADR-0436 §SD6 puts a list of the views beside the result. In a
 window that has the list, the shape mark and the signal marks of the
 2026-07-27 update are words in it, the *Panes* menu is gone, and the strip
 holds only the views that are open. The verdicts are the same ones: the list
