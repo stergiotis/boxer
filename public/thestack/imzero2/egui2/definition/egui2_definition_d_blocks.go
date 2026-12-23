@@ -407,6 +407,12 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			// inner margin at least as wide.
 			BeginMethod("edgeBarLeft").Arg("width", ctabb.F32).EvaluatedArg("col", structColor32()).AsColor().
 			CodeClientRust(rustClientCode("edge_bar_left = Some((width, col));\n")).EndMethod().
+			// onLine — a Frame in a centred row keeps the height of its
+			// content and stands on the row's line, where egui stretches it to
+			// the row's height (style::row::show_on_line). For a badge: a
+			// line of text, not a row of controls or content that fills.
+			BeginMethod("onLine").
+			CodeClientRust(rustClientCode("on_line = true;\n")).EndMethod().
 			// Preset constructors (reset to themed defaults)
 			BeginMethod("presetGroup").
 			CodeClientRust(rustClientCode("{{Instance}} = egui::Frame::group({{EguiContext}}.style_of({{EguiContext}}.theme()).as_ref());\n")).EndMethod().
@@ -428,15 +434,20 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 		WithSettingBlockIterator(true).
 		WithSettingImmediate(true).
 		WithSettingRetained(true).
-		WithConstructionCodeClientRust(rustClientCode("egui::Frame::new();\nlet mut sense_click = false;\nlet mut sense_drag = false;\nlet mut hover_cursor_pointer = false;\nlet mut focusable = false;\nlet mut capture_keys_mask: u64 = 0;\nlet mut capture_chord_mask: u64 = 0;\nlet mut capture_chord_mods: u8 = 0;\nlet mut capture_key_edges = false;\nlet mut edge_bar_left: Option<(f32, egui::Color32)> = None;\n")).
+		WithConstructionCodeClientRust(rustClientCode("egui::Frame::new();\nlet mut on_line = false;\nlet mut sense_click = false;\nlet mut sense_drag = false;\nlet mut hover_cursor_pointer = false;\nlet mut focusable = false;\nlet mut capture_keys_mask: u64 = 0;\nlet mut capture_chord_mask: u64 = 0;\nlet mut capture_chord_mods: u8 = 0;\nlet mut capture_key_edges = false;\nlet mut edge_bar_left: Option<(f32, egui::Color32)> = None;\n")).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
 						let frame_outer_margin = {{Instance}}.outer_margin;
 						let frame_corner_radius = {{Instance}}.corner_radius;
-						let r2 = {{Instance}}.show(ui, |ui| {
+						let body = |ui: &mut egui::Ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
-						});
+						};
+						let r2 = if on_line {
+							imzero2_egui::style::row::show_on_line(ui, egui::Id::new({{Id}}.value()), {{Instance}}, body)
+						} else {
+							{{Instance}}.show(ui, body)
+						};
 						if let Some((bar_width, bar_col)) = edge_bar_left {
 							// The response rect carries the outer margin; the bar
 							// goes where the stroke would, inside it.

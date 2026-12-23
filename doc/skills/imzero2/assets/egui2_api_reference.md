@@ -88,7 +88,7 @@ status: draft
 | FetchShellChords | Fetcher | No | 0 | 0 | - | - |
 | FetchVideoCapabilities | Fetcher | No | 0 | 0 | - | - |
 | FetchVideoStreamInfo | Fetcher | No | 0 | 0 | - | - |
-| Frame | BuilderFactory | Yes | 0 | 0 | 26 | Immediate, Retained, BlockIterator |
+| Frame | BuilderFactory | Yes | 0 | 0 | 27 | Immediate, Retained, BlockIterator |
 | Grid | BuilderFactory | Yes | 0 | 0 | 6 | Immediate, BlockIterator |
 | Group | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | GuiZoomZoomMenuButtons | Procedural | No | 0 | 0 | - | - |
@@ -912,6 +912,7 @@ EtHeaderText
 - **CaptureKeyEdges**()
 - **HoverCursorPointer**()
 - **EdgeBarLeft**(width: f32)
+- **OnLine**()
 - **PresetGroup**()
 - **PresetWindow**()
 - **PresetPopup**()

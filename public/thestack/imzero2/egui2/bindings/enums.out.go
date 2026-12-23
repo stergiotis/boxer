@@ -208,7 +208,7 @@ const (
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x2aa4ccdb5214a6f0
+const IdlFingerprint uint64 = 0x34d7df20aaf512b0
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -453,14 +453,15 @@ const (
 	FrameMethodIdCaptureKeyEdges     FrameMethodIdE = 16
 	FrameMethodIdHoverCursorPointer  FrameMethodIdE = 17
 	FrameMethodIdEdgeBarLeft         FrameMethodIdE = 18
-	FrameMethodIdPresetGroup         FrameMethodIdE = 19
-	FrameMethodIdPresetWindow        FrameMethodIdE = 20
-	FrameMethodIdPresetPopup         FrameMethodIdE = 21
-	FrameMethodIdPresetMenu          FrameMethodIdE = 22
-	FrameMethodIdPresetCanvas        FrameMethodIdE = 23
-	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 24
-	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 25
-	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 26
+	FrameMethodIdOnLine              FrameMethodIdE = 19
+	FrameMethodIdPresetGroup         FrameMethodIdE = 20
+	FrameMethodIdPresetWindow        FrameMethodIdE = 21
+	FrameMethodIdPresetPopup         FrameMethodIdE = 22
+	FrameMethodIdPresetMenu          FrameMethodIdE = 23
+	FrameMethodIdPresetCanvas        FrameMethodIdE = 24
+	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 25
+	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 26
+	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 27
 )
 
 const (

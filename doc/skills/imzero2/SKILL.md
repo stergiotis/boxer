@@ -968,7 +968,9 @@ APIs with `egui::Ui` callbacks (like `egui_table::TableDelegate`) use `WithDefer
 * **The Cause:** egui centres each item of a horizontal layout in the height the row has *so far*, and starts that height at `interact_size.y`. The IDS spacing makes that less than a button is high, so the first taller item moved the centre line and the items before it stayed where they were.
 * **The Pattern:** **Use `c.Horizontal()`, and put the captions in it as they come.** The client starts the row, and sizes the combo boxes, check boxes and sliders in it, at a button's height (`style/row.rs` in `imzero2_egui`); the same holds for `c.HorizontalLeftToRight()` and `c.HorizontalWrapped()`. A column or a grid inside the row has its usual spacing again.
   * `c.HorizontalTop()` aligns the top edges. It is for columns of different heights beside each other. A label beside a button in it sits at the button's top edge, so it is not a way to straighten a toolbar.
-  * An item taller than a button (a badge with large padding, a multi-line editor, a picture) still moves the line for what follows it. Put it first in the row, or beside the row.
+  * A line of text in a box of fixed height, such as a two-line `endETable` row, is not a row of controls: started at a button's height it pushes what is under it out of the box, past the row's highlight. Use `c.HorizontalTop()` for a name with an icon and badges; they are all about a line of text high.
+  * An item taller than a button (a multi-line editor, a picture) still moves the line for what follows it. Put it first in the row, or beside the row.
+  * egui stretches a `c.Frame` in a centred row to the row's height, so a badge drawn by hand comes out as high as a button and reads as one. `widgets/badge` keeps its own height; a hand-made one takes `.OnLine()`, which is for a line of text and not for controls or content that fills.
   ```go
   // WRONG: tops aligned — the caption stands above the button's text
   for range c.HorizontalTop().KeepIter() {

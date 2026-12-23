@@ -10,8 +10,13 @@
 //!
 //! A column inside a row is not on the row's line. Its controls keep the
 //! spacing they have anywhere else: [`leave_row`] and [`with_own_height`].
+//!
+//! A frame in a row is stretched to the row's height, since egui gives what a
+//! centred row holds all of it. That suits a box beside a box and not a badge,
+//! which would look like a button: [`show_on_line`].
 
-use egui::Ui;
+use egui::emath::GuiRounding as _;
+use egui::{Align, Frame, Id, InnerResponse, Rect, Ui, UiBuilder, pos2};
 
 /// The height of a button: one line of its text and the padding around it.
 /// Never more than `ui` itself is high, so that a row in a box made for a
@@ -51,6 +56,41 @@ pub fn with_own_height<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         return add(ui);
     }
     with_height(ui, own, add)
+}
+
+/// Shows `frame` at the height of its content, centred on the line of the row
+/// `ui` lays out; outside a centred row, as egui does.
+///
+/// Where the frame goes follows from its height, which is known after it is
+/// drawn: the last one is kept under `id`, and the first is taken to be a line
+/// of small text. The content starts with no height given, so it is not for
+/// content that fills or that holds a row of controls.
+pub fn show_on_line<R>(
+    ui: &mut Ui,
+    id: Id,
+    frame: Frame,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<R> {
+    let layout = *ui.layout();
+    if !layout.is_horizontal() || layout.vertical_align() != Align::Center {
+        return frame.show(ui, add);
+    }
+    let key = id.with("imzero2_height_on_line");
+    let margin = frame.total_margin().sum().y;
+    let last: Option<f32> = ui.data(|d| d.get_temp(key));
+    let height = last.unwrap_or_else(|| margin + ui.text_style_height(&egui::TextStyle::Small));
+    let row = ui.available_rect_before_wrap();
+    let top = (row.min.y + ((row.height() - height) / 2.0).max(0.0)).round_ui();
+    let start = Rect::from_min_max(pos2(row.min.x, top), pos2(row.max.x, top + margin));
+    let shown = ui.scope_builder(UiBuilder::new().max_rect(start), |ui| frame.show(ui, add)).inner;
+    let now = shown.response.rect.height();
+    if (now - height).abs() > 0.5 {
+        ui.ctx().request_repaint();
+    }
+    if last != Some(now) {
+        ui.data_mut(|d| d.insert_temp(key, now));
+    }
+    shown
 }
 
 fn with_height<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -175,5 +215,48 @@ mod tests {
                 assert!(off <= 1.0, "{off} off the middle of the cell");
             });
         });
+    }
+
+    /// A badge keeps its height and stands on the row's line, before a button
+    /// and after one; shown as egui does, it is as high as the button.
+    #[test]
+    fn a_badge_keeps_its_height_on_the_line() {
+        let badge = Frame::new().inner_margin(egui::Margin::symmetric(5, 1));
+        let small = |ui: &mut Ui| ui.small("demo");
+        for density in DENSITIES {
+            for wrap in [false, true] {
+                let (mut rects, mut stretched, mut alone) = (vec![], 0.0, 0.0);
+                pass(density, |ui| {
+                    alone = ui.vertical(|ui| badge.show(ui, small).response.rect.height()).inner;
+                    let mut row = |ui: &mut Ui| {
+                        rects = vec![
+                            ui.label("Agent console").rect,
+                            show_on_line(ui, Id::new("a"), badge, small).response.rect,
+                            ui.button("Open").rect,
+                            show_on_line(ui, Id::new("b"), badge, small).response.rect,
+                        ];
+                        stretched = badge.show(ui, small).response.rect.height();
+                    };
+                    with_control_height(ui, |ui| {
+                        if wrap {
+                            ui.horizontal_wrapped(&mut row);
+                        } else {
+                            ui.horizontal(&mut row);
+                        }
+                    });
+                });
+                let d = drift(&rects);
+                assert!(d <= 1.0, "{density:?} wrap={wrap}: {d} apart, {rects:?}");
+                for k in [1, 3] {
+                    let h = rects[k].height();
+                    assert!(
+                        (h - alone).abs() < 0.5,
+                        "{density:?} wrap={wrap}: {h}, not {alone}"
+                    );
+                    assert!(rects[k].min.x >= rects[k - 1].max.x);
+                }
+                assert!(stretched > alone + 2.0, "egui no longer stretches a frame");
+            }
+        }
     }
 }

@@ -288,7 +288,10 @@ func (inst Fluid) emit(senseClick bool) (frameId uint64) {
 	}
 	atomsKept := a.End().Keep()
 
+	// OnLine: in a row of buttons a badge keeps its own height; as high as
+	// they are it would read as one of them.
 	f = f.
+		OnLine().
 		Fill(fill).
 		CornerRadius(corner).
 		Stroke(strokeW, stroke).

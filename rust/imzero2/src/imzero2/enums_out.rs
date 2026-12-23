@@ -209,7 +209,7 @@ pub enum FuncProcId {
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x2aa4ccdb5214a6f0;
+pub const IDL_FINGERPRINT: u64 = 0x34d7df20aaf512b0;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -531,14 +531,15 @@ pub enum FrameBuilderMethodId {
     CaptureKeyEdges = 16,
     HoverCursorPointer = 17,
     EdgeBarLeft = 18,
-    PresetGroup = 19,
-    PresetWindow = 20,
-    PresetPopup = 21,
-    PresetMenu = 22,
-    PresetCanvas = 23,
-    PresetDarkCanvas = 24,
-    PresetSideTopPanel = 25,
-    PresetCentralPanel = 26,
+    OnLine = 19,
+    PresetGroup = 20,
+    PresetWindow = 21,
+    PresetPopup = 22,
+    PresetMenu = 23,
+    PresetCanvas = 24,
+    PresetDarkCanvas = 25,
+    PresetSideTopPanel = 26,
+    PresetCentralPanel = 27,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

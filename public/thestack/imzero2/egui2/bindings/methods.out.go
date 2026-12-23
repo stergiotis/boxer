@@ -1655,6 +1655,13 @@ func (inst FrameFluid) EdgeBarLeft(width float32, col color.Color) FrameFluid {
 	return inst
 }
 
+func (inst FrameFluid) OnLine() FrameFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(FrameMethodIdOnLine))
+
+	return inst
+}
+
 func (inst FrameFluid) PresetGroup() FrameFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(FrameMethodIdPresetGroup))
