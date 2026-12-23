@@ -38,8 +38,23 @@ type TreeFilter struct {
 	Role string
 	// Hidden includes nodes that are laid out but not on screen.
 	Hidden bool
+	// Areas includes the nodes that hold a part of a window (see
+	// [IsAreaRole]). They carry no name, so a step cannot address them; a
+	// program that checks a layout reads their rectangles.
+	Areas bool
 	// Limit caps the nodes returned; 0 means [DefaultTreeLimit].
 	Limit int
+}
+
+// IsAreaRole reports whether a role is one the host gives a part of a window:
+// `main` for what a central panel holds, `pane` for a side panel or a dock
+// tab, `menu` for an open menu.
+func IsAreaRole(role string) bool {
+	switch normaliseRole(role) {
+	case "main", "pane", "menu":
+		return true
+	}
+	return false
 }
 
 const (
@@ -98,7 +113,8 @@ func (inst TreeFilter) matches(n *TreeNode) bool {
 	// row is the other: its text is in its children, and the row itself —
 	// its position, whether it is selected — is what a step reaches with
 	// role list_box_option and nth (ADR-0363 (proposed) M2).
-	if n.GetName() == "" && n.GetValue() == "" && !IsEditableRole(role) && role != "listboxoption" {
+	if n.GetName() == "" && n.GetValue() == "" && !IsEditableRole(role) && role != "listboxoption" &&
+		!(inst.Areas && IsAreaRole(role)) {
 		return false
 	}
 	want := normaliseRole(inst.Role)

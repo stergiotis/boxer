@@ -231,13 +231,14 @@ commands; preconditions and services are names the runner knows.
 
 ### Layout checks and the matrix
 
-Every capture whose step asks for the `tree` sidecar is checked for five
-layout invariants after the scene passes
+Every capture is checked for eight layout invariants after the scene passes
 ([ADR-0363](../../adr/0363-porting-from-an-end-user-egui-application.md) M1,
 [ADR-0404](../../adr/0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md)
-SD6, package `scene/layoutcheck`). A finding is printed one per line; it
-fails the scene unless its invariant is advisory, in which case it is
-reported beside the result:
+SD6, package `scene/layoutcheck`). The runner writes the `tree` sidecar for
+all of them; a step that asks for it (`"sidecars":["tree"]`) says that its
+capture has to hold the invariants. There a finding is printed and fails the
+scene, unless its invariant is advisory. An advisory finding, and any finding
+in a capture that did not ask, is counted beside the result:
 
 | Invariant | Found when | Fails the scene |
 | --- | --- | --- |
@@ -246,6 +247,15 @@ reported beside the result:
 | `hit-size` | an interactive node is narrower or shorter than 14 points, egui's `icon_width` | yes |
 | `clipped` | the host drew a node's text elided with `…` while the node's own text is longer; needs the `svg` sidecar too | yes |
 | `cut` | a text node (`label`, `heading`, `paragraph`) reaches more than 1 point past the right edge of the egui window it is in, or of the viewport when it is in no window | no, advisory |
+| `row` | a control and its nearest neighbour to the right, or a label and a control, stand beside each other with their middles more than 2 points apart | no, advisory |
+| `main` | a central panel has under a fifth of the height or width of the window, or of the pane, it is in | no, advisory |
+| `menu` | an open menu reaches past an edge of the viewport | no, advisory |
+
+A run ends with the number of captures checked and of findings per invariant,
+and writes every finding, excused ones too, to `layout.jsonl` in `--out` (one
+JSON object per line: scene, capture, invariant, status, window, node, other,
+detail). Two runs of the same scenes, before and after a change, are compared
+by counting that file.
 
 What the tree cannot say limits them. Bounds are unclipped, so a scroll area's
 content is in the tree where it would be laid out unscrolled: vertical edges
@@ -253,13 +263,20 @@ are not checked at all, and a capture taken with a list scrolled can report an
 overlap between a scrolled row and a fixed control. A node's text is the text
 the app gave it, so an ellipsis in the tree is the app's own and is not a
 finding; elision is read from the svg. Capture with `"sidecars":["svg","tree"]`
-for all five.
+for all of them.
 
 `cut` has two more limits. The sidecar keeps only nodes with a name or a
 value, and a scroll area has neither, so a label inside an area that scrolls
 sideways is reported although the person can scroll to it; an exception with
-the reason says so. And the tree holds no edge inside a window, so text cut
+the reason says so. And it looks at the window's edge only, so text cut
 by a pane, a dock split or a table column is not found.
+
+`main` and `menu` read the unnamed nodes the host gives a role and a
+rectangle: `main` for what a central panel holds, `pane` for a side panel or
+the visible part of a dock tab, `menu` for an open menu. They are in the
+sidecar and not in the output of `drive tree`, since a step cannot address
+them. `row` goes by the picture, not by how the row was laid out, so it can
+report two controls that only happen to stand side by side.
 
 A finding the scene means to produce is recorded in the scene, never in the
 checker. An exception names the invariant, an anchor in a step's vocabulary

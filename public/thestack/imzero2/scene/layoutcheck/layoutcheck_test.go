@@ -203,10 +203,14 @@ func TestOverlapSkipsOneControlListedTwice(t *testing.T) {
 	}
 }
 
-func TestOverlapAndCutAreAdvisory(t *testing.T) {
+func TestWhichInvariantsFailAScene(t *testing.T) {
+	var blocking []InvariantE
 	for _, inv := range AllInvariants {
-		assert.Equal(t, inv != InvariantOverlap && inv != InvariantCut, inv.Blocking(), string(inv))
+		if inv.Blocking() {
+			blocking = append(blocking, inv)
+		}
 	}
+	assert.Equal(t, []InvariantE{InvariantOutside, InvariantHitSize, InvariantClipped}, blocking)
 }
 
 func TestCutIsTextPastTheRightEdge(t *testing.T) {

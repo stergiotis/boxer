@@ -233,7 +233,7 @@ func writeTreeSidecar(c *Client, done *CaptureDone, opts RunOptions) (err error)
 		return err
 	}
 	var b bytes.Buffer
-	if err = WriteTreeJSONL(&b, SelectNodes(snap, TreeFilter{Limit: math.MaxInt})); err != nil {
+	if err = WriteTreeJSONL(&b, SelectNodes(snap, TreeFilter{Areas: true, Limit: math.MaxInt})); err != nil {
 		return err
 	}
 	path := filepath.Join(filepath.Dir(done.GetPath()), SidecarFile(filepath.Base(done.GetPath()), SidecarTree))

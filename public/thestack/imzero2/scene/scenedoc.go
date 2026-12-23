@@ -109,7 +109,10 @@ type Doc struct {
 	SQL string
 	// Trace is the `jsonl trace` fence as written, for the gallery.
 	Trace string
+	// Steps is the trace, with the tree sidecar added to every capture.
 	Steps []carrierclient.Step
+	// treeAdded holds the indices of the steps addTrees changed.
+	treeAdded map[int]bool
 }
 
 // Dimensions parses Size.
@@ -293,12 +296,30 @@ func ParseDoc(path string, src []byte) (doc *Doc, err error) {
 	if doc.Trace == "" {
 		// A scene with no trace is a picture of the launch state.
 		doc.Steps = []carrierclient.Step{{Do: "capture", Text: doc.Name}}
+		doc.addTrees()
 		return doc, nil
 	}
 	if doc.Steps, err = carrierclient.ParseTrace(strings.NewReader(doc.Trace)); err != nil {
 		return nil, eb.Build().Str("path", path).Errorf("unable to parse the trace fence: %w", err)
 	}
+	doc.addTrees()
 	return doc, nil
+}
+
+// addTrees makes every capture write the tree, whether its step asks or not: a
+// capture without one is a screen the layout checks never look at. It keeps
+// which steps did not ask, since a finding in their captures is reported and
+// fails nothing ([CheckLayout]).
+func (inst *Doc) addTrees() {
+	for i, st := range inst.Steps {
+		if st.Do == "capture" && st.Text != "" && !slices.Contains(st.Sidecars, carrierclient.SidecarTree) {
+			inst.Steps[i].Sidecars = append(slices.Clone(st.Sidecars), carrierclient.SidecarTree)
+			if inst.treeAdded == nil {
+				inst.treeAdded = make(map[int]bool, 4)
+			}
+			inst.treeAdded[i] = true
+		}
+	}
 }
 
 // Captures lists the file names (without extension) the scene's trace writes.

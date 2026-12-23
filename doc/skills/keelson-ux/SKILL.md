@@ -419,7 +419,8 @@ substitute for E5: an agent shares the builder's vocabulary far more than
 a domain reader does.
 
 **E4 — Run the mechanical checks.** The scene's layout invariants
-(`outside`, `overlap`, `hit-size`, `clipped`, `cut`; package `scene/layoutcheck`,
+(`outside`, `overlap`, `hit-size`, `clipped`, `cut`, `row`, `main`, `menu`;
+package `scene/layoutcheck`,
 [ADR-0363](../../adr/0363-porting-from-an-end-user-egui-application.md))
 across the size, theme and density matrix; then a count of the commands
 on the first-open capture against C3, and the figure's share against V1.
@@ -519,11 +520,10 @@ app. Each is the toolkit's or the host's, and its own ADR when taken up.
   something is absent; a scene that launches a widget demo; a tooltip
   without a wrapping scope on widgets other than the button; an
   accessible name on a button apart from its text, for icon-only
-  controls; a check box's checked state and a panel's bounds in
-  the tree sidecar, without which C1's check boxes are hard to assert in
-  a scene and V1's share is an estimate; an accessibility click that
-  closes a menu as a pointer press does; an operation's display title
-  reaching the window that reports a call to it.
+  controls; a check box's checked state in the tree sidecar, without
+  which C1's check boxes are hard to assert in a scene; an accessibility
+  click that closes a menu as a pointer press does; an operation's display
+  title reaching the window that reports a call to it.
 - One word for the rendered view of a document: *Read* in the editor,
   the notebook and the chat, *Preview* in the playground and the store
   browser (N2).

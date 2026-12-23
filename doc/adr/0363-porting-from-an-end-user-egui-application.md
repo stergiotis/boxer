@@ -167,6 +167,18 @@ A checker reads the sidecars of scene captures and fails on:
   and content under a fixed control or inside an egui `Scene` can report a
   false overlap; the host exporting clipped rects would close that gap.
 
+It also reports, without failing, two neighbours in a row that are not on one
+line, a central panel left with next to none of its window, and an open menu
+past the viewport's edge. The last two need to know where a part of a window
+is, so the host gives the nodes of panels, dock tabs and open menus a role and
+a rectangle.
+
+The runner writes the tree for every capture and checks all of them. A finding
+fails a scene only where the capture's step asks for the tree: most captures
+were taken before there was a check, and failing them at once would leave the
+scene lane red until every old finding is dealt with. A scene joins the strict
+ones by asking.
+
 A known exception is recorded in the scene, never in the checker. Scenes
 also gain a matrix axis that runs the same trace at several sizes and, at
 launch, in light and dark (ADR-0258 fixes the theme at launch).
@@ -342,7 +354,7 @@ gains fields with zero values that mean "not measured".
 ## Verification plan — Tier 1
 
 - **Lane.** M1 runs in the scene lane (`//go:build integration`) over every
-  capture with a tree sidecar. M2: a Rust unit test reading `accesskit_update`
+  capture. M2: a Rust unit test reading `accesskit_update`
   for each new node kind, plus a scene that waits on an announcement and runs
   the focus trace. M5: Go unit tests on the height cache. M7's
   dependency-source check runs in the default CI lane.

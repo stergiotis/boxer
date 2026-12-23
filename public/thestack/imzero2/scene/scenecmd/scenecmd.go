@@ -54,8 +54,10 @@ func NewCommand() *cli.Command {
 			"   imzero2 scene --dryRun apps/play/scenes        # resolve anchors, capture nothing\n\n" +
 			"Exit status is the assertion: non-zero when any scene failed. A scene whose\n" +
 			"precondition does not hold is skipped, reported as skipped, and is not a pass.\n\n" +
-			"Every capture that writes a tree sidecar is checked for layout invariants\n" +
-			"(ADR-0363 M1); a finding fails the scene unless its layoutExceptions cover it.\n" +
+			"Every capture is checked for layout invariants (ADR-0363 M1), and the findings\n" +
+			"are counted at the end and written to " + scene.LayoutFindingsFile + ". One in a capture whose\n" +
+			"step asks for the tree sidecar fails the scene, unless the invariant is\n" +
+			"advisory or the scene's layoutExceptions cover it.\n" +
 			"   imzero2 scene --layoutOnly apps/play/scenes    # check what an earlier run left in --out",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: flagOut, Value: "tmp/scenes", Usage: "directory for captures, logs and the gallery index", TakesFile: true},
@@ -65,7 +67,7 @@ func NewCommand() *cli.Command {
 			&cli.BoolFlag{Name: flagList, Usage: "list the scenes and exit"},
 			&cli.BoolFlag{Name: flagSlow, Usage: "also run scenes tagged slow, which are skipped otherwise"},
 			&cli.BoolFlag{Name: flagIgnore, Usage: "run scenes whose preconditions do not hold instead of skipping them"},
-			&cli.BoolFlag{Name: flagLayout, Value: true, Usage: "check the layout invariants over every capture with a tree sidecar; --layout=false skips them"},
+			&cli.BoolFlag{Name: flagLayout, Value: true, Usage: "check the layout invariants over every capture; --layout=false skips them"},
 			&cli.BoolFlag{Name: flagLayOnly, Usage: "launch nothing: check the layout of the captures an earlier run left in --out"},
 			&cli.StringSliceFlag{Name: flagOnly, Usage: "run only scenes whose name contains this; repeatable"},
 			&cli.StringFlag{Name: flagClient, Usage: "headless Rust client; default: the CPU rasterizer build, then the wgpu build", TakesFile: true},
@@ -168,6 +170,12 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 	if err = scene.WriteIndex(out, results); err != nil {
 		return err
 	}
+	if totals := scene.LayoutTotals(results); totals != "" {
+		if err = scene.WriteLayoutFindings(out, results); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(w, "\n%s → %s\n", totals, filepath.Join(out, scene.LayoutFindingsFile))
+	}
 	_, _ = fmt.Fprintf(w, "\n%d passed, %d failed, %d skipped → %s\n",
 		counts[scene.StatusPass], counts[scene.StatusFail], counts[scene.StatusSkip], filepath.Join(out, "index.md"))
 	if runCtx.Err() != nil {
@@ -200,6 +208,7 @@ func report(w io.Writer, res scene.Result, hostLog string) {
 // exception covers.
 func applyLayout(res *scene.Result, out string) {
 	rep, err := scene.CheckLayout(res.Doc, out)
+	res.Layout = rep
 	if err == nil {
 		err = rep.Err()
 	}
@@ -212,13 +221,14 @@ func applyLayout(res *scene.Result, out string) {
 }
 
 // checkLayoutOnly is applyLayout over files an earlier run wrote. checkable is
-// false for a scene that asks for no tree sidecar. One whose sidecars are
+// false for a scene that captures nothing. One whose sidecars are
 // not there is skipped: there is nothing to check, which is not a pass.
 func checkLayoutOnly(d *scene.Doc, out string) (res scene.Result, checkable bool) {
 	start := time.Now()
 	res = scene.Result{Doc: d, Status: scene.StatusPass}
 	defer func() { res.Duration = time.Since(start) }()
 	rep, err := scene.CheckLayout(d, out)
+	res.Layout = rep
 	switch {
 	case err != nil:
 		res.Status, res.Err = scene.StatusFail, err

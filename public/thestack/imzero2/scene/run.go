@@ -34,6 +34,8 @@ type Result struct {
 	Captures []string
 	// Sidecars are the files its captures wrote beside them, the same way.
 	Sidecars []string
+	// Layout is what the layout checks found, zero when they did not run.
+	Layout LayoutReport
 }
 
 // CollectDocs expands paths into scene documents: a file is itself, a
