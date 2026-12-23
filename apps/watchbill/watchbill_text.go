@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 )
 
@@ -47,9 +48,9 @@ func standing(j watchbillstore.Job, workers *workerCols, known bool, now time.Ti
 	attempt := fmt.Sprintf("Attempt %d of %d", j.Attempt, j.MaxAttempts)
 	switch j.State {
 	case watchbillstore.StateQueued:
-		s = "Waiting for a worker, due " + away(j.RunAfter, now) + "."
+		s = "Waiting for a worker, due " + humanfmt.Away(j.RunAfter, now) + "."
 		if j.RunAfter.After(now) {
-			s = "Due " + away(j.RunAfter, now) + "."
+			s = "Due " + humanfmt.Away(j.RunAfter, now) + "."
 		}
 	case watchbillstore.StateRunning:
 		s = attempt + " is running"
@@ -60,15 +61,15 @@ func standing(j watchbillstore.Job, workers *workerCols, known bool, now time.Ti
 		}
 		return s + "."
 	case watchbillstore.StateSucceeded:
-		return "Finished " + away(j.FinishedAt, now) + ", on attempt " + fmt.Sprint(j.Attempt) + " of " + fmt.Sprint(j.MaxAttempts) + "."
+		return "Finished " + humanfmt.Away(j.FinishedAt, now) + ", on attempt " + fmt.Sprint(j.Attempt) + " of " + fmt.Sprint(j.MaxAttempts) + "."
 	case watchbillstore.StateFailed:
-		s = attempt + " failed; the next is due " + away(j.RunAfter, now) + "."
+		s = attempt + " failed; the next is due " + humanfmt.Away(j.RunAfter, now) + "."
 	case watchbillstore.StateDiscarded:
-		return attempt + ", the last allowed, failed " + away(j.FinishedAt, now) + ". It does not run again unless you retry it."
+		return attempt + ", the last allowed, failed " + humanfmt.Away(j.FinishedAt, now) + ". It does not run again unless you retry it."
 	case watchbillstore.StateCancel:
 		return "A cancel was asked for; the worker has not stopped the run yet."
 	case watchbillstore.StateCancelled:
-		return "Cancelled " + away(j.FinishedAt, now) + "."
+		return "Cancelled " + humanfmt.Away(j.FinishedAt, now) + "."
 	case watchbillstore.StateAbandoned:
 		return "The worker that ran " + strings.ToLower(attempt[:1]) + attempt[1:] + " went silent."
 	default:
@@ -156,51 +157,14 @@ func momentText(j watchbillstore.Job, now time.Time) (s string) {
 	case t.IsZero():
 		return ""
 	}
-	return away(t, now)
-}
-
-// away is t seen from now: "in 5 min", "12 min ago".
-func away(t, now time.Time) (s string) {
-	switch d := t.Sub(now); {
-	case t.IsZero():
-		return "at an unknown time"
-	case d > -time.Second && d < time.Second:
-		return "now"
-	case d > 0:
-		return "in " + span(d)
-	default:
-		return span(-d) + " ago"
-	}
-}
-
-// span is a duration in at most two units.
-func span(d time.Duration) (s string) {
-	const day = 24 * time.Hour
-	two := func(big int64, bigUnit string, small int64, smallUnit string) string {
-		s := strconv.FormatInt(big, 10) + " " + bigUnit
-		if small > 0 {
-			s += " " + strconv.FormatInt(small, 10) + " " + smallUnit
-		}
-		return s
-	}
-	switch {
-	case d < time.Second:
-		return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
-	case d < time.Minute:
-		return strconv.FormatInt(int64(d/time.Second), 10) + " s"
-	case d < time.Hour:
-		return strconv.FormatInt(int64(d/time.Minute), 10) + " min"
-	case d < day:
-		return two(int64(d/time.Hour), "h", int64(d%time.Hour/time.Minute), "min")
-	}
-	return two(int64(d/day), "d", int64(d%day/time.Hour), "h")
+	return humanfmt.Away(t, now)
 }
 
 func durationOf(ms uint64) (s string) {
 	if ms == 0 {
 		return "none"
 	}
-	return span(time.Duration(ms) * time.Millisecond)
+	return humanfmt.Span(time.Duration(ms) * time.Millisecond)
 }
 
 // exactly is t to the second, in UTC as the store and the logs have it.

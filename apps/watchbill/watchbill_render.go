@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -217,7 +218,7 @@ func listedText(shown, held int, read, now time.Time) (s string) {
 	if held >= listLimit {
 		s += fmt.Sprintf(" (only the newest %d are read)", listLimit)
 	}
-	return s + ", read " + away(read, now)
+	return s + ", read " + humanfmt.Away(read, now)
 }
 
 func toneOf(state string) (tone badge.ToneE) {

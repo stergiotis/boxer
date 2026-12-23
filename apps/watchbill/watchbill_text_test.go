@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -75,7 +76,7 @@ func TestTimesReadAsWords(t *testing.T) {
 		"now": 0, "in 12 s": 12 * time.Second, "in 2 h 59 min": 3*time.Hour - time.Second, "in 2 d": 48 * time.Hour,
 		"59 min ago": -time.Hour + time.Second, "1 d 2 h ago": -26 * time.Hour,
 	} {
-		assert.Equal(t, want, away(now.Add(d), now))
+		assert.Equal(t, want, humanfmt.Away(now.Add(d), now))
 	}
 	assert.Equal(t, "10 min", durationOf(600_000))
 	assert.Equal(t, "250 ms", durationOf(250))
