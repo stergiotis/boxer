@@ -10,7 +10,7 @@ package capinspector
 // the carousel would have set at boot, and renders a focused, panel-free view:
 // the picker row, the cap heading, then the layered schematic + activity strip
 // (the inline renderGraph). This is screenshot scaffolding only — the live
-// inspector still opens from the carousel status bar.
+// inspector still opens from the desktop's System menu.
 
 import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"

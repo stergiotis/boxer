@@ -22,7 +22,8 @@ applet book.
 Caveats up front. A slug is a durably public name the moment it ships —
 renaming one is a deprecation event. Applets saved at runtime live in the
 runtime persist facility and are only as durable as its backend (a box
-running the in-memory fallback — `persist:mem` in the status bar — forgets
+running the in-memory fallback — "App state: in memory only" in the
+desktop's *System* menu — forgets
 them at restart). The security class that gates auto-run is derived by
 static analysis of the SQL text and reaches no further than the text shows
 (ADR-0132 §SD5).

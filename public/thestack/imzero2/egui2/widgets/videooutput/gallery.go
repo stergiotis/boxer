@@ -7,11 +7,11 @@ import (
 
 // This file is the demo/gallery seam (ADR-0088). The widget gallery and the
 // screenshot tour have no live remote viewer to fetch capabilities from, so
-// they cannot drive the control through [RenderStatus] (which fetches each
+// they cannot drive the control through [Refresh] (which fetches each
 // frame). NewGalleryState builds a State over a fixed model, and
 // RenderGallery renders the shared dialog body inline — embedded in the demo
 // panel rather than as a floating window, which a gallery scene wants.
-// Production never calls them: it holds a zero [State], lets [RenderStatus]
+// Production never calls them: it holds a zero [State], lets [Refresh]
 // populate it, and opens the floating [RenderDialog].
 
 // NewGalleryState builds a State over a fixed model, for the widget gallery and

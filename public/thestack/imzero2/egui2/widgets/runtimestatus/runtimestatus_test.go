@@ -29,8 +29,8 @@ func TestRenderOneFrameHeadless(t *testing.T) {
 	})
 }
 
-// A trail that is not durable leads the row with its reason, plain and
-// clickable alike, and the words carry the state without the tone.
+// A trail that is not durable warns with its reason, and the words carry the
+// state without the tone.
 func TestRenderTrailNotDurable(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	s := &Snapshot{RunIdShort: "standalone", FactsBackend: "mem", TrailNotDurable: "this host has no durable backend for boxer.facts"}
@@ -51,4 +51,24 @@ func TestTrailWhyIsReadEachFrame(t *testing.T) {
 	why = ""
 	assert.Empty(t, s.trailNotDurable())
 	assert.Equal(t, "at boot", (&Snapshot{TrailNotDurable: "at boot"}).trailNotDurable())
+}
+
+// The items say each service in words; a warning is not among them, since the
+// host keeps those in sight.
+func TestItemsAndWarnings(t *testing.T) {
+	s := &Snapshot{RunIdShort: "abcd1234", FactsBackend: "ch", PersistBackend: "mem", BusActive: true, Unattended: UnattendedOn}
+	texts := make([]string, 0, 8)
+	for _, it := range s.items() {
+		texts = append(texts, it.text)
+	}
+	assert.Equal(t, []string{"Run abcd1234", "Facts: ClickHouse", "App state: in memory only", "Message bus: on",
+		"File access: off", "Data sets: off", "Unattended mode: on"}, texts)
+	assert.Len(t, s.Warnings(), 1)
+	assert.Contains(t, s.Warnings()[0], "agents act without asking")
+
+	s.Unattended = UnattendedOff
+	assert.Empty(t, s.Warnings(), "nothing to warn of")
+	s.TrailNotDurable = "no run id"
+	assert.Len(t, s.Warnings(), 1)
+	assert.Empty(t, (*Snapshot)(nil).Warnings())
 }

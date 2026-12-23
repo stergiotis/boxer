@@ -1,16 +1,9 @@
-// Package runtimestatus is an immediate-mode widget (ADR-0267) rendering a
-// one-line snapshot of the active runtime services for the host chrome's
-// bottom panel. Values are captured once at carousel startup (the set of
-// active backends is process-static); the render is a pure read.
-//
-// Layout (monospace, fixed-ish column widths):
-//
-//	[trail warning]  run:XXXXXXXX  facts:ch  bus ✓  fs ✓  persist:mem  [unattended]
-//
-// Green ✓ = active, red ✗ = unavailable. The "facts" segment shows
-// "ch" when the chstore live connection succeeded and "mem" when the
-// carousel fell back to InMemoryFactsStore — useful at a glance when
-// a user expects persistence but sees an in-mem fallback.
+// Package runtimestatus is an immediate-mode widget (ADR-0267) that says how
+// the runtime's services stand, for the host chrome (ADR-0435 (proposed)):
+// [Render] draws one menu item per service, in words, and [RenderWarnings]
+// draws the states a person should not miss, which the host keeps in sight.
+// Values are captured at boot but for the trail and the unattended mode; the
+// render is a pure read.
 package runtimestatus
 
 import (
@@ -20,7 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
 
-// CapId values used to identify segments to a click callback. Match
+// CapId values used to identify items to a click callback. Match
 // the capinspector.Cap* constants exactly — runtimestatus stays a
 // downstream-free widget by re-declaring the strings rather than
 // importing capinspector.
@@ -33,25 +26,25 @@ const (
 	CapAdhoc   = "adhoc"
 )
 
-// Input places the row. Clickable segments need Ids; a row without them
-// draws plain labels.
+// Input places the items. Clickable items need Ids; without them they are
+// plain labels.
 type Input struct {
 	// Ids is the host's widget id stack; Render opens one IdScope under it.
-	// nil draws the segments as plain, unclickable labels.
+	// nil draws the items as plain, unclickable labels.
 	Ids *c.WidgetIdStack
-	// ScopeKey names the row within the host's id space; empty uses
+	// ScopeKey names the items within the host's id space; empty uses
 	// "runtimestatus".
 	ScopeKey string
 	// Snapshot is what to show; nil draws nothing.
 	Snapshot *Snapshot
-	// Clickable draws each segment as a SelectableLabel (clickable but
-	// visually like a label) whose click Result.Clicked reports. Needs Ids.
+	// Clickable draws each service as a button whose click Result.Clicked
+	// reports. Needs Ids.
 	Clickable bool
 }
 
 // Result is what one Render reports.
 type Result struct {
-	// Clicked is the Cap* id of the segment clicked this frame, "" for none.
+	// Clicked is the Cap* id of the item clicked this frame, "" for none.
 	Clicked string
 }
 
@@ -129,10 +122,10 @@ const (
 	UnattendedOn
 )
 
-// Render draws the snapshot as a single horizontal row of mono labels.
-// Designed to nest inside a c.Horizontal()/MenuBar — does not open its own
-// layout container. Under Input.Clickable each segment is a SelectableLabel
-// and Result.Clicked names the one clicked.
+// Render draws the snapshot as the items of a menu, one per part of the
+// runtime. It opens no layout container of its own. Under Input.Clickable an
+// item with a capability is a button and Result.Clicked names the one
+// clicked; the others are labels.
 func Render(in Input) (res Result) {
 	if in.Snapshot == nil {
 		return
@@ -150,40 +143,87 @@ func Render(in Input) (res Result) {
 	return
 }
 
+// render draws one menu item per part of the runtime, in words: what it is
+// and how it stands.
 func (in Input) render(ids *c.WidgetIdStack, res *Result) {
-	s := in.Snapshot
-	if why := s.trailNotDurable(); why != "" {
-		// Plain text in the warning tone, as UNATTENDED below: a state the
-		// person should not miss, not a capability to inspect.
-		warningLabel(trailWarning(why))
-		monoSpacer()
+	for _, it := range in.Snapshot.items() {
+		if ids == nil || it.capId == "" {
+			c.Label(it.text).Send()
+			continue
+		}
+		if c.Button(ids.PrepareStr(it.capId), c.Atoms().Text(it.text).Keep()).
+			HoverText(tipItem).SendResp().HasPrimaryClicked() {
+			res.Clicked = it.capId
+		}
 	}
-	renderSegment(ids, "run:"+s.RunIdShort, CapRun, res)
-	monoSpacer()
-	renderSegment(ids, "facts:"+s.FactsBackend, CapFacts, res)
-	monoSpacer()
-	renderStatusSegment(ids, "bus", s.BusActive, CapBus, res)
-	monoSpacer()
-	renderStatusSegment(ids, "fs", s.FsBrokerActive, CapFs, res)
-	monoSpacer()
-	renderStatusSegment(ids, "adhoc", s.AdhocActive, CapAdhoc, res)
-	monoSpacer()
-	if s.PersistBackend == "" {
-		renderStatusSegment(ids, "persist", false, CapPersist, res)
-	} else {
-		renderSegment(ids, "persist:"+s.PersistBackend, CapPersist, res)
+}
+
+const tipItem = "Show what this session may do with it, in the capability inspector."
+
+type item struct {
+	text  string
+	capId string
+}
+
+func (inst *Snapshot) items() (items []item) {
+	onOff := func(on bool) string {
+		if on {
+			return "on"
+		}
+		return "off"
 	}
-	switch s.Unattended {
+	facts := "ClickHouse"
+	if inst.FactsBackend == "mem" {
+		facts = "in memory only"
+	}
+	state := "off"
+	switch inst.PersistBackend {
+	case "":
+	case "mem":
+		state = "in memory only"
+	default:
+		state = "stored"
+	}
+	items = []item{
+		{"Run " + inst.RunIdShort, CapRun},
+		{"Facts: " + facts, CapFacts},
+		{"App state: " + state, CapPersist},
+		{"Message bus: " + onOff(inst.BusActive), CapBus},
+		{"File access: " + onOff(inst.FsBrokerActive), CapFs},
+		{"Data sets: " + onOff(inst.AdhocActive), CapAdhoc},
+	}
+	switch inst.Unattended {
 	case UnattendedOff:
-		monoSpacer()
-		monoLabel("unattended:off")
+		items = append(items, item{text: "Unattended mode: off"})
 	case UnattendedOn:
-		// Never a SelectableLabel, so not clickable: it takes plain text
-		// only (see renderStatusSegment), and the warning keeps its tone in
-		// a clickable row. The words carry the state without the tone
-		// (ADR-0031 §SD5).
-		monoSpacer()
-		warningLabel(icons.PhWarning + " UNATTENDED — agents act without asking")
+		items = append(items, item{text: "Unattended mode: on"})
+	}
+	return
+}
+
+// Warnings are the states the person should not miss, a sentence each; the
+// host draws them where they are always seen ([RenderWarnings]).
+func (inst *Snapshot) Warnings() (warnings []string) {
+	if inst == nil {
+		return nil
+	}
+	if why := inst.trailNotDurable(); why != "" {
+		warnings = append(warnings, trailWarning(why))
+	}
+	if inst.Unattended == UnattendedOn {
+		// The words carry the state without the tone (ADR-0031 §SD5).
+		warnings = append(warnings, icons.PhWarning+" UNATTENDED — agents act without asking")
+	}
+	return
+}
+
+// RenderWarnings draws warnings in the caller's row, in the warning tone.
+func RenderWarnings(warnings []string) {
+	for i, text := range warnings {
+		if i > 0 {
+			c.AddSpace(styletokens.GapSections(styletokens.ActiveDensity()))
+		}
+		warningLabel(text)
 	}
 }
 
@@ -193,76 +233,4 @@ func warningLabel(text string) {
 	c.LabelAtoms(c.Atoms().
 		BeginRichTextColored(col, color.Transparent, text).Monospace().Strong().End().
 		Keep()).Send()
-}
-
-// renderSegment emits one label-shaped segment. With nil ids a monoLabel
-// is used (no click overhead); otherwise a SelectableLabel captures clicks
-// while preserving the inline label look.
-func renderSegment(ids *c.WidgetIdStack, text, capId string, res *Result) {
-	if ids == nil {
-		monoLabel(text)
-		return
-	}
-	if c.SelectableLabel(ids.PrepareStr(capId), false, text).
-		SendResp().HasPrimaryClicked() {
-		res.Clicked = capId
-	}
-}
-
-// renderStatusSegment emits the "name ✓"/"name ✗" pair as either a
-// plain label or a clickable selectable label. The colour applies in
-// both modes via RichTextColored.
-func renderStatusSegment(ids *c.WidgetIdStack, name string, active bool, capId string, res *Result) {
-	if ids == nil {
-		monoStatus(name, active)
-		return
-	}
-	// SelectableLabel only takes plain text — drop the colour for
-	// the clickable variant. The "✓"/"✗" glyph still differentiates.
-	var glyph string
-	if active {
-		glyph = icons.PhCheck
-	} else {
-		glyph = icons.PhX
-	}
-	if c.SelectableLabel(ids.PrepareStr(capId), false, name+" "+glyph).
-		SendResp().HasPrimaryClicked() {
-		res.Clicked = capId
-	}
-}
-
-// monoLabel emits a plain monospace label.
-func monoLabel(text string) {
-	c.LabelAtoms(c.Atoms().BeginRichText(text).Monospace().End().Keep()).Send()
-}
-
-// monoSpacer renders a two-space gap with a fixed-width middot
-// separator. Keeps the visual rhythm without ambiguity when the
-// labels themselves contain spaces.
-func monoSpacer() {
-	c.LabelAtoms(c.Atoms().BeginRichText(" · ").Monospace().End().Keep()).Send()
-}
-
-// monoStatus renders "name ✓" in the IDS Success role when active and
-// "name ✗" in the Error role otherwise (ADR-0031 §SD2). The check /
-// cross glyphs are plain Unicode (U+2713 / U+2717) — covered natively
-// by Noto Sans and any reasonable proportional/mono font, so no IDS
-// icon-font slot is consulted. If a future host font drops them the
-// colour still differentiates active from inactive.
-func monoStatus(name string, active bool) {
-	var glyph string
-	var col color.Color
-	if active {
-		glyph = icons.PhCheck
-		col = color.Hex(styletokens.SuccessDefault.AsHex())
-	} else {
-		glyph = icons.PhX
-		col = color.Hex(styletokens.ErrorDefault.AsHex())
-	}
-	c.LabelAtoms(
-		c.Atoms().
-			BeginRichText(name+" ").Monospace().End().
-			BeginRichTextColored(col, color.Transparent, glyph).Monospace().End().
-			Keep(),
-	).Send()
 }

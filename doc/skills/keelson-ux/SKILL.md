@@ -116,8 +116,10 @@ person, not the implementation to a maintainer or the contract to a model.
 
 **U6 — Builder instruments stay out of the reader's first row.** The host
 puts Save as SVG… and Pause in a Window menu at the end of every window's
-menu bar, and draws a telemetry status bar on the desktop; both are the
-builder's. While an agent's task works in a window, that menu also holds
+menu bar, and what the runtime and a frame cost are in the desktop's System
+menu; both are the builder's. The desktop's bottom row is drawn only while
+there is a warning, an agent's mark, or the frame times someone turned on
+(ADR-0435 (proposed)). While an agent's task works in a window, that menu also holds
 the person's controls over it, and its name says the mode and what waits
 on the person. An app adds no diagnostics of its own to its first row. An app
 with menus implements `app.MenuBarAppI` so they join the host's bar rather
@@ -488,9 +490,6 @@ unverified number.
 Gaps observed 2026-11-22 that an app author cannot close from inside an
 app. Each is the toolkit's or the host's, and its own ADR when taken up.
 
-- Where the desktop's telemetry belongs for a reader who is not the
-  builder (U6); the per-window capture row became the Window menu
-  (ADR-0416).
 - A checked place for the audience and the job (U1). The launcher's detail
   pane shows the first paragraph of the help overview as what the app is
   for, so a brief written there is read by the person choosing an app;

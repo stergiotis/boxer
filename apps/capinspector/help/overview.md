@@ -19,8 +19,8 @@ view per registered capability.
 The rows at the top are the capability picker; they wrap to the
 window's width. Each chip is a registered capability (`boxer.facts`,
 `runtime.bus`, `runtime.fs`, `runtime.task`, …). Click a chip — or a
-capability's card in the schematic — to switch the detail view; the active chip carries the accent fill. A click on a segment of
-the status bar opens the inspector on that segment's capability.
+capability's card in the schematic — to switch the detail view; the active chip carries the accent fill. An item of
+the desktop's *System* menu opens the inspector on that item's capability.
 
 ## Detail view
 

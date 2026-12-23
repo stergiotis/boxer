@@ -13,9 +13,9 @@ scene:
 # capinspector — the capability inspector
 
 A tour of the inspector's surfaces: the empty state of a plain open, a
-status-bar chip retargeting the open window, the wrapped picker, the wiring
+System menu item retargeting the open window, the wrapped picker, the wiring
 graph with its legend and activity strip, a click on a graph node, the per-cap
-prose and live-consumer line, the three storage-schema sections, a status-bar
+prose and live-consumer line, the three storage-schema sections, a System menu
 chip reopening a closed window, and F1 opening the inspector's own help. The
 backend line of the facts cap is read and asserted, so a cap whose backend
 was rewired fails the scene rather than captures a different picture.
@@ -32,10 +32,12 @@ accessibility node, so the scene does not open it.
 {"do":"wait","value":"Pick a capability above.","role":"label","settleMs":1500}
 {"do":"capture","text":"capinspector-empty"}
 
-{"do":"note","text":"--- a status-bar chip retargets the open window (the raise path) ---"}
-{"do":"click","contains":"persist:","role":"button"}
+{"do":"note","text":"--- an entry of the desktop's System menu retargets the open window (the raise path) ---"}
+{"do":"click","name":"System","role":"button","settleMs":400}
+{"do":"click","contains":"App state: ","role":"button","pointer":true,"comment":"a press closes the menu, as a person's does"}
 {"do":"wait","value":"runtime.persist.* state","role":"label"}
-{"do":"click","contains":"adhoc ","role":"button","comment":"the status segment (\"adhoc\" and a state glyph), not the picker's \"runtime.adhoc.*\"; the segment has its own entry now"}
+{"do":"click","name":"System","role":"button","settleMs":400}
+{"do":"click","contains":"Data sets: ","role":"button","pointer":true}
 {"do":"wait","value":"runtime.adhoc.* ad-hoc datasets","role":"label"}
 
 {"do":"note","text":"--- the picker; the graph, its legend and the activity strip ---"}
@@ -81,9 +83,10 @@ accessibility node, so the scene does not open it.
 {"do":"wait","name":"structure","role":"button"}
 {"do":"capture","text":"capinspector-watchbill-schema"}
 
-{"do":"note","text":"--- a status-bar chip opens a closed inspector on its cap (the fresh-open path) ---"}
+{"do":"note","text":"--- a System menu item opens a closed inspector on its cap (the fresh-open path) ---"}
 {"do":"click","name":"Close window","role":"button","settleMs":600}
-{"do":"click","contains":"facts:","role":"button","settleMs":1200}
+{"do":"click","name":"System","role":"button","settleMs":400}
+{"do":"click","contains":"Facts: ","role":"button","pointer":true,"settleMs":1200}
 {"do":"wait","valueContains":"Backend: runtime/factsstore","role":"label"}
 
 {"do":"note","text":"--- F1 over the inspector opens the inspector's help ---"}

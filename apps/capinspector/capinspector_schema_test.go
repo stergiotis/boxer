@@ -28,7 +28,7 @@ func TestCapFacts_DeclaresTheBoxerFactsSchema(t *testing.T) {
 
 // The persist cap's durable backend owns boxer.persiststate (ADR-0105
 // D3a); its coordinates come from the generated store's package, and its
-// declared backends carry the ids the carousel reports — the status-bar
+// declared backends carry the ids the carousel reports — the System menu's
 // labels — so the schematic can highlight the effective one.
 func TestCapPersist_DeclaresTheStoreSchemaAndBothBackends(t *testing.T) {
 	spec := Registry[CapPersist]

@@ -1,15 +1,16 @@
 // Package videooutput is the ADR-0088 "video output" control for the imzero2
-// remote-stream pipeline, an immediate-mode widget (ADR-0267) in two parts:
+// remote-stream pipeline, an immediate-mode widget (ADR-0267) in three parts:
 //
-//   - [RenderStatus] — a compact active-codec indicator for the status bar
-//     that refreshes the model from the host each frame (the capability +
-//     stream fetches) and toggles the settings dialog on click;
+//   - [Refresh] — reads the model from the host each frame (the capability +
+//     stream fetches), at the frame's top level;
+//   - [RenderItem] — a menu item naming the active codec, which opens the
+//     settings dialog;
 //   - [RenderDialog] — a floating settings window (rendered at the frame top
 //     level) showing the stream geometry/fps and the codec picker, each codec
 //     annotated with the host encode backend and the browser decode standing.
 //
 // The control is Go-owned state (ADR-0088 SD1/SD10): the caller holds a [State]
-// across frames and passes it on [Input]. Both parts render nothing when no remote viewer has reported
+// across frames and passes it on [Input]. The parts render nothing when no remote viewer has reported
 // capabilities (so the control is invisible under the desktop host), and
 // selecting a codec drives the runtime switch via bindings.SetVideoPipeline.
 package videooutput
@@ -63,44 +64,52 @@ func (in Input) check() (res Result, ok bool) {
 	return res, true
 }
 
-// RenderStatus refreshes the model from the host (the per-frame capability
-// and stream-info fetches) and renders the compact active-codec indicator.
-// Clicking it toggles the settings dialog. Renders nothing — and closes any
-// open dialog — when no remote viewer has reported capabilities.
-func RenderStatus(in Input) (res Result) {
+// Refresh reads the model from the host: the capabilities the viewer reported
+// and the stream it is served. Call it once a frame at the frame's top level,
+// before the other parts. Without a viewer's capabilities it closes the
+// dialog, and the other parts draw nothing.
+func Refresh(in Input) (res Result) {
 	res, ok := in.check()
 	if !ok {
 		return
 	}
-	for range c.IdScope(in.Ids.PrepareStr(in.scopeKey())) {
-		in.renderStatus()
-	}
-	res.DialogOpen = in.State.dialogOpen
-	return
-}
-
-func (in Input) renderStatus() {
-	ids, st := in.Ids, in.State
+	st := in.State
 	st.model.Update(videopipeline.Decode(c.NewFetcher().FetchVideoCapabilities()))
 	st.model.Stream = videopipeline.DecodeStreamInfo(c.NewFetcher().FetchVideoStreamInfo())
 	if len(st.model.Offered()) == 0 {
 		st.dialogOpen = false
-		return
-	}
-	// The indicator names the lane the host serves, not the one this side
-	// last asked for: after a host-side degradation (no usable encoder → mesh)
-	// the two differ, and the label used to keep the stale request.
-	if st.model.Stream.Valid() && st.model.Stream.CodecKnown {
+	} else if st.model.Stream.Valid() && st.model.Stream.CodecKnown {
+		// The lane the host serves, not the one this side last asked for:
+		// after a host-side degradation (no usable encoder → mesh) the two
+		// differ, and the label used to keep the stale request.
 		st.model.Active = st.model.Stream.Codec
 	}
-	label := "codec: " + st.model.Active.String()
-	if c.SelectableLabel(ids.PrepareStr("indicator"), st.dialogOpen, label).SendResp().HasPrimaryClicked() {
-		st.dialogOpen = !st.dialogOpen
+	res.DialogOpen = st.dialogOpen
+	return
+}
+
+// RenderItem draws a menu item that names the active codec and opens the
+// settings dialog. It draws nothing when no viewer has reported capabilities.
+func RenderItem(in Input) (res Result) {
+	res, ok := in.check()
+	if !ok {
+		return
 	}
+	st := in.State
+	if len(st.model.Offered()) > 0 {
+		for range c.IdScope(in.Ids.PrepareStr(in.scopeKey())) {
+			label := "Video output (" + st.model.Active.String() + ")…"
+			if c.Button(in.Ids.PrepareStr("indicator"), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked() {
+				st.dialogOpen = true
+			}
+		}
+	}
+	res.DialogOpen = st.dialogOpen
+	return
 }
 
 // HostReactive reports the host's *live* render cadence as last refreshed by
-// [RenderStatus] from the remote stream: reactive is true when a stream is live
+// [Refresh] from the remote stream: reactive is true when a stream is live
 // and the host is in reactive cadence. ok is false when no stream is live (the
 // desktop host, or before a viewer connects) — the caller then keeps its own
 // default.
@@ -122,8 +131,8 @@ func (st *State) HostReactive() (reactive bool, ok bool) {
 
 // RenderDialog renders the video-output settings window when open. Call it
 // at the frame top level (outside the panels) so it floats over the app. It
-// reads the model RenderStatus refreshed this frame — it does not fetch
-// again, so call RenderStatus earlier in the same frame. The window's id is
+// reads the model Refresh read this frame, so call that earlier in the
+// same frame. The window's id is
 // the widget's one absolute id, derived from its scope (ADR-0267 W6).
 func RenderDialog(in Input) (res Result) {
 	res, ok := in.check()

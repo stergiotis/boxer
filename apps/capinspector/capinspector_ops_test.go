@@ -41,7 +41,7 @@ func refusal(err error) (r *app.OperationRefusal) {
 	return
 }
 
-// freshApp drains the status bar's queue so the window opens on the picker.
+// freshApp drains the System menu's queue so the window opens on the picker.
 func freshApp() (inst *App) {
 	for popSelection() != "" {
 	}
@@ -194,7 +194,7 @@ func TestTheEngineAttributesEachWriter(t *testing.T) {
 	log := w.eng.Log()
 	assert.Equal(t, opSelectCap, log[len(log)-1].Op)
 
-	// A status-bar click lands inside the frame without a command, so its
+	// A System menu click lands inside the frame without a command, so its
 	// write is the app's.
 	PushSelection(CapPersist)
 	w.frame(func() { w.inst.consumePendingSelection() })

@@ -12,7 +12,7 @@ import (
 var helpFS embed.FS
 
 // ManifestId is exported so the carousel can call host.Open with a
-// stable identifier when a status-bar segment is clicked.
+// stable identifier when an item of the desktop's System menu is clicked.
 const ManifestId app.AppIdT = "github.com/stergiotis/boxer/apps/capinspector"
 
 var manifest = app.Manifest{

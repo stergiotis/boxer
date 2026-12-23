@@ -1,5 +1,5 @@
 // Package capinspector renders the capability detail / schematic that
-// the carousel's status-bar segments open on click. One App per
+// the items of the desktop's System menu open on click. One App per
 // window; the carousel pushes a selectedCap onto an internal queue
 // before opening so the next-allocated App captures the right
 // initial selection.
@@ -60,7 +60,7 @@ func init() {
 }
 
 // pendingMu guards pendingSelections — the FIFO queue of cap ids the
-// status-bar clicks push into before opening (or raising) an
+// System menu clicks push into before opening (or raising) an
 // inspector. A fresh open pops the head at newApp(); a raise pops it
 // at the live instance's next Frame. Either way the click's selection
 // reaches the window the click produced.
@@ -86,7 +86,7 @@ func PushSelection(capId CapId) {
 
 // popSelection returns the head of the queue, or "" when empty. An
 // empty pop is the "user opened the inspector from the Apps menu
-// without a prior status-bar click" case — Frame renders a cap
+// without a prior System menu click" case — Frame renders a cap
 // picker instead of a detail page.
 func popSelection() (capId CapId) {
 	pendingMu.Lock()
@@ -183,18 +183,18 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	return
 }
 
-// consumePendingSelection adopts a status-bar selection pushed while this
+// consumePendingSelection adopts a System menu selection pushed while this
 // instance was already showing — the OpenOrRaise half of the click flow,
 // where no constructor runs. Without it the push would leak in the queue
 // (a later fresh open would pop a stale cap) and the raised inspector
 // would ignore the chip the user just clicked. The fresh-open half is
 // covered by newApp()'s pop, which drains the queue before this ever
 // sees it. With several inspectors open (the Apps menu opens freely) the
-// first instance to Frame wins the pop; the status bar's OpenOrRaise
+// first instance to Frame wins the pop; the System menu's OpenOrRaise
 // keeps the steady state at one.
 //
-// An id the Registry does not know leaves the selection alone: the status
-// bar names its segments independently of this package, and a segment
+// An id the Registry does not know leaves the selection alone: the System
+// menu names its items independently of this package, and an item
 // without an entry here would otherwise blank the page it was clicked over.
 func (inst *App) consumePendingSelection() {
 	if capId := popSelection(); capId != "" {

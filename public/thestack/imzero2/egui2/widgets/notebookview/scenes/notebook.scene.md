@@ -5,12 +5,6 @@ status: draft
 scene:
   launch: widgets
   size: 1200x3700
-  layoutExceptions:
-    - invariant: outside
-      capture: notebook-report
-      role: button
-      name: "persist:mem"
-      reason: the host's status row leads with the long sentence saying that a scene's audit trail is not durable, and the window clips what follows; it is the host's row, not the notebook's
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.

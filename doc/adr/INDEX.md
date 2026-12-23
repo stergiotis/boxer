@@ -445,3 +445,4 @@ withdrawn, deferred — is described in the
 | [0431](./0431-one-card-at-a-time-by-presence.md) | The queue holds every question, the host decides what opens by presence, and one card is shown at a time | accepted | 2026-12-21 |  |
 | [0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md) | SQL completion opens at the caret, matches loosely and ranks | proposed | 2026-12-21 |  |
 | [0433](./0433-one-notebook-window.md) | One notebook window: a person and an agent change the same cells where they stand | accepted | 2026-12-21 |  |
+| [0435](./0435-system-menu-and-warnings.md) | The desktop keeps warnings in sight and puts the runtime's readings in a System menu | proposed | 2026-12-23 |  |

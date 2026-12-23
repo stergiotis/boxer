@@ -18,7 +18,7 @@ store, `boxer.persiststate` (ADR-0105 D3a) — see the persist
 capability.
 
 `chstore.NewWithFallback` returns the strongest live backend; the
-status line's `facts:ch` vs `facts:mem` segment is the truthful
+*System* menu's *Facts: ClickHouse* or *Facts: in memory only* is the truthful
 readout of which one is currently active.
 
 **Read paths today** (all on `chstore.Store`, live-CH only):

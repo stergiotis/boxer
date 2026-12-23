@@ -15,7 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 )
 
-// CapId is the short identifier the carousel's status bar uses when
+// CapId is the short identifier the desktop's System menu uses when
 // asking the inspector to open with a pre-selected capability. The set
 // is closed — exactly the entries in Registry.
 type CapId = string
@@ -43,7 +43,7 @@ const (
 	// CapAdhoc is the ad-hoc dataset capability (ADR-0240): an app hands
 	// a table it computed to SQL for as long as its window lives, and the
 	// service that holds the sealed files behind the aliases. The id is the
-	// status bar's segment id, so a click on that segment opens this entry.
+	// System menu item's id, so a click on that item opens this entry.
 	CapAdhoc CapId = "adhoc"
 	// CapLLM is model inference (ADR-0254): the grant an app holds to
 	// send text to the host's one model, and the service that decides
@@ -266,7 +266,7 @@ var Registry = map[CapId]CapSpec{
 		// Two impls: the durable generated store on boxer.persiststate
 		// (ADR-0105 D3a) when ClickHouse is reachable, else the in-process
 		// memory backend. The carousel reports the resolved one under the
-		// same label the status bar shows (persist:store / persist:mem).
+		// same state the System menu shows (App state: stored / in memory only).
 		Backends: []BackendImpl{
 			{Id: "store", Display: "StoreBackend"},
 			{Id: "mem", Display: "MemBackend"},

@@ -52,7 +52,7 @@ func TestNewApp_CapturesSelectionAtConstruction(t *testing.T) {
 	assert.Equal(t, CapPersist, b.selectedCap)
 }
 
-// The OpenOrRaise half of a status-bar click: no constructor runs, so the
+// The OpenOrRaise half of a System menu click: no constructor runs, so the
 // LIVE instance adopts the pushed selection at its next Frame. Without the
 // drain the raised inspector would ignore the clicked chip and the push
 // would leak to some later fresh open.
@@ -75,7 +75,7 @@ func TestConsumePendingSelection_AdoptsPushAfterRaise(t *testing.T) {
 	a.consumePendingSelection()
 	assert.Equal(t, CapPersist, a.selectedCap)
 
-	// A status-bar segment the Registry does not know must not blank the
+	// A System menu item the Registry does not know must not blank the
 	// page it was clicked over.
 	PushSelection(CapId("no-such-cap"))
 	a.consumePendingSelection()

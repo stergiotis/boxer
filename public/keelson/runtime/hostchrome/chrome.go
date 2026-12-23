@@ -38,11 +38,10 @@ type ChromeConfig struct {
 	// after the built-in File / Layout / Window menus (used by the dock host to
 	// inject its "Apps" menu). May be nil.
 	ExtraMenus func()
-	// Status, when non-nil, renders the runtime status line in the bottom
-	// panel. May be nil — the bottom row collapses to the metrics overlay
-	// alone.
+	// Status, when non-nil, is what the System menu says about the runtime,
+	// and its warnings are kept in sight in the bottom row. May be nil.
 	Status *runtimestatus.Snapshot
-	// Host, when non-nil, makes the status segments clickable (opening the
+	// Host, when non-nil, makes the System menu's lines clickable (opening the
 	// capinspector) and is required for HelpHost. May be nil.
 	Host *windowhost.Inst
 	// VideoOutput renders the ADR-0088 videooutput codec control.
@@ -85,14 +84,15 @@ type WorkstateletMenu struct {
 }
 
 // DecorateRenderer wraps an inner renderer in the shared host chrome:
-// top PanelTop with the File / Layout / Window menus + an optional ExtraMenus
-// callback (used by the dock host to inject its "Apps" menu), bottom
-// PanelBottom with a runtime status line + the metrics overlay.
+// top PanelTop with the File / Layout / Window / System menus + an optional
+// ExtraMenus callback (used by the dock host to inject its "Apps" menu), and a
+// bottom row while there is a warning, an agent's mark or, once asked for,
+// the frame times to show (ADR-0435 (proposed)).
 // cc.ExtraMenus may be nil — the screenshot tour path uses nil since
-// there is no WindowHost in tour mode. cc.Status may be nil — the
-// bottom row collapses to the metrics overlay alone. cc.Host may be nil
-// — the status segments stay non-clickable when no windowhost is
-// available to open the capinspector.
+// there is no WindowHost in tour mode. cc.Status may be nil — the System
+// menu then says nothing about the runtime. cc.Host may be nil — the
+// System menu's lines about the runtime are then not clickable, with no
+// windowhost to open the capinspector.
 func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 	ids := c.NewWidgetIdStack()
 	// Screenshot/tour mode (IMZERO2_SCREENSHOT_DIR set). Drives two things,
@@ -137,6 +137,8 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 	// answered on the click.
 	workstateletTitle := new(string)
 	workstateletRefusal := ""
+	// System ▸ Show frame times.
+	showFrameTimes := false
 	return func() error {
 		// F1 global shortcut: open or raise HelpHost.
 		if cc.HelpHost && cc.Host != nil && c.CurrentApplicationState.StateManager.GetF1KeyPressed() {
@@ -169,7 +171,7 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 		// viewer (ADR-0088/0024): prefer the host's live cadence over the
 		// launch-time flag so a viewer-driven switch takes effect on the Go side
 		// too. videoState carries the value the host reported on the previous
-		// frame (refreshed by videooutput.RenderStatus below — a one-frame lag).
+		// frame (refreshed by videooutput.Refresh below — a one-frame lag).
 		// Without this the Go side stays pinned to the launch cadence, and the
 		// immediate repaint defeats a runtime switch to reactive since egui
 		// takes the soonest repaint deadline. Falls back to the launch-time flag
@@ -188,6 +190,9 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 		// The first frames compare the Go side's text widths with the
 		// host's (ADR-0419 §SD9).
 		textCheck.Frame()
+		if cc.VideoOutput {
+			videooutput.Refresh(videooutput.Input{Ids: ids, State: videoState})
+		}
 		// Resolved per frame rather than captured at setup: the Density
 		// submenu below switches the preset at runtime (ADR-0032 §SD1,
 		// Update 2026-08-23). ActiveDensity is an atomic load, so this is
@@ -359,6 +364,9 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 						}
 					}
 				}
+				for range c.MenuButton(c.Atoms().Text("System").Keep()).KeepIter() {
+					renderSystemMenu(ids, cc, videoState, &showFrameTimes)
+				}
 				if cc.ExtraMenus != nil {
 					cc.ExtraMenus()
 				}
@@ -366,67 +374,83 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 			}
 		}
 		if !screenshotMode {
-			for range c.PanelBottom(ids.PrepareStr("bottomPanel")).Resizable(false).KeepIter() {
-				// Right to left, so the codec indicator is drawn first and
-				// keeps the right edge; the rest runs left to right in what
-				// is left and is clipped there. Laid out left to right, the
-				// frame-time quantiles pushed the indicator past the window's
-				// edge below about 1700 points (ADR-0363 (proposed) M1).
-				for range c.Horizontal().KeepIter() {
-					for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
-						// ADR-0088: compact active-codec indicator; clicking it opens
-						// the video-output settings dialog (ShowDialog, below).
-						if cc.VideoOutput {
-							videooutput.RenderStatus(videooutput.Input{Ids: ids, State: videoState})
-						}
-						for range c.HorizontalLeftToRight().KeepIter() {
-							c.UiClipToMaxRectX()
-							c.AddSpace(styletokens.GapItems(density))
-							// While agents' marks are on the overlay (ADR-0297): say
-							// so where the person looks, with the way to clear them.
-							if cc.Host != nil {
-								if n := cc.Host.Marks().Len(); n > 0 {
-									label := icons.PhHighlighter + " " + strconv.Itoa(n) + " agent mark"
-									if n != 1 {
-										label += "s"
-									}
-									c.Label(label).Send()
-									if c.Button(ids.PrepareStr("statusClearMarks"), c.Atoms().Text("Clear").Keep()).SendResp().HasPrimaryClicked() {
-										cc.Host.Marks().ClearAll()
-									}
-									c.AddSpace(styletokens.GapSections(density))
-								}
-							}
-							if cc.Status != nil {
-								rs := runtimestatus.Render(runtimestatus.Input{
-									Ids: ids, ScopeKey: "runtimestatus", Snapshot: cc.Status, Clickable: cc.Host != nil,
-								})
-								if capId := rs.Clicked; capId != "" && cc.Host != nil {
-									if _, _, openErr := cc.Host.OpenOrRaise(capinspector.ManifestId); openErr != nil {
-										log.Warn().Err(openErr).Str("capId", capId).
-											Msg("status-bar: capinspector open failed")
-									} else {
-										capinspector.PushSelection(capinspector.CapId(capId))
-									}
-								}
-								// Visual separator before the metrics block; the
-								// status segment is process-static info, metrics
-								// is per-frame telemetry — the gap signals the
-								// shift in cadence.
-								c.AddSpace(styletokens.GapSections(density))
-							}
-							metricsoverlay.Render(metricsoverlay.Input{Ids: ids, ScopeKey: "metrics", Fps: fpsState})
-						}
-					}
-				}
-			}
+			renderBottomBar(ids, cc, showFrameTimes, fpsState, density)
 		}
 		// ADR-0088: the video-output settings dialog floats over the app when
-		// opened from the status-bar indicator (self-hides otherwise).
+		// opened from the System menu (self-hides otherwise).
 		if cc.VideoOutput {
 			videooutput.RenderDialog(videooutput.Input{Ids: ids, State: videoState})
 		}
 		return inner()
+	}
+}
+
+// renderSystemMenu says how the runtime stands, and holds the builder's
+// instruments: what the desktop's status bar used to carry.
+func renderSystemMenu(ids *c.WidgetIdStack, cc ChromeConfig, video *videooutput.State, showFrameTimes *bool) {
+	if cc.Status != nil {
+		rs := runtimestatus.Render(runtimestatus.Input{
+			Ids: ids, ScopeKey: "runtimestatus", Snapshot: cc.Status, Clickable: cc.Host != nil,
+		})
+		if capId := rs.Clicked; capId != "" && cc.Host != nil {
+			if _, _, openErr := cc.Host.OpenOrRaise(capinspector.ManifestId); openErr != nil {
+				log.Warn().Err(openErr).Str("capId", capId).Msg("System menu: capinspector open failed")
+			} else {
+				capinspector.PushSelection(capinspector.CapId(capId))
+			}
+		}
+		c.Separator().Horizontal().Send()
+	}
+	if cc.VideoOutput {
+		videooutput.RenderItem(videooutput.Input{Ids: ids, State: video})
+	}
+	for range c.HoverText("A row at the bottom of the desktop with what a frame costs in Go and in the host, and how the frame rate is spread.").KeepIter() {
+		c.Checkbox(ids.PrepareStr("showFrameTimes"), *showFrameTimes, "Show frame times").SendRespVal(showFrameTimes)
+	}
+}
+
+// renderBottomBar draws the desktop's bottom row while it has something to
+// say, and leaves its height to the windows otherwise.
+func renderBottomBar(ids *c.WidgetIdStack, cc ChromeConfig, showFrameTimes bool, fps *distsummary.State, density styletokens.DensityE) {
+	warnings := cc.Status.Warnings()
+	marks := 0
+	if cc.Host != nil {
+		marks = cc.Host.Marks().Len()
+	}
+	if len(warnings) == 0 && marks == 0 && !showFrameTimes {
+		return
+	}
+	for range c.PanelBottom(ids.PrepareStr("bottomPanel")).Resizable(false).KeepIter() {
+		if showFrameTimes {
+			// A row of its own: beside a warning it is cut off on a small
+			// desktop.
+			for range c.Horizontal().KeepIter() {
+				c.UiClipToMaxRectX()
+				c.AddSpace(styletokens.GapItems(density))
+				metricsoverlay.Render(metricsoverlay.Input{Ids: ids, ScopeKey: "metrics", Fps: fps})
+			}
+		}
+		if len(warnings) == 0 && marks == 0 {
+			continue
+		}
+		for range c.Horizontal().KeepIter() {
+			c.UiClipToMaxRectX()
+			c.AddSpace(styletokens.GapItems(density))
+			// While agents' marks are on the overlay (ADR-0297): say so where
+			// the person looks, with the way to clear them.
+			if marks > 0 {
+				label := icons.PhHighlighter + " " + strconv.Itoa(marks) + " agent mark"
+				if marks != 1 {
+					label += "s"
+				}
+				c.Label(label).Send()
+				if c.Button(ids.PrepareStr("statusClearMarks"), c.Atoms().Text("Clear").Keep()).SendResp().HasPrimaryClicked() {
+					cc.Host.Marks().ClearAll()
+				}
+				c.AddSpace(styletokens.GapSections(density))
+			}
+			runtimestatus.RenderWarnings(warnings)
+		}
 	}
 }
 

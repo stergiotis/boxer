@@ -6,8 +6,8 @@ status: draft
 
 > **Status: draft — pre-human-review.** Rendered by the capability
 > inspector for the runtime.persist.* cap. Refine when the
-> facts-backed backend lands and `persist:facts` becomes a value of
-> the status segment.
+> facts-backed backend lands and the *System* menu's *App state* item
+> can say so.
 
 # runtime.persist.* — per-app key-value state
 
@@ -23,10 +23,11 @@ service is the bus subscriber on `runtime.persist.>`; it parses
 
 **Backend today:** `persist.StoreBackend` when ClickHouse is reachable
 — a generated record store over `boxer.persiststate` (ADR-0105 D3a),
-so state survives restart; the status line reads `persist:store`.
+so state survives restart; the desktop's *System* menu says *App state:
+stored*.
 When ClickHouse is not reachable the runtime falls back to
-`persist.NewMemoryBackend()`, process-scoped, and the status line's
-`persist:mem` segment says so.
+`persist.NewMemoryBackend()`, process-scoped, and the menu says *App
+state: in memory only*.
 
 **Key constraint:** a single NATS token — no dots, no wildcards.
 The service rejects dotted keys with "malformed subject"; use
