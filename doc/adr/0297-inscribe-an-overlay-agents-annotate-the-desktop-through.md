@@ -203,6 +203,16 @@ Milestones:
 - **M4 — The chat's tools, with tree parts as targets.** (SD4) Built.
 - **M5 — The scene document.** Built: [chat-inscribe.scene.md](../../apps/chat/scenes/chat-inscribe.scene.md).
 
+## Updates
+
+### 2026-12-23 — The menu bar says that marks are up, and clears them
+
+[ADR-0435](./0435-system-menu-and-warnings.md) §SD1 moves the count
+of §SD8 from the status bar to the end of the desktop's menu bar. Its menu
+clears every agent's marks, or one agent's when several have drawn, in place of
+the item in the **Window** menu. A task's own clear stays in the menu of the
+window it works in.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — task grants, modes, records.

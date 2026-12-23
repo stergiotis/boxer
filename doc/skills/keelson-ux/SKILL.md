@@ -118,8 +118,8 @@ person, not the implementation to a maintainer or the contract to a model.
 puts Save as SVG… and Pause in a Window menu at the end of every window's
 menu bar, and what the runtime and a frame cost are in the desktop's System
 menu; both are the builder's. The desktop's bottom row is drawn only while
-there is a warning, an agent's mark, or the frame times someone turned on
-(ADR-0435 (proposed)). While an agent's task works in a window, that menu also holds
+there is a warning, or the frame times someone turned on; agents' marks are
+counted and cleared at the end of its menu bar (ADR-0435). While an agent's task works in a window, that menu also holds
 the person's controls over it, and its name says the mode and what waits
 on the person. An app adds no diagnostics of its own to its first row. An app
 with menus implements `app.MenuBarAppI` so they join the host's bar rather

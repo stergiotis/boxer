@@ -1,5 +1,5 @@
 // Package runtimestatus is an immediate-mode widget (ADR-0267) that says how
-// the runtime's services stand, for the host chrome (ADR-0435 (proposed)):
+// the runtime's services stand, for the host chrome (ADR-0435):
 // [Render] draws one menu item per service, in words, and [RenderWarnings]
 // draws the states a person should not miss, which the host keeps in sight.
 // Values are captured at boot but for the trail and the unattended mode; the

@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/helphost"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/inscribe"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/distsummary"
@@ -86,8 +87,9 @@ type WorkstateletMenu struct {
 // DecorateRenderer wraps an inner renderer in the shared host chrome:
 // top PanelTop with the File / Layout / Window / System menus + an optional
 // ExtraMenus callback (used by the dock host to inject its "Apps" menu), and a
-// bottom row while there is a warning, an agent's mark or, once asked for,
-// the frame times to show (ADR-0435 (proposed)).
+// bottom row while there is a warning or, once asked for, the frame times to
+// show (ADR-0435). The menu bar ends with the count of agents' marks while
+// there are any.
 // cc.ExtraMenus may be nil — the screenshot tour path uses nil since
 // there is no WindowHost in tour mode. cc.Status may be nil — the System
 // menu then says nothing about the runtime. cc.Host may be nil — the
@@ -355,20 +357,15 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 							}
 						}
 					}
-					if cc.Host != nil {
-						// Every agent's marks at once; a task's own
-						// clear is on its badge (ADR-0297 §SD8).
-						c.Separator().Horizontal().Send()
-						if c.Button(ids.PrepareStr("clearMarks"), c.Atoms().Text("Clear agent marks").Keep()).SendResp().HasPrimaryClicked() {
-							cc.Host.Marks().ClearAll()
-						}
-					}
 				}
 				for range c.MenuButton(c.Atoms().Text("System").Keep()).KeepIter() {
 					renderSystemMenu(ids, cc, videoState, &showFrameTimes)
 				}
 				if cc.ExtraMenus != nil {
 					cc.ExtraMenus()
+				}
+				if cc.Host != nil {
+					renderMarksMenu(ids, cc.Host.Marks())
 				}
 				c.AddSpace(styletokens.GapSections(density))
 			}
@@ -382,6 +379,40 @@ func DecorateRenderer(inner func() error, cc ChromeConfig) func() error {
 			videooutput.RenderDialog(videooutput.Input{Ids: ids, State: videoState})
 		}
 		return inner()
+	}
+}
+
+// marksLabel is what the top bar says while agents' marks are up.
+func marksLabel(n int) string {
+	if n == 1 {
+		return icons.PhHighlighter + " 1 agent mark"
+	}
+	return icons.PhHighlighter + " " + strconv.Itoa(n) + " agent marks"
+}
+
+// renderMarksMenu says that agents' marks are on the screen, and clears them:
+// all of them, or one agent's when several have drawn (ADR-0297 §SD8). It is
+// the last item of the bar, so nothing moves when it comes or goes.
+func renderMarksMenu(ids *c.WidgetIdStack, marks *inscribe.Scene) {
+	n := marks.Len()
+	if n == 0 {
+		return
+	}
+	for range c.MenuButton(c.Atoms().Text(marksLabel(n)).Keep()).KeepIter() {
+		if c.Button(ids.PrepareStr("clearMarks"), c.Atoms().Text("Clear agent marks").Keep()).SendResp().HasPrimaryClicked() {
+			marks.ClearAll()
+		}
+		tasks := marks.Tasks()
+		if len(tasks) < 2 {
+			continue
+		}
+		c.Separator().Horizontal().Send()
+		for _, task := range tasks {
+			label := "Clear those of " + inscribe.Tag(task) + " (" + strconv.Itoa(marks.Count(task)) + ")"
+			if c.Button(ids.PrepareStr("clearMarks-"+task), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked() {
+				marks.Clear(task, "")
+			}
+		}
 	}
 }
 
@@ -413,11 +444,7 @@ func renderSystemMenu(ids *c.WidgetIdStack, cc ChromeConfig, video *videooutput.
 // say, and leaves its height to the windows otherwise.
 func renderBottomBar(ids *c.WidgetIdStack, cc ChromeConfig, showFrameTimes bool, fps *distsummary.State, density styletokens.DensityE) {
 	warnings := cc.Status.Warnings()
-	marks := 0
-	if cc.Host != nil {
-		marks = cc.Host.Marks().Len()
-	}
-	if len(warnings) == 0 && marks == 0 && !showFrameTimes {
+	if len(warnings) == 0 && !showFrameTimes {
 		return
 	}
 	for range c.PanelBottom(ids.PrepareStr("bottomPanel")).Resizable(false).KeepIter() {
@@ -430,25 +457,12 @@ func renderBottomBar(ids *c.WidgetIdStack, cc ChromeConfig, showFrameTimes bool,
 				metricsoverlay.Render(metricsoverlay.Input{Ids: ids, ScopeKey: "metrics", Fps: fps})
 			}
 		}
-		if len(warnings) == 0 && marks == 0 {
+		if len(warnings) == 0 {
 			continue
 		}
 		for range c.Horizontal().KeepIter() {
 			c.UiClipToMaxRectX()
 			c.AddSpace(styletokens.GapItems(density))
-			// While agents' marks are on the overlay (ADR-0297): say so where
-			// the person looks, with the way to clear them.
-			if marks > 0 {
-				label := icons.PhHighlighter + " " + strconv.Itoa(marks) + " agent mark"
-				if marks != 1 {
-					label += "s"
-				}
-				c.Label(label).Send()
-				if c.Button(ids.PrepareStr("statusClearMarks"), c.Atoms().Text("Clear").Keep()).SendResp().HasPrimaryClicked() {
-					cc.Host.Marks().ClearAll()
-				}
-				c.AddSpace(styletokens.GapSections(density))
-			}
 			runtimestatus.RenderWarnings(warnings)
 		}
 	}

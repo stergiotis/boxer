@@ -13,7 +13,7 @@ scene:
 # system menu
 
 The desktop at its smallest width. Its bottom row holds the warnings alone;
-how the runtime stands is in the System menu (ADR-0435 (proposed)), and so is
+how the runtime stands is in the System menu (ADR-0435), and so is
 the switch that adds the frame times to that row.
 
 ```jsonl trace

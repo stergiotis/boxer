@@ -178,7 +178,7 @@ func (inst *Chrome) renderTaskItems(key uint64, wt windowTask, ids *c.WidgetIdSt
 		svc.endTask(t, "the person stopped it", "person")
 	}
 	// The task's marks on the overlay, cleared by the person (ADR-0297
-	// §SD8); the desktop's Window menu clears every task's.
+	// §SD8); the desktop's menu bar clears every task's.
 	if svc.cfg.Host != nil {
 		if n := svc.cfg.Host.Marks().Count(t.id); n > 0 {
 			if c.Button(ids.PrepareStr("agent-clear-marks-"+t.id+"-"+strconv.FormatUint(key, 10)),
