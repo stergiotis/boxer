@@ -50,3 +50,21 @@ func TestHiddenPartsAreNotDrawn(t *testing.T) {
 	compact, compactBare := count(Options{Compact: true}), count(Options{Compact: true, Hide: PartPlay | PartReadout})
 	assert.Less(t, compactBare, compact, "the one-line form honours it too")
 }
+
+// The host's own controls are drawn once a frame, in the row under the strip
+// and also when that row would hold nothing else.
+func TestTheHostsControlsLeadTheRow(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	steps := stepsAt(0, 1, 2, 3)
+	for _, hide := range []PartE{0, transportParts, AllParts} {
+		drawn := 0
+		sc := New(c.NewWidgetIdStack(), "controls", Options{NoKeyboard: true, Hide: hide, Controls: func() { drawn++ }})
+		sc.Render(sceneW, steps)
+		assert.Equal(t, 1, drawn, "hide %b", hide)
+		c.CurrentApplicationState.StateManager.ScriptReset()
+	}
+	drawn := 0
+	sc := New(c.NewWidgetIdStack(), "controls", Options{NoKeyboard: true, Compact: true, Controls: func() { drawn++ }})
+	sc.Render(sceneW, steps)
+	assert.Zero(t, drawn, "the one-line form has no such row")
+}

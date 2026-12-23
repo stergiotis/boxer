@@ -303,7 +303,7 @@ impl Widget for TimeRangePickerWidget<'_> {
         let tz_combo_salt = format!("{salt_hex}-tz");
 
         let trigger_label = compute_trigger_label(&draft, &self.presets, self.evaluated_bounds);
-        let trigger_text = format!("{trigger_label}  ·  {}  ▾", draft.last_tz);
+        let trigger_text = format!("{trigger_label}  ·  {}  \u{e136}", draft.last_tz);
         let mut btn_resp =
             ui.add(egui::Button::new(trigger_text).min_size(egui::vec2(TRIGGER_MIN_WIDTH, 0.0)));
         let popup_id = Popup::default_response_id(&btn_resp);

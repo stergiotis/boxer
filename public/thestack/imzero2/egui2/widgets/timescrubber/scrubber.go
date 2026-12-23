@@ -87,6 +87,12 @@ type Options struct {
 	// strip's own gestures, and Escape while one is in progress, stay. A
 	// row with no part left is not drawn.
 	Hide PartE
+	// Controls, when set, draws the host's own controls at the start of the
+	// row under the strip, before the time field. It is for a host that hides
+	// the transport because what a person steps through is not a step: a
+	// trail's rows, several to a bucket. It runs inside a wrapping row, under
+	// the strip's id scope. The compact form does not draw it.
+	Controls func()
 }
 
 // PartE names the controls around the strip, one bit each, for
@@ -322,7 +328,7 @@ func (inst *Scrubber) Render(w float32, steps []Step) (ev Events) {
 				moved = inst.renderTransportRow(steps)
 			}
 			ev = inst.keyed(func() Events { return inst.strip(w, inst.height(), steps, false) })
-			if inst.shows(PartTimeField | PartReadout) {
+			if inst.Opts.Controls != nil || inst.shows(PartTimeField|PartReadout) {
 				typed = inst.renderReadoutRow(steps)
 			}
 			ev.Moved = ev.Moved || moved || typed

@@ -85,9 +85,11 @@ type BackgroundBandProducer func(viewMinMS, viewMaxMS int64) iter.Seq[layout.Bac
 // zero-valued struct literal.
 type Visuals struct {
 	// Layout (pixel dimensions)
-	LaneHeight   float32
-	LaneGap      float32
-	AxisHeight   float32
+	LaneHeight float32
+	LaneGap    float32
+	AxisHeight float32
+	// RolloverRowH is the height of each year and date row under the ticks;
+	// 0 leaves the rows out, for a strip whose host shows the date elsewhere.
 	RolloverRowH float32
 	// CornerRadius rounds the interval bars, and only those: the bands, the
 	// rug marks and the annotation flags each carry their own (0, 0, and a
@@ -1784,6 +1786,9 @@ func (inst *Timeline) paintAxis(tm layout.TickMap, vl verticalLayout) {
 }
 
 func (inst *Timeline) paintRolloverRows(tm layout.TickMap, vl verticalLayout) {
+	if inst.visuals.RolloverRowH <= 0 {
+		return
+	}
 	for rowIdx, row := range tm.RolloverRows {
 		rowY := vl.rolloverStartY + float32(rowIdx)*inst.visuals.RolloverRowH
 		for _, run := range row.Runs {
