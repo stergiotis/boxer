@@ -77,6 +77,8 @@ func withAlpha(col color.Color, alpha uint8) color.Color {
 // paint draws the strip back to front.
 func (inst *Scrubber) paint(axis timeAxis, steps []Step, g geometry, vis visuals) {
 	c.PaintClipPush(0, 0, g.w, g.h).Send()
+	inst.markSpans = inst.markSpans[:0]
+	inst.contextSpan, inst.nowSpan = noSpan, noSpan
 	cols := inst.columns[:0]
 	if crowded(axis) {
 		cols = columnsOf(axis, inst.shownSteps(steps), cols)
@@ -142,11 +144,14 @@ func (inst *Scrubber) paintCalendar(axis timeAxis, steps []Step, g geometry, vis
 	}
 }
 
+// noSpan is the extent of what is not drawn: left of the strip.
+var noSpan = [2]float32{-2, -1}
+
 // flag is the room the playhead's time flag takes this frame: none, left of
 // the strip, while there is no playhead.
 func (inst *Scrubber) flag(axis timeAxis, w float32) (x0, x1 float32) {
 	if !inst.placed() {
-		return -2, -1
+		return noSpan[0], noSpan[1]
 	}
 	return flagSpan(axis.posToX(inst.Transport.Pos), w)
 }
@@ -378,6 +383,7 @@ func (inst *Scrubber) paintAxis(axis timeAxis, steps []Step, g geometry, vis vis
 		f0, f1 := inst.flag(axis, g.w)
 		if apart(x+3, x+3+textWidth(label.Label, st.FontSize), f0, f1) {
 			c.PaintText(x+3, g.band+2, 0, 0, label.Label, st.FontSize, vis.context).Send()
+			inst.contextSpan = [2]float32{x, x + 3 + textWidth(label.Label, st.FontSize)}
 		}
 		break // the first is the context the strip opens in; the rest are marked by their lines
 	}
@@ -391,7 +397,6 @@ func (inst *Scrubber) paintMarks(axis timeAxis, steps []Step, g geometry, vis vi
 		return
 	}
 	f0, f1 := inst.flag(axis, g.w)
-	inst.markSpans = inst.markSpans[:0]
 	for i := range inst.Marks {
 		ms := inst.Marks[i].At.UnixMilli()
 		if ms < axis.ms[0] || ms > axis.ms[n-1] {
@@ -504,8 +509,15 @@ func (inst *Scrubber) paintPlayhead(axis timeAxis, steps []Step, g geometry, vis
 			xn := axis.posToX(axis.msToPos(float64(nowMS)))
 			c.PaintLine(xn, g.band, xn, g.baseY, vis.now, styletokens.StrokeHair).Send()
 			f0, f1 := inst.flag(axis, g.w)
-			if w := textWidth("Now", vis.caption); apart(xn+3, xn+3+w, f0, f1) && inst.clearOfMarks(xn+3, xn+3+w) {
-				c.PaintText(xn+3, g.band+2, 0, 0, "Now", vis.caption, vis.now).Send()
+			inst.nowSpan = [2]float32{xn, xn + 1}
+			w := textWidth("Now", vis.caption)
+			x0, over := nowLabelAt(xn, w, g.w)
+			if apart(x0, x0+w, f0, f1) && inst.clearOfMarks(x0, x0+w) {
+				if over {
+					c.PaintRectFilled(x0-1, g.band-1, x0+w, g.band+g.labels, 0, vis.background).Send()
+				}
+				c.PaintText(x0, g.band+2, 0, 0, "Now", vis.caption, vis.now).Send()
+				inst.nowSpan = [2]float32{min(xn, x0), x0 + w}
 			}
 		}
 	}
@@ -550,22 +562,82 @@ func (inst *Scrubber) clearOfMarks(x0, x1 float32) bool {
 	return true
 }
 
-// paintKey says what the bar and the cap are, at the end of the label row,
-// where the playhead's flag is not (ADR-0251 §SD6).
+// nowLabelAt is where the now label starts: right of its line, or, where the
+// strip ends before the label does, against the strip's end and over the line.
+func nowLabelAt(xn, w, stripW float32) (x0 float32, over bool) {
+	if x0 = xn + 3; x0+w > stripW {
+		return stripW - w, true
+	}
+	return
+}
+
+// keyText is what the key says: the bar's name, the cap's while a step has
+// one, and the unit.
+func (inst *Scrubber) keyText(steps []Step) string {
+	text := "Bar " + inst.Opts.ValueName
+	for i := range steps {
+		if p := steps[i].Peak; p == p {
+			text += " · cap " + inst.peakName()
+			break
+		}
+	}
+	if inst.Opts.ValueUnit != "" {
+		text += " · " + inst.Opts.ValueUnit
+	}
+	return text
+}
+
+// paintKey says what the bar and the cap are, at the end of the label row or
+// left of what stands there, and not at all where the playhead's flag is
+// (ADR-0251 §SD6): the flag moves, and the key would jump out of its way.
 func (inst *Scrubber) paintKey(steps []Step, axis timeAxis, g geometry, vis visuals) {
 	if inst.Opts.ValueName == "" || !(valueScale(steps) > 0) || inst.hoverTop && inst.hoverValid {
 		return
 	}
-	text := "Bar " + inst.Opts.ValueName + " · cap " + inst.peakName()
-	if inst.Opts.ValueUnit != "" {
-		text += " · " + inst.Opts.ValueUnit
-	}
+	text := inst.keyText(steps)
 	kw := textWidth(text, vis.micro)
+	taken := append([][2]float32{inst.contextSpan, inst.nowSpan}, spanPairs(inst.markSpans)...)
+	if t := &inst.Transport; t.RangeOn {
+		lo, hi := t.Bounds(len(steps))
+		for _, step := range []int{lo, hi} {
+			x := axis.posToX(float64(step))
+			taken = append(taken, [2]float32{x - 1, x + 1})
+		}
+	}
+	end, ok := keyEnd(kw, g.w-vis.pad, vis.pad+contextReach, taken)
 	f0, f1 := inst.flag(axis, g.w)
-	if g.w < kw+2*vis.pad+contextReach || !apart(g.w-vis.pad-kw, g.w-vis.pad, f0, f1) {
+	if !ok || !apart(end-kw, end, f0, f1) {
 		return
 	}
-	c.PaintText(g.w-vis.pad, g.band+2, 2, 0, text, vis.micro, vis.hint).Send()
+	c.PaintText(end, g.band+2, 2, 0, text, vis.micro, vis.hint).Send()
+}
+
+// keyGap is the room between the key and what it stands left of.
+const keyGap = 6
+
+// keyEnd is the rightmost end, at most right, at which kw points of text meet
+// none of the taken spans; ok is false when the text would begin before left.
+func keyEnd(kw, right, left float32, taken [][2]float32) (end float32, ok bool) {
+	end = right
+	for i := 0; i < len(taken); i++ {
+		if apart(end-kw, end, taken[i][0], taken[i][1]) {
+			continue
+		}
+		// Moved left, it may meet a span already passed.
+		end, i = taken[i][0]-keyGap, -1
+		if end-kw < left {
+			return end, false
+		}
+	}
+	return end, end-kw >= left
+}
+
+// spanPairs is a flat list of extents, two and two.
+func spanPairs(flat []float32) (spans [][2]float32) {
+	for i := 0; i+1 < len(flat); i += 2 {
+		spans = append(spans, [2]float32{flat[i], flat[i+1]})
+	}
+	return
 }
 
 // paintEmpty is the strip with no steps to show: the info empty state of

@@ -265,6 +265,9 @@ type Scrubber struct {
 	// markSpans are the x extents of the marks' words drawn this frame, in
 	// pairs, which the now label stands out of the way of.
 	markSpans []float32
+	// contextSpan and nowSpan are the same for the calendar context and the
+	// now label with its line; left of the strip while they are not drawn.
+	contextSpan, nowSpan [2]float32
 }
 
 // New makes a scrubber. Every id it derives is scoped under scopeKey on ids,
