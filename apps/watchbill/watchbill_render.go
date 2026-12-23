@@ -3,7 +3,6 @@ package watchbill
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -15,19 +14,45 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
-const seqChip = 0x100
+const (
+	seqChip = 0x100
+	// rowHeight is a framed button's height, on whose middle line the
+	// labels and chips beside it stand.
+	rowHeight = 30
+	// kindWidth is the kind field's width, so what follows it stays
+	// in a narrow window.
+	kindWidth = 220
+	// filtersOneRow is the width the filters need on one row. The row does
+	// not wrap by itself: a greyed or hinted control sits in a scope of its
+	// own, which egui squeezes into what is left rather than moving down.
+	filtersOneRow = 1130
+)
+
+const (
+	tipRefresh = "Read the jobs, the trail and the workers now"
+	tipAuto    = "Read again every two seconds, and whenever a worker announces a change"
+	tipClear   = "Show the jobs of every state and kind"
+	tipKind    = "Patterns separated by spaces; a job is shown when its kind matches all of them. Upper and lower case are the same."
+	whyNoClear = "No filter is set."
+	noteNoFull = "A pattern that is not a valid regular expression matches literally."
+)
 
 func (inst *App) render() {
 	snap := inst.snapshot()
 	jobs := inst.visibleJobs(snap.jobs)
+	if snap.inflight > 0 {
+		// The answer lands between frames; without this a host that draws on
+		// input would show it at the next input (W7).
+		c.RequestRepaint()
+	}
 	// The body probe goes first, before any panel takes its share: it is
 	// the width the split is kept against.
 	bodyW, _, bodyOK := c.CapturePaneSize(c.ProbeSeq(string(manifest.Id), "body"))
-	for range c.PanelTopInside(inst.ids.PrepareStr("top")).Resizable(false).KeepIter() {
-		inst.renderFilters(snap, len(jobs))
+	for range c.PanelBottomInside(inst.ids.PrepareStr("status")).Resizable(false).KeepIter() {
+		inst.renderStatusRow(snap, len(jobs))
 	}
-	for range c.PanelBottomInside(inst.ids.PrepareStr("bottom")).Resizable(false).KeepIter() {
-		inst.renderWorkers(snap)
+	for range c.PanelTopInside(inst.ids.PrepareStr("top")).Resizable(false).KeepIter() {
+		inst.renderFilters(bodyOK && bodyW < filtersOneRow)
 	}
 	// The list panel's own probe reports what the panel gave it last frame;
 	// the split state tells a drag from a window resize by the body probe.
@@ -43,200 +68,156 @@ func (inst *App) render() {
 	}
 	for range panel.KeepIter() {
 		c.CaptureUiAvailableRect(c.ProbeSeq(string(manifest.Id), "list"))
+		// A panel takes the width of what it holds; without this a line of
+		// text in place of the grid would shrink it, and the split would
+		// take that for a drag and keep it.
+		c.UiSetMinWidthAvailable()
 		inst.renderList(snap, jobs)
 	}
 	for range c.PanelCentralInside().KeepIter() {
-		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-			inst.renderDetail(snap, jobs)
-		}
+		inst.renderDetail(snap)
 	}
 }
 
-func (inst *App) renderFilters(snap snapshot, shown int) {
-	for range c.HorizontalTop().KeepIter() {
-		c.Label("States").Send()
+// button draws a command, greyed with its reason in the hover where why says
+// it does not apply.
+func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) (clicked bool) {
+	if why != "" {
+		tip = why
+	}
+	for range c.EnabledUi(why == "").KeepIter() {
+		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).ReserveFrame().HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
+	}
+	return
+}
+
+// whyNoClearing is why the filters cannot be cleared, "" when they can.
+func (inst *App) whyNoClearing() (why string) {
+	if len(inst.filters.stateList()) == 0 && inst.filters.kind == "" {
+		return whyNoClear
+	}
+	return
+}
+
+// setStates shows only the jobs in states, through the catalog like every
+// gesture (A3).
+func (inst *App) setStates(states []string) {
+	gesture(inst, opSetFilter, SetFiltersArgs{States: states, Kind: inst.filters.kind}, func() { inst.setFilters(states, inst.filters.kind) })
+}
+
+// clear drops the state chips and the kind text at once. The field is told
+// its binding changed under it either way: the handler may run after the
+// field was drawn.
+func (inst *App) clear() {
+	gesture(inst, opSetFilter, SetFiltersArgs{}, inst.clearFilters)
+	c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.kindDraft)
+}
+
+func (inst *App) renderFilters(twoRows bool) {
+	for range c.Horizontal().KeepIter() {
+		c.UiSetMinHeight(rowHeight)
+		c.Label("State").Selectable(false).Send()
 		for i, s := range watchbillstore.AllStates {
 			on := inst.filters.states[s]
 			variant := badge.VariantOutline
 			if on {
 				variant = badge.VariantSolid
 			}
-			if badge.New(inst.ids.PrepareSeq(seqChip+uint64(i)), s).Tone(toneOf(s)).Variant(variant).Size(badge.SizeSm).Selected(on).SendResp().HasPrimaryClicked() {
+			if badge.New(inst.ids.PrepareSeq(seqChip+uint64(i)), s).Tone(toneOf(s)).Variant(variant).Size(badge.SizeSm).Selected(on).Tooltip(meaningOf(s)).SendResp().HasPrimaryClicked() {
 				toggled := inst.filters.stateList()
 				if i := slices.Index(toggled, s); i >= 0 {
 					toggled = slices.Delete(toggled, i, i+1)
 				} else {
 					toggled = append(toggled, s)
 				}
-				gesture(inst, opSetFilter, SetFiltersArgs{States: toggled, Kind: inst.filters.kind}, func() { inst.toggleState(s) })
+				inst.setStates(toggled)
 			}
 		}
-		// Clear drops every pill and the kind text at once, through the
-		// catalog like the pills (A3); it is drawn whether or not a filter
-		// is set, so the row never shifts, and it does nothing when there
-		// is nothing to clear. The field is told its binding changed under
-		// it either way: the handler ran after the field was drawn.
-		if c.Button(inst.ids.PrepareStr("clear"), c.Atoms().Text("Clear").Keep()).Small().SendResp().HasPrimaryClicked() {
-			gesture(inst, opSetFilter, SetFiltersArgs{}, inst.clearFilters)
-			c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.kindDraft)
+		if !twoRows {
+			c.AddSpace(styletokens.PaddingInner(inst.density))
+			inst.renderKindAndReading()
 		}
-		c.AddSpace(styletokens.PaddingOuter(inst.density))
-		c.Label("Kind").Send()
-		// The kind box is a regex battery (F1): regexedit paints one
-		// pattern per whitespace-separated token.
-		inst.kindH = widgethandle.Make(inst.ids.PrepareStr("kind").Derive())
-		if inst.kindHl.TextEdit(inst.ids.PrepareStr("kind"), inst.kindDraft, false, regexedit.ModeTokens).
-			HintText("Filter (regex, space = AND)").SendRespVal(&inst.kindDraft).HasChanged() {
-			inst.filters.kind = inst.kindDraft
+	}
+	if twoRows {
+		for range c.Horizontal().KeepIter() {
+			c.UiSetMinHeight(rowHeight)
+			inst.renderKindAndReading()
 		}
-		if c.Button(inst.ids.PrepareStr("refresh"), c.Atoms().Text("Refresh").Keep()).SendResp().HasPrimaryClicked() {
-			inst.markDirty()
-		}
-		c.Checkbox(inst.ids.PrepareStr("auto"), inst.autoDraft, "Auto-refresh").SendRespVal(&inst.autoDraft)
-		inst.mu.Lock()
-		inst.autoRefresh = inst.autoDraft
-		inst.mu.Unlock()
 	}
 	if inst.kindLiteral() {
-		for rt := range c.RichTextLabel("some kind tokens are not valid regexps and match literally") {
-			rt.Small().Weak()
+		c.Label(noteNoFull).Wrap().Send()
+	}
+}
+
+// renderKindAndReading is the rest of the filters: the kind field, Clear, and
+// how the list is kept current.
+func (inst *App) renderKindAndReading() {
+	c.Label("Kind").Selectable(false).Send()
+	// The kind box is a regex battery (F1): regexedit paints one
+	// pattern per whitespace-separated token.
+	inst.kindH = widgethandle.Make(inst.ids.PrepareStr("kind").Derive())
+	for range c.HoverText(tipKind).KeepIter() {
+		if inst.kindHl.TextEdit(inst.ids.PrepareStr("kind"), inst.kindDraft, false, regexedit.ModeTokens).DesiredWidth(kindWidth).
+			HintText("Filter (regex, space = AND)").AccessibleName("Kind").SendRespVal(&inst.kindDraft).HasChanged() {
+			inst.filters.kind = inst.kindDraft
 		}
 	}
-	// The status row (L7): the selected job's state chip, the last
-	// outcome, and when the list was read.
-	for range c.HorizontalTop().KeepIter() {
-		if inst.selectedID != "" && inst.mirrored == inst.selectedID {
-			inst.chip.Render()
+	if inst.button("clear", "Clear filters", tipClear, c.ButtonKindGhost, inst.whyNoClearing()) {
+		inst.clear()
+	}
+	c.AddSpace(styletokens.PaddingInner(inst.density))
+	if inst.button("refresh", "Refresh", tipRefresh, c.ButtonKindGhost, "") {
+		inst.markDirty()
+	}
+	for range c.HoverText(tipAuto).KeepIter() {
+		c.Checkbox(inst.ids.PrepareStr("auto"), inst.autoDraft, "Auto-refresh").SendRespVal(&inst.autoDraft)
+	}
+	inst.mu.Lock()
+	inst.autoRefresh = inst.autoDraft
+	inst.mu.Unlock()
+}
+
+// renderStatusRow is the window's instrument panel (L7): what is listed and
+// how old it is, who is alive to run it, and what went wrong or was done
+// last, which takes the rest of the row.
+func (inst *App) renderStatusRow(snap snapshot, shown int) {
+	for range c.Horizontal().KeepIter() {
+		c.Label(listedText(shown, len(snap.jobs), snap.refreshed, time.Now())).Selectable(false).Send()
+		if snap.reads && !snap.refreshed.IsZero() {
+			c.Separator().Vertical().Send()
+			if n := aliveCount(&snap.workers); n == 0 {
+				badge.New(inst.ids.PrepareStr("no-worker"), "no worker alive").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).
+					Tooltip("Queued jobs wait until a process that runs their kind is started").Send()
+			} else {
+				c.Label(counted(n, "worker", "workers") + " alive").Selectable(false).Send()
+			}
 		}
-		pr := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
+		if snap.inflight > 0 {
+			c.Label("waiting on " + counted(snap.inflight, "request", "requests")).Selectable(false).Send()
+		}
+		found := inst.problems.Snapshot()
+		if snap.lastNote != "" || !found.Empty() {
+			c.Separator().Vertical().Send()
+		}
+		pr := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: found, State: &inst.problemsChip,
 			Note: snap.lastNote, NoteAt: snap.lastNoteAt})
 		if pr.Dismiss != 0 {
 			inst.problems.Dismiss(pr.Dismiss)
 		}
-		if snap.inflight > 0 {
-			badge.New(inst.ids.PrepareStr("busy"), fmt.Sprintf("%d request(s) in flight", snap.inflight)).Tone(badge.ToneInfo).Variant(badge.VariantSoft).Send()
-		}
-		if snap.refreshed.IsZero() {
-			c.Label("Waiting for the first list…").Send()
-		} else {
-			c.Label(fmt.Sprintf("%d of %d job(s) shown, listed %s ago", shown, len(snap.jobs), time.Since(snap.refreshed).Round(time.Second))).Send()
-		}
 	}
 }
 
-func (inst *App) renderDetail(snap snapshot, jobs []watchbillstore.Job) {
-	if inst.selectedID == "" {
-		c.Label("Select a job in the list.").Send()
-		return
+// listedText counts what the list shows of what was read, and says so when
+// the read stopped at its bound.
+func listedText(shown, held int, read, now time.Time) (s string) {
+	if read.IsZero() {
+		return "No list read so far"
 	}
-	job, found := findJob(snap.jobs, inst.selectedID)
-	if !found {
-		c.Label("Job " + short(inst.selectedID) + " is not in the listed rows; widen the filter or wait for the list.").Send()
-		return
+	s = fmt.Sprintf("%d of %s shown", shown, counted(held, "job", "jobs"))
+	if held >= listLimit {
+		s += fmt.Sprintf(" (only the newest %d are read)", listLimit)
 	}
-	inst.mirror(job)
-	for range c.Horizontal().KeepIter() {
-		c.LabelAtoms(c.Atoms().BeginRichText(job.ID).Monospace().Heading().End().Keep()).Send()
-		// The verbs are drawn when they apply (L2): Cancel destroys the
-		// run, Retry is what a finished job's detail is for.
-		if cancellable(job.State) {
-			if c.Button(inst.ids.PrepareStr("cancel"), c.Atoms().Text("Cancel").Keep()).Kind(c.ButtonKindDanger).SendResp().HasPrimaryClicked() {
-				gesture(inst, opCancel, JobArgs{Id: job.ID}, func() { inst.cancel(job.ID) })
-			}
-		}
-		if watchbillstore.IsFinal(job.State) {
-			if c.Button(inst.ids.PrepareStr("retry"), c.Atoms().Text("Retry").Keep()).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-				gesture(inst, opRetry, JobArgs{Id: job.ID}, func() { inst.retry(job.ID) })
-			}
-		}
-	}
-	c.AddSpace(styletokens.PaddingInner(inst.density))
-	for range c.Grid(inst.ids.PrepareStr("fields")).NumColumns(2).Striped(true).KeepIter() {
-		field := func(k, v string) {
-			c.LabelAtoms(c.Atoms().BeginRichText(k).Weak().End().Keep()).Send()
-			c.Label(v).Send()
-			c.EndRow()
-		}
-		field("kind", job.Kind)
-		field("subject", job.Subject)
-		field("queue", job.Queue)
-		field("priority", fmt.Sprint(job.Priority))
-		field("attempt", fmt.Sprintf("%d of %d", job.Attempt, job.MaxAttempts))
-		field("backoff", policyOf(job))
-		field("timeout", durationOf(job.TimeoutMs))
-		field("run after", when(job.RunAfter))
-		field("finished at", when(job.FinishedAt))
-		field("worker run", job.WorkerRun)
-		field("owner app", job.OwnerAppId)
-		field("requester run", job.RequesterRun)
-		field("args kind", job.ArgsKind)
-	}
-	if job.LastError != "" {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("hdr-err"), c.WidgetText().Text("Last error").Keep()).DefaultOpen(true).KeepIter() {
-			c.LabelAtoms(c.Atoms().BeginRichText(job.LastError).Monospace().End().Keep()).Send()
-		}
-	}
-	inst.renderTrail(snap, job)
-	for range c.CollapsingHeader(inst.ids.PrepareStr("hdr-live"), c.WidgetText().Text("Live runs").Keep()).DefaultOpen(true).KeepIter() {
-		if inst.monitor != nil {
-			inst.monitor.Render()
-		}
-	}
-}
-
-func (inst *App) renderTrail(snap snapshot, job watchbillstore.Job) {
-	for range c.CollapsingHeader(inst.ids.PrepareStr("hdr-trail"), c.WidgetText().Text("Trail").Keep()).DefaultOpen(true).KeepIter() {
-		switch {
-		case !snap.reads:
-			c.Label("The trail needs a bus to read keelson('watchbill_event') through, and this window has none.").Send()
-			return
-		case snap.eventsFor != job.ID:
-			c.Label("Reading the trail…").Send()
-			return
-		case snap.events.Len() == 0:
-			c.Label("No transitions recorded yet.").Send()
-			return
-		}
-		inst.renderTrailGrid(snap)
-	}
-}
-
-// renderWorkers is the cell's live workers (ADR-0237 §SD4), one line
-// each, this process's own first with its live fields.
-func (inst *App) renderWorkers(snap snapshot) {
-	switch {
-	case !snap.reads:
-		c.Label("Workers: unknown, this window has no bus to read keelson('watchbill_worker') through").Send()
-		return
-	case snap.workers.Len() == 0:
-		c.Label("Workers: none alive on the cell (a worker needs a live ClickHouse)").Send()
-		return
-	}
-	c.LabelAtoms(c.Atoms().BeginRichText(fmt.Sprintf("Workers alive on the cell: %d", snap.workers.Len())).Strong().End().Keep()).Send()
-	for i, w := range snap.workers.All() {
-		for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-			for range c.HorizontalTop().KeepIter() {
-				queues := "every queue"
-				if len(w.Queues) > 0 {
-					queues = strings.Join(w.Queues, ", ")
-				}
-				line := fmt.Sprintf("run %s on %s · kinds %s · %s · %d per kind", short(w.RunId), w.Host, strings.Join(w.Kinds, ", "), queues, w.MaxWorkers)
-				if w.Local {
-					line += fmt.Sprintf(" · %d running · poll %dms", len(w.Running), w.PollMs)
-				}
-				c.Label(line).Send()
-				if w.Local {
-					badge.New(inst.ids.PrepareStr("local"), "this process").Tone(badge.ToneInfo).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-					if !w.Serving {
-						badge.New(inst.ids.PrepareStr("noserve"), "not serving").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-					}
-					if !w.Sweeping {
-						badge.New(inst.ids.PrepareStr("nosweep"), "not sweeping").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip("this run reads no heartbeats, so it rescues nothing a dead run left").Send()
-					}
-				}
-			}
-		}
-	}
+	return s + ", read " + away(read, now)
 }
 
 func toneOf(state string) (tone badge.ToneE) {
@@ -254,27 +235,6 @@ func toneOf(state string) (tone badge.ToneE) {
 	default:
 		return badge.ToneNeutral
 	}
-}
-
-func policyOf(j watchbillstore.Job) (s string) {
-	if j.Backoff == "" || j.Backoff == watchbillstore.BackoffNone {
-		return "none"
-	}
-	return j.Backoff + " from " + durationOf(j.BackoffBaseMs)
-}
-
-func durationOf(ms uint64) (s string) {
-	if ms == 0 {
-		return "none"
-	}
-	return (time.Duration(ms) * time.Millisecond).String()
-}
-
-func when(t time.Time) (s string) {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }
 
 // mirror sets the job machine to job's state.

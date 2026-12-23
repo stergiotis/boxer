@@ -20,7 +20,7 @@ import (
 // the selection are view state; cancel and retry write to the durable job
 // store, outside the window, so they are consequential, and they are
 // asynchronous: the store answers off the frame, and the call settles with
-// what it said (ADR-0358). The person's own pills, row clicks and buttons
+// what it said (ADR-0358). The person's own chips, row clicks and buttons
 // go through the same handlers.
 
 const (
@@ -153,7 +153,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return
 		})
 	appops.Command(s, app.OperationSpec{Name: opSetFilter, Version: 1, Summary: "set the state and kind filters",
-		Effect: app.OperationEffectView, Writes: []string{resFilters}, Agents: true, Gesture: "the state pills, the kind field and Clear"},
+		Effect: app.OperationEffectView, Writes: []string{resFilters}, Agents: true, Gesture: "the state chips, the kind field and Clear filters"},
 		func(inst *App, call app.OperationCall, in SetFiltersArgs) (appops.None, error) {
 			for _, st := range in.States {
 				if !slices.Contains(watchbillstore.AllStates, st) {
@@ -173,7 +173,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	// answer (ADR-0358): a job the window knows to be ineligible is refused
 	// before the round trip, with the states the verb applies to.
 	appops.Command(s, app.OperationSpec{Name: opCancel, Version: 1, Summary: "cancel a queued or running job in the durable store",
-		Effect: app.OperationEffectConsequential, Agents: true, Async: true, Gesture: "the Cancel button"},
+		Effect: app.OperationEffectConsequential, Agents: true, Async: true, Gesture: "the Cancel job button"},
 		func(inst *App, call app.OperationCall, in JobArgs) (appops.None, error) {
 			if job, found := findJob(inst.snapshot().jobs, in.Id); found && !cancellable(job.State) {
 				return appops.None{}, app.RefuseOperation("job " + short(in.Id) + " is " + job.State + "; cancel applies to queued or running jobs")
@@ -184,7 +184,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.SettlesRaw(s, opCancel, settleVerb)
 	s.Available(opCancel, verbAvailable)
 	appops.Command(s, app.OperationSpec{Name: opRetry, Version: 1, Summary: "retry a finished job: back in the queue with its attempts reset",
-		Effect: app.OperationEffectConsequential, Agents: true, Async: true, Gesture: "the Retry button"},
+		Effect: app.OperationEffectConsequential, Agents: true, Async: true, Gesture: "the Retry job button"},
 		func(inst *App, call app.OperationCall, in JobArgs) (appops.None, error) {
 			if job, found := findJob(inst.snapshot().jobs, in.Id); found && !watchbillstore.IsFinal(job.State) {
 				return appops.None{}, app.RefuseOperation("job " + short(in.Id) + " is " + job.State + "; retry applies to a finished job: " + strings.Join(watchbillstore.FinalStates, ", "))

@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
+	"github.com/stergiotis/boxer/public/keelson/runtime/task/supervisor"
 	wb "github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 )
 
@@ -46,7 +47,7 @@ var manifest = app.Manifest{
 	// (watchbill_split.go); the host injects the persist cap for it.
 	PersistedKeys: []string{splitKey},
 	Caps: append(append(append(wb.ClientCaps(), task.ObserverCaps()...), task.CancelerCaps()...),
-		keelsonquery.ClientCaps(wb.TableEvent, wb.TableWorker)...),
+		append(keelsonquery.ClientCaps(wb.TableEvent, wb.TableWorker), supervisor.RequesterCaps()...)...),
 }
 
 func init() {

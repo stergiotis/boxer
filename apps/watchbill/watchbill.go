@@ -52,6 +52,9 @@ const (
 	listLimit = 500
 	// idShown is how many characters of an id a cell shows.
 	idShown = 10
+	// seedWait bounds the question which tasks already run, asked once at
+	// Mount.
+	seedWait = 250 * time.Millisecond
 	// noteFrom is what cancel and retry record on the event.
 	noteFrom = "from the watchbill window"
 	// ownDrain bounds the wait for the window's goroutines where the app
@@ -161,11 +164,17 @@ type App struct {
 	trailList   recordtable.State
 	trailRec    arrow.RecordBatch
 	trailRecKey trailRecKey
+	// workersRec is the workers grid's record over workerRows, rebuilt when
+	// a refresh lands; workersAt is the refresh it was built from.
+	workersRec  arrow.RecordBatch
+	workerRows  [][]string
+	workersAt   time.Time
+	workersList recordtable.State
 	// widths persists the columns the user dragged (ADR-0151), acquired on
 	// the first frame from the host's capability; nil renders the defaults.
 	widths     *colwidth.Resolver
 	widthsInit bool
-	// split is the list pane\'s width, kept and persisted by the window;
+	// split is the list pane's width, kept and persisted by the window;
 	// storage is where it is kept, and splitWrite its pending write.
 	split     splitState
 	storage   app.StorageI
@@ -201,6 +210,10 @@ type App struct {
 	snap snapshot
 	// verbs is the last cancel or retry per job, under mu.
 	verbs map[string]*verbOutcome
+
+	// now is the clock the job's sentence is read against; the gallery's
+	// seeded window holds it still.
+	now func() time.Time
 }
 
 var _ app.AppI = (*App)(nil)
@@ -214,6 +227,7 @@ func newApp() (inst *App) {
 		verbs:    make(map[string]*verbOutcome),
 		problems: problems.NewBoard(manifest.Id, 0, zerolog.Nop()),
 		timeout:  requestTimeout,
+		now:      time.Now,
 	}
 	inst.machine = newJobMachine()
 	inst.split = newSplitState()
@@ -263,8 +277,12 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 		inst.applyLaunch(cfg)
 	}
 
-	inst.monitor = taskmonitor.New(inst.ids, "tm", inst.tasks, taskmonitor.Options{DefaultOpen: true})
-	if startErr := inst.monitor.Start(app.ContextOf(ctx)); startErr != nil {
+	inst.monitor = taskmonitor.New(inst.ids, "tm", inst.tasks, taskmonitor.Options{DefaultOpen: true, SeedFromSupervisor: true})
+	// The supervisor answers from memory, in this process; the bound is for a
+	// host without one, so that opening the window does not wait on it.
+	seedCtx, stopSeed := context.WithTimeout(app.ContextOf(ctx), seedWait)
+	defer stopSeed()
+	if startErr := inst.monitor.Start(seedCtx); startErr != nil {
 		inst.logger.Debug().Err(startErr).Msg("watchbill app: task monitor not started")
 	}
 	if bus := ctx.Bus(); bus != nil {
@@ -309,14 +327,9 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	if inst.monitor != nil {
 		_ = inst.monitor.Close()
 	}
-	if inst.listRec != nil {
-		inst.listRec.Release()
-		inst.listRec = nil
-	}
-	if inst.trailRec != nil {
-		inst.trailRec.Release()
-		inst.trailRec = nil
-	}
+	releaseRecord(&inst.listRec)
+	releaseRecord(&inst.trailRec)
+	releaseRecord(&inst.workersRec)
 	return
 }
 
@@ -499,29 +512,44 @@ func listProblem(err error) (p problems.Problem) {
 	return
 }
 
+// named is the job as an outcome names it: what it is rather than its id,
+// which stands in where the list no longer holds the job.
+func (inst *App) named(id string) string {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	for _, j := range inst.snap.jobs {
+		if j.ID == id {
+			return strings.TrimSpace(j.Kind + " " + j.Subject)
+		}
+	}
+	return short(id)
+}
+
 func (inst *App) cancel(id string) {
+	what := inst.named(id)
 	inst.verb("cancel", id, func() (applied bool, note string, err error) {
 		ok, err := inst.client.Cancel(inst.ioCtx, id, noteFrom)
 		if err != nil {
 			return false, "", err
 		}
 		if !ok {
-			return false, "cancel did not apply to " + short(id), nil
+			return false, "Cancel did not apply to " + what, nil
 		}
-		return true, "cancel asked for " + short(id), nil
+		return true, "Asked to cancel " + what, nil
 	})
 }
 
 func (inst *App) retry(id string) {
+	what := inst.named(id)
 	inst.verb("retry", id, func() (applied bool, note string, err error) {
 		ok, err := inst.client.Retry(inst.ioCtx, id, noteFrom)
 		if err != nil {
 			return false, "", err
 		}
 		if !ok {
-			return false, "retry did not apply to " + short(id), nil
+			return false, "Retry did not apply to " + what, nil
 		}
-		return true, "retried " + short(id), nil
+		return true, "Put back in the queue: " + what, nil
 	})
 }
 
@@ -597,14 +625,6 @@ func (inst *App) clearFilters() {
 		c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.kindDraft)
 		inst.markDirty()
 	}
-}
-
-// toggleState flips one state chip; the list is re-read.
-func (inst *App) toggleState(state string) {
-	inst.mu.Lock()
-	inst.filters.states[state] = !inst.filters.states[state]
-	inst.mu.Unlock()
-	inst.markDirty()
 }
 
 func (inst *App) snapshot() (s snapshot) {

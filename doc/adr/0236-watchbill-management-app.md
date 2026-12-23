@@ -170,6 +170,28 @@ the read with the window as sender, and the capslock finding for
 `apps/watchbill` is gone. The Verification plan's "stand-in HTTP server" is
 now a stub on the bus that answers `keelson.query.*`.
 
+### 2026-12-23 — the window is ordered by the operator's question
+
+SD5's parts are kept and rearranged for a person who asks why a job did not
+run. The list leads with the state and what the job is, and ends with the
+ids; it has one time column, when a job finished or is due, and no row-number
+gutter. The detail opens with a sentence on where the job stands, which for a
+queued job says when no live worker takes its kind on its queue. Both verbs
+are always drawn, a greyed one with its reason. The trail, the workers and the
+task monitor are dock tabs under the job, in place of the detail's folds and
+the bottom line, and the counts, the live workers and the problems are one
+status row at the foot. The Job and List menus hold every command. The split
+between the list and the detail works as SD5 has it, and a window that opens
+too narrow for the kept width is brought to the clamped one as well.
+
+`SqlStore` hands back an unfinished job with a zero finish time. The column
+cannot hold the zero time, so such a job used to read as finished in 1754, in
+the window, in `list_jobs` and in `keelson('watchbill')`.
+
+The task monitor asks the task supervisor at Mount which tasks already run,
+under one more declared capability; it used to show only those that started
+while the window was open.
+
 ## References
 
 - [ADR-0234](./0234-watchbill-client-protocol-and-worker-presence.md) — the protocol this window drives; §SD7 for what stays out.

@@ -21,7 +21,7 @@ const (
 	// than the first, or leaving the detail less than the second, is
 	// clamped.
 	minSplit  = 200.0
-	minDetail = 320.0
+	minDetail = 400.0
 	// reassertFrames is how many frames after a window resize the kept
 	// width is forced: the panel's own report lags a frame, so one is not
 	// enough to see the result of the first.
@@ -55,6 +55,11 @@ func newSplitState() (s splitState) {
 // not, and instead arms the re-assertion.
 func (inst *splitState) frame(bodyW float32, bodyOK bool, obsW float32, obsOK bool) (exact bool, width float32) {
 	resized := bodyOK && inst.bodyOK && bodyW != inst.bodyW
+	if bodyOK && !inst.bodyOK && clampSplit(inst.Width, bodyW) != inst.Width {
+		// The first report: the panel opened at the kept width before the
+		// body's was known, and the body is too narrow for it.
+		resized = true
+	}
 	if resized {
 		inst.reassert = reassertFrames
 	}
