@@ -3,8 +3,10 @@ package imztop
 import (
 	"fmt"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 )
 
 // rateNotation labels a rate axis: KiB/s, MiB/s or GiB/s, by its size.
@@ -37,19 +39,41 @@ func (inst *App) renderRateHistoryPlot(times []float64, spec ratePlotSpec) {
 		if len(s.Y) != len(times) {
 			continue
 		}
-		inst.smooth.Line(p, fmt.Sprintf("%s %s", s.Name, spec.primaryDevLabel), times, s.Y, markerColor(i), 1.2)
+		inst.smooth.Line(p, fmt.Sprintf("%s %s", s.Name, spec.primaryDevLabel), times, s.Y, rateDeviceColor(i, len(spec.primaryByDev), false), 1.2)
 	}
 	for i, s := range spec.secondaryByDev {
 		if len(s.Y) != len(times) {
 			continue
 		}
-		inst.smooth.Line(p, fmt.Sprintf("%s %s", s.Name, spec.secondaryDevLabel), times, s.Y, markerColor(i), 1.2)
+		inst.smooth.Line(p, fmt.Sprintf("%s %s", s.Name, spec.secondaryDevLabel), times, s.Y, rateDeviceColor(i, len(spec.primaryByDev), true), 1.2)
 	}
 	if len(spec.primarySum) == len(times) {
-		inst.smooth.Line(p, spec.primarySumLabel, times, spec.primarySum, markerColor(0), 2.4)
+		inst.smooth.Line(p, spec.primarySumLabel, times, spec.primarySum, rateSumColor(false), 2.4)
 	}
 	if len(spec.secondarySum) == len(times) {
-		inst.smooth.Line(p, spec.secondarySumLabel, times, spec.secondarySum, markerColor(1), 2.4)
+		inst.smooth.Line(p, spec.secondarySumLabel, times, spec.secondarySum, rateSumColor(true), 2.4)
 	}
 	p.End()
+}
+
+// rateDeviceColor is the colour of device i's line in a rate plot. The
+// primary lines take the first n places of the qualitative cycle, so a
+// device's line has the colour of its marker in the list above the plot, and
+// the secondary ones the n after those. The cycle has seven colours: with
+// more than three devices some repeat.
+func rateDeviceColor(i, n int, secondary bool) color.Color {
+	if secondary {
+		i += n
+	}
+	return markerColor(i)
+}
+
+// rateSumColor is the colour of a Σ line. A sum is not one more device, so it
+// takes a neutral, which no place of the cycle is, and no number of devices
+// repeats it.
+func rateSumColor(secondary bool) color.Color {
+	if secondary {
+		return color.Hex(styletokens.NeutralTextSecondary.AsHex())
+	}
+	return color.Hex(styletokens.NeutralTextExtreme.AsHex())
 }

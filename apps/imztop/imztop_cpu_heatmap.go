@@ -74,13 +74,25 @@ const (
 	cpuHeatmapXAxisFont float32 = 10
 )
 
-// cpuHeatmapCellBgAlpha is the alpha applied to palette colours when
-// reused as cell backgrounds (process table CPU% column). Full opacity
-// would dominate the cell text; ~50% lets the dark theme text show
-// through clearly while keeping the colour readable as an intensity
-// cue. Same idiom as the progress-bar fill literals elsewhere in the
-// app (colorMemFill 0xcc884488, colorDiskFill 0x4488cc88, …).
-const cpuHeatmapCellBgAlpha uint32 = 0x88
+// The alpha applied to palette colours when reused as cell backgrounds
+// (process table CPU% column). Full opacity would dominate the cell text;
+// about half lets the dark theme's light text show clearly while keeping the
+// colour readable as an intensity cue. Under the light theme's ink the same
+// alpha turns the palette's dark end into a grey the text is lost on, so the
+// tint is thinner there: close to the most that keeps the text at 4.5:1 over every stop
+// of every palette (TestCPUCellTextReadsOnEveryTint).
+const (
+	cpuHeatmapCellBgAlpha      uint32 = 0x88
+	cpuHeatmapCellBgAlphaLight uint32 = 0x66
+)
+
+// cpuCellBgAlpha is the one of the two for theme.
+func cpuCellBgAlpha(theme styletokens.ThemeE) uint32 {
+	if theme == styletokens.ThemeFresh {
+		return cpuHeatmapCellBgAlphaLight
+	}
+	return cpuHeatmapCellBgAlpha
+}
 
 // cpuHeatmapPaletteStops is the resolution at which the global IDS
 // sequential LUT is resampled into the []uint32 0xRRGGBBAA stop list
@@ -315,8 +327,8 @@ func (inst *App) cpuPercentBgColor(pct float32) (col egcolor.Color) {
 	src[0] = pct
 	st.cfg.Map(src[:], dst[:])
 	// Palette stops ship with alpha 0xff; substitute our semi-opaque
-	// alpha so the egui dark-theme text still reads against the tint.
-	col = egcolor.Hex((dst[0] & 0xffffff00) | cpuHeatmapCellBgAlpha)
+	// alpha so the theme's text still reads against the tint.
+	col = egcolor.Hex((dst[0] & 0xffffff00) | cpuCellBgAlpha(styletokens.ActiveTheme()))
 	return
 }
 
