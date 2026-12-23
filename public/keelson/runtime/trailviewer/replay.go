@@ -115,36 +115,39 @@ func (inst *App) tickReplay(now time.Time) {
 	inst.replay.next = now.Add(replayDwell)
 }
 
-// renderReplay is the row above the band: Prev row, Play or Pause, Next row
-// and the selected row's place among the held rows, then a running read's
-// progress. Its keys land while the buttons have focus, which Play gives them.
+const (
+	labelPrevRow = icons.PhCaretLeft + " Prev row"
+	labelNextRow = "Next row " + icons.PhCaretRight
+	labelPlay    = icons.PhPlay + " Play"
+	labelPause   = icons.PhPause + " Pause"
+)
+
+// renderReplay is the replay's part of the time row: Prev row, Play or Pause,
+// Next row and the selected row's place among the held rows. Its keys land
+// while the buttons have focus, which Play gives them.
 func (inst *App) renderReplay(now time.Time) {
-	rows := inst.cache.rows
-	_, canPrev := neighbourRow(rows, inst.selectionId(), inst.hasSelected, -1)
-	_, canNext := neighbourRow(rows, inst.selectionId(), inst.hasSelected, 1)
+	prev, play, next := inst.replayControls()
 	kf := c.Frame(inst.ids.PrepareStr("replay-keys")).CaptureKeys(uint64(replayKeys))
 	frameID := kf.Id()
-	for range c.Horizontal().KeepIter() {
-		for range kf.KeepIter() {
-			if inst.replayButton("replay-prev", icons.PhCaretLeft+" Prev row", "The row before the selected one, in time · Left", canPrev) {
-				inst.stepRow(-1)
-			}
-			play, tip := icons.PhPlay+" Play", fmt.Sprintf("Replay the window's rows in time order, one every %.1f s, stopping at the newest · Space", replayDwell.Seconds())
-			if inst.replay.playing {
-				play, tip = icons.PhPause+" Pause", "Pause the replay · Space"
-			}
-			if inst.replayButton("replay-play", play, tip, len(rows) > 0) {
-				inst.toggleReplay(now)
-				c.RequestFocus(frameID)
-			}
-			if inst.replayButton("replay-next", "Next row "+icons.PhCaretRight, "The row after the selected one, in time · Right", canNext) {
-				inst.stepRow(1)
-			}
-			if place, of := rowPlace(rows, inst.selectionId(), inst.hasSelected); place > 0 {
-				c.Label(fmt.Sprintf("row %d of %d, oldest first", place, of)).Send()
-			}
+	for range kf.KeepIter() {
+		if inst.rowButton("replay-prev", prev.label, prev.tip, prev.why) {
+			inst.stepRow(-1)
 		}
-		inst.renderReadProgress()
+		if inst.rowButton("replay-play", play.label, play.tip, play.why) {
+			inst.toggleReplay(now)
+			c.RequestFocus(frameID)
+		}
+		if inst.rowButton("replay-next", next.label, next.tip, next.why) {
+			inst.stepRow(1)
+		}
+		place, of := rowPlace(inst.cache.rows, inst.selectionId(), inst.hasSelected)
+		text := fmt.Sprintf("no row of %d", of)
+		if place > 0 {
+			text = fmt.Sprintf("row %d of %d", place, of)
+		}
+		for range c.HoverText("The selected row's place among the rows the table holds, oldest first").KeepIter() {
+			c.Label(text).Send()
+		}
 	}
 	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(frameID)) {
 		switch k.Code {
@@ -156,15 +159,4 @@ func (inst *App) renderReplay(now time.Time) {
 			inst.stepRow(1)
 		}
 	}
-}
-
-// replayButton is one control of the replay row, disabled in place when it
-// does not apply so the row does not move under the reader.
-func (inst *App) replayButton(key, label, tip string, enabled bool) (clicked bool) {
-	for range c.HoverText(tip).KeepIter() {
-		for range c.EnabledUi(enabled).KeepIter() {
-			clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked()
-		}
-	}
-	return clicked && enabled
 }

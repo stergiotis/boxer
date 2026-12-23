@@ -264,7 +264,7 @@ const seriesPlotHeight = 240.0
 func (inst *App) renderSeries() {
 	an := &inst.an
 	pick := an.series.pick
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		m := MeasureE(inst.pickCombo("sr-measure", "measure", measureNames[:], int(pick.Measure)))
 		var st StatE
 		if m == MeasureRows {

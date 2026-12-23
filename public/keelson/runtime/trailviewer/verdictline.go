@@ -8,10 +8,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/trailviewer/verdict"
 )
 
-// verdictBadges bounds how many writer runs the evidence line draws a badge
-// for. The row wraps in the top panel, so its height is bounded with it
-// (ADR-0350 §SD12); the runs past it are counted in words.
-const verdictBadges = 8
+// verdictBadges bounds how many writer runs the status row draws a badge for,
+// so that the row stays one line; the runs past it are counted in words, those
+// with a defect never among them while a sound one has a badge.
+const verdictBadges = 3
 
 // everyVerdict is one line per run, in the runs' order, a run without a
 // line reading "not read yet".
@@ -49,8 +49,7 @@ func worstFirst(lines []verdict.Line) {
 
 // evidenceLine is the evidence line's badges and, when the runs outnumber
 // them, what the other runs read, counted by state. Up to verdictBadges runs
-// keep the table's order; past it the runs with a defect come first, so none
-// is behind the count.
+// keep the table's order; past it the runs with a defect come first.
 func evidenceLine(runs []string, lines []verdict.Line) (shown []verdict.Line, rest string) {
 	shown, _ = everyVerdict(runs, lines)
 	if len(shown) <= verdictBadges {

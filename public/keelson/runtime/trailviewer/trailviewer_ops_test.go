@@ -460,19 +460,20 @@ func TestViewCommandsSetAndNeverToggle(t *testing.T) {
 
 	for range 2 {
 		require.NoError(t, command(t, inst, opSetTab, SetTabArgs{Tab: "previous"}))
-		assert.Equal(t, TabPrevious, inst.tab)
+		assert.Equal(t, TabPrevious, inst.tabs.Detail)
 	}
 	assert.NotNil(t, refusal(command(t, inst, opSetTab, SetTabArgs{Tab: "sideways"})))
 	// The tree tab exists for a chained case, the task here.
 	require.NoError(t, command(t, inst, opSetTab, SetTabArgs{Tab: "tree"}))
-	assert.Equal(t, TabTree, inst.tab)
+	assert.Equal(t, TabTree, inst.tabs.View)
 	require.NoError(t, command(t, inst, opSetTab, SetTabArgs{Tab: "previous"}))
 
 	v, err := query[struct{}, View](t, inst, opGetView, struct{}{})
 	require.NoError(t, err)
 	assert.Equal(t, "task", v.Case)
 	assert.Equal(t, "task-1", v.Value)
-	assert.Equal(t, "previous", v.Tab)
+	assert.Equal(t, "tree", v.Tab)
+	assert.Equal(t, "previous", v.DetailTab)
 	assert.Equal(t, 6, v.Held)
 }
 
@@ -498,7 +499,7 @@ func TestSelectionSurvivesARefillAndRestores(t *testing.T) {
 	assert.True(t, h.Restore(resFilter, f.key()))
 	assert.Equal(t, f.key(), inst.filter.key())
 	assert.True(t, h.Restore(resRange, Window{Last: time.Hour}))
-	assert.True(t, h.Restore(resTab, TabContext))
+	assert.True(t, h.Restore(resTab, tabPair{View: TabTable, Detail: TabContext}))
 	assert.True(t, h.Restore(resSelection, uint64(0)))
 	assert.False(t, inst.hasSelected)
 	assert.False(t, h.Restore(resSelection, uint64(999)))

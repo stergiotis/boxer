@@ -37,7 +37,7 @@ const (
 	// strip step.
 	zoomInMin = 10 * time.Second
 	// bandHeight is the context band's height.
-	bandHeight = 80
+	bandHeight = 60
 	// detailLaneHeight sizes the detail strip's lanes so six fit about
 	// 100 px with the default gap.
 	detailLaneHeight = 13

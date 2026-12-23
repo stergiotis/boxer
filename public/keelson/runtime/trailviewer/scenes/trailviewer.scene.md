@@ -48,38 +48,38 @@ honest outcome.
 {"do":"wait","contains":"trail config","role":"button","comment":"the recorder's own configuration row"}
 {"do":"click","contains":"trail config","role":"button"}
 {"do":"read","valueContains":"trail-required=","role":"label","pattern":"trail-required=(?P<required>true|false)"}
-{"do":"click","name":"Rules","role":"button"}
+{"do":"click","name":"Rules"}
 {"do":"wait","valueContains":"trail-row (","role":"label"}
 {"do":"wait","valueContains":"novel-action (","role":"label"}
-{"do":"click","contains":"Exceptions (","role":"button"}
+{"do":"click","contains":"Exceptions ("}
 {"do":"read","valueContains":"open among the","role":"label","pattern":"(?P<open>\\d+) open among the \\d+ rows held; (?P<cleared>\\d+) cleared"}
 {"do":"expect","of":"open","min":1}
 {"do":"wait","contains":"trail-row: trail.config row","role":"button"}
-{"do":"type","role":"text_input","nth":2,"text":"the host's own configuration, seen in a scene","comment":"the mark reason box: text inputs carry no name, and the case value and the band's time field come before it"}
-{"do":"click","name":"reviewed","role":"button"}
+{"do":"type","name":"Reason for the mark","role":"text_input","text":"the host's own configuration, seen in a scene"}
+{"do":"click","name":"Reviewed","role":"button"}
 {"do":"read","valueContains":"Marked reviewed","role":"label","pattern":"Marked (?P<mark>reviewed)"}
 {"do":"read","valueContains":"open among the","role":"label","pattern":"(?P<open2>\\d+) open among the \\d+ rows held; (?P<cleared2>\\d+) cleared"}
 {"do":"expect","of":"cleared2","min":1}
 {"do":"expect","of":"open","minus":"open2","min":1}
 {"do":"capture","text":"trailviewer"}
-{"do":"read","valueContains":"oldest first","role":"label","pattern":"row (?P<place>\\d+) of (?P<held>\\d+), oldest first","comment":"ADR-0350 M8: the selected row's place among the held rows, in time order"}
+{"do":"read","valueContains":"row ","role":"label","nth":0,"pattern":"^row (?P<place>\\d+) of (?P<held>\\d+)$","comment":"ADR-0350 M8: the selected row's place among the held rows, in time order"}
 {"do":"click","contains":"Next row","role":"button","comment":"replay steps the selection to the row after, in time"}
-{"do":"read","valueContains":"oldest first","role":"label","pattern":"row (?P<place2>\\d+) of \\d+, oldest first","settleMs":800}
+{"do":"read","valueContains":"row ","role":"label","nth":0,"pattern":"^row (?P<place2>\\d+) of \\d+$","settleMs":800}
 {"do":"expect","of":"place2","minus":"place","eq":1}
-{"do":"click","name":"Actor × object","role":"button"}
+{"do":"click","name":"Actor × object"}
 {"do":"read","valueContains":"actors ×","role":"label","pattern":"(?P<actors>\\d+) actors × (?P<objects>\\d+) objects","settleMs":4000}
 {"do":"expect","of":"actors","min":1}
 {"do":"capture","text":"trailviewer-matrix"}
-{"do":"click","name":"Dotted chart","role":"button"}
+{"do":"click","name":"Dotted chart"}
 {"do":"read","valueContains":"rows over","role":"label","pattern":"(?P<runs>\\d+) rows over (?P<buckets>\\d+) buckets","settleMs":4000}
 {"do":"expect","of":"runs","eq":1}
 {"do":"capture","text":"trailviewer-dotted"}
-{"do":"click","name":"Day × hour","role":"button"}
+{"do":"click","name":"Day × hour"}
 {"do":"read","valueContains":"outside Mon–Fri","role":"label","pattern":"(?P<dh>\\d+) rows; busiest \\w+ \\d+:00 with (?P<busiest>\\d+); (?P<off>\\d+)% outside","settleMs":4000}
 {"do":"expect","of":"dh","min":1}
 {"do":"expect","of":"busiest","min":1}
 {"do":"capture","text":"trailviewer-dayhour"}
-{"do":"click","name":"Series","role":"button"}
+{"do":"click","name":"Series"}
 {"do":"read","valueContains":"peak","role":"label","pattern":"rows over (?P<sbuckets>\\d+) buckets of \\S+ from (?P<srows>\\d+) rows; peak","settleMs":4000}
 {"do":"expect","of":"srows","min":1}
 {"do":"expect","of":"sbuckets","min":1}

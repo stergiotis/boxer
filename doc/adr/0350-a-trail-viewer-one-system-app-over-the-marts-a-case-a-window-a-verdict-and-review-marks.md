@@ -508,6 +508,36 @@ look-back (SD5); SD10 lists deferred items with triggers.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-23 — One dock under the time controls, and a view apart from the row's tab
+
+The window drew its controls in up to nine rows, and the analytic views took
+the place of the table. At the window's default size the rows had less than a
+third of it. §SD4, §SD12 and §SD13 are laid out anew; what each part reads and
+decides is unchanged.
+
+- **Layout (§SD4).** The lists (facets, exceptions, rules, saved views), the
+  views of the rows (the table, the tree and the four analytic views) and the
+  selected row share one dock. The selected row is at the right, open while a
+  row is selected, beside whichever view is in front. Closing it clears the
+  selection.
+- **Two values where there was one tab.** The view and the selected row's tab
+  are set apart. `set_tab` keeps its values and sets the one its argument
+  belongs to. `get_view` reports both. A view saved with
+  one tab opens as before.
+- **The tree is always listed (§SD4).** For a case without a tree its tab says
+  which cases have one. `set_tab` still refuses it for an agent.
+- **The read lifecycle and the evidence are in the foot (§SD12).** The layout
+  invariant holds by construction: the foot is one line that does not wrap.
+  It draws at most three verdict badges, defects first, and counts the other
+  runs by state.
+- **The time controls are one row under the band (§SD13).** Replay, the
+  window's moves and the time field stand together. *Zoom in* and *Fit* are in
+  the **Time** menu only, so the row stays one line at 900 points.
+- **Menus.** Time, Rows and View list every command, each greyed with its
+  reason when it does nothing.
+
 ## References
 
 - [audit-trail-visualization-survey](../adr-background-work/audit-trail-visualization-survey.md) — the design space, criteria and forks this record settles.

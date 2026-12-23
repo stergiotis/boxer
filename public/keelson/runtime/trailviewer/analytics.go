@@ -553,13 +553,21 @@ func (inst *App) dottedKey() aggKey {
 	return aggKey{gen: inst.cache.gen, pick: uint8(inst.an.row), step: inst.cache.step}
 }
 
-// tickAnalytics reads the open analytic view once the table has a fill.
+// tickAnalytics reads the analytic views on screen once the table has a fill.
 func (inst *App) tickAnalytics(src *Source) {
 	if !inst.cache.filled {
 		return
 	}
 	q := inst.aggQuery()
-	switch inst.tab {
+	for _, t := range ViewTabs {
+		if inst.viewShown(t) {
+			inst.tickView(t, src, q)
+		}
+	}
+}
+
+func (inst *App) tickView(t TabE, src *Source, q listQuery) {
+	switch t {
 	case TabMatrix:
 		a, o := inst.an.pair.Actor, inst.an.pair.Object
 		inst.an.matrix.tick(src, inst.matrixKey(), "matrix", func(ctx context.Context, p *probe) (m matrixData, err error) {
@@ -591,11 +599,23 @@ func (inst *App) tickAnalytics(src *Source) {
 	}
 }
 
-// pickCombo is a combo over names; it returns the picked index.
+// cutHead is s cut at its start to n runes: the end of a package path is what
+// tells two apart. The column takes its content's width, and a long one would
+// push the counts out of the pane.
+func cutHead(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return "…" + string(r[len(r)-n+1:])
+}
+
+// pickCombo is a caption and a combo over names; it returns the picked index.
 func (inst *App) pickCombo(key string, label string, names []string, cur int) (picked int) {
 	picked = cur
 	for range c.IdScope(inst.ids.PrepareStr(key)) {
-		for range c.ComboBox(inst.ids.PrepareStr("combo"), c.WidgetText().Text(label).Keep(),
+		c.Label(label).Send()
+		for range c.ComboBox(inst.ids.PrepareStr("combo"), c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(names[cur]).Keep()).KeepIter() {
 			for i, n := range names {
 				sel := i == cur
@@ -631,7 +651,7 @@ func aggStatus[T any](ca *aggCache[T], key aggKey) (d *T, ok bool) {
 func (inst *App) renderMatrix() {
 	an := &inst.an
 	pick := an.pair
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		a := ActorE(inst.pickCombo("mx-actor", "actor", actorNames[:], int(pick.Actor)))
 		o := ObjectE(inst.pickCombo("mx-object", "object", objectNames[:], int(pick.Object)))
 		if next := (matrixPick{Actor: a, Object: o}); next != pick {
@@ -654,7 +674,7 @@ func (inst *App) renderMatrix() {
 	g.build(an.matrix.ver, m.actor.String(), m.actors, m.objects, func(i, j int) int64 { return int64(m.counts[i][j]) })
 	cols := make([]recordtable.Column, 0, len(m.objects)+1)
 	cols = append(cols, recordtable.Column{Arrow: 0, Header: m.actor.String(), Width: 220, WidthType: "text", Cell: func(row int64) recordtable.Cell {
-		return recordtable.Cell{Text: m.actors[row], LeftAlign: true, Hover: m.actors[row]}
+		return recordtable.Cell{Text: cutHead(m.actors[row], 28), LeftAlign: true, Hover: m.actors[row]}
 	}})
 	for j, o := range m.objects {
 		cols = append(cols, recordtable.Column{Arrow: j + 1, Header: appops.CutText(o, 40), Hover: o, Width: 90, WidthType: "number", DescFirst: true,
@@ -725,7 +745,7 @@ func (inst *countGrid) build(ver uint64, label string, rows []string, cols []str
 // scatter with a row per case row and time on x.
 func (inst *App) renderDotted() {
 	an := &inst.an
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		if next := DottedRowE(inst.pickCombo("dt-row", "a row per", dottedRowNames[:], int(an.row))); next != an.row {
 			inst.setDottedGesture(next)
 		}

@@ -1,19 +1,22 @@
-// Package trailviewer is the trail viewer (ADR-0350, proposed): a runtime
-// system app that reads the trail marts on boxer.facts by case — a run, a
-// window, an app, a conversation, a task, a data subject, a principal, an
-// entity, an egress destination, or every row — and time window, into a
-// context band and a detail strip over the window (navigation.go), a
-// windowed table, a facets pane and a detail pane with the
-// identity chain, the rows around the selected one, and for an audit event
-// or a grant the previous-state diff. Above the table one verdict line per
-// writer run says whether the run's sealed record holds. Named exception
-// rules raise a reading list beside the table (rules.go), a person marks a
-// row reviewed, flagged or dismissed back onto the trail (marks.go), and
-// two rows can be compared field by field (compare.go). In the table's
-// place the window draws a task's or conversation's tree (tree.go), the
-// actor × object matrix or the dotted chart (analytics.go); it keeps saved
-// views in the persist store (views.go), sends the table to play
-// (sendplay.go), and opens on a case a launch config names (launch.go).
+// Package trailviewer is the trail viewer (ADR-0350): a runtime system app
+// that reads the trail marts on boxer.facts by case — a run, a window, an
+// app, a conversation, a task, a data subject, a principal, an entity, an
+// egress destination, or every row — and time window.
+//
+// At the top stand the case and the range, then the context band with the
+// row of time controls under it and the detail strip (navigation.go,
+// replay.go). Under them is one dock (layout.go). At its left are the lists:
+// facets, the exceptions named rules raise (rules.go), the rules, and the
+// saved views kept in the persist store (views.go). In the middle are the
+// views of the rows: the table, a task's or conversation's tree (tree.go),
+// the actor × object matrix and the dotted chart (analytics.go), day × hour
+// and the series. At its right, while a row is selected, is that row: its
+// identity chain, its exceptions and its mark, which a person sets back onto
+// the trail (marks.go), and tabs for its fields, its previous state, the rows
+// around it and a second row compared field by field (compare.go). The foot
+// holds the read's state and a verdict per writer run. The menus (menus.go)
+// list every command. The table can be sent to play (sendplay.go), and the
+// window opens on a case a launch config names (launch.go).
 //
 // The window never queries the store from a frame: a bgjob worker reads
 // through the host's executor (cache.go, probe.go) and a later frame
@@ -56,17 +59,6 @@ import (
 )
 
 const (
-	detailPanelHeight = 260.0
-	// tableMinHeight is what the detail panel leaves the area above it: the
-	// view bar, the table's own bar, its header and a few rows. In a window
-	// too low for both, detailMinHeight goes to the detail pane first.
-	tableMinHeight  = 176.0
-	detailMinHeight = 96.0
-	// detailMinScroll keeps the detail pane's bar and its scrolled part
-	// within detailMinHeight; egui's own minimum does not, and a panel
-	// whose content is too tall loses the top of it.
-	detailMinScroll  = 40.0
-	facetsPanelWidth = 260.0
 	// stripFallbackWidth sizes the band and the detail strip before the
 	// pane probe answers.
 	stripFallbackWidth = 720.0
@@ -97,7 +89,7 @@ type App struct {
 	inited   bool
 
 	// The view: the case, the window, the filter, the strip's colouring,
-	// the detail pane's tab. caseValue is the applied case; the combo and
+	// the view and the row pane's tab. caseValue is the applied case; the combo and
 	// the value box are its draft until Apply.
 	caseValue  Case
 	draftKind  CaseKindE
@@ -106,7 +98,7 @@ type App struct {
 	window     Window
 	filter     Filter
 	strip      StripByE
-	tab        TabE
+	tabs       tabPair
 	grouped    bool
 
 	// selected is a copy of the selected row, kept by facts id so it
@@ -129,7 +121,7 @@ type App struct {
 
 	valueH widgethandle.WidgetHandle
 
-	// side is what the pane beside the table shows.
+	// side is the list at the left of the views.
 	side sideE
 	// The review marks written and not read back yet, the exceptions with
 	// the marks applied, and the detail pane's mark controls.
@@ -173,10 +165,16 @@ type App struct {
 	detailTl      *timeline.Timeline
 	detailVis     timeline.Visuals
 	detailGen     uint64
-	// paneSeq keys the top panel's width probe (measureTopPanel) and the
-	// probe of the room under that panel, derived at the window's scope once
-	// per frame.
-	paneSeq struct{ top, rest uint64 }
+	// now is the frame's time.
+	now time.Time
+
+	// The dock (layout.go): the views drawn last frame, a bit each, and what
+	// keeps each strip's front tab and the state above the same.
+	viewsDrawn   uint32
+	followView   dockFollow
+	followSide   dockFollow
+	followDetail dockFollow
+	frames       int
 
 	// The analytic views (analytics.go, tree.go), the saved views
 	// (views.go), the export to play (sendplay.go), and why a launch
@@ -186,11 +184,9 @@ type App struct {
 	views     viewStore
 	send      playSend
 	launchErr error
-	// lastDetail is the detail tab the bar's Table button returns to.
-	lastDetail TabE
-	fvState    fieldview.State
-	drawnGen   uint64
-	settleRem  int
+	fvState   fieldview.State
+	drawnGen  uint64
+	settleRem int
 }
 
 var _ app.AppI = (*App)(nil)
@@ -201,6 +197,7 @@ func newInstance(m app.Manifest) (out *App) {
 		ids:      c.NewWidgetIdStack(),
 		density:  styletokens.ActiveDensity(),
 		window:   defaultWindow,
+		tabs:     defaultTabs,
 		stripW:   stripFallbackWidth,
 		picker:   newPickerState(),
 		readFSM:  newReadFSM(),
@@ -306,18 +303,14 @@ func (inst *App) scopeValue() scope {
 func (inst *App) applyCase(cs Case) {
 	inst.caseValue = cs
 	inst.draftKind, inst.draftValue, inst.draftStale = cs.Kind, cs.Value, true
-	if !inst.tab.availableFor(cs.Kind) {
-		inst.applyTab(TabFields)
+	if !inst.tabs.View.availableFor(cs.Kind) {
+		inst.applyTab(TabTable)
 	}
 }
 
-// applyTab sets the tab, remembering a detail tab for the bar's Table.
-func (inst *App) applyTab(t TabE) {
-	inst.tab = t
-	if t.detail() {
-		inst.lastDetail = t
-	}
-}
+// applyTab sets the view or the row pane's tab, whichever t is, and leaves
+// the other.
+func (inst *App) applyTab(t TabE) { inst.tabs = inst.tabs.with(t) }
 
 // applyWindow sets the window; every face of it — the picker, the band,
 // the detail strip's brush, the navigation row, set_range — lands here. The
@@ -347,14 +340,14 @@ func (inst *App) applyFilter(f Filter) {
 	inst.filter = f.normalized()
 }
 
-// applyStrip sets what the strip's bars are coloured by; the Colour button
+// applyStrip sets what the strip's bars are coloured by; the View menu
 // and set_strip both land here. The strip is read with the table, so the
 // cache refills under the new colouring.
 func (inst *App) applyStrip(by StripByE) {
 	inst.strip = by
 }
 
-// applySide sets the pane beside the table; its buttons and set_side both
+// applySide sets the list at the left; its tabs and set_side both
 // land here.
 func (inst *App) applySide(side sideE) {
 	inst.side = side
@@ -393,7 +386,7 @@ func (inst *App) selectionId() (id uint64) {
 }
 
 func (inst *App) clearSelection() {
-	inst.selected, inst.hasSelected = Row{}, false
+	inst.selected, inst.hasSelected, inst.picking = Row{}, false, false
 }
 
 // selectById selects a held row, or a row of the selected row's context.
@@ -441,55 +434,26 @@ func (inst *App) render() (err error) {
 		c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.draftValue)
 	}
 	inst.requestRepaint()
-	now := time.Now()
-	inst.paneSeq.top, inst.paneSeq.rest = inst.ids.ProbeSeq("pane-top"), inst.ids.ProbeSeq("pane-rest")
+	inst.now = time.Now()
 	for range c.PanelTopInside(inst.ids.PrepareStr("top")).Resizable(false).KeepIter() {
 		inst.measureTopPanel()
 		inst.renderControls()
-		inst.renderNavigation(now)
-		inst.renderReplay(now)
-		inst.renderBand(now)
+		inst.renderBand(inst.now)
 		inst.renderDetailStrip()
-		inst.renderVerdicts()
 	}
-	if inst.hasSelected {
-		btm := c.PanelBottomInside(inst.ids.PrepareStr("btm")).DefaultSize(detailPanelHeight).Resizable(true)
-		if _, rest, ok := c.CapturePaneSize(inst.paneSeq.rest); ok && rest > 0 {
-			btm = btm.MaxSize(detailMaxHeight(rest))
-		}
-		for range btm.KeepIter() {
-			inst.renderDetail()
-		}
-	}
-	for range c.PanelRightInside(inst.ids.PrepareStr("facets")).DefaultSize(facetsPanelWidth).Resizable(true).KeepIter() {
-		inst.renderSide()
+	for range c.PanelBottomInside(inst.ids.PrepareStr("status")).Resizable(false).KeepIter() {
+		inst.renderStatus()
 	}
 	for range c.PanelCentralInside().KeepIter() {
-		inst.renderViewBar()
-		switch inst.tab {
-		case TabTree:
-			inst.renderTree()
-		case TabMatrix:
-			inst.renderMatrix()
-		case TabDotted:
-			inst.renderDotted()
-		case TabDayHour:
-			inst.renderDayHour()
-		case TabSeries:
-			inst.renderSeries()
-		default:
-			inst.renderTable()
+		// The dock keeps the split of its first frame, which is a share of a
+		// width the probe reports one frame late.
+		if inst.frames++; inst.frames > 1 {
+			inst.renderDock()
+		} else {
+			c.RequestRepaint()
 		}
 	}
 	return
-}
-
-// detailMaxHeight is the most the detail panel may take of the rest points
-// under the top panel, which is as tall as its content: egui gives a bottom
-// panel what it asks for and the central area what is left, so a detail
-// panel without a bound leaves the table none in a low window.
-func detailMaxHeight(rest float32) float32 {
-	return max(rest-tableMinHeight, detailMinHeight)
 }
 
 // measureTopPanel reads the top panel's width where it is still the
@@ -501,39 +465,8 @@ func detailMaxHeight(rest float32) float32 {
 // and the detail strip are therefore sized from this one measurement,
 // kept in stripW, with the fallback until the probe reports.
 func (inst *App) measureTopPanel() {
-	c.CaptureUiAvailableRect(inst.paneSeq.top)
-	if r, ok := c.CurrentApplicationState.StateManager.GetUiRect(inst.paneSeq.top); ok && r.MaxX-r.MinX >= minTopPanelWidth {
-		inst.stripW = r.MaxX - r.MinX
-	}
-}
-
-// renderViewBar is the bar above the central area: the table and the
-// analytic views, Send to play, and the export's outcome.
-func (inst *App) renderViewBar() {
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(inst.ids.PrepareStr("view-table"), c.Atoms().Text(TabFields.Label()).Keep()).Selected(inst.tab.detail()).
-			SendResp().HasPrimaryClicked() && !inst.tab.detail() {
-			inst.setTabGesture(inst.lastDetail)
-		}
-		for _, t := range ViewTabs {
-			if !t.availableFor(inst.caseValue.Kind) {
-				continue
-			}
-			if c.Button(inst.ids.PrepareStr("view-"+t.String()), c.Atoms().Text(t.Label()).Keep()).Selected(inst.tab == t).
-				SendResp().HasPrimaryClicked() && inst.tab != t {
-				inst.setTabGesture(t)
-			}
-		}
-		c.AddSpace(styletokens.GapPanels(inst.density))
-		if c.Button(inst.ids.PrepareStr("send-play"), c.Atoms().Text("Send to play").Keep()).SendResp().HasPrimaryClicked() {
-			inst.sendToPlayGesture()
-		}
-		switch {
-		case inst.send.runner.Running():
-			c.Label("Sending…").Send()
-		case inst.send.note != "":
-			c.LabelAtoms(c.Atoms().BeginRichTextColored(detailMutedFg, detailBgClear, inst.send.note).Small().End().Keep()).Send()
-		}
+	if w, _, ok := c.CapturePaneSize(inst.ids.ProbeSeq("pane-top")); ok && w >= minTopPanelWidth {
+		inst.stripW = w
 	}
 }
 
@@ -554,15 +487,13 @@ func (inst *App) requestRepaint() {
 	}
 }
 
-// renderControls is the case selector, the time range picker, Refresh and
-// the read's state chip with its summary. It fills the window's width at the
-// default size, so a running read's progress is drawn a row further down
-// (renderReadProgress).
+// renderControls is the case selector, the time range picker and Refresh,
+// and under them what went wrong with any of them.
 func (inst *App) renderControls() {
 	c.AddSpace(styletokens.PaddingHair(inst.density))
-	for range c.Horizontal().KeepIter() {
-		c.Label("Case:").Send()
-		for range c.ComboBox(inst.ids.PrepareStr("case-kind"), c.WidgetText().Text("case").Keep(),
+	for range c.HorizontalWrapped().KeepIter() {
+		c.Label("Case").Send()
+		for range c.ComboBox(inst.ids.PrepareStr("case-kind"), c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(inst.draftKind.String()).Keep()).KeepIter() {
 			for _, k := range AllCaseKinds {
 				sel := k == inst.draftKind
@@ -577,7 +508,7 @@ func (inst *App) renderControls() {
 		}
 		inst.valueH = widgethandle.Make(inst.ids.PrepareStr("case-value").Derive())
 		c.TextEdit(inst.ids.PrepareStr("case-value"), inst.draftValue, false).
-			HintText(inst.draftKind.Hint()).DesiredWidth(260).SendRespVal(&inst.draftValue)
+			HintText(inst.draftKind.Hint()).AccessibleName("Case value").DesiredWidth(200).SendRespVal(&inst.draftValue)
 		if c.Button(inst.ids.PrepareStr("case-apply"), c.Atoms().Text("Apply").Keep()).SendResp().HasPrimaryClicked() {
 			cs := Case{Kind: inst.draftKind, Value: strings.TrimSpace(inst.draftValue)}
 			if err := cs.validate(); err != nil {
@@ -598,7 +529,6 @@ func (inst *App) renderControls() {
 		if c.Button(inst.ids.PrepareStr("refresh"), c.Atoms().Text("Refresh").Keep()).SendResp().HasPrimaryClicked() {
 			inst.refreshGesture()
 		}
-		inst.renderReadState()
 	}
 	for _, e := range []error{inst.cache.lastErr, inst.picker.err, inst.launchErr} {
 		if e != nil {
@@ -624,20 +554,19 @@ func (inst *App) renderReadState() {
 
 // renderReadProgress is the progress of a running read: the Cancel button,
 // which routes through stop_read, a determinate bar by statement, the ETA and
-// the step's note. It is the last thing in the replay row, which has room for
-// it at the default width and is always drawn, so its coming and going moves
-// nothing else.
-func (inst *App) renderReadProgress() {
+// the step's note. drawn says a read runs.
+func (inst *App) renderReadProgress() (drawn bool) {
 	switch inst.readFSM.Current() {
 	case readReading, readRefreshing:
-		c.AddSpace(styletokens.GapPanels(inst.density))
+		drawn = true
 		snap := inst.cache.runner.Snapshot()
-		res := jobprogress.Render(jobprogress.Input{Ids: inst.ids, ScopeKey: "read-progress", Inline: true, BarWidth: 160, Cancel: true,
+		res := jobprogress.Render(jobprogress.Input{Ids: inst.ids, ScopeKey: "read-progress", Inline: true, BarWidth: 100, Cancel: true,
 			Fraction: snap.Fraction, EtaMs: snap.EtaMs, Note: snap.Note})
 		if res.CancelClicked {
 			inst.stopReadGesture()
 		}
 	}
+	return
 }
 
 // freshness is the chip's summary: what is held and when it was read, or
@@ -657,13 +586,10 @@ func (inst *App) freshness() (label string) {
 	return
 }
 
-// renderVerdicts is the verdict line per writer run (SD6), above the
-// table: a run's state never hides its rows. Past verdictBadges runs the
-// ones with a defect come first and the others are counted. The badge shows the state in
-// bounded words and the full line as its tooltip: the row wraps, and a
-// badge whose label wraps inside a wrapped row of the top panel makes the
-// panel claim the window (ADR-0350 §SD12) — nothing a read puts on screen
-// may move the layout outside its own row.
+// renderVerdicts is the verdict per writer run (SD6), in the status row: a
+// run's state never hides its rows. Past verdictBadges runs the ones with a
+// defect come first and the others are counted. The badge shows the state in
+// bounded words and the full line as its tooltip (ADR-0350 §SD12).
 func (inst *App) renderVerdicts() {
 	runs := inst.heldRuns()
 	if len(runs) == 0 {
@@ -671,16 +597,14 @@ func (inst *App) renderVerdicts() {
 	}
 	shown, rest := evidenceLine(runs, inst.verdicts.lines)
 	for range c.IdScope(inst.ids.PrepareStr("verdicts")) {
-		for range c.HorizontalWrapped().KeepIter() {
-			c.Label("Evidence:").Send()
-			for i, l := range shown {
-				badge.New(inst.ids.PrepareSeq(uint64(i)), shortRun(l.Run)+": "+l.Short()).
-					Tone(toneOf(l.Tone())).Variant(badge.VariantSoft).Size(badge.SizeSm).
-					Tooltip(l.Label() + "\nwriter run " + l.Run + "; law " + lawText(l)).Send()
-			}
-			if rest != "" {
-				c.Label(rest).Send()
-			}
+		c.Label("Evidence:").Send()
+		for i, l := range shown {
+			badge.New(inst.ids.PrepareSeq(uint64(i)), shortRun(l.Run)+": "+l.Short()).
+				Tone(toneOf(l.Tone())).Variant(badge.VariantSoft).Size(badge.SizeSm).
+				Tooltip(l.Label() + "\nwriter run " + l.Run + "; law " + lawText(l)).Send()
+		}
+		if rest != "" {
+			c.Label(rest).Send()
 		}
 	}
 }
@@ -714,76 +638,6 @@ func shortRun(run string) string {
 	return run
 }
 
-// navButtons are the navigation row's buttons, in order, with the key each
-// derives its id from.
-var navButtons = []struct{ key, label string }{
-	{"nav-back", "Back"}, {"nav-earlier", "Earlier"}, {"nav-later", "Later"}, {"nav-zoom-out", "Zoom out"},
-	{"nav-zoom-in", "Zoom in"}, {"nav-fit", "Fit"}, {"nav-live", "Live"},
-}
-
-// renderNavigation is the navigation row (ADR-0350 §SD13): Back, Earlier,
-// Later, Zoom out, Zoom in, Fit and Live, each a face of the window through
-// set_range; the strip's colouring toggle; and the one text line a scene
-// asserts on. A button that would do nothing is disabled.
-func (inst *App) renderNavigation(now time.Time) {
-	from, to := inst.window.Resolve(now)
-	var anchor time.Time
-	if inst.hasSelected {
-		anchor = inst.selected.Ts()
-	}
-	_, canBack := inst.history.top()
-	later, canLater := shiftWindow(from, to, now, 1)
-	zoomIn, canZoomIn := zoomWindow(from, to, now, anchor, inst.hasSelected, false)
-	fit, canFit := fitWindow(inst.cache.ctxBuckets, inst.cache.ctxStep)
-	for range c.Horizontal().KeepIter() {
-		for _, b := range navButtons {
-			var target Window
-			enabled := true
-			switch b.label {
-			case "Back":
-				enabled = canBack
-			case "Earlier":
-				target, enabled = shiftWindow(from, to, now, -1)
-			case "Later":
-				target, enabled = later, canLater
-			case "Zoom out":
-				target, enabled = zoomWindow(from, to, now, anchor, inst.hasSelected, true)
-			case "Zoom in":
-				target, enabled = zoomIn, canZoomIn
-			case "Fit":
-				target, enabled = fit, canFit
-			case "Live":
-				target, enabled = Window{Last: roundLive(to.Sub(from))}, inst.window.Last == 0
-			}
-			var clicked bool
-			for range c.EnabledUi(enabled).KeepIter() {
-				clicked = c.Button(inst.ids.PrepareStr(b.key), c.Atoms().Text(b.label).Keep()).SendResp().HasPrimaryClicked()
-			}
-			if !clicked || !enabled {
-				continue
-			}
-			if b.label == "Back" {
-				inst.backGesture()
-			} else {
-				inst.setWindowGesture(target)
-			}
-		}
-		c.AddSpace(styletokens.GapPanels(inst.density))
-		label := "by kind"
-		if inst.strip == StripByStatus {
-			label = "by status"
-		}
-		if c.Button(inst.ids.PrepareStr("strip-by"), c.Atoms().Text("Colour "+label).Keep()).SendResp().HasPrimaryClicked() {
-			next := StripByKind
-			if inst.strip == StripByKind {
-				next = StripByStatus
-			}
-			inst.setStripGesture(next)
-		}
-		c.Label(stripLineIn(inst.cache.buckets, inst.cache.step, inst.picker.loc)).Send()
-	}
-}
-
 // renderBand is the context band (ADR-0350 §SD13): a timescrubber over the
 // context extent the table read, one step per bucket with its count, the
 // steps inside the wanted window loading while a read is in flight, drawn
@@ -796,10 +650,12 @@ func (inst *App) renderBand(now time.Time) {
 		// The scrubber's transport is hidden whole: its steps are buckets,
 		// and replay.go steps rows; the range is the window, so the range
 		// buttons and Delete would be a second, misnamed way to set it.
-		// The time field and the readout stay.
+		// The row under the strip is the window's: the replay and the
+		// window's moves, then the scrubber's time field.
 		inst.band = timescrubber.New(inst.ids, "trail-band", timescrubber.Options{Height: bandHeight, Location: inst.picker.loc, ValueName: "rows", Now: time.Now,
 			EmptyText: "The band shows the window's surroundings once the first read lands",
-			Hide:      timescrubber.AllParts &^ (timescrubber.PartTimeField | timescrubber.PartReadout),
+			Hide:      timescrubber.AllParts &^ timescrubber.PartTimeField,
+			Controls:  inst.renderTimeRow,
 			// A bucket has a time and a count, not a number worth reading.
 			NoIndices: true})
 	}
@@ -869,6 +725,9 @@ func (inst *App) renderDetailStrip() {
 	if inst.detailTl == nil {
 		inst.detailVis = timeline.DefaultVisuals()
 		inst.detailVis.LaneHeight = detailLaneHeight
+		// The band above has the dates.
+		inst.detailVis.RolloverRowH = 0
+		inst.detailVis.BrushGap = 1
 		inst.detailTl = timeline.New(inst.ids, "trail-detail", nil, timeline.Options{TimeZone: inst.picker.loc, LockedView: true, Brush: true, NowLine: true,
 			IntervalColors: detailColors(), FadeIntervalColors: true, BackgroundBands: outOfHoursBands(func() *time.Location { return inst.picker.loc }), Visuals: &inst.detailVis,
 			ContainerWidth: stripFallbackWidth})
@@ -1065,17 +924,18 @@ type gridCol struct {
 	num func(r *Row) int64
 }
 
-// tableColumns are the table's columns: the verdict mark first, the
-// exceptions or the review mark second, then time,
-// kind, headline, status, subject, app, instance, and the conversation and
-// task columns when the case is agentic. The time is kept as nanoseconds
-// for the sort; its cell is drawn in the picker's zone.
+// tableColumns are the table's columns: the verdict mark, the time, the
+// headline, which a table beside the selected row's pane still has room for,
+// then the exceptions or the review mark, kind, status, subject, app,
+// instance, and the conversation and task columns when the case is agentic.
+// The time is kept as nanoseconds for the sort; its cell is drawn in the
+// picker's zone.
 var tableColumns = []gridCol{
-	{header: "verdict", width: 80, str: func(r *Row) string { return r.Run }},
-	{header: "exceptions", width: 140, exc: true},
-	{header: "time", width: 150, num: func(r *Row) int64 { return r.TsNs }},
+	{header: "verdict", width: 64, str: func(r *Row) string { return r.Run }},
+	{header: "time", width: 100, num: func(r *Row) int64 { return r.TsNs }},
+	{header: "headline", width: 340, str: func(r *Row) string { return r.Headline }},
+	{header: "exceptions", width: 130, exc: true},
 	{header: "kind", width: 100, str: func(r *Row) string { return r.Kind }},
-	{header: "headline", width: 520, str: func(r *Row) string { return r.Headline }},
 	{header: "status", width: 90, str: func(r *Row) string { return r.Status }},
 	{header: "subject", width: 160, str: func(r *Row) string { return r.Subject }},
 	{header: "app", width: 120, str: func(r *Row) string { return r.App }},
@@ -1123,6 +983,31 @@ func (inst *gridState) build(rows []Row, gen uint64, excVer uint64, excText func
 	}
 }
 
+// renderTableBar is the row above the table: how the rows are folded, what a
+// click does while a second row is being picked, and the way out to play with
+// its outcome.
+func (inst *App) renderTableBar() {
+	for range c.Horizontal().KeepIter() {
+		if inst.menuCheck("group", "Group by parent", tipGroup, inst.grouped, "") {
+			inst.setGroupedGesture(!inst.grouped)
+		}
+		if c.Button(inst.ids.PrepareStr("send-play"), c.Atoms().Text("Send to play").Keep()).Kind(c.ButtonKindGhost).ReserveFrame().
+			HoverText(tipSendToPlay).SendResp().HasPrimaryClicked() {
+			inst.sendToPlayGesture()
+		}
+		note := inst.send.note
+		switch {
+		case inst.picking:
+			note = "Click the row to compare with."
+		case inst.send.runner.Running():
+			note = "Sending…"
+		}
+		if note != "" {
+			c.LabelAtoms(c.Atoms().BeginRichTextColored(detailMutedFg, detailBgClear, note).Small().End().Keep()).Truncate().Send()
+		}
+	}
+}
+
 func (inst *App) renderTable() {
 	g := &inst.grid
 	exc := inst.exceptions()
@@ -1131,19 +1016,7 @@ func (inst *App) renderTable() {
 		text, _, _ := exceptionCell(exc.byRow[r.Id], marks, r.Id)
 		return text
 	})
-	for range c.Horizontal().KeepIter() {
-		groupLabel := "Group by parent: off"
-		if inst.grouped {
-			groupLabel = "Group by parent: on"
-		}
-		if c.Button(inst.ids.PrepareStr("group"), c.Atoms().Text(groupLabel).Keep()).Selected(inst.grouped).SendResp().HasPrimaryClicked() {
-			inst.setGroupedGesture(!inst.grouped)
-		}
-		c.Label("Case: " + inst.caseValue.String() + " · " + inst.window.String()).Send()
-		if inst.picking {
-			c.LabelAtoms(c.Atoms().BeginRichTextColored(detailMutedFg, detailBgClear, "click a row to compare it with the selected one").Small().End().Keep()).Send()
-		}
-	}
+	inst.renderTableBar()
 	if line := inst.asOfLine(); line != "" {
 		c.Label(line).Wrap().Send()
 	}
@@ -1182,8 +1055,14 @@ func (inst *App) renderTable() {
 				return recordtable.Cell{Text: text, Hover: hover, Tone: color.Hex(tone), Toned: text != "", LeftAlign: true}
 			}
 		case "time":
+			// One day's rows need no date; the hover has it.
+			layout := "15:04:05.000"
+			if !sameDay(rows[0].Ts(), rows[len(rows)-1].Ts(), inst.picker.loc) {
+				layout, cl.Width, cl.WidthType = "2006-01-02 15:04:05.000", 170, "timestamp"
+			}
 			cl.Cell = func(row int64) recordtable.Cell {
-				return recordtable.Cell{Text: inst.picker.format(rows[row].Ts(), "2006-01-02 15:04:05.000"), LeftAlign: true}
+				return recordtable.Cell{Text: inst.picker.format(rows[row].Ts(), layout), LeftAlign: true,
+					Hover: inst.picker.format(rows[row].Ts(), "2006-01-02 15:04:05.000 MST")}
 			}
 		default:
 			str, num := col.str, col.num
@@ -1223,7 +1102,7 @@ func (inst *App) renderTable() {
 			// A second selection: the detail pane compares the two.
 			inst.picking = false
 			inst.setCompareGesture(id)
-			if inst.tab != TabCompare {
+			if inst.tabs.Detail != TabCompare {
 				inst.setTabGesture(TabCompare)
 			}
 		case inst.hasSelected && inst.selected.Id == id:
@@ -1238,6 +1117,16 @@ func (inst *App) renderTable() {
 	if g.reachedEnd(!inst.grouped && g.maxPos >= int64(len(rows))-1, inst.cache.gen) && inst.cache.more && !inst.cache.runner.Running() {
 		inst.cache.extendNow = true
 	}
+}
+
+// sameDay reports whether two instants fall on one calendar day in loc.
+func sameDay(a, b time.Time, loc *time.Location) bool {
+	if loc == nil {
+		loc = time.UTC
+	}
+	ay, am, ad := a.In(loc).Date()
+	by, bm, bd := b.In(loc).Date()
+	return ay == by && am == bm && ad == bd
 }
 
 // reachedEnd records whether this frame drew the end row of fill gen and
@@ -1371,58 +1260,12 @@ func shortApp(id string) string {
 	return id
 }
 
-func (inst *App) renderDetail() {
-	r := &inst.selected
-	l := inst.verdicts.line(r.Run)
-	for range c.Horizontal().KeepIter() {
-		badge.New(inst.ids.PrepareStr("d-verdict"), l.Mark()).Tone(toneOf(l.Tone())).Variant(badge.VariantSoft).Size(badge.SizeSm).
-			Tooltip(l.Label()).Send()
-		badge.New(inst.ids.PrepareStr("d-kind"), appops.CutText(r.Kind, 40)).Tone(badge.TonePrimary).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-		c.LabelAtoms(c.Atoms().BeginRichTextColored(detailMutedFg, detailBgClear,
-			inst.picker.format(r.Ts(), time.RFC3339Nano)+" · id "+strconv.FormatUint(r.Id, 10)).Small().Monospace().End().Keep()).Send()
-		for _, t := range DetailTabs {
-			if c.Button(inst.ids.PrepareStr("d-tab-"+t.String()), c.Atoms().Text(t.String()).Keep()).Selected(inst.tab == t).
-				SendResp().HasPrimaryClicked() && inst.tab != t {
-				inst.setTabGesture(t)
-			}
-		}
-		pickLabel := "Compare with…"
-		if inst.picking {
-			pickLabel = "Picking: click a row"
-		}
-		if c.Button(inst.ids.PrepareStr("d-compare"), c.Atoms().Text(pickLabel).Keep()).Selected(inst.picking).SendResp().HasPrimaryClicked() {
-			inst.picking = !inst.picking
-		}
-		if c.Button(inst.ids.PrepareStr("d-clear"), c.Atoms().Text("Clear selection").Keep()).SendResp().HasPrimaryClicked() {
-			inst.selectGesture(0)
-		}
-	}
-	// Everything under the pane's bar scrolls, the review with it: the pane
-	// can be low (detailMaxHeight), and a fixed part would leave the tab's
-	// body no height at all.
-	for range c.ScrollArea().Vscroll(true).Hscroll(false).AutoShrink(false, false).MinScrolledHeight(detailMinScroll).KeepIter() {
-		if bc := breadcrumb(r); bc != "" {
-			c.Label(bc).Wrap().Send()
-		}
-		inst.renderReview()
-		c.Separator().Horizontal().Send()
-		switch inst.tab {
-		case TabPrevious:
-			inst.renderPrevious()
-		case TabContext:
-			inst.renderContext()
-		case TabCompare:
-			inst.renderCompare()
-		default:
-			inst.renderFields()
-		}
-	}
-}
-
 func (inst *App) renderFields() {
 	r := &inst.selected
 	inst.renderAsOf()
-	c.Label(r.Headline).Wrap().Send()
+	if len(r.Headline) > headlineShown {
+		c.Label(r.Headline).Wrap().Send()
+	}
 	if r.Text != "" {
 		c.AddSpace(styletokens.PaddingHair(inst.density))
 		c.Label("Text:").Send()
@@ -1434,6 +1277,10 @@ func (inst *App) renderFields() {
 	c.LabelAtoms(c.Atoms().BeginRichTextColored(detailMutedFg, detailBgClear, oneTimeNote).Small().End().Keep()).Wrap().Send()
 	fieldview.Render(fieldview.Input{Ids: inst.ids, ScopeKey: "tv-fields", State: &inst.fvState, Fields: rowFields(r)})
 }
+
+// headlineShown is what the pane's head shows of a headline; a longer one is
+// whole in the Fields tab.
+const headlineShown = 300
 
 // oneTimeNote says what a row's time is (ADR-0350 §SD9).
 const oneTimeNote = "The trail records one time per row: when the event happened, not when the row was written."
@@ -1465,6 +1312,7 @@ func rowFields(r *Row) (fs []fieldview.Field) {
 			fs = append(fs, fieldview.Field{Name: n, Kind: fieldview.KindUint, Uint: v})
 		}
 	}
+	num("id", r.Id)
 	str("kind", r.Kind)
 	str("status", r.Status)
 	str("subject", r.Subject)
@@ -1696,7 +1544,7 @@ func relativeSpan(from, to string) (d time.Duration, ok bool) {
 
 // --- review: exceptions, marks, compare, as of ---
 
-// sideE is what the pane beside the table shows.
+// sideE is the list at the left of the views.
 type sideE uint8
 
 const (
@@ -1730,34 +1578,6 @@ func sideNameList() string { return strings.Join(sideNames[:], ", ") }
 
 // exceptionsShown bounds the exception list's drawn lines.
 const exceptionsShown = 500
-
-// renderSide is the pane beside the table: the facets, the exception list
-// or the rules.
-func (inst *App) renderSide() {
-	exc := inst.exceptions()
-	for range c.HorizontalWrapped().KeepIter() {
-		for _, x := range []struct {
-			side  sideE
-			label string
-		}{{sideFacets, "Facets"}, {sideExceptions, fmt.Sprintf("Exceptions (%d)", len(exc.open))}, {sideRules, "Rules"}, {sideViews, "Views"}} {
-			if c.Button(inst.ids.PrepareStr(fmt.Sprintf("side-%d", x.side)), c.Atoms().Text(x.label).Keep()).Selected(inst.side == x.side).
-				SendResp().HasPrimaryClicked() && inst.side != x.side {
-				inst.setSideGesture(x.side)
-			}
-		}
-	}
-	c.Separator().Horizontal().Send()
-	switch inst.side {
-	case sideExceptions:
-		inst.renderExceptions(exc)
-	case sideRules:
-		inst.renderRules(exc)
-	case sideViews:
-		inst.renderViews()
-	default:
-		inst.renderFacets()
-	}
-}
 
 // renderExceptions is the exception list: each open exception with its
 // rule and reason; a click selects the row in the table.
@@ -1825,27 +1645,29 @@ func (inst *App) renderReview() {
 			if marked {
 				fg = detailMutedFg
 			}
-			c.LabelAtoms(c.Atoms().BeginRichTextColored(fg, detailBgClear, "Exceptions — "+strings.Join(reasons, "; ")).End().Keep()).Wrap().Send()
+			c.LabelAtoms(c.Atoms().BeginRichTextColored(fg, detailBgClear, "Exceptions: "+strings.Join(reasons, "; ")).End().Keep()).Wrap().Send()
 		}
 		if marked {
-			line := "Marked " + m.Mark + " at " + inst.picker.format(m.Ts(), time.RFC3339) + " by " + m.Principal
+			line := "Marked " + m.Mark + " at " + inst.picker.format(m.Ts(), "2006-01-02 15:04")
 			if m.Reason != "" {
 				line += ": " + m.Reason
 			}
 			if m.Marks > 1 {
 				line += fmt.Sprintf(" (the latest of %d marks)", m.Marks)
 			}
-			c.Label(line).Wrap().Send()
+			for range c.HoverText("By " + m.Principal + " at " + inst.picker.format(m.Ts(), time.RFC3339)).KeepIter() {
+				c.Label(line).Wrap().Send()
+			}
 		}
-		for range c.Horizontal().KeepIter() {
-			c.Label("Mark:").Send()
-			c.TextEdit(inst.ids.PrepareStr("reason"), inst.markReason, false).HintText("reason (required to dismiss)").DesiredWidth(260).
-				SendRespVal(&inst.markReason)
+		for range c.HorizontalWrapped().KeepIter() {
+			c.Label("Mark as").Send()
 			for _, mk := range AllMarks {
-				if c.Button(inst.ids.PrepareStr("mark-"+mk.String()), c.Atoms().Text(mk.String()).Keep()).SendResp().HasPrimaryClicked() {
+				if c.Button(inst.ids.PrepareStr("mark-"+mk.String()), c.Atoms().Text(mk.Label()).Keep()).SendResp().HasPrimaryClicked() {
 					inst.markGesture(r.Id, mk)
 				}
 			}
+			c.TextEdit(inst.ids.PrepareStr("reason"), inst.markReason, false).HintText("reason (required to dismiss)").
+				AccessibleName("Reason for the mark").DesiredWidth(200).SendRespVal(&inst.markReason)
 		}
 		if inst.markErr != nil {
 			c.LabelAtoms(c.Atoms().BeginRichTextColored(detailErrorFg, detailBgClear, inst.markErr.Error()).Small().End().Keep()).Wrap().Send()
@@ -1876,10 +1698,21 @@ func (inst *App) markGesture(id uint64, mk MarkE) {
 // picked, older left, with the base in words above the table.
 func (inst *App) renderCompare() {
 	if !inst.hasCompare || inst.compare.Id == inst.selected.Id {
-		c.Label("Pick a second row: press Compare with… and click a row, or Ctrl/Cmd-click a row in the table.").Wrap().Send()
+		c.Label("Pick a second row to see the two field by field.").Wrap().Send()
+		label, tip := "Compare with…", tipCompare
+		if inst.picking {
+			label, tip = "Stop picking", "Go back to selecting rows with a click"
+		}
+		if c.Button(inst.ids.PrepareStr("cmp-pick"), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() {
+			if inst.picking {
+				inst.picking = false
+			} else {
+				inst.startPicking()
+			}
+		}
 		return
 	}
-	cmp := compareRows(inst.selected, inst.compare, func(t time.Time) string { return inst.picker.format(t, time.RFC3339Nano) })
+	cmp := compareRows(inst.selected, inst.compare, func(t time.Time) string { return inst.picker.format(t, "2006-01-02 15:04:05.000 MST") })
 	for range c.HorizontalTop().KeepIter() {
 		c.Label(cmp.Base).Wrap().Send()
 	}

@@ -22,10 +22,20 @@ range or the filter. Drawing the window never queries ClickHouse. Its own
 reads are stamped with the viewer's identity, so they appear in the trail
 as query runs too.
 
-The chip beside **Refresh** says where the read stands — *idle*, *reading*,
+The window has four parts. The case, the range and the time controls stand
+at the top. Under them, from left to right, are the lists (**Facets**,
+**Exceptions**, **Rules**, **Views**), the views of the rows (**Table**,
+**Tree** and the analytic views), and **Selected row**, which opens when you
+select a row and closes with its tab's close button. The foot says where the
+read stands and what the evidence shows. The borders between the parts can
+be dragged. The menus **Time**, **Rows** and **View** hold every command of
+the window; one that does nothing now is greyed and says why when you hover
+it.
+
+The chip in the foot says where the read stands — *idle*, *reading*,
 *rows*, *empty*, *failed*, *refreshing* or *stopped* — with how many rows
-are held and when they were read; while a read runs, a progress bar beside
-it advances one step per statement, with the step's name and the time
+are held and when they were read; while a read runs, a progress bar at the
+end of the foot advances one step per statement, with the step's name and the time
 left, and its **Cancel** button cancels the read and holds the window: no
 refill, no interval refresh and no read at the table's end until you press
 **Refresh** or change the case, range or filter. A stop is not a failure;
@@ -61,7 +71,7 @@ same way: the picker, the band, the detail strip and the buttons all set
 the range, so **Back** can return to the one before. Nothing reads while
 you are moving; a read follows once the window has settled.
 
-The **band** under the buttons shows five times the window: one bar per
+The **band** under the case shows five times the window: one bar per
 bucket, counting the case's rows, with the window as the shaded range on
 its top edge. Drag on the top edge for a new window, drag an edge or the
 body to resize or pan it, double-click the edge to zoom out to the whole
@@ -69,35 +79,37 @@ band, press Escape during a drag to put the range back. Buckets drawn
 hollow are being read. The playhead is the selected row: click or drag it
 to select the newest row of a bucket.
 
-**Prev row**, **Play** and **Next row** above the band step the selection
+**Prev row**, **Play** and **Next row** under the band step the selection
 through the rows the table holds, oldest to newest. Play shows each row
 for a moment and moves on, stopping at the newest; pressed at the newest,
 or with nothing selected, it starts from the oldest. Left, Right and Space
 do the same while the row has focus, which Play gives it. The label beside
-them is the selected row's place among the held rows.
+them is the selected row's place among the held rows, counted from the
+oldest. The field at the end of the row takes a time to go to.
 
 The **detail strip** below it is the window exactly: one lane per kind (or
-status, with **Colour**), the five busiest and *other*, each cell deeper
-with more rows, the hours outside Mon–Fri 08:00–18:00 shaded. Drag on the
+status, with **View ▸ Colour by status**), the five busiest and *other*,
+each cell deeper with more rows, the hours outside Mon–Fri 08:00–18:00 shaded. Drag on the
 thin strip under its axis to narrow the window to the brushed span; click
 a cell to select the newest row in it.
 
-The buttons: **Earlier** and **Later** shift the window by half its span,
-never past now; **Zoom out** and **Zoom in** double or halve it about the
-selected row, or the centre; **Fit** trims it to the first and last
-non-empty bucket of the band; **Live** turns a fixed window into a span
-ending now, rounded to a common one; **Back** returns to the previous
-window. The word beside the picker says which kind the window is: *live*
-moves with the clock on every refresh, *fixed* stays. Every gesture but
-Live gives a fixed window. The line at the end of the row says how many
-rows, how many buckets of what size, and which bucket was busiest.
+The same row moves the window: **Earlier** and **Later** shift it by half
+its span, never past now; **Zoom out** doubles it about the selected row, or
+the centre; **Live** turns a fixed window into a span ending now, rounded to
+a common one; **Back** returns to the previous window. The **Time** menu has
+two more: **Zoom in** halves the window and **Fit** trims it to the first and
+last non-empty bucket of the band. The word beside the picker says which
+kind the window is: *live* moves with the clock on every refresh, *fixed*
+stays. Every gesture but Live gives a fixed window. The line in the foot says
+how many rows, how many buckets of what size, and which bucket was busiest.
 
 ## Table and facets
 
 The table holds the newest rows of the case — at most
 `BOXER_TRAILVIEWER_ROWS` at a time; scrolling to the end reads the next as
-many. **Group by parent** folds rows under the model call that asked for
-them. The facets pane lists, for kind, status, app, domain.action and
+many. A row's time is without its date while all rows held are of one day;
+hover it for the date. **Group by parent** folds rows under the model call that asked for
+them. The **Facets** list shows, for kind, status, app, domain.action and
 principal, the values in the case and window with their counts. A click
 keeps only rows with the value, a right-click or a click with Ctrl, Cmd or
 Alt removes them, and a click on a value already in the filter takes it
@@ -105,8 +117,8 @@ out. The filter is always written at the top of the pane.
 
 ## The evidence line
 
-Above the table, a badge per writer run among the rows says what the run's
-sealed record shows. With more than eight runs, the eight shown start with
+In the foot, a badge per writer run among the rows says what the run's
+sealed record shows. With more than three runs, the three shown start with
 those that have a defect, and the line counts the others by state. Runs are
 read eight at a time, so a wide window fills in over a few reads; a run
 still waiting reads *not read yet*. The states:
@@ -125,34 +137,35 @@ from the recorder's seal verification. The table's first column carries
 the same mark for every row; a run that does not hold marks its rows and
 never hides them.
 
-## The detail pane
+## The selected row
 
-Click a row to open it. The line under the header is the identity chain:
+Click a row to open it at the right. The line under its headline is the
+identity chain:
 person › window › task › model call › tool call, with the links the row
 does not carry left out. Under it, the row's exceptions, its mark and the
 mark buttons (below). The tabs:
 
-- **fields** — every column of the row; for an audit event its outcome,
+- **Fields** — every column of the row; for an audit event its outcome,
   principal, entity, the `from` claim, its attributes and references. A
   model message without text says why (below).
-- **previous** — for an audit event naming an entity, the previous event of
+- **Previous** — for an audit event naming an entity, the previous event of
   the same domain and entity within `BOXER_TRAILVIEWER_LOOKBACK` (30 days by
   default), as a table of field, before, after and the change; for an agent
   grant, the previous grant of the same task.
-- **context** — the rows just before and after this one in the same writer
+- **Context** — the rows just before and after this one in the same writer
   run, whatever the filter hides. A click selects one.
-- **compare** — this row against a second one (below).
+- **Compare** — this row against a second one (below).
 
 The trail records one time per row, when the event happened.
 
 A model message without text reads *text not kept* in its headline whatever
-the cause. The **fields** tab tells the causes apart: the message had no
+the cause. The **Fields** tab tells the causes apart: the message had no
 text; its call did not ask for it to be kept, or the host did not keep it;
 it was kept and a **ditch** removed it, with the ditch's time and event; or
 it was kept and is gone with no ditch recorded within
 `BOXER_TRAILVIEWER_LOOKBACK` after it.
 
-The previous tab's verdict is on the row's own `from` claim:
+The **Previous** tab's verdict is on the row's own `from` claim:
 
 - **matches the previous event** — the claim is the value the previous
   event held for a field this event changed.
@@ -166,21 +179,20 @@ The previous tab's verdict is on the row's own `from` claim:
 A row with a previous event and no `from` attribute makes no claim, and the
 table is shown without a verdict.
 
-Beside the tabs, **Compare with…** picks a second row: press it and click a
-row, or Ctrl- or Cmd-click a row in the table. The **compare** tab then
-diffs the two over the timeline's columns and, when both are audit
-events, their own columns and attributes. The line above the table says
-which row is which; the older row is always on the left.
+**Compare with…**, in the **Compare** tab and the **Rows** menu, picks a
+second row: press it and click a row, or Ctrl- or Cmd-click a row in the
+table. The tab then diffs the two over the timeline's columns and, when both
+are audit events, their own columns and attributes. The line above the
+fields says which row is which; the older row is always on the left.
 
-For an **entity** case, the line above the table and the top of the
-**fields** tab give the entity's state as of the window's end: in each
+For an **entity** case, the top of the **Fields** tab
+gives the entity's state as of the window's end: in each
 domain the entity has events in, the last event of the entity at or before
 that instant, within the look-back, and when it was.
 
 ## Exceptions and rules
 
-The pane beside the table switches between **Facets**, **Exceptions** and
-**Rules**. The rules are the viewer's, shipped as data; each raises rows
+**Exceptions** and **Rules** are two of the lists at the left. The rules are the viewer's, shipped as data; each raises rows
 worth a look, with a one-line reason:
 
 - **outcome** — a denied, failed, timeout or error outcome.
@@ -201,31 +213,32 @@ The rules run over the rows the window holds: its case, range and filter,
 up to `BOXER_TRAILVIEWER_ROWS`. **Rules** shows each rule's predicate,
 written over the marts' column names, and how many open exceptions it
 raised. **Exceptions** lists them newest first. Click one to select its
-row. The table's second column shows a row's rules, or its mark once it
+row. The table's **exceptions** column shows a row's rules, or its mark once it
 has one. The rules make a reading list. They decide nothing and do
 nothing.
 
 ## Review marks
 
-The detail pane's **reviewed**, **flagged** and **dismissed** buttons mark
+The selected row's **Reviewed**, **Flagged** and **Dismissed** buttons mark
 the selected row, with the reason typed beside them. A dismissal needs a
 reason. The mark is written to the trail itself as an audit event in the
 `review` domain: one reference `trail-row:<id>`, the reason, and the
 rules it clears. Its principal is a pseudonymous reference derived from
 the OS user and the host, not a name. A marked row's exceptions leave the
-list, and the mark shows in the table and the detail pane.
+list, and the mark shows in the table and beside the selected row.
 `dm_trail_reviews` lists every mark for SQL. Each window shows a row's
 latest mark.
 
 ## The analytic views
 
-The bar above the table switches the central area between **Table** and
-the analytic views; the detail pane's tabs return to the table. Each view
+The analytic views are tabs beside **Table**; the selected row stays open
+beside each of them. Each view
 reads the case, the range and the filter the table last read, again on
 every refresh, and states in one line what it shows and whether anything
 was cut.
 
-- **Tree** — for a **task** or **conversation** case only: the rows as an
+- **Tree** — for a **task** or **conversation** case only; for another case
+  the tab says so: the rows as an
   outline, each hanging off the row its `parent-ref` names (a model call
   under the action that asked for it, an action under its model call),
   oldest first, with elapsed-ms, status and kind beside the headline. A row
@@ -259,8 +272,8 @@ was cut.
 
 ## Saved views
 
-The **Views** pane beside the table keeps the case, the range (as the
-picker shows it), the filter and the tab under a name: type it and press
+The **Views** list keeps the case, the range (as the picker shows it), the
+filter, the view and the selected row's tab under a name: type it and press
 **Save**; saving under a name already there replaces it. **Open** brings a
 view back and **Delete** removes it. The list lives in the host's persist
 store under the viewer's app id, shared by every viewer window; it is read
@@ -310,3 +323,8 @@ write the saved views to the persist store; `send_to_play` publishes
 outside the window, so the person confirms each call an agent makes.
 `mark_row` writes to the trail and is not offered to agents: review is the
 person's act. Row text reaches a model marked untrusted.
+
+`set_tab` takes a view (`table`, `tree`, `matrix`, `dotted`, `dayhour`,
+`series`) or a tab of the selected row (`fields`, `previous`, `context`,
+`compare`), and leaves the other of the two as it is; `get_view` reports both. `tree` is refused for a case
+that has none.

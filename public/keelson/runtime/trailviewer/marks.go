@@ -47,6 +47,19 @@ func (inst MarkE) String() string {
 	return "unknown"
 }
 
+// Label is the mark as a button names it.
+func (inst MarkE) Label() string {
+	switch inst {
+	case MarkReviewed:
+		return "Reviewed"
+	case MarkFlagged:
+		return "Flagged"
+	case MarkDismissed:
+		return "Dismissed"
+	}
+	return "Unknown"
+}
+
 // ParseMark reads a mark's name.
 func ParseMark(s string) (m MarkE, ok bool) {
 	s = strings.ToLower(strings.TrimSpace(s))

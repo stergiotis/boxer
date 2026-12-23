@@ -161,7 +161,7 @@ type opsSnap struct {
 	c        Case
 	window   Window
 	filter   Filter
-	tab      TabE
+	tabs     tabPair
 	selected uint64
 	// The history's top and the context extent as last read.
 	previous       Window
@@ -188,7 +188,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn.exc, sn.marks, sn.asOf = inst.exceptions(), inst.marks(), ch.asOf
 	sn.taken = time.Now()
 	sn.gen, sn.views = ch.gen, inst.views.names()
-	sn.c, sn.window, sn.filter, sn.tab = inst.caseValue, inst.window, inst.filter, inst.tab
+	sn.c, sn.window, sn.filter, sn.tabs = inst.caseValue, inst.window, inst.filter, inst.tabs
 	sn.previous, sn.hasPrevious = inst.history.top()
 	sn.ctxFrom, sn.ctxTo = ch.ctxFrom, ch.ctxTo
 	sn.dayhour, sn.dayhourStale = inst.an.dayhour.current(inst.dayHourKey())
@@ -529,7 +529,8 @@ type View struct {
 	ContextFrom   time.Time     `desc:"the context band's extent as last read: five times the window, clamped at now"`
 	ContextTo     time.Time     `desc:"the context band's extent's end as last read"`
 	Filter        []TermArg     `desc:"the filter the table is narrowed by"`
-	Tab           string        `desc:"the window's tab: fields, previous, context, compare, tree, matrix, dotted, dayhour or series"`
+	Tab           string        `desc:"the view in the central area: table, tree, matrix, dotted, dayhour or series"`
+	DetailTab     string        `desc:"the tab of the selected row's pane: fields, previous, context or compare"`
 	Series        string        `desc:"the series tab's measure and statistic"`
 	Matrix        string        `desc:"the matrix tab's actor and object"`
 	Dotted        string        `desc:"the dotted chart's row kind: run, window, conversation or entity"`
@@ -566,9 +567,9 @@ type SelectRowArgs struct {
 	Id uint64 `desc:"a facts id from list_rows; 0 clears the selection"`
 }
 
-// SetTabArgs sets the detail pane's tab.
+// SetTabArgs sets the view or the row pane's tab.
 type SetTabArgs struct {
-	Tab string `desc:"fields, previous, context or compare (the detail pane under the table); tree (task or conversation case only), matrix, dotted, dayhour or series (an analytic view in the table's place)"`
+	Tab string `desc:"table, tree (task or conversation case only), matrix, dotted, dayhour or series (the view in the central area); fields, previous, context or compare (the tab of the selected row's pane beside it)"`
 }
 
 func parseCaseArgs(kind, value string) (c Case, err error) {
@@ -958,7 +959,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		}
 		return ok
 	})
-	s.Resource(resSelection, "the selected row's facts id, which opens the detail pane; 0 for none", func(inst *App) any { return inst.selectionId() })
+	s.Resource(resSelection, "the selected row's facts id, which opens the row's pane; 0 for none", func(inst *App) any { return inst.selectionId() })
 	s.Restorable(resSelection, func(inst *App, v any) bool {
 		id, ok := v.(uint64)
 		if !ok {
@@ -966,11 +967,11 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		}
 		return inst.selectById(id)
 	})
-	s.Resource(resTab, "the window's tab: a detail pane's tab under the table, or an analytic view in its place", func(inst *App) any { return inst.tab })
+	s.Resource(resTab, "the view in the central area and the tab of the selected row's pane beside it", func(inst *App) any { return inst.tabs })
 	s.Restorable(resTab, func(inst *App, v any) bool {
-		t, ok := v.(TabE)
+		t, ok := v.(tabPair)
 		if ok {
-			inst.applyTab(t)
+			inst.tabs = t
 		}
 		return ok
 	})
@@ -1133,7 +1134,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		Reads:   readsView, Agents: true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ appops.None) (out View, err error) {
 			out = View{Persisted: sn.src.persisted(), Case: sn.c.Kind.String(), Value: sn.c.Value, Range: sn.window.String(),
-				From: sn.from, To: sn.to, Filter: termArgs(sn.filter), Tab: sn.tab.String(), Series: sn.seriesPick.String(), Selected: sn.selected,
+				From: sn.from, To: sn.to, Filter: termArgs(sn.filter), Tab: sn.tabs.View.String(), DetailTab: sn.tabs.Detail.String(), Series: sn.seriesPick.String(), Selected: sn.selected,
 				Matrix: sn.matrixPick.String(), Dotted: sn.dottedPick.String(), StripBy: sn.strip.String(), Grouping: sn.grouped,
 				Side: sn.side.String(), Tree: sn.treeExpanded, Held: len(sn.rows), MoreInStore: sn.more, ReadState: sn.readState, RefreshedAt: sn.refreshedAt,
 				Live: sn.window.Last > 0, ContextFrom: sn.ctxFrom, ContextTo: sn.ctxTo}
@@ -1376,7 +1377,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetRange, Version: 1,
 		Summary: "set the time window: a span ending now, or from and to; the window re-reads the trail marts under it, and the window it replaces goes on the history Back returns to",
 		Effect:  app.OperationEffectView, Writes: []string{resRange}, Agents: true,
-		Gesture: "the time range picker, the context band's range, the detail strip's brush, the navigation row's Back, Earlier, Later, Zoom out, Zoom in, Fit and Live", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the time range picker, the context band's range, the detail strip's brush, the Back, Earlier, Later, Zoom out, Zoom in, Fit and Live buttons, the Time menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in RangeArgs) (out appops.None, err error) {
 			if in.Last == "" && in.From.IsZero() && in.To.IsZero() {
 				err = app.RefuseOperation("a range is last, or from and to")
@@ -1406,7 +1407,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSelectRow, Version: 1,
 		Summary: "select a row by facts id, which opens its detail pane and reads its context and previous state; 0 clears the selection",
 		Effect:  app.OperationEffectView, Writes: []string{resSelection}, Agents: true,
-		Gesture: "a row click, a context row click, the Clear selection button, a settled position on the context band, a click on a detail strip cell", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "a row click, a context row click, closing the row's pane, the Rows menu, a settled position on the context band, a click on a detail strip cell", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SelectRowArgs) (out appops.None, err error) {
 			if in.Id == 0 {
 				inst.clearSelection()
@@ -1423,9 +1424,9 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSetTab, Version: 1,
-		Summary: "set the window's tab: fields, previous, context or compare under the table; tree (for a task or conversation case), matrix, dotted, dayhour or series in its place",
+		Summary: "set the view in the central area — table, tree (for a task or conversation case), matrix, dotted, dayhour or series — or the tab of the selected row's pane — fields, previous, context or compare; the two are apart, and one command sets one of them",
 		Effect:  app.OperationEffectView, Writes: []string{resTab}, Agents: true,
-		Gesture: "the detail pane's tab buttons", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the tabs over the central area, the tabs of the selected row's pane, the View menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetTabArgs) (out appops.None, err error) {
 			t, ok := ParseTab(in.Tab)
 			if !ok {
@@ -1460,7 +1461,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opMarkRow, Version: 1,
 		Summary: "mark a trail row reviewed, flagged or dismissed with a reason, written to the trail as a review-domain audit event under the person's principal; a mark clears the row's exceptions",
 		Effect:  app.OperationEffectConsequential, Agents: false,
-		Gesture: "the detail pane's reviewed, flagged and dismissed buttons"},
+		Gesture: "the row pane's reviewed, flagged and dismissed buttons"},
 		func(inst *App, call app.OperationCall, in MarkRowArgs) (out MarkRowResult, err error) {
 			return inst.markRow(call, in)
 		})

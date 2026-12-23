@@ -143,10 +143,10 @@ func TestTheEvidenceLineNamesDefectsFirst(t *testing.T) {
 	assert.Equal(t, "run-11", shown[0].Run)
 	assert.Equal(t, "run-10", shown[1].Run)
 	assert.Equal(t, "run-00", shown[2].Run)
-	assert.Equal(t, "and 4 more: 3 hold, 1 not read yet", rest)
+	assert.Equal(t, "and 9 more: 8 hold, 1 not read yet", rest)
 
-	shown, rest = evidenceLine(runs[4:], lines)
-	require.Len(t, shown, 8)
-	assert.Equal(t, "run-04", shown[0].Run, "runs that all have a badge keep the table's order")
+	shown, rest = evidenceLine(runs[9:], lines)
+	require.Len(t, shown, verdictBadges)
+	assert.Equal(t, "run-09", shown[0].Run, "runs that all have a badge keep the table's order")
 	assert.Empty(t, rest)
 }

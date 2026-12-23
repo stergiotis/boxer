@@ -122,7 +122,7 @@ func TestGetTreeAnswersFromTheCache(t *testing.T) {
 	// leaving the case for one without a chain leaves the tab.
 	require.NoError(t, command(t, inst, opSetTab, SetTabArgs{Tab: "tree"}))
 	require.NoError(t, command(t, inst, opSetCase, SetCaseArgs{Case: "run", Value: fixtureRun}))
-	assert.Equal(t, TabFields, inst.tab)
+	assert.Equal(t, TabTable, inst.tabs.View)
 }
 
 func TestTheMatrixPivotsAndStatesItsLine(t *testing.T) {
@@ -270,7 +270,7 @@ func TestSetSeriesSetsAndNeverToggles(t *testing.T) {
 	assert.Equal(t, "elapsed-ms max", v.Series)
 	for _, name := range []string{"dayhour", "series"} {
 		require.NoError(t, command(t, inst, opSetTab, SetTabArgs{Tab: name}))
-		assert.Equal(t, name, inst.tab.String())
+		assert.Equal(t, name, inst.tabs.View.String())
 	}
 }
 
@@ -429,7 +429,7 @@ func TestASavedViewRoundTrips(t *testing.T) {
 	assert.Equal(t, Case{Kind: CaseTask, Value: "task-1"}, other.caseValue)
 	assert.Equal(t, Window{Last: 6 * time.Hour}, other.window)
 	assert.Equal(t, inst.filter.key(), other.filter.key())
-	assert.Equal(t, TabSeries, other.tab)
+	assert.Equal(t, TabSeries, other.tabs.View)
 	assert.Equal(t, "anchor_now - INTERVAL 6 HOUR", other.picker.fromExpr)
 
 	require.NoError(t, inst.writeViews(withoutView(inst.views.list, "my task"), "deleted"))
@@ -464,7 +464,7 @@ func TestMountSeedsFromTheLaunchConfig(t *testing.T) {
 	require.NoError(t, inst.launchErr)
 	assert.Equal(t, Case{Kind: CaseConversation, Value: "conv-1"}, inst.caseValue)
 	assert.Equal(t, Window{Last: 48 * time.Hour}, inst.window)
-	assert.Equal(t, TabTree, inst.tab)
+	assert.Equal(t, TabTree, inst.tabs.View)
 	assert.Equal(t, "v", inst.views.wantOpen)
 	assert.Equal(t, "anchor_now - INTERVAL 2 DAY", inst.picker.fromExpr)
 	inst.ensureInit()
