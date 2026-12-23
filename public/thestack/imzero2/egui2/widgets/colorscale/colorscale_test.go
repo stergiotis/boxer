@@ -2,13 +2,18 @@ package colorscale
 
 import (
 	"math"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // axisRangeResolvable is the guard that keeps a degenerate value range out of
@@ -101,4 +106,36 @@ func TestLabelFormatIsMeasured(t *testing.T) {
 	}
 	long := func(v float64) string { return strings.Repeat("x", 12) }
 	require.Less(t, count(long), count(nil))
+}
+
+// The tick numbers of a horizontal scale stay inside it, at the heights the
+// callers in this repository give it (34 is the lowest), and the gradient
+// keeps its 55 % where there is room for it.
+func TestHorizontalRowsHoldTheLabels(t *testing.T) {
+	labelH := textmetrics.FontOf(textmetrics.Proportional(DefaultFontSize)).RowHeight(1)
+	for _, h := range []float32{30, 34, DefaultSize[1], 44, 56, 80} {
+		inst := &ColorScale{height: h, fontSize: DefaultFontSize}
+		gradientH, tickY1, labelY := inst.horizontalRows()
+		require.LessOrEqual(t, labelY+labelH, h, "height %v", h)
+		require.Less(t, gradientH, tickY1)
+		require.Less(t, tickY1, labelY)
+		require.Greater(t, gradientH, minGradientH, "height %v", h)
+		require.LessOrEqual(t, gradientH, h*0.55)
+	}
+	gradientH, _, _ := (&ColorScale{height: 80, fontSize: DefaultFontSize}).horizontalRows()
+	require.InDelta(t, 44, gradientH, 0.01)
+}
+
+// The defaults belong to the theme that is running: its text on its surface.
+func TestDefaultColoursReadOnTheDefaultGround(t *testing.T) {
+	require.GreaterOrEqual(t, implot.ContrastRatio(DefaultLabelColor, DefaultBg), 4.5)
+	require.GreaterOrEqual(t, implot.ContrastRatio(DefaultTickColor, DefaultBg), 3.0)
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDefaultColoursReadOnTheDefaultGround$", "-test.v")
+	cmd.Env = append(os.Environ(), "IMZERO2_THEME=fresh")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.Contains(t, string(out), "--- PASS")
 }

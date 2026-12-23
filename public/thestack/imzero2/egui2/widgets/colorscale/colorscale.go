@@ -107,12 +107,15 @@ var (
 	// the spectrumdisplay colorbar) overrides this via Options.Bg so the composite
 	// reads as one surface (ADR-0091 §Update 2026-06-21).
 	DefaultBg = styletokens.NeutralBgSurface.AsHex()
-	// DefaultTickColor is the default tick-mark stroke colour (RGBA).
-	DefaultTickColor = uint32(0xd0d0d0ff)
+	// DefaultTickColor is the default tick-mark stroke colour (RGBA). It and
+	// the two below are neutrals of the running theme, like DefaultBg which
+	// they are drawn on: styletokens settles the theme before this package
+	// is initialised, so a copy taken here has it.
+	DefaultTickColor = styletokens.NeutralTextSecondary.AsHex()
 	// DefaultLabelColor is the default tick-label text colour (RGBA).
-	DefaultLabelColor = uint32(0xe8e8f0ff)
+	DefaultLabelColor = styletokens.NeutralTextPrimary.AsHex()
 	// DefaultBorderColor is the default outer border stroke colour (RGBA).
-	DefaultBorderColor = uint32(0x444455ff)
+	DefaultBorderColor = styletokens.NeutralBorderFaint.AsHex()
 )
 
 // Options configures a ColorScale (ADR-0267 W11). Every zero value is the
@@ -307,24 +310,33 @@ func (inst *ColorScale) Render() (ev Events) {
 	return
 }
 
+const (
+	tickMarkH    float32 = 5
+	gradientGapY float32 = 1 // separation between gradient and tick marks
+	labelGapY    float32 = 2 // separation between tick marks and labels
+	// minGradientH is what the gradient keeps in a scale too low for all
+	// three rows; the labels are cut off there.
+	minGradientH float32 = 6
+)
+
+// horizontalRows places the three rows of a horizontal scale: the gradient
+// over the upper 55 % of the height, the tick marks below it and the labels
+// below those. Where a line of labels needs more than what that leaves, the
+// gradient gives it up.
+func (inst *ColorScale) horizontalRows() (gradientH, tickY1, labelY float32) {
+	below := gradientGapY + tickMarkH + labelGapY
+	labelH := textmetrics.FontOf(textmetrics.Proportional(inst.fontSize)).RowHeight(1)
+	gradientH = max(min(inst.height*0.55, inst.height-below-labelH), minGradientH)
+	tickY1 = gradientH + gradientGapY + tickMarkH
+	return gradientH, tickY1, tickY1 + labelGapY
+}
+
 func (inst *ColorScale) renderHorizontal() {
 	cm := inst.cmap
 	min, max := cm.Range()
 	axis := inst.ensureAxis(min, max, float64(inst.width))
 
-	// Layout: gradient takes the upper 55% of the widget height; tick marks
-	// occupy a 5-px strip below it; labels fill the rest.
-	const (
-		tickMarkH    float32 = 5
-		gradientGapY float32 = 1 // 1-px separation between gradient and tick marks
-	)
-	gradientH := inst.height * 0.55
-	if gradientH < 10 {
-		gradientH = 10
-	}
-	tickY0 := gradientH + gradientGapY
-	tickY1 := tickY0 + tickMarkH
-	labelY := tickY1 + 2
+	gradientH, tickY1, labelY := inst.horizontalRows()
 
 	// --- Paint gradient: N thin rects sampling Colormap.At. 128 steps is
 	// plenty of smoothness for typical widget widths.
@@ -369,7 +381,7 @@ func (inst *ColorScale) renderHorizontal() {
 		if hx > inst.width {
 			hx = inst.width
 		}
-		c.PaintLine(hx, 0, hx, gradientH+tickMarkH+2, color.Hex(styletokens.NeutralTextExtreme.AsHex()), 2.0).Send()
+		c.PaintLine(hx, 0, hx, tickY1+1, color.Hex(styletokens.NeutralTextExtreme.AsHex()), 2.0).Send()
 	}
 
 	// Flush the frame's accumulated paint commands into an egui-allocated
