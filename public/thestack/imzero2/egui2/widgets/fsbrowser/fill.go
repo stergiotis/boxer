@@ -75,8 +75,8 @@ func (inst *fillT) floorOf(i int, floor float32) float32 {
 }
 
 // fit lays the columns out across the pane: the name column takes what the
-// others leave, and when that is less than its floor the others give, each in
-// proportion to what it holds above its own floor. Only when every column is
+// others leave, and when that is less than [fillNameWidth] the others give, each
+// in proportion to what it holds above its own floor. Only when every column is
 // at its floor does the table overflow the pane and scroll. Reports whether
 // a width moved.
 func (inst *fillT) fit(paneW, floor float32) (moved bool) {
@@ -86,7 +86,7 @@ func (inst *fillT) fit(paneW, floor float32) (moved bool) {
 		rest += w
 	}
 	nameFloor := inst.floorOf(0, floor)
-	if over := rest + nameFloor - target; over > fillStep {
+	if over := rest + max(nameFloor, fillNameWidth) - target; over > fillStep {
 		room := float32(0)
 		for i := 1; i < len(inst.w); i++ {
 			room += max(inst.w[i]-inst.floorOf(i, floor), 0)

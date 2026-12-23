@@ -28,6 +28,10 @@ const (
 	// fillStep is how far a reported width is from the one sent before it
 	// is read as a drag; below it, it is the crate's rounding.
 	fillStep float32 = 0.5
+	// fillNameWidth is what FillWidth leaves the name column while the other
+	// columns have room above their floors to give: a file is picked by its
+	// name, and a size or a time cut short is the smaller loss.
+	fillNameWidth float32 = 120
 )
 
 // MinColumnWidth is the drag floor for the density: content plus both cell
