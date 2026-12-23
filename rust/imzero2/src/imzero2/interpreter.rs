@@ -447,6 +447,13 @@ impl<R: std::io::BufRead, W: std::io::Write> egui_dock::TabViewer
             // self, so this compiles under NLL.
             let _ = self.interpreter.replay_deferred_block(self.ctx, ui, block);
         }
+        // What the tab shows, not what a scrolled body lays out.
+        super::a11y::mark_area(
+            self.ctx,
+            ui.unique_id(),
+            egui::accesskit::Role::Pane,
+            ui.clip_rect(),
+        );
     }
 
     fn is_closeable(&self, tab: &u64) -> bool {
@@ -1867,7 +1874,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1177 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1213 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -1896,7 +1903,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1209 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1245 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -1929,7 +1936,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1140 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1176 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -1982,7 +1989,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:904 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:921 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let parent_ui = u.as_mut().unwrap();
@@ -2430,6 +2437,15 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                                 "rich text style method called outside richText/endRichText scope, ignoring"
                             );
                         }
+                        AtomsBuilderMethodId::ShrinkLast => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match AtomsBuilderMethodId::ShrinkLast");
+                            // generating location: egui2_definition_d_evaluated.go:128 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEvaluated(...)
+                            let last = self.r0_atoms.len();
+                            for (k, atom) in self.r0_atoms.iter_mut().enumerate() {
+                                atom.shrink = k + 1 == last;
+                            }
+                        }
                     }
                 }
                 if d == 0 {
@@ -2461,6 +2477,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 let mut hover_text: Option<String> = None;
                 let mut frame_at_rest = true;
                 let mut reserve_frame = false;
+                let mut ids_selected = false;
                 // methods
                 loop {
                     let (m, _) = self.read_from_repr(ButtonBuilderMethodId::from_repr)?;
@@ -2499,7 +2516,9 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match ButtonBuilderMethodId::Selected");
                             let mut selected = self.io.read_plain_b()?;
+                            // generating location: egui2_definition_d_widgets.go:456 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.selected(selected);
+                            ids_selected = selected;
                         }
                         ButtonBuilderMethodId::FrameWhenInactive => {
                             #[cfg(feature = "puffin")]
@@ -2507,7 +2526,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                                 "match ButtonBuilderMethodId::FrameWhenInactive"
                             );
                             let mut val = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:454 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:458 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.frame_when_inactive(val);
                             frame_at_rest = val;
                         }
@@ -2531,7 +2550,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
 
                                 self.r11_color32
                             };
-                            // generating location: egui2_definition_d_widgets.go:466 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:470 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fill(col);
                         }
                         ButtonBuilderMethodId::RightText => {
@@ -2564,11 +2583,11 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_widgets.go:484 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                // generating location: egui2_definition_d_widgets.go:488 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                 let reserve = reserve_frame
                     && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);
                 if let Some(r) = self.apply_widget(
-                    imzero2_egui::style::button::IdsButton(w, ids_kind, reserve),
+                    imzero2_egui::style::button::IdsButton(w, ids_kind, reserve, ids_selected),
                     u,
                     f,
                     Some(i),
@@ -2686,7 +2705,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
 // generating location: egui2_definition_d_codeblocks.go:22 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWidgetRust(...)
 self.apply_widget(w,u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:580 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:584 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r10_push(i.value(), checked);
                 }
             }
@@ -3320,7 +3339,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                 // arguments
                 // construct
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1299 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1335 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let mut menu_blocks = self.io.read_deferred_block_map_u32()?;
@@ -3357,7 +3376,10 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             .open_memory(cmd)
                             .at_pointer_fixed()
                             .show(|ui| {
-                                let _ = self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
+                                super::menu::menu_body(ui, |ui| {
+                                    let _ =
+                                        self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
+                                });
                             });
                     }
                 } else {
@@ -3414,7 +3436,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match DatePickerButtonBuilderMethodId::Format");
                             let mut format = self.io.read_plain_s()?;
-                            // generating location: egui2_definition_d_widgets.go:1025 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1029 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.format = Some(format);
                         }
                         DatePickerButtonBuilderMethodId::HighlightWeekends => {
@@ -3423,7 +3445,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DatePickerButtonBuilderMethodId::HighlightWeekends"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1026 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1030 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.highlight_weekends = Some(enabled);
                         }
                         DatePickerButtonBuilderMethodId::ShowIcon => {
@@ -3432,7 +3454,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DatePickerButtonBuilderMethodId::ShowIcon"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1027 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1031 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.show_icon = Some(enabled);
                         }
                         DatePickerButtonBuilderMethodId::Calendar => {
@@ -3441,7 +3463,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DatePickerButtonBuilderMethodId::Calendar"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1028 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1032 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.calendar = Some(enabled);
                         }
                         DatePickerButtonBuilderMethodId::CalendarWeek => {
@@ -3450,7 +3472,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DatePickerButtonBuilderMethodId::CalendarWeek"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1029 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1033 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.calendar_week = Some(enabled);
                         }
                         DatePickerButtonBuilderMethodId::StartEndYears => {
@@ -3460,14 +3482,14 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             );
                             let mut start_year = self.io.read_plain_i16()?;
                             let mut end_year = self.io.read_plain_i16()?;
-                            // generating location: egui2_definition_d_widgets.go:1030 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1034 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.start_end_years = Some((start_year, end_year));
                         }
                         DatePickerButtonBuilderMethodId::Arrows => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match DatePickerButtonBuilderMethodId::Arrows");
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1031 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1035 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.arrows = Some(enabled);
                         }
                     }
@@ -3476,7 +3498,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_widgets.go:1036 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                // generating location: egui2_definition_d_widgets.go:1040 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                 self.apply_date_picker_button(w, u, f, i, packed_ymd);
             }
             FuncProcId::DateTimePickerButton => {
@@ -3502,7 +3524,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DateTimePickerButtonBuilderMethodId::Format"
                             );
                             let mut format = self.io.read_plain_s()?;
-                            // generating location: egui2_definition_d_widgets.go:1052 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1056 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.format = Some(format);
                         }
                         DateTimePickerButtonBuilderMethodId::HighlightWeekends => {
@@ -3511,7 +3533,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DateTimePickerButtonBuilderMethodId::HighlightWeekends"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1053 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1057 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.highlight_weekends = Some(enabled);
                         }
                         DateTimePickerButtonBuilderMethodId::ShowIcon => {
@@ -3520,7 +3542,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DateTimePickerButtonBuilderMethodId::ShowIcon"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1054 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1058 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.show_icon = Some(enabled);
                         }
                         DateTimePickerButtonBuilderMethodId::Calendar => {
@@ -3529,7 +3551,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DateTimePickerButtonBuilderMethodId::Calendar"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1055 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1059 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.calendar = Some(enabled);
                         }
                         DateTimePickerButtonBuilderMethodId::CalendarWeek => {
@@ -3538,7 +3560,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DateTimePickerButtonBuilderMethodId::CalendarWeek"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1056 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1060 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.calendar_week = Some(enabled);
                         }
                         DateTimePickerButtonBuilderMethodId::StartEndYears => {
@@ -3548,7 +3570,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             );
                             let mut start_year = self.io.read_plain_i16()?;
                             let mut end_year = self.io.read_plain_i16()?;
-                            // generating location: egui2_definition_d_widgets.go:1057 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1061 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.start_end_years = Some((start_year, end_year));
                         }
                         DateTimePickerButtonBuilderMethodId::Arrows => {
@@ -3557,7 +3579,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DateTimePickerButtonBuilderMethodId::Arrows"
                             );
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:1058 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1062 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.arrows = Some(enabled);
                         }
                     }
@@ -3566,7 +3588,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_widgets.go:1063 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                // generating location: egui2_definition_d_widgets.go:1067 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                 self.apply_date_time_picker_button(w, u, f, i, packed_epoch_ms);
             }
             FuncProcId::DockAreaRaw => {
@@ -3778,7 +3800,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DragValueF64BuilderMethodId::MinDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:540 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:544 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.min_decimals(digits as usize);
                         }
                         DragValueF64BuilderMethodId::MaxDecimals => {
@@ -3787,7 +3809,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DragValueF64BuilderMethodId::MaxDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:541 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:545 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.max_decimals(digits as usize);
                         }
                         DragValueF64BuilderMethodId::FixedDecimals => {
@@ -3796,7 +3818,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                                 "match DragValueF64BuilderMethodId::FixedDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:542 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:546 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fixed_decimals(digits as usize);
                         }
                         DragValueF64BuilderMethodId::Binary => {
@@ -3804,7 +3826,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             puffin::profile_scope!("match DragValueF64BuilderMethodId::Binary");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:543 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:547 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.binary(min_width as usize, twos_complement);
                         }
                         DragValueF64BuilderMethodId::Octal => {
@@ -3812,7 +3834,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             puffin::profile_scope!("match DragValueF64BuilderMethodId::Octal");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:544 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:548 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.octal(min_width as usize, twos_complement);
                         }
                         DragValueF64BuilderMethodId::Hexadecimal => {
@@ -3823,7 +3845,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
                             let mut upper = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:545 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:549 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.hexadecimal(min_width as usize, twos_complement, upper);
                         }
                         DragValueF64BuilderMethodId::UpdateWhileEditing => {
@@ -3844,7 +3866,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
 // generating location: egui2_definition_d_codeblocks.go:22 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWidgetRust(...)
 self.apply_widget(w,u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:552 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:556 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r9_f64_push(i.value(), val);
                 }
             }
@@ -3888,7 +3910,7 @@ self.apply_widget(w,u,f,Some(i));
                                 "match DragValueI64BuilderMethodId::MinDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:540 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:544 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.min_decimals(digits as usize);
                         }
                         DragValueI64BuilderMethodId::MaxDecimals => {
@@ -3897,7 +3919,7 @@ self.apply_widget(w,u,f,Some(i));
                                 "match DragValueI64BuilderMethodId::MaxDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:541 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:545 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.max_decimals(digits as usize);
                         }
                         DragValueI64BuilderMethodId::FixedDecimals => {
@@ -3906,7 +3928,7 @@ self.apply_widget(w,u,f,Some(i));
                                 "match DragValueI64BuilderMethodId::FixedDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:542 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:546 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fixed_decimals(digits as usize);
                         }
                         DragValueI64BuilderMethodId::Binary => {
@@ -3914,7 +3936,7 @@ self.apply_widget(w,u,f,Some(i));
                             puffin::profile_scope!("match DragValueI64BuilderMethodId::Binary");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:543 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:547 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.binary(min_width as usize, twos_complement);
                         }
                         DragValueI64BuilderMethodId::Octal => {
@@ -3922,7 +3944,7 @@ self.apply_widget(w,u,f,Some(i));
                             puffin::profile_scope!("match DragValueI64BuilderMethodId::Octal");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:544 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:548 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.octal(min_width as usize, twos_complement);
                         }
                         DragValueI64BuilderMethodId::Hexadecimal => {
@@ -3933,7 +3955,7 @@ self.apply_widget(w,u,f,Some(i));
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
                             let mut upper = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:545 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:549 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.hexadecimal(min_width as usize, twos_complement, upper);
                         }
                         DragValueI64BuilderMethodId::UpdateWhileEditing => {
@@ -3954,7 +3976,7 @@ self.apply_widget(w,u,f,Some(i));
 // generating location: egui2_definition_d_codeblocks.go:22 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWidgetRust(...)
 self.apply_widget(w,u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:552 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:556 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r9_i64_push(i.value(), val);
                 }
             }
@@ -3998,7 +4020,7 @@ self.apply_widget(w,u,f,Some(i));
                                 "match DragValueU64BuilderMethodId::MinDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:540 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:544 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.min_decimals(digits as usize);
                         }
                         DragValueU64BuilderMethodId::MaxDecimals => {
@@ -4007,7 +4029,7 @@ self.apply_widget(w,u,f,Some(i));
                                 "match DragValueU64BuilderMethodId::MaxDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:541 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:545 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.max_decimals(digits as usize);
                         }
                         DragValueU64BuilderMethodId::FixedDecimals => {
@@ -4016,7 +4038,7 @@ self.apply_widget(w,u,f,Some(i));
                                 "match DragValueU64BuilderMethodId::FixedDecimals"
                             );
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:542 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:546 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fixed_decimals(digits as usize);
                         }
                         DragValueU64BuilderMethodId::Binary => {
@@ -4024,7 +4046,7 @@ self.apply_widget(w,u,f,Some(i));
                             puffin::profile_scope!("match DragValueU64BuilderMethodId::Binary");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:543 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:547 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.binary(min_width as usize, twos_complement);
                         }
                         DragValueU64BuilderMethodId::Octal => {
@@ -4032,7 +4054,7 @@ self.apply_widget(w,u,f,Some(i));
                             puffin::profile_scope!("match DragValueU64BuilderMethodId::Octal");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:544 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:548 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.octal(min_width as usize, twos_complement);
                         }
                         DragValueU64BuilderMethodId::Hexadecimal => {
@@ -4043,7 +4065,7 @@ self.apply_widget(w,u,f,Some(i));
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
                             let mut upper = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:545 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:549 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.hexadecimal(min_width as usize, twos_complement, upper);
                         }
                         DragValueU64BuilderMethodId::UpdateWhileEditing => {
@@ -4064,7 +4086,7 @@ self.apply_widget(w,u,f,Some(i));
 // generating location: egui2_definition_d_codeblocks.go:22 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWidgetRust(...)
 self.apply_widget(w,u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:552 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:556 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r9_u64_push(i.value(), val);
                 }
             }
@@ -4078,7 +4100,7 @@ self.apply_widget(w,u,f,Some(i));
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:858 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:873 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().add_enabled_ui(enabled, |ui| {
@@ -5752,7 +5774,7 @@ self.apply_widget(w,u,f,Some(i));
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1088 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1124 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Grid::new(i);
                 // methods
                 loop {
@@ -5765,7 +5787,7 @@ egui::Grid::new(i);
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match GridBuilderMethodId::NumColumns");
                             let mut val = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_blocks.go:1076 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                            // generating location: egui2_definition_d_blocks.go:1112 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
                             w = w.num_columns(val as usize);
                         }
                         GridBuilderMethodId::Striped => {
@@ -5796,7 +5818,7 @@ egui::Grid::new(i);
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match GridBuilderMethodId::StartRow");
                             let mut val = self.io.read_plain_u64()?;
-                            // generating location: egui2_definition_d_blocks.go:1081 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                            // generating location: egui2_definition_d_blocks.go:1117 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
                             w = w.start_row(val as usize);
                         }
                     }
@@ -5805,11 +5827,13 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1066 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1100 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
-                    w.show(u.as_mut().unwrap(), |ui| {
-                        let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                    imzero2_egui::style::row::with_own_height(u.as_mut().unwrap(), |ui| {
+                        w.show(ui, |ui| {
+                            let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        });
                     });
                 } else {
                     self.interpret_outer(c, &mut None)?;
@@ -5824,7 +5848,7 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:803 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:818 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().group(|ui| {
@@ -5857,11 +5881,13 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:602 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:609 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
-                    u.as_mut().unwrap().horizontal(|ui| {
-                        let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                    imzero2_egui::style::row::with_control_height(u.as_mut().unwrap(), |ui| {
+                        ui.horizontal(|ui| {
+                            let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        });
                     });
                 } else {
                     self.interpret_outer(c, &mut None)?;
@@ -5876,7 +5902,7 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:636 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:646 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().horizontal_centered(|ui| {
@@ -5895,21 +5921,22 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:620 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:629 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
-                    let ui = u.as_mut().unwrap();
-                    let initial = egui::vec2(
-                        ui.available_size_before_wrap().x,
-                        ui.spacing().interact_size.y,
-                    );
-                    ui.allocate_ui_with_layout(
-                        initial,
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            let _ = self.interpret_outer_logged(c, &mut Some(ui));
-                        },
-                    );
+                    imzero2_egui::style::row::with_control_height(u.as_mut().unwrap(), |ui| {
+                        let initial = egui::vec2(
+                            ui.available_size_before_wrap().x,
+                            ui.spacing().interact_size.y,
+                        );
+                        ui.allocate_ui_with_layout(
+                            initial,
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                            },
+                        );
+                    });
                 } else {
                     self.interpret_outer(c, &mut None)?;
                 }
@@ -5923,7 +5950,7 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:650 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:660 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().horizontal_top(|ui| {
@@ -5942,11 +5969,13 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:664 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:674 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
-                    u.as_mut().unwrap().horizontal_wrapped(|ui| {
-                        let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                    imzero2_egui::style::row::with_control_height(u.as_mut().unwrap(), |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        });
                     });
                 } else {
                     self.interpret_outer(c, &mut None)?;
@@ -5962,7 +5991,7 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1109 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1145 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -5987,7 +6016,7 @@ egui::Grid::new(i);
                 // arguments
                 // construct
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1242 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1278 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let mut tip_blocks = self.io.read_deferred_block_map_u32()?;
@@ -6175,7 +6204,7 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:830 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:845 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().indent(i, |ui| {
@@ -6527,7 +6556,7 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:871 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:886 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     w.ui(u.as_mut().unwrap(), |ui| {
@@ -6558,11 +6587,13 @@ egui::Grid::new(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:884 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:899 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let retr = u.as_mut().unwrap().menu_button(atoms, |ui| {
-                        let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        super::menu::menu_body(ui, |ui| {
+                            let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        });
                     });
                     if retr.inner.is_none() {
                         self.interpret_outer(c, &mut None)?;
@@ -7825,7 +7856,7 @@ egui::Modal::new(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1022 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1052 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::bottom(i);
                 // methods
                 loop {
@@ -7846,6 +7877,12 @@ egui::Panel::bottom(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelBottomBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PanelBottomBuilderMethodId::MaxSize");
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelBottomBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match PanelBottomBuilderMethodId::ExactSize");
@@ -7858,7 +7895,7 @@ egui::Panel::bottom(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1023 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1053 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -7867,9 +7904,16 @@ egui::Panel::bottom(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -7884,7 +7928,7 @@ egui::Panel::bottom(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1022 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1052 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::bottom(i);
                 // methods
                 loop {
@@ -7910,6 +7954,14 @@ egui::Panel::bottom(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelBottomInsideBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!(
+                                "match PanelBottomInsideBuilderMethodId::MaxSize"
+                            );
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelBottomInsideBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!(
@@ -7924,7 +7976,7 @@ egui::Panel::bottom(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1023 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1053 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -7933,9 +7985,16 @@ egui::Panel::bottom(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -7954,10 +8013,16 @@ egui::Panel::bottom(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1058 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1092 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     w.show(u.as_mut().unwrap(), |ui| {
+                        super::a11y::mark_area(
+                            ui.ctx(),
+                            ui.unique_id(),
+                            egui::accesskit::Role::Main,
+                            ui.max_rect(),
+                        );
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
                 } else {
@@ -7975,10 +8040,16 @@ egui::Panel::bottom(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1058 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1092 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     w.show(u.as_mut().unwrap(), |ui| {
+                        super::a11y::mark_area(
+                            ui.ctx(),
+                            ui.unique_id(),
+                            egui::accesskit::Role::Main,
+                            ui.max_rect(),
+                        );
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
                 } else {
@@ -7992,7 +8063,7 @@ egui::Panel::bottom(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1036 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1070 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::left(i);
                 // methods
                 loop {
@@ -8013,6 +8084,12 @@ egui::Panel::left(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelLeftBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PanelLeftBuilderMethodId::MaxSize");
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelLeftBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match PanelLeftBuilderMethodId::ExactSize");
@@ -8025,7 +8102,7 @@ egui::Panel::left(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1037 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1071 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -8034,9 +8111,16 @@ egui::Panel::left(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -8051,7 +8135,7 @@ egui::Panel::left(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1036 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1070 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::left(i);
                 // methods
                 loop {
@@ -8076,6 +8160,12 @@ egui::Panel::left(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelLeftInsideBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PanelLeftInsideBuilderMethodId::MaxSize");
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelLeftInsideBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!(
@@ -8090,7 +8180,7 @@ egui::Panel::left(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1037 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1071 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -8099,9 +8189,16 @@ egui::Panel::left(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -8116,7 +8213,7 @@ egui::Panel::left(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1043 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1077 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::right(i);
                 // methods
                 loop {
@@ -8137,6 +8234,12 @@ egui::Panel::right(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelRightBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PanelRightBuilderMethodId::MaxSize");
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelRightBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match PanelRightBuilderMethodId::ExactSize");
@@ -8149,7 +8252,7 @@ egui::Panel::right(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1044 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1078 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -8158,9 +8261,16 @@ egui::Panel::right(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -8175,7 +8285,7 @@ egui::Panel::right(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1043 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1077 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::right(i);
                 // methods
                 loop {
@@ -8200,6 +8310,14 @@ egui::Panel::right(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelRightInsideBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!(
+                                "match PanelRightInsideBuilderMethodId::MaxSize"
+                            );
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelRightInsideBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!(
@@ -8214,7 +8332,7 @@ egui::Panel::right(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1044 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1078 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -8223,9 +8341,16 @@ egui::Panel::right(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -8240,7 +8365,7 @@ egui::Panel::right(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1015 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1045 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::top(i);
                 // methods
                 loop {
@@ -8261,6 +8386,12 @@ egui::Panel::top(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelTopBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PanelTopBuilderMethodId::MaxSize");
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelTopBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match PanelTopBuilderMethodId::ExactSize");
@@ -8273,7 +8404,7 @@ egui::Panel::top(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1016 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1046 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -8282,9 +8413,16 @@ egui::Panel::top(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -8299,7 +8437,7 @@ egui::Panel::top(i);
                 let i = self.read_id()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_blocks.go:1015 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                let mut w = // generating location: egui2_definition_d_blocks.go:1045 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 egui::Panel::top(i);
                 // methods
                 loop {
@@ -8324,6 +8462,12 @@ egui::Panel::top(i);
                             let mut val = self.io.read_plain_f32()?;
                             w = w.default_size(val);
                         }
+                        PanelTopInsideBuilderMethodId::MaxSize => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match PanelTopInsideBuilderMethodId::MaxSize");
+                            let mut val = self.io.read_plain_f32()?;
+                            w = w.max_size(val);
+                        }
                         PanelTopInsideBuilderMethodId::ExactSize => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!(
@@ -8338,7 +8482,7 @@ egui::Panel::top(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1016 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1046 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -8347,9 +8491,16 @@ egui::Panel::top(i);
                     } else {
                         None
                     };
-                    w.show(ui, |ui| {
+                    let shown = w.show(ui, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        ui.unique_id()
                     });
+                    super::a11y::mark_area(
+                        ui.ctx(),
+                        shown.inner,
+                        egui::accesskit::Role::Pane,
+                        shown.response.rect,
+                    );
                     if let Some(state) = kept {
                         ui.ctx().data_mut(|d| d.insert_persisted(i, state));
                     }
@@ -8410,7 +8561,7 @@ egui::Panel::top(i);
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match ProgressBarBuilderMethodId::Animate");
                             let mut enabled = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:656 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:660 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.animate(enabled && !self.animation_freeze);
                         }
                         ProgressBarBuilderMethodId::ShowPercentage => {
@@ -8442,7 +8593,7 @@ egui::Panel::top(i);
                                 "match ProgressBarBuilderMethodId::CornerRadius"
                             );
                             let mut radius = self.io.read_plain_u8()?;
-                            // generating location: egui2_definition_d_widgets.go:660 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:664 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.corner_radius(radius);
                         }
                         ProgressBarBuilderMethodId::Fill => {
@@ -8460,7 +8611,7 @@ egui::Panel::top(i);
 
                                 self.r11_color32
                             };
-                            // generating location: egui2_definition_d_widgets.go:661 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:665 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fill(col);
                         }
                     }
@@ -8482,7 +8633,7 @@ egui::Panel::top(i);
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:844 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:859 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().push_id(i, |ui| {
@@ -8521,7 +8672,7 @@ egui::Panel::top(i);
 // generating location: egui2_definition_d_codeblocks.go:22 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWidgetRust(...)
 self.apply_widget(w,u,f,Some(i));
                 if resp.is_some() && resp.unwrap().clicked() {
-                    // generating location: egui2_definition_d_widgets.go:595 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:599 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r10_push(i.value(), true);
                 }
             }
@@ -8619,7 +8770,7 @@ self.apply_widget(w,u,f,Some(i));
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:816 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:831 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().scope(|ui| {
@@ -9067,21 +9218,21 @@ self.apply_widget(w,u,f,Some(i));
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderF64BuilderMethodId::MinDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:512 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:516 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.min_decimals(digits as usize);
                         }
                         SliderF64BuilderMethodId::MaxDecimals => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderF64BuilderMethodId::MaxDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:513 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:517 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.max_decimals(digits as usize);
                         }
                         SliderF64BuilderMethodId::FixedDecimals => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderF64BuilderMethodId::FixedDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:514 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:518 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fixed_decimals(digits as usize);
                         }
                         SliderF64BuilderMethodId::TrailingFill => {
@@ -9095,7 +9246,7 @@ self.apply_widget(w,u,f,Some(i));
                             puffin::profile_scope!("match SliderF64BuilderMethodId::Binary");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:516 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:520 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.binary(min_width as usize, twos_complement);
                         }
                         SliderF64BuilderMethodId::Octal => {
@@ -9103,7 +9254,7 @@ self.apply_widget(w,u,f,Some(i));
                             puffin::profile_scope!("match SliderF64BuilderMethodId::Octal");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:517 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:521 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.octal(min_width as usize, twos_complement);
                         }
                         SliderF64BuilderMethodId::Hexadecimal => {
@@ -9112,7 +9263,7 @@ self.apply_widget(w,u,f,Some(i));
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
                             let mut upper = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:518 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:522 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.hexadecimal(min_width as usize, twos_complement, upper);
                         }
                         SliderF64BuilderMethodId::Integer => {
@@ -9138,7 +9289,7 @@ self.apply_widget(w,u,f,Some(i));
 // generating location: egui2_definition_d_codeblocks.go:35 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWrappedWidgetRustOnEvent(...)
 self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:529 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:533 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r9_f64_push(i.value(), val);
                 }
             }
@@ -9227,21 +9378,21 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderI64BuilderMethodId::MinDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:512 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:516 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.min_decimals(digits as usize);
                         }
                         SliderI64BuilderMethodId::MaxDecimals => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderI64BuilderMethodId::MaxDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:513 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:517 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.max_decimals(digits as usize);
                         }
                         SliderI64BuilderMethodId::FixedDecimals => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderI64BuilderMethodId::FixedDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:514 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:518 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fixed_decimals(digits as usize);
                         }
                         SliderI64BuilderMethodId::TrailingFill => {
@@ -9255,7 +9406,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             puffin::profile_scope!("match SliderI64BuilderMethodId::Binary");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:516 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:520 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.binary(min_width as usize, twos_complement);
                         }
                         SliderI64BuilderMethodId::Octal => {
@@ -9263,7 +9414,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             puffin::profile_scope!("match SliderI64BuilderMethodId::Octal");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:517 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:521 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.octal(min_width as usize, twos_complement);
                         }
                         SliderI64BuilderMethodId::Hexadecimal => {
@@ -9272,7 +9423,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
                             let mut upper = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:518 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:522 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.hexadecimal(min_width as usize, twos_complement, upper);
                         }
                         SliderI64BuilderMethodId::Integer => {
@@ -9298,7 +9449,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
 // generating location: egui2_definition_d_codeblocks.go:35 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWrappedWidgetRustOnEvent(...)
 self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:529 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:533 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r9_i64_push(i.value(), val);
                 }
             }
@@ -9387,21 +9538,21 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderU64BuilderMethodId::MinDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:512 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:516 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.min_decimals(digits as usize);
                         }
                         SliderU64BuilderMethodId::MaxDecimals => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderU64BuilderMethodId::MaxDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:513 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:517 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.max_decimals(digits as usize);
                         }
                         SliderU64BuilderMethodId::FixedDecimals => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match SliderU64BuilderMethodId::FixedDecimals");
                             let mut digits = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:514 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:518 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.fixed_decimals(digits as usize);
                         }
                         SliderU64BuilderMethodId::TrailingFill => {
@@ -9415,7 +9566,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             puffin::profile_scope!("match SliderU64BuilderMethodId::Binary");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:516 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:520 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.binary(min_width as usize, twos_complement);
                         }
                         SliderU64BuilderMethodId::Octal => {
@@ -9423,7 +9574,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             puffin::profile_scope!("match SliderU64BuilderMethodId::Octal");
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:517 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:521 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.octal(min_width as usize, twos_complement);
                         }
                         SliderU64BuilderMethodId::Hexadecimal => {
@@ -9432,7 +9583,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                             let mut min_width = self.io.read_plain_u32()?;
                             let mut twos_complement = self.io.read_plain_b()?;
                             let mut upper = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:518 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:522 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.hexadecimal(min_width as usize, twos_complement, upper);
                         }
                         SliderU64BuilderMethodId::Integer => {
@@ -9458,7 +9609,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
 // generating location: egui2_definition_d_codeblocks.go:35 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.applyCodeWrappedWidgetRustOnEvent(...)
 self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                 if resp.is_some() && resp.unwrap().changed() {
-                    // generating location: egui2_definition_d_widgets.go:529 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                    // generating location: egui2_definition_d_widgets.go:533 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                     self.r9_u64_push(i.value(), val);
                 }
             }
@@ -9913,7 +10064,7 @@ self.apply_widget(imzero2_egui::style::slider::IdsSlider(w),u,f,Some(i));
                 let mut multiline = self.io.read_plain_b()?;
                 // construct
 
-                let mut w = // generating location: egui2_definition_d_widgets.go:840 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                let mut w = // generating location: egui2_definition_d_widgets.go:844 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
 if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdit::singleline(&mut text).id(i) };
                 let mut te_lock_tab = false;
                 // methods
@@ -9932,7 +10083,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match TextEditBuilderMethodId::Frame");
                             let mut frame = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:689 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:693 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             if !frame {
                                 w = w.frame(egui::Frame::NONE);
                             }
@@ -9971,7 +10122,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match TextEditBuilderMethodId::DesiredRows");
                             let mut rows = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:704 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:708 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.desired_rows(rows as usize);
                         }
                         TextEditBuilderMethodId::LockFocus => {
@@ -9996,7 +10147,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match TextEditBuilderMethodId::CharLimit");
                             let mut chars = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:712 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:716 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w = w.char_limit(chars as usize);
                         }
                         TextEditBuilderMethodId::InsertAtCursor => {
@@ -10089,7 +10240,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_widgets.go:848 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                // generating location: egui2_definition_d_widgets.go:852 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                 // ADR-0130: builder methods stashed an evaluated CodeViewJob on
                 // self.text_edit_pending_highlight, the L3 overlay list on
                 // self.text_edit_pending_styled, and the no-wrap switch on
@@ -10307,7 +10458,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             let mut label = self.io.read_plain_s()?;
                             let mut from_sql = self.io.read_plain_s()?;
                             let mut to_sql = self.io.read_plain_s()?;
-                            // generating location: egui2_definition_d_widgets.go:1085 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1089 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.presets.push(crate::imzero2::time_range_picker::PresetEntry {
                                 label,
                                 from_sql,
@@ -10318,7 +10469,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match TimeRangePickerBuilderMethodId::Tz");
                             let mut zone = self.io.read_plain_s()?;
-                            // generating location: egui2_definition_d_widgets.go:1086 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1090 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.tz = Some(zone);
                         }
                         TimeRangePickerBuilderMethodId::RefreshInterval => {
@@ -10327,7 +10478,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                                 "match TimeRangePickerBuilderMethodId::RefreshInterval"
                             );
                             let mut interval_ms = self.io.read_plain_u32()?;
-                            // generating location: egui2_definition_d_widgets.go:1087 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1091 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.refresh_interval_ms = Some(interval_ms);
                         }
                         TimeRangePickerBuilderMethodId::EvaluatedBounds => {
@@ -10337,7 +10488,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             );
                             let mut from_ms = self.io.read_plain_i64()?;
                             let mut to_ms = self.io.read_plain_i64()?;
-                            // generating location: egui2_definition_d_widgets.go:1096 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                            // generating location: egui2_definition_d_widgets.go:1100 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                             w.evaluated_from_ms = Some(from_ms);
                             w.evaluated_to_ms = Some(to_ms);
                         }
@@ -10347,7 +10498,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_widgets.go:1101 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
+                // generating location: egui2_definition_d_widgets.go:1105 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
                 self.apply_time_range_picker(w, u, f, i, from_initial, to_initial);
             }
             FuncProcId::TintedScope => {
@@ -10404,7 +10555,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:761 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:776 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -10752,10 +10903,13 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:937 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:954 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().with_layout(layout, |ui| {
+                        if layout.is_vertical() {
+                            imzero2_egui::style::row::leave_row(ui);
+                        }
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
                 } else {
@@ -10771,10 +10925,11 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:677 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:689 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().vertical(|ui| {
+                        imzero2_egui::style::row::leave_row(ui);
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
                 } else {
@@ -10790,10 +10945,11 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:690 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:703 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().vertical_centered(|ui| {
+                        imzero2_egui::style::row::leave_row(ui);
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
                 } else {
@@ -10809,10 +10965,11 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                     self.end_consume_message()?;
                 }
                 // apply
-                // generating location: egui2_definition_d_blocks.go:703 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:717 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     u.as_mut().unwrap().vertical_centered_justified(|ui| {
+                        imzero2_egui::style::row::leave_row(ui);
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
                 } else {
@@ -10849,7 +11006,7 @@ if multiline { egui::TextEdit::multiline(&mut text).id(i) } else { egui::TextEdi
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match WidgetTextBuilderMethodId::Text");
                             let mut val = self.io.read_plain_s()?;
-                            // generating location: egui2_definition_d_evaluated.go:131 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEvaluated(...)
+                            // generating location: egui2_definition_d_evaluated.go:136 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEvaluated(...)
                             self.r1_widget_text = egui::WidgetText::Text(val);
                         }
                     }

@@ -24,7 +24,7 @@ status: draft
 | AnimateBoolWithTime | Procedural | No | 3 | 0 | - | - |
 | AnimateValueWithTime | Procedural | No | 3 | 0 | - | - |
 | Announce | Procedural | No | 2 | 0 | - | - |
-| Atoms | BuilderFactory | No | 0 | 0 | 21 | Retained |
+| Atoms | BuilderFactory | No | 0 | 0 | 22 | Retained |
 | Button | BuilderFactory | Yes | 0 | 1 | 13 | Immediate, Retained |
 | CaptureReplay | Procedural | No | 9 | 0 | - | - |
 | CaptureUiAvailableRect | Procedural | No | 1 | 0 | - | - |
@@ -144,16 +144,16 @@ status: draft
 | PaintSenseRegion | BuilderFactory | Yes | 4 | 0 | 0 | Immediate |
 | PaintText | BuilderFactory | No | 7 | 0 | 2 | Immediate |
 | PaintTriangles | BuilderFactory | No | 3 | 0 | 1 | Immediate |
-| PanelBottom | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelBottomInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
+| PanelBottom | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelBottomInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
 | PanelCentral | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | PanelCentralInside | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
-| PanelLeft | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelLeftInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelRight | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelRightInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelTop | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelTopInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
+| PanelLeft | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelLeftInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelRight | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelRightInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelTop | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelTopInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
 | Passthrough | Procedural | Yes | 1 | 0 | - | - |
 | PrepareNextFrame | Procedural | No | 0 | 0 | - | - |
 | ProgressBar | BuilderFactory | No | 1 | 0 | 7 | Immediate, Retained |
@@ -325,6 +325,7 @@ Block
 - **SmallRaised**()
 - **Raised**()
 - **TextStyleName**(name: s)
+- **ShrinkLast**()
 
 #### Return Type
 
@@ -1979,6 +1980,7 @@ PaintCmd
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -1997,6 +1999,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2039,6 +2042,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2057,6 +2061,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2075,6 +2080,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2093,6 +2099,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2111,6 +2118,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2129,6 +2137,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type

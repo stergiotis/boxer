@@ -449,7 +449,11 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				// where Wrap would fold its label into what is left of this
 				// one, down to a letter a line.
 				BeginMethod("extend").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Extend);\n")).EndMethod().
-				BeginMethod("selected").Arg("selected", ctabb.B).EndMethod().
+				// A selected button is framed at rest whatever its kind and
+				// frameWhenInactive say, or its selection would show only on
+				// hover (style::button::IdsButton).
+				BeginMethod("selected").Arg("selected", ctabb.B).
+				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.selected(selected);\nids_selected = selected;\n")).EndMethod().
 				BeginMethod("frameWhenInactive").Arg("val", ctabb.B).
 				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.frame_when_inactive(val);\nframe_at_rest = val;\n")).EndMethod().
 				// ReserveFrame: a button that draws no frame at rest
@@ -478,10 +482,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				BeginMethod("hoverText").Arg("text", ctabb.S).
 				CodeClientRust(rustClientCode("hover_text = Some(text);\n")).EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\n")).
+			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\nlet mut ids_selected = false;\n")).
 			// Added through the design system's wrapper, which colours the
 			// button by its kind and adds the secondary kind unchanged.
-			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) && let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n")).
+			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve,ids_selected),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) && let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n")).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
 			WithReturnType(structButton()).

@@ -209,7 +209,7 @@ pub enum FuncProcId {
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x3365af50ce47db37;
+pub const IDL_FINGERPRINT: u64 = 0x2aa4ccdb5214a6f0;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -259,6 +259,7 @@ pub enum AtomsBuilderMethodId {
     SmallRaised = 19,
     Raised = 20,
     TextStyleName = 21,
+    ShrinkLast = 22,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -902,7 +903,8 @@ pub enum PanelBottomBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -911,7 +913,8 @@ pub enum PanelBottomInsideBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -932,7 +935,8 @@ pub enum PanelLeftBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -941,7 +945,8 @@ pub enum PanelLeftInsideBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -950,7 +955,8 @@ pub enum PanelRightBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -959,7 +965,8 @@ pub enum PanelRightInsideBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -968,7 +975,8 @@ pub enum PanelTopBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -977,7 +985,8 @@ pub enum PanelTopInsideBuilderMethodId {
     Build = 0,
     Resizable = 1,
     DefaultSize = 2,
-    ExactSize = 3,
+    MaxSize = 3,
+    ExactSize = 4,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

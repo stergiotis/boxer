@@ -245,6 +245,13 @@ func (inst AtomsFluid) textStyleName(name string) AtomsFluid {
 	return inst
 }
 
+func (inst AtomsFluid) ShrinkLast() AtomsFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(AtomsMethodIdShrinkLast))
+
+	return inst
+}
+
 func (inst AtomsFluid) Keep() typed.RetainedFffiHolderTyped[AtomsS] {
 	r := inst.r
 	r.WriteOpCode(uint32(AtomsMethodIdBuild))
@@ -2764,6 +2771,14 @@ func (inst PanelBottomFluid) DefaultSize(val float32) PanelBottomFluid {
 	return inst
 }
 
+func (inst PanelBottomFluid) MaxSize(val float32) PanelBottomFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelBottomMethodIdMaxSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
 func (inst PanelBottomFluid) ExactSize(val float32) PanelBottomFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelBottomMethodIdExactSize))
@@ -2804,6 +2819,14 @@ func (inst PanelBottomInsideFluid) Resizable(val bool) PanelBottomInsideFluid {
 func (inst PanelBottomInsideFluid) DefaultSize(val float32) PanelBottomInsideFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelBottomInsideMethodIdDefaultSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
+func (inst PanelBottomInsideFluid) MaxSize(val float32) PanelBottomInsideFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelBottomInsideMethodIdMaxSize))
 	r.WriteFloat32(val)
 
 	return inst
@@ -2892,6 +2915,14 @@ func (inst PanelLeftFluid) DefaultSize(val float32) PanelLeftFluid {
 	return inst
 }
 
+func (inst PanelLeftFluid) MaxSize(val float32) PanelLeftFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelLeftMethodIdMaxSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
 func (inst PanelLeftFluid) ExactSize(val float32) PanelLeftFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelLeftMethodIdExactSize))
@@ -2932,6 +2963,14 @@ func (inst PanelLeftInsideFluid) Resizable(val bool) PanelLeftInsideFluid {
 func (inst PanelLeftInsideFluid) DefaultSize(val float32) PanelLeftInsideFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelLeftInsideMethodIdDefaultSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
+func (inst PanelLeftInsideFluid) MaxSize(val float32) PanelLeftInsideFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelLeftInsideMethodIdMaxSize))
 	r.WriteFloat32(val)
 
 	return inst
@@ -2982,6 +3021,14 @@ func (inst PanelRightFluid) DefaultSize(val float32) PanelRightFluid {
 	return inst
 }
 
+func (inst PanelRightFluid) MaxSize(val float32) PanelRightFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelRightMethodIdMaxSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
 func (inst PanelRightFluid) ExactSize(val float32) PanelRightFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelRightMethodIdExactSize))
@@ -3022,6 +3069,14 @@ func (inst PanelRightInsideFluid) Resizable(val bool) PanelRightInsideFluid {
 func (inst PanelRightInsideFluid) DefaultSize(val float32) PanelRightInsideFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelRightInsideMethodIdDefaultSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
+func (inst PanelRightInsideFluid) MaxSize(val float32) PanelRightInsideFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelRightInsideMethodIdMaxSize))
 	r.WriteFloat32(val)
 
 	return inst
@@ -3072,6 +3127,14 @@ func (inst PanelTopFluid) DefaultSize(val float32) PanelTopFluid {
 	return inst
 }
 
+func (inst PanelTopFluid) MaxSize(val float32) PanelTopFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelTopMethodIdMaxSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
 func (inst PanelTopFluid) ExactSize(val float32) PanelTopFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelTopMethodIdExactSize))
@@ -3112,6 +3175,14 @@ func (inst PanelTopInsideFluid) Resizable(val bool) PanelTopInsideFluid {
 func (inst PanelTopInsideFluid) DefaultSize(val float32) PanelTopInsideFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(PanelTopInsideMethodIdDefaultSize))
+	r.WriteFloat32(val)
+
+	return inst
+}
+
+func (inst PanelTopInsideFluid) MaxSize(val float32) PanelTopInsideFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(PanelTopInsideMethodIdMaxSize))
 	r.WriteFloat32(val)
 
 	return inst

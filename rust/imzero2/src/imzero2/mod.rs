@@ -41,6 +41,7 @@ pub mod interpreter;
 pub mod keep_place;
 pub mod keychord;
 pub mod keycodes;
+pub mod menu;
 #[cfg(any(feature = "headless", feature = "browser"))]
 pub mod meshlane;
 #[cfg(feature = "headless")]

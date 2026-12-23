@@ -208,7 +208,7 @@ const (
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x3365af50ce47db37
+const IdlFingerprint uint64 = 0x2aa4ccdb5214a6f0
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -233,6 +233,7 @@ const (
 	AtomsMethodIdSmallRaised        AtomsMethodIdE = 19
 	AtomsMethodIdRaised             AtomsMethodIdE = 20
 	AtomsMethodIdTextStyleName      AtomsMethodIdE = 21
+	AtomsMethodIdShrinkLast         AtomsMethodIdE = 22
 )
 
 const (
@@ -619,7 +620,8 @@ const (
 
 	PanelBottomMethodIdResizable   PanelBottomMethodIdE = 1
 	PanelBottomMethodIdDefaultSize PanelBottomMethodIdE = 2
-	PanelBottomMethodIdExactSize   PanelBottomMethodIdE = 3
+	PanelBottomMethodIdMaxSize     PanelBottomMethodIdE = 3
+	PanelBottomMethodIdExactSize   PanelBottomMethodIdE = 4
 )
 
 const (
@@ -627,7 +629,8 @@ const (
 
 	PanelBottomInsideMethodIdResizable   PanelBottomInsideMethodIdE = 1
 	PanelBottomInsideMethodIdDefaultSize PanelBottomInsideMethodIdE = 2
-	PanelBottomInsideMethodIdExactSize   PanelBottomInsideMethodIdE = 3
+	PanelBottomInsideMethodIdMaxSize     PanelBottomInsideMethodIdE = 3
+	PanelBottomInsideMethodIdExactSize   PanelBottomInsideMethodIdE = 4
 )
 
 const (
@@ -635,7 +638,8 @@ const (
 
 	PanelLeftMethodIdResizable   PanelLeftMethodIdE = 1
 	PanelLeftMethodIdDefaultSize PanelLeftMethodIdE = 2
-	PanelLeftMethodIdExactSize   PanelLeftMethodIdE = 3
+	PanelLeftMethodIdMaxSize     PanelLeftMethodIdE = 3
+	PanelLeftMethodIdExactSize   PanelLeftMethodIdE = 4
 )
 
 const (
@@ -643,7 +647,8 @@ const (
 
 	PanelLeftInsideMethodIdResizable   PanelLeftInsideMethodIdE = 1
 	PanelLeftInsideMethodIdDefaultSize PanelLeftInsideMethodIdE = 2
-	PanelLeftInsideMethodIdExactSize   PanelLeftInsideMethodIdE = 3
+	PanelLeftInsideMethodIdMaxSize     PanelLeftInsideMethodIdE = 3
+	PanelLeftInsideMethodIdExactSize   PanelLeftInsideMethodIdE = 4
 )
 
 const (
@@ -651,7 +656,8 @@ const (
 
 	PanelRightMethodIdResizable   PanelRightMethodIdE = 1
 	PanelRightMethodIdDefaultSize PanelRightMethodIdE = 2
-	PanelRightMethodIdExactSize   PanelRightMethodIdE = 3
+	PanelRightMethodIdMaxSize     PanelRightMethodIdE = 3
+	PanelRightMethodIdExactSize   PanelRightMethodIdE = 4
 )
 
 const (
@@ -659,7 +665,8 @@ const (
 
 	PanelRightInsideMethodIdResizable   PanelRightInsideMethodIdE = 1
 	PanelRightInsideMethodIdDefaultSize PanelRightInsideMethodIdE = 2
-	PanelRightInsideMethodIdExactSize   PanelRightInsideMethodIdE = 3
+	PanelRightInsideMethodIdMaxSize     PanelRightInsideMethodIdE = 3
+	PanelRightInsideMethodIdExactSize   PanelRightInsideMethodIdE = 4
 )
 
 const (
@@ -667,7 +674,8 @@ const (
 
 	PanelTopMethodIdResizable   PanelTopMethodIdE = 1
 	PanelTopMethodIdDefaultSize PanelTopMethodIdE = 2
-	PanelTopMethodIdExactSize   PanelTopMethodIdE = 3
+	PanelTopMethodIdMaxSize     PanelTopMethodIdE = 3
+	PanelTopMethodIdExactSize   PanelTopMethodIdE = 4
 )
 
 const (
@@ -675,7 +683,8 @@ const (
 
 	PanelTopInsideMethodIdResizable   PanelTopInsideMethodIdE = 1
 	PanelTopInsideMethodIdDefaultSize PanelTopInsideMethodIdE = 2
-	PanelTopInsideMethodIdExactSize   PanelTopInsideMethodIdE = 3
+	PanelTopInsideMethodIdMaxSize     PanelTopInsideMethodIdE = 3
+	PanelTopInsideMethodIdExactSize   PanelTopInsideMethodIdE = 4
 )
 
 const (

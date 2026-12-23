@@ -12,7 +12,14 @@
 //! The rail is a mark a reader has to find, so it takes a colour that clears
 //! WCAG 1.4.11's 3:1 against both fills. The override lasts for the slider's
 //! own `ui` call and is put back, so nothing drawn after it sees it.
+//!
+//! A slider is itself a row — rail, value box, text — and egui's own starts
+//! that row at `interact_size.y`, so the rail stood higher than the value
+//! box. It is laid out as every other row is (`style::row`). egui derives the
+//! handle's size from the same height: it gets as tall as the value box, and
+//! keeps the width it had.
 
+use egui::style::HandleShape;
 use egui::{Response, Slider, Ui, Widget};
 
 use super::tokens::palette_generated as p;
@@ -23,9 +30,22 @@ pub struct IdsSlider<'a>(pub Slider<'a>);
 impl Widget for IdsSlider<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let saved = ui.visuals().widgets.inactive.bg_fill;
+        let saved_fill = ui.visuals().selection.bg_fill;
         ui.visuals_mut().widgets.inactive.bg_fill = super::slider_rail();
-        let response = ui.add(self.0);
+        ui.visuals_mut().selection.bg_fill = super::slider_fill().unwrap_or(saved_fill);
+        let handle = ui.visuals().handle_shape;
+        let spacing = &ui.ctx().global_style().spacing;
+        let own = ui.text_style_height(&egui::TextStyle::Body).max(spacing.interact_size.y);
+        let response = super::row::with_control_height(ui, |ui| {
+            if let HandleShape::Rect { aspect_ratio } = handle {
+                let aspect_ratio = aspect_ratio * own / own.max(ui.spacing().interact_size.y);
+                ui.visuals_mut().handle_shape = HandleShape::Rect { aspect_ratio };
+            }
+            ui.add(self.0)
+        });
+        ui.visuals_mut().handle_shape = handle;
         ui.visuals_mut().widgets.inactive.bg_fill = saved;
+        ui.visuals_mut().selection.bg_fill = saved_fill;
         response
     }
 }
@@ -76,6 +96,32 @@ mod tests {
         let mut visuals = egui::Visuals::dark();
         super::super::tokens::apply_visuals(&mut visuals);
         assert!(contrast(visuals.widgets.inactive.bg_fill, visuals.window_fill) < 1.1);
+    }
+
+    /// The value box is a button's height and the rail is centred on it, in a
+    /// column as in a row; the handle is no wider than egui makes it.
+    #[test]
+    fn a_slider_is_one_row_with_its_value() {
+        let ctx = egui::Context::default();
+        super::super::apply_style_only(&ctx, super::super::tokens::Density::Standard);
+        let mut value = 0.4_f32;
+        let mut heights = (0.0, 0.0, 0.0);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let button = ui.button("50").rect.height();
+            let before = ui.visuals().handle_shape;
+            let slider = ui.add(IdsSlider(Slider::new(&mut value, 0.0..=1.0)));
+            assert_eq!(before, ui.visuals().handle_shape);
+            let row = ui.min_rect().max.y - slider.rect.min.y;
+            heights = (button, slider.rect.height(), row);
+        })
+        .textures_delta
+        .clear();
+        let (button, slider, row) = heights;
+        assert!(
+            (slider - button).abs() < 0.5,
+            "slider {slider}, button {button}"
+        );
+        assert!((row - button).abs() < 0.5, "row {row}, button {button}");
     }
 
     #[test]
