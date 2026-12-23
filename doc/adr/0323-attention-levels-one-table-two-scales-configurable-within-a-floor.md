@@ -283,6 +283,15 @@ in plain words, tool calls by what they do.
 `item.expired` is a host kind on the attention scale, a highlight by default
 ([ADR-0431](./0431-one-card-at-a-time-by-presence.md) §SD11).
 
+### 2026-12-22 — App-declared attention-scale kinds and untrusted notices
+
+[ADR-0434](./0434-app-declared-attention-kinds-and-untrusted-notices.md)
+(proposed) extends the attention-scale vocabulary through
+`RegisterAppKind`, restricted strictly to `ScaleAttention` so no app can place
+events on `ScaleWaiting`, exposes registered app kinds in the host settings
+grid (`GridRows`), and adds `Notice.Untrusted` for notices carrying external
+text.
+
 ## References
 
 - [Juggling — one operator, many streams](../adr-background-work/juggling-many-agent-streams.md)
