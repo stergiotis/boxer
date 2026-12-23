@@ -391,10 +391,19 @@ window three times as wide: choose a smaller surface size (J7).
 **V3 — Nothing is clipped at the surface size, and nothing at the
 smallest size the app claims to support.** Labels, tab strips and the
 status line fit; data that must be cut carries the full text in a
-tooltip. Run the layout matrix (§6, E4) before calling a screen done.
+tooltip. A window is laid out for 900 points of width, the playground for
+1000. Run the layout matrix (§6, E4) before calling a screen done.
 
 **V4 — Selection on one side, its detail on the other, and the detail
-follows.** The empty detail says what to select (J5).
+follows.** The empty detail says what to select (J5). One row is
+highlighted, the one the detail describes and Enter acts on. The highlight
+encloses everything the row says, at every density.
+
+- Don't: light every row that stands for the selected thing. An item listed
+  under two headings has two rows; the highlight and the arrow keys stay on
+  the one that was chosen.
+- The layout checks do not see a painted highlight. Look at a capture with a
+  row selected.
 
 **V5 — A picture that cannot be read says so and offers a way in.** A
 graph past the size where labels fit states its count and offers a
@@ -483,6 +492,7 @@ unverified number.
 - [ ] The figure is the largest thing and its share is stated; no pane
       holds a sentence in a sixth of the window (V1, V2); nothing clipped
       or cut across the layout matrix (V3, E4)
+- [ ] One row is highlighted, and the highlight encloses its text (V4)
 - [ ] A scene per top task, by widget name, with an assertion (E2)
 - [ ] Tested with a person of the role, or the overview says it was not
       (E5)

@@ -177,9 +177,14 @@ func selectedTopicNames(f topicFilterT) (names []string) {
 }
 
 // selectAppRow moves the cursor to id's row in the current list and selects
-// it; false when the list does not hold it.
+// it; false when the list does not hold it. An app filed under several topics
+// has a row under each: a cursor that is on one of them stays there.
 func (inst *Inst) selectAppRow(id app.AppIdT) (ok bool) {
 	rows := inst.buildRows(inst.visibleManifests())
+	if i := inst.cursor; i >= 0 && i < len(rows) && rows[i].heading == "" && rows[i].m.Id == id {
+		inst.selected = id
+		return true
+	}
 	for i := range rows {
 		if rows[i].heading == "" && rows[i].m.Id == id {
 			inst.cursor = i
@@ -373,8 +378,10 @@ func (inst *Inst) setFilterGesture(f filterT) {
 	gestureOr(inst, opSetFilter, filterArgs(f), func() { inst.applyFilter(f) })
 }
 
-// selectGesture moves the cursor to row as the person's gesture; the direct
-// path is the cursor write the click or key made.
+// selectGesture moves the cursor to row as the person's gesture. The cursor is
+// written here on either path, since the operation names the app and not which
+// of its rows was meant.
 func (inst *Inst) selectGesture(id app.AppIdT, row int) {
-	gestureOr(inst, opShowApp, ShowAppArgs{AppId: string(id)}, func() { inst.cursor = row })
+	inst.cursor = row
+	gestureOr(inst, opShowApp, ShowAppArgs{AppId: string(id)}, func() {})
 }

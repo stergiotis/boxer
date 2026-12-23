@@ -290,7 +290,8 @@ func (inst *Inst) paddedCell(ids *c.WidgetIdStack, rowIdx int, body func()) {
 // an open. Non-selectable labels take neither, and the band's
 // HoverCursorPointer reaches the whole row.
 func (inst *Inst) renderAppRow(ids *c.WidgetIdStack, et c.EndETableFluid, rowIdx int, m app.Manifest, isOpen bool, isCursor bool) {
-	selected := m.Id == inst.selected || isCursor
+	// The cursor's row alone: an app filed under two topics has two rows.
+	selected := isCursor
 	fill, stroke, strokeW := clearFill, clearFill, float32(0)
 	if selected {
 		fill, stroke, strokeW = selectionFill, selectionStroke, rowStrokeW
@@ -325,7 +326,9 @@ func (inst *Inst) renderAppRow(ids *c.WidgetIdStack, et c.EndETableFluid, rowIdx
 	et.BeginCells(uint64(rowIdx), 0)
 	inst.paddedCell(ids, rowIdx, func() {
 		for range c.Vertical().KeepIter() {
-			for range c.Horizontal().KeepIter() {
+			// Not Horizontal: that line would start at a button's height, and
+			// rowHeight has room for a line of text.
+			for range c.HorizontalTop().KeepIter() {
 				if m.Icon != "" {
 					c.Label(m.Icon).Selectable(false).Send()
 				}

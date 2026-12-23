@@ -128,6 +128,27 @@ func TestShowAppSelectsARowTheListHolds(t *testing.T) {
 	assert.Equal(t, View{Kinds: []string{"app"}, Selected: fixTop, Rows: 3, Total: 3, Controller: true}, v)
 }
 
+// An app filed under two topics has two rows. Choosing the second stays on it:
+// taken back to the first, the arrow keys could never pass the second.
+func TestTheCursorStaysOnTheRowThatWasChosen(t *testing.T) {
+	w := opsFixture(t)
+	w.claimController()
+	rows := w.inst.buildRows(w.inst.visibleManifests())
+	var at []int
+	for i, r := range rows {
+		if r.heading == "" && r.m.Id == fixPlay {
+			at = append(at, i)
+		}
+	}
+	require.Len(t, at, 2)
+	for _, i := range []int{at[1], at[0]} {
+		w.inst.selectGesture(fixPlay, i)
+		require.NoError(t, command(t, w, opShowApp, ShowAppArgs{AppId: fixPlay}))
+		assert.Equal(t, i, w.inst.cursor)
+		assert.Equal(t, app.AppIdT(fixPlay), w.inst.selected)
+	}
+}
+
 func TestOnlyTheControllerWrites(t *testing.T) {
 	w := opsFixture(t)
 	other := NewApp(w.inst).(*launcherApp)
