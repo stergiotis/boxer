@@ -68,3 +68,27 @@ func TestTheHostsControlsLeadTheRow(t *testing.T) {
 	sc.Render(sceneW, steps)
 	assert.Zero(t, drawn, "the one-line form has no such row")
 }
+
+// With nothing at the position the playhead and the time are left out; a
+// click still says where it landed, and a drag shows the playhead it moves.
+func TestAnUnplacedStripHasNoPlayhead(t *testing.T) {
+	s := newScene(t, stepsAt(0, 1, 2, 3, 4), Options{Unplaced: true})
+	assert.False(t, s.sc.placed())
+	assert.Empty(t, s.sc.timeText)
+	assert.Equal(t, "No time picked", s.sc.readout(s.steps))
+	assert.Equal(t, "No time picked", s.sc.compactReadout(s.steps))
+
+	ev := s.frame(c.PrimaryClickedResponseFlags, s.x(3), onBodyY, s.x(3), onBodyY)
+	assert.True(t, ev.Settled)
+	assert.Equal(t, 3, ev.Step)
+	assert.Empty(t, s.sc.timeText, "the host has not placed it")
+
+	s.frame(c.DragStartedResponseFlags|c.DraggedResponseFlags, s.x(1), onBodyY, s.x(1), onBodyY)
+	assert.True(t, s.sc.placed(), "the playhead is under the pointer")
+	s.frame(c.DragStoppedResponseFlags, s.x(1), onBodyY, s.x(1), onBodyY)
+	assert.False(t, s.sc.placed())
+
+	s.sc.Opts.Unplaced = false
+	s.frame(0, 0, 0, 0, 0)
+	assert.NotEmpty(t, s.sc.timeText)
+}

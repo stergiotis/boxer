@@ -93,6 +93,13 @@ type Options struct {
 	// trail's rows, several to a bucket. It runs inside a wrapping row, under
 	// the strip's id scope. The compact form does not draw it.
 	Controls func()
+	// Unplaced says nothing stands at the position, for a host whose
+	// playhead is something a person picks and has not: the playhead and its
+	// time are left out, except while it is being dragged, and the time field
+	// is empty. The gestures work as before and move [Transport.Pos]; the
+	// host sets this anew each frame. A clock time typed then is on the last
+	// step's day.
+	Unplaced bool
 }
 
 // PartE names the controls around the strip, one bit each, for
@@ -302,6 +309,11 @@ func (inst *Scrubber) RenderFillWidth(steps []Step, fallbackW float32) (ev Event
 		w = fallbackW
 	}
 	return inst.Render(w, steps)
+}
+
+// placed says whether the playhead is drawn (Options.Unplaced).
+func (inst *Scrubber) placed() bool {
+	return !inst.Opts.Unplaced || inst.drag == dragPlayhead
 }
 
 // Render draws the transport row and, below it, the strip w pixels wide, and

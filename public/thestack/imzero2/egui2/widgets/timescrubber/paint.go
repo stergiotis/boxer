@@ -142,6 +142,15 @@ func (inst *Scrubber) paintCalendar(axis timeAxis, steps []Step, g geometry, vis
 	}
 }
 
+// flag is the room the playhead's time flag takes this frame: none, left of
+// the strip, while there is no playhead.
+func (inst *Scrubber) flag(axis timeAxis, w float32) (x0, x1 float32) {
+	if !inst.placed() {
+		return -2, -1
+	}
+	return flagSpan(axis.posToX(inst.Transport.Pos), w)
+}
+
 // flagSpan is where the playhead's time flag is drawn. Everything else that
 // shares the label row — the calendar context, a mark's word, the key —
 // stands out of its way, because the flag is the one that moves.
@@ -366,7 +375,7 @@ func (inst *Scrubber) paintAxis(axis timeAxis, steps []Step, g geometry, vis vis
 			x = xOf(at)
 			c.PaintLine(x, g.band, x, g.baseY, vis.band, styletokens.StrokeHair).Send()
 		}
-		f0, f1 := flagSpan(axis.posToX(inst.Transport.Pos), g.w)
+		f0, f1 := inst.flag(axis, g.w)
 		if apart(x+3, x+3+textWidth(label.Label, st.FontSize), f0, f1) {
 			c.PaintText(x+3, g.band+2, 0, 0, label.Label, st.FontSize, vis.context).Send()
 		}
@@ -381,7 +390,7 @@ func (inst *Scrubber) paintMarks(axis timeAxis, steps []Step, g geometry, vis vi
 	if n < 2 || !axis.ordered() {
 		return
 	}
-	f0, f1 := flagSpan(axis.posToX(inst.Transport.Pos), g.w)
+	f0, f1 := inst.flag(axis, g.w)
 	inst.markSpans = inst.markSpans[:0]
 	for i := range inst.Marks {
 		ms := inst.Marks[i].At.UnixMilli()
@@ -494,11 +503,17 @@ func (inst *Scrubber) paintPlayhead(axis timeAxis, steps []Step, g geometry, vis
 		if nowMS := inst.wall().UnixMilli(); nowMS > axis.ms[0] && nowMS < axis.ms[n-1] {
 			xn := axis.posToX(axis.msToPos(float64(nowMS)))
 			c.PaintLine(xn, g.band, xn, g.baseY, vis.now, styletokens.StrokeHair).Send()
-			f0, f1 := flagSpan(x, g.w)
+			f0, f1 := inst.flag(axis, g.w)
 			if w := textWidth("Now", vis.caption); apart(xn+3, xn+3+w, f0, f1) && inst.clearOfMarks(xn+3, xn+3+w) {
 				c.PaintText(xn+3, g.band+2, 0, 0, "Now", vis.caption, vis.now).Send()
 			}
 		}
+	}
+	if !g.compact && axis.ordered() {
+		inst.paintKey(steps, axis, g, vis)
+	}
+	if !inst.placed() {
+		return
 	}
 	lo, _ := inst.Transport.Bounds(len(axis.ms))
 	if xlo := axis.posToX(float64(lo)); x > xlo {
@@ -523,7 +538,6 @@ func (inst *Scrubber) paintPlayhead(axis timeAxis, steps []Step, g geometry, vis
 		anchorH, tx = 2, x-6
 	}
 	c.PaintText(tx, g.band+2, anchorH, 0, text, vis.caption, vis.playheadText).Send()
-	inst.paintKey(steps, x, g, vis)
 }
 
 // clearOfMarks says the span [x0, x1] meets no mark's word drawn this frame.
@@ -538,7 +552,7 @@ func (inst *Scrubber) clearOfMarks(x0, x1 float32) bool {
 
 // paintKey says what the bar and the cap are, at the end of the label row,
 // where the playhead's flag is not (ADR-0251 §SD6).
-func (inst *Scrubber) paintKey(steps []Step, playheadX float32, g geometry, vis visuals) {
+func (inst *Scrubber) paintKey(steps []Step, axis timeAxis, g geometry, vis visuals) {
 	if inst.Opts.ValueName == "" || !(valueScale(steps) > 0) || inst.hoverTop && inst.hoverValid {
 		return
 	}
@@ -547,7 +561,7 @@ func (inst *Scrubber) paintKey(steps []Step, playheadX float32, g geometry, vis 
 		text += " · " + inst.Opts.ValueUnit
 	}
 	kw := textWidth(text, vis.micro)
-	f0, f1 := flagSpan(playheadX, g.w)
+	f0, f1 := inst.flag(axis, g.w)
 	if g.w < kw+2*vis.pad+contextReach || !apart(g.w-vis.pad-kw, g.w-vis.pad, f0, f1) {
 		return
 	}

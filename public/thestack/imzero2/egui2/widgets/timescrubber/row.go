@@ -213,7 +213,7 @@ func (inst *Scrubber) timeField(steps []Step) (moved bool) {
 	lab := newLabels(axis.ms, inst.location())
 	shown := ""
 	switch {
-	case n == 0:
+	case n == 0 || !inst.placed():
 	case axis.ordered():
 		at := axis.timeAt(t.Pos, inst.location())
 		shown = lab.field(at)
@@ -237,11 +237,15 @@ func (inst *Scrubber) timeField(steps []Step) (moved bool) {
 				c.UiDisable()
 			}
 			flags = c.TextEdit(inst.ids.PrepareStr("time"), inst.timeText, false).
-				AccessibleName("Go to time").DesiredWidth(150).SendRespVal(&inst.timeText)
+				HintText("Go to time").AccessibleName("Go to time").DesiredWidth(150).SendRespVal(&inst.timeText)
 		}
 	}
 	if flags.HasLostFocus() && n > 1 && inst.timeText != inst.timeBefore {
-		ref := axis.timeAt(t.Pos, inst.location())
+		at := t.Pos
+		if !inst.placed() {
+			at = float64(n - 1)
+		}
+		ref := axis.timeAt(at, inst.location())
 		if at, step, isStep, ok := lab.parseField(inst.timeText, ref, n); ok {
 			if !isStep && axis.ordered() {
 				step = int(math.Round(axis.msToPos(float64(at.UnixMilli()))))
@@ -281,6 +285,9 @@ func (inst *Scrubber) readout(steps []Step) string {
 	n := len(steps)
 	if n == 0 {
 		return "No steps"
+	}
+	if !inst.placed() {
+		return "No time picked"
 	}
 	t := &inst.Transport
 	axis := newAxis(steps, 0, 1, false)
@@ -361,6 +368,9 @@ func (inst *Scrubber) compactReadout(steps []Step) string {
 	n := len(steps)
 	if n == 0 {
 		return "No steps"
+	}
+	if !inst.placed() {
+		return "No time picked"
 	}
 	t := &inst.Transport
 	axis := newAxis(steps, 0, 1, false)
