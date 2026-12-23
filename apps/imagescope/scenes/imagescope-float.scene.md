@@ -37,9 +37,8 @@ over limits that span zero — that no PNG or JPEG reaches.
 {"do":"capture","text":"imagescope-float-measured"}
 
 {"do":"note","text":"--- an asinh stretch changes the picture, not the statistics ---"}
-{"do":"click","name":"Advanced — transfer function, colour map, clipping, smoothing, samples"}
-{"do":"click","name":"asinh","role":"button","settleMs":1200}
+{"do":"click","name":"Asinh","role":"button","settleMs":1200}
 {"do":"wait","name":"b","role":"slider","comment":"asinh takes a parameter, so its slider is shown"}
 {"do":"wait","name":"17600","role":"button","comment":"the statistics are of the samples and do not move"}
-{"do":"capture","text":"imagescope-float-asinh"}
+{"do":"capture","text":"imagescope-float-asinh","sidecars":["tree"]}
 ```

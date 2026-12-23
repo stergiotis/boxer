@@ -156,9 +156,12 @@ func tourRender(ids *c.WidgetIdStack, state any) {
 	inst.bindIds(ids)
 	inst.takeResults()
 	inst.mirrorPhase()
-	inst.renderControls()
+	inst.renderStatusRow()
 	if inst.pic != nil {
-		inst.renderViewer(func() imageview.Events { return inst.viewer.Render(1000, 480) })
+		inst.renderToolRow()
+		inst.renderShownRow()
+		inst.renderViewer(func() imageview.Events { return inst.viewer.Render(1000, 420) })
 		inst.renderMeasurePane()
+		inst.renderDisplayPane()
 	}
 }

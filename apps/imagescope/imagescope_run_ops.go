@@ -62,7 +62,7 @@ func runOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opRunOperation, Version: 1,
 		Summary: "run an operation once at full resolution — an operator applied to images of the window, or planes of the stack opened at stated positions — as a task whose result is shown as it fills and joins list_images; the call settles with the result's id and a summary of its record",
 		Effect:  app.OperationEffectDocument, Reads: []string{resImage}, Writes: []string{resImages, resView}, Agents: true, Async: true, DryRun: opPlanOperation,
-		Gesture: "Run in the Operations section", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "Run in the Operations tab", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"one run at a time per window; cancel_operation stops one, and a cancelled or failed run leaves nothing",
 			"the results held may take 1 GiB; a run past it is refused, and drop_image frees one",
 			"what plan_operation refuses, this refuses with the same reason"}},
@@ -120,7 +120,7 @@ func runOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opShowImage, Version: 1,
 		Summary: "show an image of the window; one of the same size keeps the view and the marked region",
 		Effect:  app.OperationEffectView, Writes: []string{resView, resImages}, Agents: true,
-		Gesture: "the buttons of the Images row", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "the Image switch above the image", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the regions apply to every image of their frame; get_view and list_regions say which are drawn on the one shown"}},
 		func(inst *App, _ app.OperationCall, in ImageIdArgs) (out appops.None, err error) {
 			err = inst.showImage(in.Id)
@@ -130,7 +130,7 @@ func runOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opDropImage, Version: 1,
 		Summary: "drop a result from the window and free what it holds; the image opened is not dropped",
 		Effect:  app.OperationEffectDocument, Writes: []string{resImages, resView}, Agents: true,
-		Gesture: "Drop beside the Images row", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "Drop the result, in the Details tab or the File menu", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"a result shown is replaced by the image opened", "a result made from the one dropped keeps its record, which names it"}},
 		func(inst *App, _ app.OperationCall, in ImageIdArgs) (out appops.None, err error) {
 			err = inst.dropImage(in.Id)

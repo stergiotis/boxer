@@ -360,7 +360,7 @@ func TestAPlainMultiPlaneInputOffersItsPlanes(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	sm := c.CurrentApplicationState.StateManager
 	inst.panel.inputs = []RunInputArgs{{Band: "green"}}
-	inst.renderSidePanel()
+	inst.renderOperationsPane()
 	require.False(t, typed.HasErrors(), typed.GetError())
 	sm.ScriptReset()
 	res := runToEnd(t, inst, RunArgs{Operator: "gaussian", Params: []ParamArg{{Name: "sigma", Value: "1"}, {Name: "border", Value: "nearest"}}, Inputs: []RunInputArgs{{Band: "green"}}})

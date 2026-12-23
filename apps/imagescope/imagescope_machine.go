@@ -229,8 +229,7 @@ func phaseTone(ph phaseE) badge.ToneE {
 	return badge.ToneNeutral
 }
 
-// renderPhase draws the state chip (keelson-app T2) with its one-line
-// summary; the chip opens the inspector with the graph, the table and the
+// renderPhase draws the state chip (keelson-app T2), which opens the inspector with the graph, the table and the
 // history. The tour stage never mounts, so it has no chip to draw.
 func (inst *App) renderPhase() {
 	if inst.phaseChip == nil {
@@ -240,9 +239,7 @@ func (inst *App) renderPhase() {
 		Subject:   "app.imagescope.image.phase",
 		SourceApp: string(manifest.Id),
 	}
-	inst.phaseChip.Opts.Summary = func() {
-		metric(inst.phaseLine(), tipPhase)
-	}
+	inst.phaseChip.Opts.ChipTooltip = tipPhase
 	inst.phaseChip.Render()
 }
 
@@ -258,15 +255,21 @@ func (inst *App) phaseLine() (s string) {
 	return ph.String() + ": " + inst.describeShown()
 }
 
-// describeShown is the image shown in one line and, for a stack's, the
-// selection it is.
+// describeShown is imageLine and, for a composite, its layers.
 func (inst *App) describeShown() string {
+	s := inst.imageLine()
+	if d := inst.describeComposite(); d != "" {
+		s += " · " + d
+	}
+	return s
+}
+
+// imageLine is the image shown in one line and, for a stack's, the
+// selection it is.
+func (inst *App) imageLine() string {
 	s := describeImage(inst.pic)
 	if stk := inst.stackShown(); stk != nil && inst.pic != nil {
 		s += " · " + stk.describe(stk.shown)
-	}
-	if d := inst.describeComposite(); d != "" {
-		s += " · " + d
 	}
 	if inst.shownId != "" && inst.shownId != openedId {
 		s = inst.shownId + " · " + s

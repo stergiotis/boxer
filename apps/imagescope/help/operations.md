@@ -286,7 +286,7 @@ as region** makes a region of it.
   the figures and the profile.
 
 `get_view` gives the number of `Regions`, the `SelectedRegion`, the `Tool`
-in the person's hand, and whether `RegionMeasuring` or `Profiling` is under
+in the person's hand (`mark` marks the rectangle to measure), and whether `RegionMeasuring` or `Profiling` is under
 way.
 
 A region's `Origin` is set by the window, never by the caller: *person* for

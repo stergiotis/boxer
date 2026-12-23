@@ -212,7 +212,7 @@ func regionOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opAddRegion, Version: 1,
 		Summary: "add a region — a point, a line, a rectangle, an ellipse or a polygon by its parameters, in the pixel frame or the image's own, for every stack position or the one shown — and select it; returns its id",
 		Effect:  app.OperationEffectDocument, Writes: []string{resRegions}, Agents: true,
-		Gesture: "a click or a drag on the image with a tool of the Tool row; Keep as region for the marked rectangle", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "a click or a drag on the image with a tool of the switch above it; Keep as region for the marked rectangle", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the origin is set by the window: person for the person's gesture, the caller's task otherwise",
 			"a window holds at most 256 regions; a polygon made here at most 4096 vertices"}},
 		func(inst *App, call app.OperationCall, in RegionSpec) (out AddRegionOutcome, err error) {
@@ -223,7 +223,7 @@ func regionOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opUpdateRegion, Version: 1,
 		Summary: "replace a region's label, note, shape, frame and anchor, whole, keeping its id: read get_region, change what should change, send its Spec back",
 		Effect:  app.OperationEffectDocument, Writes: []string{resRegions}, Agents: true,
-		Gesture: "the fields of the region selected and Apply; a drag of the selected region with the select tool; the Frame and Anchor buttons", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "the fields of the region selected and Apply; a drag of the selected region with the select tool; the Frame and Anchor switches", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the origin becomes the caller's", "the numbers are taken in the frame the Spec names; nothing is converted"}},
 		func(inst *App, call app.OperationCall, in UpdateRegionArgs) (out appops.None, err error) {
 			err = inst.updateRegion(in.Id, in.Region, originOf(call))
@@ -286,7 +286,7 @@ func regionOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opMeasureRegions, Version: 1,
 		Summary: "measure every region drawn on the image shown, as measure_region does each, in one task; the call settles with a line per region, at most 32 of them",
 		Effect:  app.OperationEffectRun, Reads: []string{resRegions, resImage}, Agents: true, Async: true,
-		Gesture: "Measure all in the regions pane", Fork: app.OperationForkPerInstance,
+		Gesture: "Measure all in the Regions tab", Fork: app.OperationForkPerInstance,
 		Follows: []string{"regions not drawn on the image shown are left out and counted in NotDrawn; with none drawn the call is refused",
 			"the window holds at most 256 regions, so one call measures at most that many; the figures are computed at full resolution, so its time is linear in the pixels the regions cover",
 			"each region's figures, whole, are then measure_region's without measuring again, until the region or the image changes"}},
@@ -381,7 +381,7 @@ func regionOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetRegionsDocument, Version: 1,
 		Summary: "replace the window's regions with those of a regions document (JSON, version 1, at most 1 MiB and 256 regions); figures and the profile are dropped",
 		Effect:  app.OperationEffectDocument, Writes: []string{resRegions}, Agents: true,
-		Gesture: "Load regions…", Rebuild: app.OperationRebuildRefold, Fork: app.OperationForkPerInstance,
+		Gesture: "Load regions… in the Regions menu", Rebuild: app.OperationRebuildRefold, Fork: app.OperationForkPerInstance,
 		Follows: []string{"a document an agent sets takes the agent's origin for every region; one the person loads keeps the origins it records",
 			"a document that does not read is refused naming the member and the region at fault, and the regions stay as they were"}},
 		func(inst *App, call app.OperationCall, in RegionsDocument) (out appops.None, err error) {

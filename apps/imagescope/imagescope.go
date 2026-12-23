@@ -2,14 +2,11 @@ package imagescope
 
 import (
 	"context"
-	"fmt"
 	"image"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -18,7 +15,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
-	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
@@ -28,7 +24,6 @@ import (
 	"github.com/stergiotis/boxer/public/science/imaging/regions"
 	"github.com/stergiotis/boxer/public/science/imaging/tiles"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imageview"
@@ -49,9 +44,7 @@ const (
 
 	tipActual = "One sample per screen pixel."
 
-	tipSelect = "While on, a drag on the image marks a rectangle of pixels instead of panning; its statistics appear below. The wheel still zooms."
-
-	tipClearRegion = "Remove the marked region."
+	tipClearRegion = "Remove the mark and its statistics. The regions kept stay."
 
 	tipAsStored = "A colour image as its samples say: red, green and blue through one set of limits, over a checkerboard where it is transparent. A greyscale image through its colour map."
 
@@ -72,8 +65,6 @@ const (
 	tipPalette = "The colour map for a single plane: a plain grey ramp, or one of the design system's perceptually uniform sequential and diverging scales."
 
 	tipSmooth = "Interpolate between samples when the image is magnified. Off, each sample is a square, which is what it is."
-
-	tipAdvanced = "Transfer function, colour map, clipping marks, smoothing and the sample images."
 
 	tipHandover = "Publish the stored samples of the marked region — or of the whole image when none is marked — as a dataset, one row per pixel, and open play on it with a query that restates the statistics table. At most about four million pixels are sent."
 )
@@ -106,7 +97,7 @@ type App struct {
 
 	// open is the one-shot runner an image is read, decoded or made on (W2).
 	// img and openNote are the render goroutine's copies, taken at the top
-	// of Frame, and openNoteAt when the note was set; a failed open is the
+	// of Frame; a failed open is the
 	// board's open record. openGen counts opens started and landedGen the last
 	// that ended, so open_sample settles on the open it caused
 	// (sampleCallGen is the generation at the call).
@@ -123,7 +114,6 @@ type App struct {
 	prevShown     string
 	openRecipe    display.Recipe
 	openNote      string
-	openNoteAt    time.Time
 	openGen       uint64
 	landedGen     uint64
 	sampleCallGen uint64
@@ -201,7 +191,7 @@ type App struct {
 	// writes its bound value between frames, so invert and flag are compared
 	// with the recipe before the boxes are drawn, and set from it only by
 	// syncChecks, after something else changed the recipe.
-	invert, flag, selecting, smooth bool
+	invert, flag, smooth bool
 	// linkedBox and layerShownBox are the composite's Linked box and each
 	// layer's shown box.
 	linkedBox     bool
@@ -224,6 +214,13 @@ type App struct {
 	// (built in Mount; nil on the tour stage).
 	phaseMachine *fsmview.Machine[phaseE]
 	phaseChip    *fsmview.View[phaseE]
+
+	// layout is the side pane, and note the last outcome the status
+	// row says (imagescope_layout.go).
+	layout sideLayout
+	note   outcomeNote
+	// instance is the window's key, which its layout probe is named by.
+	instance uint64
 
 	// frameCtx is the current frame's context, through which the controls
 	// route their commands as the person (ADR-0269 §SD8); nil outside a
@@ -248,7 +245,10 @@ type App struct {
 	hoverOk       bool
 	pendingSelect string
 	regionNote    string
-	edit          regionEdit
+	// toolNote is regionNote while it is about the last gesture on the
+	// image: it is then said beside the tools, not in the regions' pane.
+	toolNote string
+	edit     regionEdit
 	// drawCache keeps each region's drawing until its key changes; the
 	// scratch slices hold one projected polyline at a time.
 	drawCache          map[string]*drawnRegion
@@ -363,6 +363,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.logger = ctx.Log()
 	inst.bus = ctx.Bus()
 	inst.scope = ctx.Lifetime()
+	inst.instance = ctx.InstanceKey()
 	inst.problems = problems.Attach(ctx)
 	inst.measure.Configure(inst.tasks, measureKind, measureTitle)
 	inst.selectJob.Configure(inst.tasks, selectKind, selectTitle)
@@ -444,329 +445,6 @@ func (inst *App) takeResults() {
 	inst.publishProblems()
 }
 
-// sidePanelWidth is the side panel's starting width: room for the regions'
-// fields and table and the operations' fields.
-const sidePanelWidth = 380
-
-func (inst *App) renderBody() {
-	for range c.PanelTopInside(inst.ids.PrepareStr("controls")).Resizable(false).KeepIter() {
-		inst.renderControls()
-	}
-	if inst.pic != nil {
-		for range c.PanelBottomInside(inst.ids.PrepareStr("measure")).Resizable(false).KeepIter() {
-			inst.renderMeasurePane()
-		}
-		for range c.PanelRightInside(inst.ids.PrepareStr("side")).Resizable(true).DefaultSize(sidePanelWidth).KeepIter() {
-			inst.renderSidePanel()
-		}
-	}
-	for range c.PanelCentralInside().KeepIter() {
-		if inst.pic == nil {
-			inst.renderEmpty()
-			continue
-		}
-		inst.renderViewer(func() imageview.Events { return inst.viewer.RenderFill(640, 480) })
-	}
-}
-
-// renderViewer draws the image with the regions over it and applies what
-// the person did on it.
-func (inst *App) renderViewer(render func() imageview.Events) {
-	inst.prepareViewer()
-	inst.handleViewerEvents(render())
-	if inst.gestureUnderWay() {
-		c.RequestRepaint()
-	}
-}
-
-// renderSidePanel is the side panel: the regions, and the operations on
-// the window's images, each under a fold that starts open.
-func (inst *App) renderSidePanel() {
-	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("regions-fold"), c.WidgetText().Text("Regions").Keep()).DefaultOpen(true).KeepIter() {
-			inst.renderRegionsPane()
-		}
-		for range c.CollapsingHeader(inst.ids.PrepareStr("operations-fold"), c.WidgetText().Text("Operations").Keep()).DefaultOpen(true).KeepIter() {
-			inst.renderOperationsPane()
-		}
-	}
-}
-
-// renderStatusRow is the window's instrument panel (L7): the phase, the
-// running open with its cancel, and what is wrong as the problem board's
-// chip (ADR-0413) or, while the board is empty, the last outcome's note.
-func (inst *App) renderStatusRow() {
-	for range c.Horizontal().KeepIter() {
-		if inst.phaseChip != nil {
-			inst.renderPhase()
-		} else {
-			c.Label(inst.phaseLine()).Send()
-		}
-		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "open-row", Job: &inst.open, Note: "opening…", Cancel: true, Inline: true})
-		if inst.selBusy {
-			bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "select-row", Job: &inst.selectJob, Note: "taking the selection…", Cancel: true, Inline: true})
-		}
-		// The viewer's own work, as rows of the same kind (W4). A cancelled
-		// level build leaves the view reducing the tiles it needs one by one.
-		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "levels-row", Job: inst.viewer.LevelJob(), Note: "building levels…", Cancel: true, Inline: true})
-		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "histogram-row", Job: inst.viewer.HistogramJob(), Note: "counting the histogram…", Inline: true})
-		// While an open runs, its row says so in the note's place.
-		note := inst.openNote
-		if inst.open.Running() {
-			note = ""
-		}
-		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
-			Problems: inst.problems.Snapshot(), State: &inst.problemsChip, Note: note, NoteAt: inst.openNoteAt}))
-	}
-	// What the last selection change kept of the view, on a line of its own:
-	// it is a sentence, and the row above is full. A failed one is on the
-	// board.
-	if inst.selectNote != "" && !inst.selBusy && inst.problems.Snapshot().Source(sourceSelection).Empty() {
-		c.Label(inst.selectNote).Send()
-	}
-	// What the samples are, before any number is read off them (F3).
-	if inst.pic == nil {
-		return
-	}
-	for i, note := range storeNotes(inst.pic) {
-		badge.New(inst.ids.PrepareSeq(uint64(i)), note).Tone(noteTone(inst.pic, note)).Variant(badge.VariantSoft).Send()
-	}
-	inst.renderPlacement()
-}
-
-// renderPlacement says where the pixels are, for an image with a placement
-// (ADR-0398 §SD4): the frame, a pixel's size in it and the statement it came
-// from, and, in warning badges, what the file declared that is not applied.
-// An image without one says nothing.
-func (inst *App) renderPlacement() {
-	p := inst.pic.Placement()
-	if p.IsZero() {
-		return
-	}
-	metric(imageview.DescribePlacement(p), tipPlacement)
-	for range c.IdScope(inst.ids.PrepareStr("unapplied")) {
-		for i, u := range p.Unapplied {
-			badge.New(inst.ids.PrepareSeq(uint64(i)), "declared and not applied: "+u).
-				Tone(badge.ToneWarning).Variant(badge.VariantSoft).Send()
-		}
-	}
-}
-
-// renderControls is the top panel: the status row, the controls a first
-// look needs — open, navigate, which plane, where the limits come from —
-// and one fold for the rest (L5).
-func (inst *App) renderControls() {
-	inst.renderStatusRow()
-	have := inst.pic != nil
-	for range c.Horizontal().KeepIter() {
-		open := c.Button(inst.ids.PrepareStr("open"), c.Atoms().Text("Open…").Keep())
-		if !have {
-			// With nothing shown, opening is what the window is for (L2).
-			open = open.Kind(c.ButtonKindPrimary)
-		}
-		for range c.HoverText(tipOpen).KeepIter() {
-			if open.SendResp().HasPrimaryClicked() && !inst.open.Running() {
-				inst.openFile()
-			}
-		}
-		if !have {
-			continue
-		}
-		if inst.button("fit", "Fit", tipFit, false) {
-			inst.viewGesture(opSetZoom, SetZoomArgs{Mode: zoomFit}, func() error { return inst.setZoom(zoomFit) })
-		}
-		if inst.button("actual", "1:1", tipActual, false) {
-			inst.viewGesture(opSetZoom, SetZoomArgs{Mode: zoomActual}, func() error { return inst.setZoom(zoomActual) })
-		}
-		for range c.HoverText(tipSelect).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr("select"), inst.selecting, "Select region").SendRespVal(&inst.selecting)
-		}
-		if inst.selecting != inst.viewer.Selecting() {
-			inst.viewer.SetSelecting(inst.selecting)
-		}
-		if _, marked := inst.viewer.Region(); marked && inst.button("clear-region", "Clear region", tipClearRegion, false) {
-			inst.viewGesture(opSetRegion, RegionArgs{}, func() error { return inst.setRegion(RegionArgs{}) })
-		}
-	}
-	if !have {
-		return
-	}
-	inst.renderToolRow()
-	inst.renderImagesRow()
-	inst.renderEntryRow()
-	inst.renderStackControls()
-	recipe := inst.viewer.Recipe()
-	plane, single := inst.viewer.Plane()
-	for range c.Horizontal().KeepIter() {
-		c.Label("Show").Selectable(false).Send()
-		composite := inst.viewer.IsComposite()
-		for range c.IdScope(inst.ids.PrepareStr("plane")) {
-			if inst.button("stored", planeAsStored, tipAsStored, !single && !composite) {
-				inst.viewGesture(opSetPlane, SetPlaneArgs{Plane: planeAsStored}, func() error { return inst.setPlane(planeAsStored) })
-			}
-			labels := inst.pic.PlaneLabels()
-			for i, name := range labels {
-				// A greyscale image's one plane is the image as stored.
-				if !inst.pic.Model().IsColor() && !inst.pic.Model().HasAlpha() {
-					break
-				}
-				if stk := inst.stackShown(); stk != nil && stk.shown.composite && slices.Index(labels, name) != i {
-					// A band a composite's image repeats to fill its colour
-					// model is one plane to show.
-					continue
-				}
-				key := name
-				if slices.Index(labels, name) != i {
-					// Two planes of one band, as a composite can take: the
-					// second button needs an id of its own.
-					key = name + "#" + strconv.Itoa(i)
-				}
-				if inst.button(key, name, tipPlane, single && plane == i) {
-					inst.viewGesture(opSetPlane, SetPlaneArgs{Plane: name}, func() error { return inst.setPlane(name) })
-				}
-			}
-			// A stack's bands are composited from the Bands row; an image
-			// that is no stack's, of its planes here (ADR-0401 §M2).
-			if inst.stackShown() == nil && inst.pic.Model().PlaneCount() > 1 &&
-				inst.button(planeComposite, "Composite", tipComposite, composite) && !composite {
-				inst.compositeGesture(inst.defaultComposite())
-			}
-		}
-		c.Label("Limits").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("limits")) {
-			src := recipe.Limits.Source
-			if inst.button("data", "Data", tipLimitsData, src == display.LimitsSourceData) {
-				inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits = limitsData })
-			}
-			if inst.button("nominal", "Nominal", tipLimitsNominal, src == display.LimitsSourceNominal) {
-				inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits = limitsNominal })
-			}
-			if inst.viewer.IsSinglePlane() || inst.viewer.IsComposite() {
-				if inst.button(limitsZScale, "ZScale", tipLimitsZ, src == display.LimitsSourceZScale) {
-					inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits, a.ZScaleContrast, a.ZScaleSamples = limitsZScale, 0, 0 })
-				}
-				for _, pct := range percentileChoices {
-					current := src == display.LimitsSourcePercentile && recipe.Limits.PercentLo == pct[0] && recipe.Limits.PercentHi == pct[1]
-					label := fmt.Sprintf("%g–%g %%", pct[0], pct[1])
-					if inst.button(label, label, tipLimitsPercentile, current) {
-						inst.recipeGesture(func(a *SetRecipeArgs) { a.Limits, a.PercentLo, a.PercentHi = limitsPercentile, pct[0], pct[1] })
-					}
-				}
-			}
-		}
-	}
-	if inst.viewer.IsComposite() {
-		inst.renderCompositeRow()
-	}
-	for range c.HoverText(tipAdvanced).KeepIter() {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("advanced"),
-			c.WidgetText().Text("Advanced — transfer function, colour map, clipping, smoothing, samples").Keep()).KeepIter() {
-			inst.renderAdvancedControls(recipe)
-		}
-	}
-}
-
-// percentileChoices are the percentile stretches the window offers; any
-// other pair is set through set_recipe.
-var percentileChoices = [][2]float64{{1, 99}, {0.1, 99.9}}
-
-// renderAdvancedControls is the fold's body: what a first look does not
-// need.
-func (inst *App) renderAdvancedControls(recipe display.Recipe) {
-	for range c.Horizontal().KeepIter() {
-		c.Label("Transfer").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("transfer")) {
-			for _, tr := range display.AllTransfers {
-				if inst.button(tr.String(), tr.String(), tipTransfer, recipe.Transfer == tr) {
-					inst.recipeGesture(func(a *SetRecipeArgs) { a.Transfer, a.Param = tr.String(), 0 })
-				}
-			}
-		}
-		// A toggle since the last frame shows as a bound value that differs
-		// from the recipe; a recipe the viewer refuses puts the box back.
-		if inst.invert != recipe.Invert || inst.flag != recipe.FlagClipped {
-			inst.recipeGesture(func(a *SetRecipeArgs) { a.Invert, a.FlagClipped = inst.invert, inst.flag })
-			inst.syncChecks()
-		}
-		inst.renderParamSlider(recipe)
-		for range c.HoverText(tipInvert).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr("invert"), inst.invert, "Invert").SendRespVal(&inst.invert)
-		}
-		for range c.HoverText(tipFlag).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr("flag"), inst.flag, "Flag clipped").SendRespVal(&inst.flag)
-		}
-		for range c.HoverText(tipSmooth).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr("smooth"), inst.smooth, "Smooth").SendRespVal(&inst.smooth)
-		}
-		inst.viewer.Opts.Smooth = inst.smooth
-	}
-	if inst.viewer.IsSinglePlane() {
-		for range c.Horizontal().KeepIter() {
-			c.Label("Colour map").Selectable(false).Send()
-			for range c.IdScope(inst.ids.PrepareStr("palette")) {
-				for _, name := range imageview.PaletteNames() {
-					current := recipe.Palette == name || (recipe.Palette == "" && name == imageview.PaletteGray)
-					if inst.button(name, name, tipPalette, current) {
-						inst.recipeGesture(func(a *SetRecipeArgs) { a.Palette = name })
-					}
-				}
-			}
-		}
-	}
-	inst.renderSampleButtons()
-}
-
-// renderSampleButtons offers the synthetic images.
-func (inst *App) renderSampleButtons() {
-	for range c.Horizontal().KeepIter() {
-		c.Label("Sample").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("sample")) {
-			for _, name := range sampleNames() {
-				if inst.button(name, name, tipSample, false) && !inst.open.Running() {
-					gestureOr(inst, opOpenSample, OpenSampleArgs{Name: name}, func() { inst.openSample(name, image.Rectangle{}) })
-				}
-			}
-		}
-	}
-}
-
-// renderEmpty is the window with no image: what happened, and the two ways
-// on (L4).
-func (inst *App) renderEmpty() {
-	switch {
-	case inst.open.Running():
-		c.Label("Opening an image — the status row above shows where it is.").Send()
-		return
-	case inst.bus == nil:
-		c.Label("No image. There is no bus on this host, so a file cannot be opened here; a sample can.").Send()
-	default:
-		c.Label("No image. Open… reads a file in a format this host reads — " + formatTitles(inst.registry()) + " — or start from a sample.").Send()
-	}
-	inst.renderSampleButtons()
-}
-
-// renderMeasurePane is the bottom panel: the marked region's statistics, as
-// a table of one row per plane, and the handover to play.
-func (inst *App) renderMeasurePane() {
-	rect, marked := inst.viewer.Region()
-	switch {
-	case !marked:
-		c.Label("No region is marked. Turn on Select region and drag on the image; its statistics appear here.").Send()
-	case inst.measuring:
-		bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "measure-row", Job: &inst.measure, Note: "measuring…", Cancel: true, Inline: true})
-	case inst.measureErr != nil:
-		// Why is the board's measure record; the badge opens it.
-		for range c.Horizontal().KeepIter() {
-			c.Label("The region could not be measured.").Send()
-			inst.renderProblemBadge(anchorMeasure, &inst.problemsMeasure, "Region")
-		}
-	case inst.measured != nil:
-		metric("Region: "+regionLine(rect), inst.measured.method())
-		inst.renderStatsTable(inst.measured)
-	}
-	inst.renderHandover()
-}
-
 // Hover texts of the method-dependent columns: the method's statement,
 // where the number is (F3).
 const (
@@ -798,19 +476,22 @@ func (inst *App) statsColumns() []recordtable.Column {
 		{Arrow: 0, Header: "plane", NoSort: true},
 		{Arrow: 1, Header: "samples", Hover: tipSamples, NoSort: true},
 		{Arrow: 2, Header: "invalid", Hover: tipInvalid, NoSort: true},
-		{Arrow: 3, Header: "min", Cell: figure(3), NoSort: true},
-		{Arrow: 4, Header: "max", Cell: figure(4), NoSort: true},
-		{Arrow: 5, Header: "mean", Cell: figure(5), NoSort: true},
-		{Arrow: 6, Header: "sd", Hover: tipSd, Cell: figure(6), NoSort: true},
-		{Arrow: 7, Header: "median", Hover: tipMedian, Cell: figure(7), NoSort: true},
-		{Arrow: 8, Header: "1 %", Hover: tipP01, Cell: figure(8), NoSort: true},
-		{Arrow: 9, Header: "99 %", Hover: tipP99, Cell: figure(9), NoSort: true},
+		{Arrow: 3, Header: "min", Cell: figure(3), Width: figureWidth, NoSort: true},
+		{Arrow: 4, Header: "max", Cell: figure(4), Width: figureWidth, NoSort: true},
+		{Arrow: 5, Header: "mean", Cell: figure(5), Width: figureWidth, NoSort: true},
+		{Arrow: 6, Header: "sd", Hover: tipSd, Cell: figure(6), Width: figureWidth, NoSort: true},
+		{Arrow: 7, Header: "median", Hover: tipMedian, Cell: figure(7), Width: figureWidth, NoSort: true},
+		{Arrow: 8, Header: "1 %", Hover: tipP01, Cell: figure(8), Width: figureWidth, NoSort: true},
+		{Arrow: 9, Header: "99 %", Hover: tipP99, Cell: figure(9), Width: figureWidth, NoSort: true},
 	}
 	return inst.statsCols
 }
 
 // formatFigure writes a statistic with six significant digits.
 func formatFigure(v float64) string { return strconv.FormatFloat(v, 'g', 6, 64) }
+
+// figureWidth is what a column of figures starts at, before the fit.
+const figureWidth = 76
 
 // statsTableHeight is room for the header and the four planes an image can
 // have.
@@ -819,7 +500,10 @@ const statsTableHeight = 150
 // renderStatsTable draws a measurement as an Arrow record (D1). The record
 // is rebuilt when the measurement is another one, never per frame.
 func (inst *App) renderStatsTable(m *measurement) {
-	if inst.statsFor != m {
+	// Another measurement's figures are of other lengths, so the columns are
+	// fitted again: a figure cut short is a wrong one to the eye.
+	fresh := inst.statsFor != m
+	if fresh {
 		if inst.statsRec != nil {
 			inst.statsRec.Release()
 		}
@@ -830,55 +514,9 @@ func (inst *App) renderStatsTable(m *measurement) {
 	res := recordtable.RenderGrid(recordtable.Input{
 		Ids: inst.ids, ScopeKey: "stats", Record: rec, Columns: inst.statsColumns(),
 		Sort: &inst.sort, Order: order, Selected: -1, State: &inst.grid,
-		NoRowNumbers: true, MaxHeight: statsTableHeight,
+		NoRowNumbers: true, MaxHeight: statsTableHeight, Refit: fresh,
 	})
 	inst.sort.Apply(res)
-}
-
-// renderHandover draws the Send to play button and what the last request
-// came to. The request runs off the frame; its outcome shows on a later one.
-func (inst *App) renderHandover() {
-	busy, note, errText := inst.handoverState()
-	for range c.Horizontal().KeepIter() {
-		label := "Send to play"
-		if busy {
-			label = "Opening…"
-		}
-		for range c.HoverText(tipHandover).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("handover"), c.Atoms().Text(label).Keep()).
-				SendResp().HasPrimaryClicked() && !busy && inst.bus != nil {
-				gestureOr(inst, opSendToPlay, appops.None{}, func() {
-					region, _ := inst.viewer.Region()
-					if _, err := handoverRegion(inst.pic, region); err != nil {
-						inst.setViewRefusal(refusalText(err))
-						return
-					}
-					inst.startHandover()
-				})
-			}
-		}
-		switch {
-		case inst.bus == nil:
-			metric("(needs the app runtime — no bus on this host)", tipHandover)
-		case errText != "":
-			// A failed handover is the board's event, counted here.
-			inst.renderProblemBadge(anchorMeasure, &inst.problemsMeasure, "Region")
-		case note != "":
-			metric(note, tipHandover)
-		}
-	}
-	if busy {
-		c.RequestRepaint()
-	}
-}
-
-// button draws one labelled button under a hover text and reports a click.
-// selected marks the choice in force.
-func (inst *App) button(key, label, tip string, selected bool) (clicked bool) {
-	for range c.HoverText(tip).KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Selected(selected).SendResp().HasPrimaryClicked()
-	}
-	return
 }
 
 // metric is a label with the statement that goes with it as its hover.
@@ -921,25 +559,6 @@ var paramRanges = map[display.TransferE]struct {
 	display.TransferLog:   {1, 1e9, "a", "log(a·x + 1) / log(a + 1) of the position x between the limits: a brings about log₁₀(a) decades above the lower limit into view. The default is 1000, three decades."},
 	display.TransferAsinh: {1e-9, 1, "b", "asinh(x / b) / asinh(1 / b): nearly linear for x below b, logarithmic above, so it treats values near the lower limit and either side of zero alike. Smaller b reaches further down; the default is 0.1, about one decade."},
 	display.TransferGamma: {0.05, 20, "γ", "x raised to γ: below 1 lifts the low values, above 1 presses them down. The default is 1, which is linear."},
-}
-
-// renderParamSlider draws the slider for the transfer function's parameter,
-// for a function that takes one, and applies a value moved since the last
-// frame (the check boxes' pattern).
-func (inst *App) renderParamSlider(recipe display.Recipe) {
-	pr, ok := paramRanges[recipe.Transfer]
-	if !ok {
-		return
-	}
-	if inst.param != effectiveParam(recipe) && inst.param > 0 {
-		p := inst.param
-		inst.recipeGesture(func(a *SetRecipeArgs) { a.Param = p })
-		inst.syncChecks()
-	}
-	for range c.HoverText(pr.tip).KeepIter() {
-		c.SliderF64(inst.ids.PrepareStr("param"), inst.param, pr.lo, pr.hi).Logarithmic(true).
-			Text(pr.label).MaxDecimals(9).SendRespVal(&inst.param)
-	}
 }
 
 // refusalText is an error's reason as the window shows it.

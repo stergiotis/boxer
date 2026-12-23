@@ -67,7 +67,7 @@ between the two limits, giving a number from 0 to 1, with values outside the
 limits taken as 0 or 1. The transfer function bends that number — *linear*
 leaves it, *log*, *sqrt* and *asinh* give more of the colour map to low
 values, *gamma* raises it to a power. The transfer functions that take a
-parameter have a slider for it under *Advanced*: log's covers about as many
+parameter have a slider for it in the **Display** tab: log's covers about as many
 decades as its parameter has digits, three by default, and asinh's about
 one by default, reaching further down as it is made smaller. An image that
 spans more decades than the parameter covers shows its low values as the

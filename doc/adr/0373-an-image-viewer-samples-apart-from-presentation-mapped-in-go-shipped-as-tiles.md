@@ -429,6 +429,28 @@ Not changed by them: planes are not modified, numbers are read from samples,
 and the mapping runs in Go and ships tiles. Colour management and mapping in
 the host stay deferred.
 
+### 2026-12-23 — the window gives the image its room
+
+The records above each added a row of controls over the image, until there
+were nine or ten and the image had under a third of the window. The window is
+now laid out by how often a thing is used:
+
+- Above the image are at most two rows: the tools, and what is shown, the
+  second only when there is something to choose between.
+- Display, regions, operations and details are tabs of one pane beside the
+  image, which the person can close. The recipe controls are no longer split
+  into a first set and an *Advanced* fold.
+- Marking a rectangle to measure is a tool, *Mark*, beside the tools that draw
+  regions. A check box for it was a second way to say what a drag does. The
+  statistics are under the image only while a rectangle is marked.
+- Every command is in a menu, greyed with its reason where it does not apply.
+- The status row is one line; what must be known before reading numbers off
+  the samples is one badge there and written out under *Details*.
+
+The operations catalog, the recipe and the numbers are as they were. The
+layout is checked by the app's scenes and not tested with a person who
+measures images.
+
 ## References
 
 - [Image upload-cost trial](../trials/image-upload-cost/README.md) — the measurement behind O1 and SD6.

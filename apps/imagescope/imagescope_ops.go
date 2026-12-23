@@ -217,7 +217,7 @@ type View struct {
 	RunNote         string   `json:",omitzero" desc:"what the last run made, or that it was cancelled"`
 	Regions         int      `desc:"regions in the window; list_regions lists them"`
 	SelectedRegion  string   `json:",omitzero" desc:"the id of the region selected"`
-	Tool            string   `desc:"the tool in the person's hand: select, point, line, rectangle, ellipse or polygon"`
+	Tool            string   `desc:"the tool in the person's hand: select, mark (a drag marks the rectangle), point, line, rectangle, ellipse or polygon"`
 	RegionMeasuring bool     `desc:"a measurement of regions is under way"`
 	Profiling       bool     `desc:"a line's profile is under way"`
 	RegionsHandover Handover `desc:"the last send_regions_to_play"`
@@ -1003,7 +1003,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opOpenSample, Version: 1,
 		Summary: "open a synthetic sample image in place of what is shown; the call settles when it is shown",
 		Effect:  app.OperationEffectDocument, Writes: []string{resImage, resView}, Agents: true, Async: true,
-		Gesture: "a button of the Sample row, under Advanced or on the empty window", Rebuild: app.OperationRebuildRefold, Fork: app.OperationForkPerInstance,
+		Gesture: "Open a sample in the File menu, or a sample's button on the empty window", Rebuild: app.OperationRebuildRefold, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the view returns to the image as stored under its default recipe, and the marked region is cleared",
 			"a file is opened by the person with Open…; no operation names a file"}},
 		func(inst *App, _ app.OperationCall, in OpenSampleArgs) (out appops.None, err error) {
@@ -1035,7 +1035,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetRecipe, Version: 1,
 		Summary: "set the display recipe, whole: limits, transfer function, colour map, inversion and clipping marks; of a composite, the layer in hand's, or every layer's when it is linked; the samples are not changed",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true,
-		Gesture: "the Limits buttons, and the controls under Advanced", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "the Display tab", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"percentile limits are computed from the plane's histogram, counted over the whole plane off the frame, and zscale limits from a sample of about a thousand of its values, read off the frame for a store; until they are, get_view's LimitsPending is true and the limits in force stay",
 			"of a linked composite, data limits are the range of the shown layers' planes together, and percentile and zscale limits are found from the layer in hand's plane",
 			"a name that is not a transfer function or a colour map is refused naming the ones that are"}},
@@ -1048,7 +1048,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetPlane, Version: 1,
 		Summary: "show the image as stored, or one plane of it by itself through a colour map, named or by its index",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true,
-		Gesture: "the Show buttons", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "the Show switch above the image", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the recipe returns to that view's default, keeping the colour map; set_recipe after it"}},
 		func(inst *App, _ app.OperationCall, in SetPlaneArgs) (out appops.None, err error) {
 			if in.ByIndex {
@@ -1063,7 +1063,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetRegion, Version: 1,
 		Summary: "mark a rectangle of pixels, whose statistics the window then computes, or clear the mark with the zero region",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true,
-		Gesture: "a drag on the image with Select region on; Clear region", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "a drag on the image with the Mark tool; Clear beside the statistics", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the statistics are computed off the frame; get_view's Measured says when measure returns them without recomputing",
 			"a region that reaches outside the image is refused naming the image's size"}},
 		func(inst *App, _ app.OperationCall, in RegionArgs) (out appops.None, err error) {
@@ -1085,7 +1085,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSendToPlay, Version: 1,
 		Summary: "publish the stored samples of the marked region, or of the whole image when none is marked, as an ad-hoc dataset of one row per pixel and open the playground on it, seeded with the query behind the statistics table",
 		Effect:  app.OperationEffectConsequential, Reads: []string{resImage, resView}, Agents: true,
-		Gesture: "the Send to play button", Fork: app.OperationForkPerInstance,
+		Gesture: "Send to play beside the statistics, or in the File menu", Fork: app.OperationForkPerInstance,
 		Follows: []string{"the request runs off the frame; get_view's Handover reports what opened or why it failed",
 			"more than about four million pixels are refused; mark a smaller region"}},
 		func(inst *App, _ app.OperationCall, _ appops.None) (out appops.None, err error) {
@@ -1138,7 +1138,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetPosition, Version: 1,
 		Summary: "show the plane at a position of a stack's selector axis — a time, a depth, a page; the call settles when it is shown",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true, Async: true,
-		Gesture: "the stepper and the slider of the axis's row", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "the stepper and the slider of the axis, above the image", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the view, the marked region and, while the view stays of one kind, the plane and the recipe are kept; limits taken from the data are taken again from the new plane, and get_view's SelectionNote says so",
 			"read_pixels, measure and send_to_play are of the selection shown, which each result names"}},
 		func(inst *App, _ app.OperationCall, in SetPositionArgs) (out appops.None, err error) {
@@ -1151,7 +1151,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetBands, Version: 1,
 		Summary: "show one band of a stack through a colour map, three as red, green and blue under one recipe, or none for the image as stored; the call settles when it is shown",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true, Async: true,
-		Gesture: "the Bands row: as stored, one band, three bands, and the band pickers", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "the Bands switch above the image: as stored, one band and its picker, three bands; which three in the Display tab", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"three bands of signed 32-bit or float samples open as a linked composite in red, green and blue over the range of their data, as set_composite would show them; the result's Note says so",
 			"three bands of a stack whose bands are no colour model open over the range of their data together, linear, one recipe for all three; SelectionNote says so",
 			"from one band to three, or back, the view changes kind and opens under its default recipe"}},

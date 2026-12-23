@@ -61,7 +61,7 @@ projection it cannot evaluate, a malformed header — is refused, and the
 status row's problem list quotes the reader's own sentence, which names it. Nothing is kept after the window closes — neither the image nor
 the view of it.
 
-The **Sample** buttons, on the empty window and under *Advanced*, open a
+**Open a sample**, in the **File** menu, or a button on the empty window opens a
 synthetic image made from its own coordinates: a 16-bit field with a bright
 blob and a saturated column, an 8-bit colour image that fades to transparent,
 a small 8-bit image to zoom into, a float image spanning six decades with a
@@ -75,7 +75,19 @@ acquisitions and a band axis of four spectral bands, B2, B3, B4 and B8,
 with 0 declared invalid along a strip that moves with the time, placed in
 EPSG:32632 at 10 m a pixel.
 
-The status row leads with the window's phase chip — *empty*, *opening*,
+## The window
+
+The image has the room. The row above it holds **Open…**, **Fit**, **1:1**
+and the tools, with a hint of what the tool in hand does. A second row is
+there when there is something to choose between: images, entries, positions
+of a stack, bands or planes. Beside the image are four tabs: **Display**
+says how samples become colours, **Regions** lists the shapes on the image,
+**Operations** makes a new image from the ones here, and **Details** says
+what is known about the image shown. **Side pane**, in the **View** menu, gives their room to
+the image and brings them back. The menus hold every command; one that does
+not apply is greyed, and its hover says why.
+
+The status row, at the bottom, leads with the window's phase chip — *empty*, *opening*,
 *viewing*, *selecting*, *measuring*, *measured*, and *measuring-regions*,
 *profiling* or *running* while that work is under way — then the image
 shown: its name, the format it was read from with the variant in brackets
@@ -85,26 +97,29 @@ selection that failed, a change to the view that was refused, a seed not
 applied, a job or a request that did not finish — is the problem chip in its
 place: the worst one's sentence and a count of the rest, with **Details**
 opening the list, where each record shows its cause folded under it. A
-failure in a pane is also counted by a badge in that pane. Under it, in warning badges, is what to know about the samples
-before reading numbers off them: that a JPEG's samples are what the decoder
+failure in a pane is also counted by a badge in that pane. A warning badge
+stands in the row when there is something to know about the samples before
+reading numbers off them; a click on it opens **Details**, which says it in
+full: that a JPEG's samples are what the decoder
 reconstructs, that a palette was expanded, that an animation is shown as its
 default image, that rows were flipped, which stored value marks no
 measurement, and the notes the file's reader left. For an image whose file
-says where its pixels are, a line names the frame — a coordinate reference
+says where its pixels are, **Details** also names the frame — a coordinate reference
 system by its code, the sky, or a physical scale — the size of a pixel in
-it and the statement of the file it came from, and a badge lists each thing
-the file declared that is not applied.
+it, the statement of the file it came from, and each thing the file declared
+that is not applied.
 
 ## A stack
 
 A stack opens on position 0 of every axis, and on the image as stored when
 its bands are a colour model — a grey or a red, green and blue image —
-otherwise on its first band. A row per selector axis — a time, a depth, a
-page, a cube's third axis — has a stepper, **‹** and **›**, around a slider, and
-says which position is shown: its label, its coordinate with the axis's
-unit, and which of how many it is. The **Bands** row chooses *As stored*,
-*One band* — shown by itself through a colour map — or *Three bands*, shown
-as red, green and blue under one shared recipe, with a picker for each.
+otherwise on its first band. Each selector axis — a time, a depth, a
+page, a cube's third axis — has a stepper, **‹** and **›**, and a slider above
+the image, and says which position is shown: its label, its coordinate with the axis's
+unit, and which of how many it is. The **Bands** switch chooses *As stored*,
+*One band* — shown by itself through a colour map, with a picker beside it —
+or *Three bands*, shown as red, green and blue under one shared recipe,
+with a picker for each in the **Display** tab.
 Three bands of signed 32-bit or float samples are refused, with the reason
 on the status row: their colour mapping is not drawn; show one at a time.
 
@@ -121,7 +136,7 @@ so. Every number — the readout, the histogram, a region's statistics, what
 A file can hold several images — the header units of one format, the
 arrays of an archive of another. They are its entries, and the window
 opens the one the file marks as its default. For a file of more than one,
-an **Entry** row lists them all with their size, planes and sample kind as
+an **Entry** list above the image has them all with their size, planes and sample kind as
 the file's header says them, and which of how many is shown. Choosing
 another reads it from the file held, in the background — the phase reads
 *selecting* — and shows it as an open shows an image: on its own default
@@ -149,12 +164,12 @@ right ascension and declination in decimal degrees.
 **Show** chooses between the image *as stored* — a colour image as colour,
 over a checkerboard where it is transparent or invalid — and one plane of it
 by itself. A single plane has a colour bar beside it and its histogram
-beneath it. **Composite** — on the **Show** row for an image, on the
-**Bands** row for a stack — shows several planes or bands together, each a
+beneath it. **Composite** — in the **Show** switch for an image, in the
+**Bands** switch for a stack — shows several planes or bands together, each a
 layer with a colour and, unlinked, limits of its own, the colours added.
-The **Layers** row then gives each layer's number (the layer in hand, which
-the limits and the histogram act on), its band, its colour, a *shown* box
-and **×** to remove it, **+ Layer** to add one, and **Linked**: on, every
+**Layers**, in the **Display** tab, then gives each layer's number (the layer in hand, which
+the limits and the histogram act on), its band, its colour, a *Shown* box
+and **×** to remove it, **Add a layer**, and **Linked**: on, every
 layer shares one recipe; off, each keeps its own, and the window says
 beside the image that the colours are not comparable with another view's.
 A legend under the image names each shown layer's colour, band and limits.
@@ -164,7 +179,7 @@ status row says so.
 
 ## Limits
 
-The two limits decide which values span the colour map; values outside them
+The **Display** tab holds them. The two limits decide which values span the colour map; values outside them
 are drawn at its ends.
 
 - **Data** puts them at the smallest and largest value of the plane shown.
@@ -183,35 +198,35 @@ are drawn at its ends.
 - The two handles on the histogram can be dragged; limits set that way are
   *manual*.
 
-Under **Advanced** are the transfer function (linear, log, sqrt, asinh,
+Under the limits are the transfer function (linear, log, sqrt, asinh,
 gamma), the colour map, *Invert*, *Flag clipped* — which draws samples
 outside the limits in two marker colours — and *Smooth*.
 
 ## Measuring a region
 
-Turn on **Select region** and drag on the image: the drag marks a rectangle
-of pixels instead of panning. The panel under the image then shows the
+Take the **Mark** tool and drag on the image: the drag marks a rectangle
+of pixels instead of panning. A pane under the image then shows the
 region's statistics, one row per plane: the number of samples, the smallest
 and largest, the mean, the standard deviation, the median and the 1st and
 99th percentiles. They are computed from the samples of the region at full
-resolution, whatever level the view is drawn from. **Clear region** removes
-the mark.
+resolution, whatever level the view is drawn from. **Clear** removes the
+mark and the pane.
 
 ## Regions
 
 A region is a shape on the image that stays: a point, a line, a
 rectangle, an ellipse or a polygon, kept by its numbers — a centre, a size,
 radii, an angle, vertices — with a label, a note, and who made it. The
-**Tool** row above the image chooses what a gesture makes. *point*: click.
-*line*, *rectangle*, *ellipse*: drag, a rectangle and an ellipse across the
-box that holds them. *polygon*: click each vertex, then the first again or
-Enter; Escape drops it. *select*: click a region to select it, drag the
+tool above the image chooses what a gesture makes. *Point*: click.
+*Line*, *Rectangle*, *Ellipse*: drag, a rectangle and an ellipse across the
+box that holds them. *Polygon*: click each vertex, then the first again or
+Enter; Escape drops it. *Select*: click a region to select it, drag the
 selected one to move it, Delete removes it; elsewhere a drag pans as usual.
 A rotation is a number, set in the fields.
 
-The **Regions** section beside the image has the fields of the region
-selected — label, note, its numbers, **Apply**, **Remove** — and two rows of
-buttons. **Frame** states the region in pixel coordinates, where it applies
+The **Regions** tab lists them and has the fields of the region
+selected — label, note, its numbers, **Apply**, **Remove** — and two
+switches. **Frame** states the region in pixel coordinates, where it applies
 to every image of the window, or in the frame of the image's placement,
 where it applies to every image placed in that frame; switching converts
 the numbers exactly, or is refused with the reason, as for a rectangle that
@@ -220,7 +235,7 @@ shown, or to every position. A region that does not apply to the image
 shown — another frame, another position — is listed and not drawn, and the
 table says why.
 
-The rectangle **Select region** marks is not one of these: it stays the
+The rectangle **Mark** makes is not one of these: it stays the
 quick selection whose statistics are under the image. **Keep as region**
 makes a region of it.
 
@@ -233,7 +248,7 @@ region, the image or the selection changes. **Profile**, on a line, draws
 its samples along the line, one point per pixel it crosses, and lists them
 under a fold. **Send figures to play** and **Send profile to play** publish
 them as datasets and open play on them. **Save regions…** and **Load
-regions…** write and read the regions document through the file picker.
+regions…**, in the **Regions** menu, write and read the regions document through the file picker.
 
 A region drawn in the accent colour with a solid line is yours; one drawn
 dashed with a ◇ before its label was made by an agent, or read from a
@@ -241,7 +256,7 @@ document that said so.
 
 ## Operations
 
-The **Operations** section applies an operator to images of the window:
+The **Operations** tab applies an operator to images of the window:
 an expression over named inputs, a statistic across them (*axis-stat*), a
 Gaussian smoothing, a median filter, or a standardisation. Its fields are
 built from the operator's declaration: a row per input — its name, its
@@ -250,20 +265,20 @@ A parameter that changes the numbers at the image's edge, the border, has
 no default and must be chosen; the expression field says where a formula
 stops parsing as it is typed. The plan above **Run** states what would be
 made, or why it cannot run. A run is a task: its result is shown as it
-fills, joins the **Images** row as r1, r2, …, and carries a record of what
+fills, joins the **Image** switch above the image as r1, r2, …, and carries a record of what
 was done — the operator, the parameters, each input by its digest and its
-positions, and what a first pass found — which **Save record…** writes to
-a file. A cancelled or failed run leaves nothing. Results are held in
-memory, at most 1 GiB of them; **Drop** frees one.
+positions, and what a first pass found — which **Details** shows and
+**Save record…** writes to a file. A cancelled or failed run leaves nothing. Results are held in
+memory, at most 1 GiB of them; **Drop the result** frees one.
 
 Nothing of this outlives the window: regions, results and records are gone
 when it closes, unless they were saved.
 
 ## Send to play
 
-**Send to play** publishes the stored samples of the marked region — of the
+**Send to play**, beside the statistics and in the **File** menu, publishes the stored samples of the marked region — of the
 whole image when none is marked — as a dataset named `pixels`, one row per
 pixel with its column, its row and one column per plane, and opens play on
 it with a query that restates the statistics table. At most about four
 million pixels are sent; a larger region is refused, and the remedy is a
-smaller one. The button reports what opened, or why nothing did.
+smaller one. The status row reports what opened, or why nothing did.

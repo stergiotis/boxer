@@ -779,26 +779,25 @@ func (inst *App) layerGesture(args SetLayerArgs) {
 	inst.viewGesture(opSetLayer, args, func() error { return inst.setLayer(args) })
 }
 
-// renderCompositeRow draws the composite's controls: per layer the layer in
-// hand, its band, its colour, its visibility and its removal; a layer to
+// renderCompositeLayers draws the composite's controls, a line per layer: the
+// layer in hand, its band, its colour, its visibility and its removal; a layer to
 // add; and the link (ADR-0401 §M2).
-func (inst *App) renderCompositeRow() {
+func (inst *App) renderCompositeLayers() {
 	args, ok := inst.compositeArgsNow()
 	if !ok {
 		return
 	}
 	stk := inst.compositeStack()
-	for range c.Horizontal().KeepIter() {
-		c.Label("Layers").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("layers")) {
-			for i, l := range args.Layers {
-				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-					inst.renderLayerControls(stk, args, i, l)
-				}
+	for i, l := range args.Layers {
+		for range c.Horizontal().KeepIter() {
+			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+				inst.renderLayerControls(stk, args, i, l)
 			}
-			if len(args.Layers) < display.MaxLayers && inst.button("add", "+ Layer", tipLayerAdd, false) {
-				inst.compositeGesture(inst.withLayerAdded(args))
-			}
+		}
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		if len(args.Layers) < display.MaxLayers && inst.button("add-layer", "Add a layer", tipLayerAdd, false) {
+			inst.compositeGesture(inst.withLayerAdded(args))
 		}
 		// A toggle since the last frame shows as a bound value that differs
 		// from the composite (the check boxes' pattern).
@@ -828,7 +827,7 @@ func (inst *App) renderLayerControls(stk *stackView, args CompositeArgs, i int, 
 	} else {
 		labels := inst.pic.PlaneLabels()
 		for range c.HoverText(tipLayerBand).KeepIter() {
-			for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(labels[l.Plane]).Keep()).KeepIter() {
+			for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(labels[l.Plane]).Keep()).Width(bandComboWidth).KeepIter() {
 				for p, name := range labels {
 					if c.Button(inst.ids.PrepareSeq(uint64(p)), c.Atoms().Text(name).Keep()).Selected(p == l.Plane).SendResp().HasPrimaryClicked() && p != l.Plane {
 						set(func(l *LayerArgs) { l.Plane = p }, false)
@@ -838,7 +837,7 @@ func (inst *App) renderLayerControls(stk *stackView, args CompositeArgs, i int, 
 		}
 	}
 	for range c.HoverText(tipLayerColor).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("colour"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(l.Colour).Keep()).KeepIter() {
+		for range c.ComboBox(inst.ids.PrepareStr("colour"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(l.Colour).Keep()).Width(bandComboWidth).KeepIter() {
 			for k, col := range display.AllLayerColors {
 				name := col.String()
 				if c.Button(inst.ids.PrepareSeq(uint64(k)), c.Atoms().Text(name).Keep()).Selected(name == l.Colour).SendResp().HasPrimaryClicked() && name != l.Colour {
@@ -853,7 +852,7 @@ func (inst *App) renderLayerControls(stk *stackView, args CompositeArgs, i int, 
 		inst.syncChecks()
 	}
 	for range c.HoverText(tipLayerShow).KeepIter() {
-		c.Checkbox(inst.ids.PrepareStr("shown"), inst.layerShownBox[i], "shown").SendRespVal(&inst.layerShownBox[i])
+		c.Checkbox(inst.ids.PrepareStr("shown"), inst.layerShownBox[i], "Shown").SendRespVal(&inst.layerShownBox[i])
 	}
 	if len(args.Layers) > 1 && inst.button("drop", "×", tipLayerDrop, false) {
 		next := args
@@ -897,7 +896,7 @@ func compositeOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetComposite, Version: 1,
 		Summary: "show the image as a composite of layers — each a band of the stack, or a plane of the image, with a colour of its own and, unlinked, a recipe of its own; the colours are added; the call settles when it is shown",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true, Async: true,
-		Gesture: "the composite choice of the Show or Bands row, and the Layers row: add, remove, Linked", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "Composite in the Bands or Show switch above the image, and Layers in the Display tab: add, remove, Linked", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"a linked composite has one recipe, Recipe, and refuses a layer's own; unlinked, each layer's Recipe is taken, its absence the range of the data of its plane, and the window states beside the image that the colours are not comparable with another view's",
 			"for a stack, the selection holding the layers' bands is taken first: at most four different bands, three when the stack declares an invalid value; set_position afterwards keeps the layers, colours and recipes and finds limits taken from the data again",
 			"percentile and zscale limits are found off the frame; get_view's LimitsPending is true until they land"}},
@@ -911,7 +910,7 @@ func compositeOperations(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetLayer, Version: 1,
 		Summary: "change one layer of the composite shown — its band or plane, colour, visibility, its own recipe while unlinked — or make it the layer in hand; the call settles when it is shown",
 		Effect:  app.OperationEffectView, Writes: []string{resView}, Agents: true, Async: true,
-		Gesture: "a layer's controls in the Layers row", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
+		Gesture: "a layer's line in the Display tab", Rebuild: app.OperationRebuildVolatile, Fork: app.OperationForkPerInstance,
 		Follows: []string{"the layer is given whole, as get_view lists it; a recipe is refused while the composite is linked — set_recipe sets every layer's then",
 			"the layer in hand is what set_recipe, the Limits buttons and the histogram act on while the composite is unlinked"}},
 		func(inst *App, _ app.OperationCall, in SetLayerArgs) (out appops.None, err error) {
