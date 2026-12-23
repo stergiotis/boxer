@@ -67,3 +67,11 @@ func TestTheWindowRendersEveryRegion(t *testing.T) {
 	inst.cache.asOf = &AsOf{Entity: "attention-level:k", Bound: t0}
 	frame("as of, no event")
 }
+
+// The table keeps its height first; the detail pane has a floor of its own.
+func TestDetailMaxHeightLeavesTheTableItsRows(t *testing.T) {
+	for _, rest := range []float32{300, 420, 900} {
+		assert.InDelta(t, tableMinHeight, rest-detailMaxHeight(rest), 0.01, "rest %v", rest)
+	}
+	assert.InDelta(t, detailMinHeight, detailMaxHeight(120), 0.01, "a window too low for both")
+}

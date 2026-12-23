@@ -116,16 +116,16 @@ func (inst *App) tickReplay(now time.Time) {
 }
 
 // renderReplay is the row above the band: Prev row, Play or Pause, Next row
-// and the selected row's place among the held rows. Its keys land while
-// the row has focus, which Play gives it.
+// and the selected row's place among the held rows, then a running read's
+// progress. Its keys land while the buttons have focus, which Play gives them.
 func (inst *App) renderReplay(now time.Time) {
 	rows := inst.cache.rows
 	_, canPrev := neighbourRow(rows, inst.selectionId(), inst.hasSelected, -1)
 	_, canNext := neighbourRow(rows, inst.selectionId(), inst.hasSelected, 1)
 	kf := c.Frame(inst.ids.PrepareStr("replay-keys")).CaptureKeys(uint64(replayKeys))
 	frameID := kf.Id()
-	for range kf.KeepIter() {
-		for range c.Horizontal().KeepIter() {
+	for range c.Horizontal().KeepIter() {
+		for range kf.KeepIter() {
 			if inst.replayButton("replay-prev", icons.PhCaretLeft+" Prev row", "The row before the selected one, in time · Left", canPrev) {
 				inst.stepRow(-1)
 			}
@@ -144,6 +144,7 @@ func (inst *App) renderReplay(now time.Time) {
 				c.Label(fmt.Sprintf("row %d of %d, oldest first", place, of)).Send()
 			}
 		}
+		inst.renderReadProgress()
 	}
 	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(frameID)) {
 		switch k.Code {

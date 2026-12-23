@@ -57,7 +57,16 @@ import (
 
 const (
 	detailPanelHeight = 260.0
-	facetsPanelWidth  = 260.0
+	// tableMinHeight is what the detail panel leaves the area above it: the
+	// view bar, the table's own bar, its header and a few rows. In a window
+	// too low for both, detailMinHeight goes to the detail pane first.
+	tableMinHeight  = 176.0
+	detailMinHeight = 96.0
+	// detailMinScroll keeps the detail pane's bar and its scrolled part
+	// within detailMinHeight; egui's own minimum does not, and a panel
+	// whose content is too tall loses the top of it.
+	detailMinScroll  = 40.0
+	facetsPanelWidth = 260.0
 	// stripFallbackWidth sizes the band and the detail strip before the
 	// pane probe answers.
 	stripFallbackWidth = 720.0
@@ -164,9 +173,10 @@ type App struct {
 	detailTl      *timeline.Timeline
 	detailVis     timeline.Visuals
 	detailGen     uint64
-	// paneSeq keys the top panel's width probe (measureTopPanel), derived
-	// at the window's scope once per frame.
-	paneSeq struct{ top uint64 }
+	// paneSeq keys the top panel's width probe (measureTopPanel) and the
+	// probe of the room under that panel, derived at the window's scope once
+	// per frame.
+	paneSeq struct{ top, rest uint64 }
 
 	// The analytic views (analytics.go, tree.go), the saved views
 	// (views.go), the export to play (sendplay.go), and why a launch
@@ -432,7 +442,7 @@ func (inst *App) render() (err error) {
 	}
 	inst.requestRepaint()
 	now := time.Now()
-	inst.paneSeq.top = inst.ids.ProbeSeq("pane-top")
+	inst.paneSeq.top, inst.paneSeq.rest = inst.ids.ProbeSeq("pane-top"), inst.ids.ProbeSeq("pane-rest")
 	for range c.PanelTopInside(inst.ids.PrepareStr("top")).Resizable(false).KeepIter() {
 		inst.measureTopPanel()
 		inst.renderControls()
@@ -443,7 +453,11 @@ func (inst *App) render() (err error) {
 		inst.renderVerdicts()
 	}
 	if inst.hasSelected {
-		for range c.PanelBottomInside(inst.ids.PrepareStr("btm")).DefaultSize(detailPanelHeight).Resizable(true).KeepIter() {
+		btm := c.PanelBottomInside(inst.ids.PrepareStr("btm")).DefaultSize(detailPanelHeight).Resizable(true)
+		if _, rest, ok := c.CapturePaneSize(inst.paneSeq.rest); ok && rest > 0 {
+			btm = btm.MaxSize(detailMaxHeight(rest))
+		}
+		for range btm.KeepIter() {
 			inst.renderDetail()
 		}
 	}
@@ -468,6 +482,14 @@ func (inst *App) render() (err error) {
 		}
 	}
 	return
+}
+
+// detailMaxHeight is the most the detail panel may take of the rest points
+// under the top panel, which is as tall as its content: egui gives a bottom
+// panel what it asks for and the central area what is left, so a detail
+// panel without a bound leaves the table none in a low window.
+func detailMaxHeight(rest float32) float32 {
+	return max(rest-tableMinHeight, detailMinHeight)
 }
 
 // measureTopPanel reads the top panel's width where it is still the
@@ -532,10 +554,10 @@ func (inst *App) requestRepaint() {
 	}
 }
 
-// renderControls is the case selector, the time range picker, Refresh, the
-// read's state chip with its summary and, while a read runs, its progress
-// row — the last thing in the row, so its coming and going moves nothing
-// else (ADR-0350 §SD12).
+// renderControls is the case selector, the time range picker, Refresh and
+// the read's state chip with its summary. It fills the window's width at the
+// default size, so a running read's progress is drawn a row further down
+// (renderReadProgress).
 func (inst *App) renderControls() {
 	c.AddSpace(styletokens.PaddingHair(inst.density))
 	for range c.Horizontal().KeepIter() {
@@ -586,9 +608,7 @@ func (inst *App) renderControls() {
 }
 
 // renderReadState is the read's state chip (readstate.go) — a tethered
-// fsmview summary whose popup draws the graph and the history — and, while
-// a read runs, the progress row: a determinate bar by statement, the ETA,
-// the step's note and the Cancel button, which routes through stop_read.
+// fsmview summary whose popup draws the graph and the history.
 func (inst *App) renderReadState() {
 	if inst.readView == nil {
 		inst.readView = fsmview.New(inst.ids, "read-fsm", inst.readFSM, fsmview.Options[readStateE]{
@@ -600,8 +620,17 @@ func (inst *App) renderReadState() {
 		}
 	}
 	inst.readView.Render()
+}
+
+// renderReadProgress is the progress of a running read: the Cancel button,
+// which routes through stop_read, a determinate bar by statement, the ETA and
+// the step's note. It is the last thing in the replay row, which has room for
+// it at the default width and is always drawn, so its coming and going moves
+// nothing else.
+func (inst *App) renderReadProgress() {
 	switch inst.readFSM.Current() {
 	case readReading, readRefreshing:
+		c.AddSpace(styletokens.GapPanels(inst.density))
 		snap := inst.cache.runner.Snapshot()
 		res := jobprogress.Render(jobprogress.Input{Ids: inst.ids, ScopeKey: "read-progress", Inline: true, BarWidth: 160, Cancel: true,
 			Fraction: snap.Fraction, EtaMs: snap.EtaMs, Note: snap.Note})
@@ -1368,12 +1397,15 @@ func (inst *App) renderDetail() {
 			inst.selectGesture(0)
 		}
 	}
-	if bc := breadcrumb(r); bc != "" {
-		c.Label(bc).Wrap().Send()
-	}
-	inst.renderReview()
-	c.Separator().Horizontal().Send()
-	for range c.ScrollArea().Vscroll(true).Hscroll(false).AutoShrink(false, false).KeepIter() {
+	// Everything under the pane's bar scrolls, the review with it: the pane
+	// can be low (detailMaxHeight), and a fixed part would leave the tab's
+	// body no height at all.
+	for range c.ScrollArea().Vscroll(true).Hscroll(false).AutoShrink(false, false).MinScrolledHeight(detailMinScroll).KeepIter() {
+		if bc := breadcrumb(r); bc != "" {
+			c.Label(bc).Wrap().Send()
+		}
+		inst.renderReview()
+		c.Separator().Horizontal().Send()
 		switch inst.tab {
 		case TabPrevious:
 			inst.renderPrevious()
@@ -1805,7 +1837,7 @@ func (inst *App) renderReview() {
 			}
 			c.Label(line).Wrap().Send()
 		}
-		for range c.HorizontalTop().KeepIter() {
+		for range c.Horizontal().KeepIter() {
 			c.Label("Mark:").Send()
 			c.TextEdit(inst.ids.PrepareStr("reason"), inst.markReason, false).HintText("reason (required to dismiss)").DesiredWidth(260).
 				SendRespVal(&inst.markReason)
