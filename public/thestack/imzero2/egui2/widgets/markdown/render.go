@@ -146,6 +146,10 @@ func (inst *segment) render(rc *renderCtx) {
 		renderCallout(inst, rc)
 	case segKindTable:
 		renderTable(inst, rc)
+		// The last row's stripe reaches into the gap to the next block.
+		if !rc.omitGaps {
+			c.AddSpace(TableRowGap())
+		}
 	case segKindFootnotes:
 		// The definitions after a rule, as goldmark's HTML sets them apart.
 		// Separator and the list's layout containers take no widget id, so
@@ -464,6 +468,10 @@ func tableCellScope(width float32, a east.Alignment, body func()) {
 	default:
 		layout = layout.CrossAlignMin()
 	}
+	// Bounded before the aligned scope opens as well as in it: a grid offers
+	// its last column all the room that is left, and a right-aligned or
+	// centred scope places its text by the room it is offered.
+	c.UiSetMaxWidth(width)
 	for range layout.KeepIter() {
 		// Min and max at the column's width, so a cell's frame — and the
 		// header's band — spans the column rather than the text in it.
