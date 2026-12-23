@@ -201,10 +201,24 @@ func (inst *SqlStore) getLocked(ctx context.Context, id string) (job watchbillst
 			return job, false, eb.Build().Str("id", id).Errorf("read job: %w", serr)
 		}
 		if ent != nil && ent.Job.Has {
-			job, found = ent.Job.Val, true
+			job, found = readBack(ent.Job.Val), true
 		}
 	}
 	return
+}
+
+// storedZero is what the zero time reads back as: the column holds
+// nanoseconds since 1970 in 64 bits, which do not reach the year 1, so the
+// write wraps to a day in 1754.
+var storedZero = time.Unix(0, time.Time{}.UnixNano())
+
+// readBack is a job as it was written: a job that has not finished has the
+// zero FinishedAt again, rather than the instant the column wrapped it to.
+func readBack(j watchbillstore.Job) watchbillstore.Job {
+	if j.FinishedAt.Equal(storedZero) {
+		j.FinishedAt = time.Time{}
+	}
+	return j
 }
 
 func (inst *SqlStore) Transition(ctx context.Context, t Transition) (job watchbillstore.Job, ok bool, err error) {
@@ -247,7 +261,7 @@ func (inst *SqlStore) Held(ctx context.Context, workerRun string) (jobs []watchb
 			return nil, eh.Errorf("read held jobs: %w", serr)
 		}
 		if ent != nil && ent.Job.Has {
-			jobs = append(jobs, ent.Job.Val)
+			jobs = append(jobs, readBack(ent.Job.Val))
 		}
 	}
 	return
@@ -306,7 +320,7 @@ func (inst *SqlStore) List(ctx context.Context, f watchbillstore.ListFilter, lim
 			return nil, eh.Errorf("list jobs: %w", serr)
 		}
 		if ent != nil && ent.Job.Has {
-			byId[ent.Job.Val.ID] = ent.Job.Val
+			byId[ent.Job.Val.ID] = readBack(ent.Job.Val)
 		}
 	}
 	jobs = make([]watchbillstore.Job, 0, len(ids))

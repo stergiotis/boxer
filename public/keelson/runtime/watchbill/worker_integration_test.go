@@ -166,3 +166,34 @@ func TestSqlStoreRefusesADuplicateId(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, "first", job.Subject)
 }
+
+// A job that has not finished reads back without a finish time, from every
+// read, and one that has keeps its own.
+func TestAnUnfinishedJobReadsBackUnfinishedOnTheServer(t *testing.T) {
+	ctx := context.Background()
+	exec := serverExec(t)
+	layout := watchbillstore.Layout{Database: "wbtestfin"}
+	require.NoError(t, exec.Exec(ctx, "DROP TABLE IF EXISTS "+layout.JobTable()))
+	require.NoError(t, exec.Exec(ctx, "DROP TABLE IF EXISTS "+layout.EventTable()))
+	require.NoError(t, watchbillstore.ProvisionIn(ctx, exec, layout))
+	st := NewSqlStore(exec, layout)
+	defer st.Close()
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	require.NoError(t, st.Enqueue(ctx, watchbillstore.Job{ID: "open", Kind: "k", State: watchbillstore.StateRunning, WorkerRun: "r", RunAfter: at}))
+	require.NoError(t, st.Enqueue(ctx, watchbillstore.Job{ID: "done", Kind: "k", State: watchbillstore.StateSucceeded, RunAfter: at, FinishedAt: at}))
+
+	got, found, err := st.Get(ctx, "open")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, got.FinishedAt.IsZero(), "get: %s", got.FinishedAt)
+	held, err := st.Held(ctx, "r")
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	assert.True(t, held[0].FinishedAt.IsZero(), "held: %s", held[0].FinishedAt)
+	jobs, err := st.List(ctx, watchbillstore.ListFilter{}, 0)
+	require.NoError(t, err)
+	require.Len(t, jobs, 2)
+	for _, j := range jobs {
+		assert.Equal(t, j.ID == "open", j.FinishedAt.IsZero(), "list: %s %s", j.ID, j.FinishedAt)
+	}
+}
