@@ -22,6 +22,16 @@ type replay struct {
 	next time.Time
 }
 
+// bandMiss is a place on the band the person went to where the table holds no
+// row. The time row says so until a moment later, or until another row is
+// selected.
+type bandMiss struct {
+	at, until time.Time
+	selected  uint64
+}
+
+const bandMissFor = 4 * time.Second
+
 // replayDwell is how long playback shows each row.
 const replayDwell = 1500 * time.Millisecond
 
@@ -141,11 +151,15 @@ func (inst *App) renderReplay(now time.Time) {
 			inst.stepRow(1)
 		}
 		place, of := rowPlace(inst.cache.rows, inst.selectionId(), inst.hasSelected)
-		text := fmt.Sprintf("no row of %d", of)
+		text, tip := fmt.Sprintf("none of %d", of), "The selected row's place among the rows the table holds, oldest first"
 		if place > 0 {
 			text = fmt.Sprintf("row %d of %d", place, of)
 		}
-		for range c.HoverText("The selected row's place among the rows the table holds, oldest first").KeepIter() {
+		if m := &inst.bandMiss; now.Before(m.until) && m.selected == inst.selectionId() {
+			text = "none held at " + inst.picker.format(m.at, "15:04")
+			tip = "The table holds no row at " + inst.picker.format(m.at, "2006-01-02 15:04 MST") + ". The band also counts the rows around the window."
+		}
+		for range c.HoverText(tip).KeepIter() {
 			c.Label(text).Send()
 		}
 	}

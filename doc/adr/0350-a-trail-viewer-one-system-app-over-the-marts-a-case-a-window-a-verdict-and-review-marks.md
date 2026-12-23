@@ -537,6 +537,15 @@ decides is unchanged.
   the **Time** menu only, so the row stays one line at 900 points.
 - **Menus.** Time, Rows and View list every command, each greyed with its
   reason when it does nothing.
+- **No row, no playhead (§SD13).** While no row is selected the band draws no
+  playhead and the time field is empty. Going to a time where the table holds
+  no row leaves the selection as it was, and the label under the band says so
+  for a moment.
+- **The verdict column (§SD12).** It is drawn only while the held rows are of
+  more than one writer run. For a single run it repeated the foot's evidence
+  on every row and took the width the headline needs beside the row's pane.
+- **The mark buttons (§SD7).** They stand between the row's description, which
+  scrolls, and its tabs, with the reason before them.
 
 ## References
 

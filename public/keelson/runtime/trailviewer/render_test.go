@@ -181,3 +181,42 @@ func TestCutHeadKeepsTheEndOfAName(t *testing.T) {
 	assert.Equal(t, "…time.app", cutHead("runtime.app", 9))
 	assert.Equal(t, "…éa", cutHead("xéééa", 3))
 }
+
+// With no row selected the band has no playhead. A place on it where the
+// table holds no row leaves the selection and is said for a moment.
+func TestTheBandWithoutARow(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst, _ := opsFixture(t)
+	hold(inst, fixtureRows())
+	ch := &inst.cache
+	ch.ctxFrom, ch.ctxTo, ch.ctxStep = t0.Add(-time.Hour), t0.Add(time.Hour), time.Minute
+	now := t0.Add(time.Hour)
+	inst.now = now
+	band := func() {
+		for range c.IdScope(inst.ids.PrepareStr("window")) {
+			inst.renderBand(now)
+		}
+		c.CurrentApplicationState.StateManager.ScriptReset()
+	}
+	inst.clearSelection()
+	band()
+	band()
+	assert.True(t, inst.band.Opts.Unplaced)
+	assert.False(t, now.Before(inst.bandMiss.until), "nobody went anywhere yet")
+
+	inst.band.Transport.Seek(2, len(inst.bandSteps))
+	band()
+	assert.True(t, now.Before(inst.bandMiss.until))
+	assert.Equal(t, t0.Add(-58*time.Minute), inst.bandMiss.at.UTC())
+	assert.False(t, inst.hasSelected)
+
+	require.True(t, inst.selectById(6))
+	band()
+	assert.False(t, inst.band.Opts.Unplaced)
+	at := inst.band.Transport.Pos
+	inst.band.Transport.Seek(2, len(inst.bandSteps))
+	band()
+	assert.Equal(t, uint64(6), inst.selectionId(), "the selection stays")
+	band()
+	assert.Equal(t, at, inst.band.Transport.Pos, "and the playhead is back on it")
+}

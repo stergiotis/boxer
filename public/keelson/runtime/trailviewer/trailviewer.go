@@ -161,6 +161,7 @@ type App struct {
 	bandWindow    Window
 	bandGen       uint64
 	bandSeekId    uint64
+	bandMiss      bandMiss
 	replay        replay
 	detailTl      *timeline.Timeline
 	detailVis     timeline.Visuals
@@ -479,6 +480,8 @@ func (inst *App) requestRepaint() {
 	case inst.drawnGen != inst.cache.gen:
 		inst.drawnGen, inst.settleRem = inst.cache.gen, 3
 		c.RequestRepaint()
+	case inst.now.Before(inst.bandMiss.until):
+		c.RequestRepaintAfter(inst.bandMiss.until.Sub(inst.now).Seconds())
 	case inst.settleRem > 0:
 		inst.settleRem--
 		c.RequestRepaint()
@@ -666,7 +669,8 @@ func (inst *App) renderBand(now time.Time) {
 	steps := inst.bandSteps
 	n := len(steps)
 	t := &inst.band.Transport
-	// The playhead follows the selection.
+	// The playhead follows the selection; with no row selected there is none.
+	inst.band.Opts.Unplaced = !inst.hasSelected
 	switch {
 	case !inst.hasSelected:
 		inst.bandSeekId = 0
@@ -685,6 +689,12 @@ func (inst *App) renderBand(now time.Time) {
 			if id, ok := newestRowIn(ch.rows, at, at.Add(ch.ctxStep)); ok {
 				inst.bandSeekId = id
 				inst.selectGesture(id)
+			} else {
+				// The playhead goes back to the selected row, and the row
+				// under the band says why.
+				inst.bandSeekId = 0
+				inst.bandMiss = bandMiss{at: at, until: now.Add(bandMissFor), selected: inst.selectionId()}
+				c.RequestRepaint()
 			}
 		}
 	}
@@ -825,8 +835,32 @@ func stripLineIn(buckets []Bucket, step time.Duration, loc *time.Location) strin
 	if loc == nil {
 		loc = time.UTC
 	}
-	return fmt.Sprintf("%d rows in %d buckets of %s; busiest %s with %d", rows, len(per), step,
-		time.Unix(busiest, 0).In(loc).Format("2006-01-02 15:04:05 MST"), most)
+	s := counted(rows, "row") + " in " + bucketsOf(len(per), step)
+	at := time.Unix(busiest, 0).In(loc).Format("2006-01-02 15:04:05 MST")
+	if len(per) == 1 {
+		return s + ", from " + at
+	}
+	return fmt.Sprintf("%s; busiest %s with %d", s, at, most)
+}
+
+// counted is n of a thing, in the plural unless there is one.
+func counted[T int | uint64](n T, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// bucketsOf is n buckets of one step in words: "2 buckets of 1m".
+func bucketsOf(n int, step time.Duration) string {
+	s := step.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return counted(n, "bucket") + " of " + s
 }
 
 // renderFacets is the facets pane: the active filter, then per facet its
@@ -918,20 +952,22 @@ type gridCol struct {
 	header  string
 	width   float32
 	agentic bool
+	// perRun marks a column that says the same for every row of a run.
+	perRun bool
 	// exc is the exceptions column, whose text the window computes.
 	exc bool
 	str func(r *Row) string
 	num func(r *Row) int64
 }
 
-// tableColumns are the table's columns: the verdict mark, the time, the
-// headline, which a table beside the selected row's pane still has room for,
-// then the exceptions or the review mark, kind, status, subject, app,
-// instance, and the conversation and task columns when the case is agentic.
+// tableColumns are the table's columns: the verdict mark while the rows are
+// of more than one writer run, the time, the headline, which a table beside
+// the selected row's pane still has room for, then the exceptions or the
+// review mark, kind, status, subject, app, instance, and the conversation and task columns when the case is agentic.
 // The time is kept as nanoseconds for the sort; its cell is drawn in the
 // picker's zone.
 var tableColumns = []gridCol{
-	{header: "verdict", width: 64, str: func(r *Row) string { return r.Run }},
+	{header: "verdict", width: 64, perRun: true, str: func(r *Row) string { return r.Run }},
 	{header: "time", width: 100, num: func(r *Row) int64 { return r.TsNs }},
 	{header: "headline", width: 340, str: func(r *Row) string { return r.Headline }},
 	{header: "exceptions", width: 130, exc: true},
@@ -1030,12 +1066,17 @@ func (inst *App) renderTable() {
 		return
 	}
 	agentic := inst.caseValue.Kind.agentic()
+	oneRun := len(inst.heldRuns()) < 2
 	cols := make([]recordtable.Column, 0, len(tableColumns))
 	rows := g.rows
 	g.maxPos = -1
 	g.order = g.sort.OrderFor(g.rec, g.rec.NumRows())
 	for i, col := range tableColumns {
 		if col.agentic && !agentic {
+			continue
+		}
+		if col.perRun && oneRun {
+			// Every row would say what the evidence in the foot says once.
 			continue
 		}
 		cl := recordtable.Column{Arrow: i, Header: col.header, Width: col.width, WidthType: "text"}
@@ -1045,7 +1086,6 @@ func (inst *App) renderTable() {
 		switch col.header {
 		case "verdict":
 			cl.Cell = func(row int64) recordtable.Cell {
-				inst.noteDrawn(row)
 				l := inst.verdicts.line(rows[row].Run)
 				return recordtable.Cell{Text: l.Mark(), Hover: l.Label(), Tone: color.Hex(toneHex(l.Tone())), Toned: true}
 			}
@@ -1061,6 +1101,7 @@ func (inst *App) renderTable() {
 				layout, cl.Width, cl.WidthType = "2006-01-02 15:04:05.000", 170, "timestamp"
 			}
 			cl.Cell = func(row int64) recordtable.Cell {
+				inst.noteDrawn(row)
 				return recordtable.Cell{Text: inst.picker.format(rows[row].Ts(), layout), LeftAlign: true,
 					Hover: inst.picker.format(rows[row].Ts(), "2006-01-02 15:04:05.000 MST")}
 			}
@@ -1659,15 +1700,31 @@ func (inst *App) renderReview() {
 				c.Label(line).Wrap().Send()
 			}
 		}
+	}
+}
+
+// renderMarking is the reason and the marks it goes with, in a pane w points
+// wide: the field leaves room for the first button beside it.
+func (inst *App) renderMarking(w float32) {
+	for range c.IdScope(inst.ids.PrepareStr("marking")) {
 		for range c.HorizontalWrapped().KeepIter() {
-			c.Label("Mark as").Send()
+			width := min(max(w-markButtonW, markReasonMin), markReasonMax)
+			hint := "Reason"
+			if width >= markReasonMax {
+				hint = "Reason (required to dismiss)"
+			}
+			c.TextEdit(inst.ids.PrepareStr("reason"), inst.markReason, false).HintText(hint).
+				AccessibleName("Reason for the mark").DesiredWidth(width).SendRespVal(&inst.markReason)
 			for _, mk := range AllMarks {
-				if c.Button(inst.ids.PrepareStr("mark-"+mk.String()), c.Atoms().Text(mk.Label()).Keep()).SendResp().HasPrimaryClicked() {
-					inst.markGesture(r.Id, mk)
+				tip := "Mark the row as " + mk.String()
+				if mk == MarkDismissed {
+					tip += "; give the reason first"
+				}
+				if c.Button(inst.ids.PrepareStr("mark-"+mk.String()), c.Atoms().Text(mk.Label()).Keep()).HoverText(tip).
+					SendResp().HasPrimaryClicked() {
+					inst.markGesture(inst.selected.Id, mk)
 				}
 			}
-			c.TextEdit(inst.ids.PrepareStr("reason"), inst.markReason, false).HintText("reason (required to dismiss)").
-				AccessibleName("Reason for the mark").DesiredWidth(200).SendRespVal(&inst.markReason)
 		}
 		if inst.markErr != nil {
 			c.LabelAtoms(c.Atoms().BeginRichTextColored(detailErrorFg, detailBgClear, inst.markErr.Error()).Small().End().Keep()).Wrap().Send()

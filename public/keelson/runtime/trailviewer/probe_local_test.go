@@ -177,7 +177,7 @@ func TestTheProbeReadsBackWrittenRowsOverLocal(t *testing.T) {
 	groups, err := queryRows[Bucket](ctx, p, p.marts.dottedSQL(runQ, DottedWindow, 2*time.Second))
 	require.NoError(t, err)
 	d := buildDotted(groups, DottedWindow, 2*time.Second, dottedShown, false)
-	assert.Equal(t, "1 rows over 4 buckets of 2s; busiest window run-1:3 with 6; the largest mark is 2 in one bucket", d.line())
+	assert.Equal(t, "1 row over 4 buckets of 2s; busiest window run-1:3 with 6; the largest mark is 2 in one bucket", d.line())
 	groups, err = queryRows[Bucket](ctx, p, p.marts.dottedSQL(runQ, DottedEntity, 2*time.Second))
 	require.NoError(t, err)
 	d = buildDotted(groups, DottedEntity, 2*time.Second, dottedShown, false)

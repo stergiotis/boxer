@@ -212,7 +212,7 @@ func (inst *seriesData) lineIn(loc *time.Location) string {
 		}
 		return fmt.Sprintf("0 rows in the case and window carry %s", inst.pick.Measure)
 	}
-	s := fmt.Sprintf("%s over %d buckets of %s from %d rows; peak %s with %s", inst.pick, len(inst.points), inst.step, inst.rows,
+	s := fmt.Sprintf("%s over %s from %s; peak %s with %s", inst.pick, bucketsOf(len(inst.points), inst.step), counted(inst.rows, "row"),
 		time.Unix(inst.peakT, 0).In(loc).Format("2006-01-02 15:04:05 MST"), formatMeasure(inst.peakV))
 	if inst.pick.Stat == StatSum {
 		s += "; total " + formatMeasure(inst.total)

@@ -35,12 +35,12 @@ honest outcome.
 ```jsonl trace
 {"do":"note","text":"ADR-0350 M5: the viewer on this host's own run"}
 {"do":"wait","name":"Refresh","role":"button","settleMs":500}
-{"do":"read","valueContains":"buckets of","role":"label","pattern":"(?P<rows>\\d+) rows in","settleMs":6000}
+{"do":"read","valueContains":"bucket","role":"label","pattern":"(?P<rows>\\d+) rows? in \\d+ buckets?","settleMs":6000}
 {"do":"expect","of":"rows","min":1}
 {"do":"wait","value":"rows","role":"label","comment":"the read's state chip rests on rows between reads"}
 {"do":"click","name":"Zoom out","role":"button","comment":"ADR-0350 M8: the window doubles through set_range, the read follows the settled window"}
 {"do":"wait","value":"rows","role":"label","settleMs":1500}
-{"do":"read","valueContains":"buckets of","role":"label","pattern":"(?P<rows2>\\d+) rows in","settleMs":500}
+{"do":"read","valueContains":"bucket","role":"label","pattern":"(?P<rows2>\\d+) rows? in \\d+ buckets?","settleMs":500}
 {"do":"expect","of":"rows2","min":1}
 {"do":"click","name":"Back","role":"button","comment":"the previous window from the history"}
 {"do":"wait","value":"rows","role":"label","settleMs":1500}
@@ -71,7 +71,7 @@ honest outcome.
 {"do":"expect","of":"actors","min":1}
 {"do":"capture","text":"trailviewer-matrix"}
 {"do":"click","name":"Dotted chart"}
-{"do":"read","valueContains":"rows over","role":"label","pattern":"(?P<runs>\\d+) rows over (?P<buckets>\\d+) buckets","settleMs":4000}
+{"do":"read","valueContains":"the largest mark","role":"label","pattern":"(?P<runs>\\d+) rows? over (?P<buckets>\\d+) buckets?","settleMs":4000}
 {"do":"expect","of":"runs","eq":1}
 {"do":"capture","text":"trailviewer-dotted"}
 {"do":"click","name":"Day × hour"}
@@ -80,7 +80,7 @@ honest outcome.
 {"do":"expect","of":"busiest","min":1}
 {"do":"capture","text":"trailviewer-dayhour"}
 {"do":"click","name":"Series"}
-{"do":"read","valueContains":"peak","role":"label","pattern":"rows over (?P<sbuckets>\\d+) buckets of \\S+ from (?P<srows>\\d+) rows; peak","settleMs":4000}
+{"do":"read","valueContains":"peak","role":"label","pattern":"rows over (?P<sbuckets>\\d+) buckets? of \\S+ from (?P<srows>\\d+) rows?; peak","settleMs":4000}
 {"do":"expect","of":"srows","min":1}
 {"do":"expect","of":"sbuckets","min":1}
 {"do":"capture","text":"trailviewer-series"}

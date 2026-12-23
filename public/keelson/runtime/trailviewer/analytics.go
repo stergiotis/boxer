@@ -411,8 +411,8 @@ func (inst *dottedData) line() string {
 	if inst.allKeys == 0 {
 		return fmt.Sprintf("0 rows: no row in the case and window has a %s", inst.row)
 	}
-	s := fmt.Sprintf("%d rows over %d buckets of %s; busiest %s %s with %d; the largest mark is %d in one bucket",
-		inst.allKeys, inst.buckets, inst.step, inst.row, inst.busiestK, inst.busiestN, inst.maxN)
+	s := fmt.Sprintf("%s over %s; busiest %s %s with %d; the largest mark is %d in one bucket",
+		counted(inst.allKeys, "row"), bucketsOf(inst.buckets, inst.step), inst.row, inst.busiestK, inst.busiestN, inst.maxN)
 	if len(inst.keys) < inst.allKeys {
 		s += fmt.Sprintf("; the chart shows the %d busiest", dottedShown)
 	}

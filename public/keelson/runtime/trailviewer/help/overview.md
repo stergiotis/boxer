@@ -76,8 +76,10 @@ bucket, counting the case's rows, with the window as the shaded range on
 its top edge. Drag on the top edge for a new window, drag an edge or the
 body to resize or pan it, double-click the edge to zoom out to the whole
 band, press Escape during a drag to put the range back. Buckets drawn
-hollow are being read. The playhead is the selected row: click or drag it
-to select the newest row of a bucket.
+hollow are being read. The playhead is the selected row, and there is none
+while no row is selected: click or drag on the band to select the newest row
+of a bucket. Where the table holds no row the selection stays, and the label
+under the band says *none held at* that time for a moment.
 
 **Prev row**, **Play** and **Next row** under the band step the selection
 through the rows the table holds, oldest to newest. Play shows each row
@@ -133,9 +135,9 @@ still waiting reads *not read yet*. The states:
   or the check failed; the reason follows.
 
 This process's run is read from `keelson('evidence_checks')`, other runs
-from the recorder's seal verification. The table's first column carries
-the same mark for every row; a run that does not hold marks its rows and
-never hides them.
+from the recorder's seal verification. While the rows are of more than one
+run, the table's first column carries each row's mark; a run that does not
+hold marks its rows and never hides them.
 
 ## The selected row
 

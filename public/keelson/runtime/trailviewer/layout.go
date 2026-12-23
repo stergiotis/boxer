@@ -29,11 +29,17 @@ const (
 	// of the lists.
 	rowSplit = 0.58
 	// rowHeadShare is the most of the row's pane its head takes above the
-	// tabs, at least rowHeadMin points; rowHeadMax holds until the pane has
-	// been measured.
-	rowHeadShare = 0.6
-	rowHeadMin   = 120.0
+	// marks and the tabs, at least rowHeadMin points; rowHeadMax and
+	// rowPaneW hold until the pane has been measured.
+	rowHeadShare = 0.4
+	rowHeadMin   = 96.0
 	rowHeadMax   = 220.0
+	rowPaneW     = 320.0
+	// markReasonMin and markReasonMax bound the reason's field, which leaves
+	// markButtonW to the first mark beside it.
+	markReasonMin = 90.0
+	markReasonMax = 200.0
+	markButtonW   = 95.0
 )
 
 // The dock's tab ids: a view is viewTabBase plus its TabE, a list
@@ -232,17 +238,19 @@ func (inst *App) renderSide(side sideE, exc exceptionSet) {
 }
 
 // renderRowPane is the selected row: what it is, its exceptions and mark,
-// and under them the four tabs. What stands above the tabs scrolls past its
-// share of the pane, so a low window still shows a tab's body.
+// the marks to give it, and under them the four tabs. What the row is
+// scrolls past its share of the pane, so a low window still shows the mark
+// buttons and a tab's body.
 func (inst *App) renderRowPane() {
-	head := float32(rowHeadMax)
+	head, width := float32(rowHeadMax), float32(rowPaneW)
 	if p, ok := c.CurrentApplicationState.StateManager.GetUiRect(inst.tabSeq(rowTabId)); ok {
-		head = max((p.MaxY-p.MinY)*rowHeadShare, rowHeadMin)
+		head, width = max((p.MaxY-p.MinY)*rowHeadShare, rowHeadMin), p.MaxX-p.MinX
 	}
 	inst.markTab(rowTabId)
 	for range c.ScrollArea().Vscroll(true).AutoShrink(false, true).MaxHeight(head).KeepIter() {
 		inst.renderRowHead()
 	}
+	inst.renderMarking(width)
 	c.AddSpace(styletokens.PaddingHair(inst.density))
 	inst.renderRowTabs()
 }
