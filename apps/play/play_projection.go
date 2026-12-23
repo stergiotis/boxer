@@ -311,6 +311,8 @@ type Projector struct {
 	lensPlanFor          lensPlanKey
 	lensPlanOk           bool
 	lensPaneW, lensPaneH float32
+	// rulesPaneW and rulesPaneH are the pane the Rules view's table fills.
+	rulesPaneW, rulesPaneH float32
 }
 
 // NewProjector binds the Projector to the play app's CardDriver. The Projector
@@ -872,10 +874,14 @@ const projectionIDSalt uint64 = 0x9401ec7104e9a11e
 // the surrounding container; this function emits widgets directly into the
 // current ui scope.
 func (inst *PlayApp) renderProjection(rec arrow.RecordBatch, selectedRow int64, emit SignalEmitterI) {
-	ids := inst.ids
 	p := inst.projector
 	snap := p.Snapshot()
 	nRows := rec.NumRows()
+	// The run's settings are read off the sliders' knobs, which both the
+	// person and compute_projection set.
+	p.params.K = int(math.Round(p.kKnob))
+	p.params.MinClusterSize = int(math.Round(p.mcsKnob))
+	p.explainDepth = int(math.Round(p.explainDepthKnob))
 
 	// Mirror the projector's status (mutated under its internal mutex
 	// from worker goroutines) into the render-thread-only fsmview.Machine.
@@ -887,116 +893,14 @@ func (inst *PlayApp) renderProjection(rec arrow.RecordBatch, selectedRow int64, 
 	// falls one frame behind the projector but that's imperceptible at 60 fps.
 	mirrorObservedFSM(inst.projFSM, snap.status, "projector")
 
-	// Toolbar row: Compute / Cancel + status text. While cancelling, the
-	// Cancel button is replaced by a muted "Cancelling…" label so the user
-	// sees their click was registered. The pane is often narrow, so the row
-	// wraps, as those of the layout and the lens do.
-	for range c.HorizontalWrapped().KeepIter() {
-		switch snap.status {
-		case projectorStatusExtracting, projectorStatusRunning:
-			c.Spinner().Size(14).Send()
-			if c.Button(ids.PrepareStr("projectionCancel"),
-				c.Atoms().Text("Cancel").Keep()).
-				Kind(c.ButtonKindDanger).
-				SendResp().HasPrimaryClicked() {
-				// The person's Cancel goes through the catalog (ADR-0270 §SD6).
-				inst.personCancelProjection()
-			}
-		case projectorStatusCancelling:
-			c.Spinner().Size(14).Send()
-			for rt := range c.RichTextLabel("Cancelling…") {
-				rt.Weak()
-			}
-		default:
-			label := "Compute projection"
-			if snap.status == projectorStatusDone {
-				label = "Recompute"
-			}
-			if c.Button(ids.PrepareStr("projectionCompute"),
-				c.Atoms().Text(label).Keep()).
-				Kind(c.ButtonKindPrimary).
-				SendResp().HasPrimaryClicked() {
-				// The person's Compute goes through the catalog, as an
-				// agent's does (ADR-0270 §SD6).
-				args := ComputeProjectionArgs{Neighbours: int32(math.Round(p.kKnob)), MinCluster: int32(math.Round(p.mcsKnob)), Features: p.params.FeatureSet.String()}
-				playGesture(inst, opComputeProjection, args, func() { p.computeRequested, p.runTask = true, "" })
-			}
-			if p.computeRequested {
-				p.computeRequested = false
-				if nRows >= projectionMinRows {
-					p.Start(rec)
-				}
-			}
-		}
-		c.Separator().Vertical().Send()
-		c.Label(formatEntityCountLabel(nRows, snap)).Send()
-		c.Separator().Vertical().Send()
-		// fsmview chip + popup — clicking the chip pops the full
-		// projector lifecycle (table / graph / history) so the operator
-		// can see what states are reachable from Here and how often the
-		// projector has cycled in this session.
-		inst.projFSMWidget.Opts.Provenance.SampledAt = snap.startedAt
-		inst.projFSMWidget.Render()
-		c.Separator().Vertical().Send()
-		// The run's knobs apply on the next Compute; the layout's apply live.
-		c.SliderF64(ids.PrepareStr("projectionK"), p.kKnob, 2, 50).Integer().Text("neighbours").SendRespVal(&p.kKnob)
-		p.params.K = int(math.Round(p.kKnob))
-		c.SliderF64(ids.PrepareStr("projectionMCS"), p.mcsKnob, 2, 100).Integer().Text("min cluster").SendRespVal(&p.mcsKnob)
-		p.params.MinClusterSize = int(math.Round(p.mcsKnob))
-		p.renderFeatureSetCombo()
-		if snap.status == projectorStatusDone {
-			c.Separator().Vertical().Send()
-			inst.renderColorByCombo()
-		} else if nRows > projectionMaxRows {
-			c.Separator().Vertical().Send()
-			for rt := range c.RichTextLabel(
-				fmt.Sprintf("will sample %s of %s (exact k-NN cap)",
-					humanize.Comma(projectionMaxRows), humanize.Comma(nRows))) {
-				rt.Small().Weak()
-			}
-		}
-	}
-
-	switch snap.status {
-	case projectorStatusIdle:
-		if nRows < projectionMinRows {
-			for rt := range c.RichTextLabel(
-				fmt.Sprintf("Need ≥%d entities to project (have %d).",
-					projectionMinRows, nRows)) {
-				rt.Small().Weak()
-			}
-		} else {
-			for rt := range c.RichTextLabel(
-				"Click Compute to build the result's neighbour graph and lay it out.") {
-				rt.Small().Weak()
-			}
-		}
-		if snap.discarded {
-			for rt := range c.RichTextLabel(projectionDiscardedNote) {
-				rt.Small().Weak()
-			}
-		}
-	case projectorStatusExtracting, projectorStatusRunning, projectorStatusCancelling:
-		for range c.Horizontal().KeepIter() {
-			c.Spinner().Size(16).Send()
-			c.Label(formatRunningLabel(snap)).Send()
-		}
-	case projectorStatusFailed:
-		c.Label(fmt.Sprintf("Projection failed: %s", snap.err)).Wrap().Send()
-	case projectorStatusCancelled:
-		for rt := range c.RichTextLabel("Projection cancelled.") {
-			rt.Small().Weak()
-		}
-	}
-
-	inst.syncProjectionPublish()
+	p.renderPublish = nil
 	if snap.status == projectorStatusDone && snap.result != nil {
 		p.copyText = nil
 		if inst.CanCopy() {
 			p.copyText = func(text string) { inst.copyToClipboard("the rule", text) }
 		}
-		// The publish affordance sits at the end of the layout controls,
-		// the row with room; it needs the app's bus, so the app renders it.
+		// The publish affordance sits in the command row; it needs the app's
+		// bus, so the app renders it.
 		res := snap.result
 		p.renderPublish = func() {
 			inst.renderProjectionPublish(func() projectionPublishInput {
@@ -1006,16 +910,39 @@ func (inst *PlayApp) renderProjection(rec arrow.RecordBatch, selectedRow int64, 
 				}
 			})
 		}
-		p.renderGraph(snap, selectedRow, inst.colorByFeature, emit)
+		p.syncDeclaration(snap, inst.colorByFeature)
+	}
+
+	inst.renderProjectionCommands(snap)
+	switch snap.status {
+	case projectorStatusExtracting, projectorStatusRunning, projectorStatusCancelling:
+	default:
+		if p.computeRequested {
+			p.computeRequested = false
+			if nRows >= projectionMinRows {
+				p.Start(rec)
+			}
+		}
+	}
+	inst.renderProjectionReadout(snap, nRows)
+	inst.renderProjectionSettings(snap)
+	inst.syncProjectionPublish()
+	if snap.status != projectorStatusDone || snap.result == nil {
+		return
+	}
+	switch p.show {
+	case projectionViewGraph:
+		p.renderGraph(snap.result, selectedRow, emit)
+	case projectionViewRules:
+		p.renderExplanation(snap.result)
+	default:
+		p.renderLens(snap, selectedRow)
 	}
 }
 
-// renderGraph declares the run's neighbour graph into the widget and draws
-// it: the layout controls, the status line, the canvas last. The
-// declaration is rebuilt once per run and once per colouring change; the
-// widget keeps the positions across frames.
-func (inst *Projector) renderGraph(snap projectorSnapshot, selectedRow int64, colorBy int8, emit SignalEmitterI) {
-	ids := inst.ids
+// syncDeclaration rebuilds the widget's declaration once per run and once per
+// colouring change; the widget keeps the positions across frames.
+func (inst *Projector) syncDeclaration(snap projectorSnapshot, colorBy int8) {
 	res := snap.result
 	if inst.builtVersion != snap.version || inst.builtColorBy != colorBy || inst.builtAuras != inst.auras {
 		fresh := inst.builtVersion != snap.version
@@ -1031,61 +958,15 @@ func (inst *Projector) renderGraph(snap projectorSnapshot, selectedRow int64, co
 			inst.lastSelected = -1
 		}
 	}
+}
 
-	inst.renderViewSelector()
-	if inst.show != projectionViewGraph {
-		inst.renderLensControls()
-		c.Label(inst.statusLine(res)).Wrap().Send()
-		if res.clusters.NumClusters > 0 {
-			inst.renderExplanation(res)
-		}
-		c.Separator().Horizontal().Send()
-		inst.renderLens(snap, selectedRow)
-		return
-	}
-
-	// Layout controls: the exaggeration slider is the one knob of the
-	// model (ADR-0230 §SD2); its value has published meanings.
-	for range c.HorizontalWrapped().KeepIter() {
-		c.SliderF64(ids.PrepareStr("projectionExag"), inst.exaggeration, 1, 30).
-			Text("exaggeration (1 t-SNE · 4 UMAP · 30 ForceAtlas2)").SendRespVal(&inst.exaggeration)
-		if c.Button(ids.PrepareStr("projectionFit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
-			inst.view.FitNow()
-		}
-		if c.Button(ids.PrepareStr("projectionReset"), c.Atoms().Text("Re-lay-out").Keep()).SendResp().HasPrimaryClicked() {
-			inst.view.ResetLayout()
-			inst.view.FastForward(projectionFastForward)
-			inst.frozen = false
-		}
-		if c.Button(ids.PrepareStr("projectionSettle"), c.Atoms().Text("Settle").Keep()).SendResp().HasPrimaryClicked() {
-			inst.view.FastForward(projectionExaggerationSteps)
-			inst.frozen = false
-		}
-		c.Checkbox(ids.PrepareStr("projectionPaused"), inst.paused, "paused").SendRespVal(&inst.paused)
-		// The neighbour edges are the layout's input, not a reading: at
-		// fifteen per node they cover the picture, so they are off by default.
-		c.Checkbox(ids.PrepareStr("projectionEdges"), inst.showEdges, "edges").SendRespVal(&inst.showEdges)
-		if res.clusters.NumClusters > 0 {
-			c.Checkbox(ids.PrepareStr("projectionAuras"), inst.auras, "auras by cluster").SendRespVal(&inst.auras)
-		}
-		if inst.renderPublish != nil {
-			c.Separator().Vertical().Send()
-			inst.renderPublish()
-		}
-	}
-	c.Label(inst.statusLine(res)).Wrap().Send()
-	if res.clusters.NumClusters > 0 {
-		inst.renderExplanation(res)
-	}
-
-	for rt := range c.RichTextLabel("drag pans and moves a node, ctrl+scroll zooms; click a node to select its row") {
-		rt.Small().Weak()
-	}
-	c.Separator().Horizontal().Send()
+// renderGraph draws the run's neighbour graph, the last thing in the pane:
+// the probe reports the room left for the next widget.
+func (inst *Projector) renderGraph(res *projectionResult, selectedRow int64, emit SignalEmitterI) {
 	if availW, availH, ok := c.CapturePaneSize(projectionIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}
-	w, h := graphviewPaneFill.box(inst.paneW, inst.paneH)
+	w, h := projectionFigurePaneFill.box(inst.paneW, inst.paneH)
 
 	// An external selection (a Table click) selects its node; the widget's
 	// own clicks are read back below.
@@ -1237,13 +1118,7 @@ func (inst *Projector) statusLine(res *projectionResult) string {
 	var b strings.Builder
 	g := res.graph.Graph
 	fmt.Fprintf(&b, "%s nodes · %s neighbour edges · k=%d · features: %s", humanize.Comma(int64(g.NumVertices())), humanize.Comma(g.NumEdges()), res.graph.K, res.params.FeatureSet)
-	noise := 0
-	for _, lb := range res.clusters.Label {
-		if lb < 0 {
-			noise++
-		}
-	}
-	fmt.Fprintf(&b, " · %d cluster(s), %s noise (min cluster %d)", res.clusters.NumClusters, humanize.Comma(int64(noise)), res.params.MinClusterSize)
+	fmt.Fprintf(&b, " · %d cluster(s), %s noise (min cluster %d)", res.clusters.NumClusters, humanize.Comma(int64(res.noise())), res.params.MinClusterSize)
 	m := inst.view.Metrics()
 	switch {
 	case inst.paused:
@@ -1312,25 +1187,6 @@ func (inst *PlayApp) renderColorByCombo() {
 			}
 		}
 	}
-}
-
-// formatEntityCountLabel renders the toolbar text describing how many rows
-// the run did/will project. When the result was subsampled the label is
-// "X of Y · sampled" so the user can tell the projection is partial.
-func formatEntityCountLabel(nRows int64, snap projectorSnapshot) (label string) {
-	switch {
-	case snap.status == projectorStatusDone && snap.result != nil:
-		got := int64(len(snap.result.rows))
-		if snap.totalRows > got {
-			label = fmt.Sprintf("%s of %s entities · sampled",
-				humanize.Comma(got), humanize.Comma(snap.totalRows))
-			return
-		}
-		label = fmt.Sprintf("%s entities", humanize.Comma(got))
-	default:
-		label = fmt.Sprintf("%s entities", humanize.Comma(nRows))
-	}
-	return
 }
 
 // formatRunningLabel renders the spinner-adjacent label while a run is in

@@ -41,9 +41,6 @@ const (
 	// contrast needs to be listed: under it a feature's members and
 	// non-members overlap for the most part.
 	projectionExplainEffectFloor = 0.15
-	// projectionExplainMaxHeight bounds the cluster table, which scrolls
-	// past it, so the graph under the section keeps its canvas.
-	projectionExplainMaxHeight = 220
 )
 
 // projectionExplanation is the run's explanation, immutable once
@@ -413,56 +410,61 @@ func explanationSummary(ex projectionExplanation, depth int, perCluster bool) st
 	return s
 }
 
-// renderExplanation draws the "why these clusters" section under the
-// status line: the depth slider, the summary, one row per cluster.
+// projectionRulesProbeSalt namespaces the rules table's pane probe.
+const projectionRulesProbeSalt uint64 = 0x71d5ce02b94f8a63
+
+// projectionRulesPaneFill is the rules table's box, the shared pane rule.
+var projectionRulesPaneFill = paneFill{
+	slack: 12, minW: 320, maxW: 2400, minH: 120,
+	fallbackW: 900, fallbackH: 420,
+}
+
+// renderExplanation draws the Rules view, why the clusters are what they are:
+// the depth slider, the summary, one row per cluster.
 func (inst *Projector) renderExplanation(res *projectionResult) {
 	ids := inst.ids
 	ex := res.explanation
-	for range c.CollapsingHeader(ids.PrepareStr("projectionExplain"),
-		c.WidgetText().Text("why these clusters").Keep()).KeepIter() {
-		switch {
-		case ex.err != nil:
-			c.Label(fmt.Sprintf("explanation failed: %s", ex.err)).Wrap().Send()
-			continue
-		case ex.tree == nil:
-			for rt := range c.RichTextLabel("No clusters to explain — lower min cluster and recompute.") {
-				rt.Small().Weak()
-			}
-			continue
+	switch {
+	case ex.err != nil:
+		c.Label(fmt.Sprintf("explanation failed: %s", ex.err)).Wrap().Send()
+		return
+	case ex.tree == nil:
+		for rt := range c.RichTextLabel("No clusters to explain — lower min cluster and recompute.") {
+			rt.Small().Weak()
 		}
-		// A ceiling, not a size, set before anything is placed, as the
-		// Map's table editor does: the slider row stays, the table under
-		// it scrolls past the ceiling, and the graph below keeps its
-		// canvas.
-		c.UiSetMaxHeight(projectionExplainMaxHeight)
-		for range c.Horizontal().KeepIter() {
-			c.SliderF64(ids.PrepareStr("projectionExplainDepth"), inst.explainDepthKnob, 1, projectionExplainFitDepth).
-				Integer().Text("rule depth").SendRespVal(&inst.explainDepthKnob)
-			inst.explainDepth = int(math.Round(inst.explainDepthKnob))
-			c.Checkbox(ids.PrepareStr("projectionExplainPerCluster"), inst.explainPerCluster, "one tree per cluster").SendRespVal(&inst.explainPerCluster)
-			c.Checkbox(ids.PrepareStr("projectionExplainByItems"), inst.explainByItems, "by attributes").SendRespVal(&inst.explainByItems)
-			summary := explanationSummary(ex, inst.explainDepth, inst.explainPerCluster)
-			if inst.explainByItems {
-				summary = itemsSummary(ex.items)
-			}
-			for rt := range c.RichTextLabel(summary) {
-				rt.Small().Weak()
-			}
-		}
-		var rows []explanationRow
-		ruleHeader, apartHeader := "rule (SQL over the "+ex.desc.what+")", "what sets it apart (median in vs rest)"
-		if ex.desc.binary {
-			apartHeader = "what sets it apart (share in vs rest)"
-		}
+		return
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		c.SliderF64(ids.PrepareStr("projectionExplainDepth"), inst.explainDepthKnob, 1, projectionExplainFitDepth).
+			Integer().Text("rule depth").SendRespVal(&inst.explainDepthKnob)
+		c.Checkbox(ids.PrepareStr("projectionExplainPerCluster"), inst.explainPerCluster, "One tree per cluster").SendRespVal(&inst.explainPerCluster)
+		c.Checkbox(ids.PrepareStr("projectionExplainByItems"), inst.explainByItems, "By attributes").SendRespVal(&inst.explainByItems)
+		summary := explanationSummary(ex, inst.explainDepth, inst.explainPerCluster)
 		if inst.explainByItems {
-			rows = itemsRows(ex.items, ex.tree.NumLabels)
-			ruleHeader, apartHeader = "what they are (SQL over column handles)", "what sets it apart (share in vs rest)"
-		} else {
-			rows = explanationRows(ex, inst.explainDepth, inst.explainPerCluster)
+			summary = itemsSummary(ex.items)
 		}
-		for range c.ScrollArea().Vscroll(true).AutoShrink(false, true).KeepIter() {
-			inst.renderExplanationGrid(rows, ruleHeader, apartHeader)
+		for rt := range c.RichTextLabel(summary) {
+			rt.Small().Weak()
 		}
+	}
+	var rows []explanationRow
+	ruleHeader, apartHeader := "rule (SQL over the "+ex.desc.what+")", "what sets it apart (median in vs rest)"
+	if ex.desc.binary {
+		apartHeader = "what sets it apart (share in vs rest)"
+	}
+	if inst.explainByItems {
+		rows = itemsRows(ex.items, ex.tree.NumLabels)
+		ruleHeader, apartHeader = "what they are (SQL over column handles)", "what sets it apart (share in vs rest)"
+	} else {
+		rows = explanationRows(ex, inst.explainDepth, inst.explainPerCluster)
+	}
+	if availW, availH, ok := c.CapturePaneSize(projectionRulesProbeSalt ^ inst.idSeed); ok {
+		inst.rulesPaneW, inst.rulesPaneH = availW, availH
+	}
+	// The tab's body has no height of its own, so the table takes the pane's.
+	_, h := projectionRulesPaneFill.box(inst.rulesPaneW, inst.rulesPaneH)
+	for range c.ScrollArea().Vscroll(true).Hscroll(true).AutoShrink(false, false).MaxHeight(h).KeepIter() {
+		inst.renderExplanationGrid(rows, ruleHeader, apartHeader)
 	}
 }
 

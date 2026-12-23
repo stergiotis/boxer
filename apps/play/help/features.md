@@ -749,19 +749,25 @@ Click **Compute projection** to run it (needs at least three rows): the rows' fe
 become a k-nearest-neighbour graph, HDBSCAN clusters it, and the graph is laid out
 under the neighbour-embedding force model. The button becomes **Cancel** while it
 works, and an fsmview chip shows the projector's lifecycle (extracting → running →
-done, or failed / cancelled). **Neighbours** and **min cluster** apply on the next
-Compute, as does **features**: *structure* (the default) builds the graph over a
+done, or failed / cancelled); the line beside the chip counts the rows, the clusters
+and the noise and says how far the layout has got.
+
+**Settings** is a fold, closed until you open it, whose label says what the settings
+are. Its first row is what the next compute uses, with **Recompute** at its end; while
+a setting differs from the run on screen, the label says so. **Neighbours** and **min
+cluster** are there, and **features**: *structure* (the default) builds the graph over a
 hashed vector of which sections and attributes each record has, under cosine, so
 records of one kind sit together whatever their values or sizes, *shape* over the
 sixteen size-and-skew features under Euclidean distance, and *components* over
 which registered component kinds each record carries, one column per kind, for a
-facts-shaped result; **exaggeration** applies live and moves the same graph along the
-attraction–repulsion spectrum — about 1 draws t-SNE, 4 UMAP, 30 ForceAtlas2 — after
+facts-shaped result. The other rows change the picture at once: **exaggeration**
+moves the same graph along the attraction–repulsion spectrum — about 1 draws t-SNE, 4 UMAP, 30 ForceAtlas2 — after
 an annealing schedule that starts high. **Colour by** fills nodes by any feature,
 binned; **auras by cluster** draws a blob per HDBSCAN cluster with a legend, leaving
-low-probability members and noise out; **edges** shows the neighbour edges the layout
+low-probability members and noise out; **neighbour edges** shows the edges the layout
 runs on, off by default because they cover the picture. Drag pans and moves a node, ctrl+scroll zooms,
-**Fit** reframes, **Re-lay-out** restarts the schedule, **Settle** runs it ahead.
+**Fit** reframes; in the settings, **Re-lay-out** restarts the schedule and
+**Settle** runs it ahead.
 Click a node to select that row (it drives the Detail tab). Very large results are
 sampled (10000-row cap) so the exact k-NN stays interactive. HDBSCAN reads each
 row's density at its (min cluster − 1)-th neighbour rather than at the graph's
@@ -773,24 +779,25 @@ fed — any run in the window, or a re-run of the same query — drops it, wheth
 the tab is in view or not, and the tab says so until the next Compute.
 **Publish as dataset** (below) is how a run outlives the next query.
 
-**Show** switches what is drawn under the status line, over the same run and its
-cluster numbers. *graph* is the neighbour graph above. *archetypes* reads each
+**Graph**, **Archetypes**, **Rows**, **Row** and **Rules** switch what is drawn, over
+the same run and its cluster numbers. *Graph* is the neighbour graph above; *Rules*
+is described below. *Archetypes* reads each
 cluster as one line of what its rows typically hold — a number's median, a
 label and its share — then the rows holding its lowest and highest values, then
 only the rows that break the pattern, most telling first: an attribute the
 cluster nearly always has and the row lacks (`−num·disk`), one it rarely has
 (`+num·cpu`), a rare label with how many of the cluster's rows hold it
-(`state failed (1 of 12 rows)`), an extreme number with its direction. *rows*
-draws every row in its cluster's band; *row* draws the selected row against its
+(`state failed (1 of 12 rows)`), an extreme number with its direction. *Rows*
+draws every row in its cluster's band; *Row* draws the selected row against its
 cluster's typical values and its nearest peers. Membership ids are named through
-the session's registries. The **structure ↔ values** slider moves the cells from
+the session's registries. In the settings, the **structure ↔ values** slider moves the cells from
 presence to the values themselves, and **each row on its own ↔ one frame** from
 each row listing its own attributes to every row drawn against one set of
 columns. A row that shares under half of its cluster's attributes is read with
 the unclustered rows, though the graph keeps it in its cluster.
 
-**Why these clusters** (a collapsible section under the status line, present when
-HDBSCAN found any) reads the clusters back off the feature set the run used: the
+**Rules** says why the clusters are what they are. It reads them back off the
+feature set the run used: the
 shape features as thresholds, the component kinds or structural items as
 predicates. Each cluster's row
 carries a rule as a SQL predicate over the feature columns, with the rule's
@@ -837,7 +844,7 @@ and clusters are listed, and the summary line states the vocabulary and the
 number of tests. Unlike the feature rules these run against the result as it
 is; a rule whose item has no column in the result says so.
 
-**Publish as dataset** (in the toolbar once a run is done, when the session has
+**Publish as dataset** (beside the switch once a run is done, when the session has
 capabilities) writes the run as two ad-hoc datasets, `projection` and
 `projection_rules`, each on a stable handle of its own; the window binds the
 names, so a query reads them as `keelson('projection')` — the scaffold that lands

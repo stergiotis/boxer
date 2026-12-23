@@ -33,9 +33,12 @@ SELECT * FROM boxer.facts LIMIT 1500
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":4000}
 {"do":"click","name":"Compute projection","role":"button","settleMs":600}
-{"do":"read","valueContains":"cluster(s)","role":"label","pattern":"(?P<clusters>\\d+) cluster\\(s\\)"}
+{"do":"read","valueContains":" noise ·","role":"label","pattern":"(?P<clusters>\\d+) clusters?"}
 {"do":"expect","of":"clusters","min":1}
-{"do":"read","id":9723637237330315677,"pattern":"^(?P<phase>idle|extracting|running|cancelling|done|failed|cancelled)$","comment":"the projector chip: a badge whose text is the phase, anchored by its id (projector-fsm/chip) since its text is what is read"}
+{"do":"read","id":12274631390717199329,"pattern":"^(?P<phase>idle|extracting|running|cancelling|done|failed|cancelled)$","comment":"the projector chip: a badge whose text is the phase, anchored by its id (projector-fsm/chip) since its text is what is read"}
 {"do":"expect","of":"phase","is":"done"}
 {"do":"capture","text":"09_projection","settleMs":5000}
+{"do":"click","contains":"Settings: 15 neighbours","settleMs":600,"comment":"the fold's label names what the run was computed with"}
+{"do":"wait","contains":"Auras by cluster"}
+{"do":"capture","text":"09_projection_settings","settleMs":600}
 ```

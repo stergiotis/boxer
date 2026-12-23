@@ -353,6 +353,22 @@ partition keeps the shared leaf, and a cluster it cannot reach says why: its
 rows are fewer than the partition's smallest leaf, and one tree per cluster
 reads it.
 
+### 2026-12-23 — the explanation is a view of the run, the settings one fold
+
+The "why these clusters" section stood above the graph as a collapsing header
+with a capped height. Beside the tab's settings it left no room for the graph in
+the smallest window play supports, and the table itself was read through a
+narrow slot. It is now *Rules*, the fifth entry on the switch between the graph
+and the readings of ADR-0289 §SD4, and its table takes the pane. What this gives
+up is reading a rule with the graph in view; the cluster numbers are the same in
+both.
+
+The run's and the layout's settings moved into one closed fold whose label
+states the run's three parameters and says when they differ from the run on
+screen. *Recompute* stands in the fold, after the settings it applies: over an
+unchanged result and unchanged settings it computes the same run again. The
+operations, the readings and the published datasets are unchanged.
+
 ## References
 
 - [ADR-0229](./0229-graph-analytics-engine.md) — the engine's determinism and budget rules.

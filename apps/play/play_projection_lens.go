@@ -18,7 +18,7 @@ import (
 // clusters, and drawn as the clusters' archetypes, every row in its band, or
 // one row among its peers — beside the neighbour graph, under one numbering.
 
-// projectionViewE is what the panel shows under its status line.
+// projectionViewE is which reading of a run the panel shows.
 type projectionViewE uint8
 
 const (
@@ -31,9 +31,12 @@ const (
 	projectionViewRows
 	// projectionViewRow is the selected row among its cluster's peers.
 	projectionViewRow
+	// projectionViewRules is why the clusters are what they are: per cluster
+	// a rule and what sets it apart.
+	projectionViewRules
 )
 
-var projectionViews = [...]projectionViewE{projectionViewGraph, projectionViewArchetypes, projectionViewRows, projectionViewRow}
+var projectionViews = [...]projectionViewE{projectionViewGraph, projectionViewArchetypes, projectionViewRows, projectionViewRow, projectionViewRules}
 
 func (inst projectionViewE) String() string {
 	switch inst {
@@ -45,6 +48,25 @@ func (inst projectionViewE) String() string {
 		return "rows"
 	case projectionViewRow:
 		return "row"
+	case projectionViewRules:
+		return "rules"
+	}
+	return "?"
+}
+
+// label is the view's name on the switch.
+func (inst projectionViewE) label() string {
+	switch inst {
+	case projectionViewGraph:
+		return "Graph"
+	case projectionViewArchetypes:
+		return "Archetypes"
+	case projectionViewRows:
+		return "Rows"
+	case projectionViewRow:
+		return "Row"
+	case projectionViewRules:
+		return "Rules"
 	}
 	return "?"
 }
@@ -117,41 +139,6 @@ func projectionCoreDist(g *knn.Result, minCluster int) []float32 {
 type lensPlanKey struct {
 	version        uint64
 	values, stable float64
-}
-
-// renderViewSelector draws the view switch.
-func (inst *Projector) renderViewSelector() {
-	ids := inst.ids
-	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel("show") {
-			rt.Small().Weak()
-		}
-		for _, v := range projectionViews {
-			if c.Button(ids.PrepareSeq(uint64(0x3300)+uint64(v)), c.Atoms().Text(v.String()).Keep()).
-				Selected(inst.show == v).
-				SendResp().HasPrimaryClicked() {
-				inst.show = v
-			}
-		}
-	}
-}
-
-// renderLensControls draws the lens's two intents, and the publish
-// affordance the graph's layout row carries in the graph view.
-func (inst *Projector) renderLensControls() {
-	ids := inst.ids
-	for range c.HorizontalWrapped().KeepIter() {
-		c.SliderF64(ids.PrepareStr("projectionLensValues"), inst.lensValues, 0, 1).
-			Text("structure ↔ values").SendRespVal(&inst.lensValues)
-		if inst.show != projectionViewRow {
-			c.SliderF64(ids.PrepareStr("projectionLensStable"), inst.lensStable, 0, 1).
-				Text("each row on its own ↔ one frame").SendRespVal(&inst.lensStable)
-		}
-		if inst.renderPublish != nil {
-			c.Separator().Vertical().Send()
-			inst.renderPublish()
-		}
-	}
 }
 
 // renderLens draws the run's lens in the current view. The plan is made

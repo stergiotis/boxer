@@ -68,10 +68,10 @@ bytes.
 **Compute projection** (`compute_projection`) clusters the rows by which
 sections and attributes each carries — the *structure* feature set — so rows of
 one kind group together whatever their values. Its status line counts the
-clusters; `get_projection` gives their sizes. **Why these clusters**
-(`explain_clusters`) gives each cluster a rule as SQL over handles with its
-precision and recall; *by attributes* reads values and labels too, which is
-where a record kind told apart by a label's value shows. The **archetypes**
+clusters; `get_projection` gives their sizes. The **Rules**
+view (`explain_clusters`) gives each cluster a rule as SQL over handles with its
+precision and recall; *By attributes* reads values and labels too, which is
+where a record kind told apart by a label's value shows. The **Archetypes**
 view (`get_archetypes`) gives each cluster's typical values, its extremes, and the
 rows that break its pattern.
 

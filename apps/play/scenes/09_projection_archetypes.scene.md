@@ -79,12 +79,15 @@ ORDER BY n
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":4000}
 {"do":"click","name":"Compute projection","role":"button","settleMs":600}
-{"do":"read","valueContains":"cluster(s)","role":"label","pattern":"(?P<clusters>\\d+) cluster\\(s\\), (?P<noise>\\d+) noise"}
+{"do":"read","valueContains":" noise ·","role":"label","pattern":"(?P<clusters>\\d+) clusters?, (?P<noise>\\d+) noise"}
 {"do":"expect","of":"clusters","eq":4}
 {"do":"expect","of":"noise","eq":0}
 {"do":"capture","text":"09_projection_archetypes_graph","settleMs":3000}
-{"do":"click","name":"archetypes","role":"button","settleMs":800}
+{"do":"click","name":"Archetypes","role":"button","settleMs":800}
 {"do":"capture","text":"09_projection_archetypes","settleMs":800}
-{"do":"click","name":"row","role":"button","settleMs":800}
+{"do":"click","name":"Row","role":"button","settleMs":800}
 {"do":"capture","text":"09_projection_archetypes_row","settleMs":800}
+{"do":"click","name":"Rules","role":"button","settleMs":800}
+{"do":"wait","value":"what sets it apart (share in vs rest)","role":"label"}
+{"do":"capture","text":"09_projection_archetypes_rules","settleMs":800}
 ```
