@@ -221,76 +221,16 @@ func (inst *Pager) render() (ev Events) {
 	prevPage := inst.currentPage
 	prevSize := inst.pageSize
 
-	for range c.Horizontal().KeepIter() {
-		// Jump-to-page input. Sync jumpValue from currentPage right before
-		// sending (so a previous-frame button change is what shows) and record
-		// it in lastSentJumpValue for the derive at the top of the next Render.
-		inst.jumpValue = uint64(inst.currentPage + 1)
-		inst.lastSentJumpValue = inst.jumpValue
-		c.DragValueU64(ids.PrepareStr("pJump"), inst.jumpValue).
-			Speed(0.25).
-			Prefix("→ ").
-			SendRespVal(&inst.jumpValue)
-
-		c.Separator().Vertical().Send()
-
-		if navBtn(ids, "pFirst", "«") {
-			inst.currentPage = 0
-		}
-		if navBtn(ids, "pPrev", "‹") {
-			inst.currentPage = max(0, inst.currentPage-1)
-		}
-
-		// Windowed numbered buttons with ellipsis.
-		cur := inst.currentPage
-		low := max(0, cur-int64(pagerWindowSize-1)/2)
-		high := min(maxPageIncl, low+int64(pagerWindowSize-1))
-		if high-low < int64(pagerWindowSize-1) {
-			low = max(0, high-int64(pagerWindowSize-1))
-		}
-		if low > 0 {
-			c.Label("…").Send()
-		}
-		for range c.IdScope(ids.PrepareStr("pages")) {
-			for i := low; i <= high; i++ {
-				label := "?"
-				if i >= 0 && int(i) < len(inst.pageLabels) {
-					label = inst.pageLabels[i]
-				}
-				selected := i == cur
-				// Full-height (not .Small()) so the numbered buttons match the
-				// jump DragValue and the page-size ComboBox; a uniform control
-				// height keeps the centered row from reading as ragged — short
-				// buttons floating among tall controls (imzero2 SKILL.md,
-				// "Ragged Control Row").
-				if c.Button(ids.PrepareSeq(uint64(i)),
-					c.Atoms().Text(label).Keep()).
-					Selected(selected).
-					SendResp().HasPrimaryClicked() {
-					inst.currentPage = i
-				}
-			}
-		}
-		if high < maxPageIncl {
-			c.Label("…").Send()
-		}
-
-		if navBtn(ids, "pNext", "›") {
-			inst.currentPage = min(maxPageIncl, inst.currentPage+1)
-		}
-		if navBtn(ids, "pLast", "»") {
-			inst.currentPage = maxPageIncl
-		}
-
-		c.Separator().Vertical().Send()
-
-		pageTag := fmt.Sprintf("page %d / %d", inst.currentPage+1, numPages)
-		for rt := range c.RichTextLabel(pageTag) {
-			rt.Weak()
+	for range c.HorizontalWrapped().KeepIter() {
+		// One page needs no way to another.
+		if numPages > 1 {
+			inst.renderPages(maxPageIncl)
 		}
 
 		if !inst.Opts.HideSizeCombo {
-			c.Separator().Vertical().Send()
+			if numPages > 1 {
+				c.Separator().Vertical().Send()
+			}
 			pageSizeLabel := fmt.Sprintf("%d / page", inst.pageSize)
 			for range c.ComboBox(ids.PrepareStr("pSize"),
 				c.WidgetText().Text(inst.unit()+"/page").Keep(),
@@ -309,7 +249,9 @@ func (inst *Pager) render() (ev Events) {
 			}
 		}
 
-		c.Separator().Vertical().Send()
+		if numPages > 1 || !inst.Opts.HideSizeCombo {
+			c.Separator().Vertical().Send()
+		}
 
 		// Range annotation. The dash is UTF-8 U+2013.
 		start, end := inst.Range()
@@ -353,4 +295,83 @@ func growStrings(s []string, n int) []string {
 		return s[:n]
 	}
 	return make([]string, n)
+}
+
+// renderPages draws the ways to another page: the arrows and the numbered
+// buttons, and, while there are more pages than buttons, the jump input, the
+// arrows to either end and the count of pages.
+func (inst *Pager) renderPages(maxPageIncl int64) {
+	ids := inst.ids
+	// Jump-to-page input. Sync jumpValue from currentPage right before
+	// sending (so a previous-frame button change is what shows) and record
+	// it in lastSentJumpValue for the derive at the top of the next Render.
+	inst.jumpValue = uint64(inst.currentPage + 1)
+	inst.lastSentJumpValue = inst.jumpValue
+	more := maxPageIncl >= pagerWindowSize
+	if more {
+		c.DragValueU64(ids.PrepareStr("pJump"), inst.jumpValue).
+			Speed(0.25).
+			Prefix("→ ").
+			SendRespVal(&inst.jumpValue)
+
+		c.Separator().Vertical().Send()
+
+		if navBtn(ids, "pFirst", "«") {
+			inst.currentPage = 0
+		}
+	}
+	if navBtn(ids, "pPrev", "‹") {
+		inst.currentPage = max(0, inst.currentPage-1)
+	}
+
+	// Windowed numbered buttons with ellipsis.
+	cur := inst.currentPage
+	low := max(0, cur-int64(pagerWindowSize-1)/2)
+	high := min(maxPageIncl, low+int64(pagerWindowSize-1))
+	if high-low < int64(pagerWindowSize-1) {
+		low = max(0, high-int64(pagerWindowSize-1))
+	}
+	if low > 0 {
+		c.Label("…").Send()
+	}
+	for range c.IdScope(ids.PrepareStr("pages")) {
+		for i := low; i <= high; i++ {
+			label := "?"
+			if i >= 0 && int(i) < len(inst.pageLabels) {
+				label = inst.pageLabels[i]
+			}
+			selected := i == cur
+			// Full-height (not .Small()) so the numbered buttons match the
+			// jump DragValue and the page-size ComboBox; a uniform control
+			// height keeps the centered row from reading as ragged — short
+			// buttons floating among tall controls (imzero2 SKILL.md,
+			// "Ragged Control Row").
+			if c.Button(ids.PrepareSeq(uint64(i)),
+				c.Atoms().Text(label).Keep()).
+				Selected(selected).
+				SendResp().HasPrimaryClicked() {
+				inst.currentPage = i
+			}
+		}
+	}
+	if high < maxPageIncl {
+		c.Label("…").Send()
+	}
+
+	if navBtn(ids, "pNext", "›") {
+		inst.currentPage = min(maxPageIncl, inst.currentPage+1)
+	}
+	if !more {
+		return
+	}
+	if navBtn(ids, "pLast", "»") {
+		inst.currentPage = maxPageIncl
+	}
+
+	c.Separator().Vertical().Send()
+
+	pageTag := fmt.Sprintf("page %d / %d", inst.currentPage+1, maxPageIncl+1)
+	for rt := range c.RichTextLabel(pageTag) {
+		rt.Weak()
+	}
 }
