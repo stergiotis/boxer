@@ -4,6 +4,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
+	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
 )
 
 // The page's derivations: pure functions of the snapshot, so the claims
@@ -19,14 +22,12 @@ func shortApp(appId string) (s string) {
 	return
 }
 
-// matchingApps is the indices of the apps whose id, display name or summary
-// contains filter, case-insensitively; every app for an empty filter.
-func matchingApps(cols *appCols, filter string) (idx []int) {
-	f := strings.ToLower(strings.TrimSpace(filter))
+// matchingApps is the indices of the apps the battery finds by id, display
+// name or summary; every app for an empty one.
+func matchingApps(cols *appCols, b *search.Battery) (idx []int) {
+	idx = make([]int, 0, len(cols.Id))
 	for i, id := range cols.Id {
-		if f == "" || strings.Contains(strings.ToLower(id), f) ||
-			strings.Contains(strings.ToLower(cols.Display[i]), f) ||
-			strings.Contains(strings.ToLower(cols.Summary[i]), f) {
+		if hits(b, id, cols.Display[i], cols.Summary[i]) {
 			idx = append(idx, i)
 		}
 	}
@@ -217,16 +218,16 @@ func sessionEnd(startedMs, stoppedMs, seenMs int64) (endMs int64, closed bool) {
 }
 
 // sessionLength is how long a session lasted: exact when it closed, a lower
-// bound ("≥") when only its process's last sign of life is known, "" when
+// bound ("at least") when only its process's last sign of life is known, "" when
 // either end is unknown.
 func sessionLength(startedMs, stoppedMs, seenMs int64) string {
 	endMs, closed := sessionEnd(startedMs, stoppedMs, seenMs)
 	if startedMs == 0 || endMs == 0 || endMs < startedMs {
 		return ""
 	}
-	d := (time.Duration(endMs-startedMs) * time.Millisecond).Round(time.Second).String()
+	d := humanfmt.Span(time.Duration(endMs-startedMs) * time.Millisecond)
 	if !closed {
-		return "≥ " + d
+		return "at least " + d
 	}
 	return d
 }

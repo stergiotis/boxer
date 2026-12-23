@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
 
@@ -60,9 +61,15 @@ func TestAssembleRunning(t *testing.T) {
 	assert.Empty(t, empty.unowned)
 }
 
+func batteryOf(text string) *search.Battery {
+	b := search.ParseQuery(text)
+	return &b
+}
+
 func TestAgeOf(t *testing.T) {
 	now := time.Date(2026, 10, 29, 10, 1, 30, 500, time.UTC)
-	assert.Equal(t, "1m30s", ageOf("2026-10-29T10:00:00Z", now))
+	assert.Equal(t, "1 min", ageOf("2026-10-29T10:00:00Z", now))
+	assert.Equal(t, "under 1 s", ageOf("2026-10-29T10:02:00Z", now), "a clock that is behind")
 	assert.Equal(t, "", ageOf("not a time", now))
 }
 
@@ -70,7 +77,12 @@ func TestAgeOf(t *testing.T) {
 func TestRefreshReadsRunningOnlyWhileShown(t *testing.T) {
 	w, f, tk := runningFixture()
 	fx := &fixtureReader{answers: map[string]func(dst any){
-		tableWindows: func(dst any) { *dst.(*windowCols) = w },
+		tableWindows: func(dst any) {
+			// The page asks the same table for the app's own windows.
+			if d, ok := dst.(*windowCols); ok {
+				*d = w
+			}
+		},
 		// frame_times answers the page's read and the Running tab's alike.
 		tableFrameTimes: func(dst any) { *dst.(*frameCols) = f },
 		tableTasks: func(dst any) {
@@ -95,9 +107,11 @@ func TestRefreshReadsRunningOnlyWhileShown(t *testing.T) {
 	assert.Len(t, snap.running.view.unowned, 2)
 
 	inst.selectApp("a/play")
-	fx.tables = nil
+	fx.tables, fx.sqls = nil, nil
 	inst.refresh()
-	assert.False(t, slices.Contains(fx.tables, tableWindows), "an app's page does not read the open windows")
+	assert.False(t, slices.Contains(fx.tables, tableServices), "an app's page does not read what the running tab lists")
+	assert.NotContains(t, fx.sqls, runWindowsSql, "of the windows it asks for the app's own")
+	assert.Contains(t, fx.sqls, openSql)
 	assert.Len(t, inst.snapshot().running.view.rows, 3, "the last Running read stays until the page reads again")
 
 	inst.setView(viewRunning)
@@ -140,7 +154,7 @@ func TestRunningFilterMatchesWindowsAndTheirTasks(t *testing.T) {
 	w, f, tk := runningFixture()
 	v := assembleRunning(&w, &f, &tk)
 	keys := func(filter string) (out []uint64) {
-		ff := filterFold(filter)
+		ff := batteryOf(filter)
 		for i := range v.rows {
 			if windowMatches(&v.rows[i], ff) {
 				out = append(out, v.rows[i].key)
@@ -153,10 +167,13 @@ func TestRunningFilterMatchesWindowsAndTheirTasks(t *testing.T) {
 	assert.Equal(t, []uint64{2}, keys("chat"))
 	assert.Equal(t, []uint64{1}, keys("query"), "a task's title finds its window")
 	assert.Empty(t, keys("nothing"))
+	assert.Equal(t, []uint64{1}, keys("play ^run"), "every pattern is found, each where it matches")
+	assert.Empty(t, keys("play idle"))
+	assert.Empty(t, keys("(play"), "a pattern that is no expression matches literally")
 
-	assert.True(t, unownedMatches(&v.unowned[1], filterFold("write")), "a task's title")
-	assert.True(t, unownedMatches(&v.unowned[0], filterFold("svc")), "a task's kind")
-	assert.False(t, unownedMatches(&v.unowned[0], filterFold("play")))
+	assert.True(t, unownedMatches(&v.unowned[1], batteryOf("write")), "a task's title")
+	assert.True(t, unownedMatches(&v.unowned[0], batteryOf("svc")), "a task's kind")
+	assert.False(t, unownedMatches(&v.unowned[0], batteryOf("play")))
 }
 
 // The grid draws the sort's order, filtered; a filter that admits nothing
@@ -182,7 +199,7 @@ func TestRunningRecords(t *testing.T) {
 	require.EqualValues(t, 3, g.windows.NumRows())
 	require.EqualValues(t, len(windowColumns), g.windows.NumCols())
 	assert.EqualValues(t, 2, g.unowned.NumRows())
-	p95 := slices.IndexFunc(windowColumns, func(col gridColumn[runningRow]) bool { return col.header == "p95" })
+	p95 := slices.IndexFunc(windowColumns, func(col gridColumn[runningRow]) bool { return col.header == "slow frame" })
 	assert.Equal(t, "[9000 1200 -1]", g.windows.Column(p95).String())
 
 	first := g.windows

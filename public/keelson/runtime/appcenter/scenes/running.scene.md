@@ -33,24 +33,27 @@ SELECT number FROM numbers(80) WHERE sleepEachRow(0.5) = 0 SETTINGS max_block_si
 ```
 
 ```jsonl trace
-{"do":"wait","contains":"Refresh","role":"button","settleMs":500}
-{"do":"read","valueContains":"window(s).","role":"label","pattern":"^\\d+ of (?P<windows>\\d+) window\\(s\\)\\.","settleMs":2000}
+{"do":"read","valueContains":"windows shown","role":"label","pattern":"^\\d+ of (?P<windows>\\d+) windows shown","settleMs":2500}
 {"do":"expect","of":"windows","min":2}
-{"do":"capture","text":"appcenter-running","settleMs":500}
-{"do":"click","name":"\ue610 Measure CPU","role":"button"}
-{"do":"wait","valueContains":"CPU over","role":"label","comment":"five seconds of sampling"}
-{"do":"read","valueContains":"CPU over","role":"label","pattern":"^CPU over (?P<secs>\\d+) s, ended [\\d:]+: all (?P<all>[\\d.]+)%"}
+{"do":"wait","value":"Select a window or a service in the lists to see what it is doing, and to pause, stop or close it.","role":"label"}
+{"do":"capture","text":"appcenter-running","settleMs":500,"sidecars":["svg","tree"]}
+{"do":"click","name":"Measure CPU","role":"button"}
+{"do":"read","valueContains":"CPU over","role":"label","pattern":"^CPU over (?P<secs>\\d+) s, ended [\\d:]+: (?P<all>[\\d.]+)% of one core in all","timeoutMs":15000,"comment":"five seconds of sampling"}
 {"do":"expect","of":"secs","min":4,"max":6}
 {"do":"capture","text":"appcenter-running-cpu","settleMs":500}
-{"do":"type","id":415954472043999163,"text":"run the query","comment":"the filter, by a task's title; play's window has a text box too, so by id"}
-{"do":"read","valueContains":"window(s).","role":"label","pattern":"^(?P<shown>1) of \\d+ window\\(s\\)\\.","comment":"one window owns the query run"}
-{"do":"wait","name":"SQL playground","role":"button","comment":"and it is play's: the app column"}
-{"do":"click","name":"\ue4f6 Close 1 shown","role":"button"}
-{"do":"read","valueContains":"SQL Playground?","role":"label","pattern":"^Close \\S* ?(?P<named>SQL Playground)\\?$","comment":"the confirmation names the window, so a wrong one cannot pass"}
-{"do":"click","name":"\ue4f6 Close 1 window","role":"button"}
-{"do":"read","valueContains":"window(s).","role":"label","pattern":"^(?P<left>0) of 1 window\\(s\\)\\.","comment":"play's window went through its closing edge"}
+{"do":"type","name":"Filter what is running","text":"run.the query","comment":"by a task's title, one pattern an expression"}
+{"do":"read","valueContains":"shown, read","role":"label","pattern":"^(?P<shown>1) of \\d+ windows shown","comment":"one window owns the query run"}
+{"do":"click","name":"SQL playground","role":"button","comment":"the row, by its app column"}
+{"do":"read","valueContains":"run the query, for","role":"label","pattern":"^(?P<task>run the query), for \\d+ s$","comment":"the pane lists what the window has under way"}
+{"do":"capture","text":"appcenter-running-selected","settleMs":500,"sidecars":["svg","tree"]}
+{"do":"click","name":"Close window…","role":"button"}
+{"do":"wait","value":"Close 1 window?","role":"label"}
+{"do":"capture","text":"appcenter-running-close","settleMs":500}
+{"do":"click","name":"Close 1 window","role":"button"}
+{"do":"read","valueContains":"shown, read","role":"label","pattern":"^(?P<left>0) of 1 window shown","comment":"play's window went through its closing edge"}
+{"do":"wait","value":"This window has closed.","role":"label"}
 {"do":"capture","text":"appcenter-running-closed","settleMs":500}
-{"do":"click","name":"\ue624 Explore","role":"button"}
-{"do":"read","valueContains":"window(s).","role":"label","pattern":"^\\d+ of (?P<total>2) window\\(s\\)\\.","comment":"play opened on the profile"}
+{"do":"click","name":"Open CPU profile in play","role":"button"}
+{"do":"read","valueContains":"shown, read","role":"label","pattern":"^\\d+ of (?P<total>2) windows shown","comment":"play opened on the profile"}
 {"do":"capture","text":"appcenter-running-explore","settleMs":4000}
 ```

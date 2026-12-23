@@ -238,18 +238,20 @@ func TestStopServiceFailureReachesTheCallerAndThePersonsNote(t *testing.T) {
 	}, 5*time.Second, 5*time.Millisecond)
 	require.Error(t, err)
 	inst.svc.mu.Lock()
-	assert.Empty(t, inst.svc.note, "a task's failure goes back through its call, not onto the tab")
+	assert.Nil(t, inst.svc.failed, "a task's failure goes back through its call, not onto the tab")
 	inst.svc.mu.Unlock()
 
 	inst.serviceGesture(opStopService, svcTick)
 	require.Eventually(t, func() bool {
 		inst.svc.mu.Lock()
 		defer inst.svc.mu.Unlock()
-		return inst.svc.note != ""
+		return inst.svc.failed != nil
 	}, 5*time.Second, 5*time.Millisecond)
-	inst.svc.mu.Lock()
-	assert.Contains(t, inst.svc.note, "drain timed out")
-	inst.svc.mu.Unlock()
+	inst.takeServiceOutcome()
+	found := inst.problems.Snapshot()
+	require.Len(t, found.Entries, 1, "the person's failure is a problem of the window")
+	assert.Equal(t, "stop_service_failed", found.Entries[0].Code)
+	assert.Contains(t, found.Entries[0].CauseText, "drain timed out")
 }
 
 func TestPauseAndResumeAreSetNeverToggle(t *testing.T) {
@@ -334,28 +336,31 @@ func TestServiceRowsReadAndFilter(t *testing.T) {
 	assert.Equal(t, "not started", serviceStateText(&serviceRow{state: "not_selected"}))
 	assert.Equal(t, "running", serviceStateText(&rows[0]))
 
-	assert.True(t, serviceMatches(&rows[0], "window:2"))
-	assert.True(t, serviceMatches(&rows[2], "denied"))
-	assert.False(t, serviceMatches(&rows[3], "tick"))
-	assert.True(t, serviceMatches(&rows[1], "task:"), "the filter finds what an agent started")
+	w, f, tk := runningFixture()
+	v := assembleRunning(&w, &f, &tk)
+	v.services = rows
+	assert.True(t, serviceMatches(&rows[0], &v, "", batteryOf("window:2")))
+	assert.True(t, serviceMatches(&rows[0], &v, "", batteryOf("chat")), "the window that needs it, by its title")
+	assert.True(t, serviceMatches(&rows[2], &v, "", batteryOf("denied")))
+	assert.True(t, serviceMatches(&rows[3], &v, "Mail fetcher", batteryOf("mail fetch")), "by the name the list shows")
+	assert.False(t, serviceMatches(&rows[3], &v, "", batteryOf("tick")))
+	assert.True(t, serviceMatches(&rows[1], &v, "", batteryOf("task:")), "the filter finds what an agent started")
 	assert.Equal(t, "boot", rows[0].startedBy)
 
 	now := time.Date(2026, 10, 29, 10, 10, 0, 0, time.UTC)
 	cx := &cellCtx{now: now}
-	assert.Equal(t, "boot, window:2", claimsText(&rows[0], cx))
-	assert.Equal(t, "—", claimsText(&rows[3], cx))
+	assert.Equal(t, "started with the host, Chat needs it", claimsText(&rows[0], &v, cx))
+	assert.Empty(t, claimsText(&rows[3], &v, cx))
 	idle := serviceRow{state: svcRunning, lingerUntil: "2026-10-29T10:10:40Z"}
-	assert.Equal(t, "none; stops in 40s", claimsText(&idle, cx))
+	assert.Equal(t, "nothing; stops in 40 s", claimsText(&idle, &v, cx))
 
 	// The Stop confirmation names the open windows that lose the service.
-	w, f, tk := runningFixture()
-	v := assembleRunning(&w, &f, &tk)
-	v.services = rows
-	assert.Equal(t, "tick (needed by Chat)", armedServiceNames(&v, []string{svcTick}))
-	rec := gridRecord(serviceColumns, rows, cx)
+	assert.Equal(t, "tick", armedServiceNames([]string{svcTick}, &cellCtx{}))
+	assert.Equal(t, []string{"Chat"}, claimingWindows(&v, rows[0].claims))
+	rec := gridRecord(serviceColumns(&v), rows, cx)
 	defer rec.Release()
 	assert.EqualValues(t, 4, rec.NumRows())
-	assert.EqualValues(t, len(serviceColumns), rec.NumCols())
+	assert.EqualValues(t, len(serviceColumns(&v)), rec.NumCols())
 }
 
 func TestRefreshReadsServicesWithTheRunningTab(t *testing.T) {
@@ -540,6 +545,6 @@ func TestStopServiceReportsAFailedUnmountFromTheRealHost(t *testing.T) {
 	require.Eventually(t, func() bool {
 		inst.svc.mu.Lock()
 		defer inst.svc.mu.Unlock()
-		return strings.Contains(inst.svc.note, "handle left open")
+		return inst.svc.failed != nil && strings.Contains(inst.svc.failed.Cause.Error(), "handle left open")
 	}, 5*time.Second, time.Millisecond)
 }

@@ -403,6 +403,15 @@ two commands misreported how they ended.
   unmounted even when an earlier run's `Unmount` used up the drain budget
   the runs share.
 
+### 2026-12-23 — §SD7: the commands are for the selected service
+
+Start, Stop, Pause and Resume act on the service selected in the Running tab
+and stand in the pane beside the lists; the same commands for every service
+the filter shows are in the app center's *Running* menu. The list shows the
+service, its state, why it runs (the claims in words) and for how long. Who
+started the last run, the number of runs and the last error are in the pane.
+Both still go through the four commands of the catalog.
+
 ## References
 
 - ADR-0352 — services, the boot predicate, `keelson('services')`.

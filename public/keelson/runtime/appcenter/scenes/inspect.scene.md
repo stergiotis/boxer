@@ -22,7 +22,8 @@ for the app center's page on that app.
 {"do":"click","value":"App state","role":"label","pointer":true}
 {"do":"wait","contains":"Inspect","role":"button","settleMs":500}
 {"do":"click","contains":"Inspect","role":"button"}
-{"do":"wait","name":"Capabilities","settleMs":3000}
-{"do":"read","valueContains":"Cited under","role":"label","pattern":"Cited under (?P<dir>apps/appstate);","comment":"only the app center's page on App state says this"}
+{"do":"wait","name":"Permissions","role":"button","settleMs":3000}
+{"do":"click","name":"Code","role":"button"}
+{"do":"read","valueContains":"Cited under","role":"label","pattern":"Cited under (?P<dir>apps/appstate),","comment":"only the app center's page on App state says this"}
 {"do":"capture","text":"inspect-appstate"}
 ```

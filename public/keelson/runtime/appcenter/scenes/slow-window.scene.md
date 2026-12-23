@@ -29,14 +29,15 @@ Resume 1 shown brings its body back.
 {"do":"wait","valueContains":"Frame slow: p95","role":"label","comment":"the notice's line"}
 {"do":"capture","text":"appcenter-slow-window-notice","settleMs":500}
 {"do":"click","name":"Open","role":"button"}
-{"do":"read","valueContains":"window(s).","role":"label","pattern":"^(?P<shown>1) of 2 window\\(s\\)\\.","settleMs":2000,"comment":"the filter leaves the slow window alone"}
+{"do":"read","valueContains":"shown, read","role":"label","pattern":"^(?P<shown>1) of 2 windows shown","settleMs":2000,"comment":"the filter leaves the slow window alone"}
 {"do":"wait","name":"Task primitive","role":"button","comment":"and it is the task demo's"}
+{"do":"wait","valueContains":"Slow: one in twenty of its frames","role":"label","comment":"the one row left is selected, and the pane says why it is here"}
 {"do":"capture","text":"appcenter-slow-window-running","settleMs":500}
-{"do":"click","name":"\ue39e Pause 1 shown","role":"button"}
+{"do":"click","name":"Pause window","role":"button","whenEnabled":true}
 {"do":"wait","contains":"Background task  (paused)","role":"button","comment":"the row says so; a grid cell is a button"}
-{"do":"read","contains":"paused ","role":"button","on":"name","pattern":"^paused (?P<since>\\d+)s$","comment":"once a read agrees, the p50 cell says since when"}
-{"do":"wait","valueContains":"Paused for","role":"label","comment":"the task demo's window shows the paused state"}
+{"do":"read","contains":"paused ","role":"button","on":"name","pattern":"^paused (?P<since>\\d+) s$","comment":"once a read agrees, the frame-time cell says since when"}
+{"do":"wait","valueContains":"Paused for","role":"label","nth":0,"comment":"the task demo's window shows the paused state, and so does the pane"}
 {"do":"capture","text":"appcenter-slow-window-paused","settleMs":500}
-{"do":"click","name":"\ue3d0 Resume 1 shown","role":"button"}
+{"do":"click","name":"Resume window","role":"button","whenEnabled":true}
 {"do":"wait","contains":"Slow Frame","role":"check_box","comment":"the task demo's body is back"}
 ```

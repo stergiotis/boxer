@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"os"
 	"os/signal"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -457,7 +458,7 @@ type Runtime struct {
 	showRunning func() (err error)
 	// openRunning opens it on the Running tab under a filter, for a slow
 	// window's notice (ADR-0351 §SD6); nil where showRunning is.
-	openRunning func(filter string) (err error)
+	openRunning func(title string) (err error)
 	// suggested gives each window the changes suggested to it (ADR-0433
 	// §SD7).
 	suggested suggestions.Host
@@ -1150,7 +1151,10 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		}
 		lchr.SetInspect(func(target app.AppIdT) error { return openWith(appcenterlaunch.AppCenterLaunch{AppId: string(target)}) })
 		rt.showRunning = func() error { return openWith(appcenterlaunch.AppCenterLaunch{}) }
-		rt.openRunning = func(filter string) error { return openWith(appcenterlaunch.AppCenterLaunch{Filter: filter}) }
+		// The tab's filter is a regex battery; a window's title is text.
+		rt.openRunning = func(title string) error {
+			return openWith(appcenterlaunch.AppCenterLaunch{Filter: regexp.QuoteMeta(title)})
+		}
 	}
 	// Ranking, when the facts store can answer for it (ADR-0214 §SD7). A
 	// no-op against the in-memory fallback, which is the correct behaviour

@@ -264,6 +264,32 @@ Accepted 2026-11-01, with M1 to M3 implemented. CPU per window is
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-23 — §SD1, §SD2, §SD4: a pane for the selected row, and a regex filter
+
+The tab was read as a list of figures with buttons above it that acted on
+everything shown. Closing one window took a filter that left only that window.
+
+- **§SD1.** A click on a row selects it. A pane beside the list says how the
+  window or service stands in a sentence, what it has under way, and holds the
+  commands for it: pause or resume, close, and *Show app page*, which does what
+  the click did before. The services and the tasks without a window are two
+  tabs under the windows.
+- **§SD1, the filter.** It is a regex battery: patterns separated by spaces,
+  all of which must be found, upper and lower case the same. The objection
+  recorded above was the error state while typing; a pattern that does not
+  compile matches literally, so there is none. The other apps' filters work
+  this way. The slow-window notice quotes the title it filters by.
+- **§SD2.** The columns are the app, the window, the typical and the slow
+  frame (p50 and p95), CPU, and what is under way: the oldest task, its age
+  and the number of others. Messages per frame and the share of the loop's
+  period moved to the pane.
+- **§SD4.** *Close window…* closes the selected window, after asking. Closing
+  every window the filter shows is in the window's *Running* menu with the
+  other commands for all shown rows, and asks as before. Close stays the
+  person's and off the catalog.
+
 ## References
 
 - [ADR-0188](./0188-app-instance-effect-tracking.md) — instance-scoped effects and the live effect tables.

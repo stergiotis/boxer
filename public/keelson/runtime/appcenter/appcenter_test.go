@@ -46,6 +46,7 @@ var statements = []struct{ table, sql string }{
 	{providers.TableAppAudit, auditSql},
 	{tableFrameTimes, framesSql},
 	{tableWindows, runWindowsSql},
+	{tableWindows, openSql},
 	{tableFrameTimes, runFramesSql},
 	{tableTasks, runTasksSql},
 	{tableServices, runServicesSql},
@@ -202,10 +203,12 @@ type fixtureReader struct {
 	failed  map[string]bool
 	appIds  []string
 	tables  []string
+	sqls    []string
 }
 
 func (inst *fixtureReader) read(ctx context.Context, table string, sql string, appId string, dst any) error {
 	inst.tables = append(inst.tables, table)
+	inst.sqls = append(inst.sqls, sql)
 	if appId != "" {
 		inst.appIds = append(inst.appIds, appId)
 	}
@@ -282,7 +285,9 @@ func TestNoBusSaysSo(t *testing.T) {
 	inst.refresh()
 	snap := inst.snapshot()
 	assert.False(t, snap.reads)
-	assert.Contains(t, snap.lastError, "no bus")
+	found := inst.problems.Snapshot()
+	require.Len(t, found.Entries, 1)
+	assert.Equal(t, "no_bus", found.Entries[0].Code)
 }
 
 func TestPackageDir(t *testing.T) {
@@ -336,9 +341,9 @@ func TestSums(t *testing.T) {
 
 func TestMatchingApps(t *testing.T) {
 	cols := appCols{Id: []string{"x/appstate", "x/play"}, Display: []string{"App state", "Play"}, Summary: []string{"clear", "sql"}}
-	assert.Equal(t, []int{0, 1}, matchingApps(&cols, " "))
-	assert.Equal(t, []int{1}, matchingApps(&cols, "PLA"))
-	assert.Equal(t, []int{0}, matchingApps(&cols, "clear"))
+	assert.Equal(t, []int{0, 1}, matchingApps(&cols, batteryOf(" ")))
+	assert.Equal(t, []int{1}, matchingApps(&cols, batteryOf("PLA")))
+	assert.Equal(t, []int{0}, matchingApps(&cols, batteryOf("clear")))
 	assert.Equal(t, "play", shortApp("x/play"))
 	assert.Equal(t, 1, appIndex(&cols, "x/play"))
 	assert.Equal(t, -1, appIndex(&cols, "nope"))
@@ -356,16 +361,14 @@ func TestRunSummary(t *testing.T) {
 		RunSeenMs:   []int64{0, 0, 0},
 	}
 	assert.Equal(t, runSummary{sessions: 3, runs: 2, open: 1, lastMs: 9000}, summarizeRuns(&rc))
-	assert.Equal(t, "2s", sessionLength(1000, 3000, 0))
-	assert.Equal(t, "≥ 4s", sessionLength(1000, 0, 5000), "no close: the process's last sign of life is a lower bound")
+	assert.Equal(t, "2 s", sessionLength(1000, 3000, 0))
+	assert.Equal(t, "at least 4 s", sessionLength(1000, 0, 5000), "no close: the process's last sign of life is a lower bound")
 	assert.Empty(t, sessionLength(0, 3000, 0), "a start before the look-back has no length")
 	assert.Empty(t, sessionLength(1000, 0, 0), "no close and no later sign of the process")
 	end, closed := sessionEnd(1000, 0, 500)
 	assert.Zero(t, end, "a heartbeat before the start says nothing about the end")
 	assert.False(t, closed)
 	assert.Equal(t, []kindCount{{"warn", 2}, {"info", 1}}, countValues([]string{"warn", "info", "warn"}))
-	assert.Equal(t, "—", timeOfMs(0))
-	assert.Equal(t, "abcdefgh", shortRun("abcdefghij"))
 }
 
 func TestPlayQueries(t *testing.T) {
