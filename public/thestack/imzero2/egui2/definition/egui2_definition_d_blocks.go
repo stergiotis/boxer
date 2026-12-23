@@ -534,10 +534,15 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithSettingBlockIterator(true).
 			WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						if {{Instance}}.show_ui({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
-							return Some(true);
-						}).inner.is_none() {
+						// In a wrapping row it moves to the next line as one.
+						if imzero2_egui::style::row::keep_whole({{EguiUiOptionalOuter}}.as_mut().unwrap(), {{Id}}, |ui| {
+							let shown = {{Instance}}.show_ui(ui, |ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+								return Some(true);
+							});
+							let width = shown.response.rect.width();
+							(shown.inner, width)
+						}).is_none() {
 							self.r7_push({{Id}}.value(), ResponseFlags::BLOCK_SKIPPED);
 							self.interpret_outer({{EguiContext}}, &mut None)?;
 						}

@@ -14,6 +14,10 @@
 //! A frame in a row is stretched to the row's height, since egui gives what a
 //! centred row holds all of it. That suits a box beside a box and not a badge,
 //! which would look like a button: [`show_on_line`].
+//!
+//! In a row that wraps, egui moves a button or a label that does not fit to the
+//! next line. A slider or a combo box is a row of its own to egui, takes what is
+//! left of the line and runs over its end: [`keep_whole`] moves it.
 
 use egui::emath::GuiRounding as _;
 use egui::{Align, Frame, Id, InnerResponse, Rect, Ui, UiBuilder, pos2};
@@ -93,6 +97,35 @@ pub fn show_on_line<R>(
     shown
 }
 
+/// Draws a control made of several parts, a slider or a combo box, on the next
+/// line of a wrapping row when what is left of this one is too short for it.
+/// `add` returns the control's width with its result.
+///
+/// The width is known after the control is drawn, so the last one is kept
+/// under `id`; a control wider than the row stays where a line starts.
+pub fn keep_whole<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> (R, f32)) -> R {
+    let layout = *ui.layout();
+    if !layout.is_horizontal() || !layout.main_wrap() {
+        return add(ui).0;
+    }
+    let key = id.with("imzero2_width_in_row");
+    let left = ui.available_size_before_wrap().x;
+    let last: Option<f32> = ui.data(|d| d.get_temp(key));
+    let starts_line = left > ui.max_rect().width() - 1.0;
+    let moved = last.is_some_and(|w| w > left) && !starts_line;
+    if moved {
+        ui.end_row();
+    }
+    let (r, now) = add(ui);
+    if last.is_none_or(|w| (w - now).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(key, now));
+        if now > left && !moved && !starts_line {
+            ui.ctx().request_repaint();
+        }
+    }
+    r
+}
+
 fn with_height<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let before = std::mem::replace(&mut ui.spacing_mut().interact_size.y, height);
     let r = add(ui);
@@ -156,6 +189,58 @@ mod tests {
     }
 
     const DENSITIES: [Density; 3] = [Density::Tight, Density::Standard, Density::Roomy];
+
+    #[test]
+    fn a_slider_and_a_combo_box_move_to_the_next_line() {
+        for density in DENSITIES {
+            for whole in [false, true] {
+                let mut over = 0.0_f32;
+                let (mut first, mut last) = (Rect::NOTHING, Rect::NOTHING);
+                pass(density, |ui| {
+                    ui.set_max_width(420.0);
+                    let edge = ui.max_rect().max.x;
+                    over = 0.0;
+                    let mut value = 0.5_f32;
+                    let rects = with_control_height(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            let mut rects = vec![ui.button("Recompute").rect];
+                            for k in 0..4_u8 {
+                                let id = Id::new(("control", k));
+                                let mut draw = |ui: &mut Ui| {
+                                    let rect = if k % 2 == 0 {
+                                        ui.add(Slider::new(&mut value, 0.0..=1.0).text("caption"))
+                                            .rect
+                                    } else {
+                                        ComboBox::new(id, "features")
+                                            .selected_text("structure")
+                                            .show_ui(ui, |_| {})
+                                            .response
+                                            .rect
+                                    };
+                                    (rect, rect.width())
+                                };
+                                rects.push(if whole {
+                                    keep_whole(ui, id, draw)
+                                } else {
+                                    draw(ui).0
+                                });
+                            }
+                            rects
+                        })
+                        .inner
+                    });
+                    over = rects.iter().map(|r| r.max.x - edge).fold(f32::MIN, f32::max);
+                    (first, last) = (rects[0], *rects.last().unwrap());
+                });
+                if whole {
+                    assert!(over <= 0.5, "{density:?}: {over} past the row's end");
+                    assert!(last.min.y > first.max.y, "{density:?}: nothing moved down");
+                } else {
+                    assert!(over > 0.5, "egui now wraps these itself");
+                }
+            }
+        }
+    }
 
     #[test]
     fn mixed_controls_share_a_centre_line() {

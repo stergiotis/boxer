@@ -441,7 +441,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			AddArguments(idl.NewArgumentsBuilder().EvaluatedArg("atoms", structAtoms()).Build()).
 			AddMethods(idl.NewMethodBuilder().
 				BeginMethod("frame").Arg("val", ctabb.B).EndMethod().
-				BeginMethod("small").EndMethod().
+				// A small button is as low as its text and never narrower than
+				// egui's icon width, so that one holding a single glyph, a
+				// tree's fold arrow, can still be hit.
+				BeginMethod("small").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.small().min_size(egui::vec2(14.0, 0.0));\n")).EndMethod().
 				BeginMethod("wrap").EndMethod().
 				BeginMethod("truncate").EndMethod().
 				// Extend keeps the label on one line: in a wrapping row the
