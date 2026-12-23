@@ -31,7 +31,7 @@ opens jackstay's own help.
 {"do":"capture","text":"jackstay-databases"}
 {"do":"click","name":"default","role":"check_box"}
 {"do":"click","name":"Plan the structure","role":"button"}
-{"do":"read","valueContains":" tables:","role":"label","pattern":"^(?P<tables>\\d+) tables?:$","settleMs":4000}
+{"do":"read","valueContains":" table","role":"label","nth":0,"pattern":"^(?P<tables>\\d+) tables?[:;]","settleMs":4000,"comment":"one table or more; the status line is the first label that counts them"}
 {"do":"expect","of":"tables","min":1}
 {"do":"capture","text":"jackstay-structure"}
 {"do":"click","contains":"Next: Differences","role":"button"}
