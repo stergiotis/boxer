@@ -8,7 +8,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
-// play_view_list.go is the list of views beside the result (ADR-0434
+// play_view_list.go is the list of views beside the result (ADR-0436
 // (proposed) §SD6): every view of the body, grouped by the question it
 // answers, each with whether it fits the result or what it needs. The dock
 // holds the views that are open; choosing one that does not fit opens it on

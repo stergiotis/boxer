@@ -593,6 +593,11 @@ func (inst *Chrome) renderNotice(n attention.Notice, now time.Time, ids *c.Widge
 		c.Label(icons.PhStar + " " + age(now.Sub(n.Created))).Send()
 		swatch(n.Conversation)
 		c.Label(text + " · " + name).Send()
+		if n.Untrusted {
+			for rt := range c.RichTextLabel("[external]") {
+				rt.Weak().Small()
+			}
+		}
 		for rt := range c.RichTextLabel(where) {
 			rt.Weak().Small()
 		}

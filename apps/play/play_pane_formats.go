@@ -1,6 +1,6 @@
 package play
 
-// play_pane_formats.go holds the declared formats (ADR-0434 (proposed) M1).
+// play_pane_formats.go holds the declared formats (ADR-0436 (proposed) M1).
 // The examples bring their own rows, so each runs on any server; a test
 // holds every one to its own pane's check.
 

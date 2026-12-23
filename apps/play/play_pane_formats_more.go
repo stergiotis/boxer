@@ -5,7 +5,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/sqlfield"
 )
 
-// play_pane_formats_more.go holds the declared formats of ADR-0434
+// play_pane_formats_more.go holds the declared formats of ADR-0436
 // (proposed) M2: every pane whose tab draws only results of a shape.
 
 func (inst seriesPanel) Format() *paneFormat { return &seriesFormat }

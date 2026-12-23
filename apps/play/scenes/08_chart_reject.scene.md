@@ -18,7 +18,7 @@ scene:
 # chart reject
 
 Chart — a result with no number in it. The pane shows its guide
-(ADR-0434 (proposed) §SD3): what it draws, the columns it reads against the
+(ADR-0436 (proposed) §SD3): what it draws, the columns it reads against the
 ones the result has, and the query adapted to fit. Here the person picks
 `engine`, takes the counted query, runs it and gets bars, then puts their own
 query back.

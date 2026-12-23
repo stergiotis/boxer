@@ -94,7 +94,7 @@ func formatsPage(titles map[PanelID]string) string {
 	return b.String()
 }
 
-// The help page of formats is what the declarations say (ADR-0434
+// The help page of formats is what the declarations say (ADR-0436
 // (proposed) §SD5). Run with -update after changing one.
 func TestFormatsPageMatchesTheDeclarations(t *testing.T) {
 	l, _ := opsLauncher(t)

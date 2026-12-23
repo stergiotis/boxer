@@ -17,7 +17,7 @@ scene:
 # menus at the smallest width
 
 The first screen at 1000 points, the narrowest play is laid out for, and its
-menus (ADR-0434 (proposed) §SD7): Query and View. A tool pane opened from View
+menus (ADR-0436 (proposed) §SD7): Query and View. A tool pane opened from View
 joins the strip beside the editor, and closes the same way. The form that
 publishes the result opens under the top bar.
 

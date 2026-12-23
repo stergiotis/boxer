@@ -90,6 +90,8 @@ func AttachPersonStore(ctx context.Context, levels *Levels, store PersonStoreI, 
 // GridRow is a row of the person's grid: a key, and its default level.
 type GridRow struct {
 	Key Key
+	// Label optionally names the row in plain words (set for app-declared kinds).
+	Label string
 	// Also are the keys the row sets with Key: the same event to the person
 	// under another name.
 	Also    []Key
@@ -102,8 +104,9 @@ type GridRow struct {
 // differ between them.
 var gridEffects = []app.OperationEffectE{app.OperationEffectNone, app.OperationEffectView, app.OperationEffectDocument, app.OperationEffectRun, app.OperationEffectConsequential}
 
-// GridRows are the rows of the person's grid (ADR-0323 §SD5): the kinds the
-// defaults of §SD6 name, intent by effect, then the host's own.
+// GridRows are the rows of the person's grid (ADR-0323 §SD5, ADR-0434 §SD3):
+// the kinds the defaults of §SD6 name, intent by effect, the host's own, and
+// any app-declared attention-scale kinds.
 // The grid does not narrow by app; the table does, for whoever sets it.
 func GridRows() (rows []GridRow) {
 	add := func(k Key, note string) {
@@ -138,6 +141,18 @@ func GridRows() (rows []GridRow) {
 	}
 	for _, kind := range windowKinds {
 		add(Key{Kind: kind}, "a window's Frame slow for a while; the one highlight by default")
+	}
+	for _, spec := range RegisteredAppKinds() {
+		note := ""
+		if spec.Untrusted {
+			note = "carries external text marked untrusted"
+		}
+		rows = append(rows, GridRow{
+			Key:     Key{Kind: spec.Kind},
+			Label:   spec.Label,
+			Default: spec.Default,
+			Note:    note,
+		})
 	}
 	return
 }

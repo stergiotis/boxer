@@ -17,7 +17,7 @@ scene:
 
 # view list
 
-The list of views beside the result (ADR-0434 (proposed) §SD6): every view,
+The list of views beside the result (ADR-0436 (proposed) §SD6): every view,
 under the question it answers, with whether it fits the result or what it
 needs. The strip holds the views that are open. Choosing one that fits opens
 it; choosing one that does not opens it on its guide; its tab closes it again.

@@ -9,7 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 )
 
-// play_ops_pane_format.go is describe_pane (ADR-0434 (proposed) §SD4): the
+// play_ops_pane_format.go is describe_pane (ADR-0436 (proposed) §SD4): the
 // declared format of a pane, and how the result it is fed stands against it.
 
 const opDescribePane = "describe_pane"

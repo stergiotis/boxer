@@ -135,7 +135,10 @@ func rowName(k attention.Key) string {
 
 func (inst *Chrome) renderLevelRow(row attention.GridRow, table map[attention.Key]attention.LevelE, ids *c.WidgetIdStack) {
 	k := row.Key
-	name := rowName(k)
+	name := row.Label
+	if name == "" {
+		name = rowName(k)
+	}
 	scale, _ := attention.ScaleOf(k.Kind)
 	keys := append([]attention.Key{k}, row.Also...)
 	// The row shows what the queue goes by, its own key; the others follow it

@@ -8,7 +8,7 @@ date: 2026-12-22
 
 > **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
-# ADR-0434: play's panes declare the format they draw, and every surface teaches from it
+# ADR-0436: play's panes declare the format they draw, and every surface teaches from it
 
 ## Context
 
