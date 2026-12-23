@@ -24,10 +24,13 @@ func TestTableRowOperationsKeepTheHeader(t *testing.T) {
 	if tb.compose() != "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |" {
 		t.Fatalf("%q", tb.compose())
 	}
-	if tb.moveRow(1, -1) || tb.moveRow(0, +1) {
-		t.Fatal("a row moved across the header")
+	if _, moved := tb.moveRowTo(1, 0); moved {
+		t.Fatal("a row moved above the header")
 	}
-	if !tb.moveRow(2, +1) || tb.rows[2][0] != "y" || tb.rows[3][0] != "x" {
+	if _, moved := tb.moveRowTo(0, 2); moved {
+		t.Fatal("the header moved")
+	}
+	if to, moved := tb.moveRowTo(2, 4); !moved || to != 3 || tb.rows[2][0] != "y" || tb.rows[3][0] != "x" {
 		t.Fatalf("move down: %v", tb.rows)
 	}
 	if !tb.deleteRow(1) || len(tb.rows) != 3 || tb.rows[1][0] != "y" {
@@ -55,7 +58,7 @@ func TestTableColumnOperations(t *testing.T) {
 	if tb.cols() != 3 || tb.align[1] != "---" || tb.rows[1][1] != "" || tb.rows[1][2] != "2" {
 		t.Fatalf("%v %v", tb.align, tb.rows)
 	}
-	if !tb.moveColumn(1, +1) || tb.align[2] != "---" || tb.align[1] != "--:" || tb.rows[1][1] != "2" {
+	if to, moved := tb.moveColumnTo(1, 3); !moved || to != 2 || tb.align[2] != "---" || tb.align[1] != "--:" || tb.rows[1][1] != "2" {
 		t.Fatalf("move: %v %v", tb.align, tb.rows)
 	}
 	if !tb.deleteColumn(2) || tb.cols() != 2 || tb.rows[0][1] != "b" {
@@ -120,10 +123,17 @@ func TestTableExpandsAPastedBlockAndReadsOutTSV(t *testing.T) {
 	}
 }
 
-// keyOn simulates one captured key on the cell at (r, col) of the open
-// table, the way the state manager would report it next frame.
+// keyOn simulates one captured key with (r, col) the current cell of the open
+// table and the caret at its start; keyAt with the caret at cursor.
 func keyOn(e *Editor, r, col int, code keycodes.Code, mods uint8) {
-	e.applyTableKey(e.sub.tbl.ids[r][col], c.CapturedKey{Code: code, Mods: mods})
+	keyAt(e, r, col, 0, code, mods)
+}
+
+func keyAt(e *Editor, r, col int, cursor uint64, code keycodes.Code, mods uint8) {
+	t := &e.sub.tbl
+	t.field.r, t.field.col, t.field.cursor = r, col, cursor
+	t.focusR, t.focusC, t.focus = r, col, false
+	e.applyTableKeys([]c.CapturedKey{{Code: code, Mods: mods}})
 }
 
 func TestTableMenuOperationSplicesAndUndoesAsOne(t *testing.T) {
@@ -180,8 +190,7 @@ func TestTableKeysReshapeAndWalk(t *testing.T) {
 	if e.sub.tbl.focus {
 		t.Fatal("Right away from the end moved")
 	}
-	e.sub.tbl.cursors[0][1] = c.PackCursorRange(1, 1)
-	keyOn(e, 0, 1, keycodes.ArrowRight, 0)
+	keyAt(e, 0, 1, c.PackCursorRange(1, 1), keycodes.ArrowRight, 0)
 	if !e.sub.tbl.focus || e.sub.tbl.focusR != 1 || e.sub.tbl.focusC != 0 || e.sub.tbl.focusChar != 0 {
 		t.Fatalf("Right at the end wraps to the next row's first cell: %+v", e.sub.tbl)
 	}
@@ -199,8 +208,7 @@ func TestTableWrapChordIsACellInsert(t *testing.T) {
 	e := newTestEditor(t, tableSrc)
 	e.FocusAt(1)
 	frame(e)
-	e.sub.tbl.cursors[1][0] = c.PackCursorRange(0, 1)
-	keyOn(e, 1, 0, keycodes.KeyB, uint8(keycodes.ModCommand))
+	keyAt(e, 1, 0, c.PackCursorRange(0, 1), keycodes.KeyB, uint8(keycodes.ModCommand))
 	ins := e.sub.tbl.insert
 	if !ins.ok || ins.r != 1 || ins.col != 0 || ins.text != "**x**" || !e.sealNext {
 		t.Fatalf("%+v", ins)
@@ -269,7 +277,7 @@ func TestTableOperationsAreTheirOwnUndoEntries(t *testing.T) {
 		t.Fatalf("entries: %d", n)
 	}
 	// a refused move records nothing and seals nothing
-	e.sub.tbl.op = func() bool { return e.sub.tbl.moveRow(1, -1) }
+	e.sub.tbl.op = func() bool { return e.sub.tbl.moveCurrentRow(1, 0) }
 	frame(e)
 	e.sub.tbl.rows[1][0] = "xabc"
 	frame(e)
@@ -290,10 +298,143 @@ func TestAKeyOnAReshapedRowIsDropped(t *testing.T) {
 	e := newTestEditor(t, tableSrc)
 	e.FocusAt(1)
 	frame(e)
-	e.sub.tbl.op = func() bool { return e.sub.tbl.deleteRow(2) }
-	e.sub.tbl.op()
-	e.sub.tbl.op = nil
-	if _, _, ok := e.sub.tbl.cellOf(e.sub.tbl.ids[2][0]); ok {
-		t.Fatal("a cell of the deleted row")
+	e.sub.tbl.deleteRow(2)
+	keyOn(e, 2, 0, keycodes.Tab, 0)
+	if e.sub.tbl.focus || len(e.sub.tbl.rows) != 2 {
+		t.Fatalf("a key of the deleted row acted: %+v", e.sub.tbl)
+	}
+}
+
+func TestKeysOfOneFrameApplyInOrder(t *testing.T) {
+	e := newTestEditor(t, tableSrc)
+	e.FocusAt(1)
+	frame(e)
+	tb := &e.sub.tbl
+	tb.field.r, tb.field.col, tb.field.cursor, tb.focus = 0, 0, 0, false
+	e.applyTableKeys([]c.CapturedKey{{Code: keycodes.Tab}, {Code: keycodes.Tab}, {Code: keycodes.ArrowDown}})
+	if !tb.focus || tb.focusR != 2 || tb.focusC != 0 {
+		t.Fatalf("at (%d, %d)", tb.focusR, tb.focusC)
+	}
+}
+
+func TestMovingIntoAGap(t *testing.T) {
+	const src = "| n | v |\n| - | - |\n| a | 1 |\n| b | 2 |\n| c | 3 |"
+	column := func(tb *tableState) (s string) {
+		for _, r := range tb.rows[1:] {
+			s += r[0]
+		}
+		return
+	}
+	for _, tc := range []struct {
+		from, gap, to int
+		moved         bool
+		want          string
+	}{
+		{1, 4, 3, true, "bca"},
+		{3, 1, 1, true, "cab"},
+		{1, 3, 2, true, "bac"},
+		{2, 2, 2, false, "abc"}, // the gap above itself
+		{2, 3, 2, false, "abc"}, // the gap below itself
+		{3, 0, 1, true, "cab"},  // no gap above the header
+	} {
+		tb := loadTable(src)
+		if to, moved := tb.moveRowTo(tc.from, tc.gap); to != tc.to || moved != tc.moved || column(tb) != tc.want {
+			t.Errorf("row %d into gap %d: at %d, %v, %q", tc.from, tc.gap, to, moved, column(tb))
+		}
+	}
+	tb := loadTable(src)
+	if to, moved := tb.moveColumnTo(0, 2); to != 1 || !moved || tb.rows[1][1] != "a" {
+		t.Fatalf("column: %d %v %v", to, moved, tb.rows)
+	}
+	if at := gapNear(3, 25, func(i int) (lo, hi float32) { return float32(i) * 10, float32(i)*10 + 10 }); at != 3 {
+		t.Fatalf("past the last middle: %d", at)
+	}
+	if at := gapNear(3, 14, func(i int) (lo, hi float32) { return float32(i) * 10, float32(i)*10 + 10 }); at != 1 {
+		t.Fatalf("before the second middle: %d", at)
+	}
+}
+
+func TestSortKeepsTheCurrentRow(t *testing.T) {
+	tb := loadTable(tableSrc)
+	tb.focusR = 1
+	tb.sortBody(1, true)
+	if tb.focusR != 2 || tb.rows[2][0] != "x" {
+		t.Fatalf("current row %d of %v", tb.focusR, tb.rows)
+	}
+}
+
+// menuPick opens a menu on (r, col) and chooses the item with key.
+func menuPick(t *testing.T, e *Editor, r, col int, kind tableMenuE, key string) {
+	t.Helper()
+	e.sub.tbl.setFocus(r, col, -1)
+	for _, it := range e.tableMenuItems(kind) {
+		if it.key != key {
+			continue
+		}
+		if it.why != "" {
+			t.Fatalf("%s: %s", key, it.why)
+		}
+		it.do()
+		frame(e)
+		return
+	}
+	t.Fatalf("no item %s", key)
+}
+
+func TestTableMenusReshape(t *testing.T) {
+	for _, tc := range []struct {
+		key        string
+		r, col     int
+		kind       tableMenuE
+		want       string
+		atR, atCol int
+	}{
+		{"ins-above", 1, 1, menuRow, "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |", 1, 1},
+		{"ins-below", 0, 0, menuRow, "| a | b |\n| - | - |\n|  |  |\n| x | 2 |\n| y | 10 |", 1, 0},
+		{"move-down", 1, 0, menuRow, "| a | b |\n| - | - |\n| y | 10 |\n| x | 2 |", 2, 0},
+		{"del-row", 2, 1, menuRow, "| a | b |\n| - | - |\n| x | 2 |", 1, 1},
+		{"ins-left", 1, 1, menuColumn, "| a |  | b |\n| - | --- | - |\n| x |  | 2 |\n| y |  | 10 |", 1, 1},
+		{"move-right", 1, 0, menuColumn, "| b | a |\n| - | - |\n| 2 | x |\n| 10 | y |", 1, 1},
+		{"al-right", 1, 1, menuColumn, "| a | b |\n| - | --: |\n| x | 2 |\n| y | 10 |", 1, 1},
+		{"sort-desc", 1, 1, menuCell, "| a | b |\n| - | - |\n| y | 10 |\n| x | 2 |", 2, 1},
+		{"del-col", 1, 1, menuCell, "| a |\n| - |\n| x |\n| y |", 1, 0},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			e := newTestEditor(t, tableSrc)
+			e.FocusAt(1)
+			frame(e)
+			menuPick(t, e, tc.r, tc.col, tc.kind, tc.key)
+			if tb := &e.sub.tbl; e.src != tc.want || tb.focusR != tc.atR || tb.focusC != tc.atCol {
+				t.Fatalf("%q at (%d, %d)", e.src, tb.focusR, tb.focusC)
+			}
+		})
+	}
+}
+
+func TestTableMenuKeys(t *testing.T) {
+	e := newTestEditor(t, tableSrc)
+	e.FocusAt(1)
+	frame(e)
+	e.sub.tbl.setFocus(0, 0, -1)
+	e.openTableMenu(menuRow, 0, 0)
+	keyAt := func(code keycodes.Code) bool { return e.applyMenuKey(c.CapturedKey{Code: code}) }
+	// The header's first item is refused, so Down lands on the second.
+	if !keyAt(keycodes.ArrowDown) || e.menu.sel != 1 {
+		t.Fatalf("at %d", e.menu.sel)
+	}
+	if !keyAt(keycodes.Enter) || e.menu.open {
+		t.Fatal("Enter chooses and closes")
+	}
+	frame(e)
+	if len(e.sub.tbl.rows) != 4 {
+		t.Fatalf("%v", e.sub.tbl.rows)
+	}
+	e.openTableMenu(menuRow, 0, 0)
+	if keyAt(keycodes.Tab) || e.menu.open {
+		t.Fatal("another key closes the menu and goes to the cell")
+	}
+	e.openTableMenu(menuRow, 0, 0)
+	if !keyAt(keycodes.Escape) || e.menu.open || !e.editing {
+		t.Fatal("Escape closes the menu and stays in the table")
 	}
 }

@@ -128,6 +128,14 @@ type Editor struct {
 	// table, an image or a callout (subeditors.go).
 	sub subState
 
+	// The open table's cells on screen, its menu and a handle being dragged
+	// (table_grid.go, table_handles.go); openAt is the click that opened a
+	// block, for the block that can tell where in it the click fell.
+	grid   tableGeometry
+	menu   tableMenu
+	drag   tableDrag
+	openAt c.PointerValue
+
 	// The popups over an open text block (popups.go).
 	bubble anchorSeq
 	link   linkState
@@ -175,6 +183,8 @@ func (e *Editor) SetSource(src string) {
 	e.editing = false
 	e.selMode = false
 	e.hist.clear()
+	e.menu.close()
+	e.drag = tableDrag{}
 	e.pendingInsert = ""
 	e.sealNext = false
 	e.tailOk = false
@@ -203,10 +213,15 @@ func (e *Editor) FocusAt(off int) {
 	e.pendingCaretOk = true
 }
 
-// Focused reports whether the open block's text field had the keyboard last
-// frame. A host asks to tell a person who left it from one who did not:
-// Editing stays set until the editor itself closes the block.
+// Focused reports whether the open block's text field, or one of the fields
+// of its sub-editor, had the keyboard last frame. A host asks to tell a
+// person who left it from one who did not: Editing stays set until the
+// editor itself closes the block.
 func (e *Editor) Focused() bool {
+	if e.editing && e.sub.kind != subNone {
+		_, ok := e.sub.focusedField()
+		return ok
+	}
 	return e.editing && e.editorId != 0 &&
 		c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(e.editorId)).HasFocus()
 }
@@ -345,14 +360,23 @@ func (e *Editor) Render() (ev Events) {
 
 	for range c.IdScope(e.ids.PrepareStr(e.scopeKey)) {
 		if w, _, ok := c.CapturePaneSize(e.ids.ProbeSeq("pane")); ok && w > 0 {
-			e.paneW = w
+			e.paneW = w - e.gutter()
 		}
-		kf := c.Frame(e.ids.PrepareStr("keys")).
-			CaptureKeys(uint64(frameKeyMask)).
-			CaptureKeyChords(uint64(frameChordMask), uint8(keycodes.ModCommand))
-		e.frameId = kf.Id()
-		for range kf.KeepIter() {
-			ev.Links = e.renderBlocks()
+		// The handles of an open table reach past the blocks, to the left and
+		// below. The outer frame's negative margins take that back, so what
+		// the host draws next stays where it is.
+		origin := e.ids.ProbeSeq("blocks")
+		for range c.Frame(e.ids.PrepareStr("reach")).InnerMargin(0).OuterMarginSides(e.gutter()-rowHandleWidth, 0, 0, -e.handlesBelow(origin)).KeepIter() {
+			kf := c.Frame(e.ids.PrepareStr("keys")).
+				InnerMarginSides(rowHandleWidth, 0, 0, 0).
+				CaptureKeys(uint64(frameKeyMask)).
+				CaptureKeyChords(uint64(frameChordMask), uint8(keycodes.ModCommand))
+			e.frameId = kf.Id()
+			for range kf.KeepIter() {
+				ev.Links = e.renderBlocks()
+			}
+			c.CaptureUiRect(origin)
+			e.renderTableHandles(origin)
 		}
 		e.renderPopups()
 	}
@@ -966,6 +990,7 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		links = append(links, blockLinks...)
 		if clicked {
 			e.pendingOpen, e.pendingOpenOk = i, true
+			e.openAt = c.CurrentApplicationState.StateManager.GetPointer()
 		}
 		if below > 0 {
 			c.AddSpace(below)
@@ -984,6 +1009,24 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 	return
 }
 
+// gutter is the room the editor takes at its left for an open table's row
+// handle. It is there with no table open, so that opening one moves nothing.
+// Drawn flush there is none, and the handle stands in the host's margin.
+func (e *Editor) gutter() float32 {
+	if e.opts.Flush {
+		return 0
+	}
+	return rowHandleWidth
+}
+
+// blockMargin is the room around a block inside its frame.
+func (e *Editor) blockMargin() float32 {
+	if e.opts.Flush {
+		return 0
+	}
+	return styletokens.PaddingHair(styletokens.ActiveDensity())
+}
+
 // renderBlock draws one unfocused block inside a hit frame and reports a
 // click on it, which Render turns into opening the block with the caret at
 // its end once every block is drawn.
@@ -993,10 +1036,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 	if selected {
 		fill, strokeW, stroke = selectionFill, 1, selectionStroke
 	}
-	margin := styletokens.PaddingHair(styletokens.ActiveDensity())
-	if e.opts.Flush {
-		margin = 0
-	}
+	margin := e.blockMargin()
 	var fr c.FrameFluid
 	for range c.IdScope(e.ids.PrepareHighEntropy(blk.key)) {
 		// Focusable, not merely click-sensing: a focusable Frame registers
@@ -1116,7 +1156,7 @@ func (e *Editor) renderEditor() {
 		ReportCursor().
 		ReportCursorRects().
 		CaptureKeys(uint64(mask)).
-		CaptureTab().
+		CaptureTab().LockFocus(true).
 		CaptureKeyChords(uint64(editorChordMask), uint8(keycodes.ModCommand))
 	if e.hlJobOk {
 		b = b.HighlightJob(e.hlJob)

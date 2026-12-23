@@ -265,34 +265,13 @@ func (e *Editor) renderLink(r c.TextRectsValue, l linkAt) {
 
 // --- the slash menu ---
 
-// slashItem is one block type the menu inserts: its name, the text that
-// replaces the slash and its query, and where the caret lands in it.
-type slashItem struct {
-	name  string
-	text  string
-	caret int
-	atoms typed.RetainedFffiHolderTyped[c.AtomsS]
-}
-
-func item(name, text string, caret int) slashItem {
-	return slashItem{name: name, text: text, caret: caret, atoms: c.Atoms().Text(name).Keep()}
-}
-
-// slashItems are the block types, in the order the menu lists them.
-var slashItems = []slashItem{
-	item("Heading 1", "# ", 2),
-	item("Heading 2", "## ", 3),
-	item("Heading 3", "### ", 4),
-	item("Bulleted list", "- ", 2),
-	item("Numbered list", "1. ", 3),
-	item("Task list", "- [ ] ", 6),
-	item("Quote", "> ", 2),
-	item("Callout", "> [!note]\n> ", 12),
-	item("Code block", "```\n\n```", 4),
-	item("Table", "| a | b |\n| --- | --- |\n|  |  |", 2),
-	item("Image", "![alt](url)", 2),
-	item("Divider", "---", 3),
-}
+// slashAtoms are the labels of [mdline.BlockTypes], the kinds the menu lists.
+var slashAtoms = func() (atoms []typed.RetainedFffiHolderTyped[c.AtomsS]) {
+	for _, it := range mdline.BlockTypes {
+		atoms = append(atoms, c.Atoms().Text(it.Name).Keep())
+	}
+	return
+}()
 
 // slashQuery reads a slash command at the caret: the line up to the caret
 // is blank space, a `/` and the query typed after it. at is the slash's
@@ -318,8 +297,8 @@ func slashQuery(buf string, caret int) (at int, query string, ok bool) {
 // slashMatches are the items whose name holds the query, case ignored.
 func slashMatches(query string) (idx []int) {
 	q := strings.ToLower(strings.TrimSpace(query))
-	for i, it := range slashItems {
-		if strings.Contains(strings.ToLower(it.name), q) {
+	for i, it := range mdline.BlockTypes {
+		if strings.Contains(strings.ToLower(it.Name), q) {
 			idx = append(idx, i)
 		}
 	}
@@ -370,11 +349,10 @@ func (e *Editor) renderSlash(r c.TextRectsValue, at int, query string) {
 	e.popup("slash", seq, x, y, func() {
 		for range c.Vertical().KeepIter() {
 			for n, i := range s.matches {
-				it := slashItems[i]
 				// egui's selectable recipe: a frame shown unhovered only on
 				// the highlighted entry, filled as a selection; a frameless
 				// selected button paints nothing.
-				if c.Button(e.ids.PrepareSeq(uint64(i)), it.atoms).Frame(true).FrameWhenInactive(n == s.sel).Selected(n == s.sel).SendResp().HasPrimaryClicked() {
+				if c.Button(e.ids.PrepareSeq(uint64(i)), slashAtoms[i]).Frame(true).FrameWhenInactive(n == s.sel).Selected(n == s.sel).SendResp().HasPrimaryClicked() {
 					e.chooseSlash(i)
 				}
 			}
@@ -413,14 +391,14 @@ func (e *Editor) applySlashKey(k c.CapturedKey) bool {
 // text, so what it inserts is a block of its own rather than a line the
 // paragraph above would absorb.
 func (e *Editor) chooseSlash(i int) {
-	it := slashItems[i]
+	it := mdline.BlockTypes[i]
 	s := &e.slash
 	lo, _ := c.UnpackCursorRange(e.bufCursor)
 	caret := mdline.CharToByte(e.buf, lo)
 	if caret < s.at {
 		return
 	}
-	text, land := it.text, it.caret
+	text, land := it.Text, it.Caret
 	at := s.at
 	if ls := mdline.LineStart(e.buf, at); ls > 0 {
 		at = ls

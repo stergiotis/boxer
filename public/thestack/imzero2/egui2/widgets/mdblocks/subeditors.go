@@ -70,6 +70,8 @@ type subState struct {
 	// table: the rows and what reshapes them (table.go).
 	tbl tableState
 
+	// focus is the field to focus on the next emit; a table has its own.
+	focus  fieldFocus
 	rebind bool
 }
 
@@ -227,25 +229,53 @@ func (s *subState) compose() string {
 func (e *Editor) openSub(blk block) {
 	text := e.src[blk.start:blk.stop]
 	kind := subKindOf(text, blk.kind)
+	// The click belongs to the block it opened, a text block included: kept,
+	// it would place the caret in a table the keyboard enters later.
+	click := e.openAt
+	e.openAt = c.PointerValue{}
 	if kind == subNone {
 		e.sub = subState{}
 		return
 	}
+	at, ask := e.caret-blk.start, e.pendingFocus
+	e.pendingFocus = false
 	if e.sub.kind == kind && e.sub.start == blk.start {
+		field, focused := e.sub.focusedField()
 		if text == e.sub.loadedText {
 			// Nothing newer than the fields: a pending edit in them is
 			// theirs to splice on the next write-back.
+			if ask && !focused {
+				e.sub.focusAt(text, at)
+			}
 			return
 		}
 		// The block's text moved past what the fields were loaded from —
 		// the parse re-split it after a splice, or the source changed under
 		// the editor. Reload, keeping the cell that had focus.
+		e.grid.forgetHeights()
 		focusR, focusC, focusChar, focus := e.sub.tbl.focusR, e.sub.tbl.focusC, e.sub.tbl.focusChar, e.sub.tbl.focus
+		atR, atC, inCell := e.sub.tbl.positionOf(field)
 		e.sub.load(text, kind, blk.start)
 		e.sub.tbl.focusR, e.sub.tbl.focusC, e.sub.tbl.focusChar, e.sub.tbl.focus = focusR, focusC, focusChar, focus
+		switch t := &e.sub.tbl; {
+		case focus:
+		case inCell && (atR >= len(t.rows) || atC >= t.cols()):
+			// An undo took the cell the caret was in: the nearest one left.
+			t.setFocus(min(atR, len(t.rows)-1), min(atC, t.cols()-1), -1)
+		case ask && !focused:
+			e.sub.focusAt(text, at)
+		}
 		return
 	}
 	e.sub.load(text, kind, blk.start)
+	e.menu.close()
+	e.drag, e.grid = tableDrag{}, tableGeometry{}
+	switch {
+	case ask && kind == subTable && click.Valid:
+		e.sub.tbl.place = clickPlace{x: click.X, y: click.Y, ok: true}
+	case ask:
+		e.sub.focusAt(text, at)
+	}
 }
 
 // applySubWriteBack composes the block from the fields and splices what
@@ -291,17 +321,15 @@ func (s *subState) fieldIds() (ids []uint64) {
 	case subImage:
 		ids = append(ids, s.imgIds[:]...)
 	case subTable:
-		for _, row := range s.tbl.ids {
-			ids = append(ids, row...)
-		}
+		ids = append(ids, s.tbl.field.id)
 	}
 	return
 }
 
 // applySubKeys consumes the captures on the sub-editor's fields: Escape
 // leaves for a block selection everywhere; Tab in a code body inserts a
-// tab; a table's cells have the keys of table_grid.go, one gesture per
-// frame, and a menu's operation lands first.
+// tab; a table's current cell has the keys of table_grid.go, and a menu's
+// operation lands first.
 func (e *Editor) applySubKeys() {
 	if e.sub.kind == subNone {
 		return
@@ -310,6 +338,12 @@ func (e *Editor) applySubKeys() {
 		return
 	}
 	sm := c.CurrentApplicationState.StateManager
+	if id := e.sub.tbl.field.id; e.sub.kind == subTable {
+		if id != 0 {
+			e.applyTableKeys(sm.GetCapturedKeys(widgethandle.Make(id)))
+		}
+		return
+	}
 	for _, id := range e.sub.fieldIds() {
 		if id == 0 {
 			continue
@@ -321,9 +355,6 @@ func (e *Editor) applySubKeys() {
 				return
 			case e.sub.kind == subCode && k.Code == keycodes.Tab && id == e.sub.codeBodyId:
 				e.sub.codeInsert = "\t"
-			case e.sub.kind == subTable:
-				e.applyTableKey(id, k)
-				return
 			}
 		}
 	}
@@ -338,6 +369,17 @@ var (
 func (e *Editor) renderSub(f int) {
 	blk := e.blocks[f]
 	e.editorId = 0
+	if e.sub.kind == subTable {
+		// Framed as the rendered block is, so the table stays where it was.
+		for range c.IdScope(e.ids.PrepareStr("sub")) {
+			for range c.Frame(e.ids.PrepareStr("table")).InnerMargin(e.blockMargin()).OuterMargin(0).KeepIter() {
+				c.UiSetMinWidthAvailable()
+				e.renderTableSub(blk)
+			}
+		}
+		e.sub.rebind = false
+		return
+	}
 	fr := c.Frame(e.ids.PrepareStr("sub")).Fill(subFill).Stroke(styletokens.StrokeHair, subStroke).InnerMargin(styletokens.PaddingTight(styletokens.ActiveDensity())).OuterMargin(0)
 	for range fr.KeepIter() {
 		c.UiSetMinWidthAvailable()
@@ -348,18 +390,18 @@ func (e *Editor) renderSub(f int) {
 			e.renderCalloutSub(blk)
 		case subImage:
 			e.renderImageSub(blk)
-		case subTable:
-			e.renderTableSub()
 		}
 	}
 	e.sub.rebind = false
 }
 
-// field is one bound single-line text field with Escape captured.
-func (e *Editor) field(key string, ptr *string, width float32, hint string) (id uint64) {
+// field is one bound single-line text field with Escape captured, the
+// sub-editor's field number i.
+func (e *Editor) field(i int, key string, ptr *string, width float32, hint string) (id uint64) {
 	te := c.TextEdit(e.ids.PrepareStr(key), *ptr, false).
 		DesiredWidth(width).HintText(hint).
 		CaptureKeys(uint64(keycodes.MaskOf(keycodes.Escape)))
+	te = e.sub.withFocus(te, i)
 	id = te.Id()
 	te.SendRespVal(ptr)
 	if e.sub.rebind {
@@ -378,18 +420,19 @@ func (e *Editor) width() float32 {
 func (e *Editor) renderCodeSub() {
 	for range c.Horizontal().KeepIter() {
 		c.Label(e.sub.codeOpenRun).Selectable(false).Send()
-		e.sub.codeLangId = e.field("lang", &e.sub.codeLang, 140, "language")
+		e.sub.codeLangId = e.field(0, "lang", &e.sub.codeLang, 140, "language")
 	}
 	te := c.TextEdit(e.ids.PrepareStr("body"), e.sub.codeBody, true).
 		CodeEditor().
 		DesiredWidth(e.width()).
 		DesiredRows(uint32(countLines(e.sub.codeBody))).
 		CaptureKeys(uint64(keycodes.MaskOf(keycodes.Escape))).
-		CaptureTab()
+		CaptureTab().LockFocus(true) // the capture alone lets Tab move the focus on as well
 	if e.sub.codeInsert != "" {
 		te = te.InsertAtCursor(e.sub.codeInsert)
 		e.sub.codeInsert = ""
 	}
+	te = e.sub.withFocus(te, codeBodyField)
 	e.sub.codeBodyId = te.Id()
 	te.SendRespVal(&e.sub.codeBody)
 	if e.sub.rebind {
@@ -425,13 +468,14 @@ func (e *Editor) renderCalloutSub(blk block) {
 		if c.Button(e.ids.PrepareStr("fold-closed"), atomsFoldClosed).Small().Selected(e.sub.calFold == "-").SendResp().HasPrimaryClicked() {
 			e.sub.calFold = "-"
 		}
-		e.sub.calTitleId = e.field("title", &e.sub.calTitle, 260, "title")
+		e.sub.calTitleId = e.field(1, "title", &e.sub.calTitle, 260, "title")
 	}
 	te := c.TextEdit(e.ids.PrepareStr("body"), e.sub.calBody, true).
 		DesiredWidth(e.width()).
 		DesiredRows(uint32(countLines(e.sub.calBody))).
 		HintText("body").
 		CaptureKeys(uint64(keycodes.MaskOf(keycodes.Escape)))
+	te = e.sub.withFocus(te, calloutBodyField)
 	e.sub.calBodyId = te.Id()
 	te.SendRespVal(&e.sub.calBody)
 	if e.sub.rebind {
@@ -448,16 +492,16 @@ func (e *Editor) renderImageSub(blk block) {
 	for range c.Horizontal().KeepIter() {
 		if e.sub.imgWiki {
 			c.Label("![[").Selectable(false).Send()
-			e.sub.imgIds[0] = e.field("target", &e.sub.imgTarget, 260, "file")
+			e.sub.imgIds[0] = e.field(0, "target", &e.sub.imgTarget, 260, "file")
 			c.Label("|").Selectable(false).Send()
-			e.sub.imgIds[1] = e.field("size", &e.sub.imgSize, 90, "WxH")
+			e.sub.imgIds[1] = e.field(1, "size", &e.sub.imgSize, 90, "WxH")
 			c.Label("]]").Selectable(false).Send()
 		} else {
 			c.Label("![").Selectable(false).Send()
-			e.sub.imgIds[0] = e.field("alt", &e.sub.imgAlt, 200, "alt text")
+			e.sub.imgIds[0] = e.field(0, "alt", &e.sub.imgAlt, 200, "alt text")
 			c.Label("](").Selectable(false).Send()
-			e.sub.imgIds[1] = e.field("target", &e.sub.imgTarget, 260, "url")
-			e.sub.imgIds[2] = e.field("title", &e.sub.imgTit, 140, "title")
+			e.sub.imgIds[1] = e.field(1, "target", &e.sub.imgTarget, 260, "url")
+			e.sub.imgIds[2] = e.field(2, "title", &e.sub.imgTit, 140, "title")
 			c.Label(")").Selectable(false).Send()
 		}
 	}

@@ -403,15 +403,7 @@ func renderTable(s *segment, rc *renderCtx) {
 // alignment becomes the cell's cross alignment. The grid lays out every
 // row each frame, which is why tableFlows bounds the rows this path takes.
 func renderTableGrid(s *segment, rc *renderCtx, seq uint64, cols, rows int) {
-	colCap := tableColumnCap(cols)
-	widths := make([]float32, cols)
-	for i := range widths {
-		var runes uint32
-		if i < len(s.tableColRunes) {
-			runes = s.tableColRunes[i]
-		}
-		widths[i] = tableColumnWidth(runes, colCap)
-	}
+	widths := tableWidths(s.tableColRunes, cols)
 	align := func(i int) (a east.Alignment) {
 		if i < len(s.tableAligns) {
 			a = s.tableAligns[i]
@@ -422,7 +414,7 @@ func renderTableGrid(s *segment, rc *renderCtx, seq uint64, cols, rows int) {
 	// between them, so the header's band is one surface across the row
 	// as `th` is in the stylesheets; the row gap stays, and the stripes
 	// span it.
-	c.UiSetItemSpacing(0, styletokens.GapInline(styletokens.ActiveDensity()))
+	c.UiSetItemSpacing(0, TableRowGap())
 	for range c.Grid(rc.ids.PrepareSeq(seq)).NumColumns(uint32(cols)).Striped(true).KeepIter() {
 		if len(s.tableHeader) > 0 {
 			for i, h := range s.tableHeader {
@@ -444,10 +436,8 @@ func renderTableGrid(s *segment, rc *renderCtx, seq uint64, cols, rows int) {
 // there. Bounding the scope shrinks only its maximum, so a short cell
 // stays as narrow as its text and the column does not grow to the bound.
 func renderTableCell(text string, width float32, a east.Alignment, header bool, rc *renderCtx) {
-	d := styletokens.ActiveDensity()
-	frame := c.Frame(rc.ids.PrepareSeq(rc.idSeq)).
-		InnerMarginSides(styletokens.PaddingDefault(d), styletokens.PaddingDefault(d),
-			styletokens.PaddingInner(d), styletokens.PaddingInner(d))
+	x, y := TableCellPadding()
+	frame := c.Frame(rc.ids.PrepareSeq(rc.idSeq)).InnerMarginSides(x, x, y, y)
 	rc.idSeq++
 	if header {
 		frame = frame.Fill(tableHeaderBg)
@@ -460,6 +450,11 @@ func renderTableCell(text string, width float32, a east.Alignment, header bool, 
 // renderTableCellText lays the cell's text out at the column's width and
 // alignment, a header in the bold face.
 func renderTableCellText(text string, width float32, a east.Alignment, header bool) {
+	tableCellScope(width, a, func() { tableCellLabel(text, header) })
+}
+
+// tableCellScope is the scope a cell's content is laid out in.
+func tableCellScope(width float32, a east.Alignment, body func()) {
 	layout := c.UiWithLayout().MainDirTopDown()
 	switch a {
 	case east.AlignCenter:
@@ -474,11 +469,15 @@ func renderTableCellText(text string, width float32, a east.Alignment, header bo
 		// header's band — spans the column rather than the text in it.
 		c.UiSetMinWidth(width)
 		c.UiSetMaxWidth(width)
-		if header {
-			c.LabelAtoms(c.Atoms().BeginRichText(text).Strong().Bold().End().Keep()).Wrap().Send()
-		} else {
-			c.Label(text).Wrap().Send()
-		}
+		body()
+	}
+}
+
+func tableCellLabel(text string, header bool) {
+	if header {
+		c.LabelAtoms(c.Atoms().BeginRichText(text).Strong().Bold().End().Keep()).Wrap().Send()
+	} else {
+		c.Label(text).Wrap().Send()
 	}
 }
 

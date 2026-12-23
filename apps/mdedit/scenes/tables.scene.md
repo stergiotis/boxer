@@ -11,46 +11,47 @@ scene:
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
 
-# mdedit — the table grid's handles and keys
+# mdedit — a table edited in place
 
-ADR-0334 §SD3: an open table is a grid with a handle before every row and
-above every column, and the handles' menus hold what the productivity tools
-offer on a table — insert, move, delete, align, sort — over the one GFM
-source; Ctrl+↑/↓ moves the row the caret is in. The source pane at the end
-shows the bytes: the rows re-emitted in their new order, the delimiter row
-carrying the alignment, the heading untouched; the Read mode before it shows
-the rendered table honouring that alignment.
+ADR-0437: an open table looks as it renders. The cell with the caret is a
+field, and a handle before its row and one above its column open the menus:
+insert, move, delete, align, sort. The two + at the edges add a row and a
+column. A handle drags its row or column to another place, and Ctrl+↑/↓
+moves the row the caret is in. The source pane at the end shows the bytes:
+the rows in their new order, the delimiter row carrying the alignment, the
+heading untouched; the Read mode before it shows the rendered table
+honouring that alignment.
 
-The handles are one Phosphor glyph, U+E208 (dots-three-vertical), written
-into the JSON as the character, so a trace anchors them by `nth` in the
-order they are emitted: the table's handle first, then the column handles
-left to right, then the row handles down from the header. Handles and
-items are pressed
-with `pointer`: a menu opens on a press and closes on a click, and neither
-is the accessibility click.
+The handles carry their names in the accessibility tree with no role of
+their own, hence `unknown`. They and the menus' items are pressed with
+`pointer`: a menu opens on a press and closes on a click, and neither is the
+accessibility click.
 
 ```jsonl trace
-{"do":"note","text":"ADR-0334 — table grid: handles and keys"}
+{"do":"note","text":"ADR-0437 — a table edited in place: handles, menus, drag and keys"}
 {"do":"wait","role":"multiline_text_input","settleMs":600}
 {"do":"click","contains":"Blocks","role":"button","settleMs":500}
 {"do":"wait","value":"beta","role":"label","settleMs":400}
-{"do":"click","value":"beta","role":"label","pointer":true,"settleMs":600,"comment":"the hit frame opens the table as a grid"}
+{"do":"click","value":"beta","role":"label","pointer":true,"settleMs":600,"comment":"opens the table with this cell current"}
 {"do":"wait","role":"multiline_text_input","value":"beta","settleMs":300}
-{"do":"click","name":"","role":"button","pointer":true,"nth":4,"settleMs":400,"comment":"the beta row's handle: the table's and the two columns' come first"}
+{"do":"wait","value":"alpha","role":"label","settleMs":100,"comment":"the other cells stay as they render"}
+{"do":"click","name":"Row menu","role":"unknown","pointer":true,"settleMs":500}
+{"do":"capture","text":"tables-row-menu"}
 {"do":"click","name":"Insert row below","role":"button","pointer":true,"settleMs":500}
-{"do":"type","id":13057816979627953859,"text":"gamma","settleMs":400,"comment":"the new row's first cell, by its id: it sits at the row ordinal alpha had"}
+{"do":"type","role":"multiline_text_input","text":"gamma","settleMs":400,"comment":"the new row's first cell is the current one"}
 {"do":"wait","role":"multiline_text_input","value":"gamma","settleMs":300}
-{"do":"focus","role":"multiline_text_input","value":"gamma"}
 {"do":"key","text":"ArrowDown","modifiers":18,"settleMs":500,"comment":"Ctrl+↓ moves the gamma row below alpha"}
 {"do":"wait","role":"multiline_text_input","value":"gamma","settleMs":300}
-{"do":"click","name":"","role":"button","pointer":true,"nth":2,"settleMs":400,"comment":"the n column's handle"}
-{"do":"click","name":"Sort descending","role":"button","pointer":true,"settleMs":500}
+{"do":"key","text":"Tab","settleMs":400,"comment":"Tab past the last row's first cell: the n column is current"}
+{"do":"click","name":"Column menu","role":"unknown","pointer":true,"settleMs":500}
+{"do":"capture","text":"tables-column-menu"}
+{"do":"click","name":"Sort rows descending","role":"button","pointer":true,"settleMs":500}
 {"do":"capture","text":"tables-sorted","comment":"the body sorted by n, the empty cell last"}
-{"do":"click","name":"","role":"button","pointer":true,"nth":5,"settleMs":400,"comment":"the beta row's handle, now the second body row"}
-{"do":"click","name":"Move row up","role":"button","pointer":true,"settleMs":500}
-{"do":"click","name":"","role":"button","pointer":true,"nth":0,"settleMs":400,"comment":"the table's handle"}
-{"do":"click","name":"Add column","role":"button","pointer":true,"settleMs":500}
-{"do":"click","name":"","role":"button","pointer":true,"nth":2,"settleMs":400,"comment":"the n column's handle again; the added column's handle sits after it"}
+{"do":"click","value":"beta","role":"label","pointer":true,"settleMs":500}
+{"do":"drag","name":"Row menu","role":"unknown","x":0,"y":-34,"steps":10,"durationMs":400,"settleMs":600,"comment":"the handle drags the beta row above alpha"}
+{"do":"click","name":"Add column","role":"unknown","pointer":true,"settleMs":500}
+{"do":"click","value":"10","role":"label","pointer":true,"settleMs":500}
+{"do":"click","name":"Column menu","role":"unknown","pointer":true,"settleMs":500}
 {"do":"click","name":"Align right","role":"button","pointer":true,"settleMs":500}
 {"do":"capture","text":"tables-reshaped"}
 {"do":"click","contains":"Read","role":"button","settleMs":500}
