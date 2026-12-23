@@ -330,8 +330,9 @@ why a VFS cache of a snapshot path can be kept for a very long time
 that answered "permission denied" for one name and "no such file" for another
 would let a client enumerate what it cannot read.
 
-mdedit's **rclone** button copies this command for the snapshot the document
-it shows was read from, with `/mnt/x` to replace by a directory of yours
+mdedit's *File › Copy the rclone mount command* copies this command for the
+snapshot the document it shows was read from, with `/mnt/x` to replace by a
+directory of yours
 ([ADR-0342](../adr/0342-chat-artefact-export-to-lading-and-the-handover-to-mdedit-by-snapshot.md)
 §SD5).
 

@@ -21,9 +21,7 @@ import (
 
 	"github.com/stergiotis/boxer/apps/mdedit/launchcfg"
 	"github.com/stergiotis/boxer/apps/mdedit/mdeditlink"
-	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -32,8 +30,6 @@ import (
 )
 
 const tipCopyLink = "Copy a link to this document at the section the caret is in, in the current view mode: an mdedit:// link that opens a new mdedit window from any app that renders markdown, or from an agent. It names the snapshot, so it stays valid for as long as the snapshot is kept."
-
-var atomsCopyLink = c.Atoms().Text(icons.PhLink + " Link").Keep()
 
 // viewModeOf maps a link's mode onto the window's, and modeOfView back.
 func viewModeOf(m mdeditlink.ModeE) viewModeE {
@@ -231,22 +227,4 @@ func (inst *App) linkHere() (link string, ok bool) {
 		ref.Fragment = mdoutline.SectionAt(inst.src, inst.doc.Headings(), mdline.CharToByte(inst.src, caret))
 	}
 	return mdeditlink.Format(ref), true
-}
-
-// renderCopyLink is the Link button on the summary row, beside the rclone
-// command, for a document a link can name.
-func (inst *App) renderCopyLink() {
-	if _, ok := inst.linkHere(); !ok {
-		return
-	}
-	clicked := false
-	for range c.HoverText(tipCopyLink).KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr("copylink"), atomsCopyLink).Small().SendResp().HasPrimaryClicked()
-	}
-	if clicked && !inst.exportInFlight() {
-		if link, ok := inst.linkHere(); ok {
-			// Composed by the app from the caret's place: the system's label.
-			inst.copyToClipboard("the link", link, agentrun.Label{Level: agentrun.LevelSystem}, false)
-		}
-	}
 }

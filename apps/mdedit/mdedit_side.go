@@ -35,16 +35,12 @@ const (
 	sidePanelMinWindowPx = float32(760)
 )
 
-const tipSidePanel = "Show the side panel beside the preview: the heading outline, or the lading snapshot store's files. The panel needs a window wide enough to spare it, and hides itself below that rather than starving the two panes doing the work."
-
-var atomsSidePanel = c.Atoms().Text(icons.PhSidebarSimple + " Panel").Keep()
-
 // sideVisible reports whether the panel renders this frame: the reader has
 // it switched on AND the window is wide enough to give it a share.
-func (inst *App) sideVisible() (yes bool) {
-	if !inst.showSide {
-		return false
-	}
+func (inst *App) sideVisible() (yes bool) { return inst.showSide && inst.sideFits() }
+
+// sideFits says the window is wide enough to spare the panel.
+func (inst *App) sideFits() (yes bool) {
 	winW := inst.winW
 	if winW <= 0 {
 		winW = windowFallbackWidthPx
@@ -70,16 +66,6 @@ func (inst *App) sideInnerWidth() (px float32) {
 		return inst.sidePaneW
 	}
 	return inst.sideWidth() - 2*styletokens.PaddingOuter(styletokens.ActiveDensity())
-}
-
-// renderSideToggle is the bar's switch for the panel.
-func (inst *App) renderSideToggle() {
-	for range c.HoverText(tipSidePanel).KeepIter() {
-		if c.Button(inst.ids.PrepareStr("side"), atomsSidePanel).
-			Selected(inst.showSide).SendResp().HasPrimaryClicked() {
-			inst.showSide = !inst.showSide
-		}
-	}
 }
 
 // renderSide draws the panel: the tab strip, then the chosen view. The

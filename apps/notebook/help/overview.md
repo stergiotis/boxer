@@ -62,8 +62,8 @@ becomes the notebook's with **Apply**, and **Discard** drops it. The
 **Queries in play** view is a play window over the notebook's queries, to try
 them on live data; **Use these queries** writes them back. A play buffer that
 drops one of the queries, or orders two the other way round, is refused.
-**Edit in mdedit** hands the text to the editor, whose **Open in notebook**
-opens it in a notebook window again.
+**Edit in mdedit** hands the text to the editor, whose *File › Open in
+notebook* opens it in a notebook window again.
 
 ## Running
 

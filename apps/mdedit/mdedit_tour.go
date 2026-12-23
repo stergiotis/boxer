@@ -24,11 +24,12 @@ const (
 	// widget now, so the column pays for a disclosure control, a per-level
 	// indent and the trailing count before the heading text starts.
 	galleryOutlineW = float32(190)
+	galleryStageW   = float32(980)
 	// galleryPaneH bounds both columns. The interactive gallery host is a
 	// scroll area of unbounded height, in which an unbounded child does not
 	// know where to stop. It has to leave room for the demo chrome the driver
 	// draws above the scene (title, badges, description, source link — about
-	// 200px) AND for the three bar rows, inside the Stage height below.
+	// 200px) AND for the bar and the status row, inside the Stage height below.
 	galleryPaneH = float32(380)
 
 	// tourQuery is the scene's find query. Two occurrences in sampleDoc, which
@@ -81,7 +82,7 @@ func init() {
 		Name:     "mdedit-split",
 		Category: "UX",
 		Title:    icons.PhMarkdownLogo + " mdedit — source beside preview",
-		Stage:    [2]float32{980, 660},
+		Stage:    [2]float32{galleryStageW, 660},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindMixed,
 		Description: "A markdown editor's source, outline and preview: the source is a TextEdit coloured and " +
@@ -104,6 +105,9 @@ func mdTourInit(ids *c.WidgetIdStack) (state any) {
 	// enough to earn it. Left fully expanded, which is the state a reader
 	// first meets.
 	inst.showSide, inst.sideView = true, sideOutline
+	// The stage's width: no window reports one here, and the bar drops what
+	// does not fit.
+	inst.winW = galleryStageW
 	// Pin the caret at the top of the document. Left alone, the TextEdit
 	// reports whatever cursor it starts with — the end of the buffer — and the
 	// caret-follows-preview sync then does its job and scrolls both panes past
@@ -171,4 +175,5 @@ func (inst *App) renderGallery() {
 			}
 		}
 	}
+	inst.renderStatus()
 }

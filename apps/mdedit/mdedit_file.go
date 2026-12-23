@@ -318,7 +318,7 @@ func (inst *App) openFile() {
 		inst.noBus("Opening a file")
 		return
 	}
-	if !inst.confirmReplace(discardOpen, "Open again to discard them") {
+	if !inst.confirmReplace(discardOpen, "open anyway, or keep them?") {
 		return
 	}
 	if !inst.beginFile(fileOpOpen, "choose a file to open…") {

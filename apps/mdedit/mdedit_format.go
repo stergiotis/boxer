@@ -30,22 +30,25 @@ import (
 // history — a worse trade than typing `## ` by hand. They wait for a
 // line-aware seam.
 
-// formatAction is one button on the bar: its id-stack key, which is also
-// its name in [mdline.Wraps], the label it shows and the tip at the widget.
+// formatAction is one button on the bar and one item of the Format menu: its
+// key, which is also its name in [mdline.Wraps], the item's name, the button's
+// label, the keys that do the same and the tip.
 type formatAction struct {
-	key   string
-	label string
-	tip   string
+	key      string
+	name     string
+	label    string
+	shortcut string
+	tip      string
 }
 
 // formatActions is the bar, in the order it renders.
 var formatActions = []formatAction{
-	{key: "bold", label: "B", tip: "Bold — wraps the selection in ** **, or inserts a placeholder."},
-	{key: "italic", label: "I", tip: "Italic — wraps the selection in * *, or inserts a placeholder."},
-	{key: "code", label: "`", tip: "Inline code — wraps the selection in backticks."},
-	{key: "strike", label: "S", tip: "Strikethrough — wraps the selection in ~~ ~~."},
-	{key: "mark", label: "H", tip: "Highlight — wraps the selection in == ==, the Obsidian highlight."},
-	{key: "link", label: "Link", tip: "Link — wraps the selection as a link label and leaves `url` to fill in."},
+	{"bold", "Bold", "B", "Ctrl+B", "Bold — wraps the selection in ** **, or inserts a placeholder."},
+	{"italic", "Italic", "I", "Ctrl+I", "Italic — wraps the selection in * *, or inserts a placeholder."},
+	{"code", "Inline code", "`", "Ctrl+E", "Inline code — wraps the selection in backticks."},
+	{"strike", "Strikethrough", "S", "", "Strikethrough — wraps the selection in ~~ ~~."},
+	{"mark", "Highlight", "H", "", "Highlight — wraps the selection in == ==, the Obsidian highlight."},
+	{"link", "Link", "Link", "Ctrl+K", "Link — wraps the selection as a link label and leaves `url` to fill in."},
 }
 
 // formatSnippet is the replacement text for one action against a selection
@@ -56,25 +59,24 @@ func formatSnippet(src string, act formatAction, selStart, selEnd int) (snippet 
 	return mdline.WrapSnippet(src, mdline.Wraps[act.key], selStart, selEnd)
 }
 
-// renderFormatBar draws the formatting buttons and returns the snippet a click
-// produced, or "" when nothing was clicked.
-//
-// The snippet is returned rather than applied because it has to reach the
-// TextEdit as a builder method on the widget itself, which renders later in
-// the frame — the same shape play's snippet library uses.
-func (inst *App) renderFormatBar() (snippet string) {
-	selStart, selEnd := c.UnpackCursorRange(inst.cursor)
-	for _, act := range formatActions {
-		clicked := false
-		for range c.HoverText(act.tip).KeepIter() {
-			clicked = c.Button(inst.ids.PrepareStr("fmt-"+act.key), formatAtoms[act.key]).
-				SendResp().HasPrimaryClicked()
-		}
-		if clicked && snippet == "" {
-			snippet = formatSnippet(inst.src, act, selStart, selEnd)
+// renderFormatBar draws the formatting buttons, greyed with the reason in
+// the hover while there is no text to format.
+func (inst *App) renderFormatBar() {
+	why := inst.whyNoFormat()
+	for range c.EnabledUi(why == "").KeepIter() {
+		for range c.Horizontal().KeepIter() {
+			for _, act := range formatActions {
+				tip := act.tip
+				if why != "" {
+					tip = why
+				}
+				if c.Button(inst.ids.PrepareStr("fmt-"+act.key), formatAtoms[act.key]).Kind(c.ButtonKindGhost).ReserveFrame().
+					HoverText(tip).SendResp().HasPrimaryClicked() && why == "" {
+					inst.format(act)
+				}
+			}
 		}
 	}
-	return
 }
 
 // formatAtoms holds each button's label, built once — identical retained bytes

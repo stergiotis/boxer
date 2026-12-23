@@ -17,6 +17,10 @@ scene:
       capture: links
       role: text_input
       reason: "two mdedit windows tile a viewport 900 wide; mdedit lays its control rows out on one line, wider than its cell, and the window clips them. Open in ADR-0363 (proposed) M1: control rows that wrap inside a narrow window."
+    - invariant: clipped
+      capture: links
+      valueContains: "The handed-over text is shown"
+      reason: "a sentence of 90 characters in a window 450 wide; the hover and the problem list hold it whole."
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.

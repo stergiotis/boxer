@@ -83,7 +83,8 @@ const (
 	// findFieldWidthPx sizes the two text fields. A TextEdit that states no
 	// width takes spacing().text_edit_width — 280pt each, which pushes the
 	// buttons off the end of a bar that has two of them.
-	findFieldWidthPx = float32(190)
+	findFieldWidthPx       = float32(190)
+	findFieldNarrowWidthPx = float32(120)
 )
 
 // Match tones. Accent for "here is an occurrence", warning for "and this is
@@ -106,8 +107,6 @@ var (
 
 // Hover help for the bar.
 const (
-	tipFind = "Find inside the document. Matches are painted in the source pane; the current one is the warmer colour."
-
 	tipFindQuery = "A regex battery: space-separated, case-insensitive RE2 tokens. A line matches when every token occurs in it, and each token's occurrences on such lines are the matches. A token that is not a valid regexp matches literally, and the row says so. Enter goes to the next match, Shift+Enter to the previous one."
 
 	tipFindClear = "Clear the query. The matches and their painting go with it."
@@ -621,8 +620,9 @@ func (inst *App) findSummary() (s string) {
 // so the whole of what find and replace DO is testable without a frame.
 func (inst *App) renderFindRow() {
 	f := &inst.find
-	for range c.HoverText(tipFind).KeepIter() {
-		c.Label(icons.PhMagnifyingGlass).Selectable(false).Send()
+	width := findFieldWidthPx
+	if !inst.barFits(barFindWindowPx) {
+		width = findFieldNarrowWidthPx
 	}
 	// Last frame's Enter presses, applied before the field re-renders. Several
 	// can arrive in one frame (key repeat), and each steps once — WITHOUT
@@ -638,7 +638,7 @@ func (inst *App) renderFindRow() {
 	// whitespace-separated token (F1, ADR-0164 §SD4).
 	for range c.HoverText(tipFindQuery).KeepIter() {
 		te := f.hl.TextEdit(inst.ids.PrepareStr("find-query"), f.query, false, regexedit.ModeTokens).
-			DesiredWidth(findFieldWidthPx).
+			DesiredWidth(width).
 			HintText(hintFindQuery).
 			CaptureKeys(uint64(findKeyMask))
 		f.queryFieldId = te.Id()
@@ -685,15 +685,15 @@ func (inst *App) renderFindRow() {
 		}
 	}
 
-	// The toggle goes with the editor: in read mode the replace row it reveals
-	// is suppressed, so a control promising it would be a lie. The flag itself
-	// is left alone — the row comes back with the editor.
-	if inst.editorVisible() {
-		for range c.HoverText(tipReplaceToggle).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("find-replace-toggle"), atomsReplaceToggle).
-				Selected(f.showReplace).SendResp().HasPrimaryClicked() {
-				f.showReplace = !f.showReplace
-			}
+	// Greyed where the row it reveals does not show; the setting stays.
+	why, tip := inst.whyNoReplace(), tipReplaceToggle
+	if why != "" {
+		tip = why
+	}
+	for range c.EnabledUi(why == "").KeepIter() {
+		if c.Button(inst.ids.PrepareStr("find-replace-toggle"), atomsReplaceToggle).
+			Selected(f.showReplace && why == "").HoverText(tip).SendResp().HasPrimaryClicked() && why == "" {
+			f.showReplace = !f.showReplace
 		}
 	}
 }

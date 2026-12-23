@@ -30,7 +30,7 @@ func (inst *App) ensureBlocks() {
 	if inst.blocks != nil {
 		return
 	}
-	inst.blocks = mdblocks.New(inst.ids, "blocks", mdblocks.Opts{HintText: hintEmpty, Parse: inst.parseOptions(), LinkClaims: applink.Claimed, LinkHover: inst.linkHover})
+	inst.blocks = mdblocks.New(inst.ids, "blocks", mdblocks.Opts{HintText: hintBlocks, Parse: inst.parseOptions(), LinkClaims: applink.Claimed, LinkHover: inst.linkHover})
 }
 
 // renderBlocks is the central region in Blocks mode. Owns its scroll area,

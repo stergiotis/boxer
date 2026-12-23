@@ -75,7 +75,7 @@ revision, so the next `propose_edit` needs a new `get_document` first.
 ## document_state and document_machine
 
 The document's lifecycle is a state machine the window mirrors each frame
-and shows as the chip in the summary row (keelson-app T1–T3). `document_state`
+and shows as the chip in the status row (keelson-app T1–T3). `document_state`
 returns the current phase, the transitions open from it with the gesture
 that causes each, and the latest steps; `document_machine` returns every
 phase and every declared edge. The phases:
@@ -117,8 +117,8 @@ document; there is no operation that applies one.
 
 ## Send to play
 
-**Send to play** and **Upload to boxer.facts** are the person's gestures on
-the bar, not catalog operations (ADR-0217). Both persist the document as
+**Send to play** and **Upload to boxer.facts** are the person's gestures in
+the File menu, not catalog operations (ADR-0217). Both persist the document as
 `boxer.facts` rows in the markdown ingestor's shape, the `MdDoc` row plus
 its extracted heading, code, link, emphasis, tag and frontmatter items, so
 a sent document queries the same way an ingested vault does. Send to play

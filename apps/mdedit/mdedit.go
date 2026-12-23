@@ -57,7 +57,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
@@ -152,22 +151,19 @@ const (
 
 	tipStats = "Words, characters and a reading estimate over the PROSE only — fenced code bodies, markers, URLs, table rules and frontmatter are excluded, since none of them are read at prose speed. The estimate divides by 200 words a minute, a round convention rather than a measurement of anyone."
 
-	hintEmpty = "Write markdown here, or paste a document with Ctrl+V. The preview on the right updates as you type."
+	hintSource = "Write markdown here, or paste a document with Ctrl+V."
+	hintBlocks = "Write here, or type / for a heading, a list, a table…"
 
 	tipModeSplit  = "Source beside preview — the editing layout."
 	tipModeSource = "Source only, full width. The preview pauses; the outline stays, since it navigates the caret."
 	tipModeRead   = "Preview only, full width. The editor is hidden and the formatting and replace gestures go with it. Find still counts matches and takes the preview to them."
-	tipModeBlocks = "The document as blocks, full width. Click a block to edit it as text; the others stay rendered. Enter at the end of a block starts a new one, Backspace at a block's start joins it to the one above, Escape selects the block, Ctrl+Z and Ctrl+Y walk the document's own undo. The formatting bar and replace go with the source pane; the outline follows the caret."
+	tipModeBlocks = "The document as blocks, full width. Click a block to edit it as text; the others stay rendered. Enter at the end of a block starts a new one, Backspace at a block's start joins it to the one above, Escape selects the block, Ctrl+Z and Ctrl+Y walk the document's own undo. Replace goes with the source pane; the outline follows the caret."
 )
 
 // Bar button labels, built once — identical retained bytes across frames
 // intern to one blob.
 var (
-	atomsCopy         = c.Atoms().Text("Copy to clipboard").Keep()
-	atomsMountCommand = c.Atoms().Text(icons.PhTerminalWindow + " rclone").Keep()
-	atomsOpen         = c.Atoms().Text(icons.PhFolderOpen + " Open").Keep()
-	atomsSave         = c.Atoms().Text(icons.PhFloppyDisk + " Save").Keep()
-	atomsSaveAs       = c.Atoms().Text("Save as…").Keep()
+	atomsSave = c.Atoms().Text(icons.PhFloppyDisk + " Save").Keep()
 )
 
 // viewModeE selects which of the two panes render. A mode is a deliberate
@@ -192,13 +188,14 @@ const (
 var viewModes = []struct {
 	key   string
 	mode  viewModeE
+	icon  string
+	label string
 	tip   string
-	atoms typed.RetainedFffiHolderTyped[c.AtomsS]
 }{
-	{"mode-split", viewSplit, tipModeSplit, c.Atoms().Text(icons.PhColumns + " Split").Keep()},
-	{"mode-source", viewSource, tipModeSource, c.Atoms().Text(icons.PhPencilSimple + " Source").Keep()},
-	{"mode-read", viewRead, tipModeRead, c.Atoms().Text(icons.PhBookOpen + " Read").Keep()},
-	{"mode-blocks", viewBlocks, tipModeBlocks, c.Atoms().Text(icons.PhTextAa + " Blocks").Keep()},
+	{"mode-split", viewSplit, icons.PhColumns, "Split", tipModeSplit},
+	{"mode-source", viewSource, icons.PhPencilSimple, "Source", tipModeSource},
+	{"mode-read", viewRead, icons.PhBookOpen, "Read", tipModeRead},
+	{"mode-blocks", viewBlocks, icons.PhTextAa, "Blocks", tipModeBlocks},
 }
 
 // App is the per-window mdedit instance.
@@ -415,9 +412,11 @@ type App struct {
 	// the spans.
 	stats docStats
 
-	// pendingInsert is the formatting snippet a bar click produced, handed to
-	// the TextEdit as insertAtCursor and cleared once emitted.
+	// pendingInsert is the text the keys captured last frame came to, handed
+	// to the TextEdit as insertAtCursor and cleared once emitted; srcEdit an
+	// edit a menu or a button asked for (mdedit_menus.go).
 	pendingInsert string
+	srcEdit       sourceEdit
 
 	// editorFieldId is the source TextEdit's widget id from the last frame,
 	// the handle its captured keys are read back under (mdedit_keys.go).
@@ -732,6 +731,7 @@ func (inst *App) renderBody() {
 	if inst.followActive {
 		c.RequestRepaintAfter(followTickSecs)
 	}
+	inst.drainNotebookHandover()
 	inst.clearDiscardConfirm()
 	inst.mirrorPhase()
 	inst.refreshDerived()
@@ -758,6 +758,9 @@ func (inst *App) renderBody() {
 
 	for range c.PanelTopInside(inst.ids.PrepareStr("bar")).KeepIter() {
 		inst.renderBar()
+	}
+	for range c.PanelBottomInside(inst.ids.PrepareStr("status")).KeepIter() {
+		inst.renderStatus()
 	}
 	// A replace in the bar above rewrote the buffer AFTER everything derived
 	// from it was computed. Recomputing here rather than leaving it to the
@@ -828,167 +831,6 @@ func (inst *App) renderBody() {
 // ---------------------------------------------------------------------------
 // Panes
 // ---------------------------------------------------------------------------
-
-// renderBar draws the action rows: document gestures and formatting on top,
-// view state below, the replace row under those while its toggle is on, and
-// the summary row last. Callers own the enclosing panel.
-func (inst *App) renderBar() {
-	// Row one — document gestures, then formatting. A format click's snippet
-	// is stashed rather than applied: it has to reach the TextEdit as a
-	// builder method on the widget itself, which renders later in this same
-	// frame.
-	for range c.HorizontalTop().KeepIter() {
-		// File gestures (M4). Every button renders unconditionally and drops
-		// the click while something is in flight, for the same reason the copy
-		// button below does — and more so here, since a file dialog is open
-		// for as long as a person takes to decide.
-		openClicked, saveClicked, saveAsClicked := false, false, false
-		// Save leads the row (L2); Open turns to the error role while its
-		// two-click confirmation is armed, since the second click discards.
-		openKind := c.ButtonKindSecondary
-		if inst.discardArmed(discardOpen) {
-			openKind = c.ButtonKindDanger
-		}
-		for range c.HoverText(tipOpen).KeepIter() {
-			openClicked = c.Button(inst.ids.PrepareStr("open"), atomsOpen).Kind(openKind).SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipSave).KeepIter() {
-			saveClicked = c.Button(inst.ids.PrepareStr("save"), atomsSave).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipSaveAs).KeepIter() {
-			saveAsClicked = c.Button(inst.ids.PrepareStr("saveas"), atomsSaveAs).SendResp().HasPrimaryClicked()
-		}
-		if !inst.fileUnsettled() {
-			switch {
-			case openClicked:
-				inst.openFile()
-			case saveAsClicked:
-				inst.saveFile(true)
-			case saveClicked:
-				inst.saveFile(false)
-			}
-		}
-
-		// Upload and send-to-play (mdedit_sendplay.go): the persistence
-		// gesture alone, and the same plus a play window on the row. Both
-		// rendered unconditionally like their neighbours; ClickHouse being
-		// unreachable surfaces in the status, the same posture tally takes.
-		uploadClicked, sendClicked := false, false
-		for range c.HoverText(tipUpload).KeepIter() {
-			uploadClicked = c.Button(inst.ids.PrepareStr("upload"), atomsUpload).SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipSendPlay).KeepIter() {
-			sendClicked = c.Button(inst.ids.PrepareStr("sendplay"), atomsSendPlay).SendResp().HasPrimaryClicked()
-		}
-		if !inst.sendInFlight() {
-			switch {
-			case sendClicked:
-				inst.sendDoc(true)
-			case uploadClicked:
-				inst.sendDoc(false)
-			}
-		}
-
-		// A buffer that is a notebook is handed to the window that works on
-		// one (mdedit_notebook_handover.go).
-		inst.renderOpenNotebook()
-
-		// The button renders unconditionally. Dropping it from the tree while
-		// a request is in flight would collapse the row and strobe it back on
-		// milliseconds later; the click is ignored instead.
-		clicked := false
-		for range c.HoverText(tipCopy).KeepIter() {
-			clicked = c.Button(inst.ids.PrepareStr("copy"), atomsCopy).SendResp().HasPrimaryClicked()
-		}
-		if clicked && !inst.exportInFlight() {
-			inst.exportClipboard()
-		}
-
-		// The formatting bar edits through the editor, so it goes with it: a
-		// mode that hides the pane hides the gestures aimed at it, and the
-		// disappearance is legible because the mode was a deliberate click.
-		if inst.editorVisible() {
-			c.AddSpace(styletokens.GapInline(styletokens.DensityStandard))
-			if snippet := inst.renderFormatBar(); snippet != "" {
-				inst.pendingInsert = snippet
-			}
-		}
-	}
-
-	// Row two — view state: the mode segment, the side panel toggle and the
-	// find group.
-	for range c.HorizontalTop().KeepIter() {
-		// The segmented mode control leads the row because it governs what
-		// everything to its right applies to.
-		for _, m := range viewModes {
-			for range c.HoverText(m.tip).KeepIter() {
-				if c.Button(inst.ids.PrepareStr(m.key), m.atoms).
-					Selected(inst.viewMode == m.mode).SendResp().HasPrimaryClicked() {
-					inst.viewMode = m.mode
-				}
-			}
-		}
-		// The panel toggle renders even when the window is too narrow to
-		// honour it — a control that disappears at some width is harder to
-		// understand than one that stays and has no effect — and the tooltip
-		// is where that is said.
-		inst.renderSideToggle()
-
-		inst.renderFindRow()
-	}
-
-	// Row three — replace, present only while its toggle in the find group is
-	// on AND the editor renders: rewriting text the reader cannot see is a
-	// trap, so read mode suppresses the row without disturbing its toggle.
-	// Unlike the side panel it has no width floor to meet: it is a row rather
-	// than a column, so a narrow window wraps it instead of starving a pane.
-	if inst.find.showReplace && inst.editorVisible() {
-		for range c.HorizontalTop().KeepIter() {
-			inst.renderReplaceRow()
-		}
-	}
-
-	// The summary row, last, directly over the content it describes: which
-	// document this is and where it came from, whether it is modified, the
-	// readout and the status line. A row of its own, so the controls above
-	// keep their place whatever the status says.
-	for range c.HorizontalTop().KeepIter() {
-
-		// Which file, never where — the broker names the basename in its
-		// dialog replies and keeps the path (ADR-0026 §SD7).
-		if label, tip, show := inst.fileBadge(); show {
-			badge.New(inst.ids.PrepareStr("file"), label).
-				Tone(badge.ToneNeutral).Variant(badge.VariantSoft).Size(badge.SizeSm).
-				Tooltip(tip).Send()
-		}
-		// A snapshot document can be mounted outside the app; the window
-		// copies the command and runs nothing (ADR-0342 §SD5).
-		if inst.snapRef != nil {
-			clicked := false
-			for range c.HoverText(tipMountCommand).KeepIter() {
-				clicked = c.Button(inst.ids.PrepareStr("mountcmd"), atomsMountCommand).Small().SendResp().HasPrimaryClicked()
-			}
-			if clicked && !inst.exportInFlight() {
-				inst.copyMountCommand()
-			}
-			// And a link to it, for another app or an agent to open
-			// (ADR-0347 §SD6).
-			inst.renderCopyLink()
-		}
-
-		// The document's phase as the state chip (keelson-app T2): whether
-		// the buffer is modified, what the follow found while it could not
-		// act, and the gesture in flight, with the machine behind it on
-		// click (mdedit_machine.go).
-		inst.renderPhase()
-
-		for range c.HoverText(tipStats).KeepIter() {
-			c.Label(inst.statsLine()).Send()
-		}
-
-		inst.renderStatusNote()
-	}
-}
 
 // statsLine renders the readout. Reading time is omitted below a minute rather
 // than shown as "0 min" or rounded up to a minute a 20-word note does not
@@ -1142,10 +984,11 @@ func (inst *App) measureRowHeight() {
 		inst.rowFontPt = pt
 		inst.rowPx = float64(pt) * rowHeightSeedFactor
 	}
-	// Proportional, since the body of the formatted pane is. Heading rows are
-	// taller than this and the row count is a floor the scroll area absorbs.
+	// Monospace, whatever face the body is drawn in: DesiredRows counts in the
+	// field's own font, which CodeEditor sets. Taller rows are the scroll
+	// area's to absorb; the count is a floor.
 	c.MeasureTextSizeBind(inst.paneProbeSeq("row-w"), inst.paneProbeSeq("row-h"),
-		rowProbeText, pt, false, nil, &inst.rowPx)
+		rowProbeText, pt, true, nil, &inst.rowPx)
 }
 
 // renderSource emits the editing surface, sized to fill the pane it is given.
@@ -1199,13 +1042,13 @@ func (inst *App) renderSource() {
 			CodeEditor().
 			DesiredWidth(width).
 			DesiredRows(rows).
-			HintText(hintEmpty).
+			HintText(hintSource).
 			ReportCursor().
 			// The keyboard the pane answers for (mdedit_keys.go): Enter
 			// plainly, Tab, and the formatting letters only under the
 			// command modifier.
 			CaptureKeys(uint64(editorKeyMask)).
-			CaptureTab().
+			CaptureTab().LockFocus(true). // the capture alone lets Tab move the focus on as well
 			CaptureKeyChords(uint64(editorChordMask), uint8(keycodes.ModCommand))
 		inst.editorFieldId = b.Id()
 		if inst.hlJobOk {
@@ -1218,13 +1061,13 @@ func (inst *App) renderSource() {
 				b = b.SectionStyled(inst.hlStyled)
 			}
 		}
-		// Hand the formatting bar's snippet to the widget, which splices it at
-		// its own persisted caret next frame and replaces any selection with
-		// it (ADR-0063). Cleared here rather than on click, so a click that
-		// landed while this pane was not rendering is not silently dropped.
+		// Hand the keys' snippet to the widget, which splices it at its own
+		// persisted caret and replaces any selection with it (ADR-0063).
 		if inst.pendingInsert != "" {
 			b = b.InsertAtCursor(inst.pendingInsert)
 			inst.pendingInsert = ""
+		} else {
+			b = inst.srcEdit.applyTo(b, inst.src)
 		}
 		// Move the caret where something asked it to go. One-shot: sent every
 		// frame it would pin the caret against the person typing. Whether it

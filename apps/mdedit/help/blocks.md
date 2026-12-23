@@ -34,7 +34,7 @@ gesture or a menu operation is an entry of its own.
 | Tab, Shift+Tab on a list item | indents or outdents the item by one tab; elsewhere Tab inserts a tab |
 | Backspace at the start of a block | a heading or list item becomes a paragraph first; a paragraph joins the text block above it; a block that cannot be joined (an image, a rule, a table) is selected instead |
 | Up on the first row, Down on the last row | moves into the block above or below, caret at its end or start; on the rows between, the arrows move by row as in any field |
-| Ctrl+B / I / E / K | wraps the selection in bold, italic, inline code or a link, as the formatting bar does |
+| Ctrl+B / I / E / K | wraps the selection in bold, italic, inline code or a link, as the formatting buttons do |
 | Ctrl+1 to Ctrl+6, Ctrl+0 | makes the caret's line a heading of that level, or a paragraph |
 | Ctrl+Up, Ctrl+Down | moves the block past the one above or below it |
 | Ctrl+D | duplicates the block below itself |
@@ -57,7 +57,7 @@ Three things appear beside the caret while a text block is open, and go
 away when what called them up is gone:
 
 - **A bubble toolbar** above a selection: bold, italic, inline code,
-  strikethrough, highlight and link, the formatting bar's buttons. A click
+  strikethrough, highlight and link, the buttons the bar has. A click
   wraps the selection and puts the caret after it.
 - **A link popover** under the caret when it sits inside a link, in either
   spelling. The target is a field that writes through to the source as
@@ -89,13 +89,17 @@ editing with the block selected.
 
 ## Tables
 
-A table opens as a grid of cells with a handle above every column, before
-every row, and at the top left for the table. A handle's menu holds the
-structural operations: insert a row or column beside this one, move it,
-delete it, align a column left, centre or right, sort the body by a column,
-copy a row or the table as tab-separated text, add a row or column at the
-end, reset the column widths. The columns resize by dragging the header
-borders; a width is the window's and is not written into the document.
+A table is edited where it stands and keeps its look: its widths, wrapping
+and alignment stay as they render. The cell with the caret is a field; a
+click on another cell moves there.
+
+The current cell has two handles, one before its row and one above its
+column. A click on a handle opens a menu: insert a row or column beside this
+one, move it, delete it, align the column, sort the rows by it, copy the row
+or the table as tab-separated text. A right-click on a cell opens both menus
+in one. Dragging a handle moves the row or column, and a line shows where it
+will land. The **+** at the right edge adds a column, the one below adds a
+row.
 
 Sorting is stable and numeric-aware — numbers before text, text without
 regard to case, empty cells last either way. The header row stays first
@@ -116,11 +120,10 @@ Pasting a block of cells copied from a spreadsheet into a cell fills the
 cells to the right and below from that position, adding rows and columns as
 needed. A pipe typed into a cell is escaped in the source.
 
-What a GFM table cannot carry, the grid does not offer: merged cells, more
-than one line in a cell, several header rows, captions, cell colours. The
-alignment a column is given is written into the delimiter row, where the
-rendered table and other renderers read it; the grid's own cells stay left
-while the table is open.
+What a GFM table cannot carry, the editor does not offer: merged cells, more
+than one line in a cell, several header rows, captions, cell colours, column
+widths. The alignment a column is given is written into the delimiter row,
+where other renderers read it.
 
 ## Code, images and callouts
 
@@ -140,7 +143,7 @@ the document's undo.
 ## What stays the same
 
 The outline follows the caret from block to block, and clicking a heading
-in it opens the block holding it. Find paints nothing in this mode but
-still counts matches and opens the block holding the current one. The
-formatting bar and the replace row go with the source pane, as they do in
-Read mode.
+in it opens the block holding it. Find paints its matches in the open
+block and opens the block holding the current one. The
+formatting buttons and the Insert menu act on the open block, or on the
+table's current cell; the replace row goes with the source pane.

@@ -17,10 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
-
-var atomsOpenNotebook = c.Atoms().Text("Open in notebook").Keep()
 
 const tipOpenNotebook = "Open the notebook window on this text: work on its records in play and collect it. The text is handed over as it stands, with the snapshot it was read from; what was changed here is not stored until the notebook is collected."
 
@@ -55,11 +52,11 @@ func (inst *App) bufferIsNotebook() bool {
 	return h.isNb
 }
 
-// renderOpenNotebook draws the hand-over button for a buffer that is a
-// notebook, and lands the outcome of the last request in the status line.
-func (inst *App) renderOpenNotebook() {
+// drainNotebookHandover lands the outcome of the last request in the status
+// line.
+func (inst *App) drainNotebookHandover() {
 	inst.mu.Lock()
-	note, nErr, busy := inst.nbHand.note, inst.nbHand.err, inst.nbHand.busy
+	note, nErr := inst.nbHand.note, inst.nbHand.err
 	inst.nbHand.note, inst.nbHand.err = "", nil
 	inst.mu.Unlock()
 	if note != "" {
@@ -69,16 +66,12 @@ func (inst *App) renderOpenNotebook() {
 		inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: nErr,
 			Message: "The notebook window was not opened: the window host did not answer the request."})
 	}
-	if !inst.bufferIsNotebook() {
-		return
-	}
-	clicked := false
-	for range c.HoverText(tipOpenNotebook).KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr("opennotebook"), atomsOpenNotebook).SendResp().HasPrimaryClicked()
-	}
-	if clicked && !busy {
-		inst.openInNotebook()
-	}
+}
+
+func (inst *App) notebookBusy() bool {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.nbHand.busy
 }
 
 // openInNotebook asks the window host for a notebook window on the buffer.
