@@ -11,7 +11,8 @@ status: draft
 # Vendored: `egui_table`
 
 The table widget behind imzero2's etable binding (`endETable` in the egui2
-IDL), carried here for one fix to how it finds its scroll offset. Upstream:
+IDL), carried here for two fixes to its scroll offset: how it is found, and
+which table it belongs to. Upstream:
 <https://github.com/rerun-io/egui_table>.
 
 - **Upstream version**: `0.10.0`, as published on crates.io (the copy cargo
@@ -43,12 +44,14 @@ Each site is marked `// boxer delta:` in the source.
 | What | Why |
 | --- | --- |
 | `TableSplitScrollDelegate::scroll_origin` (`src/table.rs`): where the scrolled region starts, right of the sticky columns and below the header rows | the reference the offsets are taken from |
-| `right_bottom_ui`, `right_top_ui` and `left_bottom_ui` take their offsets from `scroll_origin` instead of from the clip rect | the fix itself |
+| `right_bottom_ui`, `right_top_ui` and `left_bottom_ui` take their offsets from `scroll_origin` instead of from the clip rect | the fix to the offset |
+| `Table::show` (`src/table.rs`) puts the table's `id_salt` on the `Ui` around its scroll area | the scroll offset is kept per table; without it, tables whose parent `Ui`s are nested alike share one offset, and one that fits its width keeps the others from scrolling sideways |
 | `Cargo.toml.orig`, `Cargo.lock` and `.cargo_vcs_info.json` not copied | not needed by a path dependency |
 
-The fix is held by
-`imzero2::etable_scroll::tests::rows_stay_put_when_the_page_cuts_the_table`,
-which fails against the upstream lines.
+The fixes are held by
+`imzero2::etable_scroll::tests::rows_stay_put_when_the_page_cuts_the_table`
+and `imzero2::etable_scroll::tests::tables_in_one_page_scroll_apart`, which
+fail against the upstream lines.
 
 ## How this copy is built
 
@@ -60,4 +63,6 @@ not reformat this source.
 ## When to drop it
 
 On the egui bump that reaches egui 0.38, move to egui_table 0.12 or later,
-remove this copy and its `[patch.crates-io]` entry, and run the test above.
+remove this copy and its `[patch.crates-io]` entry, and run the tests above.
+Whether that version salts its scroll area was not checked; the second test
+says.

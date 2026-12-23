@@ -293,4 +293,84 @@ mod tests {
             }
         }
     }
+
+    struct CellLefts(f32);
+    impl egui_table::TableDelegate for CellLefts {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            if cell.col_nr == 0 {
+                self.0 = ui.max_rect().left();
+            }
+        }
+    }
+
+    /// Two tables, one under the other, each in a block of its own as a page
+    /// of Go blocks lays them out: the first 900 pt wide in a 400 pt page,
+    /// the second narrow enough to show whole. Returns how far the first
+    /// column of each has been scrolled to the left.
+    fn stacked_tables(ctx: &egui::Context, time: f64, wheel_x: f32) -> [f32; 2] {
+        let mut events = vec![egui::Event::PointerMoved(Pos2::new(50.0, 60.0))];
+        if wheel_x != 0.0 {
+            events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(wheel_x, 0.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut scrolled = [0.0; 2];
+        ctx.run_ui(raw, |ui| {
+            for (nr, width) in [300.0, 50.0].into_iter().enumerate() {
+                ui.vertical(|ui| {
+                    let left = ui.cursor().left();
+                    let mut cells = CellLefts(left);
+                    let layout = *ui.layout();
+                    ui.allocate_ui_with_layout(Vec2::new(400.0, 200.0), layout, |ui| {
+                        show_latched(ui, Id::new(("table", nr)), |ui| {
+                            let column = egui_table::Column::new(width)
+                                .range(width..=width)
+                                .resizable(false);
+                            egui_table::Table::new()
+                                .id_salt(nr)
+                                .num_rows(4)
+                                .columns(vec![column; 3])
+                                .headers(vec![egui_table::HeaderRow::new(20.0)])
+                                .show(ui, &mut cells);
+                        });
+                    });
+                    scrolled[nr] = left - cells.0;
+                });
+            }
+        })
+        .textures_delta
+        .clear();
+        scrolled
+    }
+
+    #[test]
+    fn tables_in_one_page_scroll_apart() {
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut step = |wheel_x: f32| {
+            t += 1.0 / 60.0;
+            stacked_tables(&ctx, t, wheel_x)
+        };
+        step(0.0);
+        step(0.0);
+        for _ in 0..10 {
+            step(-10.0);
+        }
+        let mut last = [0.0; 2];
+        for _ in 0..30 {
+            last = step(0.0);
+        }
+        assert!(last[0] > 50.0, "the wide table scrolled: {}", last[0]);
+        assert_eq!(last[1], 0.0, "the narrow one did not");
+    }
 }
