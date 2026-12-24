@@ -287,6 +287,14 @@ The inspector's window is a list of the capabilities by purpose beside the page 
 - `get_view` and `get_activity` give the capabilities in the order of the list. Each entry of `get_view` also carries what the list shows of it: the group, the purpose, how it stands in this session and how many registered apps can ask for it.
 - The inspector declares its first capability, the request to open a window, for the button that opens the app center on the app selected in the table. The button is the person's and is not an operation: an agent opens a window through the host's own launch service.
 
+### 2026-12-24 — the log viewer filters by patterns, and opens a line beside the list
+
+The log viewer's window is a table of lines, oldest first, over a pane for the selected line. Its catalog keeps the queries and commands of the decision, with these differences:
+
+- **Filters are patterns.** The app and message filters of `set_filter` and `list_rows` take space-separated regular expressions, all of which must match without regard to case; a pattern that does not compile matches literally. They were substrings. The store applies them in the query (`factsstore.LogRowsFilter`'s `AppMatches` and `MessageMatches`, bound as values), so the row cap counts matching lines.
+- **Following is the person's to lose.** Scrolling away from the newest line, or selecting a line, stops the table from moving; the first turns Follow off through `set_follow`, the second only holds it.
+- **A window without a stored log** says so in place of the table, as in the entry of 2026-10-30. What goes wrong while it runs (a failed read, lines the sink dropped) is on the problem board of [ADR-0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md).
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract.

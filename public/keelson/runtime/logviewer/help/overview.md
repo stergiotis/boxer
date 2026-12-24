@@ -2,84 +2,75 @@
 type: explanation
 audience: operator
 status: draft
-title: Reading the log viewer
+title: Reading the log
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
 
-# Reading the log viewer
+# Reading the log
 
-The viewer reads the host's log lines from `boxer.facts`. They reach the
-table only when the host runs with `BOXER_LOG_FACTS=1` and ClickHouse
-answers; otherwise the window shows one line saying logs are not
-persisted and why, and nothing else. Whether ClickHouse answers at all is
-also on the status line, as "audit trail not durable".
+For someone whose app did something unexpected and who wants the lines the
+program wrote about it: the warnings and errors of this run first, then
+everything around the one that explains the fault. No query language is needed;
+the filters take regular expressions.
 
-Each window keeps the newest rows that match its filter — at most
-`BOXER_LOGVIEWER_ROWS` of them — and re-reads them in the background every
-`BOXER_LOGVIEWER_REFRESH`, when you press **Refresh**, and shortly after
-you change the filter. Drawing the window never queries ClickHouse.
+The window shows log lines as they are stored in ClickHouse, oldest first, and
+reads them again every few seconds. A line can take a few seconds to arrive.
 
-## Top strip
+## When the log is not stored
 
-- **Read hh:mm:ss** — when the window last read its rows, and how long
-  ago. Log lines reach the table in the bridge's batches, so the newest
-  can trail the console by a flush. It turns amber when the last read
-  failed; the reason is written under the strip, and the rows shown are
-  from the read before.
-- **Refresh** — read now.
-- **Rows** — rows the window holds vs its cap.
-- **Decoded / Written** — totals since process start.
-- **Dropped** — rows the bridge's flush ring evicted because the store
-  fell behind. Non-zero is a yellow warning.
-- **ParseErrs** — events the bridge couldn't decode. Always red when
-  non-zero.
+Lines are stored only when the program was started with `BOXER_LOG_FACTS=1` and
+a ClickHouse server it can reach. Without that the window says so, and the lines
+are only on the terminal the program was started from.
 
-## Filter row
+## Finding a line
 
-Controls, ANDed together, all applied by the read:
+The filters are on top, and all of them have to match:
 
-- **Level dropdown** — minimum severity. `trace` keeps everything;
-  `warn` drops debug/info; `error` drops warn and below.
-- **App id substring** — case-insensitive match against the row's
-  `AppId`. Useful when one app is noisy.
-- **Message substring** — case-insensitive match against the log
-  message.
-- **This run / All runs** — this process's lines, or every run in the
-  last seven days. The few lines written before the host finished
-  starting carry no run and show only under All runs.
+- **Level** — the least severe level shown. *Show only warnings and errors* in
+  the **List** menu is the shortest way to what went wrong.
+- **App** and **Message** — regular expressions separated by spaces, each of
+  which has to match; upper and lower case are the same. **App** is matched
+  against the full id of the app, which the table's hover shows. A pattern that
+  is not valid matches as it is written, and a line under the filters says so.
+- **This run** or **All runs** — the lines of this program since it was started,
+  or those of the last seven days. Lines written while the program was still
+  starting belong to no run and show only under **All runs**.
+- **Only window** — appears when the lines of a single window are shown; a click
+  shows every window's again.
 
-A narrower filter narrows the rows already shown at once; a wider one
-shows its rows when the read lands.
+**Clear filters** goes back to every line of this run. A narrower filter shows at
+once. A wider one shows its lines when the read under it is done.
 
-## Table
+**Follow** keeps the newest line in view. Scrolling up turns it off, and it waits
+while a line is selected.
 
-A virtualised table, oldest at the top — only visible rows are rendered.
-**Follow** keeps the newest row in view. Click any row to open the
-**detail pane** below; the panel resizes to whatever you drag, and stays
-open until you click the row again.
+## Reading a line
 
-## Detail pane
+The table has one row per line, with the error behind the message where there is
+one. Point at a time, an app or a cut message to read it in full. Warnings and
+errors are coloured.
 
-For the selected row:
+Select a line to open it under the table: the message, the error, the fields the
+program attached, and where the line came from. **Only this app** and **Only this
+window** set the filters to the ones that wrote it. A second click on the line, or
+the cross on the pane's tab, closes it. The pane keeps its line when the next read
+no longer holds it.
 
-- Structured fields rendered via the `fieldview` widget — bytes columns
-  truncate gracefully.
-- The error text and stack. A wrapped-error chain is stored in
-  `boxer.facts` as its flat summary only, so a row read back shows the
-  summary, not the chain's tree.
+An error that was wrapped several times is stored as one text, so the pane shows
+its summary and not each step.
 
-## For an agent
+## What the foot of the window says
 
-The viewer declares an operations catalog (ADR-0345). A task the window
-is shared with reads the window's rows with `list_rows`, filtered by its
-own level floor and substrings rather than by the filter row, and one row
-in full with `get_row`; `get_counters` returns the strip above and
-`get_view` the filter row, Follow and the selection. Every answer comes
-from the window's rows as last read, says when that was, and never waits
-on ClickHouse; `list_rows` says when its arguments are wider than the
-filter the rows were read under. `set_filter`, `set_follow` and
-`select_row` change what the window shows and nothing else. Rows are text
-the process wrote and reach a model marked untrusted. A row's key is
-valid while the window holds the row. Without `BOXER_LOG_FACTS`,
-`list_rows` answers an empty set and says why.
+How many lines are shown and how long ago they were read. When more match than
+the window reads, only the newest are there, and the text says how many. Point at
+it to see how many lines the program wrote and how many of them were stored.
+
+A chip appears beside it when something is wrong: the log could not be read, in
+which case the lines shown are from the last read that worked, or lines were lost
+on their way to the store. A click on it opens the reason.
+
+## Settings
+
+`BOXER_LOGVIEWER_ROWS` is how many lines a window reads at most, and
+`BOXER_LOGVIEWER_REFRESH` how often. Both are read when the program starts.

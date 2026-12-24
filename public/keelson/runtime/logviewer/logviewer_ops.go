@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
 // The operations catalog (ADR-0345). Queries read the window's cache of
@@ -74,6 +75,16 @@ func (inst *LogViewerApp) filterValue() (f filterState) {
 func (inst *LogViewerApp) applyFilter(f filterState) {
 	inst.filterLevel, inst.filterAppId, inst.filterMessage = f.Level, f.AppId, f.Message
 	inst.filterAllRuns, inst.filterInstance = f.AllRuns, f.Instance
+	overrideText(&inst.filterAppId)
+	overrideText(&inst.filterMessage)
+}
+
+// overrideText tells the box bound to ptr that its text changed under it;
+// without that its own copy would be written back.
+func overrideText(ptr *string) {
+	if c.CurrentApplicationState != nil && c.CurrentApplicationState.StateManager != nil {
+		c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(ptr)
+	}
 }
 
 // selectionKey is the selection resource's value: the selected row's key,
@@ -141,7 +152,7 @@ func (inst *LogViewerApp) opsSnapshot() (sn opsSnap) {
 	sn.filter = inst.filterValue()
 	sn.follow = inst.follow
 	sn.selected = inst.selectionKey()
-	sn.src = sourceRef.Load()
+	sn.src = inst.source()
 	sn.rows, sn.scope, sn.filled = inst.cache.rows, inst.cache.scope, inst.cache.filled
 	sn.refreshedAt, sn.lastErr = inst.cache.refreshedAt, inst.cache.lastErr
 	sn.taken = time.Now()
@@ -206,8 +217,8 @@ type Counters struct {
 // ListRowsArgs filters the cache; every field is optional.
 type ListRowsArgs struct {
 	MinLevel string `json:",omitzero" desc:"the lowest level to return: trace, debug, info, warn, error, fatal or panic; empty keeps every row"`
-	App      string `json:",omitzero" desc:"case-insensitive substring of the app id"`
-	Message  string `json:",omitzero" desc:"case-insensitive substring of the message"`
+	App      string `json:",omitzero" desc:"regular expressions (RE2, case-insensitive) separated by spaces; the app id has to match every one"`
+	Message  string `json:",omitzero" desc:"regular expressions (RE2, case-insensitive) separated by spaces; the message has to match every one"`
 	Limit    int    `json:",omitzero" desc:"rows to return, the newest; default 50, at most 200"`
 }
 
@@ -239,8 +250,8 @@ type ListRowsResult struct {
 // CacheScope is the filter a window's cache was filled under.
 type CacheScope struct {
 	MinLevel string `desc:"the level floor; trace keeps every row"`
-	App      string `desc:"the app substring"`
-	Message  string `desc:"the message substring"`
+	App      string `desc:"the app patterns"`
+	Message  string `desc:"the message patterns"`
 	AllRuns  bool   `desc:"every run in the look-back; false is this process's run"`
 	Instance uint64 `desc:"one window's rows; 0 is every window's"`
 }
@@ -297,11 +308,11 @@ type View struct {
 	Installed   bool      `desc:"the host installed a log bridge"`
 	Persisted   bool      `desc:"log lines reach boxer.facts on this host"`
 	MinLevel    string    `desc:"the filter row's level floor; trace keeps every row"`
-	App         string    `desc:"the filter row's app substring"`
-	Message     string    `desc:"the filter row's message substring"`
+	App         string    `desc:"the filter row's app patterns"`
+	Message     string    `desc:"the filter row's message patterns"`
 	AllRuns     bool      `desc:"the window reads every run in its look-back; false reads this process's run"`
 	Instance    uint64    `desc:"the window whose rows are read; 0 reads every window's"`
-	Follow      bool      `desc:"the table scrolls to the newest row"`
+	Follow      bool      `desc:"the table keeps the newest row in view; the person scrolling up turns it off"`
 	Selected    string    `desc:"the selected row's key; empty for none"`
 	Matched     int       `desc:"rows in the cache the filter row keeps"`
 	Shown       int       `desc:"rows the table draws"`
@@ -311,8 +322,8 @@ type View struct {
 // SetFilterArgs sets the filter row whole.
 type SetFilterArgs struct {
 	MinLevel string `json:",omitzero" desc:"trace, debug, info, warn, error, fatal or panic; empty means trace"`
-	App      string `json:",omitzero" desc:"case-insensitive substring of the app id; empty matches every row"`
-	Message  string `json:",omitzero" desc:"case-insensitive substring of the message; empty matches every row"`
+	App      string `json:",omitzero" desc:"regular expressions (RE2, case-insensitive) separated by spaces, which the app id has to match, every one; empty matches every row"`
+	Message  string `json:",omitzero" desc:"regular expressions (RE2, case-insensitive) separated by spaces, which the message has to match, every one; empty matches every row"`
 	AllRuns  bool   `desc:"read every run in the look-back instead of this process's run"`
 	Instance uint64 `desc:"read one window's rows by its instance key; 0 reads every window's"`
 }
@@ -429,7 +440,7 @@ func scopeOf(f filterState) (c CacheScope) {
 var ops = func() (s *appops.Set[*LogViewerApp, opsSnap]) {
 	s = appops.NewSet((*LogViewerApp).opsSnapshot)
 
-	s.Resource(resFilter, "the filter row: level floor, app substring, message substring",
+	s.Resource(resFilter, "the filter row: level floor, app and message patterns, this run or all, one window or all",
 		func(inst *LogViewerApp) any { return inst.filterValue() })
 	s.Restorable(resFilter, func(inst *LogViewerApp, v any) bool {
 		f, ok := v.(filterState)
@@ -483,7 +494,7 @@ var ops = func() (s *appops.Set[*LogViewerApp, opsSnap]) {
 		})
 
 	appops.Query(s, app.OperationSpec{Name: opListRows, Version: 1,
-		Summary: "list the newest log rows in the window's cache of boxer.facts that match a level floor and substrings, at most 200, with when the cache was filled",
+		Summary: "list the newest log rows in the window's cache of boxer.facts that match a level floor and patterns, at most 200, with when the cache was filled",
 		Agents:  true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, in ListRowsArgs) (out ListRowsResult, err error) {
 			lvl, err := parseLevelArg(in.MinLevel)
@@ -549,9 +560,9 @@ var ops = func() (s *appops.Set[*LogViewerApp, opsSnap]) {
 	// --- commands ---
 
 	appops.Command(s, app.OperationSpec{Name: opSetFilter, Version: 1,
-		Summary: "set the filter row whole: level floor, app substring, message substring, every run or this one, one window or all; the window re-reads boxer.facts under it",
+		Summary: "set the filter row whole: level floor, app patterns, message patterns, every run or this one, one window or all; the window re-reads boxer.facts under it",
 		Effect:  app.OperationEffectView, Writes: []string{resFilter}, Agents: true,
-		Gesture: "the level combo, the App and Message boxes", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Level list, the App and Message boxes, This run and All runs, Clear filters", Rebuild: app.OperationRebuildVolatile},
 		func(inst *LogViewerApp, _ app.OperationCall, in SetFilterArgs) (out appops.None, err error) {
 			lvl, err := parseLevelArg(in.MinLevel)
 			if err != nil {
@@ -564,7 +575,7 @@ var ops = func() (s *appops.Set[*LogViewerApp, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetFollow, Version: 1,
 		Summary: "set whether the table scrolls to the newest row",
 		Effect:  app.OperationEffectView, Writes: []string{resFollow}, Agents: true,
-		Gesture: "the Follow checkbox", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Follow check box", Rebuild: app.OperationRebuildVolatile},
 		func(inst *LogViewerApp, _ app.OperationCall, in SetFollowArgs) (out appops.None, err error) {
 			inst.applyFollow(in.Follow)
 			return
@@ -573,13 +584,13 @@ var ops = func() (s *appops.Set[*LogViewerApp, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSelectRow, Version: 1,
 		Summary: "select a row by key, which opens its detail pane; an empty key clears the selection",
 		Effect:  app.OperationEffectView, Writes: []string{resSelection}, Agents: true,
-		Gesture: "a row click, the Clear selection button", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "a click on a line; closing the Selected line pane", Rebuild: app.OperationRebuildVolatile},
 		func(inst *LogViewerApp, _ app.OperationCall, in SelectRowArgs) (out appops.None, err error) {
 			if in.Key == "" {
 				inst.applySelection(Entry{}, false)
 				return
 			}
-			if src := sourceRef.Load(); !src.persisted() {
+			if src := inst.source(); !src.persisted() {
 				err = app.RefuseOperation(notPersistedReason(src))
 				return
 			}
@@ -616,14 +627,15 @@ func (inst *LogViewerApp) setLevelGesture(lvl zerolog.Level) {
 	inst.setFilterGesture(f)
 }
 
-// setAllRunsGesture is the This run / All runs toggle: a button, answered
-// from the frame's response flags, so it routes inside the frame.
+// setAllRunsGesture is the This run / All runs bar.
 func (inst *LogViewerApp) setAllRunsGesture(all bool) {
 	f := inst.filterValue()
 	f.AllRuns = all
 	inst.setFilterGesture(f)
 }
 
+// setFilterGesture sets the filter row whole. The two boxes are told their
+// text changed under them, whichever path applied it.
 func (inst *LogViewerApp) setFilterGesture(f filterState) {
 	gestureOr(inst, opSetFilter, SetFilterArgs{MinLevel: f.Level.String(), App: f.AppId, Message: f.Message,
 		AllRuns: f.AllRuns, Instance: f.Instance}, func() { inst.applyFilter(f) })
@@ -633,6 +645,9 @@ func (inst *LogViewerApp) setFilterGesture(f filterState) {
 // write is not mistaken for the person's click on the next frame.
 func (inst *LogViewerApp) applyFollow(follow bool) {
 	inst.follow, inst.followDraft = follow, follow
+	if c.CurrentApplicationState != nil && c.CurrentApplicationState.StateManager != nil {
+		c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&inst.followDraft)
+	}
 }
 
 func (inst *LogViewerApp) setFollowGesture(follow bool) {
