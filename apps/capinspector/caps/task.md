@@ -5,9 +5,7 @@ status: draft
 ---
 
 > **Status: draft — pre-human-review.** Rendered by the capability
-> inspector for the runtime.task.* cap. Refine as the M4 task monitor widget
-> lands and a "task:supervisor-on" segment becomes a value of the
-> status readout.
+> inspector for the runtime.task.* cap.
 
 # runtime.task.* — background task primitive
 

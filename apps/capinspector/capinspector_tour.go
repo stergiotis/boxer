@@ -1,19 +1,12 @@
 package capinspector
 
-// capinspector_tour.go enrols the reworked capability schematic into the
-// imzero2 demo registry (ADR-0057) so the central TestDriver captures it in the
-// widgets tour. The inspector is a windowed AppI whose graph only appears once a
-// capability is selected, and its body is built from PanelTopInside /
-// PanelCentralInside (window panels) — neither of which fits the tour stage,
-// which renders each demo into a plain AllocateUiAtRect Ui. So rather than
-// drive App.Frame, each scene pins a selected cap, seeds the effective backends
-// the carousel would have set at boot, and renders a focused, panel-free view:
-// the picker row, the cap heading, then the layered schematic + activity strip
-// (the inline renderGraph). This is screenshot scaffolding only — the live
-// inspector still opens from the desktop's System menu.
+// capinspector_tour.go enrols the diagram into the imzero2 demo registry
+// (ADR-0057), so the TestDriver captures it in the widgets tour. The tour's
+// stage is a plain Ui and not a window, so a scene does not drive App.Frame: it
+// selects one capability, seeds the backends a host would have reported, and
+// draws the page's head and the diagram.
 
 import (
-	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
@@ -29,14 +22,12 @@ var capTourScenes = []struct {
 	title string
 	desc  string
 }{
-	{"capinspector-facts", CapFacts, icons.PhPlug + " capability inspector — facts",
-		"The cap-broker schematic on the layeredgraph widget (ADR-0069): the App over one card per " +
-			"capability, its backends as rows, in a grid as wide as the panel. The selected facts card is " +
-			"green; its effective backend (chstore) is amber and the alternative (InMem) on the card's fill. The strip below " +
-			"is the companion per-cap audit-activity sparkline (idle in the gallery; live in the carousel)."},
-	{"capinspector-task", CapTask, icons.PhPlug + " capability inspector — task",
-		"The same schematic with the task capability selected (task + supervisor backends), showing how " +
-			"the green selection and amber effective backend track the picked cap."},
+	{"capinspector-facts", CapFacts, icons.PhPlug + " capability inspector: facts store",
+		"The wiring diagram on the layeredgraph widget (ADR-0069): the App over one card per capability, its " +
+			"backends as rows, in a grid as wide as the pane. The facts store is selected; of its two backends " +
+			"the running one is marked."},
+	{"capinspector-task", CapTask, icons.PhPlug + " capability inspector: background tasks",
+		"The same diagram with the background tasks selected, a card at another place of the grid."},
 }
 
 func init() {
@@ -94,15 +85,14 @@ func capTourRenderStateful(ids *c.WidgetIdStack, state any) {
 	if !ok {
 		return
 	}
-	inst.renderPicker()
-	c.AddSpace(styletokens.GapItems(inst.density))
-	heading(spec.Display)
+	inst.renderHead(spec)
+	inst.renderArchLegend()
 	inst.renderGraph(spec)
 }
 
 // seedTourBackends marks one effective backend per cap, mirroring the carousel's
-// boot-time SetActiveBackend calls (active_backends.go) so the schematic shows
-// amber effective nodes and a green/idle (not all-degraded-red) cap row.
+// boot-time SetActiveBackend calls (active_backends.go) so the diagram
+// shows them running.
 func seedTourBackends() {
 	SetActiveBackend(CapRun, "runinfo")
 	SetActiveBackend(CapFacts, "chstore")

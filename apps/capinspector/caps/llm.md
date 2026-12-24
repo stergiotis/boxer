@@ -35,7 +35,7 @@ res, err := inst.model.Complete(ctx, llm.Request{
 })
 ```
 
-## What the schematic shows
+## Subjects and services
 
 - **Subjects.** `runtime.llm.describe` and `runtime.llm.complete`, request/reply. The host
   owns the model and the endpoint; a request carries neither.

@@ -41,7 +41,8 @@ func refusal(err error) (r *app.OperationRefusal) {
 	return
 }
 
-// freshApp drains the System menu's queue so the window opens on the picker.
+// freshApp drains the System menu's queue so the window opens on the first
+// capability of the list.
 func freshApp() (inst *App) {
 	for popSelection() != "" {
 	}
@@ -70,10 +71,16 @@ func TestViewReadsTheSelectedCapAndTheEffectiveBackend(t *testing.T) {
 
 	v, err := query[struct{}, View](t, inst, opGetView, struct{}{})
 	require.NoError(t, err)
-	assert.Equal(t, "", v.Selected)
-	assert.Equal(t, "", v.Display, "the picker alone has no page")
+	assert.Equal(t, CapPersist, v.Selected)
 	assert.Len(t, v.Caps, len(allCapIdsOrdered()))
-	assert.Equal(t, CapChoice{Cap: CapRun, Display: Registry[CapRun].Display}, v.Caps[0])
+	first := Registry[CapPersist]
+	assert.Equal(t, CapChoice{Cap: CapPersist, Display: first.Display, Group: "Data", Purpose: first.Purpose,
+		State: "Not running", Apps: countApps(inst.uses.of[CapPersist])}, v.Caps[0])
+	assert.Equal(t, -1, v.Caps[2].Apps, "every app has the facts store")
+	require.NoError(t, command(t, inst, opSelectCap, SelectCapArgs{}))
+	v, err = query[struct{}, View](t, inst, opGetView, struct{}{})
+	require.NoError(t, err)
+	assert.Equal(t, "", v.Display, "the list alone has no page")
 
 	facts := Registry[CapFacts]
 	require.NotEmpty(t, facts.Backends)
@@ -110,7 +117,7 @@ func TestActivityReadsTheCountersAndIsBounded(t *testing.T) {
 	all, err := query[GetActivityArgs, GetActivityResult](t, inst, opGetActivity, GetActivityArgs{})
 	require.NoError(t, err)
 	assert.Len(t, all.Caps, len(allCapIdsOrdered()))
-	assert.Equal(t, CapRun, all.Caps[0].Cap, "picker order")
+	assert.Equal(t, CapPersist, all.Caps[0].Cap, "the order of the list")
 
 	_, err = query[GetActivityArgs, GetActivityResult](t, inst, opGetActivity, GetActivityArgs{Cap: "nope"})
 	require.NotNil(t, refusal(err))
@@ -187,7 +194,7 @@ func TestTheEngineAttributesEachWriter(t *testing.T) {
 	assert.Equal(t, opwire.PhaseApplied, out.Phase, out.Reason)
 	assert.Empty(t, w.eng.UndeclaredWrites(0))
 
-	// The picker is the person's, through the same command.
+	// The list is the person's, through the same command.
 	w.frame(func() { w.inst.selectCapGesture(CapBus) })
 	assert.Equal(t, opwire.WriterPerson, w.eng.Writer(resSelection))
 	assert.Equal(t, CapBus, w.inst.selectedCap)

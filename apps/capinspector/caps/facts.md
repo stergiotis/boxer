@@ -33,8 +33,7 @@ The in-memory backend exposes `Runs()`, `Lifecycles()`, `Heartbeats()`,
 and friends — full snapshots for tests; production paths use the CH
 helpers above.
 
-The **Storage schema** section below renders that table's leeway
-schema: the plain identity columns, the tagged-value sections under the
+The *Storage* tab shows that table's leeway schema: the plain identity columns, the tagged-value sections under the
 `data` streaming group, and each column's canonical type, encoding
 hints and membership spec. It is the authored mapping, so it describes
 what durability looks like rather than what the current backend is

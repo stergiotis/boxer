@@ -1,37 +1,34 @@
-// Package capinspector renders the capability detail / schematic that
-// the items of the desktop's System menu open on click. One App per
-// window; the carousel pushes a selectedCap onto an internal queue
-// before opening so the next-allocated App captures the right
-// initial selection.
+// Package capinspector is the window on what apps may do beyond their own
+// window: each capability the runtime offers, whether it runs in this session,
+// which apps can ask for it and why, how it works, what it stores and how it is
+// wired. The items of the desktop's System menu open it on one capability: the
+// host pushes the selection onto a queue (PushSelection) before it opens or
+// raises the window.
 //
-// Phase 1 (this package): static descriptions per cap + a schematic of
-// the App over one card per capability listing its backends, sized by
-// Graphviz dot in-process, packed into a grid as wide as the panel and
-// painted through the layeredgraph widget (ADR-0069, see archgraph.go).
-// The layouts are cached (the cap registry is closed); only the per-frame
-// colours — selected cap, effective backend, degraded cap — vary. Live audit activity renders as a
-// companion sparkline strip beneath the schematic.
+// caps.go holds the capabilities, capinspector_page.go the window's panes,
+// capinspector_uses.go who uses what, capinspector_schema.go the stored tables
+// and archgraph.go the diagram.
 package capinspector
 
 import (
 	"embed"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
-	"slices"
-	"sort"
+	"regexp"
 	"sync"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/common"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/schemaview"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // capDocsFS holds the per-cap explanation files. One markdown file
@@ -42,9 +39,7 @@ import (
 var capDocsFS embed.FS
 
 // capDocs is the parse-once / render-many cache of the per-cap
-// markdown explanations. Populated at init from capDocsFS; a
-// missing entry means the inspector falls back to spec.Description
-// for that cap.
+// markdown explanations, populated at init from capDocsFS.
 var capDocs = map[CapId]*markdown.Doc{}
 
 func init() {
@@ -55,8 +50,20 @@ func init() {
 			log.Warn().Err(err).Str("path", path).Msg("capinspector: cap doc missing")
 			continue
 		}
-		capDocs[capId] = markdown.Parse(body)
+		capDocs[capId] = markdown.Parse(docBody(body))
 	}
+}
+
+// docTitle is a document's first heading with everything before it.
+var docTitle = regexp.MustCompile(`(?s)^.*?(?:^|\n)# [^\n]*\n+`)
+
+// docBody is a document without its status banner and its title, which the
+// page's own head has already said.
+func docBody(src []byte) []byte {
+	if loc := docTitle.FindIndex(src); loc != nil {
+		return src[loc[1]:]
+	}
+	return src
 }
 
 // pendingMu guards pendingSelections — the FIFO queue of cap ids the
@@ -76,7 +83,7 @@ var (
 // cap, while a raise leaves construction to the past and the LIVE
 // instance drains the queue at its next Frame
 // (consumePendingSelection) — the raised inspector navigates to the
-// chip that was just clicked. The queue stays FIFO, so rapid clicks
+// item that was just clicked. The queue stays FIFO, so rapid clicks
 // retarget the one window in click order, converging on the last.
 func PushSelection(capId CapId) {
 	pendingMu.Lock()
@@ -84,10 +91,8 @@ func PushSelection(capId CapId) {
 	pendingSelections = append(pendingSelections, capId)
 }
 
-// popSelection returns the head of the queue, or "" when empty. An
-// empty pop is the "user opened the inspector from the Apps menu
-// without a prior System menu click" case — Frame renders a cap
-// picker instead of a detail page.
+// popSelection returns the head of the queue, or "" when empty: the window
+// was opened from the launcher and not from the System menu.
 func popSelection() (capId CapId) {
 	pendingMu.Lock()
 	defer pendingMu.Unlock()
@@ -99,9 +104,7 @@ func popSelection() (capId CapId) {
 	return
 }
 
-// App is the per-window inspector instance. selectedCap stays
-// mutable so the in-window picker can switch caps without opening
-// another window.
+// App is the per-window inspector instance.
 type App struct {
 	// ids is the per-instance WidgetIdStack. The host pre-pushes a
 	// window-unique salt onto it before every Frame() call (ADR-0026
@@ -120,7 +123,7 @@ type App struct {
 	// capinspector_schema.go). Per-window because the widget mutates selection,
 	// filter and outline expansion in it; the TableDesc behind it is
 	// process-wide and read-only. schemaCap records which cap the model
-	// is bound to so the picker rebinds exactly once per switch; a failed
+	// is bound to so the list rebinds exactly once per switch; a failed
 	// build is the board's "schema" condition, so the section can say so
 	// instead of rendering an empty pane. schemaScope is the per-window
 	// half of the widget's scope key, derived lazily — see
@@ -135,15 +138,36 @@ type App struct {
 	// to its section and drawn there.
 	problems *problems.Board
 
-	// archDrawn and archEdges are the per-frame copy of the schematic's
+	// archDrawn and archEdges are the per-frame copy of the diagram's
 	// cached layout with the selected cap's edge reordered last
 	// (archSelectedLast); held here so the copy allocates once per window.
 	archDrawn layeredgraph.Layout
 	archEdges []layeredgraph.EdgeLayout
 
-	// frameCtx is the current frame's context, through which the picker
+	// frameCtx is the current frame's context, through which the list
 	// routes as the person's gesture (capinspector_ops.go, ADR-0345).
 	frameCtx app.FrameContextI
+
+	// uses is who uses what, and table the grid over the selected
+	// capability's part of it.
+	uses  registryUses
+	table usesTable
+	// widths persists the columns the person dragged (ADR-0151); nil on a
+	// host that keeps none.
+	widths     *colwidth.Resolver
+	widthsInit bool
+	// storagePane and wiringPane keep the schema and the graph layout out of
+	// frames where their tab is not in front.
+	storagePane *lazypane.Pane
+	wiringPane  *lazypane.Pane
+
+	// bus and life carry the request that opens the app center: off the
+	// frame, within the window's lifetime. Both are nil in the tour.
+	bus  app.BusI
+	life *lifetime.Scope
+	// ownLife says that life is this window's to retire, on a host that
+	// gives none.
+	ownLife bool
 }
 
 var _ app.AppI = (*App)(nil)
@@ -151,9 +175,11 @@ var _ app.AppI = (*App)(nil)
 func newApp() (inst *App) {
 	inst = &App{
 		ids:         c.NewWidgetIdStack(),
-		selectedCap: popSelection(),
+		selectedCap: allCapIdsOrdered()[0],
 		density:     styletokens.ActiveDensity(),
 	}
+	// The first capability of the list, unless the System menu asked for one.
+	inst.consumePendingSelection()
 	return
 }
 
@@ -162,10 +188,20 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.problems = problems.Attach(ctx)
+	inst.bus = ctx.Bus()
+	if inst.life = ctx.Lifetime(); inst.life == nil {
+		inst.life, inst.ownLife = lifetime.New(nil), true
+	}
 	return
 }
 
-func (inst *App) Unmount(ctx app.MountContextI) (err error) { return }
+func (inst *App) Unmount(ctx app.MountContextI) (err error) {
+	if inst.ownLife {
+		inst.life.Retire()
+	}
+	inst.table.release()
+	return
+}
 
 // Frame renders the inspector body. The host has already pre-pushed a
 // window-unique salt onto inst.ids via c.IdScope (windowhost.
@@ -178,6 +214,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	// Re-resolve: the density preset is runtime-switchable (Layout ▸ Density).
 	inst.density = styletokens.ActiveDensity()
 	inst.frameCtx = ctx
+	inst.initWidths(ctx)
 	inst.consumePendingSelection()
 	inst.renderBody()
 	return
@@ -187,9 +224,8 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 // instance was already showing — the OpenOrRaise half of the click flow,
 // where no constructor runs. Without it the push would leak in the queue
 // (a later fresh open would pop a stale cap) and the raised inspector
-// would ignore the chip the user just clicked. The fresh-open half is
-// covered by newApp()'s pop, which drains the queue before this ever
-// sees it. With several inspectors open (the Apps menu opens freely) the
+// would ignore the item the user just clicked. newApp() calls it too,
+// for the fresh open. With several inspectors open (the Apps menu opens freely) the
 // first instance to Frame wins the pop; the System menu's OpenOrRaise
 // keeps the steady state at one.
 //
@@ -202,220 +238,6 @@ func (inst *App) consumePendingSelection() {
 			inst.selectedCap = capId
 		}
 	}
-}
-
-func (inst *App) renderBody() {
-	for range c.PanelTopInside(inst.ids.PrepareStr("hdr")).Resizable(false).KeepIter() {
-		inst.renderPicker()
-	}
-	for range c.PanelCentralInside().KeepIter() {
-		spec, ok := Registry[inst.selectedCap]
-		if !ok {
-			c.Label("Pick a capability above.").Send()
-			return
-		}
-		inst.renderDetail(spec)
-	}
-}
-
-// renderPicker draws a row of selectable buttons across the top of
-// the inspector body. Clicking one swaps selectedCap without opening
-// another window; the schematic and prose below update on the same
-// frame. The change goes through the catalog as the person's gesture
-// (ADR-0345 §SD3).
-//
-// The row wraps: thirteen caps do not fit one line at the window's
-// preferred width, and a clipped row hides the caps past the edge.
-func (inst *App) renderPicker() {
-	picked := inst.selectedCap
-	sel := selector.Segmented(inst.ids, "cap-picker", &picked).
-		Style(selector.StyleSelectable).
-		Inline()
-	for _, capId := range allCapIdsOrdered() {
-		sel = sel.Option(capId, Registry[capId].Display)
-	}
-	for range c.HorizontalWrapped().KeepIter() {
-		sel.SendResp()
-	}
-	if picked != inst.selectedCap {
-		inst.selectCapGesture(picked)
-	}
-}
-
-func (inst *App) renderDetail(spec CapSpec) {
-	// AutoShrink(false, false) is load-bearing — with default
-	// horizontal auto-shrink the ScrollArea fits its width to its
-	// widest child, which is usually our PaintCanvas. The canvas
-	// then captures avail.W = its own previous width, paints at
-	// avail.W - chromeW, the ScrollArea shrinks again, repeat until
-	// the canvas is stuck small. Pinning the ScrollArea to its
-	// parent's full width breaks that feedback loop so the canvas
-	// always reads the panel's actual available width.
-	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-		heading(spec.Display)
-		// SubjectFamily and Backend are syntactic strings (NATS pattern
-		// + Go import path); render the value half in monospace so the
-		// dots / braces / slashes don't get eaten by the proportional
-		// font's kerning.
-		c.LabelAtoms(c.Atoms().
-			BeginRichText("Subject family: ").End().
-			BeginRichText(spec.SubjectFamily).Monospace().End().
-			Keep()).Send()
-		c.LabelAtoms(c.Atoms().
-			BeginRichText("Backend: ").End().
-			BeginRichText(spec.Backend).Monospace().End().
-			Keep()).Send()
-		sectionhead.New("Wiring").Send()
-		inst.renderGraph(spec)
-		c.AddSpace(styletokens.GapItems(inst.density))
-		inst.renderLiveConsumers(spec)
-		c.AddSpace(styletokens.PaddingOuter(inst.density))
-		c.Separator().Horizontal().Send()
-		c.AddSpace(styletokens.GapItems(inst.density))
-		inst.renderCapDoc(spec)
-		inst.renderCapSchema(spec)
-	}
-}
-
-// renderCapDoc draws the per-cap markdown explanation embedded in
-// caps/<id>.md. Falls back to the inline CapSpec.Description when no
-// file is registered for that cap. The doc is parse-once / render-
-// many — `capDocs` caches the parsed shape.
-func (inst *App) renderCapDoc(spec CapSpec) {
-	doc, ok := capDocs[spec.Id]
-	if !ok {
-		c.Label(spec.Description).Send()
-		return
-	}
-	for range c.IdScope(inst.ids.PrepareStr(string(spec.Id))) {
-		markdown.Render(markdown.Input{Ids: inst.ids, ScopeKey: "doc", Doc: doc})
-	}
-}
-
-// diagramCapLabel returns the short label the painter writes inside a
-// cap box. Different from spec.Display (which is the longer prose
-// label rendered above the diagram) because the box has ~140px of
-// usable width and Display strings overflow.
-func diagramCapLabel(capId CapId) (s string) {
-	switch capId {
-	case CapRun:
-		s = "Run identity"
-	case CapFacts:
-		s = "Audit + state"
-	case CapBus:
-		s = "Subject router"
-	case CapFs:
-		s = "runtime.fs.*"
-	case CapPersist:
-		s = "Persist state"
-	case CapTask:
-		s = "Background task"
-	case CapWatchbill:
-		s = "Durable work"
-	case CapAppState:
-		s = "App-state manager"
-	case CapKeelsonQuery:
-		s = "Table reads"
-	case CapAdhoc:
-		s = "Ad-hoc datasets"
-	case CapLLM:
-		s = "Model inference"
-	case CapHTTP:
-		s = "HTTP egress"
-	case CapAgent:
-		s = "App operations"
-	}
-	return
-}
-
-// renderLiveConsumers is a one-line footnote naming the apps in the
-// current registry that exercise this cap. Kept compact on purpose
-// — the inspector is about the cap-broker contract; the live
-// consumer list is informational context, not the focus. Apps with
-// no per-app filter (run, facts) get an explanatory line instead.
-func (inst *App) renderLiveConsumers(spec CapSpec) {
-	if spec.AppFilter == nil {
-		c.Label("This capability is a runtime-level service; every app inherits it implicitly.").Send()
-		return
-	}
-	apps := matchedApps(spec)
-	if len(apps) == 0 {
-		c.Label("Live consumers: (none — no registered app declares this cap yet).").Send()
-		return
-	}
-	names := make([]string, 0, len(apps))
-	for _, m := range apps {
-		names = append(names, shortAppName(m))
-	}
-	c.Label("Live consumers in this registry: " + joinCommaSpace(names)).Send()
-}
-
-// joinCommaSpace joins a slice with ", " — strings.Join would do this
-// too but keeping it inline saves a stdlib import for a one-call use.
-func joinCommaSpace(parts []string) (s string) {
-	for i, p := range parts {
-		if i > 0 {
-			s += ", "
-		}
-		s += p
-	}
-	return
-}
-
-// matchedApps returns every manifest in app.DefaultRegistry whose
-// Caps include at least one filter matching the cap, or whose
-// HostInjected pattern would fire. Sorted by AppId so the render
-// order is stable across frames.
-func matchedApps(spec CapSpec) (out []app.Manifest) {
-	all := app.DefaultRegistry.AllManifests()
-	for _, m := range all {
-		hit := false
-		if spec.AppFilter != nil {
-			if slices.ContainsFunc(m.Caps, spec.AppFilter) {
-				hit = true
-			}
-		}
-		if !hit && spec.HostInjected != nil {
-			if spec.HostInjected(m) != "" {
-				hit = true
-			}
-		}
-		if hit {
-			out = append(out, m)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Id < out[j].Id })
-	return
-}
-
-// shortAppName returns the last "/"-separated segment of an AppId so
-// node labels stay readable. "github.com/.../play" → "play".
-func shortAppName(m app.Manifest) (s string) {
-	id := string(m.Id)
-	if i := lastSlash(id); i >= 0 {
-		s = id[i+1:]
-		return
-	}
-	s = id
-	return
-}
-
-// heading emits a heading-styled label without depending on a
-// top-level c.Heading factory — the bindings expose Heading() on
-// RichTextScope but not as a widget shortcut, so this wrapper
-// keeps the renderer code readable.
-func heading(text string) {
-	c.LabelAtoms(c.Atoms().BeginRichText(text).Heading().End().Keep()).Send()
-}
-
-func lastSlash(s string) (idx int) {
-	idx = -1
-	for i := 0; i < len(s); i++ {
-		if s[i] == '/' {
-			idx = i
-		}
-	}
-	return
 }
 
 // renderSectionProblems draws the board's records about one section in

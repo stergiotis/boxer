@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 )
 
 //go:embed help
@@ -20,7 +21,7 @@ var manifest = app.Manifest{
 	Version: "0.1.0",
 	Display: "Capability inspector",
 	Title:   "Capability inspector",
-	Summary: "Inspect the capability subjects each app declares",
+	Summary: "See what each app may do, and whether the service behind it runs",
 	// Phosphor plug — the capability-inspector metaphor (plugged-in
 	// runtime introspection); rendered from the Phosphor icon font
 	// registered at carousel startup (ADR-0044).
@@ -32,12 +33,13 @@ var manifest = app.Manifest{
 	// The operations catalog (ADR-0345), in capinspector_ops.go.
 	Operations: ops.Catalog(),
 	SurfaceHints: app.SurfaceHints{
-		PreferredWidth:  860,
-		PreferredHeight: 640,
+		PreferredWidth:  980,
+		PreferredHeight: 680,
 	},
-	// No declared Caps yet — the inspector reads app.DefaultRegistry
-	// in-process; a future Phase 2 may add `runtime.inspect.>` for
-	// cross-process queries.
+	// The registry it reads is in-process and needs no capability.
+	Caps: []app.SubjectFilter{
+		windowopen.OpenCap("capinspector: open the app center on the app selected in the table"),
+	},
 	Help: help.MustSub(helpFS, "help"),
 }
 

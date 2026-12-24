@@ -66,16 +66,18 @@ const adhocSubjectPrefix = "runtime.adhoc."
 // BackendImpl is one realisation of a capability's contract. A cap
 // can have several (e.g. Facts: InMemoryFactsStore vs chstore.Store);
 // the carousel reports which one is effective via SetActiveBackend.
-// The inspector renders every available impl side-by-side in the
-// backend row, with the effective one highlighted.
+// The diagram draws every one that ships, with the running one marked.
 type BackendImpl struct {
 	// Id is the stable identifier the carousel uses with
 	// SetActiveBackend. Short and lower-case (e.g. "chstore", "inmem").
 	Id string
-	// Display is the short label rendered inside the backend box.
-	// Must fit in ~70px at 10pt when the cap has 2 impls; 152px at
-	// 11pt when the cap has 1 impl.
+	// Display is its name in the code, a row of the diagram's card.
 	Display string
+	// State is how the capability stands while this backend runs, in words.
+	State string
+	// Lossy, when set, is what is lost with this backend: the window shows
+	// the state as a warning, with this beside it.
+	Lossy string
 }
 
 // CapSchema is the durable table a capability's backend writes into:
@@ -83,10 +85,10 @@ type BackendImpl struct {
 // schema, which the inspector renders with the schemaview widget
 // (ADR-0075). Nil on caps whose backend owns no table — the bus / fs /
 // task caps land their audit trail in the facts table rather than
-// carrying one of their own. Facts and persist each own one.
+// carrying one of their own.
 type CapSchema struct {
 	// Database / Table are the CH coordinates the backend writes to.
-	// Rendered as the section header; nothing here connects to them.
+	// Nothing here connects to them.
 	Database string
 	Table    string
 	// Load returns the authored TableDesc. Expected to be lazy and
@@ -103,86 +105,79 @@ func (inst CapSchema) Qualified() (s string) {
 	return
 }
 
-// CapSpec describes one capability for the inspector body. The schematic
-// is live-generated from the registry by reading every Manifest's Caps
-// and filtering with Matches; the prose fields are static and live
-// here.
+// CapSpec describes one capability: what the window says of it, and how to
+// find the apps that use it in the app registry.
 type CapSpec struct {
-	// Id is the short capId the inspector key by; matches one of the
-	// Cap* constants above.
+	// Id is one of the Cap* constants above.
 	Id CapId
-	// Display is the human label for the cap.
+	// Display is its name in the list, the page and the diagram; the
+	// System menu uses the same word where it has an item for it.
 	Display string
-	// SubjectFamily is the NATS-style subject pattern this capability
-	// serves, or "(process identity)" / "(audit backend)" for the
-	// non-subject ones.
+	// Purpose is the one sentence under the name: what it does for a person.
+	Purpose string
+	// SubjectFamily is the subject patterns it answers on; "" where it is
+	// not reached by a subject.
 	SubjectFamily string
-	// Description is a single multi-line paragraph rendered above the
-	// schematic. Keep concise; the schematic carries the live data.
-	Description string
-	// Backend names the package + key types that implement the cap.
+	// Backend names the packages and types that implement it.
 	Backend string
-	// AppFilter returns true when an app's SubjectFilter pattern
-	// relates to this capability. Nil for non-subject caps (run,
-	// facts) — those have no app-level wiring.
+	// Everyone, when set, is why no list of apps is shown: every app has
+	// the capability without declaring it.
+	Everyone string
+	// AppFilter says whether a declared subject belongs to this capability;
+	// nil where apps declare none.
 	AppFilter func(filter app.SubjectFilter) bool
-	// HostInjected is the auto-grant pattern the windowhost minted
-	// for an app declaring a related Manifest field (e.g. PersistedKeys
-	// → runtime.persist.{ownAlias}.>). Empty when no host injection.
+	// HostInjected is the subject pattern the window host grants an app for
+	// another field of its manifest (PersistedKeys); "" for none.
 	HostInjected func(m app.Manifest) string
-	// Schema is the table this cap's backend persists into, rendered as
-	// a collapsed storage-schema section under the prose. Nil when the
-	// cap owns no table.
+	// Needs is what its service cannot start without, said where it does not
+	// run; "" where nothing outside the program is needed.
+	Needs string
+	// Schema is the table its backend writes; nil when it owns none.
 	Schema *CapSchema
-	// Backends is the set of available implementations of this cap.
-	// One per shipping concrete impl. At runtime, the carousel calls
-	// SetActiveBackend(capId, backendId) so the inspector knows which
-	// one is in use; non-active impls render dimmed. Must be non-empty
-	// (a cap with no impls would be a runtime bug, not a documentation
-	// concern).
+	// Backends are the implementations that ship, at least one. The host
+	// says which of them runs through SetActiveBackend.
 	Backends []BackendImpl
 }
 
-// Registry is the lookup table the inspector reads to render any cap
-// detail page. The set is intentionally small (one entry per shipped
-// M2 cap); adding a new cap means appending here.
+// backend is the one that runs in this session; ok is false when none does.
+func (inst CapSpec) backend() (b BackendImpl, ok bool) {
+	id := ActiveBackend(inst.Id)
+	for _, b = range inst.Backends {
+		if b.Id == id {
+			return b, true
+		}
+	}
+	return BackendImpl{}, false
+}
+
+// Registry holds every capability. A new one is added here, to groups, and
+// with a text in caps/<id>.md.
 var Registry = map[CapId]CapSpec{
 	CapRun: {
-		Id:            CapRun,
-		Display:       "Run identity",
-		SubjectFamily: "(process identity)",
-		Description: "Per-process identifier minted by runinfo.Init() at boot " +
-			"and exported as BOXER_RUN_ID for child processes (incl. the Rust " +
-			"client). Every audit row carries this id so a session's activity " +
-			"groups under one runtime-start fact. ADR-0026 §SD12 / 2026-05-12 " +
-			"runtime-run amendment.",
-		Backend: "runtime/runinfo + runtime/heartbeat",
+		Id:       CapRun,
+		Display:  "Run identity",
+		Purpose:  "Names this run of the program, so everything it records can be found again as one session.",
+		Everyone: "Every app has it without asking: each row an app leaves behind carries the run it came from.",
+		Backend:  "runtime/runinfo + runtime/heartbeat",
 		Backends: []BackendImpl{
 			// runinfo holds the identity; heartbeat is a sibling
 			// emitter — collaborators, not alternatives. Modelled as
 			// one impl since they always ship together.
-			{Id: "runinfo", Display: "runinfo + heartbeat"},
+			{Id: "runinfo", Display: "runinfo + heartbeat", State: "Running"},
 		},
 	},
 	CapFacts: {
-		Id:            CapFacts,
-		Display:       "Audit + facts backend",
-		SubjectFamily: "(audit backend — not a subject)",
-		Description: "Where grants, audit records, app-lifecycle rows and " +
-			"heartbeats land — the trail. App state of every kind (persisted " +
-			"values, workingsets, column widths) has its own store, " +
-			"boxer.persiststate — see the persist capability. " +
-			"chstore.NewWithFallback returns a live " +
-			"ClickHouse-backed Store when reachable; otherwise " +
-			"InMemoryFactsStore. Read paths: the reader interfaces beside " +
-			"FactsStoreI (run events, app trail, launch history, log rows).",
-		Backend: "runtime/factsstore + runtime/factsstore/chstore",
+		Id:       CapFacts,
+		Display:  "Facts store",
+		Purpose:  "Keeps the record of what happened: what was granted and asked for, and which windows were open when.",
+		Everyone: "No app asks for it: the runtime writes down what every app was granted, what it requested and when its windows opened.",
+		Backend:  "runtime/factsstore + runtime/factsstore/chstore",
 		// Two true alternatives — the canonical example of the
 		// "available vs effective" visual. The carousel picks one at
 		// boot via chstore.NewWithFallback.
 		Backends: []BackendImpl{
-			{Id: "inmem", Display: "InMem"},
-			{Id: "chstore", Display: "chstore"},
+			{Id: "inmem", Display: "InMem", State: "In memory only", Lossy: "ClickHouse did not answer at start, and what is not written there is lost when the program ends."},
+			{Id: "chstore", Display: "chstore", State: "Stored in ClickHouse"},
 		},
 		// The physical home of every row the chstore backend writes —
 		// the ADR-0026 §SD6 leeway table. The in-memory backend keeps
@@ -197,40 +192,24 @@ var Registry = map[CapId]CapSpec{
 	},
 	CapBus: {
 		Id:            CapBus,
-		Display:       "In-proc subject router",
-		SubjectFamily: "(all subjects)",
-		Description: "inprocbus.Inst routes Publish/Subscribe/Request between " +
-			"per-app inprocbus.Client instances minted from Manifest.Caps. M4 " +
-			"swaps the in-proc transport for NATS; the BusI surface is stable " +
-			"across the swap. Every request lands an audit event on the " +
-			"trail via the trail.AsAuditSink sink the host attaches.",
-		Backend: "runtime/inprocbus",
-		// Matches every app — bus is the universal substrate.
-		AppFilter: func(_ app.SubjectFilter) bool { return true },
+		Display:       "Message bus",
+		SubjectFamily: ">",
+		Purpose:       "Carries every request between apps and services, and refuses the ones an app did not declare.",
+		Everyone:      "Every app uses it: whatever an app asks of the runtime or of another app is a message on it.",
+		Backend:       "runtime/inprocbus",
 		// One impl today; M4 lands NATS and that becomes a second
 		// entry here (Id: "nats"). The inspector then shows both
 		// with whichever the carousel constructed highlighted.
 		Backends: []BackendImpl{
-			{Id: "inprocbus", Display: "inprocbus"},
+			{Id: "inprocbus", Display: "inprocbus", State: "Running"},
 		},
 	},
 	CapFs: {
 		Id:            CapFs,
-		Display:       "runtime.fs.* Powerbox",
+		Display:       "File access",
 		SubjectFamily: "runtime.fs.dialog.{read|write|bundle|watch}, runtime.fs.handle.{uuid}.{read|close|watch|unwatch|event}",
-		Description: "User-mediated filesystem access. Apps publish " +
-			"runtime.fs.dialog.read to request a file pick; fsbroker.Service queues " +
-			"the request; the picker overlay resolves with a user-selected " +
-			"path; the broker mints an opaque handle uuid and augments the " +
-			"app's caps with runtime.fs.handle.{uuid}.>. The path is never exposed " +
-			"to the app — only the handle subject is. runtime.fs.dialog.watch adds " +
-			"streaming directory-change notifications on the conventional " +
-			"runtime.fs.handle.{uuid}.event subject; the broker grants Pub+Sub on " +
-			"the per-uuid handle pattern so the app can subscribe. Watch " +
-			"requests carry an optional WatchRequest.Recursive flag — when " +
-			"set, events fire for the entire subtree and Name carries the " +
-			"forward-slash relpath under the watch root.",
-		Backend: "runtime/fsbroker (inotify primary, poller fallback for inotify-blind FS) + runtime/fsbroker/pickerbridge",
+		Purpose:       "Lets an app read and write the files a person picks, without giving it the disk.",
+		Backend:       "runtime/fsbroker (inotify primary, poller fallback for inotify-blind FS) + runtime/fsbroker/pickerbridge",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, "runtime.fs.")
 		},
@@ -240,20 +219,15 @@ var Registry = map[CapId]CapSpec{
 		// Powerbox (e.g. routing through an SSH agent) would land here
 		// as a second entry alongside fsbroker.
 		Backends: []BackendImpl{
-			{Id: "fsbroker", Display: "fsbroker"},
+			{Id: "fsbroker", Display: "fsbroker", State: "Running"},
 		},
 	},
 	CapPersist: {
 		Id:            CapPersist,
-		Display:       "runtime.persist.* state",
+		Display:       "App state",
 		SubjectFamily: "runtime.persist.{appAlias}.{key}.{get|set|delete}",
-		Description: "Per-app key-value cold-state surface. " +
-			"persist.NewClient(busC, alias) is the StorageI MountCtx hands to " +
-			"every app; the wire subject is runtime.persist.{ownAlias}.{key}.{op}. " +
-			"Keys must be a single NATS token (no dots). The windowhost auto- " +
-			"injects the runtime.persist.{ownAlias}.> cap when Manifest.PersistedKeys " +
-			"is non-empty — apps declare keys, not caps.",
-		Backend: "runtime/persist (Service + Client; StoreBackend over boxer.persiststate, MemoryBackend fallback)",
+		Purpose:       "Keeps an app's settings and drafts from one session to the next.",
+		Backend:       "runtime/persist (Service + Client; StoreBackend over boxer.persiststate, MemoryBackend fallback)",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, "runtime.persist.")
 		},
@@ -268,8 +242,8 @@ var Registry = map[CapId]CapSpec{
 		// memory backend. The carousel reports the resolved one under the
 		// same state the System menu shows (App state: stored / in memory only).
 		Backends: []BackendImpl{
-			{Id: "store", Display: "StoreBackend"},
-			{Id: "mem", Display: "MemBackend"},
+			{Id: "store", Display: "StoreBackend", State: "Stored in ClickHouse"},
+			{Id: "mem", Display: "MemBackend", State: "In memory only", Lossy: "No ClickHouse table is behind it, so what apps keep is lost when the program ends."},
 		},
 		// The store backend's own table — the authored persist TableDesc,
 		// not a live DESCRIBE — rendered whichever backend is effective,
@@ -283,18 +257,10 @@ var Registry = map[CapId]CapSpec{
 	},
 	CapTask: {
 		Id:            CapTask,
-		Display:       "runtime.task.* background primitive",
+		Display:       "Background tasks",
 		SubjectFamily: "runtime.task.<id>.{created|progress|cancel|done|error}, runtime.task.list.inflight",
-		Description: "Cancellable, observable background work over the bus " +
-			"(ADR-0038). Apps spawn handles through task.ForApp(MountCtx); the " +
-			"API auto-injects OwnerAppId / OwnerTileKey / OwnerRunId so audit " +
-			"rows join back to AppLifecycleRow + RuntimeStartRow. " +
-			"task.PatternAll (\"runtime.task.>\") is the universal observer subscription; " +
-			"task.SubjectListInflight (\"runtime.task.list.inflight\") is a request/reply " +
-			"the M3 supervisor serves with a buscodec-encoded snapshot. The " +
-			"runtime/task package owns the protocol; runtime/task/supervisor is " +
-			"the opt-in audit + heartbeat layer that lands rows in factsstore.",
-		Backend: "runtime/task + runtime/task/supervisor",
+		Purpose:       "Runs work beside the window, with progress to look at and a way to cancel it.",
+		Backend:       "runtime/task + runtime/task/supervisor",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, "runtime.task.")
 		},
@@ -303,37 +269,27 @@ var Registry = map[CapId]CapSpec{
 		// Modeled as one entry covering both packages, matching how
 		// runinfo + heartbeat compose under CapRun.
 		Backends: []BackendImpl{
-			{Id: "task", Display: "task"},
-			{Id: "supervisor", Display: "+supervisor"},
+			{Id: "task", Display: "task", State: "Running"},
+			{Id: "supervisor", Display: "+supervisor", State: "Running"},
 		},
 	},
 	CapWatchbill: {
 		Id:            CapWatchbill,
-		Display:       "watchbill durable work",
+		Display:       "Durable jobs",
 		SubjectFamily: "runtime.watchbill.job.{enqueue|cancel|retry|get|list} (request/reply), runtime.watchbill.wake, runtime.watchbill.changed",
-		Description: "Durable work as rows on one substrate (ADR-0223): a job is a " +
-			"row on a store-owned table claimed by one guarded update, every " +
-			"transition is an event row, and a running job is a keelson task " +
-			"with the job's id, so its progress and cancel are runtime.task.* . An app " +
-			"holds the capability by declaring watchbill.ClientCaps() and " +
-			"drives it through watchbill.Client — River's five client verbs on " +
-			"the bus (ADR-0234), answered by the worker the host runs under " +
-			"runtime.watchbill. The worker polls, claims, runs the handlers " +
-			"registered in its binary, sweeps abandoned claims by the runtime " +
-			"heartbeat, and declares what it drains as a presence row on " +
-			"boxer.facts (ADR-0237). The two doorbell subjects carry a job id " +
-			"and nothing else: the table is the truth.",
-		Backend: "runtime/watchbill + runtime/watchbill/watchbillstore + runtime/watchbill/watchbillpresence",
+		Purpose:       "Runs work that outlives the window and the program: it is queued, retried and recorded.",
+		Backend:       "runtime/watchbill + runtime/watchbill/watchbillstore + runtime/watchbill/watchbillpresence",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, "runtime.watchbill.")
 		},
+		Needs: "It needs ClickHouse, where the queue is a table.",
 		// The worker is the service; the store is the table it writes,
 		// with the memory double beside it; presence is the worker's
 		// declaration on the facts table.
 		Backends: []BackendImpl{
-			{Id: "worker", Display: "worker"},
-			{Id: "sqlstore", Display: "SqlStore"},
-			{Id: "memstore", Display: "MemStore"},
+			{Id: "worker", Display: "worker", State: "Running"},
+			{Id: "sqlstore", Display: "SqlStore", State: "Running"},
+			{Id: "memstore", Display: "MemStore", State: "Running"},
 		},
 		// The job table, updated in place under the guarded-update rules
 		// (recordstore/rowcas); the event table and the presence rows are
@@ -347,158 +303,110 @@ var Registry = map[CapId]CapSpec{
 	},
 	CapAppState: {
 		Id:            CapAppState,
-		Display:       "runtime.appstate.* clearing",
+		Display:       "Clearing app state",
 		SubjectFamily: "runtime.appstate.{delete|forget} (request/reply)",
-		Description: "Clearing what other apps have stored (ADR-0185): delete " +
-			"clears one entry — a persisted value, a workingset or a " +
-			"column-width override, named as keelson('app_state') shows it — " +
-			"and forget clears every entry one app keeps, reporting per kind " +
-			"and never stopping at the first failure. A clear is a tombstone, " +
-			"not erasure: the trail keeps the superseded rows. An app holds " +
-			"the capability by declaring appstate.ClientCaps(), which is not " +
-			"sticky, so the broker asks on every Mount; the verbs are " +
-			"requests, so every call — refused ones included — lands an " +
-			"audit row. The host serves them under runtime.appstate over the " +
-			"durable state store and refuses with the reason when there is " +
-			"none. Reading is keelson('app_state'); the family has no list " +
-			"verb.",
-		Backend: "runtime/appstate over runtime/persist (StoreBackend)",
+		Purpose:       "Deletes what apps have stored, one entry or everything one app keeps.",
+		Backend:       "runtime/appstate over runtime/persist (StoreBackend)",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, appstate.SubjectPrefix)
 		},
 		// One service; the table it clears is the persist state table,
 		// whose schema CapPersist already renders.
 		Backends: []BackendImpl{
-			{Id: "service", Display: "appstate.Service"},
+			{Id: "service", Display: "appstate.Service", State: "Running"},
 		},
 	},
 	CapKeelsonQuery: {
 		Id:            CapKeelsonQuery,
-		Display:       "runtime.keelson.query.* reads",
+		Display:       "Runtime tables",
 		SubjectFamily: "runtime.keelson.query.{table} (request/reply)",
-		Description: "Reading one introspection table from an app (ADR-0253): " +
-			"the statement travels as a request on the table's own subject, " +
-			"the host's service holds it to that table — no second table, no " +
-			"table function, no mutation — and runs it on the in-process " +
-			"engine (ADR-0094 §SD4), which snapshots the provider and " +
-			"projects it to the referenced columns. The body comes back in " +
-			"the FORMAT the request named. An app holds the capability by " +
-			"declaring keelsonquery.ClientCaps(tables...), one sticky grant " +
-			"per table, so the broker prompt names exactly what is read; the " +
-			"read is a request, so every call lands an audit row with the app " +
-			"as sender. The loopback HTTP endpoint stays for SQL consoles and " +
-			"external url() joins.",
-		Backend: "introspect/keelsonquery over introspectengine (chlocal broker)",
+		Purpose:       "Lets an app read the tables the runtime keeps about itself, one grant per table.",
+		Backend:       "introspect/keelsonquery over introspectengine (chlocal broker)",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, keelsonquery.SubjectPrefix)
 		},
 		// The id is not "service": CapAppState's backend already is, and
 		// the graph's node ids are one flat space per kind.
 		Backends: []BackendImpl{
-			{Id: "keelsonquery", Display: "keelsonquery.Service"},
+			{Id: "keelsonquery", Display: "keelsonquery.Service", State: "Running"},
 		},
 	},
 	CapAdhoc: {
 		Id:            CapAdhoc,
-		Display:       "runtime.adhoc.* ad-hoc datasets",
+		Display:       "Data sets",
 		SubjectFamily: "runtime.adhoc.{publish|retract|resolve|read} (request/reply), runtime.adhoc.bundle.*, runtime.adhoc.event.*",
-		Description: "Handing a table an app computed to SQL without storing it " +
-			"(ADR-0240): the app publishes an Arrow stream under an alias, " +
-			"the service seals it into a file with no name under a key that " +
-			"exists only in the process, and registers it under an " +
-			"unguessable handle a keelson() query can name. The dataset lives " +
-			"as long as the publishing window unless the publisher says " +
-			"otherwise; closing the window retracts it. Publishing is a " +
-			"request, so every publish lands an audit row with the app as " +
-			"sender; keelson('adhoc') lists what is live.",
-		Backend: "runtime/adhocdata over runtime/sealed",
+		Purpose:       "Hands a table one app computed to another, without storing it.",
+		Backend:       "runtime/adhocdata over runtime/sealed",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, adhocSubjectPrefix)
 		},
 		Backends: []BackendImpl{
-			{Id: "adhocdata", Display: "adhocdata.Service"},
+			{Id: "adhocdata", Display: "adhocdata.Service", State: "Running"},
 		},
 	},
 	CapLLM: {
 		Id:            CapLLM,
-		Display:       "runtime.llm.* model inference",
+		Display:       "Language models",
 		SubjectFamily: "runtime.llm.{describe|complete}, runtime.llm.retain.complete (request/reply)",
-		Description: "Sending text to a model from an app (ADR-0254): describe " +
-			"says whether the host offers a model, which one and where it is; " +
-			"complete is one chat completion through the host's one client, " +
-			"configured once by BOXER_LLM_*. The service is the single point " +
-			"where content leaves: a request declares the sensitivity of what " +
-			"it was composed from, and confined content (sealed data, " +
-			"ADR-0145) is refused unless the endpoint is loopback. A model's " +
-			"tool calls come back unexecuted — the app runs them under its " +
-			"own grants, so the service never holds a capability the app " +
-			"lacks. An app holds the capability by declaring " +
-			"llm.ClientCaps(reason), not sticky; the read is a request, so " +
-			"every call lands an audit row, and keelson('llm_calls') keeps " +
-			"the record of what was asked, at what cost, and how it ended. " +
-			"A completion names the journal's request entry written before " +
-			"it, or the service refuses it (ADR-0357). " +
-			"An app that asks the host to keep its conversations also " +
-			"declares llm.RetainCaps(reason) (ADR-0264); the text lands on " +
-			"boxer.facts as llmMessage rows only where BOXER_LLM_RETAIN is " +
-			"durable.",
-		Backend: "runtime/llm over public/llm/openaichat",
+		Purpose:       "Sends text to the language model this host is set up with, and decides what may leave.",
+		Backend:       "runtime/llm over public/llm/openaichat",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, llm.SubjectPrefix)
 		},
 		Backends: []BackendImpl{
-			{Id: "llm", Display: "llm.Service"},
+			{Id: "llm", Display: "llm.Service", State: "Running"},
 		},
 	},
 	CapHTTP: {
 		Id:            CapHTTP,
-		Display:       "runtime.net.http.fetch.* HTTP egress",
+		Display:       "Web requests",
 		SubjectFamily: "runtime.net.http.fetch.{destination} (request/reply)",
-		Description: "Fetching a URL from an app (ADR-0262): a destination is a " +
-			"name the host registers for a set of URL prefixes and the " +
-			"transport policy that reaches them — trust, user agent, " +
-			"timeout, body cap. An app declares httpegress.ClientCaps per " +
-			"destination, sticky; the bus refuses a request on a destination " +
-			"the app did not declare, and the service refuses a URL outside " +
-			"the destination's prefixes, a redirect that leaves them, and " +
-			"confined content (ADR-0145) bound for a destination that is not " +
-			"loopback. GET and HEAD only. keelson('http_destinations') lists " +
-			"every destination any app could name; keelson('http_calls') " +
-			"keeps the record of what was fetched, by whom, and how it ended.",
-		Backend: "runtime/httpegress over net/http",
+		Purpose:       "Fetches from the web, only from the destinations an app declared by name.",
+		Backend:       "runtime/httpegress over net/http",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, httpegress.SubjectPrefix)
 		},
 		Backends: []BackendImpl{
-			{Id: "httpegress", Display: "httpegress.Service"},
+			{Id: "httpegress", Display: "httpegress.Service", State: "Running"},
 		},
 	},
 	CapAgent: {
 		Id:            CapAgent,
-		Display:       "runtime.agent.* app operations",
+		Display:       "App operations",
 		SubjectFamily: "runtime.agent.{service} (request/reply)",
-		Description: "Operating apps on the person's behalf (ADR-0269): an app " +
-			"declares the commands and queries it offers in its manifest, " +
-			"and a caller — a coordinator running a model's tool loop — " +
-			"reaches them only through the host's runtime.agent services. " +
-			"describe needs no grant; every call past it is checked against " +
-			"a task grant the person approved. keelson('app_operations') " +
-			"lists every registered catalog, including those withdrawn at " +
-			"registration and why.",
-		Backend: "runtime/agent",
+		Purpose:       "Lets the model work in windows the person shares with it, within what the person approved.",
+		Backend:       "runtime/agent",
 		AppFilter: func(f app.SubjectFilter) bool {
 			return strings.HasPrefix(f.Pattern, agent.SubjectPrefix)
 		},
 		Backends: []BackendImpl{
-			{Id: "agent", Display: "agent.Service"},
+			{Id: "agent", Display: "agent.Service", State: "Running"},
 		},
 	},
 }
 
-// allCapIdsOrdered returns the canonical render order so the
-// inspector picker UI doesn't shuffle entries across frames (Go map
-// iteration is randomised).
+// Group is one heading of the list, named for what its capabilities are for.
+type Group struct {
+	Title string
+	Caps  []CapId
+}
+
+// groups is the list in the order it is drawn: what apps keep and hand on
+// first, the runtime's own parts last.
+func groups() []Group {
+	return []Group{
+		{Title: "Data", Caps: []CapId{CapPersist, CapAdhoc, CapFacts, CapKeelsonQuery, CapAppState}},
+		{Title: "Files", Caps: []CapId{CapFs}},
+		{Title: "Work", Caps: []CapId{CapTask, CapWatchbill}},
+		{Title: "Models and network", Caps: []CapId{CapLLM, CapHTTP}},
+		{Title: "Runtime", Caps: []CapId{CapBus, CapAgent, CapRun}},
+	}
+}
+
+// allCapIdsOrdered is every capability in the order of the list.
 func allCapIdsOrdered() (ids []CapId) {
-	ids = []CapId{CapRun, CapFacts, CapBus, CapFs, CapPersist, CapTask, CapWatchbill, CapAppState, CapKeelsonQuery, CapAdhoc, CapLLM, CapHTTP, CapAgent}
+	for _, g := range groups() {
+		ids = append(ids, g.Caps...)
+	}
 	return
 }

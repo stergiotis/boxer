@@ -35,7 +35,7 @@ rows, err := keelsonquery.Rows[eventRow](ctx, inst.reads, wb.TableEvent,
 The statement carries no FORMAT clause; the request names the format, and
 `Rows` asks for JSONEachRow and decodes through the row type's `json` tags.
 
-## What the schematic shows
+## Subjects and services
 
 - **Subjects.** `runtime.keelson.query.<table>`, request/reply with generated
   codecs. The table in the subject and in the payload must agree.

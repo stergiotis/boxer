@@ -1,17 +1,15 @@
 package capinspector
 
-// archgraph.go renders the cap-broker schematic through the layeredgraph
+// archgraph.go renders the diagram of the Wiring tab through the layeredgraph
 // widget (ADR-0069): the App root over one card per capability, each card a
 // row node listing the capability's backends. Graphviz `dot`, in-process
 // (cgo-free WASM via goccyengine), sizes the cards; packArchGrid places them
 // in a grid whose column count follows the panel width, and routes the
 // App→capability edges as a bus through the gaps. Only the per-frame colours
 // vary — selected cap, effective backend, degraded cap — applied through
-// view.RenderOpts hooks. The live audit activity renders as a companion
-// sparkline strip beneath the schematic (renderActivityStrip): the widget
-// paints text per node, so it cannot host an in-node sparkline.
+// view.RenderOpts hooks.
 //
-// Laid out by dot, the schematic was one wide rank: thirteen caps and their
+// Laid out by dot, the diagram was one wide rank: thirteen caps and their
 // eighteen backends top to bottom fit an 820 px panel at labels of about
 // 5 px; left to right they kept 10 px but filled about a third of its width.
 // Wrapping the caps into further ranks with minlen saved little width, since
@@ -23,7 +21,6 @@ import (
 	"math"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -69,7 +66,7 @@ func capGraphModel() layeredgraph.GraphModel {
 	m.Nodes = append(m.Nodes, layeredgraph.Node{ID: appNodeID, Label: "App"})
 	for _, capId := range caps {
 		cn := capNodeID(capId)
-		n := layeredgraph.Node{ID: cn, Label: diagramCapLabel(capId)}
+		n := layeredgraph.Node{ID: cn, Label: Registry[capId].Display}
 		for _, b := range Registry[capId].Backends {
 			n.Rows = append(n.Rows, layeredgraph.Row{ID: b.Id, Text: b.Display})
 		}
@@ -302,24 +299,23 @@ const (
 	archMaxCanvasH float32 = 680.0
 )
 
-// renderGraph draws the cap-broker architecture (App → capabilities, each
-// card listing its backends) as the cached grid and, beneath it, the
-// live-activity strip. The grid is picked per frame from the panel width; per
-// frame only the colours change via the view's NodeFill/RowFill/EdgeStroke
-// hooks, and a click on a card reselects that cap (the picker row above is
-// the equivalent affordance). Static fit-to-view (no pan/zoom) — the graph is
-// small and a fixed frame keeps captures deterministic.
+// renderGraph draws the App over a card per capability, each listing its
+// backends, as the cached grid (the key to its colours is renderArchLegend). The
+// grid is picked per frame from the pane's width; only the colours change
+// from frame to frame. A click on a card selects its capability, as the list
+// does. It does not pan or zoom: the graph is small, and a fixed frame keeps
+// captures the same.
 //
 // deferred: the nodes have no accessibility-tree entries — layeredgraph
 // hit-tests the canvas pointer rather than registering a widget per node, and
 // the bindings have no way to name an interactive painted region. Until both
 // exist a screen reader cannot reach a node and a scene clicks one by
-// coordinates (scenes/capinspector.scene.md); the picker row is the
-// accessible equivalent.
+// coordinates (scenes/capinspector.scene.md); the list is the accessible
+// equivalent.
 func (inst *App) renderGraph(spec CapSpec) {
 	sized, meta, err := ensureArchSized()
 	inst.problems.Check("graph", err, problems.Problem{Code: "graph_layout_failed", Anchor: "graph",
-		Message: "The wiring graph could not be laid out, so it is not drawn; the picker above still selects a capability."})
+		Message: "The diagram could not be laid out, so it is not drawn; the list at the left still selects a capability."})
 	if inst.renderSectionProblems("graph") {
 		return
 	}
@@ -361,13 +357,10 @@ func (inst *App) renderGraph(spec CapSpec) {
 	// Click a card to select that cap; the App root is inert.
 	if res.Clicked != "" {
 		if m, ok := meta[res.Clicked]; ok && m.kind == nodeCap {
-			inst.selectedCap = m.cap
+			inst.selectCapGesture(m.cap)
 		}
 	}
 
-	inst.renderArchLegend()
-	c.AddSpace(styletokens.GapItems(inst.density))
-	inst.renderActivityStrip(canvasW, spec.Id)
 }
 
 // archSelectedLast returns lay with the selected cap's edge moved to the end,
@@ -392,45 +385,29 @@ func (inst *App) archSelectedLast(lay *layeredgraph.Layout, selected CapId) *lay
 	return &inst.archDrawn
 }
 
-// archLegendEntry is one key in the legend row: a filled swatch for a node
-// tone, or a short stroke for an edge tone.
-type archLegendEntry struct {
-	tone  func() color.Color
-	edge  bool
-	label string
+// archLegend is the key to the diagram: each entry is written on the colour
+// it names, in the ink the cards use on it, so the swatch and its text are
+// one thing and a wrap cannot part them.
+var archLegend = []struct {
+	tone func() color.Color
+	lit  bool
+	text string
+}{
+	{tone: archToneSelected, lit: true, text: "selected"},
+	{tone: archToneEffective, lit: true, text: "running"},
+	{tone: archToneDegraded, lit: true, text: "not running"},
+	{tone: archToneIdle, text: "other capability"},
 }
 
-var archLegendEntries = []archLegendEntry{
-	{tone: archToneApp, label: "App"},
-	{tone: archToneSelected, label: "selected capability"},
-	{tone: archToneDegraded, label: "no active backend"},
-	{tone: archToneEffective, label: "active backend"},
-	{tone: archToneIdle, label: "idle capability"},
-	{tone: archToneFocusEdge, edge: true, label: "selected wiring"},
-}
-
-// renderArchLegend draws one wrapped row keying the schematic's colours,
-// inline under the graph so it is read together with it. Each entry is one
-// label — swatch glyph and text as atoms of a single widget — so a wrap
-// never separates a swatch from its text, and the row wraps instead of
-// widening the window. A node swatch is the square outline glyph in the
-// graph's node-outline ink over the tone as background, which keeps the
-// dark App / idle tones visible; an edge swatch is a dash in the tone.
 func (inst *App) renderArchLegend() {
-	outline := color.Hex(styletokens.NeutralBorderDefault.AsHex())
-	gap := styletokens.GapItems(inst.density)
+	lit, plain := color.Hex(styletokens.NeutralBgExtreme.AsHex()), color.Hex(styletokens.NeutralTextPrimary.AsHex())
 	for range c.HorizontalWrapped().KeepIter() {
-		for i, e := range archLegendEntries {
-			if i > 0 {
-				c.AddSpace(gap)
+		for _, e := range archLegend {
+			ink := plain
+			if e.lit {
+				ink = lit
 			}
-			atoms := c.Atoms()
-			if e.edge {
-				atoms = atoms.BeginRichTextColored(e.tone(), color.Transparent, icons.PhMinus).End()
-			} else {
-				atoms = atoms.BeginRichTextColored(outline, e.tone(), icons.PhSquare).End()
-			}
-			c.LabelAtoms(atoms.BeginRichText(" " + e.label).End().Keep()).Extend().Send()
+			c.LabelAtoms(c.Atoms().BeginRichTextColored(ink, e.tone(), " "+e.text+" ").End().Keep()).Extend().Send()
 		}
 	}
 }
@@ -457,13 +434,13 @@ func archCardLit(meta map[string]nodeMeta, id string, selected CapId) bool {
 	return ok && m.kind == nodeCap && (m.cap == selected || ActiveBackend(m.cap) == "")
 }
 
-// The schematic's tones, shared by the fill / stroke hooks and the legend
+// The diagram's tones, shared by the fill / stroke hooks and the legend
 // row beneath the graph so the two cannot drift apart. Resolved per call so
 // they follow the active theme.
 func archToneApp() color.Color       { return color.Hex(styletokens.AccentSubtle.AsHex()) }
-func archToneSelected() color.Color  { return color.Hex(styletokens.SuccessDefault.AsHex()) }
+func archToneSelected() color.Color  { return color.Hex(styletokens.AccentDefault.AsHex()) }
 func archToneDegraded() color.Color  { return color.Hex(styletokens.ErrorDefault.AsHex()) }
-func archToneEffective() color.Color { return color.Hex(styletokens.WarningDefault.AsHex()) }
+func archToneEffective() color.Color { return color.Hex(styletokens.SuccessDefault.AsHex()) }
 func archToneIdle() color.Color      { return color.Hex(styletokens.NeutralSubtle.AsHex()) }
 func archToneFocusEdge() color.Color { return color.Hex(styletokens.AccentDefault.AsHex()) }
 
@@ -474,7 +451,7 @@ func archToneFocusEdge() color.Color { return color.Hex(styletokens.AccentDefaul
 // shapes and a translucent tone would show the overlap.
 func archToneEffectiveFaint() color.Color {
 	const t = 0.28
-	a, b := styletokens.WarningDefault, styletokens.NeutralSubtle
+	a, b := styletokens.SuccessDefault, styletokens.NeutralSubtle
 	mix := func(x uint8, y uint8) uint8 { return uint8(float64(y) + t*(float64(x)-float64(y)) + 0.5) }
 	return color.Hex(styletokens.RGBA8{R: mix(a.R, b.R), G: mix(a.G, b.G), B: mix(a.B, b.B), A: 255}.AsHex())
 }
@@ -538,89 +515,4 @@ func archEdgeStroke(selected CapId) func(e *layeredgraph.EdgeLayout) (color.Colo
 		}
 		return color.Color{}, false
 	}
-}
-
-const (
-	// archStripH is the height of the companion activity strip canvas.
-	archStripH       float32 = 64.0
-	archStripLabelPt float32 = 9.5
-	archStripPadX    float32 = 6.0
-)
-
-// renderActivityStrip paints the live per-cap audit activity beneath the
-// schematic: one cell per cap (allCapIdsOrdered), a compact cap-id label over a
-// rolling-window bar sparkline. It is the companion the layered graph can't
-// host in-node — the graph carries the wiring, the strip the live traffic the
-// old in-box sparklines showed. The selected cap's bars take the green
-// highlight; the rest sit in blue-grey. Read-only: selection happens on the
-// graph nodes and the picker row above. Bars reuse Tally's rolling histogram
-// (audit_sparkline.go); the normalisation matches the old paintCapSparkline.
-func (inst *App) renderActivityStrip(canvasW float32, selected CapId) {
-	// Colours resolve from the palette so the strip follows the theme:
-	// a step below the panel for the canvas, secondary text for labels,
-	// the success tone for the selected cap, translucent neutrals for the
-	// baseline and the idle bars.
-	var (
-		bgFill      = styletokens.NeutralBgExtreme.AsHex()
-		labelCol    = styletokens.NeutralTextSecondary.AsHex()
-		labelSelCol = styletokens.SuccessDefault.AsHex()
-		baselineCol = styletokens.NeutralBorderFaint.AsHex()&^0xff | 0x80
-		barCol      = styletokens.NeutralTextSecondary.AsHex()&^0xff | 0xd0
-		barSelCol   = styletokens.SuccessDefault.AsHex()&^0xff | 0xe0
-	)
-	const (
-		minScaleMax  uint64  = 4   // floor so 1-2 audits don't render saturated
-		minBarHeight float32 = 1.5 // keep 1-count buckets visible
-		labelY       float32 = 11.0
-		baselineY    float32 = 54.0
-		barTop       float32 = 20.0
-	)
-	caps := allCapIdsOrdered()
-	cellW := canvasW / float32(len(caps))
-	barAreaH := baselineY - barTop
-	for i, capId := range caps {
-		cellX := float32(i) * cellW
-		sel := capId == selected
-
-		lc := labelCol
-		if sel {
-			lc = labelSelCol
-		}
-		c.PaintText(cellX+cellW*0.5, labelY, 1, 1, capId, archStripLabelPt, color.Hex(lc)).Send()
-
-		stripX0 := cellX + archStripPadX
-		stripX1 := cellX + cellW - archStripPadX
-		// Baseline first so the bars sit on top of it.
-		c.PaintLine(stripX0, baselineY, stripX1, baselineY, color.Hex(baselineCol), 1.0).Send()
-
-		snap := Tally.Snapshot(capId)
-		var maxV uint64
-		for _, v := range snap {
-			if v > maxV {
-				maxV = v
-			}
-		}
-		if maxV == 0 {
-			continue // baseline-only; nothing else to paint
-		}
-		scaleMax := max(maxV, minScaleMax)
-		bc := barCol
-		if sel {
-			bc = barSelCol
-		}
-		stripW := stripX1 - stripX0
-		barW := stripW / float32(sparkBuckets)
-		for k, v := range snap {
-			if v == 0 {
-				continue
-			}
-			bh := max(float32(v)/float32(scaleMax)*barAreaH, minBarHeight)
-			bx0 := stripX0 + float32(k)*barW + 0.3
-			bx1 := stripX0 + float32(k+1)*barW - 0.3
-			c.PaintRectFilled(bx0, baselineY-bh, bx1, baselineY, 0.0, color.Hex(bc)).Send()
-		}
-	}
-	c.PaintCanvas(inst.ids.PrepareStr("activity-strip"), canvasW, archStripH).
-		Background(color.Hex(bgFill)).
-		Send()
 }

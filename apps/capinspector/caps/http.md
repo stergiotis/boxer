@@ -29,7 +29,7 @@ func (inst *App) Mount(ctx app.MountContextI) error {
 res, err := inst.web.Fetch(ctx, "basemap", httpegress.Request{URL: url, Purpose: "tiles"})
 ```
 
-## What the schematic shows
+## Subjects and services
 
 - **Subjects.** `runtime.net.http.fetch.<destination>`, request/reply, one per
   destination. The request carries a method (GET or HEAD) and an absolute

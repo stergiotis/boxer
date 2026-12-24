@@ -9,52 +9,53 @@ title: Inspecting capabilities
 
 # Inspecting capabilities
 
-The Capability Inspector is keelson's introspection app for the
-runtime's capability subjects (ADR-0026). It reads
-`app.DefaultRegistry` in-process — no IPC, no bus — and renders one
-view per registered capability.
+For someone who runs this desktop and wants to know what the apps on it may
+do: which of them can read files, call a language model or keep state, for
+what reason, and whether the service behind it runs in this session.
 
-## Picker
+A capability is something an app cannot do by itself and has to ask the
+runtime for. An app declares what it may ask for, with a reason, and the
+runtime refuses everything else.
 
-The rows at the top are the capability picker; they wrap to the
-window's width. Each chip is a registered capability (`boxer.facts`,
-`runtime.bus`, `runtime.fs`, `runtime.task`, …). Click a chip — or a
-capability's card in the schematic — to switch the detail view; the active chip carries the accent fill. An item of
-the desktop's *System* menu opens the inspector on that item's capability.
+## Finding a capability
 
-## Detail view
+The list at the left groups the capabilities by what they are for. Each line
+has the number of apps that can ask for it; *every app* stands beside the ones
+that need no asking. A warning sign marks a capability that does not run in
+this session, or that keeps its data in memory only.
 
-For the selected capability:
+The items of the desktop's *System* menu open this window on their
+capability.
 
-- **Active backend** — the implementation currently servicing the
-  capability (e.g. `chstore` for `boxer.facts`, `inprocbus` for
-  `runtime.bus`).
-- **Schematic** — the App over one card per capability, each card
-  listing the capability's backends with the active one banded. The
-  cards wrap to the window's width; the row beneath keys the colours.
-- **Prose** — a short description of what the capability promises
-  and what guarantees the active backend honours.
-- **Storage schema** — for a capability whose backend persists into a
-  table, a collapsed section at the foot of the page: the leeway
-  schema of that table as a section navigator beside a decoded
-  property pane (canonical type, encoding hints, value semantics,
-  membership spec). `boxer.facts` is the only such table today; the
-  `?` in the navigator header opens the glyph legend.
+## Reading the page
 
-The schema shown is the one the code declares, not a live
-`DESCRIBE TABLE` — no database is contacted to render it, so it reads
-the same when the facts backend has fallen back to the in-memory
-store.
+The page of the selected capability starts with its name, how it stands and
+what it is for. When something is wrong, the line below says what follows from
+it. Four tabs hold the rest:
 
-The view is read-only — switching the active backend happens at
-process startup via the runtime configuration, not from here.
+- **Used by** — the apps that can ask for it, with the reason each one gives.
+  Point at a reason to read it as declared, with the subject it is for. Select
+  an app to see that subject above the table, and press *Show in app center*
+  for everything else about that app.
+  Above the table stands how often the capability was asked for in this
+  session, with the last minute as bars.
+- **How it works** — the subjects it answers on, the packages that implement
+  it, and a description for someone who writes an app with it.
+- **Storage** — the table it keeps, when it has one, with its columns and
+  sections. It is the schema the code declares: no server is asked, so it reads
+  the same when the data is kept in memory. The `?` of the navigator explains
+  the glyphs.
+- **Wiring** — a diagram of every capability with the implementations that
+  ship, and which of them runs. A click on a card selects that capability.
 
-## Audit counters and sparklines
+## What the counts say
 
-The strip under the schematic shows the last minute of audited bus
-requests per capability, counted in process as the bus records them.
-A flat line is no recent activity; a busy sparkline means the runtime
-is exercising the capability heavily. Useful as a sanity check that
-the chosen backend is actually being exercised. Bus counts every
-request; a capability whose service publishes rather than requests
-shows little here even when busy.
+The table lists what apps *may* ask for. It does not say that they did. The
+requests above it are counted in this program since it started, and only the
+ones an app waited on: a message sent without waiting for a reply is not
+counted, so a busy capability can show few. The records themselves are the
+table `keelson('app_audit')`, and the declared subjects are
+`keelson('client_caps')`.
+
+Nothing can be changed here. Which implementation runs is settled when the
+program starts.

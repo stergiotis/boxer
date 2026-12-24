@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/persist/persiststore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
@@ -119,54 +118,30 @@ func (inst *App) schemaScopePrefix() (prefix string) {
 	return
 }
 
-// renderCapSchema draws the storage-schema section at the foot of the
-// detail page. A no-op for caps that declare no table.
-func (inst *App) renderCapSchema(spec CapSpec) {
+// noTableText is the Storage tab of a capability that owns no table.
+const noTableText = "This capability keeps no table of its own. The requests made to it are recorded in the facts store."
+
+// renderStorage is the Storage tab: the table the capability's backend writes,
+// and its schema.
+func (inst *App) renderStorage(spec CapSpec) {
 	if spec.Schema == nil {
 		inst.problems.Clear(sourceSchema)
+		c.Label(noTableText).Wrap().Send()
 		return
 	}
-	c.AddSpace(styletokens.PaddingOuter(inst.density))
-	c.Separator().Horizontal().Send()
-	c.AddSpace(styletokens.GapItems(inst.density))
-	ch := c.CollapsingHeader(inst.ids.PrepareStr("hdr-schema-"+spec.Id),
-		c.WidgetText().Text("Storage schema — "+spec.Schema.Qualified()).Keep())
-	handle := ch.Handle()
-	for range ch.KeepIter() {
-		// Collapsed does not mean unemitted — per ADR-0012 the body still
-		// runs once, and the inspector's legend is a top-level c.Window,
-		// which a CollapsingHeader clips no more than any other floating
-		// area. Without the advisory gate a pinned legend keeps floating
-		// over a folded section, untethered. It also keeps the 620px-
-		// floored dock (and the first TableDesc build) out of frames where
-		// nobody asked for the schema.
-		if c.IsBlockSkipped(handle) {
-			continue
-		}
-		inst.renderSchemaInspector(spec)
-	}
-}
-
-// renderSchemaInspector binds the model to this cap's table the first
-// time the section renders — and again whenever the picker moves to
-// another schema-carrying cap — then renders the inspector.
-func (inst *App) renderSchemaInspector(spec CapSpec) {
 	inst.bindSchema(spec)
-	// A build failure is a bug in the schema definition, not a runtime
-	// condition the operator can act on — say so plainly and keep the
-	// rest of the page usable.
+	c.LabelAtoms(c.Atoms().Text("Rows are written to the ClickHouse table ").
+		BeginRichText(spec.Schema.Qualified()).Monospace().End().
+		Text(". This is its schema as declared, not read from a server.").Keep()).Wrap().Send()
 	if inst.renderSectionProblems(anchorSchema) {
 		return
 	}
-	// FillHost stays false: the detail body is a vertically-unbounded
-	// ScrollArea (the gallery shape, not a dock-tab leaf), so the widget
-	// must floor its own dock height instead of filling a rect nobody
-	// bounded.
 	schemaview.Render(schemaview.Input{
 		Ids:      inst.ids,
 		ScopeKey: inst.schemaScopePrefix() + "-" + spec.Id,
 		Table:    inst.schemaTable,
 		State:    &inst.schemaState,
+		FillHost: true,
 	})
 }
 
@@ -178,7 +153,7 @@ const (
 )
 
 // bindSchema loads the selected cap's table the first time, and again when
-// the picker moves to another schema-carrying cap. A failed build is the
+// the selection moves to another schema-carrying cap. A failed build is the
 // "schema" condition, replaced at the next bind.
 func (inst *App) bindSchema(spec CapSpec) {
 	if inst.schemaCap == spec.Id {

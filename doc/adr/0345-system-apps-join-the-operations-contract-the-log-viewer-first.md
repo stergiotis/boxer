@@ -279,6 +279,14 @@ The row key the decision gives — timestamp plus a digest of caller and message
 
 The entry of 2026-11-01 says the viewer's commands other than `mark_row` stay `view`. That is not so: `save_view` and `delete_view` are of effect `document`, since the saved views are authored state in the persist store, and `send_to_play` is `consequential`, since it publishes the table's record outside the window. `send_to_play` is offered to agents, under the person's confirmation on every call; `mark_row` remains the one that is not. [ADR-0350](./0350-a-trail-viewer-one-system-app-over-the-marts-a-case-a-window-a-verdict-and-review-marks.md) §SD8 is the record for them, and is proposed.
 
+### 2026-12-24 — the capability inspector opens on a capability, and asks for one window
+
+The inspector's window is a list of the capabilities by purpose beside the page of the selected one. Its catalog keeps the three operations and the resource of SD6, with these differences:
+
+- A window opened without a selection shows the first capability of the list. The empty id stays valid for `select_cap` and shows the list alone.
+- `get_view` and `get_activity` give the capabilities in the order of the list. Each entry of `get_view` also carries what the list shows of it: the group, the purpose, how it stands in this session and how many registered apps can ask for it.
+- The inspector declares its first capability, the request to open a window, for the button that opens the app center on the app selected in the table. The button is the person's and is not an operation: an agent opens a window through the host's own launch service.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract.

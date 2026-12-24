@@ -1,15 +1,18 @@
 package capinspector
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/layeredgraph"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
-	"github.com/stergiotis/boxer/public/keelson/runtime/help"
+	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 )
 
 func TestRegistry_HasAllShippedCaps(t *testing.T) {
@@ -82,12 +85,12 @@ func TestConsumePendingSelection_AdoptsPushAfterRaise(t *testing.T) {
 	assert.Equal(t, CapPersist, a.selectedCap)
 }
 
-func TestNewApp_NoSelection_EmptyCap(t *testing.T) {
+func TestNewApp_NoSelection_ShowsTheFirstOfTheList(t *testing.T) {
 	for popSelection() != "" {
 	}
-	a := newApp()
-	assert.Equal(t, CapId(""), a.selectedCap,
-		"opened-without-click case must surface as empty cap so Frame can render the picker")
+	assert.Equal(t, allCapIdsOrdered()[0], newApp().selectedCap, "a window opened from the launcher is not empty")
+	PushSelection(CapId("no-such-cap"))
+	assert.Equal(t, allCapIdsOrdered()[0], newApp().selectedCap)
 }
 
 func TestCapSpec_FsAppFilter(t *testing.T) {
@@ -113,29 +116,90 @@ func TestCapSpec_PersistAppFilterAndHostInjected(t *testing.T) {
 	assert.Empty(t, spec.HostInjected(mNone), "no keys → no injected cap")
 }
 
-func TestMatchedApps_PicksPersistConsumers(t *testing.T) {
-	// Build a throwaway registry to avoid leaking test apps into
-	// app.DefaultRegistry; matchedApps reads from
-	// app.DefaultRegistry directly, so a unit-test for the filtering
-	// logic uses the predicates directly.
-	spec := Registry[CapPersist]
-	consumer := app.Manifest{
-		Id:            "test.consumer",
-		PersistedKeys: []string{"x"},
+// TestUsesOf reads the uses off manifests: one row per declared subject, the
+// host's own grant for the persisted keys, sorted by app.
+func TestUsesOf(t *testing.T) {
+	manifests := []app.Manifest{
+		{Id: "example.com/zeta", Display: "Zeta", PersistedKeys: []string{"font", "tab-"}, Caps: []app.SubjectFilter{
+			{Pattern: "runtime.fs.dialog.write", Reason: "zeta: Save, which raises the picker (ADR-0001, ADR-0002)"},
+			{Pattern: "runtime.fs.dialog.read", Reason: "zeta: Open"},
+		}},
+		{Id: "example.com/alpha", Caps: []app.SubjectFilter{{Pattern: "runtime.fs.dialog.read"}}},
+		{Id: "example.com/none", Display: "None"},
 	}
-	require.True(t, spec.HostInjected(consumer) != "")
+	files := usesOf(Registry[CapFs], manifests)
+	require.Len(t, files, 3)
+	assert.Equal(t, use{app: "example.com/alpha", name: "alpha", subject: "runtime.fs.dialog.read"}, files[0], "an app without a name goes by its alias")
+	assert.Equal(t, "Save, which raises the picker", files[1].why, "in the order the app declares them")
+	assert.Equal(t, "Open", files[2].why)
+	assert.Contains(t, files[1].reason, "ADR-0001", "the hover keeps the declared text")
+	assert.Equal(t, 2, countApps(files))
+	assert.Equal(t, "2 apps can ask for it, on 3 subjects", usesText(files))
 
-	nonconsumer := app.Manifest{Id: "test.none"}
-	require.False(t, spec.HostInjected(nonconsumer) != "")
+	state := usesOf(Registry[CapPersist], manifests)
+	require.Len(t, state, 1)
+	assert.Equal(t, "runtime.persist.zeta.>", state[0].subject)
+	assert.Equal(t, "Keeps its font, tab", state[0].why)
+	assert.Equal(t, "1 app can ask for it", usesText(state))
+
+	assert.Empty(t, usesOf(Registry[CapBus], manifests), "what every app has is said and not listed")
 }
 
-func TestDiagramCapLabel_CoversEveryCap(t *testing.T) {
-	for _, capId := range allCapIdsOrdered() {
-		got := diagramCapLabel(capId)
-		assert.NotEmpty(t, got, "every shipped cap must have a diagram label, capId=%q", capId)
-		// Labels fit roughly 18 chars in a 152px box at 12.5pt.
-		assert.LessOrEqual(t, len(got), 18, "diagram label too long for the box, capId=%q label=%q", capId, got)
+func TestPlainReason(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                  "",
+		"chat: send the conversation":       "Send the conversation",
+		"keelson.query: read x":             "Read x",
+		"Open… File…: read a .sql file":     "Open… File…: read a .sql file",
+		"publish (ADR-0163 §SD7, ADR-0238)": "Publish",
+		"expose (ADR-0407, proposed)":       "Expose",
+		"events (task events, no content)":  "Events (task events, no content)",
+	} {
+		assert.Equal(t, want, plainReason(in), in)
 	}
+}
+
+// TestRegistry_SaysWhatAPersonReads holds each entry to what the page is made
+// of: a name short enough for the diagram's card, a purpose, a state for every
+// backend, a text, and either apps to list or the reason why not.
+func TestRegistry_SaysWhatAPersonReads(t *testing.T) {
+	for capId, spec := range Registry {
+		assert.NotEmpty(t, spec.Display, capId)
+		assert.LessOrEqual(t, len(spec.Display), 18, "%s: the name does not fit the diagram's card", capId)
+		assert.True(t, strings.HasSuffix(spec.Purpose, "."), "%s: the purpose is a sentence", capId)
+		for _, b := range spec.Backends {
+			assert.NotEmpty(t, b.State, "%s/%s", capId, b.Id)
+		}
+		assert.NotNil(t, capDocs[capId], capId)
+		assert.NotEqual(t, spec.Everyone == "", spec.AppFilter == nil, "%s: apps to list, or why there is no list", capId)
+	}
+	assert.ElementsMatch(t, allCapIdsOrdered(), slices.Collect(maps.Keys(Registry)), "every capability stands in the list once")
+}
+
+func TestStanding(t *testing.T) {
+	resetActiveBackends()
+	defer resetActiveBackends()
+	state, tone, note := standing(Registry[CapWatchbill])
+	assert.Equal(t, "Not running", state)
+	assert.Equal(t, badge.ToneError, tone)
+	assert.Contains(t, note, "needs ClickHouse")
+
+	SetActiveBackend(CapPersist, "mem")
+	state, tone, note = standing(Registry[CapPersist])
+	assert.Equal(t, "In memory only", state)
+	assert.Equal(t, badge.ToneWarning, tone)
+	assert.NotEmpty(t, note)
+
+	SetActiveBackend(CapPersist, "store")
+	_, tone, note = standing(Registry[CapPersist])
+	assert.Equal(t, badge.ToneSuccess, tone)
+	assert.Empty(t, note, "what runs as it should says nothing more")
+}
+
+func TestDocBodyDropsBannerAndTitle(t *testing.T) {
+	src := "---\ntype: x\n---\n\n> banner\n\n# The title\n\nFirst line.\n\n```sh\n# a comment\n```\n"
+	assert.Equal(t, "First line.\n\n```sh\n# a comment\n```\n", string(docBody([]byte(src))))
+	assert.Equal(t, "no title", string(docBody([]byte("no title"))))
 }
 
 func TestRegistry_BackendsPopulatedForEveryCap(t *testing.T) {
@@ -158,19 +222,6 @@ func TestActiveBackend_SetGetRoundtrip(t *testing.T) {
 	SetActiveBackend(CapFacts, "inmem") // overwrite
 	assert.Equal(t, "inmem", ActiveBackend(CapFacts))
 	assert.Equal(t, "", ActiveBackend(CapBus), "unset cap returns empty string")
-}
-
-func TestShortAppName(t *testing.T) {
-	cases := map[app.AppIdT]string{
-		"github.com/example/play":                  "play",
-		"github.com/stergiotis/boxer/apps/capdemo": "capdemo",
-		"flat": "flat",
-		"":     "",
-	}
-	for in, want := range cases {
-		got := shortAppName(app.Manifest{Id: in})
-		assert.Equal(t, want, got, "in=%q", in)
-	}
 }
 
 func TestCapGraphModel_NodesUniqueAndComplete(t *testing.T) {
@@ -289,75 +340,24 @@ func TestPickArchGrid_PrefersFewestRowsAtNaturalSize(t *testing.T) {
 	assert.Greater(t, narrow.Height, wide.Height, "a narrow canvas wraps the cards")
 }
 
-// TestHelpCorpusIndexes guards the wiring of the inline help
-// (apps/capinspector/help → Manifest.Help through the embed): a broken
-// directive or a page that fails to parse would drop the page from the index
-// with nothing to say so.
-func TestHelpCorpusIndexes(t *testing.T) {
-	help.SyncFromRegistry()
-	b, ok := help.Book(ManifestId)
-	require.True(t, ok, "capinspector help book must be indexed from Manifest.Help")
-	require.Empty(t, b.Validate(), "help front-matter must conform")
-
-	want := map[string]bool{"overview": false, "operations": false}
-	for _, d := range b.Docs() {
-		if _, expected := want[d.Path]; !expected {
-			continue
-		}
-		want[d.Path] = true
-		require.NotEmpty(t, d.Title, "doc %q: title", d.Path)
-		require.NotEmpty(t, d.Type, "doc %q: type", d.Path)
-		doc, _, parsed := b.Doc(d.Path)
-		require.True(t, parsed, "doc %q must parse", d.Path)
-		require.NotNil(t, doc)
-	}
-	for path, found := range want {
-		require.True(t, found, "expected help doc %q", path)
-	}
+// TestConforms runs the conformance kit (apptest, ADR-0396 §8): the manifest
+// registers as it is, the help book is sound and names every operation and
+// resource, an instance serves the declared catalog, and the window mounts,
+// draws two frames headless with no id used twice, and unmounts.
+func TestConforms(t *testing.T) {
+	apptest.ManifestOK(t, manifest)
+	apptest.HelpCorpus(t, manifest.Id)
+	apptest.HelpNamesCatalog(t, manifest.Id)
+	apptest.CatalogNotWithdrawn(t, app.DefaultRegistry, manifest.Id)
+	apptest.FrameHeadless(t, app.DefaultRegistry, manifest.Id, apptest.FrameOpts{Strict: true})
 }
 
-// TestHelpNamesEveryOperation keeps the book and the catalog together: an
-// operation or resource added to capinspector_ops.go without a line in the
-// help is one a model is told exists and nothing explains. Names are matched
-// in backticks, as the book spells them; the capability ids the operations
-// take are checked the same way.
-func TestHelpNamesEveryOperation(t *testing.T) {
-	help.SyncFromRegistry()
-	b, ok := help.Book(ManifestId)
-	require.True(t, ok)
-	var corpus strings.Builder
-	for _, d := range b.Docs() {
-		src, found := b.Source(d.Path)
-		require.True(t, found, d.Path)
-		corpus.Write(src)
-		corpus.WriteByte('\n')
-	}
-	text := corpus.String()
-	require.NotNil(t, manifest.Operations)
-	for _, op := range manifest.Operations.Operations {
-		assert.Containsf(t, text, "`"+op.Name+"`", "operation %q is not named in the help book", op.Name)
-	}
-	for _, r := range manifest.Operations.Resources {
-		assert.Containsf(t, text, "`"+r.Name+"`", "resource %q is not named in the help book", r.Name)
-	}
-	for _, capId := range allCapIdsOrdered() {
-		assert.Containsf(t, text, "`"+capId+"`", "capability id %q is not named in the help book", capId)
-	}
-}
-
-// TestHelpCorpusDropsNothing is the ADR-0180 M2 zero-drops gate over the
-// capability inspector's help corpus. A construct the markdown lowering has no
-// case for is dropped silently, taking the prose it covered with it; asserting
-// zero drops over a shipped corpus is what makes that visible.
-func TestHelpCorpusDropsNothing(t *testing.T) {
-	b, err := help.NewBook(ManifestId, help.MustSub(helpFS, "help"))
+// TestHelpNamesEveryCapability: the ids the operations take are in the book, in
+// backticks as it spells them.
+func TestHelpNamesEveryCapability(t *testing.T) {
+	src, err := helpFS.ReadFile("help/operations.md")
 	require.NoError(t, err)
-	docs := b.Docs()
-	require.NotEmpty(t, docs, "help corpus must not be empty")
-	for _, info := range docs {
-		doc, _, parsed := b.Doc(info.Path)
-		require.Truef(t, parsed, "doc %q must parse", info.Path)
-		require.Emptyf(t, doc.Dropped(), "doc %q loses content in the lowering: %+v",
-			info.Path, doc.Dropped())
+	for _, capId := range allCapIdsOrdered() {
+		assert.Containsf(t, string(src), "`"+capId+"`", "capability id %q is not named in the help book", capId)
 	}
 }
