@@ -786,3 +786,34 @@ func TestChartDroppedSeriesDoNotShapeTheAxis(t *testing.T) {
 		}
 	}
 }
+
+func TestChartDensityMarkAvailableForNumericX(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: chartColX, Type: arrow.PrimitiveTypes.Float64},
+		{Name: chartColSeries, Type: arrow.BinaryTypes.String},
+		{Name: chartColY, Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.Float64Builder).AppendValues([]float64{1, 2, 3, 4}, nil)
+		b.Field(1).(*array.StringBuilder).AppendValues([]string{"a", "a", "b", "b"}, nil)
+		b.Field(2).(*array.Float64Builder).AppendValues([]float64{10, 20, 30, 40}, nil)
+	})
+	defer rec.Release()
+
+	d, _ := chartFold(t, schema, rec)
+	require.Contains(t, d.availableMarks(), chartMarkDensity)
+
+	m, ok := chartMarkByName("density")
+	require.True(t, ok)
+	require.Equal(t, chartMarkDensity, m)
+
+	// Draw into a detached plot and verify multi-lane categorical flattening caches cleanly.
+	p := implot.NewDetached()
+	d.drawDensity(p)
+	require.Len(t, d.densXs, 4)
+	require.Len(t, d.densCats, 4)
+	require.Len(t, d.densCatCols, 2)
+	v1 := d.densVer
+	d.drawDensity(implot.NewDetached())
+	require.Equal(t, v1, d.densVer, "unchanged fold and visibility must reuse flattened density buffer")
+}

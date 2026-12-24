@@ -14,6 +14,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/density2d"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
@@ -193,6 +194,10 @@ const (
 	// chartMarkRange draws each point as a dot on a whisker from its `lo` to
 	// its `hi`; offered, and the default, when the result carries both.
 	chartMarkRange
+	// chartMarkDensity renders numeric (x, y) clouds through viewport-adaptive
+	// 2D histogram-equalized density shading (implot.DensityScatter), preventing
+	// overplotting on large scatter results.
+	chartMarkDensity
 )
 
 func (inst chartMarkE) String() (name string) {
@@ -207,6 +212,8 @@ func (inst chartMarkE) String() (name string) {
 		name = "Stacked"
 	case chartMarkRange:
 		name = "Range"
+	case chartMarkDensity:
+		name = "Density"
 	default:
 		name = "Line"
 	}
@@ -439,6 +446,16 @@ type ChartDriver struct {
 	cm    *colormap.Config
 	cbar  *colorscale.ColorScale
 	cmLog bool
+
+	// Flattened multi-lane density buffers cached by (foldGen, hiddenMask) so
+	// chartMarkDensity stays zero-alloc across steady frames.
+	densXs         []float64
+	densYs         []float64
+	densCats       []uint8
+	densCatCols    []uint32
+	densGen        uint64
+	densHiddenMask uint64
+	densVer        uint64
 }
 
 func NewChartDriver(ids *c.WidgetIdStack) (inst *ChartDriver) {
@@ -1085,6 +1102,11 @@ func (inst *ChartDriver) availableMarks() (marks []chartMarkE) {
 		// is exactly as meaningful as the row order it follows.
 		return inst.withStacked([]chartMarkE{chartMarkBar, chartMarkLine, chartMarkScatter})
 	}
+	if inst.xAxis == chartAxisNumeric {
+		// Numeric (x, y) results also offer viewport-adaptive 2D density
+		// shading (Density) to prevent overplotting on large scatter clouds.
+		return inst.withStacked([]chartMarkE{chartMarkLine, chartMarkBar, chartMarkScatter, chartMarkDensity})
+	}
 	// The implicit row number takes the continuous default with the numeric
 	// axis, which is Line: with no key to label them, what a numbered result
 	// shows is the SHAPE of an ordered sequence — a ranking curve, most often —
@@ -1472,7 +1494,13 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 				p.BarGroups(labels, inst.stackVals, inst.stackPos, inst.barSlot*0.8, implot.BarGroupsStacked)
 			}
 		}
+		if mark == chartMarkDensity {
+			inst.drawDensity(p)
+		}
 		for i := range inst.lanes {
+			if mark == chartMarkDensity {
+				break
+			}
 			l := &inst.lanes[i]
 			if inst.laneStepped(i, mark) {
 				xs, ys := inst.stepLine(l)
@@ -1498,7 +1526,7 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 				p.Line(l.label, l.xs, l.ys)
 			}
 		}
-		if mark == chartMarkScatter || mark == chartMarkLine || mark == chartMarkRange {
+		if mark == chartMarkScatter || mark == chartMarkLine || mark == chartMarkRange || mark == chartMarkDensity {
 			inst.paintPointLabels(p, hz)
 			labelled = len(inst.labelOrder) > 0
 		}
@@ -1517,6 +1545,68 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 		inst.labelsLeft = left
 		c.RequestRepaint()
 	}
+}
+
+// drawDensity renders numeric lanes via implot.DensityScatter: a single lane
+// uses perceptually uniform histogram-equalized Batlow density shading; multi-
+// lane results blend overlapping categories unbiasedly in linear RGB while
+// keeping per-lane legend toggles active.
+func (inst *ChartDriver) drawDensity(p *implot.Plot) {
+	if len(inst.lanes) == 0 {
+		return
+	}
+	if len(inst.lanes) == 1 {
+		l := &inst.lanes[0]
+		p.DensityScatter(l.label, l.xs, l.ys, implot.DensityOptions{
+			Palette:     colormap.FromSequential(styletokens.SequentialBatlow),
+			Transfer:    density2d.TransferEqHist,
+			DataVersion: inst.foldGen,
+		})
+		return
+	}
+	// Multi-lane: register one legend row per lane via zero-point Scatter so
+	// legend swatches and visibility toggles stay functional, then blend all
+	// visible lanes unbiasedly in linear RGB.
+	var hiddenMask uint64
+	inst.densCatCols = inst.densCatCols[:0]
+	for i := range inst.lanes {
+		l := &inst.lanes[i]
+		p.Scatter(l.label, nil, nil, implot.MarkerCircle, 0)
+		inst.densCatCols = append(inst.densCatCols, p.SeriesColor(l.label))
+		if p.SeriesHidden(l.label) && i < 64 {
+			hiddenMask |= 1 << uint(i)
+		}
+	}
+	if inst.densGen != inst.foldGen || inst.densHiddenMask != hiddenMask {
+		inst.densGen = inst.foldGen
+		inst.densHiddenMask = hiddenMask
+		inst.densVer++
+		inst.densXs = inst.densXs[:0]
+		inst.densYs = inst.densYs[:0]
+		inst.densCats = inst.densCats[:0]
+		for i := range inst.lanes {
+			l := &inst.lanes[i]
+			if i < 64 && hiddenMask&(1<<uint(i)) != 0 {
+				continue
+			}
+			n := min(len(l.xs), len(l.ys))
+			cat := uint8(i)
+			for j := range n {
+				inst.densXs = append(inst.densXs, l.xs[j])
+				inst.densYs = append(inst.densYs, l.ys[j])
+				inst.densCats = append(inst.densCats, cat)
+			}
+		}
+	}
+	if len(inst.densXs) == 0 {
+		return
+	}
+	p.DensityScatter("", inst.densXs, inst.densYs, implot.DensityOptions{
+		Categories:     inst.densCats,
+		CategoryColors: inst.densCatCols,
+		Transfer:       density2d.TransferEqHist,
+		DataVersion:    inst.densVer,
+	})
 }
 
 // drawRange draws one lane under the Range mark: the whiskers in the
