@@ -137,6 +137,25 @@ const (
 	ScaleSymLog
 )
 
+func log10Fwd(v float64) float64 {
+	if v <= 0 {
+		v = 5e-324
+	}
+	return math.Log10(v)
+}
+
+func log10Inv(t float64) float64 {
+	return math.Pow(10, t)
+}
+
+func symLogDefaultFwd(v float64) float64 {
+	return finddivisions.SymLogForward(v, defaultSymLogLinThresh)
+}
+
+func symLogDefaultInv(t float64) float64 {
+	return finddivisions.SymLogInverse(t, defaultSymLogLinThresh)
+}
+
 // scaleFwd / scaleInv are the plot-value ↔ transformed-space maps; nil
 // means identity (linear and time). Log10 guards non-positive input the
 // way ImPlot's TransformForward_Log10 does for direct pxX/pxY calls; item
@@ -144,16 +163,14 @@ const (
 func scaleFwd(s ScaleE, linthresh float64) func(float64) float64 {
 	switch s {
 	case ScaleLog10:
-		return func(v float64) float64 {
-			if v <= 0 {
-				v = 5e-324
-			}
-			return math.Log10(v)
-		}
+		return log10Fwd
 	case ScaleSymLog:
 		c := linthresh
 		if !(c > 0) || math.IsInf(c, 0) || math.IsNaN(c) {
 			c = defaultSymLogLinThresh
+		}
+		if c == defaultSymLogLinThresh {
+			return symLogDefaultFwd
 		}
 		return func(v float64) float64 { return finddivisions.SymLogForward(v, c) }
 	}
@@ -163,11 +180,14 @@ func scaleFwd(s ScaleE, linthresh float64) func(float64) float64 {
 func scaleInv(s ScaleE, linthresh float64) func(float64) float64 {
 	switch s {
 	case ScaleLog10:
-		return func(t float64) float64 { return math.Pow(10, t) }
+		return log10Inv
 	case ScaleSymLog:
 		c := linthresh
 		if !(c > 0) || math.IsInf(c, 0) || math.IsNaN(c) {
 			c = defaultSymLogLinThresh
+		}
+		if c == defaultSymLogLinThresh {
+			return symLogDefaultInv
 		}
 		return func(t float64) float64 { return finddivisions.SymLogInverse(t, c) }
 	}

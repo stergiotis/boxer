@@ -245,3 +245,105 @@ func TestM4ScratchBufferNeverAliasesCallerSlice(t *testing.T) {
 	require.Equal(t, origX, paramX, "caller parametric X slice must never be mutated")
 	require.Equal(t, origY, paramY, "caller parametric Y slice must never be mutated")
 }
+
+func TestPrepareDensityScalarCategoricalCacheEvictionAndAnonIsolation(t *testing.T) {
+	p := newTestPlot()
+	p.st.begins = 1
+	p.st.x.rng = Range{1, 1000}
+	p.st.y.rng = Range{-100, 100}
+	p.SetupAxisScale(AxisX1, ScaleLog10)
+	p.SetupAxisSymLog(AxisY1, 1.0)
+
+	// Before rasterizing, DensityStats reports not-ok.
+	_, ok := p.DensityStats("cloud")
+	require.False(t, ok)
+
+	xs := []float64{-5, 0, 1, 10, 100, 1000}
+	ys := []float64{0, 0, -50, 0, 50, 10}
+	p.DensityScatter("cloud", xs, ys, DensityOptions{
+		Transfer:    density2d.TransferEqHist,
+		DataVersion: 1,
+		Oversample:  2,
+	})
+	tr := newAxisTransform(&p.st.x, &p.st.y, 0, 0, 64, 48)
+	dt, key, w, h, prepOk := p.prepareDensity(&p.series[0], 0, tr, 64, 48)
+	require.True(t, prepOk)
+	require.Equal(t, "cloud", key)
+	require.Equal(t, 128, w)
+	require.Equal(t, 96, h)
+	require.Equal(t, uint64(1), dt.version)
+	require.Equal(t, 4, dt.stats.VisiblePoints, "log10 X must drop non-positive x=-5, 0")
+	require.Equal(t, 2, dt.stats.InvalidPoints)
+
+	stats, ok := p.DensityStats("cloud")
+	require.True(t, ok)
+	require.Equal(t, dt.stats, stats)
+
+	// Unchanged frame hits cache (version does not bump).
+	p.st.begins = 2
+	dt2, _, _, _, prepOk := p.prepareDensity(&p.series[0], 0, tr, 64, 48)
+	require.True(t, prepOk)
+	require.Equal(t, dt, dt2)
+	require.Equal(t, uint64(1), dt2.version)
+
+	// Categorical mode with default Okabe-Ito colors + multiple anonymous ""
+	// series in the same frame must not clobber each other's cache slots.
+	p.st.begins = 3
+	cats := []uint8{0, 1, 0, 1, 0, 1}
+	p.DensityScatter("", xs, ys, DensityOptions{Categories: cats, NoSpread: true, MinPaletteT: -1})
+	p.DensityScatter("", xs, ys, DensityOptions{Categories: cats, SpreadRadius: 1})
+	dtA, keyA, _, _, okA := p.prepareDensity(&p.series[1], 0, tr, 40, 30)
+	dtB, keyB, _, _, okB := p.prepareDensity(&p.series[2], 1, tr, 40, 30)
+	require.True(t, okA && okB)
+	require.Equal(t, "", keyA)
+	require.NotEqual(t, keyA, keyB, "second anonymous DensityScatter in same frame must disambiguate key")
+	require.NotSame(t, dtA, dtB)
+	require.Equal(t, 0, dtA.stats.EffectiveSpread)
+	require.Equal(t, 1, dtB.stats.EffectiveSpread)
+
+	// LRU eviction: filling past maxDensityTextures across frames evicts stale entries.
+	for i := range maxDensityTextures + 3 {
+		p.st.begins = uint64(10 + i)
+		lbl := "s-" + string(rune('a'+i))
+		s := seriesFrame{
+			kind: kindDensity, label: lbl, xs: xs[2:], ys: ys[2:],
+			dens: &densityFrame{xs: xs[2:], ys: ys[2:], opts: DensityOptions{NoSpread: true}},
+		}
+		_, _, _, _, okEv := p.prepareDensity(&s, 0, tr, 16, 16)
+		require.True(t, okEv)
+	}
+	require.LessOrEqual(t, len(p.st.densityCache), maxDensityTextures)
+}
+
+func TestLogAxisBarEdgeClampingAndSeriesLabelBreaks(t *testing.T) {
+	// Vertical bar centered at x=1 with width=4 has left edge x-half=-1 <= 0;
+	// on ScaleLog10 X it must clamp to tr.xMin rather than collapsing to 5e-324.
+	xLog := axisState{rng: Range{0.5, 100}, scale: ScaleLog10}
+	yLin := axisState{rng: Range{0, 10}, scale: ScaleLinear}
+	trX := newAxisTransform(&xLog, &yLin, 0, 0, 100, 100)
+	sV := seriesFrame{kind: kindBars, xs: []float64{1}, ys: []float64{5}, width: 4, yref: 0}
+	minXs, _, maxXs, _, _ := barRects(&sV, trX, 0xffffffff)
+	require.Len(t, minXs, 1)
+	require.InDelta(t, 0.0, float64(minXs[0]), 1e-3, "clamped log-X left edge sits at tr.xMin (px 0)")
+	require.Greater(t, maxXs[0], minXs[0])
+
+	// Horizontal bar centered at y=1 with width=4 on ScaleLog10 Y clamps to tr.yMin.
+	xLin := axisState{rng: Range{0, 10}, scale: ScaleLinear}
+	yLog := axisState{rng: Range{0.5, 100}, scale: ScaleLog10}
+	trY := newAxisTransform(&xLin, &yLog, 0, 0, 100, 100)
+	sH := seriesFrame{kind: kindBarsH, xs: []float64{5}, ys: []float64{1}, width: 4, yref: 0}
+	_, minYs, _, maxYs, _ := barRects(&sH, trY, 0xffffffff)
+	require.Len(t, minYs, 1)
+	require.InDelta(t, 100.0, float64(maxYs[0]), 1e-3, "clamped log-Y bottom edge sits at tr.yMin (px 100)")
+	require.Less(t, minYs[0], maxYs[0])
+
+	// lineCrossesRect and lineEnd ignore non-positive Y points on ScaleLog10 Y.
+	sLine := seriesFrame{
+		kind: kindLine,
+		xs:   []float64{1, 2, 3},
+		ys:   []float64{-10, 0, -5},
+	}
+	require.False(t, lineCrossesRect(&sLine, trY, 0, 0, 100, 100))
+	_, _, end := lineEnd(&sLine, trY, 0, 0, 100, 100)
+	require.Equal(t, lineEndNone, end)
+}

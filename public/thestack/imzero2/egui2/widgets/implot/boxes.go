@@ -84,7 +84,14 @@ func (p *Plot) emitBoxes(s *seriesFrame, tr transform) {
 			continue
 		}
 		hw := b.widths[i] / 2
-		x0, x1 := tr.pxX(b.args[i]-hw), tr.pxX(b.args[i]+hw)
+		loX, hiX := b.args[i]-hw, b.args[i]+hw
+		if tr.logX && loX <= 0 {
+			loX = tr.xMin
+		}
+		if !tr.validX(loX) || !tr.validX(hiX) {
+			continue
+		}
+		x0, x1 := tr.pxX(loX), tr.pxX(hiX)
 		if x1 < x0 {
 			x0, x1 = x1, x0
 		}
