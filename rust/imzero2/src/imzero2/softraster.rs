@@ -419,6 +419,50 @@ mod tests {
         );
     }
 
+    /// The left part of a picture that starts at a texel boundary shows that
+    /// texel and nothing of the one before it, which is how a ring texture is
+    /// drawn (`scrolling_texture`).
+    #[test]
+    fn a_nearest_texture_shows_the_texel_under_the_uv() {
+        let ctx = egui::Context::default();
+        let mut soft = Soft::new(W, H, 1.0).expect("Soft::new");
+        let mut frame = Vec::new();
+        let (before, after) = (
+            egui::Color32::from_rgb(200, 20, 20),
+            egui::Color32::from_rgb(20, 20, 200),
+        );
+        let tex = ctx.load_texture(
+            "ring",
+            egui::ColorImage::new([4, 1], vec![before, after, after, after]),
+            egui::TextureOptions::NEAREST,
+        );
+        let id = tex.id();
+        let draw = move |c: &egui::Context| {
+            egui::Area::new("ring".into()).fixed_pos(egui::Pos2::ZERO).fade_in(false).show(
+                c,
+                |ui| {
+                    ui.painter().image(
+                        id,
+                        egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::Vec2::splat(60.0)),
+                        egui::Rect::from_min_max(egui::pos2(0.25, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                    ui.allocate_space(ui.available_size());
+                },
+            );
+        };
+        for i in 0..3 {
+            render_into(&mut soft, &ctx, i, draw, &mut frame);
+        }
+        let reddish = |p: &[u8]| p[0].abs_diff(p[2]) > 100 && (p[1] < 60);
+        let colours: std::collections::HashSet<[u8; 4]> = frame
+            .chunks_exact(4)
+            .filter(|p| reddish(p))
+            .map(|p| [p[0], p[1], p[2], p[3]])
+            .collect();
+        assert_eq!(colours.len(), 1, "a neighbouring texel shows: {colours:?}");
+    }
+
     /// The failure mode the incremental path takes on, and the reason it is
     /// worth a test rather than a comment: a cached primitive is keyed on what
     /// it drew, and unless the texture's contents are part of that key, a
