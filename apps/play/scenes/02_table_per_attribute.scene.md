@@ -40,7 +40,7 @@ SELECT * FROM boxer.facts LIMIT 12
 {"do":"capture","text":"02_table_per_attribute","comment":"bands per entity over their attributes, the path's steps nested, sections stacked"}
 
 {"do":"note","text":"--- the chevron folds the entity ---"}
-{"do":"click","name":"","nth":0,"comment":"Phosphor caret-down on the first open band, row 1's; the chevrons of its path groups come after it"}
+{"do":"click","name":"Collapse row 1","nth":0,"comment":"the chevron of the first open band, row 1's; the chevrons of its path groups come after it"}
 {"do":"wait","value":"row 2","role":"label","settleMs":400,"comment":"with row 1 folded, the second band is on screen however many attributes row 1 has; the fold went through set_table_options"}
 
 {"do":"note","text":"--- a band click selects the entity; the Detail pane follows ---"}

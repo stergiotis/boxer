@@ -41,7 +41,7 @@ FROM numbers(24)
 {"do":"wait","valueContains":"rows 1–27 of 27","role":"label","comment":"three bucket groups and 24 rows: the pager counts lines"}
 
 {"do":"note","text":"--- a chevron folds its group; the pager follows ---"}
-{"do":"click","name":"","nth":0,"comment":"Phosphor caret-down on the first band, bucket 0, whose eight rows fold away"}
+{"do":"click","name":"Collapse 0","nth":0,"comment":"the chevron of the first band, bucket 0, whose eight rows fold away"}
 {"do":"wait","valueContains":"rows 1–19 of 19","role":"label"}
 {"do":"click","name":"Collapse all"}
 {"do":"wait","valueContains":"rows 1–3 of 3","role":"label","comment":"the three bands alone"}

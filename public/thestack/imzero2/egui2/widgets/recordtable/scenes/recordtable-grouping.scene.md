@@ -36,7 +36,7 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"wait","value":"lines: 5","role":"label","comment":"cargo, engine, hull, note and the null section, last"}
 
 {"do":"note","text":"--- the chevron unfolds one level: cargo's own children stay folded ---"}
-{"do":"click","name":"","nth":0,"comment":"Phosphor caret-right, a PUA codepoint from the icon font; the first collapsed band is cargo"}
+{"do":"click","name":"Expand cargo","comment":"the first band's chevron, named by its act and its group"}
 {"do":"wait","value":"lines: 6","role":"label","comment":"cargo opened over its one child group, holds"}
 {"do":"wait","value":"last action: toggled cargo","role":"label","comment":"the grid reported the toggle; the host's Apply folded it"}
 
@@ -63,7 +63,7 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"click","value":"Boreas","role":"label","pointer":true,"comment":"the band's label; its row block reports GroupClicked, not a toggle"}
 {"do":"wait","value":"selected vessel: Boreas","role":"label"}
 {"do":"wait","value":"lines: 3","role":"label","comment":"nothing folded or unfolded"}
-{"do":"click","name":"\ue13a","nth":1,"comment":"Phosphor caret-right on the second band: the chevron still folds a band whose click selects"}
+{"do":"click","name":"Expand Boreas","comment":"the chevron still folds a band whose click selects"}
 {"do":"wait","value":"last action: toggled Boreas","role":"label"}
 {"do":"wait","value":"lines: 8","role":"label","comment":"Boreas over draught, engines, holds, its length reading and the null path group"}
 {"do":"capture","text":"recordtable-grouping-vessel","comment":"the selected vessel band painted with the selection fill"}

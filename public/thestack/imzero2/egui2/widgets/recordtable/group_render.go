@@ -165,28 +165,35 @@ func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int3
 				if d := float32(g.Depth) * GroupIndent; d > 0 {
 					c.AddSpace(d)
 				}
-				glyph := glyphCollapsed
+				glyph, act := glyphCollapsed, "Expand "
 				if g.Open {
-					glyph = glyphExpanded
+					glyph, act = glyphExpanded, "Collapse "
+				}
+				label := g.Key.Label
+				if label == "" {
+					label = g.Key.Value
+				}
+				weak := false
+				switch {
+				case g.Key.Null:
+					label, weak = "(null)", true
+				case label == "":
+					label, weak = "(empty)", true
 				}
 				// Frameless, so the band shows through; still a Button, so
 				// it wins the pointer over the band's sense behind it.
 				wire := ids.PrepareStr("disc").Derive()
 				chevron = c.Button(c.MakeAbsoluteIdHighEntropy(wire), c.Atoms().Text(glyph).Keep()).
+					AccessibleName(act + label).
 					Frame(false).
 					Small().
 					SendResp().
 					HasPrimaryClicked()
-				label := g.Key.Label
-				if label == "" {
-					label = g.Key.Value
-				}
-				rt := c.Atoms().BeginRichText(label).Strong()
-				switch {
-				case g.Key.Null:
-					rt = c.Atoms().BeginRichText("(null)").Weak()
-				case label == "":
-					rt = c.Atoms().BeginRichText("(empty)").Weak()
+				rt := c.Atoms().BeginRichText(label)
+				if weak {
+					rt = rt.Weak()
+				} else {
+					rt = rt.Strong()
 				}
 				// Selectable(false): a selectable label senses drags and
 				// would eat the band's click on its own rect.

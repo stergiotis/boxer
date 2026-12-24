@@ -218,13 +218,13 @@ func renderBar(ids *c.WidgetIdStack, st *State) (changed bool) {
 // down when open (the usual tree-disclosure convention); the hover tooltip names
 // what it reveals.
 func renderFormToggle(ids *c.WidgetIdStack, st *State) {
-	caret := icons.PhCaretRight
+	caret, name := icons.PhCaretRight, "Show the form"
 	if st.formOpen {
-		caret = icons.PhCaretDown
+		caret, name = icons.PhCaretDown, "Hide the form"
 	}
 	for range c.HoverText(formToggleTip).KeepIter() {
 		if c.Button(ids.PrepareStr("form-toggle"), c.Atoms().Text(caret).Keep()).
-			Small().SendResp().HasPrimaryClicked() {
+			AccessibleName(name).Small().SendResp().HasPrimaryClicked() {
 			st.formOpen = !st.formOpen
 		}
 	}
