@@ -307,6 +307,12 @@ Accepted 2026-10-07 for what M0–M2b shipped, M1b with them. Open (noted
 layer, which is unbuilt; M4, the golden query set, gates the embeddings
 deferral.
 
+## Updates
+
+### 2026-12-24 — the help center counts its hits in place of the selectivity meter
+
+The help center's search shows how many sections it found, and in how many books, where §SD4 has the byte-share bar. A share of the corpus did not help a reader decide anything: the answer to a search that finds too much is the number of results. The line of text under a hit loses its markdown marks, and the thesaurus line and the literal fallback stay. The meter remains on play's snippets tab, where the search narrows a document that stays on screen.
+
 ## References
 
 - ADR-0094 (introspection tables), ADR-0122 §SD4 (`adrcontent`), ADR-0125

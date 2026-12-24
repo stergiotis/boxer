@@ -308,6 +308,10 @@ The window is a list of the variables by section beside the page of the selected
 - **The reveal** is a check box on the variable's page and holds until another variable is selected. It was one switch for the window. It is still neither a resource nor a command (SD4).
 - A value that is not valid and a variable nothing reads are on the problem board of [ADR-0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md), without the value of the second.
 
+### 2026-12-24 — the help center opens on a start page
+
+The help center's window is the contents, books by topic, beside the page. Its catalog keeps its operations and resources. An empty `AppId` in `show_doc` shows the start page, which took the place of the library overview. The view mode moved from a control over the page to the View menu. The arrow keys show the page they reach, through `show_doc`, so a person walking through the contents writes the selection as a click does.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract.

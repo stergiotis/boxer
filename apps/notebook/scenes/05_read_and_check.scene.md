@@ -50,6 +50,6 @@ recording plays and is paused. F1 opens the window's help.
 
 {"do":"note","text":"--- F1 opens the window's own help ---"}
 {"do":"key","text":"F1","settleMs":1200}
-{"do":"wait","contains":"The notebook window","settleMs":400}
+{"do":"wait","value":"The notebook window","role":"label","settleMs":400}
 {"do":"capture","text":"notebook-help","settleMs":600}
 ```

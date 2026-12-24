@@ -46,7 +46,15 @@ func popRef() (ref help.RefT) {
 // ref when the app has no help book, or when appId is the help app itself —
 // F1 over the help window leaves it where it is.
 func RefForApp(lib help.LibraryI, appId app.AppIdT) (ref help.RefT) {
-	if appId == "" || appId == ManifestId {
+	if appId == ManifestId {
+		return
+	}
+	return bookStart(lib, appId)
+}
+
+// bookStart is the page a book opens on, the zero ref when there is none.
+func bookStart(lib help.LibraryI, appId app.AppIdT) (ref help.RefT) {
+	if appId == "" {
 		return
 	}
 	b, ok := lib.Book(appId)
@@ -57,13 +65,11 @@ func RefForApp(lib help.LibraryI, appId app.AppIdT) (ref help.RefT) {
 	if len(docs) == 0 {
 		return
 	}
-	doc := docs[0].Path
+	ref = help.RefT{AppId: appId, Doc: docs[0].Path}
 	for _, d := range docs {
 		if d.Path == "overview" {
-			doc = d.Path
-			break
+			ref.Doc = d.Path
 		}
 	}
-	ref = help.RefT{AppId: appId, Doc: doc}
 	return
 }

@@ -1,11 +1,19 @@
 package helphost
 
 import (
+	"slices"
 	"testing"
 	"testing/fstest"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/tree"
 )
 
 // fixtureLibrary builds a help.LibraryI with one book whose corpus has
@@ -219,6 +227,142 @@ func TestHelpHost_RegisteredInDefaultRegistry(t *testing.T) {
 	if _, isHelpHost := got.(*HelpHost); !isHelpHost {
 		t.Errorf("Open returned %T, want *HelpHost", got)
 	}
+}
+
+func TestConforms(t *testing.T) {
+	apptest.ManifestOK(t, manifest)
+	apptest.HelpCorpus(t, manifest.Id)
+	apptest.HelpNamesCatalog(t, manifest.Id)
+	apptest.CatalogNotWithdrawn(t, app.DefaultRegistry, manifest.Id)
+	apptest.FrameHeadless(t, app.DefaultRegistry, manifest.Id, apptest.FrameOpts{Strict: true})
+}
+
+func TestGroupBooksByTheFirstTopic(t *testing.T) {
+	ms := map[app.AppIdT]app.Manifest{
+		"z": {Display: "zebra", Topics: []app.TopicT{app.TopicData, app.TopicRuntime}},
+		"a": {Display: "Ant", Topics: []app.TopicT{app.TopicData}, Summary: "Dig"},
+		"r": {Topics: []app.TopicT{app.TopicRuntime}},
+	}
+	var books []help.BookI
+	for _, id := range []app.AppIdT{"z", "a", "r", "nobody"} {
+		b, err := help.NewBook(id, fstest.MapFS{})
+		require.NoError(t, err)
+		books = append(books, b)
+	}
+	got := groupBooks(books, func(id app.AppIdT) (m app.Manifest, ok bool) { m, ok = ms[id]; return })
+	assert.Equal(t, []topicGroup{
+		{label: "Runtime", books: []navEntry{{id: "r", display: "r"}}},
+		{label: "Data", books: []navEntry{{id: "a", display: "Ant", summary: "Dig"}, {id: "z", display: "zebra"}}},
+		{label: "Other", books: []navEntry{{id: "nobody", display: "nobody"}}},
+	}, got)
+}
+
+func TestStripMarks(t *testing.T) {
+	for in, want := range map[string]string{
+		"## The `run` **button**":                      "The run button",
+		"- see [the page](other.md#x) and [[a|the b]]": "see the page and the b",
+		"| Keys | What it does |":                      "Keys · What it does",
+		"| --- | --- |":                                "",
+		"SELECT a[1], b_c * 2":                         "SELECT a[1], b_c * 2",
+		"> quoted":                                     "quoted",
+		"3. third":                                     "third",
+	} {
+		assert.Equal(t, want, stripMarks(in), in)
+	}
+}
+
+// draw runs frames of the tour's window and gives the ids used twice.
+func draw(t *testing.T, state any) (frames func()) {
+	t.Cleanup(egui2test.Install())
+	var violations []string
+	prev := c.OnIdViolation(func(what string, _ uint64) { violations = append(violations, what) })
+	t.Cleanup(func() { c.OnIdViolation(prev) })
+	ids := c.NewWidgetIdStack()
+	return func() {
+		for range 3 {
+			c.CurrentApplicationState.StateManager.ScriptReset()
+			tourRenderStateful(ids, state)
+		}
+		assert.Empty(t, violations)
+	}
+}
+
+func TestThePanesDraw(t *testing.T) {
+	state := tourInit(c.NewWidgetIdStack())
+	h := state.(*HelpHost)
+	frames := draw(t, state)
+	frames()
+	require.NoError(t, h.showDoc(ShowDocArgs{}))
+	frames()
+	h.SetViewMode(ViewModeSource)
+	require.NoError(t, h.showDoc(ShowDocArgs{AppId: string(ManifestId), Doc: "overview"}))
+	frames()
+	h.setSearch("search")
+	frames()
+	assert.NotEmpty(t, h.searchHits)
+	assert.Positive(t, h.searchBooks)
+	h.setSearch("no-such-word-anywhere (")
+	frames()
+	assert.Empty(t, h.searchHits)
+}
+
+// kindAt gives the rows of the contents of one kind, by label.
+func kindAt(h *HelpHost, kind navKindE) (labels []string) {
+	for i := range h.nav.nodes {
+		if h.nav.nodes[i].kind == kind {
+			labels = append(labels, h.nav.nodes[i].label)
+		}
+	}
+	return
+}
+
+func rowOf(t *testing.T, h *HelpHost, kind navKindE, ref help.RefT) int32 {
+	t.Helper()
+	at := int32(slices.IndexFunc(h.nav.nodes, func(n navNode) bool { return n.kind == kind && n.ref == ref }))
+	require.GreaterOrEqual(t, at, int32(0))
+	return at
+}
+
+// TestTheContents: a closed book is not read, a click on it opens its overview,
+// its arrow closes it alone, and the selection the arrow keys leave on a page
+// opens it, while on a book it does not.
+func TestTheContents(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	h := tourInit(c.NewWidgetIdStack()).(*HelpHost)
+	h.nav.groups = groupBooks(h.lib.Books(), app.LookupManifest)
+	h.OpenRef(help.RefT{})
+	require.NoError(t, h.showDoc(ShowDocArgs{}))
+	h.applyExpandedValue("")
+	none := tree.Result{Clicked: -1, Activated: -1, Toggled: -1}
+	h.buildTree()
+	assert.Empty(t, kindAt(h, navKindPage))
+
+	book := help.RefT{AppId: ManifestId}
+	click := none
+	click.Clicked = rowOf(t, h, navKindBook, book)
+	h.applyTree(click)
+	assert.Equal(t, help.RefT{AppId: ManifestId, Doc: "overview"}, h.CurrentRef())
+	h.buildTree()
+	pages := kindAt(h, navKindPage)
+	require.Greater(t, len(pages), 1)
+	assert.Equal(t, "Reading the help", pages[0], "the overview comes first")
+	assert.NotEmpty(t, kindAt(h, navKindSection))
+
+	h.nav.state.SelectOnly(rowOf(t, h, navKindBook, book))
+	h.applyTree(none)
+	h.buildTree()
+	assert.Equal(t, "overview", h.CurrentRef().Doc)
+	assert.True(t, h.nav.state.IsSelected(rowOf(t, h, navKindBook, book)), "the arrow keys may rest on a book")
+
+	h.nav.state.SelectOnly(rowOf(t, h, navKindPage, help.RefT{AppId: ManifestId, Doc: "reference/desktop-keys"}))
+	h.applyTree(none)
+	assert.Equal(t, "reference/desktop-keys", h.CurrentRef().Doc)
+
+	h.buildTree()
+	h.nav.state.SetExpanded(rowOf(t, h, navKindBook, book), false)
+	h.applyTree(none)
+	assert.False(t, h.expandedApps[ManifestId])
+	assert.Equal(t, "reference/desktop-keys", h.CurrentRef().Doc, "closing a book leaves its page open")
 }
 
 // TestOwnHelpCorpusDropsNothing is the ADR-0180 M2 zero-drops gate over

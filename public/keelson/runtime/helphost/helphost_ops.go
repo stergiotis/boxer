@@ -118,24 +118,24 @@ func (inst *HelpHost) opsSnapshot() (sn opsSnap) {
 
 // View is get_view's result: what the reader shows and where the nav is.
 type View struct {
-	AppId    string   `desc:"the app whose help book is open; empty shows the library overview"`
+	AppId    string   `desc:"the app whose help book is open; empty shows the start page"`
 	Doc      string   `desc:"the open document's path within the book, such as overview or howto/replay; empty when no document is open"`
 	Section  string   `desc:"the section slug the reader scrolled to; empty for the top"`
 	ViewMode string   `desc:"rendered or source"`
-	Expanded []string `desc:"app ids whose book is expanded in the nav, at most 64"`
-	Search   string   `desc:"the nav's search box; non-empty replaces the book tree with hits"`
+	Expanded []string `desc:"app ids whose book is expanded in the contents, at most 64"`
+	Search   string   `desc:"the search; non-empty replaces the contents with hits"`
 	Hits     int      `desc:"section hits the search found"`
 	Books    int      `desc:"help books in the library"`
 }
 
 // ShowDocArgs opens a document, or the overview.
 type ShowDocArgs struct {
-	AppId   string `json:",omitzero" desc:"the app whose book to open; empty shows the library overview"`
+	AppId   string `json:",omitzero" desc:"the app whose book to open; empty shows the start page"`
 	Doc     string `json:",omitzero" desc:"the document's path within the book; empty opens the book with no document"`
 	Section string `json:",omitzero" desc:"a section slug to scroll to; empty for the top"`
 }
 
-// SetExpandedArgs expands or collapses one book in the nav.
+// SetExpandedArgs expands or collapses one book in the contents.
 type SetExpandedArgs struct {
 	AppId    string `desc:"the app whose book row to expand or collapse"`
 	Expanded bool   `desc:"true expands, false collapses"`
@@ -146,7 +146,7 @@ type SetViewModeArgs struct {
 	Mode string `desc:"rendered or source"`
 }
 
-// SetSearchArgs sets the nav's search box.
+// SetSearchArgs sets the search.
 type SetSearchArgs struct {
 	Query string `json:",omitzero" desc:"space-separated regular expressions, ANDed; empty restores the book tree"`
 }
@@ -198,7 +198,7 @@ var ops = func() (s *appops.Set[*HelpHost, opsSnap]) {
 		}
 		return ok
 	})
-	s.Resource(resExpanded, "the books expanded in the nav", func(inst *HelpHost) any { return inst.expandedValue() })
+	s.Resource(resExpanded, "the books expanded in the contents", func(inst *HelpHost) any { return inst.expandedValue() })
 	s.Restorable(resExpanded, func(inst *HelpHost, v any) bool {
 		e, ok := v.(string)
 		if ok {
@@ -214,18 +214,18 @@ var ops = func() (s *appops.Set[*HelpHost, opsSnap]) {
 		}
 		return ok
 	})
-	s.Resource(resSearch, "the nav's search box", func(inst *HelpHost) any { return inst.searchText })
+	s.Resource(resSearch, "the search", func(inst *HelpHost) any { return inst.searchText })
 	s.Restorable(resSearch, func(inst *HelpHost, v any) bool {
 		q, ok := v.(string)
 		if ok {
-			inst.searchText = q
+			inst.setSearch(q)
 		}
 		return ok
 	})
 	s.Editing(resSearch, func(inst *HelpHost) bool { return appops.WidgetEditing(inst.searchH) })
 
 	appops.Query(s, app.OperationSpec{Name: opGetView, Version: 1,
-		Summary: "read which book, document and section the reader shows, the nav's expansion and search, and the view mode; the help text itself is served by runtime.agent.help",
+		Summary: "read which book, document and section the reader shows, the open books and the search, and the view mode; the help text itself is served by runtime.agent.help",
 		Agents:  true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ appops.None) (out View, err error) {
 			out = View{AppId: string(sn.ref.AppId), Doc: sn.ref.Doc, Section: sn.ref.Section,
@@ -234,18 +234,18 @@ var ops = func() (s *appops.Set[*HelpHost, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opShowDoc, Version: 1,
-		Summary: "open a book's document in the reader, scrolled to a section, and expand the book in the nav; an empty app id shows the library overview",
+		Summary: "open a book's document in the reader, scrolled to a section, and expand the book in the contents; an empty app id shows the start page",
 		Effect:  app.OperationEffectView, Writes: []string{resSelection, resExpanded}, Agents: true,
-		Gesture: "a document or section row in the nav, a search hit", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "a book, page or section in the contents, a search hit", Rebuild: app.OperationRebuildVolatile},
 		func(inst *HelpHost, _ app.OperationCall, in ShowDocArgs) (out appops.None, err error) {
 			err = inst.showDoc(in)
 			return
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSetExpanded, Version: 1,
-		Summary: "expand or collapse one book's row in the nav",
+		Summary: "expand or collapse one book in the contents",
 		Effect:  app.OperationEffectView, Writes: []string{resExpanded}, Agents: true,
-		Gesture: "a book row in the nav", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the arrow of a book in the contents", Rebuild: app.OperationRebuildVolatile},
 		func(inst *HelpHost, _ app.OperationCall, in SetExpandedArgs) (out appops.None, err error) {
 			id := app.AppIdT(in.AppId)
 			if _, ok := inst.lib.Book(id); !ok {
@@ -259,7 +259,7 @@ var ops = func() (s *appops.Set[*HelpHost, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetViewMode, Version: 1,
 		Summary: "show the open document rendered, or its markdown source",
 		Effect:  app.OperationEffectView, Writes: []string{resViewMode}, Agents: true,
-		Gesture: "the Rendered / Source toggle", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the View menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *HelpHost, _ app.OperationCall, in SetViewModeArgs) (out appops.None, err error) {
 			m, err := parseViewMode(in.Mode)
 			if err != nil {
@@ -270,11 +270,11 @@ var ops = func() (s *appops.Set[*HelpHost, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSetSearch, Version: 1,
-		Summary: "set the nav's search box; a non-empty query lists section hits across every book in place of the book tree",
+		Summary: "set the search; a non-empty query lists section hits across every book in place of the book tree",
 		Effect:  app.OperationEffectView, Writes: []string{resSearch}, Agents: true,
-		Gesture: "the search box and its clear button", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the search box and its Clear button", Rebuild: app.OperationRebuildVolatile},
 		func(inst *HelpHost, _ app.OperationCall, in SetSearchArgs) (out appops.None, err error) {
-			inst.searchText = in.Query
+			inst.setSearch(in.Query)
 			return
 		})
 
@@ -311,5 +311,5 @@ func (inst *HelpHost) setViewModeGesture(m ViewModeE) {
 }
 
 func (inst *HelpHost) setSearchGesture(q string) {
-	gestureOr(inst, opSetSearch, SetSearchArgs{Query: q}, func() { inst.searchText = q })
+	gestureOr(inst, opSetSearch, SetSearchArgs{Query: q}, func() { inst.setSearch(q) })
 }

@@ -1,21 +1,12 @@
-// Package helphost is the keelson runtime's inline help reader app. It
-// consumes [help.DefaultLibrary] and renders the indexed corpora into a
-// two-pane layout: a left nav listing every app with help docs, and a
-// central reader that renders the selected [markdown.Doc].
+// Package helphost is the help center: the window that shows the help books
+// apps ship (ADR-0047), read from [help.DefaultLibrary].
 //
-// The app registers itself into [app.DefaultRegistry] at init() time
-// alongside every other runtime service app (logviewer, capinspector).
-// Hosts that wire keelson into a windowed shell pick it up
-// automatically; no explicit registration is needed in app entry
-// points.
+// A dock of two panes: the contents at the left, books by topic, which a
+// search replaces with the sections it finds; and the page at the right. F1
+// opens it on the book of the window the person was in ([PushRef]).
 //
-// Selection state lives on each HelpHost instance. Per-frame
-// navigation (clicking a book to expand it, clicking a doc to read it)
-// mutates that state directly; in-process callers can also set the
-// initial ref via [HelpHost.OpenRef]. The bus-driven programmatic-open
-// path lands in a follow-up round — until then, opening help
-// programmatically means resolving the AppI from
-// [app.DefaultRegistry] and calling [HelpHost.OpenRef] before Mount.
+// helphost_nav.go draws the contents, this file the page, helphost_ops.go is
+// the catalog.
 package helphost
 
 import (
@@ -23,9 +14,8 @@ import (
 	"sync"
 
 	"github.com/rs/zerolog/log"
-	"strconv"
-	"strings"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
@@ -36,7 +26,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // ViewModeE selects between the rendered Markdown view and the raw
@@ -61,11 +50,14 @@ const (
 // future bus subscription, or a test that drives the app directly).
 const ManifestId app.AppIdT = "github.com/stergiotis/boxer/public/keelson/runtime/helphost"
 
-// navPanelDefaultWidth is the initial width of the left nav panel in
-// egui points. The user can drag the divider to resize; the value is
-// chosen to fit a typical Go import-path display name (~40ch at the
-// project's default font) without truncation.
-const navPanelDefaultWidth = 280.0
+const (
+	paneContents uint64 = iota + 1
+	panePage
+)
+
+// contentsShare is the part of the window the contents take when it opens:
+// most titles in full at the narrowest window, 900 points.
+const contentsShare = 0.36
 
 // HelpHost is the per-tile reader instance. Each Open() from a
 // factory-registered manifest yields a fresh HelpHost so two open
@@ -97,10 +89,10 @@ type HelpHost struct {
 	selectedDoc     string
 	selectedSection string
 
-	// expandedApps tracks which book rows in the left nav are
-	// expanded. Lazy-init on first toggle so a freshly-constructed
-	// HelpHost is zero-cost.
+	// expandedApps is the books open in the contents. nav is the rest of
+	// their state (helphost_nav.go).
 	expandedApps map[app.AppIdT]bool
+	nav          navT
 
 	// viewMode toggles between rendered markdown and raw .md source
 	// in the reader pane. Default zero value is [ViewModeRendered].
@@ -123,23 +115,20 @@ type HelpHost struct {
 	// new doc at the old doc's offset — for short docs, past the end.
 	// One ScrollToCursor(0) per doc change fixes that (the Docs pane's
 	// `scrolled` guard pattern); a pending section scroll suppresses it.
-	renderedDocKey string
+	renderedDocKey  string
+	renderedSection string
 
-	// Search state (ADR-0164 §SD4). searchText backs the box;
-	// searchQuery is the trimmed query searchHits were computed for —
-	// hits recompute on change, not per frame. searchBattery is kept
-	// so the results header can say when a token degraded to a literal
-	// match; searchHl is the box's highlight-job cache (regexedit).
-	// searchHits is UNcapped — searchCoverage is computed from it, and
-	// a display-truncated list would under-report; the results list
-	// truncates at render time instead. searchIndex builds lazily on
-	// first non-empty query and lives for the host's lifetime (books
-	// are immutable after parse); SetLibrary drops it.
+	// Search state (ADR-0164 §SD4). searchText backs the box; searchQuery is
+	// the trimmed query searchHits were computed for, on change and not per
+	// frame. searchHits has every hit, since the line above the list counts
+	// them; the list stops at searchDisplayCap. searchIndex builds on the
+	// first query and lives as long as the window (books do not change after
+	// they are parsed); SetLibrary drops it.
 	searchText      string
 	searchQuery     string
 	searchBattery   search.Battery
 	searchHits      []search.Hit
-	searchCoverage  search.Coverage
+	searchBooks     int
 	searchIndex     *search.Index
 	searchHl        regexedit.Cache
 	searchThesaurus search.Thesaurus
@@ -149,6 +138,8 @@ type HelpHost struct {
 	// searchH is the search box, for telling the person is typing in it.
 	frameCtx app.FrameContextI
 	searchH  widgethandle.WidgetHandle
+
+	density styletokens.DensityE
 }
 
 var _ app.AppI = (*HelpHost)(nil)
@@ -183,7 +174,8 @@ func (inst *HelpHost) SetLibrary(lib help.LibraryI) {
 	inst.searchIndex = nil
 	inst.searchQuery = ""
 	inst.searchHits = nil
-	inst.searchCoverage = search.Coverage{}
+	inst.searchBooks = 0
+	inst.nav.groups = nil
 }
 
 // OpenRef sets the selection to the named ref and expands the parent
@@ -218,8 +210,8 @@ func (inst *HelpHost) CurrentRef() (ref help.RefT) {
 // SetViewMode picks between rendered and raw-source view in the
 // reader pane. Mainly for tests and for programmatic callers that
 // want to open Help with the source view active (e.g., an "open
-// source" link inside another widget). User-driven toggles go
-// through the Frame's in-pane SelectableLabel pair, not this method.
+// source" link inside another widget). The person's own choice goes
+// through the View menu, not this method.
 func (inst *HelpHost) SetViewMode(mode ViewModeE) {
 	inst.viewMode = mode
 }
@@ -252,294 +244,74 @@ func (inst *HelpHost) Unmount(ctx app.MountContextI) (err error) {
 	return
 }
 
-// Frame draws the two-pane layout: a left nav listing every app with
-// help docs, and a central reader for the selected doc. The host has
-// already opened the window scope, so we drop straight into
-// PanelLeftInside + PanelCentralInside without wrapping a Window of
-// our own.
+// Frame draws the contents beside the page.
 func (inst *HelpHost) Frame(ctx app.FrameContextI) (err error) {
 	inst.frameCtx = ctx
 	// A ref F1 pushed while this window was already open (PushRef): the
 	// raise half of the open-or-raise.
 	inst.OpenRef(popRef())
-	for range c.PanelLeftInside(inst.ids.PrepareStr("nav")).
-		DefaultSize(navPanelDefaultWidth).
-		Resizable(true).
-		KeepIter() {
-		inst.renderNav()
-	}
-	for range c.PanelCentralInside().KeepIter() {
-		inst.renderReader()
-	}
+	inst.render()
 	return
 }
 
-// renderNav draws the left nav. Each book becomes an expandable row:
-// the header line is a SelectableLabel that toggles inst.expandedApps
-// on click; when expanded, the indented body lists every DocInfo as a
-// SelectableLabel that, on click, becomes the new selection.
-//
-// A non-empty search query flattens the nav into the cross-book hit
-// list instead (ADR-0164 §SD4) — the launcher's browse-vs-search shape
-// (ADR-0158). The query survives hit clicks so a reader can visit
-// several results; clearing it restores the book tree with the clicked
-// selection expanded.
-func (inst *HelpHost) renderNav() {
-	books := inst.lib.Books()
-	if len(books) == 0 {
-		c.Label("No help docs registered.\n\nApps populate Manifest.Help to ship help.").Send()
-		return
-	}
-	inst.renderSearchBox()
-	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-		if inst.searchQuery != "" {
-			inst.renderSearchResults()
-			continue
+func (inst *HelpHost) render() {
+	inst.density = styletokens.ActiveDensity()
+	for dock := range c.DockArea(inst.ids.PrepareStr("dock")) {
+		root := dock.InitRoot(panePage)
+		dock.Split(root, c.DockLeft, contentsShare, paneContents)
+		dock.HideTabBarWhenAlone(paneContents)
+		dock.HideTabBarWhenAlone(panePage)
+		for range dock.TabNoScroll(paneContents, "Contents") {
+			inst.renderContents()
 		}
-		for _, b := range books {
-			inst.renderNavBook(b)
+		for range dock.TabNoScroll(panePage, "Page") {
+			inst.renderReader()
 		}
 	}
 }
 
-// renderSearchBox draws the query field and recomputes the hit list
-// when the trimmed query changed. The recompute is per keystroke, not
-// per frame — an RE2 sweep of the embedded corpus is well under a
-// millisecond (ADR-0164 §SD3), so there is no debounce and no async
-// hop. The index builds lazily on the first non-empty query; that
-// first build also pays each book's one-shot parse walk.
-func (inst *HelpHost) renderSearchBox() {
-	for range c.Horizontal().KeepIter() {
-		// The regexedit widget attaches the token-mode syntax
-		// highlighting (one independent pattern per token — the
-		// battery shape) and the monospace font that goes with it.
-		// Typing commits per keystroke inside the frame (ADR-0345 §SD3); the
-		// handle lets the search resource say the person is typing. The clear
-		// button is a gesture.
-		inst.searchH = widgethandle.Make(inst.ids.PrepareStr("nav-search").Derive())
-		inst.searchHl.TextEdit(inst.ids.PrepareStr("nav-search"), inst.searchText, false, regexedit.ModeTokens).
-			HintText("Search (regex, space = AND)").
-			SendRespVal(&inst.searchText)
-		if inst.searchText != "" {
-			if c.Button(inst.ids.PrepareStr("nav-search-clear"), c.Atoms().Text("×").Keep()).
-				SendResp().HasPrimaryClicked() {
-				inst.setSearchGesture("")
-			}
-		}
-	}
-	q := strings.TrimSpace(inst.searchText)
-	if q == inst.searchQuery {
-		return
-	}
-	inst.searchQuery = q
-	if q == "" {
-		inst.searchBattery = search.Battery{}
-		inst.searchHits = nil
-		inst.searchCoverage = search.Coverage{}
-		return
-	}
-	if inst.searchIndex == nil {
-		inst.searchIndex = search.NewIndex(inst.lib)
-	}
-	if inst.searchThesaurus == nil {
-		// Aliases from the pinned engine plus launcher keywords
-		// (ADR-0164 §SD7); the registry is frozen after init, so once
-		// per host instance is fresh enough.
-		inst.searchThesaurus = search.DefaultThesaurus()
-	}
-	inst.searchBattery = search.ParseQueryWith(q, inst.searchThesaurus)
-	inst.searchHits = inst.searchIndex.Search(inst.searchBattery, 0)
-	inst.searchCoverage = inst.searchIndex.Coverage(inst.searchHits)
-}
-
-// searchDisplayCap bounds the rendered hit rows. The hit list itself
-// stays uncapped for the coverage meter; past the cap the reader needs
-// a narrower query, not more scrolling, and the truncation note says
-// exactly that.
-const searchDisplayCap = 100
-
-// searchCoverageBarWidth is explicit because a ProgressBar without
-// DesiredWidth takes everything before it in a Horizontal — the
-// documented trap.
-const searchCoverageBarWidth = 120.0
-
-// renderSearchCoverage draws the selectivity meter: how much of the
-// corpus the battery selects, as a byte-share bar with the numbers in
-// an adjacent label. The percentage never goes ON the bar —
-// ProgressBar paints its own text at the left edge where the low-
-// fraction pill sits under it, illegibly.
-func (inst *HelpHost) renderSearchCoverage() {
-	cov := inst.searchCoverage
-	for range c.Horizontal().KeepIter() {
-		c.ProgressBar(cov.Frac()).DesiredWidth(searchCoverageBarWidth).Send()
-		c.Label(strconv.Itoa(cov.SelSections) + "/" + strconv.Itoa(cov.TotalSections) +
-			" sections · " + strconv.Itoa(int(cov.Frac()*100+0.5)) + "% of corpus").Send()
-	}
-}
-
-// renderSearchResults draws the flattened hit list: one selectable row
-// per section hit (doc title › heading), with the book's display name
-// and the matching line underneath. Clicking a row is OpenRef — the
-// selection, nav expansion, and the reader's scroll-to-section all
-// reuse the existing plumbing.
-func (inst *HelpHost) renderSearchResults() {
-	inst.renderSearchCoverage()
-	for pi := range inst.searchBattery.Patterns {
-		if inst.searchBattery.Patterns[pi].Literal {
-			for rt := range c.RichTextLabel("some tokens are not valid regexps and match literally") {
-				rt.Small().Weak()
-			}
-			break
-		}
-	}
-	if hint := inst.searchBattery.AlternatesHint(); hint != "" {
-		for rt := range c.RichTextLabel("also matching: " + hint) {
-			rt.Small().Weak()
-		}
-	}
-	if len(inst.searchHits) == 0 {
-		c.Label("(no matches)").Send()
-		return
-	}
-	cur := inst.CurrentRef()
-	for i := range inst.searchHits {
-		if i == searchDisplayCap {
-			for rt := range c.RichTextLabel("(showing first " + strconv.Itoa(searchDisplayCap) +
-				" of " + strconv.Itoa(len(inst.searchHits)) + " — narrow the query)") {
-				rt.Small().Weak()
-			}
-			break
-		}
-		h := &inst.searchHits[i]
-		label := h.DocTitle
-		if h.Heading != "" && h.Heading != h.DocTitle {
-			label += " › " + h.Heading
-		}
-		// Ids are ordinal-keyed: ref strings are not unique (duplicate
-		// slugs) and uniqueness within the frame is what the id stack
-		// needs — a silent duplicate would swallow the row's clicks.
-		if c.SelectableLabel(inst.ids.PrepareStr("hit-"+strconv.Itoa(i)), h.Ref == cur, label).
-			SendResp().HasPrimaryClicked() {
-			inst.showDocGesture(h.Ref)
-		}
-		detail := bookDisplay(h.Ref.AppId)
-		if h.Context != "" {
-			detail += " — " + h.Context
-		}
-		for rt := range c.RichTextLabel("    " + detail) {
-			rt.Small().Weak()
-		}
-	}
-}
-
-func (inst *HelpHost) renderNavBook(b help.BookI) {
-	appId := b.AppId()
-	display := bookDisplay(appId)
-	expanded := inst.expandedApps[appId]
-	glyph := "▶"
-	if expanded {
-		glyph = "▼"
-	}
-	if c.SelectableLabel(inst.ids.PrepareStr("nav-app-"+string(appId)), expanded, glyph+" "+display).
-		SendResp().HasPrimaryClicked() {
-		// The click computes the next state, so the command sets and never
-		// toggles (ADR-0345 §SD2).
-		inst.setExpandedGesture(appId, !expanded)
-	}
-	if !expanded {
-		return
-	}
-	for _, info := range b.Docs() {
-		active := appId == inst.selectedAppId && info.Path == inst.selectedDoc
-		label := "  " + info.Title
-		if info.Type != "" {
-			label += "  [" + info.Type + "]"
-		}
-		if c.SelectableLabel(inst.ids.PrepareStr("nav-doc-"+string(appId)+":"+info.Path), active, label).
-			SendResp().HasPrimaryClicked() {
-			inst.showDocGesture(help.RefT{AppId: appId, Doc: info.Path})
-		}
-		if active {
-			inst.renderNavSections(appId, info)
-		}
-	}
-}
-
-// renderNavSections lists the doc's level-2+ headings as a third
-// indentation tier under the active doc row. Level-1 headings are
-// skipped — there's typically one per doc and it duplicates the doc
-// title that the nav row already shows. Clicking a section updates
-// inst.selectedSection; the body doesn't scroll yet (scroll-to-anchor
-// needs a ScrollArea.ScrollTo binding that doesn't exist today, so
-// the click is currently a "you are here" marker only).
-func (inst *HelpHost) renderNavSections(appId app.AppIdT, info help.DocInfo) {
-	for _, s := range info.Sections {
-		if s.Level < 2 {
-			continue
-		}
-		active := s.Slug == inst.selectedSection
-		// Indent by heading level so H3+ sit visually under their H2.
-		indent := "    "
-		for i := uint8(2); i < s.Level && i < 6; i++ {
-			indent += "  "
-		}
-		label := indent + s.Text
-		if c.SelectableLabel(inst.ids.PrepareStr("nav-sec-"+string(appId)+":"+info.Path+"#"+s.Slug), active, label).
-			SendResp().HasPrimaryClicked() {
-			inst.showDocGesture(help.RefT{AppId: appId, Doc: info.Path, Section: s.Slug})
-		}
-	}
-}
-
-// renderReader draws the central pane. Empty selection → instructional
-// placeholder; selected app+doc → the parsed markdown Doc inside a
-// ScrollArea. The markdown widget's Render does not open its own
-// IdScope (documented invariant), so the wrapping IdScope here is
-// load-bearing — without it, two open HelpHost tiles in the same
-// process would collide on the markdown widget's PrepareSeq stream.
+// renderReader draws the page, or the start page while none is open.
 func (inst *HelpHost) renderReader() {
 	if inst.selectedAppId == "" {
-		c.Label("Select a doc on the left to start reading.").Send()
+		inst.renderStart()
 		return
 	}
 	b, ok := inst.lib.Book(inst.selectedAppId)
 	if !ok {
-		c.Label("Help corpus for " + string(inst.selectedAppId) + " is not registered.").Send()
+		c.Label("There is no help book for " + string(inst.selectedAppId) + ".").Wrap().Send()
 		return
 	}
 	if inst.selectedDoc == "" {
-		c.Label(bookDisplay(inst.selectedAppId) + " — select a doc on the left.").Send()
+		c.Label("Select a page of " + bookDisplay(inst.selectedAppId) + " at the left.").Wrap().Send()
 		return
 	}
-	doc, _, ok := b.Doc(inst.selectedDoc)
+	doc, info, ok := b.Doc(inst.selectedDoc)
 	if !ok {
-		c.Label("Doc not found: " + inst.selectedDoc).Send()
+		c.Label("The help of " + bookDisplay(inst.selectedAppId) + " has no page " + inst.selectedDoc + ".").Wrap().Send()
 		return
 	}
-	// Title intentionally not rendered here — every doc carries its
-	// own H1 (the Diátaxis-template starter for the new-doc.sh script
-	// emits one), and the left nav already highlights the selected
-	// row. A dedicated title label above the body would duplicate
-	// whichever signal the user is closer to.
-	inst.renderViewToggle()
-	c.Separator().Horizontal().Send()
+	// The page draws its own title; this line says whose it is, since a search
+	// hit or F1 leads to a page without going through its book.
+	for rt := range c.RichTextLabel(pageLine(bookDisplay(inst.selectedAppId), info.Type, inst.viewMode)) {
+		rt.Small().Weak()
+	}
 	docKey := string(inst.selectedAppId) + "/" + inst.selectedDoc
-	docChanged := docKey != inst.renderedDocKey
-	inst.renderedDocKey = docKey
+	// To the top once for another page, and for the page itself after one of
+	// its sections (see renderedDocKey).
+	toTop := docKey != inst.renderedDocKey || (inst.selectedSection == "" && inst.renderedSection != "")
+	inst.renderedDocKey, inst.renderedSection = docKey, inst.selectedSection
 	switch inst.viewMode {
 	case ViewModeSource:
 		src, srcOk := b.Source(inst.selectedDoc)
 		if !srcOk {
-			c.Label("Source unavailable for " + inst.selectedDoc).Send()
+			c.Label("This page has no source.").Send()
 			return
 		}
-		renderSource(inst.ids, src, docChanged)
+		renderSource(inst.ids, src, toTop)
 	default:
 		section := inst.consumeScrollTarget()
-		// A doc change without a section target scrolls to the top
-		// exactly once (see renderedDocKey); a pending section scroll
-		// owns the position instead.
-		renderRendered(inst.ioCtx, inst.ids, doc, section, docChanged && section == "", inst.bus)
+		// A pending section scroll owns the position.
+		renderRendered(inst.ioCtx, inst.ids, doc, section, toTop && section == "", inst.bus)
 	}
 }
 
@@ -551,9 +323,8 @@ func (inst *HelpHost) renderReader() {
 // fighting the user's manual scrolling.
 func (inst *HelpHost) consumeScrollTarget() (section string) {
 	if inst.selectedSection == "" {
-		// No section pending; nothing to do. Don't bump scrolledTo —
-		// future re-selection of the same (app, doc, section) tuple
-		// should still trigger a scroll.
+		// Selecting the section of before once more scrolls to it again.
+		inst.scrolledToApp, inst.scrolledToDoc, inst.scrolledToSection = "", "", ""
 		return
 	}
 	if inst.scrolledToApp == inst.selectedAppId &&
@@ -568,27 +339,57 @@ func (inst *HelpHost) consumeScrollTarget() (section string) {
 	return
 }
 
-// renderViewToggle draws the Rendered / Source SelectableLabel pair
-// above the reader body. Two labels make the available alternatives
-// discoverable (vs a single "Source" button whose return path is
-// implicit); the active mode is highlighted via SelectableLabel's
-// `checked` argument.
-func (inst *HelpHost) renderViewToggle() {
-	for range c.Horizontal().KeepIter() {
-		c.Label("View:").Send()
-		// The selector commits inside the frame, so a changed copy is the
-		// person's click, routed as a gesture (ADR-0345 §SD3).
-		mode := inst.viewMode
-		selector.Segmented(inst.ids, "view-mode", &mode).
-			Style(selector.StyleSelectable).
-			Inline().
-			Option(ViewModeRendered, "Rendered").
-			Option(ViewModeSource, "Source").
-			SendResp()
-		if mode != inst.viewMode {
-			inst.setViewModeGesture(mode)
+// renderStart is the page of a window opened with nothing to show: what is
+// here and the two ways in.
+func (inst *HelpHost) renderStart() {
+	c.LabelAtoms(c.Atoms().BeginRichText("Help").Heading().End().Keep()).Send()
+	c.Label("Each app with a help book is at the left, by topic. Open one, or search all of them.").Wrap().Send()
+	c.Label("In any window, F1 opens that window's help here.").Wrap().Send()
+	c.AddSpace(styletokens.PaddingInner(inst.density))
+	own, ok := inst.lib.Book(ManifestId)
+	if !ok {
+		return
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		for _, p := range [...]struct{ doc, label string }{
+			{"overview", "How to use the help"}, {"reference/desktop-keys", "Keys of the desktop"},
+		} {
+			if _, _, has := own.Doc(p.doc); !has {
+				continue
+			}
+			if c.Button(inst.ids.PrepareStr("start-"+p.doc), c.Atoms().Text(p.label).Keep()).SendResp().HasPrimaryClicked() {
+				inst.showDocGesture(help.RefT{AppId: ManifestId, Doc: p.doc})
+			}
 		}
 	}
+}
+
+// pageLine is the line over a page: the app, what kind of page it is, and
+// whether its source is shown.
+func pageLine(display string, docType string, mode ViewModeE) (s string) {
+	s = display
+	if kind := kindText(docType); kind != "" {
+		s += " · " + kind
+	}
+	if mode == ViewModeSource {
+		s += " · markdown source"
+	}
+	return
+}
+
+// kindText words a Diátaxis type for a reader.
+func kindText(docType string) string {
+	switch docType {
+	case "explanation":
+		return "background"
+	case "how-to":
+		return "how to"
+	case "reference":
+		return "reference"
+	case "tutorial":
+		return "lesson"
+	}
+	return ""
 }
 
 // renderRendered draws the parsed markdown body inside a scrolling

@@ -20,6 +20,7 @@ center on the page about the person's queue.
 {"do":"click","contains":"Nothing waits on you","role":"button"}
 {"do":"click","contains":"Help","role":"button","settleMs":800}
 {"do":"wait","contains":"Help center","role":"window"}
-{"do":"wait","valueContains":"Answer the next one","role":"label"}
+{"do":"wait","value":"Help center · how to","role":"label"}
+{"do":"wait","valueContains":"Answer the next one","role":"label","nth":1,"comment":"the heading of the page; the first is its line in the contents"}
 {"do":"capture","text":"chat-queue-help"}
 ```
