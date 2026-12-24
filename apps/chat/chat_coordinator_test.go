@@ -626,6 +626,41 @@ func TestTheLastRoundAsksForAnAnswer(t *testing.T) {
 	}
 }
 
+// A turn that keeps calling tools is told, roundsLowAt rounds before its
+// end, how many it has left and how to ask for more, once, while it can
+// still call request_access; the notice stays in the history after.
+func TestRoundsRunningLowAreToldOnce(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	var replies []openaichat.CompletionResponse
+	for i := 0; i < defaultRounds-1; i++ {
+		replies = append(replies, toolCall("l"+strconv.Itoa(i), "list_windows", `{}`))
+	}
+	replies = append(replies, openaichat.CompletionResponse{Content: "Here is what I found.", FinishReason: "stop"})
+	model := &scriptedModel{replies: replies}
+	_, coord, cli, req, ctx := coordRig(t, bus, model, false)
+	_, err := runTurn(ctx, cli, coord, req, nil)
+	require.NoError(t, err)
+
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	require.Len(t, model.seen, defaultRounds)
+	left := roundsLowAt(defaultRounds)
+	want := "This turn has " + strconv.Itoa(left) + " of its " + strconv.Itoa(defaultRounds) + " rounds of tool calls left"
+	count := func(msgs []openaichat.Message) (n int) {
+		for _, m := range msgs {
+			if strings.Contains(m.Content, want) {
+				n++
+			}
+		}
+		return
+	}
+	at := defaultRounds - left
+	assert.Zero(t, count(model.seen[at-1].Messages), "not before the mark")
+	assert.Equal(t, 1, count(model.seen[at].Messages), "told at the mark")
+	assert.Equal(t, 1, count(model.seen[defaultRounds-1].Messages), "kept, and told once")
+	assert.Contains(t, roundsLowNote, "request_access with rounds")
+}
+
 // A call's title is the person's: shown while it runs and in the
 // transcript, never dispatched, and no part of what makes a call the same.
 func TestATitleIsShownAndNotDispatched(t *testing.T) {

@@ -285,6 +285,48 @@ func configureRound(s *requestState) {
 	s.req.Route = s.coord.laneNow()
 }
 
+// roundsLowAt is how many rounds, the running one among them, are left when
+// the host tells the model its rounds are running low: a fifth of the limit,
+// at least three, so a plan that will not fit has rounds left to ask for
+// more and to use them.
+func roundsLowAt(limit int) int {
+	return max(3, limit/5)
+}
+
+// configureRoundsLow tells the model, once roundsLowAt rounds are left, how
+// many it has and that request_access asks for more. It is a notice kept in
+// the history: the model has no other count of its rounds unless its clock
+// is on, and the last round, where it learns of the limit otherwise, can
+// call no tool to ask. A turn whose rounds the person extends reaches the
+// mark again and is told again. A run without request_access is not told.
+func configureRoundsLow(s *requestState) {
+	if s.err != nil || s.forced {
+		return
+	}
+	left := s.limit - s.round
+	if left != roundsLowAt(s.limit) || left >= s.limit {
+		return
+	}
+	offered := false
+	for i := range s.req.Tools {
+		if s.req.Tools[i].Name == "request_access" {
+			offered = true
+			break
+		}
+	}
+	if !offered {
+		return
+	}
+	body := "This turn has " + strconv.Itoa(left) + " of its " + strconv.Itoa(s.limit) + " rounds of tool calls left, this one among them. " + roundsLowNote
+	if _, s.err = s.coord.append(s.jctx, s.w, agentrun.Entry{Kind: agentrun.KindNote, Name: "rounds-low", Form: contextFormNotice.String(), Body: body, Turn: s.req.Turn, Label: harnessLabel()}); s.err != nil {
+		return
+	}
+	if s.batch, s.msgs, s.digest, s.err = s.coord.project(s.ctx, s.w); s.err != nil {
+		return
+	}
+	s.req.Messages = s.msgs
+}
+
 // configureLastRound asks the model to answer on the last round: a note
 // written for this call only, dropped after it, so it does not join the
 // history the next turn resends. At first the note is the whole of it:
@@ -523,6 +565,7 @@ var turnSeamsNow = sync.OnceValue(func() (s turnSeams) {
 		harness.Element[func(*requestState)]{Name: "round", Order: 10, Fn: configureRound},
 		harness.Element[func(*requestState)]{Name: "supersede", Order: 12, Fn: configureSupersede},
 		harness.Element[func(*requestState)]{Name: "compact", Order: 15, Fn: configureCompaction},
+		harness.Element[func(*requestState)]{Name: "rounds-low", Order: 18, Fn: configureRoundsLow},
 		harness.Element[func(*requestState)]{Name: "last-round", Order: 20, Fn: configureLastRound}); err != nil {
 		panic(err)
 	}

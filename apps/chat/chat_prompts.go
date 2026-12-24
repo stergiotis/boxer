@@ -51,7 +51,7 @@ var (
 		{slug: "questions", when: func(_ bool, questions bool, _ bool) bool { return questions }},
 		{slug: "artefact", when: func(_ bool, _ bool, artefact bool) bool { return artefact }},
 	}
-	promptNotes = []string{"last-round", "unattended", "summariser", "summariser-parts"}
+	promptNotes = []string{"rounds-low", "last-round", "unattended", "summariser", "summariser-parts"}
 )
 
 // chatPrompts parses the embedded book once: slug to body. A document that
@@ -79,6 +79,9 @@ func promptText(slug string) (s string) {
 
 // The notes the host adds to the model's context mid-turn.
 var (
+	// roundsLowNote is the host's word to the model a few rounds before
+	// the last (configureRoundsLow).
+	roundsLowNote = promptText("rounds-low")
 	// lastRoundNote is the host's word to the model on the last round.
 	lastRoundNote = promptText("last-round")
 	// unattendedNote tells the model the host granted access in the
