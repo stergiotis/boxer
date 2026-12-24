@@ -388,6 +388,12 @@ brings the strip back. Such a leaf has no strip to drag it by, so use it for
 views that stay where they are declared (the chat's transcript and composer).
 In a dock with such a tab the tabs' context menus are off.
 
+The dock draws each pane's frame, rounded and whole, and a gap between panes
+that turns into a line under the pointer (`interpreter/dock_frame.rs`). A tab
+body draws no frame of its own around everything in it. A panel inside a
+window (`PanelTopInside` and its siblings) has no fill: the window is the
+ground.
+
 A dock inside another dock's tab works (play's Schema tab, the chat's
 document): give the outer tab `TabNoScroll`, so the inner dock gets the leaf's
 height rather than a scroll area's.

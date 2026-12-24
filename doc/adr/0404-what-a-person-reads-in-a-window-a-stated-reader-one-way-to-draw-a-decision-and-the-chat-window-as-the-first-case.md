@@ -354,6 +354,12 @@ taken up by
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-24 — A dock pane has one whole frame
+
+§SD8 makes the dock the one pane mechanism, and its panes showed their rounded border cut: `egui_dock` draws the top edge outside the clip rectangle so that the tab strip's line can stand in for it, which leaves two half arcs under a strip and no top edge where the strip is hidden. Beside a split stood three lines, two borders and the divider. The client now draws the border of each pane itself after the dock's layout, whole on four sides and open under the active tab, and the divider is a gap that shows a line under the pointer and while dragged. Rejected: a fork of the crate, since its public leaf rectangles are enough. The code is [`interpreter/dock_frame.rs`](../../rust/imzero2/src/imzero2/interpreter/dock_frame.rs).
+
 ## References
 
 - [ADR-0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) — the chat window's earlier pass; SD7 replaces the last paragraph of its §SD5.

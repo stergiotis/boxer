@@ -1,6 +1,8 @@
 package definition
 
 import (
+	"strings"
+
 	"github.com/stergiotis/boxer/public/semistructured/leeway/canonicaltypes/ctabb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
@@ -1043,6 +1045,13 @@ let mut layout = egui::Layout::default();`)).
 			suffix: "",
 		},
 	} {
+		// A panel inside a window takes the window's ground, not the panel fill
+		// (style::panel in imzero2_egui).
+		sizedApply, centralApply := sizedPanelApplyCode, item.applyCode
+		if item.suffix == "Inside" {
+			sizedApply = strings.ReplaceAll(sizedApply, "{{Instance}}.show(ui,", "{{Instance}}.frame(imzero2_egui::style::panel::inside_frame(ui)).show(ui,")
+			centralApply = strings.ReplaceAll(centralApply, "{{Instance}}.show(", "{{Instance}}.frame(imzero2_egui::style::panel::inside_central_frame({{EguiUiOptionalOuter}}.as_ref().unwrap())).show(")
+		}
 		{
 			methods := idl.NewMethodBuilder().
 				BeginMethod("resizable").Arg("val", ctabb.B).EndMethod().
@@ -1059,14 +1068,14 @@ let mut layout = egui::Layout::default();`)).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::top({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelBottom"+item.suffix)).
 				AddMethods(methods...).
 				WithIdentityId(true).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::bottom({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 		}
 		{
 			methods := idl.NewMethodBuilder().
@@ -1084,14 +1093,14 @@ let mut layout = egui::Layout::default();`)).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::left({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelRight"+item.suffix)).
 				AddMethods(methods...).
 				WithIdentityId(true).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).
 				WithConstructionCodeClientRust(rustClientCode("egui::Panel::right({{Id}});\n")).
-				WithApplyCodeClientRust(rustClientCode(sizedPanelApplyCode)).Build())
+				WithApplyCodeClientRust(rustClientCode(sizedApply)).Build())
 		}
 		// egui::CentralPanel has no id and no size methods — it fills the
 		// remaining area. egui 0.35 unified panel showing: CentralPanel::show
@@ -1100,7 +1109,6 @@ let mut layout = egui::Layout::default();`)).
 		// EguiUiOptionalOuter when present; the root Ui comes from
 		// interpret_commands_outer).
 		{
-			centralApply := item.applyCode
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelCentral"+item.suffix)).
 				WithSettingImmediate(true).
 				WithSettingBlockIterator(true).

@@ -172,6 +172,9 @@ func definitionsDock() []*ir.BuilderFactoryNode {
 				no_scroll,
 				closable,
 				closed: Vec::new(),
+				tab_rects: std::collections::HashMap::new(),
+				visible: dock_ui.is_visible(),
+				opacity: dock_ui.opacity(),
 			};
 			// Key the library's own id derivation on the Go-side dock id, not
 			// egui_dock's default Id::new("egui_dock::DockArea") constant. A tab
@@ -196,19 +199,14 @@ func definitionsDock() []*ir.BuilderFactoryNode {
 				.id(egui::Id::new(area_id))
 				.show_close_buttons(true)
 				.show_leaf_close_all_buttons(false);
-			let mut style = egui_dock::Style::from_egui(dock_ui.style());
-			// The divider is drawn one point wide and grabbed
-			// over nine: the crate's own three are missed by
-			// a hand on a pointer. The rest lies over the
-			// bodies' margins.
-			style.separator.extra_interact_width = 8.0;
 			if any_bare {
-				style.buttons.show_tab_bar_size = 0.0;
-				style.tab.tab_body.hidden_tab_bar_drag_height = Some(0.0);
 				area = area.hidable_tab_bars(true).tab_context_menus(false);
 			}
-			area.style(style).show_inside(&mut dock_ui, &mut viewer);
-			viewer.closed
+			area.style(dock_style(dock_ui.style(), any_bare)).show_inside(&mut dock_ui, &mut viewer);
+			let FffiDockTabViewer { closed, tab_rects, .. } = viewer;
+			// The panes' borders, over the bodies (interpreter/dock_frame.rs).
+			paint_pane_frames(dock_ui.painter(), dock_ui.visuals(), &dock_state, &tab_rects);
+			closed
 		}).inner;
 
 		// A close the person asked for, reported to Go under the tab's close
