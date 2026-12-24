@@ -76,6 +76,10 @@ type Options[T comparable] struct {
 	// BadgeTone colours the level-1 state badge by state (e.g. error states
 	// red, success green); nil keeps TonePrimary. A pure function.
 	BadgeTone func(T) badge.ToneE
+	// ChipIcon is the glyph before the level-1 badge's label, by state, so
+	// the state is not told by the tone alone; nil or "" draws none. The
+	// popup's badges have none. A pure function.
+	ChipIcon func(T) string
 	// Summary renders a caller-owned addendum (stats / freshness) just right
 	// of the state badge in tethered mode. It runs inside the chip's
 	// Horizontal, so emit inline widgets only. Host-drawn content (W13).
@@ -401,12 +405,17 @@ func (inst *View[T]) renderChip() {
 	if inst.Opts.BadgeTone != nil {
 		tone = inst.Opts.BadgeTone(current)
 	}
+	icon := ""
+	if inst.Opts.ChipIcon != nil {
+		icon = inst.Opts.ChipIcon(current)
+	}
 	tip := inst.Opts.ChipTooltip
 	if tip == "" {
 		tip = fmt.Sprintf("%s — click for state-machine details", inst.title())
 	}
 	emitBadge := func() {
 		resp := badge.New(inst.ids.PrepareStr("chip"), label).
+			Icon(icon).
 			Tone(tone).
 			Variant(chipVariant(tone)).
 			Size(badge.SizeMd).
