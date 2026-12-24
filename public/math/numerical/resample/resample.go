@@ -18,16 +18,16 @@ import (
 
 // M4Options configures [M4] pixel-column extrema resampling.
 type M4Options struct {
-	// ViewMin and ViewMax delimit the visible x range in data space.
-	ViewMin float64
-	ViewMax float64
-	// WidthPx is the plot-area width in pixels (number of buckets).
-	WidthPx int
 	// FwdX optionally maps data x into transformed axis space (for example
 	// log10 or symlog) so bucketing aligns with pixel columns rather than raw
 	// data units. Returning a non-finite value marks the sample domain-invalid
 	// and splits the polyline like NaN. Nil means identity (linear/time).
 	FwdX func(float64) float64
+	// ViewMin and ViewMax delimit the visible x range in data space.
+	ViewMin float64
+	ViewMax float64
+	// WidthPx is the plot-area width in pixels (number of buckets).
+	WidthPx int
 	// MinPoints is the minimum series length above which resampling runs.
 	// When <= 0 it defaults to 4*WidthPx.
 	MinPoints int
