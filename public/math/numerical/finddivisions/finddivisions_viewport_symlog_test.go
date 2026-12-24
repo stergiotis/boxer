@@ -124,3 +124,103 @@ func TestViewportSymLogConfigurableLinThresh(t *testing.T) {
 	require.Contains(t, layout.TickValues, 0.1)
 	require.Contains(t, layout.TickValues, -0.1)
 }
+
+func TestSymLogForwardOverflowAndUnderflow(t *testing.T) {
+	// |v| / linthresh overflows float64, yet mathematically linthresh*asinh(v/linthresh)
+	// is small and finite.
+	pos := SymLogForward(1e308, 1e-5)
+	neg := SymLogForward(-1e308, 1e-5)
+	require.False(t, math.IsInf(pos, 0) || math.IsNaN(pos), "SymLogForward(1e308, 1e-5) must stay finite")
+	require.Equal(t, -pos, neg, "odd symmetry must hold across overflow path")
+	want := 1e-5 * (math.Ln2 + math.Log(1e308) - math.Log(1e-5))
+	require.InDelta(t, want, pos, 1e-12)
+
+	// Subnormal ratio underflow: |v| / linthresh == 0 while v != 0 preserves v.
+	tiny := SymLogForward(1e-320, 1e300)
+	require.Equal(t, 1e-320, tiny)
+	require.Equal(t, -1e-320, SymLogForward(-1e-320, 1e300))
+
+	// Invalid linthresh defaults to 1.0 in both Forward and Inverse.
+	require.Equal(t, SymLogForward(5, 1), SymLogForward(5, 0))
+	require.Equal(t, SymLogForward(5, 1), SymLogForward(5, -2))
+	require.Equal(t, SymLogForward(5, 1), SymLogForward(5, math.NaN()))
+	require.Equal(t, SymLogInverse(2, 1), SymLogInverse(2, 0))
+	require.Equal(t, SymLogInverse(2, 1), SymLogInverse(2, math.Inf(1)))
+}
+
+type fixedWidthMeasurer struct{}
+
+func (fixedWidthMeasurer) MeasureSingleLine(s string, fontSizePt float64, _ float64) float64 {
+	return float64(len(s)) * fontSizePt * 0.6
+}
+
+func TestViewportSymLogAsymmetricWideWithinAndMinors(t *testing.T) {
+	// 1. Asymmetric positive-tail window [10, 5000] with linthresh=10 must
+	// pick aligned decade ticks (>= 2) instead of falling back to linear.
+	optsAsym := SymLogViewportOptions{
+		ViewportOptions: ViewportOptions{
+			AxisLengthPx: 400,
+			SpacingPx:    90,
+			Weights:      ViewportDensityOnly,
+			Measurer:     fixedWidthMeasurer{},
+			FontSizePt:   11,
+			Dpi:          72,
+			LabelGapPx:   6,
+		},
+	}
+	asym := ViewportSymLog(10, 5000, 10, optsAsym, SymLogAxisLayout{})
+	require.Greater(t, asym.SymLogStep.Decades, 0, "multi-decade asymmetric window should stay logarithmic")
+	require.GreaterOrEqual(t, len(asym.TickValues), 2)
+
+	// 2. Wide multi-decade range selects Decades > 1 and emits inter-decade minor ticks.
+	optsWide := SymLogViewportOptions{
+		ViewportOptions: ViewportOptions{
+			AxisLengthPx:  240,
+			SpacingPx:     70,
+			Weights:       ViewportDensityOnly,
+			LabelExtentPx: 28,
+			LabelGapPx:    6,
+		},
+	}
+	wide := ViewportSymLog(-1e12, 1e12, 1.0, optsWide, SymLogAxisLayout{})
+	require.Greater(t, wide.SymLogStep.Decades, 1, "24 decades on 240 px must skip decades")
+	wideMinors := wide.MinorTicks(240, 4, 1.5, nil)
+	require.NotEmpty(t, wideMinors, "Decades > 1 must produce intermediate decade minors")
+	for _, m := range wideMinors {
+		require.GreaterOrEqual(t, m, -1e12)
+		require.LessOrEqual(t, m, 1e12)
+	}
+
+	// 3. Generous pixel budget picks Within (1, 2, 5) and omits 2 and 5 from MinorTicks.
+	optsWithin := SymLogViewportOptions{
+		ViewportOptions: ViewportOptions{
+			AxisLengthPx:  2000,
+			SpacingPx:     40,
+			Weights:       ViewportDensityOnly,
+			LabelExtentPx: 14,
+			LabelGapPx:    4,
+		},
+	}
+	within := ViewportSymLog(-100, 100, 1.0, optsWithin, SymLogAxisLayout{})
+	require.True(t, within.SymLogStep.Within)
+	require.Contains(t, within.TickValues, 20.0)
+	require.Contains(t, within.TickValues, -50.0)
+	withinMinors := within.MinorTicks(2000, 14, 1.5, nil)
+	require.NotEmpty(t, withinMinors)
+	for _, m := range withinMinors {
+		require.NotEqual(t, 20.0, m, "Within major 20 must not duplicate as minor")
+		require.NotEqual(t, 50.0, m, "Within major 50 must not duplicate as minor")
+	}
+
+	// 4. Linear-core MinorTicks mode and MaxFloat64 guard.
+	linCore := ViewportSymLog(-1.5, 1.5, 1.0, SymLogViewportOptions{
+		ViewportOptions: ViewportOptions{AxisLengthPx: 600, SpacingPx: 200, Weights: ViewportDensityOnly},
+	}, SymLogAxisLayout{})
+	require.Greater(t, linCore.SymLogStep.Linear, 0.0)
+	require.NotEmpty(t, linCore.MinorTicks(600, 14, 1.5, nil))
+
+	huge := ViewportSymLog(-math.MaxFloat64, math.MaxFloat64, 1e-5, optsWide, SymLogAxisLayout{})
+	for _, v := range huge.TickValues {
+		require.False(t, math.IsInf(v, 0) || math.IsNaN(v))
+	}
+}
