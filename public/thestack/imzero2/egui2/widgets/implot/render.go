@@ -47,10 +47,10 @@ func (p *Plot) End() {
 	// Per axis: InfLinesV and Digital declare data for x alone, InfLinesH for
 	// y alone, and the other axis keeps the range it has.
 	if fitX && p.dataXOk {
-		st.x.rng = Range{p.dataXMin, p.dataXMax}.sanitize()
+		st.x.rng = Range{p.dataXMin, p.dataXMax}.fitted(st.x.scale)
 	}
 	if fitY && p.dataYOk {
-		st.y.rng = Range{p.dataYMin, p.dataYMax}.sanitize()
+		st.y.rng = Range{p.dataYMin, p.dataYMax}.fitted(st.y.scale)
 	}
 	for _, ax := range [...]*axisState{&st.x, &st.y} {
 		if ax.rng == (Range{}) {

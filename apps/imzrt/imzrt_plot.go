@@ -22,8 +22,7 @@ func (inst *App) paneProbeSeq(role string) (seq uint64) {
 // the pane width (seq-keyed pane probe, one frame behind), x follows the
 // rolling data window until panned or zoomed (a double-click resumes
 // following), y refits every frame with a zero floor, and the x axis
-// reads in local time. The axis leaves room above the highest value of tops,
-// and reaches one where all of them are zero, which has no scale of its own.
+// reads in local time. The axis leaves room above the highest value of tops.
 // Callers declare series, then End.
 func (inst *App) beginTimePlot(id string, height float32, ylabel string, tops ...[]float64) *implot.Plot {
 	// One probe slot per plot id, window-unique through the instance's id
@@ -45,9 +44,6 @@ func (inst *App) beginTimePlot(id string, height float32, ylabel string, tops ..
 			for _, v := range series {
 				top = max(top, v*1.08)
 			}
-		}
-		if top == 0 {
-			top = 1
 		}
 		p.IncludeY(top)
 	}

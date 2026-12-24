@@ -47,6 +47,25 @@ func (r Range) sanitize() Range {
 	return r
 }
 
+// fitted is the range an axis takes to show data between r's ends. Data of a
+// single value has no extent to fit to, and sanitize would show it at the
+// least size there is, with ticks of 1e-12: a zero gets the unit range, an
+// instant the second around it, any other value half of itself to each side.
+func (r Range) fitted(scale ScaleE) Range {
+	if c := r.Min + (r.Max-r.Min)/2; r.Size() <= minRangeSize*math.Abs(c) {
+		switch {
+		case scale == ScaleTime:
+			r = Range{c - 0.5, c + 0.5}
+		case c == 0:
+			r = Range{0, 1}
+		default:
+			half := math.Abs(c) / 2
+			r = Range{c - half, c + half}
+		}
+	}
+	return r.sanitize()
+}
+
 // minRangeSize is the least size of a visible range, for values beyond 1 as a
 // fraction of the value. A fixed size is below the spacing of float64 at
 // large values: 1e-12 is lost from 8192 on, and a Unix timestamp is 1.7e9.
