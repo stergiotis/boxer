@@ -1,6 +1,7 @@
 package treemap
 
 import (
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"math"
 	"testing"
 )
@@ -94,13 +95,17 @@ func TestPickTextColor_ThresholdMonotonic(t *testing.T) {
 
 func TestDeriveCellColors_TextSlotsPopulated(t *testing.T) {
 	// Black base: Fill is black → white text. DimFill is also near-black →
-	// white text. HoverFill is RGB(30,30,30) → still dark → white text.
+	// white text, and under the light theme a mid grey → black text. HoverFill is RGB(30,30,30) → still dark → white text.
 	cs := deriveCellColors(0x000000ff)
 	if cs.Text.Literal() != 0xffffffff {
 		t.Errorf("Text over black base: got %#08x, want 0xffffffff", cs.Text.Literal())
 	}
-	if cs.DimText.Literal() != 0xffffffff {
-		t.Errorf("DimText over half-black base: got %#08x, want 0xffffffff", cs.DimText.Literal())
+	wantDim := uint32(0xffffffff)
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		wantDim = 0x000000ff
+	}
+	if cs.DimText.Literal() != wantDim {
+		t.Errorf("DimText over the dimmed black base: got %#08x, want %#08x", cs.DimText.Literal(), wantDim)
 	}
 
 	// White base: Fill bright → black text. HoverFill clamps at 255 → still

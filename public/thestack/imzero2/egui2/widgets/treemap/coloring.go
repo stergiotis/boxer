@@ -2,6 +2,7 @@ package treemap
 
 import (
 	"fmt"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
@@ -37,7 +38,8 @@ type ColoringI interface {
 
 // deriveCellColors produces the full color set from a single base color
 // using the package's standard transformations (hover = +30 each channel,
-// dim = half brightness, border = -40 each channel, accent = base). Text
+// dim = half way to black, or under the light theme -30 and half way to
+// white, so that a dimmed cell recedes into the ground in both; border = -40 each channel, accent = base). Text
 // slots are WCAG-picked (black or white) per matching fill for readable
 // contrast on arbitrary palettes.
 //
@@ -53,6 +55,10 @@ func deriveCellColors(base uint32) CellColors {
 	a := uint8(base & 0xFF)
 	hr, hg, hb := clampHi(int(r)+30), clampHi(int(g)+30), clampHi(int(b)+30)
 	dr, dg, db := r/2, g/2, b/2
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		hr, hg, hb = clampLo(int(r)-30), clampLo(int(g)-30), clampLo(int(b)-30)
+		dr, dg, db = 255-(255-r)/2, 255-(255-g)/2, 255-(255-b)/2
+	}
 	br, bg, bb := clampLo(int(r)-40), clampLo(int(g)-40), clampLo(int(b)-40)
 	pack := func(rr, gg, bb uint8) (packed uint32) {
 		packed = uint32(rr)<<24 | uint32(gg)<<16 | uint32(bb)<<8 | uint32(a)
