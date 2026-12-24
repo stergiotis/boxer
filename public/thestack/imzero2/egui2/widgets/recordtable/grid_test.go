@@ -270,3 +270,29 @@ func TestRenderGridNoRowNumbers(t *testing.T) {
 	assert.NoError(t, frame(in).Err, "the reset menu renders on every resizable header")
 	assert.Equal(t, uint32(1), st.applyGen, "and the grid fits as usual")
 }
+
+// A column marked NoFit is declared on the fit frame as on every other one,
+// without the request to size it to its content.
+func TestRenderGridLeavesANoFitColumnAlone(t *testing.T) {
+	take, reset := egui2test.InstallRecording()
+	t.Cleanup(reset)
+	rec := sortRec(t, []string{"a", "b"}, []bool{false, false}, []int64{1, 2})
+	defer rec.Release()
+	var st State
+	in := Input{Ids: c.NewWidgetIdStack(), Record: rec, Columns: gridColumns()[:2], State: &st, Selected: -1, NoRowNumbers: true}
+	in.Columns[1].NoFit = true
+	columns := func() (declared []string) {
+		frame(in)
+		recording := take()
+		msgs, err := egui2test.FindOpcode(recording, c.FuncProcIdEtColumn)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		for _, m := range msgs {
+			declared = append(declared, string(m.Payload(recording)))
+		}
+		return
+	}
+	fit, after := columns(), columns()
+	assert.NotEqual(t, after[0], fit[0], "the first is fitted once")
+	assert.Equal(t, after[1], fit[1], "the second is not")
+}

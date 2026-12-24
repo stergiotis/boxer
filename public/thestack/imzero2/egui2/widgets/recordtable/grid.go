@@ -61,6 +61,11 @@ type Column struct {
 	// Width seeds the column before the fit frame and without an override;
 	// zero means [DefaultColumnWidth].
 	Width float32
+	// NoFit leaves the column at Width when the grid fits the others to their
+	// content: a column of free text under Input.WrapText, whose own width is
+	// that of its longest paragraph on one line. A changed Width is applied
+	// with the next fit (Input.Refit); a stored override wins over it.
+	NoFit bool
 	// WidthType discriminates the column's stored width (ADR-0151 §SD1): its
 	// identity is the Arrow field name (or Header for a computed column) and
 	// this, with Input.WidthView appended. Empty means the Arrow type's
@@ -515,7 +520,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 			RangeMinMax(floor, MaxColumnWidth)
 		// A column carrying an override sits the fit out, or every stored
 		// drag would be measured away.
-		if refit && resolved[lead+i] == seeds[lead+i] {
+		if refit && !in.Columns[i].NoFit && resolved[lead+i] == seeds[lead+i] {
 			col = col.AutoSizeThisFrame(true)
 		}
 		col.Send()
