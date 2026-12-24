@@ -699,6 +699,35 @@ on the commit before this change.
 
 `public/science/audio/track` moved to `public/hmi/audiotrack` (package `audiotrack`) and `public/science/audio/sink/pulsesink` moved to `public/keelson/runtime/audioout/pulsesink`, keeping `public/science/audio` focused on pure signal, container, peaks, and transport primitives. `Identity` moved from `peaks` to `pcm` (aliased in `peaks`) so `audio/decode` no longer imports `peaks`.
 
+### 2026-12-24 — annotations leave the samples alone, and the transport row is the widget's
+
+**Layers (SD8).** Region tints were painted over the waveform and the names of
+regions, markers and curves on top of it, staggered into rows, so in a track
+with many detections neither the samples nor the names could be read. The
+tints now lie under the samples. Names stand in rows of their own above the
+channels, one for markers and one for regions, and above a curve's strip; a row
+is there only while something in it has a name. A name runs on only as far as
+the next span with another name, neighbours of one name share it, and one
+without room is cut or left out. In its row each span has a tooltip and an
+accessible name with its bounds. Over the waveform the hover readout names what
+is under the pointer instead, since a tooltip there would cover the samples.
+During an edit the readout shows the bounds a release would set.
+
+Regions narrower than a pixel and next to each other are painted as one, so a
+long track with many detections costs what its pixels do.
+
+**Colours.** The unplayed samples take a neutral ink and the played ones the
+accent. They were two strengths of the accent, which the light theme hardly
+separates.
+
+**Transport (SD10).** The buttons and sliders were left to the host, and each
+host had drawn the same row by hand. `Player.RenderTransport` draws it, as a
+call of its own that a host may leave out: play and start, the clock,
+the zoom, and on request volume, speed and the wall-clock switch. Volume and
+speed read the sink's own values, so the row follows a change made elsewhere.
+What belongs to one host stays with it, such as where the recording comes from
+or the output device.
+
 ## References
 
 - [ADR-0003](./0003-h3-wasm-bridge.md) — the no-cgo stance and the wasm route for native libraries.

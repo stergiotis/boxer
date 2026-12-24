@@ -7,7 +7,8 @@ import (
 )
 
 // Layers are the host-owned annotations the player draws over and under the
-// waveform (ADR-0208 SD8): regions and markers on the waveform canvas, curves
+// waveform (ADR-0208 SD8): regions and markers on the waveform canvas, their
+// names in rows above the channels while any has one, curves
 // in strips of their own beneath the channels. Interval and point lanes
 // belong to [Lanes], the timeline stacked under the player.
 //
@@ -50,7 +51,8 @@ type Curve struct {
 	// Min and Max bound the strip's vertical scale; both zero means [0, 1].
 	Min, Max float32
 	Color    color.Color
-	// Height of the strip in pixels; zero is the default.
+	// Height of the strip in pixels, without the row its name is in; zero is
+	// the default.
 	Height float32
 }
 
@@ -95,6 +97,7 @@ var AllReadouts = []ReadoutE{ReadoutAuto, ReadoutRelative, ReadoutAbsolute}
 const (
 	defaultCurveHeight  float32 = 40
 	curveGap            float32 = 4
+	curveNameRow        float32 = 16
 	regionEdgeGrabPx    float32 = 6
 	markerGrabPx        float32 = 4
 	regionFillAlpha     uint8   = 0x48
@@ -148,9 +151,18 @@ func visiblePoints(frames []int64, fromFrame, toFrame int64) (lo, hi int) {
 // curvesHeight is the vertical room the curve strips take from the wave area.
 func curvesHeight(curves []Curve) (h float32) {
 	for i := range curves {
-		h += curveStripHeight(curves[i]) + curveGap
+		h += curveNameHeight(curves[i]) + curveStripHeight(curves[i]) + curveGap
 	}
 	return h
+}
+
+// curveNameHeight is the row over a strip that holds the curve's name and its
+// value under the pointer; a curve without a name has none.
+func curveNameHeight(cv Curve) (h float32) {
+	if cv.Label != "" {
+		return curveNameRow
+	}
+	return 0
 }
 
 func curveStripHeight(cv Curve) (h float32) {

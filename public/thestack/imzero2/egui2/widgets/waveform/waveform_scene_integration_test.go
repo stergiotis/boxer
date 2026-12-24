@@ -37,6 +37,11 @@ const (
 	burstEntry  = 0.17
 	// secPerPx is the zoom the scene pins, so pixel offsets are known durations.
 	secPerPx = 0.010
+	// Where the scene presses: an x inside the window and right of what a
+	// 300 px drag to the left needs, and a y in the channel bands, which
+	// start under two rows of names and are over 100 px high.
+	canvasPressX         = 500
+	canvasPressBelowHint = 100
 )
 
 func roundHalfEven(v float64) int { return int(math.RoundToEven(v)) }
@@ -62,8 +67,10 @@ const expandDemo = `
 {"do":"type","role":"text_input","text":"waveform","comment":"narrow the gallery to the demo"}
 {"do":"wait","contains":"waveform player","settleMs":400}
 {"do":"click","contains":"waveform player","comment":"expand the demo's section"}
-{"do":"wait","name":"10 ms/px","settleMs":600,"comment":"the demo body is up"}
-{"do":"scroll_into_view","name":"10 ms/px","settleMs":600}`
+{"do":"wait","name":"\ue3d0 Play","settleMs":600,"comment":"the demo body is up"}
+{"do":"click","contains":"Readings","comment":"the numbers the scene checks are in a fold"}
+{"do":"wait","name":"Zoom to 10 ms per pixel","settleMs":400}
+{"do":"scroll_into_view","name":"\ue3d0 Play","settleMs":600}`
 
 func TestSceneWaveformPlayer(t *testing.T) {
 	s := scenetest.Launch(t, scene.Spec{
@@ -75,23 +82,20 @@ func TestSceneWaveformPlayer(t *testing.T) {
 	scenetest.Run(t, s, expandDemo+`
 {"do":"wait","value":"position: 0:00.000 · paused","role":"label"}`)
 
-	// The canvas is the 220 px strip between the button row and the first
-	// readout line; their midpoint is inside it whatever the row heights are.
+	// The canvas is painter output with no node of its own: aim well inside
+	// it, a fixed way below the line under the transport row.
 	snap, err := s.Client.Tree(30 * time.Second)
 	require.NoError(t, err)
-	button, err := carrierclient.Resolve(snap, carrierclient.Locator{Name: "10 ms/px"})
+	hint, err := carrierclient.Resolve(snap, carrierclient.Locator{ValueContains: "Click to seek", Role: "label"})
 	require.NoError(t, err)
-	readout, err := carrierclient.Resolve(snap, carrierclient.Locator{Value: "position: 0:00.000 · paused", Role: "label"})
-	require.NoError(t, err)
-	bx, by := carrierclient.Center(button)
-	_, ry := carrierclient.Center(readout)
-	cxi, cyi := roundHalfEven(float64(bx)), roundHalfEven(float64(by+ry)/2)
+	_, hy := carrierclient.Center(hint)
+	cxi, cyi := canvasPressX, roundHalfEven(float64(hy))+canvasPressBelowHint
 	cx, cy := strconv.Itoa(cxi), strconv.Itoa(cyi)
 
 	// At 10 ms/px a 300 px drag is exactly 3.000 s; the pan is press-origin
 	// plus offset, so anything else means the drag path lost or doubled moves.
 	scenetest.Run(t, s, `
-{"do":"click","name":"10 ms/px"}
+{"do":"click","name":"Zoom to 10 ms per pixel"}
 {"do":"wait","valueContains":"· 10.000 ms/px","role":"label"}
 {"do":"hover","x":`+cx+`,"y":`+cy+`,"settleMs":300}
 {"do":"wait","valueContains":"hover: 0:0","role":"label","comment":"a time under the pointer, read back through R24"}
@@ -110,13 +114,13 @@ func TestSceneWaveformPlayer(t *testing.T) {
 	ex := strconv.Itoa(exi)
 
 	scenetest.Run(t, s, `
-{"do":"click","name":"edit regions"}
+{"do":"click","name":"Drag regions to edit them"}
 {"do":"drag","x":`+ex+`,"y":`+cy+`,"toX":`+strconv.Itoa(exi+200)+`,"toY":`+cy+`,"steps":16,"durationMs":320,"settleMs":400}
 {"do":"wait","valueContains":"edit: region","role":"label","comment":"an editable region under the press took the drag and reported the new bounds (SD8)"}
-{"do":"click","name":"edit regions","comment":"back to pan-by-drag"}
-{"do":"click","name":"wall clock"}
+{"do":"click","name":"Drag regions to edit them","comment":"back to pan-by-drag"}
+{"do":"click","name":"Wall clock"}
 {"do":"wait","valueContains":"position: 09:00:0","role":"label","comment":"the synthetic track has an epoch of 09:00:00 (SD9)"}
-{"do":"click","name":"wall clock"}
+{"do":"click","name":"Wall clock"}
 {"do":"wait","valueContains":"position: 0:0","role":"label"}
 {"do":"click","name":"\ue3d0 Play"}
 {"do":"wait","valueContains":"· playing","role":"label"}

@@ -3,6 +3,7 @@ package waveform
 import (
 	"math"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -16,16 +17,14 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/axisruler"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // Visuals are the colours and dimensions of the player. Colours are
 // literal (not retained) so a per-column colour array can carry them.
 type Visuals struct {
 	Background     color.Color
-	Wave           color.Color // unplayed samples
-	Progress       color.Color // played samples, up to the playhead
+	Wave           color.Color // unplayed samples: a neutral ink
+	Progress       color.Color // played samples, up to the playhead: the accent
 	Playhead       color.Color
 	Hover          color.Color // the hairline under the pointer
 	HoverText      color.Color
@@ -35,7 +34,7 @@ type Visuals struct {
 	Unbuilt color.Color
 	// Region, Marker and Curve are the default tints of the layers (SD8); a
 	// layer item with a colour of its own overrides them. CurveStrip is the
-	// strip background, LabelText the small labels on regions and strips.
+	// strip background, LabelText the names of regions, markers and curves.
 	Region        color.Color
 	Marker        color.Color
 	Curve         color.Color
@@ -51,8 +50,8 @@ type Visuals struct {
 func DefaultVisuals() (vis Visuals) {
 	vis = Visuals{
 		Background:     color.Hex(styletokens.NeutralBgPanel.AsHex()),
-		Wave:           color.Hex(styletokens.AccentDefault.AsHex()),
-		Progress:       color.Hex(styletokens.AccentStrong.AsHex()),
+		Wave:           midway(styletokens.NeutralTextDisabled, styletokens.NeutralTextSecondary),
+		Progress:       color.Hex(styletokens.AccentDefault.AsHex()),
 		Playhead:       color.Hex(styletokens.WarningDefault.AsHex()),
 		Hover:          color.Hex(styletokens.NeutralTextSecondary.AsHex()),
 		HoverText:      color.Hex(styletokens.NeutralTextPrimary.AsHex()),
@@ -62,13 +61,21 @@ func DefaultVisuals() (vis Visuals) {
 		Marker:         color.Hex(styletokens.InfoDefault.AsHex()),
 		Curve:          color.Hex(styletokens.WarningStrong.AsHex()),
 		CurveStrip:     color.Hex(styletokens.NeutralBgSurface.AsHex()),
-		LabelText:      color.Hex(styletokens.NeutralTextSecondary.AsHex()),
+		LabelText:      color.Hex(styletokens.NeutralTextPrimary.AsHex()),
 		Ruler:          axisruler.DefaultStyle(),
 		RulerHeight:    20,
 		ChannelGap:     2,
 		HoverFontSize:  11,
 	}
 	return vis
+}
+
+// midway is the colour halfway between two tokens. The unplayed waveform is
+// one: the disabled ink is too weak for a figure, the secondary one as strong
+// as the accent that marks what has been played.
+func midway(a, b styletokens.RGBA8) (col color.Color) {
+	mid := func(x, y uint8) uint8 { return uint8((uint16(x) + uint16(y)) / 2) }
+	return color.RGB(mid(a.R, b.R), mid(a.G, b.G), mid(a.B, b.B)) // designlint:ignore=L2 (the mean of two tokens, no colour of its own)
 }
 
 // Options configure a [Player]. The zero value is a usable player: split
@@ -140,20 +147,29 @@ type Player struct {
 	// the frame loop is kept hot until the window arrives.
 	windowWait bool
 
-	// Layers (SD8): host-owned; maxLen bounds the visible-region search and
-	// is recomputed when the Regions slice header changes or an edit ends.
+	// Layers (SD8): host-owned; the facts about a whole layer are recomputed
+	// when its slice header changes or an edit ends (refreshLayerFacts).
 	layers       *Layers
 	regionsPtr   *Region
 	regionsLen   int
-	maxRegionLen int64
+	maxRegionLen int64 // bounds the visible-region search
+	namedRegions bool
+	markersPtr   *Marker
+	markersLen   int
+	namedMarkers bool
 	hoverRegion  int
+	hoverMarker  int
 	events       Events
 	edit         regionEdit
 	readout      ReadoutE
 	curveXs      []float32
 	curveYs      []float32
-	labelXs      []float64 // scratch for label packing
-	labelIdx     []int
+	regionSpans  []span // scratch: what is visible this frame
+	markerSpans  []span
+	tags         []tag
+
+	transport     transport
+	transportInit bool
 
 	// Minimap drag state (SD10).
 	miniDragging bool
@@ -186,10 +202,9 @@ const (
 	defaultSeekStep         = 5 * time.Second
 	shiftSeekMul            = 6
 	keyZoomFactor           = 2.0
-	// Label layout: the padding a label keeps from its anchor, and the
-	// most rows labels stagger into before they are allowed to overlap.
-	labelPadPx   float32 = 3
-	maxLabelRows int32   = 3
+	// labelPadPx is the padding a name keeps from its anchor and its
+	// neighbour.
+	labelPadPx float32 = 3
 )
 
 // keyMask is what the player eats while focused (ADR-0177). Plus/minus are
@@ -228,8 +243,6 @@ func (inst *Player) SetLayers(l *Layers) { inst.layers = l }
 
 // Layers returns the annotations set by [Player.SetLayers].
 func (inst *Player) Layers() (l *Layers) { return inst.layers }
-
-// Events reports what the pointer did to the layers during the last frame.
 
 // SetReadout selects how frames are printed on the ruler and by
 // [Player.FormatOffset] (SD9).
@@ -381,11 +394,14 @@ func (inst *Player) frame(w, h float32) {
 
 	inst.hoverOk, inst.clickedOk = false, false
 	inst.events = Events{RegionClicked: -1, MarkerClicked: -1}
-	inst.hoverRegion = -1
-	inst.refreshRegionBound()
-	bandsH := inst.bandsHeight(waveH)
+	inst.hoverRegion, inst.hoverMarker = -1, -1
+	inst.refreshLayerFacts()
+	// The channel bands lie between the name rows and the curve strips.
+	top := inst.tagRowsHeight()
+	bandsH := inst.bandsHeight(waveH - top)
+	bottom := top + bandsH
 	if live {
-		inst.handleInput(cur, areaCur, areaOk, flags, wheel, ptr, frames, w, waveH, bandsH)
+		inst.handleInput(cur, areaCur, areaOk, flags, wheel, ptr, frames, w, waveH, bottom)
 	}
 	if !inst.opts.NoKeyboard {
 		inst.handleKeys(sm, frames, w)
@@ -398,18 +414,20 @@ func (inst *Player) frame(w, h float32) {
 	inst.windowWait = false
 
 	c.PaintClipPush(0, 0, w, h).Send()
-	inst.paintWave(w, bandsH, pos)
-	inst.paintRegions(w, bandsH)
-	inst.paintMarkers(w, bandsH)
-	inst.paintCurves(w, bandsH)
+	inst.layoutSpans(w)
+	inst.paintRegionFills(top, bottom)
+	inst.paintWave(w, top, bandsH, pos)
+	inst.paintAnnotations(w, top, bottom)
+	inst.paintCurves(w, bottom)
 	inst.paintRuler(w, waveH)
 	inst.paintPlayhead(pos, w, waveH)
-	inst.paintHover(w, waveH)
+	inst.paintHover(w, top, waveH)
 	c.PaintClipPop().Send()
 
 	// The drag-owning region last, so it wins the hit test over a canvas
 	// that senses click and hover only (ADR-0204 §SD6).
 	c.PaintSenseRegion(inst.ids.PrepareStr(areaKey), 0, 0, w, h).Send()
+	inst.emitHits(top)
 	c.PaintCanvas(inst.ids.PrepareStr(canvasKey), w, h).
 		Background(inst.vis.Background).
 		Sense(true, false, true).
@@ -425,7 +443,7 @@ func (inst *Player) frame(w, h float32) {
 }
 
 func (inst *Player) handleInput(cur, areaCur c.CanvasCursorValue, areaOk bool, flags c.ResponseFlagsE,
-	wheel c.CanvasWheelValue, ptr c.PointerValue, frames int64, w, waveH, bandsH float32) {
+	wheel c.CanvasWheelValue, ptr c.PointerValue, frames int64, w, waveH, bandsBottom float32) {
 	posX, posY, posOk := cur.PosX, cur.PosY, !isNaN32(cur.PosX) && !isNaN32(cur.PosY)
 	if ptr.Valid && !isNaN32(ptr.X) && !isNaN32(ptr.Y) && !isNaN32(cur.OriginX) && !isNaN32(cur.OriginY) {
 		posX, posY, posOk = ptr.X-cur.OriginX, ptr.Y-cur.OriginY, true
@@ -443,7 +461,7 @@ func (inst *Player) handleInput(cur, areaCur c.CanvasCursorValue, areaOk bool, f
 		}
 		// An editable region under the press takes the drag (SD8): its edge
 		// resizes, its body moves. Anything else pans.
-		if idx, edge, ok := hitRegion(regions, inst.maxRegionLen, inst.view, w, origin); ok && posY >= 0 && posY <= bandsH && regions[idx].Editable {
+		if idx, edge, ok := hitRegion(regions, inst.maxRegionLen, inst.view, w, origin); ok && posY >= 0 && posY <= bandsBottom && regions[idx].Editable {
 			r := regions[idx]
 			inst.edit = regionEdit{active: true, index: idx, edge: edge, originX: origin,
 				origFrom: r.FromFrame, origTo: r.ToFrame, from: r.FromFrame, to: r.ToFrame}
@@ -474,9 +492,12 @@ func (inst *Player) handleInput(cur, areaCur c.CanvasCursorValue, areaOk bool, f
 	if posOk && flags.HasContainsPointer() && posX >= 0 && posX <= w && posY >= 0 && posY <= waveH {
 		inst.hoverFrame = clampFrame(inst.view.FrameAtX(posX), frames)
 		inst.hoverOk = true
-		if posY <= bandsH {
+		if posY <= bandsBottom {
 			if idx, _, ok := hitRegion(regions, inst.maxRegionLen, inst.view, w, posX); ok {
 				inst.hoverRegion = idx
+			}
+			if inst.layers != nil {
+				inst.hoverMarker = hitMarker(inst.layers.Markers, inst.view, posX)
 			}
 		}
 	}
@@ -484,7 +505,7 @@ func (inst *Player) handleInput(cur, areaCur c.CanvasCursorValue, areaOk bool, f
 		f := clampFrame(inst.view.FrameAtX(posX), frames)
 		inst.SeekTo(f)
 		inst.clickedFrame, inst.clickedOk = f, true
-		if posY <= bandsH {
+		if posY <= bandsBottom {
 			if idx, _, ok := hitRegion(regions, inst.maxRegionLen, inst.view, w, posX); ok {
 				inst.events.RegionClicked = idx
 			}
@@ -567,7 +588,7 @@ func (inst *Player) focusKeys() {
 
 // ---- painting ------------------------------------------------------------
 
-func (inst *Player) paintWave(w, waveH float32, pos int64) {
+func (inst *Player) paintWave(w, y0, waveH float32, pos int64) {
 	format := inst.tr.Format()
 	channels := int(format.Channels)
 	if channels == 0 {
@@ -583,7 +604,7 @@ func (inst *Player) paintWave(w, waveH float32, pos int64) {
 		bandH, gap = waveH/float32(bands), 0
 	}
 	for b := 1; b < bands; b++ {
-		y := float32(b)*(bandH+gap) - gap/2
+		y := y0 + float32(b)*(bandH+gap) - gap/2
 		c.PaintLine(0, y, w, y, inst.vis.ChannelDivider, styletokens.StrokeHair).Send()
 	}
 
@@ -624,7 +645,7 @@ func (inst *Player) paintWave(w, waveH float32, pos int64) {
 		if inst.opts.OverlayChannels {
 			band = 0
 		}
-		top := float32(band) * (bandH + gap)
+		top := y0 + float32(band)*(bandH+gap)
 		yc := top + bandH/2
 		hh := bandH / 2
 
@@ -799,19 +820,17 @@ func (inst *Player) paintPlayhead(pos int64, w, waveH float32) {
 	c.PaintPolygonFilled([]float32{x0, x1, x}, []float32{0, 0, playheadCaretH}, col).Send()
 }
 
-func (inst *Player) paintHover(w, waveH float32) {
+func (inst *Player) paintHover(w, top, waveH float32) {
 	if !inst.hoverOk {
 		return
 	}
 	x := inst.view.FrameToX(float64(inst.hoverFrame))
 	c.PaintLine(x, 0, x, waveH, inst.vis.Hover, styletokens.StrokeHair).Send()
-	label := inst.formatFrame(inst.hoverFrame, inst.readoutStep())
-	anchorH := uint8(0) // left of the hairline
-	tx := x + 4
+	ax, tx := uint8(0), x+6
 	if x > w*0.8 {
-		anchorH, tx = 2, x-4 // right-anchored when near the right edge
+		ax, tx = 2, x-6 // ends at the hairline when near the right edge
 	}
-	c.PaintText(tx, playheadCaretH+2, anchorH, 0, label, inst.vis.HoverFontSize, inst.vis.HoverText).Send()
+	inst.paintChip(tx, top+2, ax, inst.hoverText(), inst.vis.HoverText)
 }
 
 // readoutStep is the precision a readout of one frame needs at the current
@@ -852,21 +871,6 @@ func (inst *Player) bandsHeight(waveH float32) (h float32) {
 		return waveH
 	}
 	return max(waveH-curvesHeight(inst.layers.Curves), 1)
-}
-
-// refreshRegionBound recomputes the longest-region bound when the host's
-// Regions slice changed identity or length, or an edit just ended.
-func (inst *Player) refreshRegionBound() {
-	if inst.layers == nil || len(inst.layers.Regions) == 0 {
-		inst.regionsPtr, inst.regionsLen, inst.maxRegionLen = nil, 0, 0
-		return
-	}
-	rs := inst.layers.Regions
-	if inst.regionsPtr == &rs[0] && inst.regionsLen == len(rs) {
-		return
-	}
-	inst.regionsPtr, inst.regionsLen = &rs[0], len(rs)
-	inst.maxRegionLen = maxRegionLen(rs)
 }
 
 // hitRegion finds the region under canvas x: an edge within regionEdgeGrabPx
@@ -940,116 +944,25 @@ func (inst *Player) regionBounds(i int, r Region) (from, to int64) {
 	return r.FromFrame, r.ToFrame
 }
 
-func (inst *Player) paintRegions(w, bandsH float32) {
-	if inst.layers == nil || len(inst.layers.Regions) == 0 {
-		return
-	}
-	regions := inst.layers.Regions
-	view := inst.view
-	from := int64(math.Floor(view.FromFrame))
-	to := int64(math.Ceil(view.ToFrame(w)))
-	lo, hi := visibleRegions(regions, inst.maxRegionLen, from, to)
-	inst.labelXs, inst.labelIdx = inst.labelXs[:0], inst.labelIdx[:0]
-	var widest float64
-	for i := lo; i < hi; i++ {
-		r := regions[i]
-		rf, rt := inst.regionBounds(i, r)
-		if rt <= from || rf >= to {
-			continue
-		}
-		col := r.Color
-		if col.Literal() == 0 {
-			col = inst.vis.Region
-		}
-		alpha := regionFillAlpha
-		if i == inst.hoverRegion || (inst.edit.active && inst.edit.index == i) {
-			alpha = regionHoverAlpha
-		}
-		x0 := max(view.FrameToX(float64(rf)), -1)
-		x1 := min(view.FrameToX(float64(rt)), w+1)
-		c.PaintRectFilled(x0, 0, x1, bandsH, 0, withAlpha(col, alpha)).Send()
-		stroke := styletokens.StrokeHair
-		if r.Editable {
-			stroke = styletokens.StrokeRegular
-		}
-		c.PaintLine(x0, 0, x0, bandsH, col, stroke).Send()
-		c.PaintLine(x1, 0, x1, bandsH, col, stroke).Send()
-		if r.Label != "" && x1-x0 > 12 {
-			lw := labelWidthPx(r.Label, inst.vis.HoverFontSize)
-			widest = max(widest, lw)
-			inst.labelXs = append(inst.labelXs, float64(max(x0, 0)+labelPadPx)+lw/2)
-			inst.labelIdx = append(inst.labelIdx, i)
-		}
-	}
-	// Labels stagger into rows so adjoining regions never print over each
-	// other — the timeline's flag packing (ADR-0043), with the widest visible
-	// label as the flag width so no two labels in a row can touch.
-	lineH := inst.vis.HoverFontSize + 3
-	maxRows := max(int32(bandsH/lineH), 1)
-	rows, _ := layout.PackFlagRows(inst.labelXs, widest, min(maxRows, maxLabelRows))
-	for k, i := range inst.labelIdx {
-		x := float32(inst.labelXs[k]) - float32(labelWidthPx(regions[i].Label, inst.vis.HoverFontSize)/2)
-		y := 2 + float32(rows[k])*lineH
-		c.PaintText(x, y, 0, 0, regions[i].Label, inst.vis.HoverFontSize, inst.vis.LabelText).Send()
-	}
-}
-
-// labelWidthPx is a label's width in the proportional face it is drawn in
-// (package textmetrics), with its padding on both sides.
-func labelWidthPx(label string, fontSize float32) (w float64) {
-	return float64(textmetrics.Width(label, textmetrics.Proportional(fontSize))) + 2*float64(labelPadPx)
-}
-
-func (inst *Player) paintMarkers(w, bandsH float32) {
-	if inst.layers == nil || len(inst.layers.Markers) == 0 {
-		return
-	}
-	markers := inst.layers.Markers
-	view := inst.view
-	from := int64(math.Floor(view.FromFrame))
-	to := int64(math.Ceil(view.ToFrame(w)))
-	lo, hi := visibleMarkers(markers, from, to)
-	inst.labelXs, inst.labelIdx = inst.labelXs[:0], inst.labelIdx[:0]
-	var widest float64
-	for i := lo; i < hi; i++ {
-		m := markers[i]
-		col := m.Color
-		if col.Literal() == 0 {
-			col = inst.vis.Marker
-		}
-		x := view.FrameToX(float64(m.Frame))
-		c.PaintDashedLine(x, 0, x, bandsH, 4, 3, col, styletokens.StrokeRegular).Send()
-		if m.Label != "" {
-			lw := labelWidthPx(m.Label, inst.vis.HoverFontSize)
-			widest = max(widest, lw)
-			inst.labelXs = append(inst.labelXs, float64(x+labelPadPx)+lw/2)
-			inst.labelIdx = append(inst.labelIdx, i)
-		}
-	}
-	lineH := inst.vis.HoverFontSize + 3
-	maxRows := max(int32(bandsH/lineH), 1)
-	rows, _ := layout.PackFlagRows(inst.labelXs, widest, min(maxRows, maxLabelRows))
-	for k, i := range inst.labelIdx {
-		m := markers[i]
-		col := m.Color
-		if col.Literal() == 0 {
-			col = inst.vis.Marker
-		}
-		x := float32(inst.labelXs[k]) - float32(labelWidthPx(m.Label, inst.vis.HoverFontSize)/2)
-		y := bandsH - 2 - float32(rows[k])*lineH
-		c.PaintText(x, y, 0, 2, m.Label, inst.vis.HoverFontSize, col).Send()
-	}
-}
-
-func (inst *Player) paintCurves(w, bandsH float32) {
+func (inst *Player) paintCurves(w, y0 float32) {
 	if inst.layers == nil || len(inst.layers.Curves) == 0 {
 		return
 	}
 	view := inst.view
 	from := int64(math.Floor(view.FromFrame))
 	to := int64(math.Ceil(view.ToFrame(w)))
-	top := bandsH + curveGap
+	top := y0 + curveGap
 	for _, cv := range inst.layers.Curves {
+		if cv.Label != "" {
+			name := cv.Label
+			if inst.hoverOk {
+				if v, ok := curveValueAt(cv, inst.hoverFrame); ok {
+					name += " · " + strconv.FormatFloat(float64(v), 'g', 3, 32)
+				}
+			}
+			c.PaintText(labelPadPx, top+curveNameRow/2, 0, 1, name, inst.vis.HoverFontSize, inst.vis.LabelText).Send()
+			top += curveNameRow
+		}
 		h := curveStripHeight(cv)
 		bottom := top + h
 		c.PaintRectFilled(0, top, w, bottom, 0, inst.vis.CurveStrip).Send()
@@ -1084,9 +997,6 @@ func (inst *Player) paintCurves(w, bandsH float32) {
 				col = inst.vis.Curve
 			}
 			c.PaintPolyline(xs, ys, col, styletokens.StrokeRegular).Send()
-		}
-		if cv.Label != "" {
-			c.PaintText(3, top+2, 0, 0, cv.Label, inst.vis.HoverFontSize, inst.vis.LabelText).Send()
 		}
 		top = bottom + curveGap
 	}
