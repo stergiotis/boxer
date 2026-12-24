@@ -57,7 +57,7 @@ const (
 // passesTabState is the Passes tab's render-thread state (slice-6 D2: state
 // lives on PlayApp).
 type passesTabState struct {
-	key      string // catalog fingerprint the cached layout was built for
+	key      string // catalog fingerprint and width the cached layout was built for
 	rows     []passreg.CatalogRow
 	layout   *pipelineview.Layout
 	err      error
@@ -65,6 +65,13 @@ type passesTabState struct {
 }
 
 func passStageID(name string) string { return passesStagePrefix + name }
+
+// passesScrollBottom is ScrollToCursor's code for the bottom edge.
+const passesScrollBottom uint8 = 2
+
+// passesFallbackWidth is the pane width the schematic is laid out for until
+// the probe has answered.
+const passesFallbackWidth float32 = 560
 
 // passesWeak is this tab's caption text, matching the Diagnostics pane's
 // diagWeak rather than sharing it: the two tabs are free to diverge. Section
@@ -372,14 +379,14 @@ func (inst *PlayApp) renderPassesOutcomes(trace []passreg.ApplyObservation, trac
 	if !traced {
 		msg := "Type SQL in the Editor tab to see what these passes do to it."
 		if inst.rewriteTracePending() {
-			msg = "measuring this buffer's rewrite…"
+			msg = "Measuring this buffer's rewrite…"
 		}
 		for rt := range c.RichTextLabel(msg) {
 			rt.Small().Weak()
 		}
 		return
 	}
-	for rt := range c.RichTextLabel("on the statement that would run: " + rewriteOutcomeSummary(trace)) {
+	for rt := range c.RichTextLabel("On the statement Run would send: " + rewriteOutcomeSummary(trace)) {
 		rt.Small().Weak()
 	}
 	for _, o := range skippedRewrites(trace) {
@@ -395,8 +402,6 @@ func (inst *PlayApp) renderPassesOutcomes(trace []passreg.ApplyObservation, trac
 
 // renderPassesTab draws the Passes tab body (inside the dock's scroll host).
 func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
-	ids := inst.ids
-	sm := c.CurrentApplicationState.StateManager
 	reg := passreg.Default
 	if inst.client != nil {
 		reg = inst.client.PassRegistry()
@@ -419,11 +424,20 @@ func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
 	if inst.client != nil {
 		sinkURL = inst.client.URL()
 	}
+	// The spine is laid out for the pane it is in and wraps into rows there,
+	// so the names stay at reading size however many passes there are.
+	paneW, _, ok := c.CapturePaneSize(passesVizIDSalt ^ inst.vizSeed ^ 0x1)
+	if !ok || paneW < 1 {
+		paneW = passesFallbackWidth
+	}
+	paneW = max(float32(int(paneW)), 200)
 	st := &inst.passesTab
-	if key := passesCatalogKey(rows, sinkURL); key != st.key || (st.layout == nil && st.err == nil) {
+	if key := fmt.Sprintf("%.0f;%s", paneW, passesCatalogKey(rows, sinkURL)); key != st.key || (st.layout == nil && st.err == nil) {
 		st.key = key
 		st.rows = rows
-		st.layout, st.err = pipelineview.Compute(passesPipeline(rows, sinkURL), pipelineview.LayoutOpts{FontSize: 13})
+		st.layout, st.err = pipelineview.Compute(passesPipeline(rows, sinkURL), pipelineview.LayoutOpts{
+			FontSize: 13, MeasureText: pview.MeasureText, MaxWidth: float64(paneW),
+		})
 	}
 	if st.err != nil {
 		for rt := range c.RichTextLabel("pass pipeline unavailable: " + truncateRunes(firstLine(st.err.Error()), 100)) {
@@ -434,32 +448,6 @@ func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
 	if st.layout == nil {
 		return
 	}
-
-	// Pane-width probe: the separator spans the full pane width, so the
-	// captureUiRect snapshot right after it reports it (min_rect is the
-	// placed-widget bbox — a probe with nothing placed reads degenerate,
-	// which is why the separator comes first). Seq-keyed r21 slot, so it
-	// contends with nobody — unlike CaptureAvailableSize, whose one register
-	// the frame's last capture wins. (captureUiAvailableRect is the same slot
-	// without the separator, and carries the pane HEIGHT too.)
-	// One-frame lag; first frame falls back to a conservative width.
-	c.Separator().Horizontal().Send()
-	probeSeq := passesVizIDSalt ^ inst.vizSeed ^ 0x1
-	c.CaptureUiRect(probeSeq)
-	paneW := float32(700)
-	if r, ok := sm.GetUiRect(probeSeq); ok && r.MaxX > r.MinX {
-		paneW = r.MaxX - r.MinX
-	}
-
-	// Width fills the pane (clamped sane); height from the layout's aspect,
-	// clamped — the drawing then fits inside without horizontal clipping.
-	lw, lh := st.layout.Width, st.layout.Height
-	if lw <= 0 || lh <= 0 {
-		return
-	}
-	w := min(max(paneW-12, 320), 1400)
-	hRatio := float32(lh / lw)
-	h := min(max(w*hRatio, 120), 340)
 
 	lateBound := make(map[string]bool, len(st.rows))
 	for _, r := range st.rows {
@@ -477,14 +465,24 @@ func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
 	if st.selected != "" {
 		selectedID = passStageID(st.selected)
 	}
+	passesWeak(passesIntro(len(st.rows)))
+	_, h := pview.Size(st.layout, paneW)
+	reveal := false
 	res := pview.Render(passesVizIDSalt+inst.vizSeed, st.layout, pview.RenderOpts{
-		CanvasW: w,
-		CanvasH: h,
-		NodeFill: func(id string) (col color.Color, ok bool) {
-			// Selection wins over outcome: the user asked for this one.
-			if id == selectedID {
-				return color.Hex(styletokens.AccentDefault.AsHex()), true
+		CanvasW:   paneW,
+		CanvasH:   h,
+		Selected:  selectedID,
+		Focusable: true,
+		NodeTooltip: func(id string) (text string) {
+			if o, has := outcome[id]; has {
+				text = "on this buffer: " + rewriteOutcomeText(o) + " · " + formatCostDur(o.Dur)
 			}
+			if lateBound[id] {
+				text = strings.TrimPrefix(text+"\n"+passesLateBoundText, "\n")
+			}
+			return
+		},
+		NodeFill: func(id string) (col color.Color, ok bool) {
 			if o, has := outcome[id]; has {
 				switch {
 				case o.Outcome == passreg.ApplyOutcomeSkipped:
@@ -507,13 +505,9 @@ func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
 			return
 		},
 		NodeText: func(id string) (col color.Color, ok bool) {
-			if id == selectedID {
-				return color.Hex(styletokens.NeutralBgExtreme.AsHex()), true
-			}
 			if o, has := outcome[id]; has && (o.Outcome == passreg.ApplyOutcomeSkipped || isSlowRewriteUnit(o)) {
 				// ErrorDefault and WarningDefault are light tints, so their
-				// labels need dark text for the same reason the accent
-				// selection fill does.
+				// labels need the ink that reads on a fill.
 				return color.Hex(styletokens.NeutralBgExtreme.AsHex()), true
 			}
 			return
@@ -524,37 +518,91 @@ func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
 			st.selected = ""
 		} else {
 			st.selected = name
+			reveal = true
 		}
+	} else if res.BackgroundClicked {
+		st.selected = ""
 	}
 
-	lateCount := 0
-	for _, r := range st.rows {
-		if r.LateBound {
-			lateCount++
-		}
-	}
-	// Counted over the drawn stages, not over the whole trace: play's own
-	// rewrite steps carry costs too but have no box on the spine, so counting
-	// them here would promise an amber node the reader cannot find.
-	slowCount := 0
-	for _, r := range st.rows {
-		if isSlowRewriteUnit(outcome[passStageID(r.Name)]) {
-			slowCount++
-		}
-	}
-	status := fmt.Sprintf("%d pass(es) at pre-execute, in apply order (ADR-0108)", len(st.rows))
-	if lateCount > 0 {
-		status += fmt.Sprintf(" · %d late-bound (recessed)", lateCount)
-	}
-	if slowCount > 0 {
-		status += fmt.Sprintf(" · %d over %s (amber)", slowCount, formatCostDur(rewriteCostStepWarn))
-	}
-	for rt := range c.RichTextLabel(status + " · click a pass for details") {
-		rt.Small().Weak()
-	}
+	inst.renderPassesKey(outcome)
+	inst.renderPassesDetail(reg, outcome, reveal)
 	inst.renderPassesOutcomes(trace, traced)
 	inst.renderPassesCost(elapsed, summary)
+}
 
+// passesLateBoundText is what a recessed pass is, in the tooltip, the key and
+// the detail.
+const passesLateBoundText = "late-bound: built for this client's connection, so it may not apply to another"
+
+// passesIntro is the line over the schematic: how many, in which order, and
+// what a click does.
+func passesIntro(n int) string {
+	noun := "passes, applied in this order"
+	if n == 1 {
+		noun = "pass, applied"
+	}
+	return fmt.Sprintf("%d %s before a statement is sent. Click one to read what it does.", n, noun)
+}
+
+// passesKeyEntry is one state of the schematic's key.
+type passesKeyEntry struct {
+	key  string
+	tone badge.ToneE
+	text string
+	tip  string
+}
+
+// passesKeyEntries says what the fills on the schematic stand for, counted
+// over the drawn stages and not over the whole trace: play's own rewrite
+// steps have outcomes too and no box, so counting them here would promise a
+// coloured stage the reader cannot find. A state no stage is in has no entry.
+func passesKeyEntries(rows []passreg.CatalogRow, outcome map[string]passreg.ApplyObservation) (entries []passesKeyEntry) {
+	var skipped, slow, changed, late int
+	for _, r := range rows {
+		// The same order of precedence as the fill's.
+		o, has := outcome[passStageID(r.Name)]
+		switch {
+		case has && o.Outcome == passreg.ApplyOutcomeSkipped:
+			skipped++
+		case has && isSlowRewriteUnit(o):
+			slow++
+		case has && o.Outcome == passreg.ApplyOutcomeApplied && o.Changed:
+			changed++
+		case r.LateBound:
+			late++
+		}
+	}
+	add := func(n int, key string, tone badge.ToneE, text string, tip string) {
+		if n > 0 {
+			entries = append(entries, passesKeyEntry{key: key, tone: tone, text: fmt.Sprintf("%d %s", n, text), tip: tip})
+		}
+	}
+	add(skipped, "skipped", badge.ToneError, "skipped", "It failed, and the statement ships without its rewrite.")
+	add(slow, "slow", badge.ToneWarning, "over "+formatCostDur(rewriteCostStepWarn), "It took longer than this to rewrite the statement.")
+	add(changed, "changed", badge.ToneSuccess, "changed the statement", "It rewrote this buffer's statement.")
+	add(late, "late", badge.ToneNeutral, "late-bound", "Late-bound: built for this client's connection, so it may not apply to another.")
+	return
+}
+
+func (inst *PlayApp) renderPassesKey(outcome map[string]passreg.ApplyObservation) {
+	entries := passesKeyEntries(inst.passesTab.rows, outcome)
+	if len(entries) == 0 {
+		return
+	}
+	for range c.IdScope(inst.ids.PrepareStr("passesKey")) {
+		for range c.HorizontalWrapped().KeepIter() {
+			for _, e := range entries {
+				badge.New(inst.ids.PrepareStr(e.key), e.text).Tone(e.tone).Size(badge.SizeSm).Tooltip(e.tip).Send()
+			}
+		}
+	}
+}
+
+// renderPassesDetail is the selected pass, directly under the schematic it
+// was selected in: what it does, what it did to this buffer, then its
+// catalog row. reveal brings it in from under the fold.
+func (inst *PlayApp) renderPassesDetail(reg *passreg.Registry, outcome map[string]passreg.ApplyObservation, reveal bool) {
+	st := &inst.passesTab
 	if st.selected == "" {
 		return
 	}
@@ -569,38 +617,33 @@ func (inst *PlayApp) renderPassesTab(elapsed time.Duration, summary Summary) {
 		st.selected = ""
 		return
 	}
-	c.Separator().Horizontal().Send()
-	for range c.IdScope(ids.PrepareStr("passesDetail")) {
-		for rt := range c.RichTextLabel(row.Name) {
-			rt.Strong()
-		}
+	for range c.IdScope(inst.ids.PrepareStr("passesDetail")) {
+		sectionhead.New(row.Name).Send()
 		if row.Description != "" {
-			c.Label(row.Description).Send()
+			c.Label(row.Description).Wrap().Send()
 		}
-		kind := "concrete entry"
+		o, has := outcome[passStageID(row.Name)]
+		if has {
+			c.Label("On this buffer: " + rewriteOutcomeText(o) + " · " + formatCostDur(o.Dur)).Wrap().Send()
+			if o.Err != nil {
+				c.Label(o.Err.Error()).Wrap().Selectable(true).Send()
+			}
+		}
 		if row.LateBound {
-			kind = "late-bound factory (realised per client binding, ADR-0116 §SD6)"
+			passesWeak(passesLateBoundText)
 		}
-		for rt := range c.RichTextLabel(fmt.Sprintf("order %d · %s · %s", row.Order, row.Stage.String(), kind)) {
-			rt.Small().Weak()
-		}
-		for rt := range c.RichTextLabel(passPropsText(row.Properties)) {
-			rt.Small().Weak()
-		}
+		passesWeak(fmt.Sprintf("order %d · %s", row.Order, passPropsText(row.Properties)))
 		if row.Provenance != "" {
 			for rt := range c.RichTextLabel(row.Provenance) {
 				rt.Small().Monospace()
 			}
 		}
-		o, has := outcome[passStageID(row.Name)]
-		if has {
-			for rt := range c.RichTextLabel("on this buffer: " + rewriteOutcomeText(o) +
-				" · " + formatCostDur(o.Dur)) {
-				rt.Small().Weak()
-			}
-			if o.Err != nil {
-				c.Label(o.Err.Error()).Wrap().Selectable(true).Send()
-			}
+		if reveal {
+			// The schematic can be taller than the pane, so the answer to a
+			// click is scrolled to, once, with as much of the schematic
+			// above it as fits. What the pass is made of can be long and
+			// stays below.
+			c.ScrollToCursor(passesScrollBottom)
 		}
 		inst.renderPassInternals(reg, *row, o, has)
 	}

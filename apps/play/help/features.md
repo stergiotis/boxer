@@ -1638,20 +1638,24 @@ before it is set; `get_diagnostics` reads the buffer as it stands.
 ### Passes
 
 The pre-execute rewrite pipeline (ADR-0108, ADR-0119) over the statement Run
-would ship, drawn as a spine of passes in the order they apply. It is the same
+would ship, drawn as a line of passes in the order they apply; in a pane too
+narrow for one line it goes on in the next row. It is the same
 catalog a query can read as `keelson('sql_passes')`. Most of the client macros
 the Vocabulary lists are here: `descriptiveStatistics`, `docsearch`, the
 `LW_ID_*`, `LW_COMPONENT*`, `LW_GET*` and constructor families, `gloss()`, the
-lading snapshot functions, and leeway column-name resolution. Passes bound late
-to this client are drawn recessed.
+lading snapshot functions, and leeway column-name resolution. Late-bound passes,
+which are built for this client's connection, are drawn on a darker fill.
 
 Each pass is coloured by what it did to **this buffer**: rewrote it, left it
 alone, failed and was **skipped** (the statement ships without that rewrite,
 and Run is not blocked), or **declined** because the client's binding does not
-support it. A pass that took over 100 ms is amber. The line under the canvas
-counts each outcome and names every skipped or declined pass with the first line
-of its error, and Diagnostics has the full text. Clicking a pass shows its
-description, properties, provenance and outcome on this buffer. A **rewrite
+support it. A pass that took over 100 ms is amber. The badges under the canvas
+name the colours that are in it and count their passes. Pointing at a pass
+shows what comes before and after it and what it did to this buffer; clicking
+one shows its description, properties, provenance and outcome under the
+canvas, and clicking it again, or beside it, closes that. A line below counts
+each outcome and names every skipped or declined pass with the first line
+of its error, and Diagnostics has the full text. A **rewrite
 cost** section breaks the last Run into compile, server and transfer time and
 the rewrite into its passes. Play's own steps (parameter extraction, SQL-valued
 parameter splicing, the **Show conditions as columns** rewrite, appending `FORMAT`) appear in

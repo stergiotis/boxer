@@ -17,7 +17,7 @@ scene:
 
 # passes
 
-Passes — the nanopass pre-execute sequence: each rewrite that ran on the buffer, in order, with the ones that were skipped marked
+Passes — the nanopass pre-execute sequence: each rewrite that ran on the buffer, in order, with the ones that were skipped marked. Clicking one shows what it does under the schematic.
 
 ```sql
 SELECT `id:id`, `symbol:*`
@@ -30,4 +30,7 @@ ORDER BY `id:id`
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":1800}
 {"do":"capture","text":"12_passes"}
+{"do":"click","name":"CanonicalizeFull","pointer":true}
+{"do":"wait","valueContains":"On this buffer:","role":"label"}
+{"do":"capture","text":"12_passes_selected"}
 ```

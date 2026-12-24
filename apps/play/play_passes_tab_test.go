@@ -1,6 +1,7 @@
 package play
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,5 +170,32 @@ func TestEntryPassForRow(t *testing.T) {
 	}
 	if _, ok := entryPassForRow(reg, passreg.CatalogRow{Stage: passreg.StagePreExecute, Name: "ghost"}); ok {
 		t.Fatal("unknown row must not resolve")
+	}
+}
+
+// The key counts drawn stages, one state each and in the fill's order of
+// precedence, and names no state that is not on the schematic.
+func TestPassesKeyEntriesCountDrawnStages(t *testing.T) {
+	rows := []passreg.CatalogRow{{Name: "a"}, {Name: "b", LateBound: true}, {Name: "c", LateBound: true}, {Name: "d"}, {Name: "e"}}
+	outcome := map[string]passreg.ApplyObservation{
+		passStageID("a"): {Outcome: passreg.ApplyOutcomeApplied, Changed: true},
+		passStageID("b"): {Outcome: passreg.ApplyOutcomeSkipped},
+		passStageID("c"): {Outcome: passreg.ApplyOutcomeApplied},
+		passStageID("d"): {Outcome: passreg.ApplyOutcomeApplied, Changed: true, Dur: rewriteCostStepWarn},
+		// Play's own step: it has an outcome and no stage.
+		passStageID("param-splice"): {Outcome: passreg.ApplyOutcomeSkipped},
+	}
+	texts := func(entries []passesKeyEntry) (out []string) {
+		for _, e := range entries {
+			out = append(out, e.text)
+		}
+		return
+	}
+	want := []string{"1 skipped", "1 over 100ms", "1 changed the statement", "1 late-bound"}
+	if got := texts(passesKeyEntries(rows, outcome)); !slices.Equal(got, want) {
+		t.Fatalf("key = %q, want %q", got, want)
+	}
+	if got := passesKeyEntries(rows[:1], nil); len(got) != 0 {
+		t.Fatalf("nothing measured, nothing to explain: %v", got)
 	}
 }
