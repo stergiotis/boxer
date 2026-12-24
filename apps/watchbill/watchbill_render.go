@@ -67,6 +67,11 @@ func (inst *App) render() {
 	} else {
 		panel = panel.DefaultSize(width)
 	}
+	if bodyOK {
+		// A drag stops where the kept width is clamped, so the job pane keeps
+		// the room its tabs and its trail need.
+		panel = panel.MaxSize(clampSplit(bodyW, bodyW))
+	}
 	for range panel.KeepIter() {
 		c.CaptureUiAvailableRect(c.ProbeSeq(string(manifest.Id), "list"))
 		// A panel takes the width of what it holds; without this a line of

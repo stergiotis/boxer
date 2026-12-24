@@ -225,9 +225,10 @@ func (inst *App) renderNoJobs(snap snapshot) {
 
 // --- the trail -------------------------------------------------------------
 
-// The selected job's trail is a grid over the same shape (D1): one string
-// record, built when the trail lands, with the attempt as a number so its
-// header sorts as one. A click on a row unfolds its error under the grid.
+// The selected job's trail is a grid over the same shape (D1): one record,
+// built when the trail lands, with the attempt as a number so its header sorts
+// as one. The columns are those the pane has room for (trailWidths); a click on
+// a row opens what the change says, whole, under the grid.
 
 // trailColumn is one trail column: its header, hover and width, and how a
 // transition's cell reads.
@@ -242,13 +243,63 @@ type trailColumn struct {
 	full func(e eventRow) string
 }
 
+// The trail's columns by index.
+const (
+	trailAt = iota
+	trailState
+	trailAttempt
+	trailNote
+	trailRun
+)
+
 var trailColumns = []trailColumn{
-	{header: "at", hover: "when the change was recorded, UTC", width: 150, text: func(e eventRow) string { return trailTime(e.At) }, full: func(e eventRow) string { return e.At }},
-	{header: "state", hover: "the state the job entered", width: 96, text: func(e eventRow) string { return e.State }},
-	{header: "attempt", hover: "the attempt the change belongs to", width: 72, numeric: true, text: func(e eventRow) string { return fmt.Sprint(e.Attempt) }},
-	{header: "note", hover: "what the requester or the worker said", width: 220, text: func(e eventRow) string { return e.Note }, full: func(e eventRow) string { return e.Note }},
-	{header: "error", hover: "the attempt's error, first line; click the row to read it whole", width: 300, text: func(e eventRow) string { return firstLine(e.Error) }, full: func(e eventRow) string { return e.Error }},
-	{header: "worker run", hover: "the run that recorded it", width: 130, text: func(e eventRow) string { return short(e.WorkerRun) }},
+	trailAt:      {header: "at", hover: "when the change was recorded, UTC", width: 164, text: func(e eventRow) string { return trailTime(e.At) }, full: func(e eventRow) string { return e.At }},
+	trailState:   {header: "state", hover: "the state the job entered", width: 88, text: func(e eventRow) string { return e.State }},
+	trailAttempt: {header: "attempt", hover: "the attempt the change belongs to", width: 88, numeric: true, text: func(e eventRow) string { return fmt.Sprint(e.Attempt) }},
+	trailNote:    {header: "note", hover: "the attempt's error, first line, or else what the requester or the worker said; click the row to read all of it", text: trailSaid, full: trailSaidWhole},
+	trailRun:     {header: "worker run", hover: "the run that recorded it", width: 130, text: func(e eventRow) string { return short(e.WorkerRun) }},
+}
+
+// trailSaid is what a change says in one line: its error before its note,
+// which for a failed attempt only says when the next one is due.
+func trailSaid(e eventRow) string {
+	if e.Error != "" {
+		return firstLine(e.Error)
+	}
+	return e.Note
+}
+
+func trailSaidWhole(e eventRow) string {
+	if e.Error != "" && e.Note != "" {
+		return e.Error + "\n" + e.Note
+	}
+	return e.Error + e.Note
+}
+
+const (
+	// trailMargin is what the grid takes beside its columns.
+	trailMargin = 14
+	// trailNoteMin is the narrowest note worth a column, and trailNoteRoomy
+	// what the note keeps before the worker run gets one.
+	trailNoteMin   = 140
+	trailNoteRoomy = 240
+)
+
+// trailWidths lays the columns out in a pane of the given width, 0 for a
+// column the pane has no room for. The first three are always there; the note
+// takes what they leave.
+func trailWidths(pane float32) (w [5]float32) {
+	w[trailAt], w[trailState], w[trailAttempt] = trailColumns[trailAt].width, trailColumns[trailState].width, trailColumns[trailAttempt].width
+	rest := pane - trailMargin - w[trailAt] - w[trailState] - w[trailAttempt]
+	if rest < trailNoteMin {
+		return
+	}
+	if run := trailColumns[trailRun].width; rest-run >= trailNoteRoomy {
+		w[trailRun] = run
+		rest -= run
+	}
+	w[trailNote] = rest
+	return
 }
 
 // trailSchema is one field per trail column, the attempt an Int64.
@@ -317,24 +368,27 @@ func (inst *App) trailRecordFor(key trailRecKey, events *eventCols) (rec arrow.R
 	return inst.trailRec
 }
 
-// trailGridColumns lays the trail columns out, the state cell toned as its
-// badge is.
-func trailGridColumns(events *eventCols) (cols []recordtable.Column) {
+// trailGridColumns lays out the trail columns that have a width, the state
+// cell toned as its badge is.
+func trailGridColumns(events *eventCols, widths [5]float32) (cols []recordtable.Column) {
 	cols = make([]recordtable.Column, 0, len(trailColumns))
 	for i, col := range trailColumns {
+		if widths[i] == 0 {
+			continue
+		}
 		typ := "text"
 		if col.numeric {
 			typ = "number"
 		}
 		cols = append(cols, recordtable.Column{
-			Arrow: i, Header: col.header, Hover: col.hover, Width: col.width, WidthType: typ,
+			Arrow: i, Header: col.header, Hover: col.hover, Width: widths[i], NoFit: true, WidthType: typ,
 			Cell: func(row int64) (cell recordtable.Cell) {
 				e := events.Row(int(row))
 				cell = recordtable.Cell{Text: col.text(e), LeftAlign: !col.numeric}
 				if col.full != nil {
 					cell.Hover = col.full(e)
 				}
-				if col.header == "state" {
+				if i == trailState {
 					cell.Tone, cell.Toned = stateTone(watchbillstore.Job{State: e.State})
 				}
 				return
@@ -347,21 +401,28 @@ func trailGridColumns(events *eventCols) (cols []recordtable.Column) {
 // trailTableTag scopes the trail's stored widths and its grid.
 const trailTableTag = "trail"
 
-// renderTrailGrid draws the trail and, at the foot of the pane, the clicked
-// row's error in full.
+// renderTrailGrid draws the trail and, at the foot of the pane, what the
+// clicked row says.
 func (inst *App) renderTrailGrid(snap snapshot) {
 	events := &snap.events
-	if inst.shownEvent >= 0 && inst.shownEvent < events.Len() && events.Error[inst.shownEvent] != "" {
-		for range c.PanelBottomInside(inst.ids.PrepareStr("trail-error")).Resizable(true).DefaultSize(trailErrorHeight).KeepIter() {
-			for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-				c.LabelAtoms(c.Atoms().BeginRichText(events.Error[inst.shownEvent]).Monospace().End().Keep()).Wrap().Selectable(true).Send()
-			}
-		}
+	// Before the foot takes its share. The first frame of a tab brought to the
+	// front has no answer and keeps the last one.
+	refit := false
+	if pane, _, ok := c.CapturePaneSize(c.ProbeSeq(string(manifest.Id), trailTableTag)); !ok {
+		c.RequestRepaint()
+	} else if refit = pane-inst.trailPane > 1 || inst.trailPane-pane > 1; refit {
+		inst.trailPane = pane
+	}
+	widths := trailWidths(inst.trailPane)
+	if inst.shownEvent >= 0 && inst.shownEvent < events.Len() {
+		inst.renderTrailFoot(events.Row(inst.shownEvent))
+	} else if widths[trailNote] == 0 {
+		c.Label(trailHint).Wrap().Send()
 	}
 	key := trailRecKey{job: snap.eventsFor, refreshed: snap.refreshed, n: events.Len()}
 	rec := inst.trailRecordFor(key, events)
 	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: trailTableTag, Record: rec, Columns: trailGridColumns(events), NoRowNumbers: true,
+		Ids: inst.ids, ScopeKey: trailTableTag, Record: rec, Columns: trailGridColumns(events, widths), NoRowNumbers: true, Refit: refit,
 		Widths: inst.widths, TableTag: trailTableTag,
 		Sort: &inst.trailSort, Order: inst.trailSort.OrderFor(rec, rec.NumRows()),
 		Selected: int64(inst.shownEvent), HasSelection: inst.shownEvent >= 0, State: &inst.trailList,
@@ -379,6 +440,28 @@ func (inst *App) renderTrailGrid(snap snapshot) {
 	}
 }
 
-// trailErrorHeight is the pane a clicked row's error opens in; a longer one
-// scrolls, and the person can drag it taller.
-const trailErrorHeight = 90
+// trailHint stands over a trail whose pane has no room for the notes.
+const trailHint = "Click a line to read what it says."
+
+// trailFootHeight is the pane a clicked row opens in; a longer text scrolls,
+// and the person can drag it taller.
+const trailFootHeight = 90
+
+func (inst *App) renderTrailFoot(e eventRow) {
+	for range c.PanelBottomInside(inst.ids.PrepareStr("trail-foot")).Resizable(true).DefaultSize(trailFootHeight).KeepIter() {
+		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
+			if e.Error != "" {
+				c.LabelAtoms(c.Atoms().BeginRichText(e.Error).Monospace().End().Keep()).Wrap().Selectable(true).Send()
+			}
+			if e.Note != "" {
+				c.Label(e.Note).Wrap().Selectable(true).Send()
+			}
+			if e.Error == "" && e.Note == "" {
+				c.Label("Nothing was said with this change.").Wrap().Send()
+			}
+			if e.WorkerRun != "" {
+				c.Label("Recorded by run " + e.WorkerRun).Wrap().Selectable(true).Send()
+			}
+		}
+	}
+}

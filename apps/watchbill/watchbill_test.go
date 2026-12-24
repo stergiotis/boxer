@@ -554,11 +554,39 @@ func TestTrailRecord(t *testing.T) {
 	defer inst.trailRec.Release()
 	assert.Equal(t, int64(1), inst.trailRec.NumRows())
 
-	cols := trailGridColumns(events)
+	cols := trailGridColumns(events, trailWidths(1000))
 	assert.Equal(t, "2", cols[2].Cell(0).Text)
 	assert.False(t, cols[2].Cell(0).LeftAlign, "numbers centre")
 	assert.True(t, cols[1].Cell(0).Toned, "the state cell keeps its tone")
-	assert.Equal(t, "boom", cols[4].Cell(0).Text, "the error cell shows the first line")
+	assert.Equal(t, "boom", cols[3].Cell(0).Text, "the error's first line goes before the note")
+	assert.Equal(t, "boom\nmore\nn", cols[3].Cell(0).Hover)
+}
+
+// The trail has the columns its pane has room for and never scrolls sideways.
+func TestTrailWidths(t *testing.T) {
+	for _, tc := range []struct {
+		pane      float32
+		note, run bool
+	}{{0, false, false}, {368, false, false}, {500, true, false}, {760, true, true}, {1400, true, true}} {
+		w := trailWidths(tc.pane)
+		assert.Equal(t, tc.note, w[trailNote] > 0, "%v", tc.pane)
+		assert.Equal(t, tc.run, w[trailRun] > 0, "%v", tc.pane)
+		var sum float32
+		for _, x := range w {
+			sum += x
+		}
+		if tc.pane > 0 {
+			assert.LessOrEqual(t, sum, tc.pane-trailMargin, "%v", tc.pane)
+		}
+		assert.Len(t, trailGridColumns(&eventCols{}, w), 3+btoi(tc.note)+btoi(tc.run))
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // With no worker on the bus the list read fails: a condition on the board

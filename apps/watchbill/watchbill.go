@@ -164,6 +164,8 @@ type App struct {
 	trailList   recordtable.State
 	trailRec    arrow.RecordBatch
 	trailRecKey trailRecKey
+	// trailPane is the width the trail is laid out in.
+	trailPane float32
 	// workersRec is the workers grid's record over workerRows, rebuilt when
 	// a refresh lands; workersAt is the refresh it was built from.
 	workersRec  arrow.RecordBatch

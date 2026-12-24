@@ -54,11 +54,13 @@ success, failed and cancel warning, discarded and abandoned error.
 ## The trail
 
 The **Trail** tab is `keelson('watchbill_event')` for the selected job, one
-line per transition, newest last: *at* (UTC), *state*, *attempt*, *note*,
-*error* and *worker run*. The note is what the requester or the worker said; a
-cancel or retry from this window reads "asked by *app id*: from the watchbill
-window". The error column shows the first line of the attempt's error, and a
-click on the line opens all of it at the foot of the tab. "Nothing has
+line per transition, newest last: *at* (UTC), *state*, *attempt*, *note* and
+*worker run*. The note is the first line of the attempt's error or, without
+one, what the requester or the worker said; a cancel or retry from this window
+reads "asked by *app id*: from the watchbill window". A click on a line opens
+all it says at the foot of the tab: the error, the note and the run. In a
+narrow pane the worker run and then the note have no column, and the click is
+the way to read them. "Nothing has
 happened to this job so far" means the table has no row for it; "Reading the
 trail…" that the reading has not arrived.
 

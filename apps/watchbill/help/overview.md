@@ -27,7 +27,7 @@ takes it, and a failed attempt is made again under the job's own rules.
 2. Click a job. The pane beside the list says in a sentence where it stands
    and what happens next, and shows its last error in full.
 3. The **Trail** below lists what happened to it, one line per change of
-   state. A click on a line with an error opens that error in full.
+   state. A click on a line opens what it says, an error in full.
 4. **Retry job** puts a finished job back in the queue with its attempts
    counted from zero. **Cancel job** takes a queued job out of the queue, or
    asks the worker of a running one to stop; a cancelled job can be retried.
