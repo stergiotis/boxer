@@ -8,6 +8,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/chatview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // Three registrations so the screenshot tour captures every layout whole
@@ -20,7 +21,7 @@ func init() {
 		Stage:       [2]float32{880, 1000},
 		Flags:       registry.DemoFlagNeedsLargeArea,
 		Kind:        registry.DemoKindMixed,
-		Description: "A two-party conversation laid out like a phone's SMS view: the viewer's bubbles on the right, the other party's on the left, no names. Consecutive messages of one sender cluster (the tail corner marks the cluster's last), a day separator marks the date change, a system line sits centred, a reply carries a quote strip above it (click to jump), an edited message says so on hover, a deleted one shows a placeholder, and reactions are pills under the bubble with the reactors on hover. The view follows the tail until you scroll up; \"newest\" pins it again. Click a bubble to select it.",
+		Description: "A two-party conversation laid out like a phone's SMS view: the viewer's bubbles on the right, the other party's on the left, no names. Consecutive messages of one sender cluster (the tail corner marks the cluster's last), a day separator marks the date change, a system line sits centred, a reply names the message it answers in a line above it (click to jump), an edited message says so on hover, a deleted one shows a placeholder, and reactions are pills under the bubble with the reactors on hover. The view follows the tail until you scroll up; \"Newest\" pins it again and counts what arrived meanwhile. Click a bubble to select it.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			return &chatDemoState{model: chatDemoModel(false), viewer: 0}
 		},
@@ -64,7 +65,6 @@ type chatDemoState struct {
 	state  chatview.State
 	viewer int32
 	layout chatview.LayoutE
-	last   chatview.Result
 }
 
 // chatDemoModel is a fixed conversation — every edge the widget draws — over
@@ -121,25 +121,20 @@ func chatDemoModel(group bool) *chatview.Model {
 }
 
 func demoChatview(ids *c.WidgetIdStack, st *chatDemoState) {
-	for range c.HorizontalTop().KeepIter() {
-		for rt := range c.RichTextLabel("viewer:") {
-			rt.Weak()
-		}
-		if c.SelectableLabel(ids.PrepareStr("v-none"), st.viewer < 0, "nobody").SendResp().HasPrimaryClicked() {
-			st.viewer = -1
-		}
+	for range c.Horizontal().KeepIter() {
+		c.Label("Viewer").Send()
+		viewer := selector.Segmented(ids, "viewer", &st.viewer).Option(-1, "Nobody")
 		for i, p := range st.model.Participants {
-			if c.SelectableLabel(ids.PrepareSeq(uint64(0x50+i)), st.viewer == int32(i), p.Name).SendResp().HasPrimaryClicked() {
-				st.viewer = int32(i)
-			}
+			viewer = viewer.Option(int32(i), p.Name)
 		}
-		if st.last.Clicked >= 0 {
-			for rt := range c.RichTextLabel("clicked #" + strconv.Itoa(int(st.last.Clicked))) {
+		viewer.Send()
+		if sel := st.state.Selected(); sel >= 0 {
+			for rt := range c.RichTextLabel("Message " + strconv.Itoa(int(sel)+1) + " selected") {
 				rt.Small().Weak()
 			}
 		}
 	}
-	st.last = chatview.Render(chatview.Input{
+	chatview.Render(chatview.Input{
 		Ids:      ids,
 		ScopeKey: "chatview",
 		Model:    st.model,

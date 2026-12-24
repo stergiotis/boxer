@@ -5,6 +5,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/stergiotis/boxer/public/keelson/designsystem/colors/contrast"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stretchr/testify/require"
 )
 
@@ -180,4 +184,39 @@ func TestCountMessagesSkipsMarkers(t *testing.T) {
 	if shown != 2 || n != 3 {
 		t.Fatalf("countMessages = %d of %d, want 2 of 3", shown, n)
 	}
+}
+
+// What names a quoted message, and the header's count line.
+func TestQuotePartsAndHeaderText(t *testing.T) {
+	m := &Model{
+		Participants: []Participant{{Name: "Ada"}},
+		Sender:       []int32{0, 0, -1},
+		Body:         []string{"first\nsecond", "gone", "Ada joined"},
+		Flags:        []FlagsE{0, FlagDeleted, FlagSystem},
+	}
+	who, line := quoteParts(m, 0)
+	assert.Equal(t, "Ada: first", who+": "+line)
+	who, line = quoteParts(m, 1)
+	assert.Equal(t, "Ada: Message deleted", who+": "+line)
+	who, line = quoteParts(m, 2)
+	assert.Equal(t, "System: Ada joined", who+": "+line)
+
+	assert.Equal(t, "8 messages · following the newest", headerText(8, 8, true))
+	assert.Equal(t, "1 message", headerText(1, 1, false))
+	assert.Equal(t, "Newest 300 of 1200 messages", headerText(300, 1200, false))
+}
+
+// Every colour of the cycle is readable as a name on the grounds a name is
+// drawn on, in the theme the test runs under (IMZERO2_THEME), and a colour
+// that already is stays as it is.
+func TestReadableHoldsTheBodyContrast(t *testing.T) {
+	for _, bg := range []styletokens.RGBA8{styletokens.NeutralBgSurface, styletokens.NeutralBgPanel, styletokens.AccentSubtle} {
+		for i := range styletokens.QualitativeCycleLen {
+			got := readable(color.Hex(styletokens.QualitativeCycle(i).AsHex()), bg).Literal()
+			r := contrast.Ratio(uint8(got>>24), uint8(got>>16), uint8(got>>8), bg.R, bg.G, bg.B)
+			assert.GreaterOrEqual(t, r, 4.5, "%s, slot %d", styletokens.ActiveTheme(), i)
+		}
+	}
+	text := color.Hex(styletokens.NeutralTextPrimary.AsHex())
+	assert.Equal(t, text, readable(text, styletokens.NeutralBgSurface))
 }

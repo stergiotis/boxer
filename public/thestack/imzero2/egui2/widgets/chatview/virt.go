@@ -47,7 +47,7 @@ const (
 	estimateLineH  float32 = 18
 	estimateSmallH float32 = 15
 	estimateCharW  float32 = 7
-	estimateQuoteH float32 = 48
+	estimateQuoteH float32 = 18
 	estimateReactH float32 = 24
 )
 
@@ -428,6 +428,31 @@ type framePlan struct {
 	// current is the unit the reader is at — the newest message while
 	// following, else the one at the viewport's top; -1 none.
 	current int
+}
+
+// noteSeen keeps the newest message the reader followed to and counts those
+// that came after it, over the frame's units. A key that is no longer there
+// counts none.
+func (inst *State) noteSeen(m *Model) {
+	units := inst.virt.units
+	inst.unseen = 0
+	if len(units) == 0 {
+		return
+	}
+	if inst.Follow() {
+		inst.seenKey = units[len(units)-1].key
+		return
+	}
+	n := 0
+	for i := len(units) - 1; i >= 0; i-- {
+		if units[i].key == inst.seenKey {
+			inst.unseen = n
+			return
+		}
+		if m.Flags[units[i].ord]&FlagMarker == 0 {
+			n++
+		}
+	}
 }
 
 // planFrame reads last frame's probes back and plans the frame over rows,

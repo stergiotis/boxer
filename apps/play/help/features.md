@@ -922,7 +922,7 @@ ready-to-run example ("World choropleth (countries)").
 A message transcript (ADR-0239) over a result naming `ts`, `sender` and `body`
 columns, matched on the gloss label so `body@text/markdown` still claims `body`.
 Optional `id`, `reply_to`, `system`, `deleted`, `edited_at`, `status` and
-`conversation` columns add quote strips, centred system lines, deleted
+`conversation` columns add quote lines, centred system lines, deleted
 placeholders, edited marks, delivery checks and a conversation picker; a
 `reactions` CTE (`id`, `key`, `sender`) draws reaction pills under the bubble
 with the reactors on hover, and a `participants` CTE (`sender`, `name`,
@@ -935,7 +935,9 @@ dialogue, otherwise the group layout with names and initials discs. The
 newest messages are drawn (300 by default; **Older** above the first widens
 the window), the view follows the tail until you scroll up, and **Newest**
 pins it again. Clicking a bubble selects its row, driving Detail and Table;
-clicking a quote strip jumps to the quoted message. The **Snippets** library
+clicking the quote line above a reply jumps to the message it answers. The
+line above the transcript counts the messages, and **Newest** the ones that
+came while you were reading further up. The **Snippets** library
 carries a ready-to-run example ("Chat transcript").
 
 ### Cards

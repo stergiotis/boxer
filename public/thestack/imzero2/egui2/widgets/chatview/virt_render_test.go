@@ -72,3 +72,20 @@ func TestRenderJumpLaysOutItsTarget(t *testing.T) {
 	assert.False(t, st.Follow(), "a jump releases the tail")
 	assert.Equal(t, 1000-10, st.Window(), "a jump older than the window widens it")
 }
+
+// Messages that arrive while the reader is elsewhere are counted; following
+// again clears the count.
+func TestUnseenCountsWhatArrivedSinceFollowing(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	var st State
+	renderCounting(t, longModel(20), &st)
+	assert.Zero(t, st.unseen)
+	st.SetFollow(false)
+	renderCounting(t, longModel(20), &st)
+	assert.Zero(t, st.unseen)
+	renderCounting(t, longModel(23), &st)
+	assert.Equal(t, 3, st.unseen)
+	st.SetFollow(true)
+	renderCounting(t, longModel(23), &st)
+	assert.Zero(t, st.unseen)
+}
