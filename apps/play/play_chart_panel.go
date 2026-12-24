@@ -1102,9 +1102,9 @@ func (inst *ChartDriver) availableMarks() (marks []chartMarkE) {
 		// is exactly as meaningful as the row order it follows.
 		return inst.withStacked([]chartMarkE{chartMarkBar, chartMarkLine, chartMarkScatter})
 	}
-	if inst.xAxis == chartAxisNumeric {
-		// Numeric (x, y) results also offer viewport-adaptive 2D density
-		// shading (Density) to prevent overplotting on large scatter clouds.
+	if inst.xAxis == chartAxisNumeric || inst.xAxis == chartAxisTemporal {
+		// Numeric and temporal (x, y) results also offer viewport-adaptive 2D
+		// density shading (Density) to prevent overplotting on large scatter clouds.
 		return inst.withStacked([]chartMarkE{chartMarkLine, chartMarkBar, chartMarkScatter, chartMarkDensity})
 	}
 	// The implicit row number takes the continuous default with the numeric
@@ -1567,30 +1567,34 @@ func (inst *ChartDriver) drawDensity(p *implot.Plot) {
 	// Multi-lane: register one legend row per lane via zero-point Scatter so
 	// legend swatches and visibility toggles stay functional, then blend all
 	// visible lanes unbiasedly in linear RGB.
-	var hiddenMask uint64
+	hiddenHash := uint64(14695981039346656037) ^ uint64(len(inst.lanes))
 	inst.densCatCols = inst.densCatCols[:0]
 	for i := range inst.lanes {
 		l := &inst.lanes[i]
 		p.Scatter(l.label, nil, nil, implot.MarkerCircle, 0)
-		inst.densCatCols = append(inst.densCatCols, p.SeriesColor(l.label))
-		if p.SeriesHidden(l.label) && i < 64 {
-			hiddenMask |= 1 << uint(i)
+		if len(inst.densCatCols) < 256 {
+			inst.densCatCols = append(inst.densCatCols, p.SeriesColor(l.label))
+		}
+		hiddenHash *= 1099511628211
+		if p.SeriesHidden(l.label) {
+			hiddenHash ^= 1
 		}
 	}
-	if inst.densGen != inst.foldGen || inst.densHiddenMask != hiddenMask {
+	if inst.densGen != inst.foldGen || inst.densHiddenMask != hiddenHash {
 		inst.densGen = inst.foldGen
-		inst.densHiddenMask = hiddenMask
+		inst.densHiddenMask = hiddenHash
 		inst.densVer++
 		inst.densXs = inst.densXs[:0]
 		inst.densYs = inst.densYs[:0]
 		inst.densCats = inst.densCats[:0]
+		nColors := max(len(inst.densCatCols), 1)
 		for i := range inst.lanes {
 			l := &inst.lanes[i]
-			if i < 64 && hiddenMask&(1<<uint(i)) != 0 {
+			if p.SeriesHidden(l.label) {
 				continue
 			}
 			n := min(len(l.xs), len(l.ys))
-			cat := uint8(i)
+			cat := uint8(i % nColors)
 			for j := range n {
 				inst.densXs = append(inst.densXs, l.xs[j])
 				inst.densYs = append(inst.densYs, l.ys[j])

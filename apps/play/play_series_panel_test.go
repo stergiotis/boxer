@@ -494,3 +494,34 @@ func TestSeriesIsSmoothedBeforeItIsThinned(t *testing.T) {
 	d.smooth.On = false
 	assert.Empty(t, d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r }).Settled.V)
 }
+
+func TestEnvelopeDoesNotBridgeNaNGapAtViewportEdgeOrEmptyView(t *testing.T) {
+	const n = 200
+	ts := make([]float64, n)
+	vs := make([]float64, n)
+	for i := range n {
+		ts[i] = float64(i)
+		vs[i] = float64(i)
+	}
+	// Put a NaN gap right before xMin=50 and right after xMax=150.
+	vs[49] = math.NaN()
+	vs[151] = math.NaN()
+	outT, outV := envelopeDecimate(ts, vs, 50, 150, 20)
+	require.GreaterOrEqual(t, len(outT), 5)
+	// Outer endpoints are preserved for auto-fit, separated by NaN breaks so no
+	// fake chord bridges across the gaps at 49 or 151.
+	assert.Equal(t, 0.0, outT[0])
+	assert.True(t, math.IsNaN(outT[1]) && math.IsNaN(outV[1]), "must separate t[0] from post-gap visible run")
+	assert.Equal(t, float64(n-1), outT[len(outT)-1])
+	assert.True(t, math.IsNaN(outT[len(outT)-2]) && math.IsNaN(outV[len(outV)-2]), "must separate pre-gap visible run from t[n-1]")
+
+	// Entire visible window [50, 150] is a NaN gap: endpoints must NOT connect.
+	for i := 45; i <= 155; i++ {
+		vs[i] = math.NaN()
+	}
+	emptyT, emptyV := envelopeDecimate(ts, vs, 50, 150, 20)
+	require.Len(t, emptyT, 3)
+	assert.Equal(t, 0.0, emptyT[0])
+	assert.True(t, math.IsNaN(emptyT[1]) && math.IsNaN(emptyV[1]), "empty visible gap must not bridge t[0] to t[n-1]")
+	assert.Equal(t, float64(n-1), emptyT[2])
+}
