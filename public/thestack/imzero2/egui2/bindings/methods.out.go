@@ -356,6 +356,14 @@ func (inst ButtonFluid) HoverText(text string) ButtonFluid {
 	return inst
 }
 
+func (inst ButtonFluid) AccessibleName(name string) ButtonFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ButtonMethodIdAccessibleName))
+	r.WriteString(name)
+
+	return inst
+}
+
 func (inst ButtonFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(ButtonMethodIdBuild))

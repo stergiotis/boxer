@@ -486,11 +486,17 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				// reason the command does not apply is read.
 				BeginMethod("hoverText").Arg("text", ctabb.S).
 				CodeClientRust(rustClientCode("hover_text = Some(text);\n")).EndMethod().
+				// The name the accessibility tree gives the button, for one
+				// whose text is an icon: without it the name is the glyph's
+				// private-use codepoint, which a screen reader cannot say
+				// and a scene can only match by code. Nothing is drawn.
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("accessible_name = Some(name);\n")).EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\nlet mut ids_selected: Option<bool> = None;\n")).
+			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut accessible_name: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\nlet mut ids_selected: Option<bool> = None;\n")).
 			// Added through the design system's wrapper, which colours the
 			// button by its kind and adds the secondary kind unchanged.
-			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve,ids_selected),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) && let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n")).
+			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve,ids_selected),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) {\n\tif let Some(name) = accessible_name { r.ctx.accesskit_node_builder(r.id, |b| b.set_label(name)); }\n\tif let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n}\n")).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
 			WithReturnType(structButton()).

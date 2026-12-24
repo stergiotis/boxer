@@ -25,7 +25,7 @@ status: draft
 | AnimateValueWithTime | Procedural | No | 3 | 0 | - | - |
 | Announce | Procedural | No | 2 | 0 | - | - |
 | Atoms | BuilderFactory | No | 0 | 0 | 22 | Retained |
-| Button | BuilderFactory | Yes | 0 | 1 | 13 | Immediate, Retained |
+| Button | BuilderFactory | Yes | 0 | 1 | 14 | Immediate, Retained |
 | CaptureReplay | Procedural | No | 9 | 0 | - | - |
 | CaptureUiAvailableRect | Procedural | No | 1 | 0 | - | - |
 | CaptureUiClipRect | Procedural | No | 1 | 0 | - | - |
@@ -360,6 +360,7 @@ Atoms
 - **ShortcutText**(text: s)
 - **Kind**(ki: u8)
 - **HoverText**(text: s)
+- **AccessibleName**(name: s)
 
 #### Return Type
 

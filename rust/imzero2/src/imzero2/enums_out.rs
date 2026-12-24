@@ -209,7 +209,7 @@ pub enum FuncProcId {
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x34d7df20aaf512b0;
+pub const IDL_FINGERPRINT: u64 = 0x64e214f17432b104;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -279,6 +279,7 @@ pub enum ButtonBuilderMethodId {
     ShortcutText = 11,
     Kind = 12,
     HoverText = 13,
+    AccessibleName = 14,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

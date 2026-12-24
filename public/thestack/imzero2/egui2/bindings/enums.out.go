@@ -208,7 +208,7 @@ const (
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x34d7df20aaf512b0
+const IdlFingerprint uint64 = 0x64e214f17432b104
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -252,6 +252,7 @@ const (
 	ButtonMethodIdShortcutText      ButtonMethodIdE = 11
 	ButtonMethodIdKind              ButtonMethodIdE = 12
 	ButtonMethodIdHoverText         ButtonMethodIdE = 13
+	ButtonMethodIdAccessibleName    ButtonMethodIdE = 14
 )
 
 const (
