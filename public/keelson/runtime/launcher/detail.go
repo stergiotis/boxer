@@ -163,7 +163,7 @@ func (inst *Inst) renderDetailMeta(m app.Manifest) {
 	if len(m.Topics) > 1 || (len(m.Topics) == 1 && inst.query() != "") {
 		labels := make([]string, 0, len(m.Topics))
 		for _, t := range m.Topics {
-			labels = append(labels, topicLabel(t))
+			labels = append(labels, app.TopicLabel(t))
 		}
 		rows = append(rows, [2]string{"Topics", strings.Join(labels, " · ")})
 	}

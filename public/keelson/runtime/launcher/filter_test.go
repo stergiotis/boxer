@@ -290,7 +290,7 @@ func TestScoreManifest_EmptyBatteryQualifiesNothing(t *testing.T) {
 // label.
 func TestTopicLabel_RendersWithoutChangingTheVocabulary(t *testing.T) {
 	for _, tp := range app.Topics() {
-		label := topicLabel(tp)
+		label := app.TopicLabel(tp)
 		assert.NotEmpty(t, label, "%s: every registered topic needs a label", tp)
 		assert.Equal(t, string(tp), tp.String(),
 			"%s: the token is the wire value and must not follow the label", tp)
@@ -298,7 +298,7 @@ func TestTopicLabel_RendersWithoutChangingTheVocabulary(t *testing.T) {
 	// An unregistered topic cannot reach a rendered row through a validated
 	// manifest; falling back to the token is what keeps it debuggable if one
 	// ever does.
-	assert.Equal(t, "not-a-topic", topicLabel(app.TopicT("not-a-topic")))
+	assert.Equal(t, "not-a-topic", app.TopicLabel(app.TopicT("not-a-topic")))
 }
 
 func TestSortManifestsByDisplay_DisplayThenId(t *testing.T) {

@@ -492,7 +492,7 @@ func (inst *Inst) filtersTitle() (s string) {
 		var names []string
 		for i, t := range app.Topics() {
 			if inst.topicFilter.selectedAt(i) {
-				names = append(names, topicLabel(t))
+				names = append(names, app.TopicLabel(t))
 			}
 		}
 		s += " · topics " + strings.Join(names, ", ")
@@ -604,7 +604,7 @@ func (inst *Inst) renderTopicChips(ids *c.WidgetIdStack) {
 				continue
 			}
 			if c.SelectableLabel(ids.PrepareStr("topic-chip-"+t.String()),
-				inst.topicFilter.selectedAt(i), topicLabel(t)).
+				inst.topicFilter.selectedAt(i), app.TopicLabel(t)).
 				SendResp().HasPrimaryClicked() {
 				// The click computes the next state, so the command sets and
 				// never toggles (ADR-0345 §SD2).
@@ -805,41 +805,6 @@ func maturityLabel(g app.MaturityE) (s string) {
 		s = "Core"
 	default:
 		s = g.String()
-	}
-	return
-}
-
-// topicLabel is a topic's reader-facing label (§SD10). A rendering function
-// over the closed vocabulary, not a change to it: the token stays the wire
-// value, the introspection column and the `--launch` predicate keep seeing
-// `observability`, and only the chip and the section heading read as English.
-//
-// An unregistered topic cannot reach here through a validated manifest, so the
-// default returns the token rather than inventing a label for it.
-func topicLabel(t app.TopicT) (s string) {
-	switch t {
-	case app.TopicRuntime:
-		s = "Runtime"
-	case app.TopicCode:
-		s = "Code"
-	case app.TopicTopology:
-		s = "Topology"
-	case app.TopicObservability:
-		s = "Observability"
-	case app.TopicData:
-		s = "Data"
-	case app.TopicSql:
-		s = "SQL"
-	case app.TopicUi:
-		s = "Widgets & UI"
-	case app.TopicGeo:
-		s = "Maps & terrain"
-	case app.TopicSensing:
-		s = "Sensors"
-	case app.TopicAbout:
-		s = "About"
-	default:
-		s = t.String()
 	}
 	return
 }

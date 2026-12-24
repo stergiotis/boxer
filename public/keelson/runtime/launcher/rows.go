@@ -189,7 +189,7 @@ func (inst *Inst) buildRows(visible []app.Manifest) (rows []rowT) {
 	groups := groupByTopic(visible, inst.topicFilter)
 	rows = make([]rowT, 0, len(visible)+len(groups))
 	for _, g := range groups {
-		rows = append(rows, rowT{heading: topicLabel(g.Topic)})
+		rows = append(rows, rowT{heading: app.TopicLabel(g.Topic)})
 		for _, m := range g.Manifests {
 			rows = append(rows, rowT{m: m})
 		}
