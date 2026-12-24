@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,12 +69,14 @@ func rowNamed(rows []VarSummary, name string) (r VarSummary, ok bool) {
 	return
 }
 
-// builtInstance is an instance whose hierarchy was built once, as a frame
-// would, so the outline's sections exist for expand_category and get_view.
+// builtInstance is an instance that lists every variable, whose outline was
+// built once, as a frame would, so its sections exist for expand_category and
+// get_view.
 func builtInstance() (inst *App) {
 	inst = newInstance(manifest)
-	inst.buildTree(groupByCategory(applyFilter(env.All(), inst.filter)))
-	inst.syncTree()
+	inst.filter = filterState{}
+	inst.refresh(time.Now())
+	inst.buildOutline(inst.sections())
 	return
 }
 
@@ -98,7 +101,7 @@ func TestOperationsCatalogRegisters(t *testing.T) {
 func TestListVarsReadsItsOwnArgumentsNotTheView(t *testing.T) {
 	opsFixture(t)
 	inst := newInstance(manifest)
-	inst.filter = Filter{Query: "no-such-variable-anywhere", OnlySet: true}
+	inst.filter = filterState{Query: "no-such-variable-anywhere", OnlySet: true}
 
 	out, err := query[ListVarsArgs, ListVarsResult](t, inst, opListVars, ListVarsArgs{Category: fixtureCategory, Query: "configview_ops_test"})
 	require.NoError(t, err)
@@ -110,11 +113,11 @@ func TestListVarsReadsItsOwnArgumentsNotTheView(t *testing.T) {
 	assert.Equal(t, testPlain.Spec().Name, out.Rows[0].Name, "by name within the category")
 	plain := out.Rows[0]
 	assert.Equal(t, VarSummary{Name: testPlain.Spec().Name, Category: fixtureCategory, Type: "string", Set: true,
-		Value: "plain-value", Default: "fallback", Description: "a plain fixture of the catalog tests"}, plain)
+		Value: "plain-value", InUse: "plain-value", Source: "env", Default: "fallback", Description: "a plain fixture of the catalog tests"}, plain)
 
-	out, err = query[ListVarsArgs, ListVarsResult](t, inst, opListVars, ListVarsArgs{Query: "plain fixture", OnlySet: true})
+	out, err = query[ListVarsArgs, ListVarsResult](t, inst, opListVars, ListVarsArgs{Query: "fixture plain", OnlySet: true})
 	require.NoError(t, err)
-	assert.Equal(t, 1, out.Matched, "the description matches too")
+	assert.Equal(t, 1, out.Matched, "the description matches too, each word where it is")
 
 	_, err = query[ListVarsArgs, ListVarsResult](t, inst, opListVars, ListVarsArgs{Category: "nope"})
 	require.NotNil(t, refusal(err))
@@ -139,7 +142,7 @@ func TestASensitiveValueIsWithheldWhateverTheRevealToggleSays(t *testing.T) {
 	opsFixture(t)
 	for _, reveal := range []bool{false, true} {
 		inst := newInstance(manifest)
-		inst.filter.RevealSensitive = reveal
+		inst.selected, inst.revealFor, inst.reveal = testSecret.Spec().Name, testSecret.Spec().Name, reveal
 
 		out, err := query[ListVarsArgs, ListVarsResult](t, inst, opListVars, ListVarsArgs{Category: fixtureCategory})
 		require.NoError(t, err)
@@ -149,6 +152,7 @@ func TestASensitiveValueIsWithheldWhateverTheRevealToggleSays(t *testing.T) {
 		assert.True(t, secret.Set)
 		assert.True(t, secret.Withheld, "reveal=%v", reveal)
 		assert.Empty(t, secret.Value, "reveal=%v", reveal)
+		assert.Empty(t, secret.InUse, "reveal=%v", reveal)
 		assert.Empty(t, secret.Default, "reveal=%v", reveal)
 
 		d, err := query[GetVarArgs, VarDetail](t, inst, opGetVar, GetVarArgs{Name: testSecret.Spec().Name})
@@ -179,9 +183,8 @@ func TestViewCommandsSetAndNeverToggle(t *testing.T) {
 
 	for range 2 {
 		require.NoError(t, command(t, inst, opSetFilter, SetFilterArgs{Query: "ops_test", OnlySet: true}))
-		assert.Equal(t, filterState{Query: "ops_test", OnlySet: true}, inst.filterValue())
+		assert.Equal(t, filterState{Query: "ops_test", OnlySet: true}, inst.filter)
 	}
-	assert.False(t, inst.filter.RevealSensitive, "set_filter never touches the reveal toggle")
 
 	for range 2 {
 		require.NoError(t, command(t, inst, opSelectVar, SelectVarArgs{Name: testPlain.Spec().Name}))
@@ -300,24 +303,13 @@ func TestTheEngineAttributesEachWriter(t *testing.T) {
 	assert.Equal(t, opwire.WriterApp, w.eng.Writer(resFilter))
 	assert.Empty(t, w.eng.UndeclaredWrites(0))
 
-	// The Only set checkbox, a row click and a section's toggle are the
+	// The Set and All bar, a row click and a section's toggle are the
 	// person's, through the same commands.
-	// The checkbox's binding lands at the frame's sync; the next frame
-	// notices the draft and routes it.
-	w.frame(func() { w.inst.onlySetDraft = true })
-	w.frame(func() { w.inst.noticeDrafts() })
+	w.frame(func() { w.inst.setOnlySetGesture(true) })
 	assert.Equal(t, opwire.WriterPerson, w.eng.Writer(resFilter))
 	log := w.eng.Log()
 	assert.Equal(t, opSetFilter, log[len(log)-1].Op)
 	assert.True(t, w.inst.filter.OnlySet)
-	// An agent's set_filter moves the draft too, so no click is invented.
-	out = w.submit(t, "c3", opSetFilter, SetFilterArgs{Query: "ops", OnlySet: false})
-	assert.Equal(t, opwire.PhaseApplied, out.Phase, out.Reason)
-	seq0 := w.eng.LogSeq()
-	w.frame(func() { w.inst.noticeDrafts() })
-	assert.Empty(t, w.eng.LogSince(seq0), "a command's write is not re-routed as a gesture")
-	assert.Equal(t, "task:t", w.eng.Writer(resFilter))
-
 	w.frame(func() { w.inst.selectVarGesture(testPlain.Spec().Name) })
 	assert.Equal(t, opwire.WriterPerson, w.eng.Writer(resSelection))
 	assert.Equal(t, testPlain.Spec().Name, w.inst.selected)
@@ -328,7 +320,7 @@ func TestTheEngineAttributesEachWriter(t *testing.T) {
 
 	// The reveal toggle moves no resource at all.
 	seq := w.eng.LogSeq()
-	w.frame(func() { w.inst.filter.RevealSensitive = true })
+	w.frame(func() { w.inst.reveal = true })
 	assert.Empty(t, w.eng.LogSince(seq), "revealing to the person is invisible to the catalog")
 }
 

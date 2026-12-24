@@ -299,6 +299,15 @@ The log viewer's window is a table of lines, oldest first, over a pane for the s
 
 The window shows the apps beside the page of the selected one. The first read that lists an app selects the first by name, a write of the app and not of the person; `select_app` with an empty id still clears the selection. Clearing one entry now asks as forgetting an app did, and both stay off the catalog (SD4). The entry a person selects to clear is not a resource: only a clearing reads it. An agent that selects another app takes back an open question about the first.
 
+### 2026-12-24 — the config inspector gives the value in use, and filters by patterns
+
+The window is a list of the variables by section beside the page of the selected one, and opens on the variables something sets. Its catalog keeps the queries, commands and resources of SD6 M2, with these differences:
+
+- **The value in use.** `list_vars` and `get_var` add `InUse`, `Source` (environment, flag, file, override or default) and `Invalid`, why the environment's value is not used. `Set` and `Value` stay what the environment holds. `OnlySet` now means that something sets the variable, whichever of the sources it is. `InUse` is withheld for a sensitive variable as `Value` is.
+- **Patterns.** The queries of `set_filter` and `list_vars` are space-separated regular expressions over the name, the description and the flag, all of which must match. They were substrings.
+- **The reveal** is a check box on the variable's page and holds until another variable is selected. It was one switch for the window. It is still neither a resource nor a command (SD4).
+- A value that is not valid and a variable nothing reads are on the problem board of [ADR-0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md), without the value of the second.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract.

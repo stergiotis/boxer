@@ -3,18 +3,20 @@ package configview
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
-// The operations catalog (ADR-0345 M2). Queries read the env-var registry
-// (ADR-0009) as the frame drew it, filtered by their own arguments and never
-// by the window's filter row; commands set the view and never toggle. A
-// sensitive variable's value is withheld from every caller, whatever the
-// window's Reveal sensitive state (§SD4): the reveal is not a resource and no
-// command sets it.
+// The operations catalog (ADR-0345 M2). Queries read the variables (ADR-0009)
+// as the frame drew them, filtered by their own arguments and never by the
+// window's filter; commands set the view and never toggle. A sensitive
+// variable's value is withheld from every caller, whether or not the window
+// shows it to the person (§SD4): the reveal is not a resource and no command
+// sets it.
 
 const (
 	resFilter    = "filter"
@@ -39,172 +41,98 @@ const (
 	opsMaxAllowedList = 64
 )
 
-// filterState is the filter resource's value: the two narrowing choices an
-// agent may set. RevealSensitive is deliberately not part of it.
+// filterState is the filter resource's value: what the list is narrowed to.
 type filterState struct {
 	Query   string
 	OnlySet bool
 }
 
-func (inst *App) filterValue() (f filterState) {
-	f = filterState{Query: inst.filter.Query, OnlySet: inst.filter.OnlySet}
-	return
-}
-
-// applyFilter sets the filter and the checkbox's draft together, so a
-// command's write is not mistaken for the person's click on the next frame.
+// applyFilter sets the filter. A changed search tells the host to take it into
+// its text box, which would otherwise write back what it holds.
 func (inst *App) applyFilter(f filterState) {
-	inst.filter.Query, inst.filter.OnlySet = f.Query, f.OnlySet
-	inst.onlySetDraft = f.OnlySet
+	if f.Query != inst.filter.Query {
+		inst.filter.Query = f.Query
+		if as := c.CurrentApplicationState; as != nil && as.StateManager != nil {
+			as.StateManager.OverrideDatabindingSPtr(&inst.filter.Query)
+		}
+	}
+	inst.filter.OnlySet = f.OnlySet
 }
 
-// noticeDrafts routes the previous frame's checkbox write-back as the
-// person's gesture (ADR-0345 §SD3). The binding landed at that frame's
-// sync; a command that set the filter in between also set the draft, so a
-// difference here is the person's click and nothing else.
-func (inst *App) noticeDrafts() {
-	if inst.onlySetDraft != inst.filter.OnlySet {
-		inst.setOnlySetGesture(inst.onlySetDraft)
-	}
-}
+// firstFilter is what a window opens with: the variables something sets.
+var firstFilter = filterState{OnlySet: true}
 
 // expandedValue is the expanded resource's value: the open categories of
-// the last built hierarchy, sorted and joined, so it is comparable.
+// the last built outline, sorted and joined, so it is comparable.
 func (inst *App) expandedValue() (v string) {
-	v = strings.Join(inst.expandedCategories(), ",")
-	return
+	return strings.Join(inst.expandedCategories(), ",")
 }
 
 func (inst *App) expandedCategories() (cats []string) {
-	for i := range inst.navNodes {
-		n := &inst.navNodes[i]
-		if !n.isVar && inst.navState.IsExpanded(int32(i)) {
-			cats = append(cats, n.key)
+	for i := range inst.navRows {
+		if r := &inst.navRows[i]; r.v == nil && inst.navState.IsExpanded(int32(i)) {
+			cats = append(cats, r.sec.category)
 		}
 	}
 	sort.Strings(cats)
 	return
 }
 
-// categoryNode finds the section row of cat in the last built hierarchy.
-func (inst *App) categoryNode(cat string) (node int32, ok bool) {
-	for i := range inst.navNodes {
-		n := &inst.navNodes[i]
-		if !n.isVar && n.key == cat {
-			node, ok = int32(i), true
+// setCategoryExpanded opens or closes one listed category. The tree keeps
+// expansion by key, so the write survives the rebuild the next frame makes.
+func (inst *App) setCategoryExpanded(cat string, open bool) (err error) {
+	for i := range inst.navRows {
+		if r := &inst.navRows[i]; r.v == nil && r.sec.category == cat {
+			inst.navState.SetExpanded(int32(i), open)
 			return
 		}
 	}
-	return
+	return app.RefuseOperation("no category named " + cat + " is listed; get_view names the listed ones, and set_filter with OnlySet false lists every one")
 }
 
-// setCategoryExpanded opens or closes one shown category. The tree keeps
-// expansion by key, so the write survives the rebuild the next frame makes.
-func (inst *App) setCategoryExpanded(cat string, open bool) (err error) {
-	node, ok := inst.categoryNode(cat)
-	if !ok {
-		err = app.RefuseOperation("no category named " + cat + " is shown; get_view lists the shown categories")
-		return
+// selectVar makes the page show a variable, and brings its row into view
+// where the list has it and the person did not choose it there.
+func (inst *App) selectVar(name string) {
+	inst.selected = name
+	if n, ok := inst.nodeOf(name); ok && inst.clicked != name {
+		inst.navState.Reveal(n)
 	}
-	inst.navState.SetExpanded(node, open)
-	return
+	inst.clicked = ""
 }
 
-// varRow is one registered variable with its value as it stood when the
-// snapshot was taken.
-type varRow struct {
-	spec env.Spec
-	raw  string
-	set  bool
-}
-
-// opsSnap is what queries read: the registry and the live values as the
-// frame drew them, and the view.
+// opsSnap is what queries read: the variables as last read and the view.
 type opsSnap struct {
 	rows     []varRow
-	filter   Filter
+	filter   filterState
 	selected string
-	expanded []string
-	shown    []categoryCount
-}
-
-// categoryCount is one shown section with its counts.
-type categoryCount struct {
-	cat   string
-	total int
-	set   int
+	shown    []CategoryShown
 }
 
 func (inst *App) opsSnapshot() (sn opsSnap) {
-	specs := env.All()
-	sn.rows = make([]varRow, 0, len(specs))
-	for _, s := range specs {
-		raw, set := lookupValue(s)
-		sn.rows = append(sn.rows, varRow{spec: s, raw: raw, set: set})
-	}
-	sn.filter = inst.filter
-	sn.selected = inst.selected
-	sn.expanded = inst.expandedCategories()
-	for i := range inst.navNodes {
-		n := &inst.navNodes[i]
-		if n.isVar {
-			continue
+	inst.refresh(time.Now())
+	sn = opsSnap{rows: inst.vars, filter: inst.filter, selected: inst.selected}
+	for i := range inst.navRows {
+		if r := &inst.navRows[i]; r.v == nil {
+			sn.shown = append(sn.shown, CategoryShown{Name: r.sec.category, Title: r.sec.title,
+				Total: r.sec.n.all, Set: r.sec.n.set, Expanded: inst.navState.IsExpanded(int32(i))})
 		}
-		cc := categoryCount{cat: n.key}
-		for j := i + 1; j < len(inst.navNodes) && inst.navNodes[j].isVar; j++ {
-			cc.total++
-			if isSet(inst.navNodes[j].spec) {
-				cc.set++
-			}
-		}
-		sn.shown = append(sn.shown, cc)
 	}
 	return
 }
 
 func (inst opsSnap) row(name string) (r varRow, ok bool) {
-	for _, c := range inst.rows {
-		if c.spec.Name == name {
-			r, ok = c, true
-			return
+	for i := range inst.rows {
+		if inst.rows[i].spec.Name == name {
+			return inst.rows[i], true
 		}
 	}
-	return
-}
-
-// filterRows applies the pure filter to the snapshot's rows: the same
-// predicate the window uses, over the values the snapshot holds rather than
-// a fresh lookup, so a query is a function of its snapshot.
-func (inst opsSnap) filterRows(f Filter, category string) (out []varRow) {
-	needle := strings.ToLower(strings.TrimSpace(f.Query))
-	out = make([]varRow, 0, len(inst.rows))
-	for _, r := range inst.rows {
-		s := r.spec
-		if category != "" && string(s.Category) != category {
-			continue
-		}
-		if needle != "" && !strings.Contains(strings.ToLower(s.Name), needle) &&
-			!strings.Contains(strings.ToLower(s.Description), needle) {
-			continue
-		}
-		if f.OnlySet && !r.set {
-			continue
-		}
-		out = append(out, r)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].spec.Category != out[j].spec.Category {
-			return out[i].spec.Category < out[j].spec.Category
-		}
-		return out[i].spec.Name < out[j].spec.Name
-	})
 	return
 }
 
 // ListVarsArgs narrows the registry; every field is optional.
 type ListVarsArgs struct {
-	Query    string `json:",omitzero" desc:"case-insensitive substring of the name or the description"`
-	OnlySet  bool   `desc:"only variables set in the environment"`
+	Query    string `json:",omitzero" desc:"regular expressions separated by spaces; each has to match the name, the description or the flag, upper and lower case being the same; one that is not valid matches as it is written"`
+	OnlySet  bool   `desc:"only variables something sets: the environment, a flag, a file or the program"`
 	Category string `json:",omitzero" desc:"one category, as get_view or list_vars names it; empty keeps every category"`
 	Limit    int    `json:",omitzero" desc:"rows to return, in category then name order; default 100, at most 200"`
 }
@@ -213,11 +141,14 @@ type ListVarsArgs struct {
 type VarSummary struct {
 	Name        string `desc:"the variable's name, as the environment spells it"`
 	Category    string `desc:"the category it is filed under"`
-	Type        string `desc:"string, bool, int64, duration, path or categorial-string"`
+	Type        string `desc:"string, bool, int64, float64, duration, path or categorial-string"`
 	Set         bool   `desc:"set and non-empty in the environment"`
 	Sensitive   bool   `desc:"declared sensitive; its value and default are withheld"`
 	Withheld    bool   `desc:"the value and the default were withheld because the variable is sensitive"`
 	Value       string `desc:"the raw environment value when set; empty when unset or withheld; cut at 1024 characters"`
+	InUse       string `desc:"the value the program uses, from Source; empty when it is empty or withheld; cut at 1024 characters"`
+	Source      string `desc:"where InUse comes from: env, flag, file, override (the program set it) or default"`
+	Invalid     string `desc:"why the environment's value is not used, when it is not a value of the type; empty otherwise"`
 	Default     string `desc:"the declared default; empty when none or withheld"`
 	CliFlag     string `desc:"the CLI flag that also sets it, when one is declared"`
 	Description string `desc:"the description, cut at 160 characters; get_var has it whole"`
@@ -240,11 +171,14 @@ type GetVarArgs struct {
 type VarDetail struct {
 	Name        string   `desc:"the variable's name, as the environment spells it"`
 	Category    string   `desc:"the category it is filed under"`
-	Type        string   `desc:"string, bool, int64, duration, path or categorial-string"`
+	Type        string   `desc:"string, bool, int64, float64, duration, path or categorial-string"`
 	Set         bool     `desc:"set and non-empty in the environment"`
 	Sensitive   bool     `desc:"declared sensitive; its value and default are withheld"`
 	Withheld    bool     `desc:"the value and the default were withheld because the variable is sensitive"`
 	Value       string   `desc:"the raw environment value when set; empty when unset or withheld; cut at 1024 characters"`
+	InUse       string   `desc:"the value the program uses, from Source; empty when it is empty or withheld; cut at 1024 characters"`
+	Source      string   `desc:"where InUse comes from: env, flag, file, override (the program set it) or default"`
+	Invalid     string   `desc:"why the environment's value is not used, when it is not a value of the type; empty otherwise"`
 	Default     string   `desc:"the declared default; empty when none or withheld"`
 	CliFlag     string   `desc:"the CLI flag that also sets it, when one is declared"`
 	Description string   `desc:"the description, whole"`
@@ -255,30 +189,31 @@ type VarDetail struct {
 
 // CategoryShown is one section of the inspector's outline.
 type CategoryShown struct {
-	Name     string `desc:"the category"`
-	Total    int    `desc:"variables shown under it"`
+	Name     string `desc:"the category, as the other operations take it"`
+	Title    string `desc:"the category's heading in the window"`
+	Total    int    `desc:"variables listed under it"`
 	Set      int    `desc:"of those, set"`
 	Expanded bool   `desc:"the section is open"`
 }
 
-// View is get_view's result: the filter row, the selection and the outline
-// as the person sees them. Whether sensitive values are revealed to the
-// person is not reported.
+// View is get_view's result: the filter, the selection and the outline as the
+// person sees them. Whether a secret is revealed to the person is not
+// reported.
 type View struct {
-	Query      string          `desc:"the search box"`
-	OnlySet    bool            `desc:"the Only set checkbox"`
-	Selected   string          `desc:"the highlighted variable's name; empty for none"`
-	Matched    int             `desc:"variables the filter row keeps"`
-	Categories []CategoryShown `desc:"the sections drawn, in order, with their open state; empty before the first frame"`
+	Query      string          `desc:"the search"`
+	OnlySet    bool            `desc:"the list has only the variables something sets"`
+	Selected   string          `desc:"the variable the page shows; empty for none"`
+	Matched    int             `desc:"variables the filter keeps"`
+	Categories []CategoryShown `desc:"the sections of the list, in order, with their open state; empty before the first frame"`
 }
 
-// SetFilterArgs sets the filter row whole.
+// SetFilterArgs sets the filter whole.
 type SetFilterArgs struct {
-	Query   string `json:",omitzero" desc:"case-insensitive substring of the name or the description; empty matches every variable"`
-	OnlySet bool   `desc:"only variables set in the environment"`
+	Query   string `json:",omitzero" desc:"regular expressions separated by spaces, as list_vars takes them; empty matches every variable"`
+	OnlySet bool   `desc:"only variables something sets: the environment, a flag, a file or the program"`
 }
 
-// SelectVarArgs highlights a variable's row.
+// SelectVarArgs shows a variable's page.
 type SelectVarArgs struct {
 	Name string `json:",omitzero" desc:"a registered variable's name; empty clears the selection"`
 }
@@ -296,15 +231,16 @@ type ExpandCategoryArgs struct {
 func summarize(r varRow) (s VarSummary) {
 	spec := r.spec
 	s = VarSummary{Name: spec.Name, Category: string(spec.Category), Type: string(spec.Type), Set: r.set,
-		Sensitive: spec.Sensitive, CliFlag: spec.CliFlagName, Description: appops.CutText(spec.Description, opsMaxSummaryLen)}
+		Source: r.source.String(), Invalid: r.invalid, Sensitive: spec.Sensitive, CliFlag: spec.CliFlagName, Description: appops.CutText(spec.Description, opsMaxSummaryLen)}
 	if spec.Sensitive {
-		s.Withheld = r.set || spec.Default != ""
+		s.Withheld = r.set || r.value != "" || spec.Default != ""
 		return
 	}
 	// A URL-valued setting may carry a password; a caller never sees it.
 	if r.set {
 		s.Value = appops.CutText(env.RedactURL(r.raw), opsMaxValueLen)
 	}
+	s.InUse = appops.CutText(env.RedactURL(r.value), opsMaxValueLen)
 	s.Default = appops.CutText(env.RedactURL(spec.Default), opsMaxValueLen)
 	return
 }
@@ -312,7 +248,7 @@ func summarize(r varRow) (s VarSummary) {
 func detail(r varRow) (d VarDetail) {
 	s := summarize(r)
 	d = VarDetail{Name: s.Name, Category: s.Category, Type: s.Type, Set: s.Set, Sensitive: s.Sensitive,
-		Withheld: s.Withheld, Value: s.Value, Default: s.Default, CliFlag: s.CliFlag,
+		Withheld: s.Withheld, Value: s.Value, InUse: s.InUse, Source: s.Source, Invalid: s.Invalid, Default: s.Default, CliFlag: s.CliFlag,
 		Description: r.spec.Description, Package: r.spec.Origin.Package, Module: r.spec.Origin.Module}
 	if n := len(r.spec.Allowed); n > 0 {
 		d.Allowed = append(d.Allowed, r.spec.Allowed[:min(n, opsMaxAllowedList)]...)
@@ -333,10 +269,10 @@ func categoryNameList(sn opsSnap) (s string) {
 	seen := map[string]bool{}
 	names := make([]string, 0, 8)
 	for _, r := range sn.rows {
-		c := string(r.spec.Category)
-		if !seen[c] {
-			seen[c] = true
-			names = append(names, c)
+		cat := string(r.spec.Category)
+		if !seen[cat] {
+			seen[cat] = true
+			names = append(names, cat)
 		}
 	}
 	sort.Strings(names)
@@ -347,8 +283,8 @@ func categoryNameList(sn opsSnap) (s string) {
 var ops = func() (s *appops.Set[*App, opsSnap]) {
 	s = appops.NewSet((*App).opsSnapshot)
 
-	s.Resource(resFilter, "the filter row: search text and Only set; not the Reveal sensitive toggle",
-		func(inst *App) any { return inst.filterValue() })
+	s.Resource(resFilter, "the search and whether only the set variables are listed; not the reveal of a secret",
+		func(inst *App) any { return inst.filter })
 	s.Restorable(resFilter, func(inst *App, v any) bool {
 		f, ok := v.(filterState)
 		if ok {
@@ -357,7 +293,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		return ok
 	})
 	s.Editing(resFilter, func(inst *App) bool { return appops.WidgetEditing(inst.queryH) })
-	s.Resource(resSelection, "the highlighted variable's name; empty for none", func(inst *App) any { return inst.selected })
+	s.Resource(resSelection, "the variable the page shows, by name; empty for none", func(inst *App) any { return inst.selected })
 	s.Restorable(resSelection, func(inst *App, v any) bool {
 		name, ok := v.(string)
 		if ok {
@@ -373,14 +309,14 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			return false
 		}
 		want := map[string]bool{}
-		for _, c := range strings.Split(joined, ",") {
-			if c != "" {
-				want[c] = true
+		for cat := range strings.SplitSeq(joined, ",") {
+			if cat != "" {
+				want[cat] = true
 			}
 		}
-		for i := range inst.navNodes {
-			if !inst.navNodes[i].isVar {
-				inst.navState.SetExpanded(int32(i), want[inst.navNodes[i].key])
+		for i := range inst.navRows {
+			if r := &inst.navRows[i]; r.v == nil {
+				inst.navState.SetExpanded(int32(i), want[r.sec.category])
 			}
 		}
 		return true
@@ -389,7 +325,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	// --- queries ---
 
 	appops.Query(s, app.OperationSpec{Name: opListVars, Version: 1,
-		Summary: "list registered environment variables matching a substring, a category and Only set, with values; sensitive values withheld; at most 200",
+		Summary: "list registered environment variables matching patterns, a category and whether something sets them, with the value in use and where it comes from; sensitive values withheld; at most 200",
 		Agents:  true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, in ListVarsArgs) (out ListVarsResult, err error) {
 			if in.Category != "" && !knownCategory(sn, in.Category) {
@@ -406,7 +342,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			case limit > opsMaxRows:
 				limit = opsMaxRows
 			}
-			rows := sn.filterRows(Filter{Query: in.Query, OnlySet: in.OnlySet}, in.Category)
+			rows := filterVars(sn.rows, matcherOf(in.Query), in.OnlySet, in.Category)
 			out.Matched, out.Registered = len(rows), len(sn.rows)
 			if len(rows) > limit {
 				rows = rows[:limit]
@@ -419,7 +355,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Query(s, app.OperationSpec{Name: opGetVar, Version: 1,
-		Summary: "read one environment variable: its declaration, whether it is set, and its value unless sensitive",
+		Summary: "read one environment variable: its declaration, the value in use and where it comes from, unless sensitive",
 		Agents:  true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, in GetVarArgs) (out VarDetail, err error) {
 			r, ok := sn.row(in.Name)
@@ -432,34 +368,27 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Query(s, app.OperationSpec{Name: opGetView, Version: 1,
-		Summary: "read the filter row, the selection and the outline's sections with their open state",
+		Summary: "read the filter, the selected variable and the list's sections with their open state",
 		Agents:  true, Untrusted: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ appops.None) (out View, err error) {
-			out = View{Query: sn.filter.Query, OnlySet: sn.filter.OnlySet, Selected: sn.selected}
-			out.Matched = len(sn.filterRows(sn.filter, ""))
-			open := map[string]bool{}
-			for _, c := range sn.expanded {
-				open[c] = true
-			}
-			for _, cc := range sn.shown {
-				out.Categories = append(out.Categories, CategoryShown{Name: cc.cat, Total: cc.total, Set: cc.set, Expanded: open[cc.cat]})
-			}
+			out = View{Query: sn.filter.Query, OnlySet: sn.filter.OnlySet, Selected: sn.selected, Categories: sn.shown}
+			out.Matched = len(filterVars(sn.rows, matcherOf(sn.filter.Query), sn.filter.OnlySet, ""))
 			return
 		})
 
 	// --- commands ---
 
 	appops.Command(s, app.OperationSpec{Name: opSetFilter, Version: 1,
-		Summary: "set the filter row whole: search text and Only set",
+		Summary: "set the filter whole: the search and whether only the set variables are listed",
 		Effect:  app.OperationEffectView, Writes: []string{resFilter}, Agents: true,
-		Gesture: "the search box, the Only set checkbox", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the search box, the Set and All bar, the List menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetFilterArgs) (out appops.None, err error) {
 			inst.applyFilter(filterState(in))
 			return
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSelectVar, Version: 1,
-		Summary: "highlight a variable's row; an empty name clears the selection",
+		Summary: "show a variable's page; an empty name clears the selection",
 		Effect:  app.OperationEffectView, Writes: []string{resSelection}, Agents: true,
 		Gesture: "a click on a variable row", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SelectVarArgs) (out appops.None, err error) {
@@ -469,12 +398,12 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 					return
 				}
 			}
-			inst.selected = in.Name
+			inst.selectVar(in.Name)
 			return
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opExpandCategory, Version: 1,
-		Summary: "open or close one section of the outline",
+		Summary: "open or close one section of the list",
 		Effect:  app.OperationEffectView, Writes: []string{resExpanded}, Agents: true,
 		Gesture: "a section's disclosure control, a click on its row", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in ExpandCategoryArgs) (out appops.None, err error) {
@@ -500,14 +429,18 @@ func gestureOr[In any](inst *App, op string, in In, direct func()) {
 	direct()
 }
 
+func (inst *App) setFilterGesture(f filterState) {
+	gestureOr(inst, opSetFilter, SetFilterArgs(f), func() { inst.applyFilter(f) })
+}
+
 func (inst *App) setOnlySetGesture(onlySet bool) {
-	f := inst.filterValue()
+	f := inst.filter
 	f.OnlySet = onlySet
 	gestureOr(inst, opSetFilter, SetFilterArgs(f), func() { inst.applyFilter(f) })
 }
 
 func (inst *App) selectVarGesture(name string) {
-	gestureOr(inst, opSelectVar, SelectVarArgs{Name: name}, func() { inst.selected = name })
+	gestureOr(inst, opSelectVar, SelectVarArgs{Name: name}, func() { inst.selectVar(name) })
 }
 
 func (inst *App) expandCategoryGesture(cat string, open bool) {

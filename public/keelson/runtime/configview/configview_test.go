@@ -1,223 +1,205 @@
 package configview
 
 import (
-	"strings"
 	"testing"
-	"unicode/utf8"
 
-	"github.com/stergiotis/boxer/public/config/env"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
-func TestMaskValue(t *testing.T) {
-	cases := []struct {
-		name   string
-		spec   env.Spec
-		raw    string
-		set    bool
-		reveal bool
-		want   string
+func names(rows []varRow) (out []string) {
+	for i := range rows {
+		out = append(out, rows[i].spec.Name)
+	}
+	return
+}
+
+func TestShownValue(t *testing.T) {
+	secret := env.Spec{Sensitive: true}
+	for _, tc := range []struct {
+		name     string
+		spec     env.Spec
+		value    string
+		reveal   bool
+		want     string
+		withheld bool
 	}{
-		{
-			name: "unset wins over sensitive",
-			spec: env.Spec{Sensitive: true},
-			set:  false,
-			want: unsetMarker,
-		},
-		{
-			name:   "set sensitive masked when reveal=false",
-			spec:   env.Spec{Sensitive: true},
-			raw:    "hunter2",
-			set:    true,
-			reveal: false,
-			want:   maskedSensitive,
-		},
-		{
-			name:   "set sensitive revealed when reveal=true",
-			spec:   env.Spec{Sensitive: true},
-			raw:    "hunter2",
-			set:    true,
-			reveal: true,
-			want:   "hunter2",
-		},
-		{
-			name: "set non-sensitive renders raw",
-			spec: env.Spec{Sensitive: false},
-			raw:  "info",
-			set:  true,
-			want: "info",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := maskValue(tc.spec, tc.raw, tc.set, tc.reveal)
-			assert.Equal(t, tc.want, got)
-		})
+		{"nothing to hide in a secret that is not set", secret, "", false, "", false},
+		{"a secret is masked", secret, "hunter2", false, masked, true},
+		{"a revealed secret", secret, "hunter2", true, "hunter2", false},
+		{"plain", env.Spec{}, "info", false, "info", false},
+		{"the password in an address", env.Spec{}, "http://alice:pw@h:1/", false, "http://alice:xxxxx@h:1/", true},
+		{"the address revealed", env.Spec{}, "http://alice:pw@h:1/", true, "http://alice:pw@h:1/", false},
+	} {
+		got, withheld := shownValue(&tc.spec, tc.value, tc.reveal)
+		assert.Equal(t, tc.want, got, tc.name)
+		assert.Equal(t, tc.withheld, withheld, tc.name)
 	}
 }
 
-func TestMaskDefault(t *testing.T) {
-	// Empty default stays empty regardless of sensitivity — "no
-	// default" is metadata, not a secret.
-	empty := env.Spec{Sensitive: true}
-	assert.Equal(t, "", maskDefault(empty, false))
-	assert.Equal(t, "", maskDefault(empty, true))
-
-	withDefault := env.Spec{Sensitive: true, Default: "topsecret"}
-	assert.Equal(t, maskedSensitive, maskDefault(withDefault, false))
-	assert.Equal(t, "topsecret", maskDefault(withDefault, true))
-
-	nonSensitive := env.Spec{Sensitive: false, Default: "info"}
-	assert.Equal(t, "info", maskDefault(nonSensitive, false))
+func TestFilterVars(t *testing.T) {
+	rows := []varRow{
+		{spec: env.Spec{Name: "CLICKHOUSE_URL", Category: env.CategoryDatabase, Description: "CH HTTP URL"}, source: env.ValueSourceFlag},
+		{spec: env.Spec{Name: "BOXER_LOG_LEVEL", Category: env.CategoryObservability, Description: "zerolog level", CliFlagName: "logLevel"}},
+		{spec: env.Spec{Name: "BOXER_RUN_ID", Category: "runinfo", Description: "per-process run id"}, set: true, invalid: "x"},
+	}
+	for _, tc := range []struct {
+		query    string
+		onlySet  bool
+		category string
+		want     []string
+	}{
+		{"", false, "", []string{"CLICKHOUSE_URL", "BOXER_LOG_LEVEL", "BOXER_RUN_ID"}},
+		{"log", false, "", []string{"BOXER_LOG_LEVEL"}},
+		{"run process", false, "", []string{"BOXER_RUN_ID"}}, // both words, in any order
+		{"^boxer_ id$", false, "", []string{"BOXER_RUN_ID"}},
+		{"LOGLEVEL", false, "", []string{"BOXER_LOG_LEVEL"}}, // the flag
+		{"xyzzy", false, "", nil},
+		{"", true, "", []string{"CLICKHOUSE_URL", "BOXER_RUN_ID"}}, // a flag's, and one set to no effect
+		{"", false, "database", []string{"CLICKHOUSE_URL"}},
+	} {
+		assert.Equal(t, tc.want, names(filterVars(rows, matcherOf(tc.query), tc.onlySet, tc.category)), "%q", tc.query)
+	}
+	assert.Equal(t, counts{all: 2, set: 1}, countMatches(rows, matcherOf("boxer_")))
+	assert.True(t, matcherOf("a (").literal())
+	assert.False(t, matcherOf("a b").literal())
 }
 
-func TestValueTooltip(t *testing.T) {
-	// Both parts present.
-	full := env.Spec{
-		Default: "info",
-		Origin:  env.Origin{Package: "github.com/example/owner"},
+func TestGroupBySection(t *testing.T) {
+	rows := []varRow{
+		{spec: env.Spec{Name: "P", Category: "boxer-play"}, set: true},
+		{spec: env.Spec{Name: "Q", Category: "boxer-play"}},
+		{spec: env.Spec{Name: "D", Category: env.CategoryDatabase}},
+		{spec: env.Spec{Name: "L", Category: env.CategoryLLM}},
 	}
-	got := valueTooltip(full, false)
-	assert.Contains(t, got, "default: info")
-	assert.Contains(t, got, "declared in: github.com/example/owner")
-
-	// Sensitive default masks under the tooltip too.
-	sens := env.Spec{Sensitive: true, Default: "topsecret", Origin: env.Origin{Package: "p"}}
-	got = valueTooltip(sens, false)
-	assert.Contains(t, got, "default: "+maskedSensitive)
-
-	// Empty default + empty origin → tooltip skipped entirely
-	// (caller avoids the empty HoverText scope).
-	empty := env.Spec{}
-	assert.Equal(t, "", valueTooltip(empty, false))
-}
-
-func TestApplyFilterSubstring(t *testing.T) {
-	specs := []env.Spec{
-		{Name: "BOXER_LOG_LEVEL", Category: env.CategoryObservability, Description: "zerolog level"},
-		{Name: "CLICKHOUSE_URL", Category: env.CategoryDatabase, Description: "CH HTTP URL"},
-		{Name: "BOXER_RUN_ID", Category: env.CategoryE("runinfo"), Description: "per-process run id"},
-	}
-
-	got := applyFilter(specs, Filter{Query: "log"})
-	require.Len(t, got, 1)
-	assert.Equal(t, "BOXER_LOG_LEVEL", got[0].Name)
-
-	got = applyFilter(specs, Filter{Query: "process run"})
-	require.Len(t, got, 1)
-	assert.Equal(t, "BOXER_RUN_ID", got[0].Name)
-
-	got = applyFilter(specs, Filter{Query: "RUN"})
-	require.Len(t, got, 1)
-	assert.Equal(t, "BOXER_RUN_ID", got[0].Name)
-
-	got = applyFilter(specs, Filter{Query: "xyzzy"})
-	assert.Empty(t, got)
-}
-
-func TestApplyFilterSortsByCategoryThenName(t *testing.T) {
-	specs := []env.Spec{
-		{Name: "Z_LATE", Category: env.CategoryDatabase},
-		{Name: "A_EARLY", Category: env.CategoryDatabase},
-		{Name: "M_MID", Category: env.CategoryObservability},
-	}
-	got := applyFilter(specs, Filter{})
+	sortVars(rows)
+	got := groupBySection(rows)
 	require.Len(t, got, 3)
-	assert.Equal(t, "A_EARLY", got[0].Name)
-	assert.Equal(t, "Z_LATE", got[1].Name)
-	assert.Equal(t, "M_MID", got[2].Name)
+	assert.Equal(t, []string{"Database", "Language models", "Play"}, []string{got[0].title, got[1].title, got[2].title})
+	assert.Equal(t, []string{"P", "Q"}, names(got[2].rows))
+	assert.Equal(t, counts{all: 2, set: 1}, got[2].n)
+	assert.NotNil(t, groupBySection(nil))
 }
 
-func TestGroupByCategoryBucketsAdjacent(t *testing.T) {
-	// applyFilter sorts by (Category, Name) so groupByCategory only
-	// needs to bucket runs of adjacent same-category specs.
-	specs := []env.Spec{
-		{Name: "A_ONE", Category: "alpha"},
-		{Name: "A_TWO", Category: "alpha"},
-		{Name: "B_ONE", Category: "bravo"},
-	}
-	got := groupByCategory(specs)
-	require.Len(t, got, 2)
-	assert.Equal(t, env.CategoryE("alpha"), got[0].cat)
-	assert.Equal(t, []string{"A_ONE", "A_TWO"}, []string{got[0].specs[0].Name, got[0].specs[1].Name})
-	assert.Equal(t, env.CategoryE("bravo"), got[1].cat)
-	require.Len(t, got[1].specs, 1)
+func TestWording(t *testing.T) {
+	assert.Equal(t, "Test integration thing", sectionTitle("test-integration-thing"))
+	assert.Equal(t, "Other", sectionTitle(""))
+	assert.Equal(t, "2 set", sectionCount(counts{all: 2, set: 2}))
+	assert.Equal(t, "none of 2 set", sectionCount(counts{all: 2}))
+	assert.Equal(t, "1 of 2 set", sectionCount(counts{all: 2, set: 1}))
+	assert.Equal(t, "Path of a file.", sentence("path of a file"))
+	assert.Equal(t, "clickhouse_url overrides it.", sentence("clickhouse_url overrides it."))
+	assert.Empty(t, sentence(""))
+
+	assert.Equal(t, "A=true", exampleOf(&env.Spec{Name: "A", Type: env.TypeBool, Default: "false"}))
+	assert.Equal(t, "A=false", exampleOf(&env.Spec{Name: "A", Type: env.TypeBool, Default: "true"}))
+	assert.Equal(t, "A=b", exampleOf(&env.Spec{Name: "A", Type: env.TypeCategorialString, Default: "a", Allowed: []string{"a", "b"}}))
+	assert.Equal(t, "A='it'\\''s two'", exampleOf(&env.Spec{Name: "A", Type: env.TypeString, Default: "it's two"}))
+	assert.Equal(t, "A=text", exampleOf(&env.Spec{Name: "A", Type: env.TypeString, Default: "hunter2", Sensitive: true}))
 }
 
-func TestTypeShortLabelAndTone(t *testing.T) {
-	// The chip text width drives column alignment; keeping these
-	// fixed prevents an unintentional widening of the "name starts
-	// here" offset.
-	cases := []struct {
-		typ   env.TypeE
-		label string
-		tone  badge.ToneE
+func TestSourceText(t *testing.T) {
+	for _, tc := range []struct {
+		r    varRow
+		want string
 	}{
-		{env.TypeString, "str", badge.ToneNeutral},
-		{env.TypeBool, "bool", badge.ToneSuccess},
-		{env.TypeInt64, "int", badge.ToneInfo},
-		{env.TypeDuration, "dur", badge.ToneInfo},
-		{env.TypePath, "path", badge.ToneNeutral},
-		{env.TypeCategorialString, "enum", badge.ToneWarning},
-	}
-	for _, tc := range cases {
-		t.Run(string(tc.typ), func(t *testing.T) {
-			assert.Equal(t, tc.label, typeShortLabel(tc.typ))
-			assert.Equal(t, tc.tone, typeTone(tc.typ))
-		})
+		{varRow{}, "nothing sets it"},
+		{varRow{set: true}, "not valid"},
+		{varRow{source: env.ValueSourceFlag, spec: env.Spec{CliFlagName: "level"}}, "--level"},
+		{varRow{source: env.ValueSourceFile, file: "A_FILE"}, "A_FILE"},
+		{varRow{source: env.ValueSourceOverride}, "The program itself"},
+		{varRow{source: env.ValueSourceEnv, set: true}, "environment"},
+	} {
+		assert.Contains(t, sourceText(&tc.r), tc.want)
 	}
 }
 
-func TestCategoryIconCoversKnownCategories(t *testing.T) {
-	// All boxer-declared categories + the three downstream-declared
-	// ones land on a stable Phosphor glyph. Unknown categories fall
-	// back to PhCircle.
-	cases := map[env.CategoryE]string{
-		env.CategoryObservability:  icons.PhWaveform,
-		env.CategoryDev:            icons.PhCode,
-		env.CategoryDatabase:       icons.PhDatabase,
-		env.CategorySystem:         icons.PhDesktop,
-		env.CategoryE("anchor"):    icons.PhAnchor,
-		env.CategoryE("krypto"):    icons.PhKey,
-		env.CategoryE("runinfo"):   icons.PhTag,
-		env.CategoryE("__unknown"): icons.PhCircle,
-	}
-	for cat, want := range cases {
-		t.Run(string(cat), func(t *testing.T) {
-			assert.Equal(t, want, categoryIcon(cat))
-		})
-	}
+func TestTheBoardSaysWhatHasNoEffect(t *testing.T) {
+	board := problems.NewBoard(ManifestId, 0, zerolog.Nop())
+	publishProblems(board, []varRow{
+		{spec: env.Spec{Name: "A", Default: "7"}, invalid: `"x" is not a valid int64`},
+		{spec: env.Spec{Name: "B"}},
+	}, []env.EnvFinding{
+		{Kind: env.EnvFindingRetired, Name: "OLD", Retired: env.Retired{ReplacedBy: "NEW"}},
+		{Kind: env.EnvFindingUnregistered, Name: "BOXER_TYPO"},
+	})
+	found := board.Snapshot()
+	_, warnings, _ := found.Counts()
+	assert.Equal(t, 3, warnings)
+	assert.Contains(t, found.Anchored("A").WorstMessage(problems.SeverityWarning), "The default, 7, is used.")
+	assert.Contains(t, found.Anchored("OLD").WorstMessage(problems.SeverityWarning), "Set NEW instead.")
+	assert.Contains(t, found.Anchored("BOXER_TYPO").WorstMessage(problems.SeverityWarning), "Check its spelling.")
+	publishProblems(board, nil, nil)
+	assert.True(t, board.Snapshot().Empty())
 }
 
-func TestTruncateAppendsEllipsisAndCount(t *testing.T) {
-	short := strings.Repeat("a", 10)
-	assert.Equal(t, short, truncate(short, 96))
-
-	long := strings.Repeat("x", 200)
-	got := truncate(long, 96)
-	assert.True(t, strings.HasPrefix(got, strings.Repeat("x", 96)))
-	assert.Contains(t, got, "(200 chars)")
-
-	// max=0 disables truncation entirely.
-	assert.Equal(t, long, truncate(long, 0))
+func TestConforms(t *testing.T) {
+	apptest.ManifestOK(t, manifest)
+	apptest.HelpCorpus(t, manifest.Id)
+	apptest.HelpNamesCatalog(t, manifest.Id)
+	apptest.CatalogNotWithdrawn(t, app.DefaultRegistry, manifest.Id)
+	apptest.FrameHeadless(t, app.DefaultRegistry, manifest.Id, apptest.FrameOpts{Strict: true})
 }
 
-func TestTruncateRuneAware(t *testing.T) {
-	// "αβγ" is 3 runes / 6 bytes. A byte-based slice at max=2 would
-	// cut β in half and produce invalid UTF-8; the rune-aware path
-	// must keep "αβ" intact and report the rune count.
-	assert.Equal(t, "αβ… (3 chars)", truncate("αβγ", 2))
+// TestThePanesDraw: the tour's window draws with no id used twice, and so do
+// the list of every variable, an empty one and a page of nothing; choosing
+// another variable hides a revealed secret.
+func TestThePanesDraw(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	var violations []string
+	prev := c.OnIdViolation(func(what string, _ uint64) { violations = append(violations, what) })
+	t.Cleanup(func() { c.OnIdViolation(prev) })
+	ids := c.NewWidgetIdStack()
+	state := tourInit(ids)
+	inst := state.(*App)
+	draw := func() {
+		for range 3 {
+			c.CurrentApplicationState.StateManager.ScriptReset()
+			tourRenderStateful(ids, state)
+		}
+	}
+	draw()
+	inst.reveal = true
+	draw()
+	assert.True(t, inst.reveal)
+	inst.selectVar("EXAMPLE_LOG_LEVEL")
+	draw()
+	assert.False(t, inst.reveal)
+	inst.applyFilter(filterState{})
+	draw()
+	assert.Equal(t, counts{all: 6, set: 5}, inst.matched)
+	inst.applyFilter(filterState{Query: "autorun", OnlySet: true})
+	inst.selectVar("")
+	draw()
+	assert.Equal(t, counts{all: 1}, inst.matched)
+	assert.Empty(t, inst.sections())
+	assert.Empty(t, violations)
+}
 
-	// At limit: no truncation, no ellipsis, no count suffix.
-	assert.Equal(t, "αβγ", truncate("αβγ", 3))
-
-	// Past limit: result must still be valid UTF-8 — the regression
-	// guard for "byte slice landed mid-codepoint".
-	all := strings.Repeat("α", 100)
-	got := truncate(all, 50)
-	assert.True(t, utf8.ValidString(got), "truncate produced invalid UTF-8: %q", got)
-	assert.Contains(t, got, "(100 chars)")
+// TestTheMarkMayRestOnASection: the arrow keys leave the selection on a section
+// row on their way to the next variable, and the next frame does not take it
+// back; choosing a variable moves it there.
+func TestTheMarkMayRestOnASection(t *testing.T) {
+	inst := tourInit(c.NewWidgetIdStack()).(*App)
+	inst.buildOutline(inst.sections())
+	at, ok := inst.nodeOf(inst.selected)
+	require.True(t, ok)
+	assert.True(t, inst.navState.IsSelected(at))
+	require.Nil(t, inst.navRows[0].v)
+	inst.navState.SelectOnly(0)
+	inst.buildOutline(inst.sections())
+	assert.True(t, inst.navState.IsSelected(0))
+	inst.selectVar("EXAMPLE_LOG_LEVEL")
+	inst.buildOutline(inst.sections())
+	at, _ = inst.nodeOf("EXAMPLE_LOG_LEVEL")
+	assert.True(t, inst.navState.IsSelected(at))
+	assert.False(t, inst.navState.IsSelected(0))
 }

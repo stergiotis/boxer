@@ -4,46 +4,66 @@ audience: contributor
 status: draft
 scene:
   launch: configview
-  size: 1300x900
+  stepSettleMs: 400
+  env: {BOXER_MAP_TILE_MAX_ZOOM: "far", BOXER_PLAY_AUTORUNN: "1", CLICKHOUSE_URL: "http://reader:secret@db.example:8123/"}
+  matrix:
+    sizes: [1400x1000, 900x700]
   layoutExceptions:
-    - invariant: hit-size
-      role: button
-      name: "\ue13a"
-      reason: the tree widget's expander of a closed section is 13 points wide, one under the floor; it is the widget's, shared by every tree
-    - invariant: hit-size
-      role: button
-      name: "\ue136"
-      reason: the same expander on an open section
     - invariant: clipped
-      capture: configview-search
       role: label
-      reason: a variable's description is longer than its column, which can be dragged wider
+      reason: a value longer than its column, or the first of several warnings; the page, the hover and the list behind the warning have it in full
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
 
-# configview — the registry, narrowed by a search and by Only set
+# configview — what is set, and where a value comes from
 
-The config inspector lists the environment variables the process declares,
-grouped by category, each section with how many of its variables are set.
-The scene reads a section's count, types a search and asserts that the
-section now counts fewer variables, opens the section to show a variable's
-row, and then ticks Only set, which leaves no section for a search whose
-only match is not set.
+The config inspector opens on the variables something sets. The scene starts the
+program with an address that has a password in it, a value that is not a number
+where one belongs, and a misspelt name. It reads the warning about the last two,
+opens the page of the address and shows the password, reads that another
+variable's page hides it again, then searches for a variable nothing sets, takes
+the way to it from the empty list, and ends on the window's own help.
 
 ```jsonl trace
-{"do":"wait","name":"Only set","role":"check_box"}
-{"do":"read","valueContains":"boxer-map  (","role":"label","pattern":"boxer-map\\s+\\((?P<set0>\\d+) / (?P<all>\\d+) set\\)"}
-{"do":"expect","of":"all","min":2}
-{"do":"capture","text":"configview-sections","sidecars":["svg","tree"]}
-{"do":"type","role":"text_input","text":"BOXER_MAP_TILE_MAX_ZOOM"}
-{"do":"read","valueContains":"boxer-map  (","role":"label","pattern":"boxer-map\\s+\\((?P<set1>\\d+) / (?P<hits>\\d+) set\\)"}
-{"do":"expect","of":"hits","eq":1}
-{"do":"expect","of":"hits","minus":"all","max":-1}
-{"do":"click","valueContains":"boxer-map  (","role":"label","pointer":true,"count":2}
-{"do":"wait","valueContains":"BOXER_MAP_TILE_MAX_ZOOM","role":"label"}
+{"do":"wait","value":"CLICKHOUSE_URL","role":"label"}
+{"do":"wait","valueContains":"Select a variable to read","role":"label"}
+{"do":"wait","value":"http://reader:xxxxx@db.example:8123/","role":"label"}
+{"do":"capture","text":"configview","sidecars":["svg","tree"]}
+
+{"do":"note","text":"--- what is set to no effect ---"}
+{"do":"click","contains":"And 1 more","role":"button"}
+{"do":"wait","valueContains":"BOXER_PLAY_AUTORUNN is set, but no program here reads it","role":"label"}
+{"do":"wait","valueContains":"\"far\" is not a valid int64","role":"label","nth":0}
+{"do":"capture","text":"configview-warnings"}
+{"do":"click","contains":"And 1 more","role":"button"}
+
+{"do":"note","text":"--- the page of an address, with its password shown ---"}
+{"do":"click","value":"CLICKHOUSE_URL","role":"label","pointer":true}
+{"do":"wait","valueContains":"The environment the program was started in","role":"label"}
+{"do":"click","name":"Show what is hidden","role":"check_box"}
+{"do":"wait","valueContains":"reader:secret@db.example","role":"label"}
+{"do":"capture","text":"configview-page","sidecars":["svg","tree"]}
+{"do":"click","value":"BOXER_MAP_TILE_MAX_ZOOM","role":"label","pointer":true}
+{"do":"wait","valueContains":"The environment sets it to no effect","role":"label"}
+{"do":"click","value":"CLICKHOUSE_URL","role":"label","pointer":true}
+{"do":"wait","valueContains":"In use  http://reader:xxxxx@","role":"label"}
+
+{"do":"note","text":"--- a search among all of them, from a list that has none set ---"}
+{"do":"type","name":"Search","role":"text_input","text":"play zoom$"}
+{"do":"wait","valueContains":"No variable that is set matches the search.","role":"label"}
+{"do":"click","contains":"Show ","role":"button","nth":0}
+{"do":"click","value":"BOXER_PLAY_MAP_ZOOM","role":"label","pointer":true}
+{"do":"wait","valueContains":"The default: nothing sets it","role":"label"}
 {"do":"capture","text":"configview-search","sidecars":["svg","tree"]}
-{"do":"click","name":"Only set","role":"check_box"}
-{"do":"wait","valueContains":"no vars match the current filter","role":"label"}
-{"do":"capture","text":"configview-only-set"}
+{"do":"click","name":"List","role":"button"}
+{"do":"click","name":"Clear the search","role":"button","pointer":true}
+{"do":"read","contains":"All ","role":"button","on":"name","pattern":"^All (?P<all>\\d+)$"}
+{"do":"expect","of":"all","min":100}
+{"do":"wait","valueContains":"  Play","role":"label"}
+{"do":"capture","text":"configview-all","sidecars":["svg","tree"]}
+
+{"do":"note","text":"--- F1 opens the window's own help ---"}
+{"do":"key","text":"F1","settleMs":1200}
+{"do":"wait","valueContains":"Reading the configuration","role":"label","nth":0}
 ```

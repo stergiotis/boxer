@@ -919,7 +919,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/codec/watchevent` — Package watchevent is the leeway-coded wire form of one filesystem-watch event published on `runtime.fs.handle.{uuid}.event`.
 - `public/keelson/runtime/codec/watchreply` — Package watchreply is the leeway-coded wire form of the watch-reply payload on `runtime.fs.handle.{uuid}.watch`.
 - `public/keelson/runtime/codec/watchrequest` — Package watchrequest is the leeway-coded wire form of the watch-request payload on `runtime.fs.handle.{uuid}.watch`.
-- `public/keelson/runtime/configview` — Package configview renders the boxer/public/config/env registry as a read-only inspector.
+- `public/keelson/runtime/configview` — Package configview is the window on the variables that configure this program: every one it declares (public/config/env, ADR-0009), the value in use, where that value comes from and how to set another.
 - `public/keelson/runtime/coveragebus` — Package coveragebus is the bus plane of the continuous-coverage stream (ADR-0169 §SD4): subjects, the codec seam, producer and consumer.
 - `public/keelson/runtime/covscrape` — Package covscrape wires the concrete coverage sampler to the bus plane (ADR-0169 §SD4) — the sysmscrape analog.
 - `public/keelson/runtime/covtrail` — Package covtrail puts coverage on the audit trail (ADR-0343): the build row that anchors a coverage meta hash to the binary and its commit (§SD2), the function table once per hash (§SD3), the run's covered-set growth from the sampler's ticks (§SD4), and, per agent command, the set of units the command's handler executed, read around the handler call on the render goroutine (§SD5).

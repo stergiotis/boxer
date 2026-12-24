@@ -16,34 +16,27 @@ var helpFS embed.FS
 // without hard-coding the string.
 const ManifestId app.AppIdT = "github.com/stergiotis/boxer/public/keelson/runtime/configview"
 
-// PhGear reads as "settings" — the operator-facing knob set is what
-// this inspector surfaces, so gear beats sliders/faders (which
-// connote runtime tuning, not registry inspection).
 var manifest = app.Manifest{
 	Id:       ManifestId,
 	Version:  "0.1.0",
 	Display:  "Config inspector",
 	Title:    "Config inspector",
-	Summary:  "Inspect the env-var registry and the values in force",
+	Summary:  "Read what the program is configured with, and where each value comes from",
 	Icon:     icons.PhGear,
 	Topics:   []app.TopicT{app.TopicRuntime},
-	Keywords: []string{"config", "env", "environment", "settings", "flags"},
+	Keywords: []string{"config", "env", "environment", "variables", "settings", "flags"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturitySupported,
 	// The operations catalog (ADR-0345 M2), in configview_ops.go.
 	Operations: ops.Catalog(),
 	SurfaceHints: app.SurfaceHints{
-		PreferredWidth:  styletokens.SurfaceTool.W,
-		PreferredHeight: styletokens.SurfaceTool.H,
+		PreferredWidth:  styletokens.SurfaceApp.W,
+		PreferredHeight: styletokens.SurfaceApp.H,
 	},
 	Help: help.MustSub(helpFS, "help"),
 }
 
 func init() {
-	// configview registers an interactive per-window App. Screenshot
-	// capture is handled centrally by the widgets TestDriver via the Demo
-	// registered in configview_tour.go (ADR-0057) — there is no per-app
-	// screenshot factory anymore.
 	app.RegisterFactory(manifest, func() (a app.AppI, err error) {
 		a = newInstance(manifest)
 		return
