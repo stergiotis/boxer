@@ -26,6 +26,7 @@ says that the question is there, and no card covers its form.
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button","comment":"the seeded draft"}
 {"do":"wait","valueContains":"Threshold on which speed?","role":"label"}
+{"do":"hover","x":1000,"y":600,"comment":"they are here: a slow start alone can outlast the idle interval"}
 {"do":"wait","contains":"Your turn · 1, in this window","role":"button","comment":"they are here, in that window"}
 {"do":"sleep","settleMs":4000,"comment":"nobody there"}
 {"do":"wait","contains":"Away · \ue57e Your turn · 1","role":"button"}
