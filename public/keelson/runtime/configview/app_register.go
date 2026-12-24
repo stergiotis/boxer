@@ -21,7 +21,7 @@ var manifest = app.Manifest{
 	Version:  "0.1.0",
 	Display:  "Config inspector",
 	Title:    "Config inspector",
-	Summary:  "Read what the program is configured with, and where each value comes from",
+	Summary:  "Read how the program is configured, and where each value comes from",
 	Icon:     icons.PhGear,
 	Topics:   []app.TopicT{app.TopicRuntime},
 	Keywords: []string{"config", "env", "environment", "variables", "settings", "flags"},

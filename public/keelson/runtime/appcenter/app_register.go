@@ -32,7 +32,7 @@ var manifest = app.Manifest{
 	Version:  "0.1.0",
 	Display:  "App center",
 	Title:    "App center",
-	Summary:  "Find the window that slows the desktop, and see what each app did, may do and keeps",
+	Summary:  "Find the window that slows the desktop, and see what each app keeps",
 	Icon:     icons.PhSquaresFour,
 	Topics:   []app.TopicT{app.TopicRuntime},
 	Keywords: []string{"app", "inspect", "capability", "state", "coverage", "adr", "log", "run", "history", "running", "window", "task", "frame time"},
