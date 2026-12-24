@@ -62,10 +62,11 @@ func (p *Plot) End() {
 	st.y.rng = sanitizeScaled(st.y.rng, st.y.scale)
 	st.x.constrain()
 	st.y.constrain()
-	st.gestures.settle(&st.x, &st.y)
+	p.fitSecondaryAxes()
+	st.gestures.settle(st.allAxes())
 	// Constraints are per-frame Setup state: consumed here, re-declared
 	// by the caller next frame.
-	st.x.consOk, st.y.consOk = false, false
+	st.x.consOk, st.y.consOk, st.x2.consOk, st.y2.consOk = false, false, false, false
 	st.initialized = true
 	st.onceApplied = true
 	st.writeLinks()
@@ -152,6 +153,18 @@ func (p *Plot) End() {
 		}
 	}
 	tr := newAxisTransform(&st.x, &st.y, areaX, areaY, areaW, areaH)
+	tr2 := tr
+	if st.x2Active || st.y2Active {
+		axX2 := &st.x
+		if st.x2Active {
+			axX2 = &st.x2
+		}
+		axY2 := &st.y
+		if st.y2Active {
+			axY2 = &st.y2
+		}
+		tr2 = newAxisTransform(axX2, axY2, areaX, areaY, areaW, areaH)
+	}
 	p.placeLegendInside(tr, areaX, areaY, areaW, areaH)
 
 	// --- Chrome: area fill, grid, tick marks + labels, axis labels, title.
@@ -208,6 +221,7 @@ func (p *Plot) End() {
 		c.PaintText(yLabelColW/2, areaY+areaH/2, 1, 1, Elide(st.y.label, areaH, labelFontSize),
 			labelFontSize, color.Hex(colAxisLabel)).Angle(-math.Pi / 2).Send()
 	}
+	p.emitSecondaryChrome(areaX, areaY, areaW, areaH)
 
 	// --- Series, clipped to the plot area (the M0 clip stack). emitting
 	// arms the declaration guard for the span in which Custom closures run.
@@ -229,7 +243,8 @@ func (p *Plot) End() {
 		if s.label != "" && s.label == st.legendHover {
 			weight *= 2
 		}
-		p.emitSeries(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
+		sTr := p.seriesTransform(s, tr, areaX, areaY, areaW, areaH)
+		p.emitSeries(s, sTr, areaX, areaY, areaW, areaH, colHex, weight)
 	}
 	p.emitting = false
 	p.emitPointLabels(tr, areaX, areaY, areaW, areaH)
@@ -268,9 +283,18 @@ func (p *Plot) End() {
 	showGuide := readOk && (p.hoverSeries || p.crosshair != nil) && st.x.rng.Contains(readX)
 	var lineX float64
 	if showGuide {
-		lineX = p.collectReadout(readX)
+		readX2 := 0.0
+		hasX2 := st.x2Active
+		if hasX2 {
+			px := tr.pxX(readX)
+			if st.hoverOk {
+				px = st.hoverPos[0]
+			}
+			readX2 = tr2.plotX(px)
+		}
+		lineX = p.collectReadout(readX, readX2, hasX2)
 		st.readoutX, st.readoutOk = readX, len(st.readout) > 0
-		p.emitHoverGuide(tr, lineX, areaY, areaH)
+		p.emitHoverGuide(tr, lineX, areaX, areaY, areaW, areaH)
 	}
 	c.PaintClipPop().Send()
 	c.PaintRectStroke(areaX, areaY, areaX+areaW, areaY+areaH, 0, color.Hex(colBorder), styletokens.StrokeHair).Send()
@@ -287,11 +311,11 @@ func (p *Plot) End() {
 	seriesBox := showGuide && hovered && len(st.readout) > 0 && !p.noSeriesBox
 	emitHoverValues := func() {
 		if st.hoverOk && !p.noInputs && !p.noMouseText && !seriesBox {
-			text := st.readoutText(tr.plotX(st.hoverPos[0]), tr.plotY(st.hoverPos[1]))
+			text := st.readoutTextAt(tr, tr2, st.hoverPos[0], st.hoverPos[1])
 			p.emitReadout(text, areaX, areaY, areaW, areaH)
 		}
 		if showGuide {
-			p.emitSeriesBox(tr, lineX, hovered, areaY)
+			p.emitSeriesBox(tr, tr2, lineX, hovered, areaY)
 		}
 	}
 
@@ -334,6 +358,9 @@ func (p *Plot) End() {
 
 	st.prev = tr
 	st.prevOk = tr.valid()
+	st.prev2 = tr2
+	st.prevX2Ok = st.x2Active && tr2.valid()
+	st.prevY2Ok = st.y2Active && tr2.valid()
 	st.prevWheelScrollsPane = p.wheelScrollsPane
 	st.prevDragSelects = p.dragSelects
 
@@ -401,7 +428,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	// clips above the canvas. Below MinBoxHeight the floor here is what binds,
 	// and the layout then exceeds the canvas — which is the caller's cue to
 	// keep its boxes off that height, not something this pass can fix.
-	topGutter := topGutterFor(p.titleShown != "")
+	topGutter := topGutterFor(p.titleShown != "") + p.x2TopReserve()
 	bottomGutter := bottomGutterFor(st.x.label != "", st.x.flags&AxisFlagsNoTickLabels == 0, lanes)
 	areaY = topGutter
 	areaH = max(p.h-topGutter-bottomGutter-p.legendBelowReserve(), minPlotAreaH)
@@ -425,6 +452,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 			st.y.time.mergeContext(st.ticksY)
 		}
 	}
+	p.layoutSecondaryY(areaY, areaH)
 	p.sizeSeriesLabelValues()
 	if st.y.flags&AxisFlagsNoTickLabels != 0 {
 		st.yBand.begin(0)
@@ -467,7 +495,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 		leftGutter += yLabelColW
 	}
 	areaX = leftGutter
-	areaW = max(p.w-leftGutter-10-p.legendRightReserve()-p.seriesLabelReserve(), 16)
+	areaW = max(p.w-leftGutter-p.rightAxisReserve()-p.legendRightReserve()-p.seriesLabelReserve(), 16)
 
 	switch {
 	case len(p.xCustomTicks) > 0:
@@ -516,6 +544,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 			st.xBand.turnLabels(p.h / 3)
 		}
 	}
+	p.layoutSecondaryX(areaX, areaY, areaW, areaH)
 	return areaX, areaY, areaW, areaH
 }
 
@@ -617,7 +646,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		p.densSeq++
 		p.emitDensity(s, seq, tr, areaX, areaY, areaW, areaH)
 	case kindLine:
-		p.emitLineWeighted(s, tr, colHex, weight)
+		p.emitLineWeighted(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
 	case kindScatter:
 		n := min(len(s.xs), len(s.ys))
 		st.scratchX = st.scratchX[:0]
@@ -634,6 +663,12 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			ra = 3.5
 		}
 		c.PaintMarkers(st.scratchX, st.scratchY, uint8(s.marker), ra, color.Hex(colHex), weight).Send()
+	case kindScatterStyled:
+		p.emitScatterStyled(s, tr, colHex, weight)
+	case kindErrXY:
+		p.emitErrorBarsXY(s, tr, weight)
+	case kindEllipses:
+		p.emitEllipses(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
 	case kindBars, kindBarsH:
 		minXs, minYs, maxXs, maxYs, cols := barRects(s, tr, colHex)
 		c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()
@@ -661,7 +696,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 				}
 			}
 		}
-		p.emitLineWeighted(s, tr, colHex, weight)
+		p.emitLineWeighted(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
 	case kindStairs:
 		// Step-after: 2n-1 vertices per valid run, one polyline each.
 		n := min(len(s.xs), len(s.ys))
@@ -669,7 +704,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		st.scratchY = st.scratchY[:0]
 		flush := func() {
 			if len(st.scratchX) > 1 {
-				c.PaintPolyline(st.scratchX, st.scratchY, color.Hex(colHex), weight).Send()
+				p.emitStyledPolyline(st.scratchX, st.scratchY, s.lineStyle, colHex, weight, areaX, areaY, areaW, areaH)
 			}
 			st.scratchX = st.scratchX[:0]
 			st.scratchY = st.scratchY[:0]
@@ -716,7 +751,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 				continue
 			}
 			px := tr.pxX(x)
-			c.PaintLine(px, areaY, px, areaY+areaH, color.Hex(colHex), weight).Send()
+			p.emitStyledSegment(px, areaY, px, areaY+areaH, s.lineStyle, colHex, weight, areaX, areaY, areaW, areaH)
 		}
 	case kindInfH:
 		for _, y := range s.ys {
@@ -724,7 +759,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 				continue
 			}
 			py := tr.pxY(y)
-			c.PaintLine(areaX, py, areaX+areaW, py, color.Hex(colHex), weight).Send()
+			p.emitStyledSegment(areaX, py, areaX+areaW, py, s.lineStyle, colHex, weight, areaX, areaY, areaW, areaH)
 		}
 	case kindErrV:
 		// Whiskers default to the fixed error-bar foreground (upstream's
@@ -1018,7 +1053,7 @@ func (p *Plot) legendBelowReserve() float32 {
 func (p *Plot) legendOrigin(areaX, areaY, areaW, areaH float32) (x, y float32) {
 	switch p.legendPlace {
 	case LegendRight:
-		return areaX + areaW + p.seriesLabelReserve() + legendGap, areaY
+		return areaX + areaW + p.y2LegendOffset() + p.seriesLabelReserve() + legendGap, areaY
 	case LegendBelow:
 		return max((p.w-p.legendW)/2, legendMargin), p.h - p.legendH - legendMargin
 	}
@@ -1087,9 +1122,10 @@ func (p *Plot) resampledLine(s *seriesFrame, tr transform, rx Range) (xs []float
 // monotonic series exceeds 4 samples per plot pixel, peak-preserving M4
 // resampling reduces vertex count to <= 4 per pixel without dropping any
 // local extreme or interior gap.
-func (p *Plot) emitLineWeighted(s *seriesFrame, tr transform, colHex uint32, weight float32) {
+func (p *Plot) emitLineWeighted(s *seriesFrame, tr transform, areaX, areaY, areaW, areaH float32, colHex uint32, weight float32) {
 	st := p.st
-	rx := sanitizeScaled(st.x.rng, st.x.scale)
+	axX := st.axis(s.effectiveXAxis())
+	rx := sanitizeScaled(axX.rng, axX.scale)
 	xs, ys := p.resampledLine(s, tr, rx)
 	n := min(len(xs), len(ys))
 	st.scratchX = st.scratchX[:0]
@@ -1099,7 +1135,7 @@ func (p *Plot) emitLineWeighted(s *seriesFrame, tr transform, colHex uint32, wei
 			// A single surviving point still deserves pixels: a dot.
 			c.PaintCircleFilled(st.scratchX[0], st.scratchY[0], weight, color.Hex(colHex)).Send()
 		} else if len(st.scratchX) > 1 {
-			c.PaintPolyline(st.scratchX, st.scratchY, color.Hex(colHex), weight).Send()
+			p.emitStyledPolyline(st.scratchX, st.scratchY, s.lineStyle, colHex, weight, areaX, areaY, areaW, areaH)
 		}
 		st.scratchX = st.scratchX[:0]
 		st.scratchY = st.scratchY[:0]

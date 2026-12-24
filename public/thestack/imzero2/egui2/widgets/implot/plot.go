@@ -77,17 +77,24 @@ func (ax *axisState) effectiveSymLogLinThresh() float64 {
 // plotState is the retained state of one plot id across frames — the
 // ImPool slot of the port. Interaction gestures read it one frame behind.
 type plotState struct {
-	x, y        axisState
-	initialized bool
-	onceApplied bool
+	x, y, x2, y2 axisState
+	initialized  bool
+	onceApplied  bool
+	x2Active     bool
+	y2Active     bool
+	x2Inited     bool
+	y2Inited     bool
 
 	// xContext is the row of dates or years under the labels of a time axis.
 	xContext []contextPlacement
 
-	// previous frame's transform + plot-area rect (canvas px), the basis
+	// previous frame's transforms + plot-area rect (canvas px), the basis
 	// for interpreting this frame's gestures.
-	prev   transform
-	prevOk bool
+	prev     transform
+	prev2    transform
+	prevOk   bool
+	prevX2Ok bool
+	prevY2Ok bool
 	// prevWheelScrollsPane is WheelScrollsPane as the previous frame's
 	// canvas was emitted under: whether it left the plain wheel to the pane.
 	prevWheelScrollsPane bool
@@ -131,9 +138,10 @@ type plotState struct {
 
 	// The per-series readout of the last End (seriesreadout.go): the x it
 	// read at and a row per series, reused across frames.
-	readout   []ReadoutRow
-	readoutX  float64
-	readoutOk bool
+	readout     []ReadoutRow
+	readoutAxes [][2]AxisE
+	readoutX    float64
+	readoutOk   bool
 
 	// Context-menu state: open flag, screen anchor, and an open-counter
 	// that salts the window id so each opening re-anchors at the pointer.
@@ -144,15 +152,26 @@ type plotState struct {
 	// scratch buffers reused across frames to keep steady-state allocation flat.
 	scratchX  []float32
 	scratchY  []float32
+	segX0     []float32
+	segY0     []float32
+	segX1     []float32
+	segY1     []float32
+	segCols   []uint32
+	ellX      []float64
+	ellY      []float64
 	resampleX []float64
 	resampleY []float64
 	ticksX    []tick
 	ticksY    []tick
+	ticksX2   []tick
+	ticksY2   []tick
 	// Tick-label placement, one band per axis (ticklabels.go). Retained
 	// with the rest of the frame scratch, not to carry state between
 	// frames — each frame's layout refills them from scratch.
-	xBand labelBand
-	yBand labelBand
+	xBand  labelBand
+	yBand  labelBand
+	x2Band labelBand
+	y2Band labelBand
 	// The series named at their lines this frame, the band that spaces
 	// their names, the row that counts the lines left without one and the
 	// frame's tally (serieslabels.go). Refilled each frame.
@@ -180,6 +199,7 @@ type plotState struct {
 	calloutText    []string
 	calloutSig     uint64
 	calloutView    [10]float64
+	calloutView2   [10]float64
 	calloutInvert  uint8
 	calloutValid   bool
 	calloutSettled bool
@@ -230,28 +250,34 @@ func sweepPools(now uint64) {
 // horizontal bars), neg/pos for error bars. slot is the palette slot assigned per label in
 // first-declaration order.
 type seriesFrame struct {
-	kind     seriesKind
-	label    string
-	xs, ys   []float64
-	neg, pos []float64
-	ys2      []float64
-	marker   MarkerE
-	radius   float32
-	width    float64
-	yref     float64
+	kind      seriesKind
+	label     string
+	xs, ys    []float64
+	neg, pos  []float64
+	ys2       []float64
+	marker    MarkerE
+	lineStyle LineStyleE
+	xAxis     AxisE
+	yAxis     AxisE
+	radius    float32
+	width     float64
+	yref      float64
 	// refs, when set, is a per-bar base replacing yref: a stacked layer
 	// (BarGroups) starts each bar where the layer below ended.
-	refs   []float64
-	slot   int
-	colHex uint32
-	colOk  bool
-	weight float32
-	heat   *heatFrame
-	dens   *densityFrame
-	pie    *pieFrame
-	img    *imageFrame
-	boxes  *boxFrame
-	txt    *textFrame
+	refs     []float64
+	slot     int
+	colHex   uint32
+	colOk    bool
+	weight   float32
+	heat     *heatFrame
+	dens     *densityFrame
+	pie      *pieFrame
+	img      *imageFrame
+	boxes    *boxFrame
+	txt      *textFrame
+	scatter  *ScatterOptions
+	errXY    *errXYFrame
+	ellipses []EllipseSpec
 	// custom is the kindCustom draw closure (custom.go); unclipped lifts
 	// the plot-area clip around its call.
 	custom    func(DrawCtx)
@@ -279,14 +305,24 @@ type Plot struct {
 	dataXMax       float64
 	dataYMin       float64
 	dataYMax       float64
+	dataX2Min      float64
+	dataX2Max      float64
+	dataY2Min      float64
+	dataY2Max      float64
 	dataXOk        bool
 	dataYOk        bool
+	dataX2Ok       bool
+	dataY2Ok       bool
+	curXAxis       AxisE
+	curYAxis       AxisE
+	rightAxisW     float32
 	slotByLabel    map[string]int
 	nextSlot       int
 	digitalOffset  float32
 	nextColHex     uint32
 	nextColOk      bool
 	nextWeight     float32
+	nextLineStyle  LineStyleE
 	noInputs       bool
 	noLegend       bool
 	equalAspect    bool
@@ -311,10 +347,11 @@ type Plot struct {
 	seriesLabelOpts SeriesLabelOptions
 	seriesLabelW    float32
 	// seriesValueW is the width of the gutter's value column and
-	// seriesValueForm how its values are written; sizeSeriesLabelValues sets
-	// both in the layout.
-	seriesValueW    float32
-	seriesValueForm finddivisions.Notation
+	// seriesValueForm/seriesValueFormY2 how its values are written;
+	// sizeSeriesLabelValues sets them in the layout.
+	seriesValueW      float32
+	seriesValueForm   finddivisions.Notation
+	seriesValueFormY2 finddivisions.Notation
 	// legendColumns makes the legend a table (SetupLegendTable);
 	// legendCells holds each label's cells for it (LegendCells).
 	legendColumns []string
@@ -331,9 +368,11 @@ type Plot struct {
 	clickPos  [2]float32
 	// gesture is what RangeGesture reports: the gestures that settled last
 	// frame, taken over from the plot state at Begin.
-	gesture      [2]gestureRec
-	xCustomTicks []tick
-	yCustomTicks []tick
+	gesture       [axisCount]gestureRec
+	xCustomTicks  []tick
+	yCustomTicks  []tick
+	x2CustomTicks []tick
+	y2CustomTicks []tick
 }
 
 // Begin opens a plot with the given title (which is also its identity, as
@@ -356,32 +395,33 @@ func Begin(ids *c.WidgetIdStack, title string, w float32, h float32) *Plot {
 	st.begins++
 	st.beginFrame()
 	shown, _, _ := strings.Cut(title, "##")
-	p := &Plot{ids: ids, st: st, scopeId: scopeId, w: w, h: h, title: title, titleShown: shown,
-		dataXMin: math.Inf(1), dataXMax: math.Inf(-1), dataYMin: math.Inf(1), dataYMax: math.Inf(-1)}
+	p := &Plot{
+		ids: ids, st: st, scopeId: scopeId, w: w, h: h, title: title, titleShown: shown,
+		curXAxis: AxisX1, curYAxis: AxisY1,
+		dataXMin: math.Inf(1), dataXMax: math.Inf(-1),
+		dataYMin: math.Inf(1), dataYMax: math.Inf(-1),
+		dataX2Min: math.Inf(1), dataX2Max: math.Inf(-1),
+		dataY2Min: math.Inf(1), dataY2Max: math.Inf(-1),
+	}
 	p.gesture = st.gestures.done
-	st.gestures.done = [2]gestureRec{}
+	st.gestures.done = [axisCount]gestureRec{}
 	p.applyInteractions()
+	st.x2.flags, st.y2.flags = AxisFlagsNone, AxisFlagsNone
 	return p
 }
 
 // beginFrame returns the Setup state a caller re-declares every frame to its
 // default, leaving the retained interaction state (ranges, gesture history,
 // legend visibility) alone.
-//
-// The axis scale belongs to the first group and was in the second, which is
-// only visible when a caller STOPS asking for a non-linear axis: nothing else
-// writes the slot, so the last SetupAxisScale stood forever. Unchecking play's
-// `log y` put the checkbox back and left the plot logarithmic (2026-08-15) —
-// and a temporal x, once seen, would have kept formatting later numeric
-// results as dates. Setup is a per-frame protocol in upstream and here; End
-// already consumes the viewport constraints on the same reasoning, and the
-// stickiness was an unintended deviation rather than one of the documented
-// ones.
 func (st *plotState) beginFrame() {
-	st.x.scale, st.y.scale = ScaleLinear, ScaleLinear
-	st.x.symLogLinThresh, st.y.symLogLinThresh = defaultSymLogLinThresh, defaultSymLogLinThresh
-	st.x.loc, st.y.loc = nil, nil
-	st.x.notator, st.y.notator = nil, nil
+	for _, ax := range st.allAxes() {
+		ax.scale = ScaleLinear
+		ax.symLogLinThresh = defaultSymLogLinThresh
+		ax.loc = nil
+		ax.notator = nil
+	}
+	st.x2Active, st.y2Active = false, false
+	st.x2.label, st.y2.label = "", ""
 }
 
 // Scoped opens a plot and yields it exactly once; End runs when the
@@ -424,9 +464,14 @@ func Release(scopeId uint64) { delete(pool, scopeId) }
 // accumulate and fit extents compute, nothing renders. End must not be
 // called on it (there is no id stack to close).
 func NewDetached() *Plot {
-	return &Plot{st: &plotState{hidden: make(map[string]bool, 4)},
+	return &Plot{
+		st:       &plotState{hidden: make(map[string]bool, 4)},
+		curXAxis: AxisX1, curYAxis: AxisY1,
 		dataXMin: math.Inf(1), dataXMax: math.Inf(-1),
-		dataYMin: math.Inf(1), dataYMax: math.Inf(-1)}
+		dataYMin: math.Inf(1), dataYMax: math.Inf(-1),
+		dataX2Min: math.Inf(1), dataX2Max: math.Inf(-1),
+		dataY2Min: math.Inf(1), dataY2Max: math.Inf(-1),
+	}
 }
 
 // canvasHandle / areaHandle derive the same ids the render pass will use,
@@ -586,7 +631,7 @@ func (p *Plot) applyInteractions() {
 
 	if flags.HasDragStarted() && posOk {
 		st.dragging = true
-		gs.panMoved = [2]bool{}
+		gs.panMoved = [axisCount]bool{}
 		st.dragBox = boxMod
 		st.dragSelect = SelectNone
 		if !boxMod {
@@ -603,21 +648,38 @@ func (p *Plot) applyInteractions() {
 	// through the transform once. Working in pixels keeps every gesture
 	// correct on any monotone scale (log, symlog), not just linear.
 	pr := st.prev
+	pr2 := st.prev2
 	w := pxWindow{
 		x0: float32(pr.px0), x1: float32(pr.px0 + pr.plotW),
 		y0: float32(pr.py0), y1: float32(pr.py0 + pr.plotH),
 	}
+	w2 := w
 	locks := locksOf(&st.x, &st.y)
+	locks2 := locksOf(&st.x2, &st.y2)
+	if !st.prevX2Ok {
+		locks2.noPanX, locks2.noZoomX = true, true
+	}
+	if !st.prevY2Ok {
+		locks2.noPanY, locks2.noZoomY = true, true
+	}
 	movedX, movedY := false, false
+	movedX2, movedY2 := false, false
 
 	if st.dragging && flags.HasDragged() && posOk {
 		if st.dragBox || st.dragSelect != SelectNone {
 			st.boxCur = [2]float32{posX, posY}
 		} else {
-			mx, my := locks.pan(&w, posX-st.lastDrag[0], posY-st.lastDrag[1])
+			dx, dy := posX-st.lastDrag[0], posY-st.lastDrag[1]
+			mx, my := locks.pan(&w, dx, dy)
 			movedX, movedY = movedX || mx, movedY || my
 			gs.panMoved[AxisX1] = gs.panMoved[AxisX1] || mx
 			gs.panMoved[AxisY1] = gs.panMoved[AxisY1] || my
+			if st.prevX2Ok || st.prevY2Ok {
+				mx2, my2 := locks2.pan(&w2, dx, dy)
+				movedX2, movedY2 = movedX2 || mx2, movedY2 || my2
+				gs.panMoved[AxisX2] = gs.panMoved[AxisX2] || mx2
+				gs.panMoved[AxisY2] = gs.panMoved[AxisY2] || my2
+			}
 			st.lastDrag = [2]float32{posX, posY}
 		}
 	}
@@ -637,6 +699,19 @@ func (p *Plot) applyInteractions() {
 				st.y.touched = true
 				gs.finish(AxisY1, GestureBoxZoom, ry)
 			}
+			if st.prevX2Ok || st.prevY2Ok {
+				rx2, ry2, okX2, okY2 := boxZoomRanges(pr2, st.boxStart, st.boxCur, locks2)
+				if okX2 {
+					st.x2.rng = rx2
+					st.x2.touched = true
+					gs.finish(AxisX2, GestureBoxZoom, rx2)
+				}
+				if okY2 {
+					st.y2.rng = ry2
+					st.y2.touched = true
+					gs.finish(AxisY2, GestureBoxZoom, ry2)
+				}
+			}
 		} else if st.dragSelect != SelectNone {
 			// A selection reports the range under it and moves nothing.
 			rx, ry, okX, okY := selectRanges(pr, st.dragSelect, st.boxStart, st.boxCur)
@@ -645,6 +720,15 @@ func (p *Plot) applyInteractions() {
 			}
 			if okY {
 				gs.finish(AxisY1, GestureSelect, ry)
+			}
+			if st.prevX2Ok || st.prevY2Ok {
+				rx2, ry2, okX2, okY2 := selectRanges(pr2, st.dragSelect, st.boxStart, st.boxCur)
+				if okX2 && st.prevX2Ok {
+					gs.finish(AxisX2, GestureSelect, rx2)
+				}
+				if okY2 && st.prevY2Ok {
+					gs.finish(AxisY2, GestureSelect, ry2)
+				}
 			}
 		} else {
 			panEnded = true
@@ -662,6 +746,15 @@ func (p *Plot) applyInteractions() {
 		if fy {
 			gs.finish(AxisY1, GestureFit, st.y.rng)
 		}
+		if st.prevX2Ok || st.prevY2Ok {
+			fx2, fy2 := locks2.requestFit(&st.x2, &st.y2, st.prevX2Ok, st.prevY2Ok)
+			if fx2 {
+				gs.finish(AxisX2, GestureFit, st.x2.rng)
+			}
+			if fy2 {
+				gs.finish(AxisY2, GestureFit, st.y2.rng)
+			}
+		}
 	}
 	if flags.HasSecondaryClicked() && posOk && curOk {
 		st.ctxOpen = true
@@ -674,6 +767,7 @@ func (p *Plot) applyInteractions() {
 	// both fold into one multiplicative factor, anchored at the pointer.
 	// Under WheelScrollsPane the plain wheel belongs to the surrounding pane.
 	wheelX, wheelY := false, false
+	wheelX2, wheelY2 := false, false
 	zoom := float32(wheel.Zoom)
 	if wheel.ScrollY != 0 && !st.prevWheelScrollsPane {
 		zoom *= float32(math.Pow(1.1, float64(wheel.ScrollY)/40.0))
@@ -687,11 +781,16 @@ func (p *Plot) applyInteractions() {
 		wx, wy := locks.zoom(&w, ax, ay, zoom)
 		movedX, movedY = movedX || wx, movedY || wy
 		wheelX, wheelY = wx, wy
+		if st.prevX2Ok || st.prevY2Ok {
+			wx2, wy2 := locks2.zoom(&w2, ax, ay, zoom)
+			movedX2, movedY2 = movedX2 || wx2, movedY2 || wy2
+			wheelX2, wheelY2 = wx2, wy2
+		}
 	}
 	// Assign per axis: an axis no gesture moved is never written back, so it
 	// keeps its exact range instead of accumulating a lossy round trip
 	// through the transform on every frame the other axis is dragged.
-	st.movedByHand = movedX || movedY
+	st.movedByHand = movedX || movedY || movedX2 || movedY2
 	if movedX {
 		a, b := pr.plotX(w.x0), pr.plotX(w.x1)
 		st.x.rng = Range{math.Min(a, b), math.Max(a, b)}
@@ -702,23 +801,37 @@ func (p *Plot) applyInteractions() {
 		st.y.rng = Range{math.Min(a, b), math.Max(a, b)}
 		st.y.touched = true
 	}
-	if wheelX || wheelY {
-		gs.wheelStep([2]bool{wheelX, wheelY}, [2]Range{st.x.rng, st.y.rng}, now)
+	if movedX2 {
+		a, b := pr2.plotX(w2.x0), pr2.plotX(w2.x1)
+		st.x2.rng = Range{math.Min(a, b), math.Max(a, b)}
+		st.x2.touched = true
+	}
+	if movedY2 {
+		a, b := pr2.plotY(w2.y0), pr2.plotY(w2.y1)
+		st.y2.rng = Range{math.Min(a, b), math.Max(a, b)}
+		st.y2.touched = true
+	}
+	if wheelX || wheelY || wheelX2 || wheelY2 {
+		gs.wheelStep(
+			[axisCount]bool{wheelX, wheelY, wheelX2, wheelY2},
+			[axisCount]Range{st.x.rng, st.y.rng, st.x2.rng, st.y2.rng},
+			now,
+		)
 		c.RequestRepaintAfter(wheelQuiet.Seconds())
 	}
 	if panEnded {
-		if gs.panMoved[AxisX1] {
-			gs.finish(AxisX1, GesturePan, st.x.rng)
+		axes := st.allAxes()
+		for a := range axisCount {
+			if gs.panMoved[a] {
+				gs.finish(AxisE(a), GesturePan, axes[a].rng)
+			}
 		}
-		if gs.panMoved[AxisY1] {
-			gs.finish(AxisY1, GesturePan, st.y.rng)
-		}
-		gs.panMoved = [2]bool{}
+		gs.panMoved = [axisCount]bool{}
 	}
 }
 
-// SetupAxes names the axes and sets their flags. Must precede the first
-// item call, per the ImPlot protocol.
+// SetupAxes names the primary axes (AxisX1, AxisY1) and sets their flags.
+// Must precede the first item call, per the ImPlot protocol.
 func (p *Plot) SetupAxes(xlabel string, ylabel string, xflags AxisFlags, yflags AxisFlags) *Plot {
 	if p.warnIfLocked("SetupAxes") {
 		return p
@@ -728,25 +841,35 @@ func (p *Plot) SetupAxes(xlabel string, ylabel string, xflags AxisFlags, yflags 
 	return p
 }
 
-// AxisE selects an axis for SetupAxisLimits. M1 has one x and one y.
+// AxisE selects an axis for SetupAxis* calls, SetAxes/SetAxis, AxisLimits,
+// and RangeGesture.
 type AxisE uint8
 
 const (
 	AxisX1 AxisE = iota
 	AxisY1
+	AxisX2
+	AxisY2
 )
 
+const axisCount = 4
+
 // SetupAxisLimits sets an axis range. CondOnce applies only the first
-// time this plot id is seen; CondAlways pins the axis every frame.
+// time this axis is active; CondAlways pins the axis every frame.
 func (p *Plot) SetupAxisLimits(axis AxisE, vmin float64, vmax float64, cond Cond) *Plot {
 	if p.warnIfLocked("SetupAxisLimits") {
 		return p
 	}
-	ax := &p.st.x
-	if axis == AxisY1 {
-		ax = &p.st.y
+	p.activateAxis(axis)
+	ax := p.st.axis(axis)
+	inited := p.st.onceApplied
+	switch axis {
+	case AxisX2:
+		inited = p.st.x2Inited
+	case AxisY2:
+		inited = p.st.y2Inited
 	}
-	if cond == CondAlways || !p.st.onceApplied {
+	if cond == CondAlways || !inited {
 		ax.rng = sanitizeScaled(Range{vmin, vmax}, ax.scale)
 		ax.hasRange = true
 	}
@@ -762,11 +885,8 @@ func (p *Plot) SetupAxisScale(axis AxisE, scale ScaleE) *Plot {
 	if p.warnIfLocked("SetupAxisScale") {
 		return p
 	}
-	if axis == AxisY1 {
-		p.st.y.scale = scale
-	} else {
-		p.st.x.scale = scale
-	}
+	p.activateAxis(axis)
+	p.st.axis(axis).scale = scale
 	return p
 }
 
@@ -777,10 +897,8 @@ func (p *Plot) SetupAxisSymLog(axis AxisE, linthresh float64) *Plot {
 	if p.warnIfLocked("SetupAxisSymLog") {
 		return p
 	}
-	ax := &p.st.x
-	if axis == AxisY1 {
-		ax = &p.st.y
-	}
+	p.activateAxis(axis)
+	ax := p.st.axis(axis)
 	ax.scale = ScaleSymLog
 	if !(linthresh > 0) || math.IsInf(linthresh, 0) || math.IsNaN(linthresh) {
 		linthresh = defaultSymLogLinThresh
@@ -826,11 +944,8 @@ func (p *Plot) SetupAxisTimeZone(axis AxisE, loc *time.Location) *Plot {
 	if p.warnIfLocked("SetupAxisTimeZone") {
 		return p
 	}
-	if axis == AxisY1 {
-		p.st.y.loc = loc
-	} else {
-		p.st.x.loc = loc
-	}
+	p.activateAxis(axis)
+	p.st.axis(axis).loc = loc
 	return p
 }
 
@@ -842,10 +957,8 @@ func (p *Plot) SetupAxisLimitsConstraints(axis AxisE, vmin float64, vmax float64
 	if p.warnIfLocked("SetupAxisLimitsConstraints") {
 		return p
 	}
-	ax := &p.st.x
-	if axis == AxisY1 {
-		ax = &p.st.y
-	}
+	p.activateAxis(axis)
+	ax := p.st.axis(axis)
 	ax.consMin, ax.consMax, ax.consOk = vmin, vmax, true
 	return p
 }
@@ -887,19 +1000,25 @@ func (p *Plot) SetupAxisTicks(axis AxisE, values []float64, labels []string) *Pl
 		return p
 	}
 	n := min(len(values), len(labels))
-	dst := p.xCustomTicks
-	if axis == AxisY1 {
-		dst = p.yCustomTicks
+	if n > 0 {
+		p.activateAxis(axis)
 	}
-	dst = dst[:0]
+	var dstPtr *[]tick
+	switch axis {
+	case AxisY1:
+		dstPtr = &p.yCustomTicks
+	case AxisX2:
+		dstPtr = &p.x2CustomTicks
+	case AxisY2:
+		dstPtr = &p.y2CustomTicks
+	default:
+		dstPtr = &p.xCustomTicks
+	}
+	dst := (*dstPtr)[:0]
 	for i := range n {
 		dst = append(dst, tick{value: values[i], major: true, label: labels[i]})
 	}
-	if axis == AxisY1 {
-		p.yCustomTicks = dst
-	} else {
-		p.xCustomTicks = dst
-	}
+	*dstPtr = dst
 	return p
 }
 
@@ -1079,13 +1198,14 @@ func (p *Plot) SetSeriesHidden(label string, hidden bool) *Plot {
 	return p
 }
 
-// FitNext requests a data re-fit of both axes this frame — the
+// FitNext requests a data re-fit of all active axes this frame — the
 // programmatic double-click fit (upstream's SetNextAxesToFit, applied
 // to the already-open plot). Drive it from a one-frame flag, e.g. a
 // "Reset zoom" button clicked last frame.
 func (p *Plot) FitNext() *Plot {
-	p.st.x.fitNext = true
-	p.st.y.fitNext = true
+	for _, ax := range p.st.allAxes() {
+		ax.fitNext = true
+	}
 	return p
 }
 
@@ -1096,21 +1216,25 @@ func (p *Plot) FitNext() *Plot {
 // position a pan has since put there.
 //
 // The range is this frame's if Setup has already run, and last frame's
-// otherwise; ok is false until the plot has resolved a range once.
+// otherwise; ok is false until the plot has resolved a range once (or for a
+// secondary axis that has never been active).
 func (p *Plot) AxisLimits(axis AxisE) (vmin float64, vmax float64, ok bool) {
-	if p == nil || p.st == nil || !p.st.initialized {
+	if p == nil || p.st == nil || !p.st.initialized || int(axis) >= axisCount {
 		return 0, 0, false // nil-safe for headless widget tests
 	}
-	ax := &p.st.x
-	if axis == AxisY1 {
-		ax = &p.st.y
+	if axis == AxisX2 && !p.st.x2Active && !p.st.x2Inited && !p.st.x2.hasRange {
+		return 0, 0, false
 	}
+	if axis == AxisY2 && !p.st.y2Active && !p.st.y2Inited && !p.st.y2.hasRange {
+		return 0, 0, false
+	}
+	ax := p.st.axis(axis)
 	return ax.rng.Min, ax.rng.Max, true
 }
 
-// Clicked reports a primary click on the plot area, with the click
-// position in plot space — one frame behind, like every register read.
-// Serves nearest-point selection on scatter clouds.
+// Clicked reports a primary click on the plot area, with the click position in
+// primary (AxisX1, AxisY1) plot space — one frame behind, like every register
+// read. Serves nearest-point selection on scatter clouds.
 func (p *Plot) Clicked() (x float64, y float64, ok bool) {
 	if p == nil || p.st == nil || !p.clickOk || !p.st.prevOk {
 		return 0, 0, false
@@ -1118,9 +1242,9 @@ func (p *Plot) Clicked() (x float64, y float64, ok bool) {
 	return p.st.prev.plotX(p.clickPos[0]), p.st.prev.plotY(p.clickPos[1]), true
 }
 
-// HoverPlotPos returns the pointer's plot-space position while it is
-// over the plot area (one-frame lag). ok is false when the pointer is
-// elsewhere or the plot has not rendered yet.
+// HoverPlotPos returns the pointer's primary (AxisX1, AxisY1) plot-space
+// position while it is over the plot area (one-frame lag). ok is false when
+// the pointer is elsewhere or the plot has not rendered yet.
 func (p *Plot) HoverPlotPos() (x float64, y float64, ok bool) {
 	if p == nil || p.st == nil {
 		return 0, 0, false // nil-safe for headless widget tests
@@ -1158,9 +1282,10 @@ func (p *Plot) Line(label string, xs []float64, ys []float64) *Plot {
 	return p
 }
 
-// SetNextColor overrides the next declared item's series color (the color
-// half of upstream's SetNextLineStyle). It applies to the immediately
-// following item declaration only; the legend swatch follows the override.
+// SetNextColor overrides the next declared item's series color (the color half
+// of upstream ImPlot's SetNextLineStyle(col, weight)). It applies to the
+// immediately following item declaration only; the legend swatch follows the
+// override.
 func (p *Plot) SetNextColor(colHex uint32) *Plot {
 	p.nextColHex = colHex
 	p.nextColOk = true
@@ -1179,19 +1304,28 @@ func (p *Plot) SeriesColor(label string) (colHex uint32) {
 	return seriesColor(p.assignSlot(label))
 }
 
-// SetNextWeight overrides the next declared item's stroke weight (the
-// weight half of upstream's SetNextLineStyle).
+// SetNextWeight overrides the next declared item's stroke weight (the weight
+// half of upstream ImPlot's SetNextLineStyle(col, weight)).
 func (p *Plot) SetNextWeight(weight float32) *Plot {
 	p.nextWeight = weight
+	return p
+}
+
+// SetNextLineStyle overrides the next declared line-based item's stroke dash
+// pattern (Line, Stairs, InfLinesV, InfLinesH, CovarianceEllipses,
+// ConfidenceEllipse). Applies to the immediately following item declaration
+// only.
+func (p *Plot) SetNextLineStyle(style LineStyleE) *Plot {
+	p.nextLineStyle = style
 	return p
 }
 
 // takeNextStyle consumes the pending SetNext* overrides. Declarators that
 // cannot use them (heatmap, pie, image) still consume, so a pending
 // override never leaks onto a later item.
-func (p *Plot) takeNextStyle() (colHex uint32, colOk bool, weight float32) {
-	colHex, colOk, weight = p.nextColHex, p.nextColOk, p.nextWeight
-	p.nextColHex, p.nextColOk, p.nextWeight = 0, false, 0
+func (p *Plot) takeNextStyle() (colHex uint32, colOk bool, weight float32, lineStyle LineStyleE) {
+	colHex, colOk, weight, lineStyle = p.nextColHex, p.nextColOk, p.nextWeight, p.nextLineStyle
+	p.nextColHex, p.nextColOk, p.nextWeight, p.nextLineStyle = 0, false, 0, LineStyleSolid
 	return
 }
 

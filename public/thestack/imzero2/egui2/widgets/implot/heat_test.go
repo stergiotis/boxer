@@ -93,16 +93,18 @@ func TestHeatSignature_CoversWhatThePixelsDependOn(t *testing.T) {
 		t.Error("symlog linthresh: the signature did not change")
 	}
 	for name, change := range map[string]func(h *heatFrame){
-		"scale":     func(h *heatFrame) { h.cm.Scale = colormap.ScaleLogE },
-		"data min":  func(h *heatFrame) { h.cm.DataMin = 2 },
-		"data max":  func(h *heatFrame) { h.cm.DataMax = 10000 },
-		"palette":   func(h *heatFrame) { h.cm.Palette = []uint32{0x000000ff, 0xff00ffff} },
-		"stops":     func(h *heatFrame) { h.cm.Palette = []uint32{0x000000ff, 0xffffffff, 0xffffffff} },
-		"bad":       func(h *heatFrame) { h.cm.BadColor = color.NRGBA{R: 255, A: 255} },
-		"underflow": func(h *heatFrame) { h.cm.UnderflowColor = color.NRGBA{R: 255, A: 255} },
-		"overflow":  func(h *heatFrame) { h.cm.OverflowColor = color.NRGBA{R: 255, A: 255} },
-		"shape":     func(h *heatFrame) { h.rows, h.cols = cols, rows },
-		"value":     func(h *heatFrame) { h.values = append([]float64{7}, values[1:]...) },
+		"scale":      func(h *heatFrame) { h.cm.Scale = colormap.ScaleLogE },
+		"data min":   func(h *heatFrame) { h.cm.DataMin = 2 },
+		"data max":   func(h *heatFrame) { h.cm.DataMax = 10000 },
+		"palette":    func(h *heatFrame) { h.cm.Palette = []uint32{0x000000ff, 0xff00ffff} },
+		"stops":      func(h *heatFrame) { h.cm.Palette = []uint32{0x000000ff, 0xffffffff, 0xffffffff} },
+		"bad":        func(h *heatFrame) { h.cm.BadColor = color.NRGBA{R: 255, A: 255} },
+		"underflow":  func(h *heatFrame) { h.cm.UnderflowColor = color.NRGBA{R: 255, A: 255} },
+		"overflow":   func(h *heatFrame) { h.cm.OverflowColor = color.NRGBA{R: 255, A: 255} },
+		"bins":       func(h *heatFrame) { h.cm.Bins = 7 },
+		"boundaries": func(h *heatFrame) { h.cm.Boundaries = []float64{1, 100, 1000, 5000} },
+		"shape":      func(h *heatFrame) { h.rows, h.cols = cols, rows },
+		"value":      func(h *heatFrame) { h.values = append([]float64{7}, values[1:]...) },
 		"negated": func(h *heatFrame) {
 			neg := make([]float64, len(values))
 			for i, v := range values {

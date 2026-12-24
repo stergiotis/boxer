@@ -111,7 +111,7 @@ func (p *Plot) DensityScatter(label string, xs []float64, ys []float64, opts Den
 		return p
 	}
 	p.setupLocked = true
-	colHex, colOk, weight := p.takeNextStyle()
+	colHex, colOk, weight, _ := p.takeNextStyle()
 	slot := p.assignSlot(label)
 	if !colOk {
 		pal := opts.Palette
@@ -143,6 +143,8 @@ func (p *Plot) DensityScatter(label string, xs []float64, ys []float64, opts Den
 		label:  label,
 		xs:     xs[:n],
 		ys:     ys[:n],
+		xAxis:  p.activeXAxis(),
+		yAxis:  p.activeYAxis(),
 		slot:   slot,
 		colHex: colHex,
 		colOk:  colOk,
@@ -221,19 +223,21 @@ func (p *Plot) prepareDensity(s *seriesFrame, seq int, tr transform, areaW, area
 	}
 
 	st := p.st
-	rx := sanitizeScaled(st.x.rng, st.x.scale)
-	ry := sanitizeScaled(st.y.rng, st.y.scale)
-	sig := d.signature(st, rx, ry, tr, w, h, pal, catMode, catColors, minPalT, spread)
+	axX := st.axis(s.effectiveXAxis())
+	axY := st.axis(s.effectiveYAxis())
+	rx := sanitizeScaled(axX.rng, axX.scale)
+	ry := sanitizeScaled(axY.rng, axY.scale)
+	sig := d.signature(axX, axY, rx, ry, tr, w, h, pal, catMode, catColors, minPalT, spread)
 	dt, key = st.densityTexFor(s.label, seq)
 
 	if sig != dt.hash || len(dt.pix) != w*h {
 		var fwdX, fwdY func(float64) float64
-		if st.x.scale == ScaleLog10 {
+		if axX.scale == ScaleLog10 {
 			fwdX = log10Strict
 		} else if tr.fwdX != nil {
 			fwdX = tr.fwdX
 		}
-		if st.y.scale == ScaleLog10 {
+		if axY.scale == ScaleLog10 {
 			fwdY = log10Strict
 		} else if tr.fwdY != nil {
 			fwdY = tr.fwdY
@@ -296,7 +300,7 @@ func log10Strict(v float64) float64 {
 	return math.Log10(v)
 }
 
-func (d *densityFrame) signature(st *plotState, rx, ry Range, tr transform, w, h int, pal []uint32, catMode bool, catColors []uint32, minPalT float64, spread int) (sig uint64) {
+func (d *densityFrame) signature(axX, axY *axisState, rx, ry Range, tr transform, w, h int, pal []uint32, catMode bool, catColors []uint32, minPalT float64, spread int) (sig uint64) {
 	sig = hashSeed
 	sig = hashMix(sig, uint64(w))
 	sig = hashMix(sig, uint64(h))
@@ -304,12 +308,12 @@ func (d *densityFrame) signature(st *plotState, rx, ry Range, tr transform, w, h
 	sig = hashMix(sig, math.Float64bits(rx.Max))
 	sig = hashMix(sig, math.Float64bits(ry.Min))
 	sig = hashMix(sig, math.Float64bits(ry.Max))
-	sig = hashMix(sig, uint64(st.x.scale)|uint64(st.y.scale)<<8)
-	if st.x.scale == ScaleSymLog {
-		sig = hashMix(sig, math.Float64bits(st.x.effectiveSymLogLinThresh()))
+	sig = hashMix(sig, uint64(axX.scale)|uint64(axY.scale)<<8)
+	if axX.scale == ScaleSymLog {
+		sig = hashMix(sig, math.Float64bits(axX.effectiveSymLogLinThresh()))
 	}
-	if st.y.scale == ScaleSymLog {
-		sig = hashMix(sig, math.Float64bits(st.y.effectiveSymLogLinThresh()))
+	if axY.scale == ScaleSymLog {
+		sig = hashMix(sig, math.Float64bits(axY.effectiveSymLogLinThresh()))
 	}
 	var flags uint64
 	if tr.invertX {

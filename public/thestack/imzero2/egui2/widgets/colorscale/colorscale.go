@@ -24,6 +24,7 @@ package colorscale
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -122,24 +123,19 @@ var (
 // default; the widget re-reads [ColorScale.Opts] on every Render, so a change
 // is an assignment.
 type Options struct {
-	// Width and Height are the widget's logical-pixel size. Zero takes the
-	// orientation's default: [DefaultSize] horizontal, [DefaultSizeVertical]
-	// vertical.
-	Width, Height float32
-	// Orientation selects horizontal (the default) or vertical layout.
-	Orientation OrientationE
-	// DesiredTicks hints at the tick count the ticker should aim for; zero
-	// (and anything below 2) takes [DefaultDesiredTicks]. The algorithm may
-	// produce slightly more or fewer depending on the range.
-	DesiredTicks int
-	// Ticker selects the tick-placement algorithm; [TickerAuto] picks per
-	// orientation.
-	Ticker TickerE
 	// LabelFormat writes the tick labels in place of the shared notation;
 	// nil takes that. Such labels are what the tick search measures.
 	// Assigning another function to a live scale does not by itself lay it
 	// out again.
 	LabelFormat func(float64) string
+	// DesiredTicks hints at the tick count the ticker should aim for; zero
+	// (and anything below 2) takes [DefaultDesiredTicks]. The algorithm may
+	// produce slightly more or fewer depending on the range.
+	DesiredTicks int
+	// Width and Height are the widget's logical-pixel size. Zero takes the
+	// orientation's default: [DefaultSize] horizontal, [DefaultSizeVertical]
+	// vertical.
+	Width, Height float32
 	// Bg is the background fill colour (RGBA, 0xRRGGBBAA) painted behind the
 	// gradient and the tick/label margins; zero takes [DefaultBg]
 	// (NeutralBgSurface, the standalone surface tier). A host embedding the
@@ -147,6 +143,15 @@ type Options struct {
 	// chrome colour so the embedded legend and the surrounding panel read as
 	// one surface rather than two darks.
 	Bg uint32
+	// Orientation selects horizontal (the default) or vertical layout.
+	Orientation OrientationE
+	// Ticker selects the tick-placement algorithm; [TickerAuto] picks per
+	// orientation.
+	Ticker TickerE
+	// UniformBands, when true and the bound colormap uses explicit non-uniform
+	// Boundaries, renders every discrete band at equal visual width (or height)
+	// instead of spacing band edges proportionally to their data values.
+	UniformBands bool
 }
 
 // HoverInfo reports the colormap value currently under the pointer.
@@ -163,43 +168,44 @@ type HoverInfo struct {
 // layout and label measurements across frames. Construct with New and call
 // Render once per frame.
 type ColorScale struct {
+	ids             *c.WidgetIdStack
+	cmap            *colormap.Config
+	scopeKey        string
+	cachedTickFracs []float64
+	cachedAxis      finddivisions.AxisLayout
 	// Opts is re-read on every Render; a change is an assignment.
 	Opts Options
-
-	ids      *c.WidgetIdStack
-	scopeKey string
-	cmap     *colormap.Config
-	// The effective values Opts resolves to each frame (see resolve).
-	width        float32
-	height       float32
-	orientation  OrientationE
-	desiredTicks int
-	ticker       TickerE
-	fontSize     float32
-	bgColor      uint32
-	tickColor    uint32
-	labelColor   uint32
-	borderColor  uint32
-
-	// Cached tick layout, recomputed only when an input that affects the
-	// scorer output changes: range (min,max), widget width, or desiredTicks.
-	// The search is O(Qs × m × legibility work), so
-	// caching the result across the many frames where nothing has changed
-	// is a meaningful optimization.
-	cachedMin, cachedMax, cachedWidth float64
-	cachedTicks                       int
-	cachedTicker                      TickerE
-	cachedScale                       colormap.ScaleE
-	cachedLinThresh                   float64
-	cachedExact                       bool // whether the host's font widths were known
-	cachedAxis                        finddivisions.AxisLayout
-	cachedValid                       bool
-
 	// Hover state: filled from the R24 canvas-pointer row (keyed by this
 	// widget's canvas id) after the PaintCanvas each frame; the marker is
 	// drawn ONE FRAME LATER (since the canvas has already been flushed).
 	// One-frame lag is imperceptible for a live pointer indicator.
 	lastHover HoverInfo
+
+	// Cached tick layout, recomputed only when an input that affects the
+	// scorer output changes: range (min,max), widget width, desiredTicks,
+	// or discrete band configuration.
+	cachedMin, cachedMax, cachedWidth float64
+	cachedLinThresh                   float64
+	cachedBoundsHash                  uint64
+	cachedTicks                       int
+	desiredTicks                      int
+	// The effective values Opts resolves to each frame (see resolve).
+	width             float32
+	height            float32
+	fontSize          float32
+	bgColor           uint32
+	tickColor         uint32
+	labelColor        uint32
+	borderColor       uint32
+	cachedBins        uint16
+	orientation       OrientationE
+	ticker            TickerE
+	cachedTicker      TickerE
+	cachedScale       colormap.ScaleE
+	cachedOrientation OrientationE
+	cachedUniform     bool
+	cachedExact       bool // whether the host's font widths were known
+	cachedValid       bool
 }
 
 // Events is what one Render reports.
@@ -334,20 +340,40 @@ func (inst *ColorScale) horizontalRows() (gradientH, tickY1, labelY float32) {
 
 func (inst *ColorScale) renderHorizontal() {
 	cm := inst.cmap
-	min, max := cm.Range()
-	axis := inst.ensureAxis(min, max, float64(inst.width))
+	minVal, maxVal := cm.Range()
+	axis := inst.ensureAxis(minVal, maxVal, float64(inst.width))
 
 	gradientH, tickY1, labelY := inst.horizontalRows()
 
-	// --- Paint gradient: N thin rects sampling Colormap.At. 128 steps is
-	// plenty of smoothness for typical widget widths.
-	const steps = 128
-	stepW := inst.width / float32(steps)
-	for i := range steps {
-		t := float64(i) / float64(steps-1)
-		rgba := cm.At(sampleAtNormalized(cm, t))
-		x := float32(i) * stepW
-		c.PaintRectFilled(x, 0, x+stepW+0.5, gradientH, 0, color.Hex(rgba)).Send()
+	// --- Paint gradient or discrete bands.
+	if cm.IsDiscrete() {
+		k := cm.BandCount()
+		uniform := inst.Opts.UniformBands
+		hasBounds := !uniform && cm.HasValidBoundaries()
+		xPrev := float32(0)
+		for j := range k {
+			xNext := float32(bandFractionWith(cm, j+1, k, hasBounds)) * inst.width
+			c.PaintRectFilled(xPrev, 0, xNext+0.5, gradientH, 0, color.Hex(cm.BandColor(j))).Send()
+			xPrev = xNext
+		}
+		xPrev = 0
+		xCur := float32(bandFractionWith(cm, 1, k, hasBounds)) * inst.width
+		for j := 1; j < k; j++ {
+			xNext := float32(bandFractionWith(cm, j+1, k, hasBounds)) * inst.width
+			if min(xCur-xPrev, xNext-xCur) >= 4 {
+				c.PaintLine(xCur, 0, xCur, gradientH, color.Hex(inst.borderColor), styletokens.StrokeHair).Send()
+			}
+			xPrev, xCur = xCur, xNext
+		}
+	} else {
+		const steps = 128
+		stepW := inst.width / float32(steps)
+		for i := range steps {
+			t := float64(i) / float64(steps-1)
+			rgba := cm.At(sampleAtNormalized(cm, t))
+			x := float32(i) * stepW
+			c.PaintRectFilled(x, 0, x+stepW+0.5, gradientH, 0, color.Hex(rgba)).Send()
+		}
 	}
 
 	// --- Gradient border.
@@ -359,7 +385,7 @@ func (inst *ColorScale) renderHorizontal() {
 	const edgeGuard float32 = 12
 	for i, tickVal := range axis.TickValues {
 		tickLabel := axis.TickLabels[i]
-		px := float32(cm.Normalize(tickVal)) * inst.width
+		px := float32(inst.tickFraction(i, tickVal)) * inst.width
 		c.PaintLine(px, gradientH, px, tickY1, color.Hex(inst.tickColor), 1.0).Send()
 		var anchorH uint8 = 1
 		switch {
@@ -405,7 +431,7 @@ func (inst *ColorScale) renderHorizontal() {
 	if !math.IsNaN(float64(hx)) && hx >= 0 && hx <= inst.width {
 		t := float64(hx) / float64(inst.width)
 		hover.PxX = hx
-		hover.Value = axisValueAtNormalized(cm, t)
+		hover.Value = hoverValueAt(cm, t, inst.Opts.UniformBands)
 		hover.Ok = true
 	}
 	inst.lastHover = hover
@@ -416,8 +442,8 @@ func (inst *ColorScale) renderHorizontal() {
 // column to its right, labels to the right of those, and a horizontal hover marker.
 func (inst *ColorScale) renderVertical() {
 	cm := inst.cmap
-	min, max := cm.Range()
-	axis := inst.ensureAxis(min, max, float64(inst.height))
+	minVal, maxVal := cm.Range()
+	axis := inst.ensureAxis(minVal, maxVal, float64(inst.height))
 
 	// Layout: gradient strip on the left; a tickMarkW-wide tick column to its
 	// right; labels fill the remaining width.
@@ -432,14 +458,35 @@ func (inst *ColorScale) renderVertical() {
 	tickX1 := gradientW + gradientGapX + tickMarkW
 	labelX := tickX1 + 2
 
-	// --- Paint gradient: N thin horizontal rects sampling Colormap.At, max at top.
-	const steps = 128
-	stepH := inst.height / float32(steps)
-	for i := range steps {
-		t := float64(i) / float64(steps-1)         // 0 at the top
-		rgba := cm.At(sampleAtNormalized(cm, 1-t)) // top=max, bottom=min
-		y := float32(i) * stepH
-		c.PaintRectFilled(0, y, gradientW, y+stepH+0.5, 0, color.Hex(rgba)).Send()
+	// --- Paint gradient or discrete bands, max at top.
+	if cm.IsDiscrete() {
+		k := cm.BandCount()
+		uniform := inst.Opts.UniformBands
+		hasBounds := !uniform && cm.HasValidBoundaries()
+		yBot := inst.height
+		for j := range k {
+			yTop := float32(1-bandFractionWith(cm, j+1, k, hasBounds)) * inst.height
+			c.PaintRectFilled(0, yTop, gradientW, yBot+0.5, 0, color.Hex(cm.BandColor(j))).Send()
+			yBot = yTop
+		}
+		yPrev := inst.height
+		yCur := float32(1-bandFractionWith(cm, 1, k, hasBounds)) * inst.height
+		for j := 1; j < k; j++ {
+			yNext := float32(1-bandFractionWith(cm, j+1, k, hasBounds)) * inst.height
+			if min(yPrev-yCur, yCur-yNext) >= 4 {
+				c.PaintLine(0, yCur, gradientW, yCur, color.Hex(inst.borderColor), styletokens.StrokeHair).Send()
+			}
+			yPrev, yCur = yCur, yNext
+		}
+	} else {
+		const steps = 128
+		stepH := inst.height / float32(steps)
+		for i := range steps {
+			t := float64(i) / float64(steps-1)         // 0 at the top
+			rgba := cm.At(sampleAtNormalized(cm, 1-t)) // top=max, bottom=min
+			y := float32(i) * stepH
+			c.PaintRectFilled(0, y, gradientW, y+stepH+0.5, 0, color.Hex(rgba)).Send()
+		}
 	}
 
 	// --- Gradient border.
@@ -451,7 +498,7 @@ func (inst *ColorScale) renderVertical() {
 	const edgeGuard float32 = 8
 	for i, tickVal := range axis.TickValues {
 		tickLabel := axis.TickLabels[i]
-		py := float32(1-cm.Normalize(tickVal)) * inst.height // top=max, bottom=min
+		py := float32(1-inst.tickFraction(i, tickVal)) * inst.height // top=max, bottom=min
 		c.PaintLine(gradientW, py, tickX1, py, color.Hex(inst.tickColor), 1.0).Send()
 		var anchorV uint8 = 1 // center
 		switch {
@@ -487,33 +534,70 @@ func (inst *ColorScale) renderVertical() {
 	if !math.IsNaN(float64(hy)) && hy >= 0 && hy <= inst.height {
 		t := float64(hy) / float64(inst.height) // 0 at the top
 		hover.PxY = hy
-		hover.Value = axisValueAtNormalized(cm, 1-t) // top=max
+		hover.Value = hoverValueAt(cm, 1-t, inst.Opts.UniformBands) // top=max
 		hover.Ok = true
 	}
 	inst.lastHover = hover
 }
 
+func (inst *ColorScale) tickFraction(i int, tickVal float64) float64 {
+	if i < len(inst.cachedTickFracs) {
+		return inst.cachedTickFracs[i]
+	}
+	if inst.cmap.Scale == colormap.ScaleDbE {
+		lo, hi := inst.cmap.Range()
+		span := hi - lo
+		if !(span > 0) || math.IsInf(span, 0) {
+			return 0
+		}
+		f := (tickVal - lo) / span
+		if !(f > 0) {
+			return 0
+		}
+		if f > 1 {
+			return 1
+		}
+		return f
+	}
+	return inst.cmap.Normalize(tickVal)
+}
+
 // ensureAxis returns the cached tick layout, recomputing it only when an input that
-// affects tick selection changes: range (min,max) and its scale/linthresh, the axis
-// length in pixels (width for horizontal, height for vertical), desiredTicks, the
-// ticker, or the arrival of the host's own font widths.
-func (inst *ColorScale) ensureAxis(min, max, axisLen float64) finddivisions.AxisLayout {
+// affects tick selection changes: range (min,max), scale/linthresh, discrete
+// bands/boundaries/uniformity, orientation, axis length, desiredTicks, ticker,
+// or the arrival of the host's own font widths.
+func (inst *ColorScale) ensureAxis(minVal, maxVal, axisLen float64) finddivisions.AxisLayout {
 	scale := inst.cmap.Scale
 	lt := inst.cmap.EffectiveLinThresh()
 	exact := textmetrics.HasMeasurer()
+	bins := inst.cmap.Bins
+	boundsHash := hashBoundaries(inst.cmap.Boundaries)
+	uniform := inst.Opts.UniformBands
+	orient := inst.orientation
 	if !inst.cachedValid ||
 		inst.cachedScale != scale ||
 		(scale == colormap.ScaleSymLogE && inst.cachedLinThresh != lt) ||
+		inst.cachedBins != bins ||
+		inst.cachedBoundsHash != boundsHash ||
+		inst.cachedUniform != uniform ||
+		inst.cachedOrientation != orient ||
 		inst.cachedExact != exact ||
-		inst.cachedMin != min ||
-		inst.cachedMax != max ||
+		inst.cachedMin != minVal ||
+		inst.cachedMax != maxVal ||
 		inst.cachedWidth != axisLen ||
 		inst.cachedTicks != inst.desiredTicks ||
 		inst.cachedTicker != inst.ticker {
-		inst.cachedAxis = inst.labelled(inst.computeAxis(min, max, axisLen), min, max)
+		if inst.cmap.IsDiscrete() {
+			inst.cachedAxis, inst.cachedTickFracs = inst.computeDiscreteAxis(minVal, maxVal, axisLen)
+		} else {
+			inst.cachedAxis = inst.labelled(inst.computeAxis(minVal, maxVal, axisLen), minVal, maxVal)
+			inst.cachedTickFracs = nil
+		}
 		inst.cachedScale, inst.cachedLinThresh, inst.cachedExact = scale, lt, exact
-		inst.cachedMin = min
-		inst.cachedMax = max
+		inst.cachedBins, inst.cachedBoundsHash, inst.cachedUniform = bins, boundsHash, uniform
+		inst.cachedOrientation = orient
+		inst.cachedMin = minVal
+		inst.cachedMax = maxVal
 		inst.cachedWidth = axisLen
 		inst.cachedTicks = inst.desiredTicks
 		inst.cachedTicker = inst.ticker
@@ -880,4 +964,313 @@ func axisValueAtNormalized(cm *colormap.Config, t float64) float64 {
 		return lo + t*(hi-lo)
 	}
 	return sampleAtNormalized(cm, t)
+}
+
+func hashBoundaries(b []float64) uint64 {
+	if len(b) == 0 {
+		return 0
+	}
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64) ^ uint64(len(b))
+	h *= prime64
+	for _, v := range b {
+		bits := math.Float64bits(v)
+		h ^= bits
+		h *= prime64
+	}
+	return h
+}
+
+func bandFraction(cm *colormap.Config, i, k int, uniform bool) float64 {
+	return bandFractionWith(cm, i, k, !uniform && cm.HasValidBoundaries())
+}
+
+func bandFractionWith(cm *colormap.Config, i, k int, hasBounds bool) float64 {
+	if k <= 0 || i <= 0 {
+		return 0
+	}
+	if i >= k {
+		return 1
+	}
+	if !hasBounds {
+		return float64(i) / float64(k)
+	}
+	b := cm.Boundaries
+	useLinear := cm.Scale == colormap.ScaleDbE ||
+		(cm.Scale == colormap.ScaleLogE && b[0] <= 0) ||
+		(cm.Scale == colormap.ScaleSqrtE && b[0] < 0)
+	if useLinear {
+		span := b[k] - b[0]
+		if !(span > 0) || math.IsInf(span, 0) {
+			return float64(i) / float64(k)
+		}
+		f := (b[i] - b[0]) / span
+		if !(f > 0) {
+			return 0
+		}
+		if f > 1 {
+			return 1
+		}
+		return f
+	}
+	return cm.Normalize(b[i])
+}
+
+func hoverValueAt(cm *colormap.Config, t float64, uniform bool) float64 {
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	if uniform && cm.HasValidBoundaries() {
+		b := cm.Boundaries
+		k := len(b) - 1
+		pos := t * float64(k)
+		j := int(math.Floor(pos))
+		if j < 0 {
+			return b[0]
+		}
+		if j >= k {
+			return b[k]
+		}
+		f := pos - float64(j)
+		switch cm.Scale {
+		case colormap.ScaleLogE:
+			if b[j] > 0 && b[j+1] > 0 {
+				l0, l1 := math.Log10(b[j]), math.Log10(b[j+1])
+				return math.Pow(10, l0+f*(l1-l0))
+			}
+		case colormap.ScaleSqrtE:
+			if b[j] >= 0 && b[j+1] > b[j] {
+				s0, s1 := math.Sqrt(b[j]), math.Sqrt(b[j+1])
+				s := s0 + f*(s1-s0)
+				return s * s
+			}
+		case colormap.ScaleSymLogE:
+			lt := cm.EffectiveLinThresh()
+			t0 := finddivisions.SymLogForward(b[j], lt)
+			t1 := finddivisions.SymLogForward(b[j+1], lt)
+			return finddivisions.SymLogInverse(t0+f*(t1-t0), lt)
+		}
+		return b[j] + f*(b[j+1]-b[j])
+	}
+	return axisValueAtNormalized(cm, t)
+}
+
+func nonUniformWideBoundaries(edges []float64) bool {
+	if len(edges) < 3 {
+		return false
+	}
+	minGap := math.Inf(1)
+	maxGap := 0.0
+	for i := 1; i < len(edges); i++ {
+		g := edges[i] - edges[i-1]
+		if g > 0 {
+			minGap = min(minGap, g)
+			maxGap = max(maxGap, g)
+		}
+	}
+	return minGap > 0 && maxGap/minGap > 5.0
+}
+
+// formatDiscreteLabels formats uniform/custom linear discrete bin edges cleanly.
+// finddivisions.NotateTicks inspects exact decimal digits of the spacing, which
+// expands repeating fractions such as 100/6 or 100/7 into 8-decimal strings.
+// When NotateTicks emits more than 3 fractional digits on a spacing that does
+// not need them, this falls back to 3-significant-digit UnitsCount (if every
+// adjacent boundary stays distinct) or step-grain UnitsCount notation.
+func formatDiscreteLabels(edges []float64) (finddivisions.Notation, []string) {
+	not, labels := finddivisions.NotateTicks(edges, finddivisions.UnitsCount)
+	if !hasExcessDecimals(labels) {
+		return not, labels
+	}
+	each := finddivisions.UnitsCount.Each(logSignificant)
+	compact := labelsOf(edges, each.Text)
+	if allAdjacentDistinct(compact) {
+		return each, compact
+	}
+	minGap := math.Inf(1)
+	most := 0.0
+	for i, v := range edges {
+		most = max(most, math.Abs(v))
+		if i > 0 {
+			if g := math.Abs(v - edges[i-1]); g > 0 {
+				minGap = min(minGap, g)
+			}
+		}
+	}
+	if !math.IsInf(minGap, 1) && minGap > 0 {
+		grain := int(math.Floor(math.Log10(minGap)+1e-9)) - 1
+		form, _ := finddivisions.UnitsCount.Notation(grain, most)
+		return form, labelsOf(edges, form.Text)
+	}
+	return not, labels
+}
+
+func hasExcessDecimals(labels []string) bool {
+	for _, s := range labels {
+		dot := strings.IndexByte(s, '.')
+		if dot < 0 {
+			continue
+		}
+		digits := 0
+		for i := dot + 1; i < len(s) && s[i] >= '0' && s[i] <= '9'; i++ {
+			digits++
+		}
+		if digits > 3 {
+			return true
+		}
+	}
+	return false
+}
+
+func allAdjacentDistinct(labels []string) bool {
+	for i := 1; i < len(labels); i++ {
+		if labels[i] == labels[i-1] {
+			return false
+		}
+	}
+	return true
+}
+
+func (inst *ColorScale) computeDiscreteAxis(minVal, maxVal, axisLen float64) (finddivisions.AxisLayout, []float64) {
+	cm := inst.cmap
+	k := cm.BandCount()
+	if k < 1 {
+		return inst.labelled(endpointsAxis(minVal, maxVal), minVal, maxVal), nil
+	}
+	hasBounds := cm.HasValidBoundaries()
+	if !hasBounds && !axisRangeResolvable(minVal, maxVal) {
+		return inst.labelled(endpointsAxis(minVal, maxVal), minVal, maxVal), nil
+	}
+	n := k + 1
+	edges := make([]float64, n)
+	fracs := make([]float64, n)
+	uniform := inst.Opts.UniformBands
+	if hasBounds {
+		copy(edges, cm.Boundaries)
+		for i := range n {
+			fracs[i] = bandFractionWith(cm, i, k, !uniform)
+		}
+	} else {
+		for i := range n {
+			f := float64(i) / float64(k)
+			fracs[i] = f
+			edges[i] = axisValueAtNormalized(cm, f)
+		}
+	}
+
+	var labels []string
+	var notation finddivisions.Notation
+	switch {
+	case inst.Opts.LabelFormat != nil:
+		labels = labelsOf(edges, inst.Opts.LabelFormat)
+	case cm.Scale == colormap.ScaleLogE || cm.Scale == colormap.ScaleSymLogE || nonUniformWideBoundaries(edges):
+		notation = finddivisions.UnitsCount.Each(logSignificant)
+		labels = labelsOf(edges, notation.Text)
+		if !allAdjacentDistinct(labels) {
+			notation, labels = formatDiscreteLabels(edges)
+		}
+	default:
+		notation, labels = formatDiscreteLabels(edges)
+	}
+
+	keptVals, keptLabels, keptFracs := inst.cullDiscreteTicks(edges, labels, fracs, float32(axisLen))
+	return finddivisions.AxisLayout{
+		DataMin:    minVal,
+		DataMax:    maxVal,
+		ViewMin:    minVal,
+		ViewMax:    maxVal,
+		TickValues: keptVals,
+		TickLabels: keptLabels,
+		Notation:   notation,
+	}, keptFracs
+}
+
+func labelSpan(pos, axisLen, extent, edgeGuard float32) (lo, hi float32) {
+	switch {
+	case pos < edgeGuard:
+		return pos, pos + extent
+	case pos > axisLen-edgeGuard:
+		return pos - extent, pos
+	default:
+		return pos - extent*0.5, pos + extent*0.5
+	}
+}
+
+func (inst *ColorScale) cullDiscreteTicks(edges []float64, labels []string, fracs []float64, axisLen float32) ([]float64, []string, []float64) {
+	n := len(edges)
+	if n <= 1 || axisLen <= 0 {
+		return edges, labels, fracs
+	}
+	font := textmetrics.FontOf(textmetrics.Proportional(inst.fontSize))
+	vertical := inst.orientation == OrientationVertical
+	var edgeGuard, gap float32 = 12, 4
+	if vertical {
+		edgeGuard, gap = 8, 2
+	}
+	rowH := font.RowHeight(1)
+
+	spanOf := func(idx int) (float32, float32) {
+		var pos, ext float32
+		if vertical {
+			pos = float32(1-fracs[idx]) * axisLen
+			ext = rowH
+		} else {
+			pos = float32(fracs[idx]) * axisLen
+			ext = textmetrics.Width(labels[idx], textmetrics.Proportional(inst.fontSize))
+		}
+		return labelSpan(pos, axisLen, ext, edgeGuard)
+	}
+
+	// Screen-increasing index order: 0..n-1 horizontally, n-1..0 vertically.
+	order := make([]int, n)
+	if vertical {
+		for i := range n {
+			order[i] = n - 1 - i
+		}
+	} else {
+		for i := range n {
+			order[i] = i
+		}
+	}
+
+	firstIdx := order[0]
+	lastIdx := order[n-1]
+	_, firstHi := spanOf(firstIdx)
+	lastLo, _ := spanOf(lastIdx)
+	keepLast := lastLo >= firstHi+gap
+
+	kept := make([]int, 0, n)
+	kept = append(kept, firstIdx)
+	prevHi := firstHi
+	for k := 1; k < n-1; k++ {
+		idx := order[k]
+		lo, hi := spanOf(idx)
+		if lo < prevHi+gap {
+			continue
+		}
+		if keepLast && hi+gap > lastLo {
+			continue
+		}
+		kept = append(kept, idx)
+		prevHi = hi
+	}
+	if keepLast {
+		kept = append(kept, lastIdx)
+	}
+
+	outVals := make([]float64, len(kept))
+	outLabels := make([]string, len(kept))
+	outFracs := make([]float64, len(kept))
+	for i, idx := range kept {
+		outVals[i] = edges[idx]
+		outLabels[i] = labels[idx]
+		outFracs[i] = fracs[idx]
+	}
+	return outVals, outLabels, outFracs
 }

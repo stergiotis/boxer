@@ -16,17 +16,20 @@
 // outlive a lexical block.
 //
 // Coverage (M1–M7 per the ADR, plus the SD7 migration batch):
-// linear/time/log10/symlog axes with the ported locators, grid,
-// line/scatter/bars (vertical and horizontal, single or as grouped or
-// stacked BarGroups)/shaded (constant or
-// two-curve)/stairs/stems/infinite lines, error bars, heatmaps (rect and texture routes), histograms
-// (1D/2D), pie, digital channels, images, inlay text, a letter-value box
-// series, interactive legend, drag tools/annotations/tags, a native
-// context menu, subplots and linked axes, caller-supplied axis ticks,
-// viewport constraints, NoInputs/NoLegend, and plot-space click/hover
-// readback. Same-label items share one legend entry and palette slot
-// (the upstream label→item registry semantics), so error bars merge
-// with the series they decorate.
+// linear/time/log10/symlog primary and secondary (AxisX2/AxisY2) axes with
+// independent scales, notations, limits, and lockstep gestures, grid,
+// line (solid/dashed/dotted/dash-dot)/scatter (including per-datum
+// ScatterStyled)/bars (vertical and horizontal, single or as grouped or
+// stacked BarGroups)/shaded (constant or two-curve)/stairs/stems/infinite
+// lines, 1D and 2D asymmetric error bars (ErrorBarsV/H/XY), covariance and
+// confidence ellipses (CovarianceEllipses, ConfidenceEllipse), heatmaps (rect
+// and texture routes), density scatter, histograms (1D/2D), pie, digital
+// channels, images, inlay text, a letter-value box series, interactive legend,
+// drag tools/annotations/tags (primary axes), a native context menu, subplots
+// and linked axes, caller-supplied axis ticks, viewport constraints,
+// NoInputs/NoLegend, and plot-space click/hover readback. Same-label items
+// share one legend entry and palette slot (the upstream label→item registry
+// semantics), so error bars merge with the series they decorate.
 //
 // Caller-drawn custom items (Custom / CustomUnclipped, custom.go)
 // re-express upstream's custom-rendering idiom — GetPlotDrawList +
@@ -54,7 +57,9 @@
 // with DragSelects (a drag that selects instead of panning),
 // SeriesHidden/SetSeriesHidden (the legend's hidden set), SetupLegend's
 // outside placements (upstream has them, with more locations),
-// SetupAxisTimeZone, HoverSeries/SeriesReadout (each series' value at the
+// SetupAxisTimeZone, SetupEqualAspect, SetupLineResampling, DensityScatter,
+// SetNextLineStyle, ScatterStyled, ErrorBarsXY, CovarianceEllipses and
+// ConfidenceEllipse, HoverSeries/SeriesReadout (each series' value at the
 // hovered x) with CrosshairLink/SetupCrosshair (one hovered x shared across
 // plots; seriesreadout.go), the pixel-space
 // readbacks HoverPixelPos/ClickedPixelPos/PlotAreaPrev (hit-testing
