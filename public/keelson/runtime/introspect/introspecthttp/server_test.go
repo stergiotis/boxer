@@ -469,3 +469,152 @@ func TestServer_QueryFailingPreExecutePassFallsBack(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, "SELECT 1", gotSQL)
 }
+
+// TestServer_QuerySecurityGateRefusesEgressAndMutations verifies that /query
+// enforces a fail-closed SQL security gate before macro rewriting or runner
+// invocation: DDL/DML, session mutations, nested block comments, and file/URL/
+// remote/S3/eval/AI egress functions are refused with HTTP 400.
+func TestServer_QuerySecurityGateRefusesEgressAndMutations(t *testing.T) {
+	r := introspect.NewRegistry()
+	require.NoError(t, providers.RegisterStatic(r))
+	called := 0
+	runner := RunnerFunc(func(_ context.Context, _ string, _ map[string]string) ([]byte, error) {
+		called++
+		return []byte("ok"), nil
+	})
+	s := New(Config{Registry: r, Runner: runner}, zerolog.Nop())
+	require.NoError(t, s.Start(t.Context()))
+	defer func() { _ = s.Stop(context.Background()) }()
+
+	blocked := []struct {
+		name string
+		sql  string
+	}{
+		{"file_table_fn", "SELECT * FROM file('/etc/passwd')"},
+		{"file_scalar_fn", "SELECT file('/etc/passwd')"},
+		{"url_egress", "SELECT * FROM url('http://127.0.0.1:9/secret', 'RawBLOB')"},
+		{"remote_egress", "SELECT * FROM remote('127.0.0.1', 'system', 'one')"},
+		{"s3_egress", "SELECT * FROM s3('https://example.invalid/bucket/obj')"},
+		{"eval_runtime", "SELECT * FROM eval('SELECT 1')"},
+		{"ai_egress", "SELECT aiGenerate('exfiltrate')"},
+		{"insert_mutation", "INSERT INTO env SELECT 1"},
+		{"drop_ddl", "DROP TABLE env"},
+		{"set_session_mutation", "SET max_threads = 1; SELECT 1"},
+		{"describe_file_bypass", "DESCRIBE file('/etc/passwd')"},
+		{"nested_comment_smuggling", "/* /* */ SELECT 1 */ DROP TABLE env"},
+		{"bare_filesystem_path", "SELECT * FROM `/etc/hostname`"},
+		{"foreign_in_operand_path", "SELECT 1 WHERE 'x' NOT IN `/etc/hostname`"},
+		{"qualified_system_table", "SELECT 1 FROM system.one"},
+		{"unsafe_view_table_fn", "SELECT * FROM view(SELECT 1)"},
+		{"unsafe_merge_table_fn", "SELECT * FROM merge('system', 'one')"},
+		{"unsafe_dictionary_table_fn", "SELECT * FROM dictionary('d')"},
+		{"unsafe_executable_table_fn", "SELECT * FROM executable('id', 'TabSeparated', 'x String')"},
+	}
+	for _, tc := range blocked {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader(tc.sql))
+			require.NoError(t, err)
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "sql=%q body=%s", tc.sql, string(body))
+			assert.Contains(t, string(body), "query refused")
+		})
+	}
+	assert.Zero(t, called, "blocked queries must never reach the runner")
+
+	// Legitimate read-only keelson() queries with param preludes still pass.
+	resp, err := http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader("SET param_n = 1; SELECT count() FROM keelson('env') WHERE length(name) > {n:UInt64}"))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, 1, called)
+}
+
+// TestServer_AllowedTablesEnforced verifies Config.AllowedTables restricts
+// GET /tables, GET /table/{name}, bare tables, and keelson('...') references
+// inside POST /query.
+func TestServer_AllowedTablesEnforced(t *testing.T) {
+	r := introspect.NewRegistry()
+	require.NoError(t, providers.RegisterStatic(r))
+	runner := MacroRunnerFunc(func(_ context.Context, _ string, _ map[string]string) ([]byte, error) {
+		return []byte("1\n"), nil
+	})
+	s := New(Config{Registry: r, Runner: runner, AllowedTables: []string{"env"}}, zerolog.Nop())
+	require.NoError(t, s.Start(t.Context()))
+	defer func() { _ = s.Stop(context.Background()) }()
+
+	resp, err := http.Get(s.BaseURL() + "/tables")
+	require.NoError(t, err)
+	tablesBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "env\n", string(tablesBody))
+
+	resp, err = http.Get(s.BaseURL() + "/table/env")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp, err = http.Get(s.BaseURL() + "/table/apps")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	resp, err = http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader("SELECT count() FROM keelson('env')"))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp, err = http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader("SELECT count() FROM keelson('apps')"))
+	require.NoError(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(body), "not allowed on this listener")
+
+	resp, err = http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader("SELECT count() FROM apps"))
+	require.NoError(t, err)
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(body), "not allowed on this listener")
+}
+
+// TestServer_QuerySealedDatasetRequiresBearer verifies that POST /query
+// refuses unauthenticated access to any sealed dataset (whether referenced via
+// keelson('...') or by bare table name) with HTTP 401 while admitting requests
+// bearing the server's per-process sealed token.
+func TestServer_QuerySealedDatasetRequiresBearer(t *testing.T) {
+	r := introspect.NewRegistry()
+	require.NoError(t, providers.RegisterStatic(r))
+	require.NoError(t, r.Register(&sealedStub{name: "adhoc_secret", plaintext: []byte("plain"), revision: 1}))
+	called := 0
+	runner := MacroRunnerFunc(func(_ context.Context, _ string, _ map[string]string) ([]byte, error) {
+		called++
+		return []byte("1\n"), nil
+	})
+	s := New(Config{Registry: r, Runner: runner}, zerolog.Nop())
+	require.NoError(t, s.Start(t.Context()))
+	defer func() { _ = s.Stop(context.Background()) }()
+
+	for _, sql := range []string{
+		"SELECT count() FROM keelson('adhoc_secret')",
+		"SELECT count() FROM adhoc_secret",
+	} {
+		resp, err := http.Post(s.BaseURL()+"/query", "text/plain", strings.NewReader(sql))
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "sql=%q", sql)
+	}
+	assert.Zero(t, called, "unauthenticated sealed query must never reach runner")
+
+	req, err := http.NewRequest(http.MethodPost, s.BaseURL()+"/query", strings.NewReader("SELECT count() FROM keelson('adhoc_secret')"))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("Authorization", "Bearer "+s.SealedToken())
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, 1, called)
+}

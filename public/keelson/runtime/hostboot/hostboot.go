@@ -711,6 +711,9 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		if pErr != nil {
 			logger.Warn().Err(pErr).Msg("persist: service start failed; runtime.persist.* will be unbound")
 		} else {
+			if rt.opts.Registry != nil {
+				persistSvc.SetRegistry(rt.opts.Registry)
+			}
 			rt.Persist = persistSvc
 			rt.PersistBackend = label
 			rt.PersistExec = exec
@@ -976,6 +979,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 			Registry: reg,
 			Connect:  connectLading,
 			Limits:   ladingpublish.LimitsFromEnv(),
+			Cell:     rt.Cell,
 			Trail:    rt.Trail,
 			Log:      logger,
 		})
@@ -1565,6 +1569,11 @@ func (rt *Runtime) bootAgent(att *attention.Service) {
 		// An agent-caused enqueue names its task; the worker records it
 		// only once the dispatcher confirms the call (ADR-0344 §SD2).
 		rt.Watchbill.SetDelegation(svc)
+	}
+	if rt.Lading != nil {
+		// An agent-caused tree publish carries the run's attested tier and
+		// integrity level (ADR-0438 §SD4).
+		rt.Lading.SetDelegation(svc)
 	}
 	if rt.LLM != nil {
 		rt.LLM.SetDelegation(svc)

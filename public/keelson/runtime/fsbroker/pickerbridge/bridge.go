@@ -199,9 +199,8 @@ func saveFilenameHint(mode filepicker.ModeE, suggested string) (name string) {
 // so the dispatch logic is testable without spinning up a real egui
 // render context. titleOverride (when non-empty) wins over the
 // op-derived default; the mode is never overridden — write maps to
-// ModeSave, the folder-oriented ops (bundle, watch) map to
-// ModePickFolder, and everything else (read and unknown subjects)
-// stays on ModeOpen.
+// ModeSave, watch maps to ModePickFolder, and everything else (read
+// and unknown subjects) stays on ModeOpen.
 func pickerOptionsFor(op string, titleOverride string) (mode filepicker.ModeE, title string) {
 	mode = filepicker.ModeOpen
 	title = "Open file"
@@ -209,9 +208,6 @@ func pickerOptionsFor(op string, titleOverride string) (mode filepicker.ModeE, t
 	case "write":
 		mode = filepicker.ModeSave
 		title = "Save as"
-	case "bundle":
-		mode = filepicker.ModePickFolder
-		title = "Pick folder"
 	case "watch":
 		mode = filepicker.ModePickFolder
 		title = "Pick folder to watch"

@@ -67,6 +67,7 @@ func TestManifestHoldsClientAndTaskCaps(t *testing.T) {
 		patterns = append(patterns, cp.Pattern)
 	}
 	assert.Contains(t, patterns, watchbill.SubjectJobAll)
+	assert.Contains(t, patterns, watchbill.SubjectKindPattern(KindSleep))
 	assert.Contains(t, patterns, "runtime.task.>")
 	assert.Equal(t, app.KindDemo, manifest.Kind)
 	h, ok := watchbill.DefaultRegistry.Lookup(KindSleep)

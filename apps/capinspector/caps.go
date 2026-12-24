@@ -33,8 +33,8 @@ const (
 	// supervisor.
 	CapWatchbill CapId = "watchbill"
 	// CapAppState is the app-state manager's delete seam (ADR-0185 §SD3):
-	// the one capability that clears state other apps stored, so it is
-	// declared, prompted for on every Mount, and audited per request.
+	// the capability that clears state other apps stored, declared in
+	// Manifest.Caps and audited per request.
 	CapAppState CapId = "appstate"
 	// CapKeelsonQuery is a read over one introspection table (ADR-0253):
 	// the grant an app holds per keelson() table it reads, and the service
@@ -207,7 +207,7 @@ var Registry = map[CapId]CapSpec{
 	CapFs: {
 		Id:            CapFs,
 		Display:       "File access",
-		SubjectFamily: "runtime.fs.dialog.{read|write|bundle|watch}, runtime.fs.handle.{uuid}.{read|close|watch|unwatch|event}",
+		SubjectFamily: "runtime.fs.dialog.{read|write|watch}, runtime.fs.handle.{uuid}.{read|write|close|watch|unwatch|event}",
 		Purpose:       "Lets an app read and write the files a person picks, without giving it the disk.",
 		Backend:       "runtime/fsbroker (inotify primary, poller fallback for inotify-blind FS) + runtime/fsbroker/pickerbridge",
 		AppFilter: func(f app.SubjectFilter) bool {

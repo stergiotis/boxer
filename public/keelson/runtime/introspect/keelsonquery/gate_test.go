@@ -73,7 +73,6 @@ func TestSubjectsAndCaps(t *testing.T) {
 	caps := ClientCaps("watchbill_event", "watchbill_worker")
 	require.Len(t, caps, 2)
 	assert.Equal(t, "runtime.keelson.query.watchbill_event", caps[0].Pattern)
-	assert.True(t, caps[0].Sticky)
 	assert.Contains(t, caps[1].Reason, "watchbill_worker")
 	svc := ServiceCaps("introspect")
 	require.Len(t, svc, 3)

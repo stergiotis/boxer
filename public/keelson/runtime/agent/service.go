@@ -11,6 +11,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -113,9 +114,9 @@ type Service struct {
 	// in arrival order.
 	requests     map[string]*request
 	requestOrder []string
-	// taints holds the conversations that read untrusted content, keyed
-	// by coordinator, window and conversation.
-	taints      map[string]bool
+	// convLabels holds the monotonically joined dual-lattice DIFC label per
+	// conversation, keyed by coordinator, window, and conversation.
+	convLabels  map[string]agentrun.Label
 	unsubClosed func()
 	// leftBy names, per window a task launched and then ended, the task
 	// that left it to the person.
@@ -161,7 +162,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 		cfg.Registry = app.DefaultRegistry
 	}
 	s = &Service{ctx: ctx, cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), tasks: make(map[string]*task),
-		requests: make(map[string]*request), taints: make(map[string]bool), leftBy: make(map[uint64]string),
+		requests: make(map[string]*request), convLabels: make(map[string]agentrun.Label), leftBy: make(map[uint64]string),
 		helpCache: make(map[app.AppIdT]help.BookI)}
 	if cfg.Host != nil {
 		s.captures = capture.NewService(capture.GrantPolicy{}, capture.NewRegistry(), cfg.Host)

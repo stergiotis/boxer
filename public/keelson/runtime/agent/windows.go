@@ -2,6 +2,7 @@ package agent
 
 import (
 	"strings"
+	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
@@ -72,11 +73,22 @@ func (inst *Service) windowAct(msg *app.Msg) (rep wireCallReply) {
 		// Moving windows is a change the person sees, paced like the rest.
 		inst.pace(t)
 		inst.mu.Lock()
+		t.followParent()
 		ended := t.endedNow()
+		var postOut opwire.Outcome
+		if ended == "" {
+			if taskExpired(t, time.Now()) {
+				postOut = phaseOutcome(opwire.PhaseRefused, reasonDeadline)
+			} else {
+				postOut = windowCheckAuth(t, verb, req)
+			}
+		}
 		inst.mu.Unlock()
 		switch {
 		case ended != "":
 			out = phaseOutcome(opwire.PhaseRefused, ended)
+		case postOut.Phase != opwire.PhaseUnspecified:
+			out = phaseOutcome(opwire.PhaseRefused, postOut.Reason)
 		case inst.cfg.Host == nil:
 			out = phaseOutcome(opwire.PhaseRefused, "no window host")
 		default:
@@ -114,13 +126,22 @@ func (inst *Service) windowAct(msg *app.Msg) (rep wireCallReply) {
 // place act on the window. An unspecified phase lets the call through. The
 // caller holds mu.
 func windowCheck(t *task, verb string, req wireWindowAct) (out opwire.Outcome) {
+	if t.callsUsed >= t.callsBudget {
+		return phaseOutcome(opwire.PhaseInputRequired, "the task's call budget is spent; request more")
+	}
+	return windowCheckAuth(t, verb, req)
+}
+
+func windowCheckAuth(t *task, verb string, req wireWindowAct) (out opwire.Outcome) {
 	switch {
-	case t.callsUsed >= t.callsBudget:
-		out = phaseOutcome(opwire.PhaseInputRequired, "the task's call budget is spent; request more")
 	case verb == verbArrange || verb == verbLayout:
 		switch decideArrange(t.ceiling, t.desktop) {
 		case decisionAboveCeiling:
-			out = phaseOutcome(opwire.PhaseRefused, t.ceiling.refuseDesktop())
+			why := t.ceiling.refuseDesktop()
+			if why == "" {
+				why = t.ceiling.refuseEffect(app.OperationEffectView)
+			}
+			out = phaseOutcome(opwire.PhaseRefused, why)
 		case decisionNotGranted, decisionObserveOnly:
 			what := "arranging windows"
 			if verb == verbLayout {
@@ -137,10 +158,14 @@ func windowCheck(t *task, verb string, req wireWindowAct) (out opwire.Outcome) {
 			mode = e.mode
 		}
 		switch decideWindowVerb(t.ceiling, e != nil, mode) {
+		case decisionAboveCeiling:
+			why := t.ceiling.refuseMode(ModeAct)
+			if why == "" {
+				why = t.ceiling.refuseEffect(app.OperationEffectView)
+			}
+			out = phaseOutcome(opwire.PhaseRefused, why)
 		case decisionNotGranted:
 			out = phaseOutcome(opwire.PhaseInputRequired, "the grant does not cover this instance")
-		case decisionAboveCeiling:
-			out = phaseOutcome(opwire.PhaseRefused, t.ceiling.refuseMode(ModeAct))
 		case decisionObserveOnly:
 			out = phaseOutcome(opwire.PhaseInputRequired, verb+" needs act mode on this window; request it")
 		}

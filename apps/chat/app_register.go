@@ -75,7 +75,7 @@ var manifest = app.Manifest{
 		// The coordinator (ADR-0269): the model works in windows the person
 		// shares, each call checked by the host's dispatcher. The person
 		// registers the app as a coordinator (BOXER_AGENT_COORDINATORS).
-		agent.ClientCaps("chat: work in windows the person shares with the model"),
+		agent.ClientCaps(ManifestId, "chat: work in windows the person shares with the model"),
 		// The run journal (ADR-0308): the conversation's only input, written
 		// before each act through the host's service.
 		agentrun.ClientCaps("chat: write and read the conversation's run journal"),

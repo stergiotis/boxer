@@ -74,9 +74,25 @@ func (inst *Service) acceptAs(p proposalRef, consent string) (why string) {
 	inst.mu.Lock()
 	rec := p.rec
 	p.t.followParent()
-	if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal.taken || p.t.revoked != "" || taskExpired(p.t, time.Now()) {
+	if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal.taken || p.t.endedNow() != "" || taskExpired(p.t, time.Now()) {
 		inst.mu.Unlock()
 		return "it no longer waited"
+	}
+	e := p.t.entries[rec.instance]
+	if e == nil || e.mode < ModeSuggest || !e.covers(rec.spec.Name) {
+		rec.outcome = phaseOutcome(opwire.PhaseRefused, "the grant no longer covers this change")
+		inst.mu.Unlock()
+		return "the grant no longer covers this change"
+	}
+	if reason := p.t.ceiling.refuseMode(ModeSuggest); reason != "" {
+		rec.outcome = phaseOutcome(opwire.PhaseRefused, reason)
+		inst.mu.Unlock()
+		return reason
+	}
+	if reason := p.t.ceiling.refuseEffect(rec.spec.Effect); reason != "" {
+		rec.outcome = phaseOutcome(opwire.PhaseRefused, reason)
+		inst.mu.Unlock()
+		return reason
 	}
 	inst.followAccepted(p.t, rec.instance)
 	if inst.stale(rec) {
@@ -84,11 +100,21 @@ func (inst *Service) acceptAs(p proposalRef, consent string) (why string) {
 		inst.mu.Unlock()
 		return staleWhy
 	}
+	if inst.holder(rec.instance, p.t) != nil {
+		inst.mu.Unlock()
+		return "busy: another task holds the instance"
+	}
+	if inst.isPaused(p.t, rec.instance) {
+		ch, _ := inst.pausedBy(p.t, rec.instance)
+		reason := pausedReason(ch, p.t)
+		inst.mu.Unlock()
+		return reason
+	}
 	req := rec.req
 	req.Expects = rec.proposal.expects
 	rec.proposal.taken = true
 	rec.consent = consent
-	e := rec.entry
+	rec.entry = e
 	inst.grantEventAsked(inst.ctx, trail.GrantEventConfirmed, "person", proposalReason(rec), p.t, nil, rec.asked())
 	inst.mu.Unlock()
 	go inst.route(inst.ctx, p.t, rec, req, rec.spec, e)

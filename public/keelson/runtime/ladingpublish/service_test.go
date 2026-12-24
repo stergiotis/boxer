@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/identity/identifier"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
@@ -161,4 +162,129 @@ func TestAPublishGivesUpAtItsDeadline(t *testing.T) {
 	assert.True(t, res.Failed)
 	assert.Contains(t, res.Reason, "behind another publish")
 	<-s.turn
+}
+
+type stubAttester struct {
+	task     string
+	epoch    uint64
+	call     string
+	sender   app.AppIdT
+	instance uint64
+	tier     uint8
+}
+
+func (a *stubAttester) CallContext(task string, epoch uint64, call string, sender app.AppIdT, instance uint64) (cc app.CallContext, ok bool, reason string) {
+	if task != a.task || epoch != a.epoch || call != a.call || sender != a.sender || instance != a.instance {
+		return cc, false, "unknown delegated call"
+	}
+	return app.CallContext{Task: task, Epoch: epoch, Call: call, App: sender, Instance: instance, Tier: a.tier}, true, ""
+}
+
+// A delegated publish carrying OnBehalfOf is refused unless a dispatcher
+// attests the call, and the attested call tier raises the effective tier
+// checked against Limits.Ceiling (preventing caller-side tier under-reporting).
+func TestDelegatedPublishRequiresAttestationAndRaisesTier(t *testing.T) {
+	bus := inprocbus.NewInst(zerolog.Nop())
+	s, err := NewService(Config{Bus: bus, Registry: app.NewRegistry(), Limits: testLimits(), Log: zerolog.Nop()})
+	require.NoError(t, err)
+	s.owners = ownersOf(manifests(), zerolog.Nop())
+	t.Cleanup(s.Close)
+
+	clientA := bus.NewClient(appA, []app.SubjectFilter{{Pattern: Subject(tagA), Direction: app.CapDirectionPub}})
+	clientA.SetInstanceKey(55)
+	obo := &app.OnBehalfOf{Task: "t-1", Epoch: 1, Call: "c-9"}
+
+	// No dispatcher installed -> refused.
+	var re *RefusedError
+	err = Check(t.Context(), clientA, tagA, Request{Tier: uint8(agentrun.TierGreen), Files: oneFile(), OnBehalfOf: obo})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "not attested")
+
+	// Dispatcher installed, wrong call -> refused.
+	att := &stubAttester{task: "t-1", epoch: 1, call: "c-9", sender: appA, instance: 55, tier: uint8(agentrun.TierRed)}
+	s.SetDelegation(att)
+	err = Check(t.Context(), clientA, tagA, Request{Tier: uint8(agentrun.TierGreen), Files: oneFile(), OnBehalfOf: &app.OnBehalfOf{Task: "t-1", Epoch: 1, Call: "wrong"}})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "not attested")
+
+	// Attested call carries TierRed while caller claimed TierGreen -> raised to RED, refused against AMBER ceiling.
+	err = Check(t.Context(), clientA, tagA, Request{Tier: uint8(agentrun.TierGreen), Files: oneFile(), OnBehalfOf: obo})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "RED")
+	assert.Contains(t, re.Result.Reason, "above the AMBER")
+
+	// Attested call at TierAmber passes dry-run check against TierAmber ceiling.
+	att.tier = uint8(agentrun.TierAmber)
+	require.NoError(t, Check(t.Context(), clientA, tagA, Request{Tier: uint8(agentrun.TierGreen), Files: oneFile(), OnBehalfOf: obo}))
+}
+
+// A planted canary above Limits.Ceiling inside any published file is refused
+// via cell.GateExit even when the request claims TLP:CLEAR.
+func TestCanaryInPublishedFileRefused(t *testing.T) {
+	decl := cell.Defaults()
+	decl.Canaries = []cell.Canary{{Scope: "secrets", Tier: agentrun.TierRed, Token: "CANARY-RED-777"}}
+	bus := inprocbus.NewInst(zerolog.Nop())
+	s, err := NewService(Config{Bus: bus, Registry: app.NewRegistry(), Limits: testLimits(), Cell: &decl, Log: zerolog.Nop()})
+	require.NoError(t, err)
+	s.owners = ownersOf(manifests(), zerolog.Nop())
+	t.Cleanup(s.Close)
+
+	clientA := bus.NewClient(appA, []app.SubjectFilter{{Pattern: Subject(tagA), Direction: app.CapDirectionPub}})
+	var re *RefusedError
+	err = Check(t.Context(), clientA, tagA, Request{
+		Tier:  uint8(agentrun.TierClear),
+		Files: []File{{Path: "notes.txt", Data: []byte("contains CANARY-RED-777 token")}},
+	})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "canary of scope secrets")
+	assert.Contains(t, re.Result.Reason, "notes.txt")
+}
+
+// TestLadingPublishHardeningRegressions verifies snapshot-name, file-path, and
+// cross-file boundary canary scanning, managed-host export clearance capping,
+// and MaxBytes rejection.
+func TestLadingPublishHardeningRegressions(t *testing.T) {
+	decl := cell.Defaults()
+	decl.Managed = true
+	decl.Clearances.Export = agentrun.TierGreen
+	decl.Canaries = []cell.Canary{{Scope: "secrets", Tier: agentrun.TierRed, Token: "CANARY-SPLIT-999"}}
+	bus := inprocbus.NewInst(zerolog.Nop())
+	lim := testLimits()
+	lim.Ceiling = agentrun.TierAmber
+	lim.MaxBytes = 128
+	s, err := NewService(Config{Bus: bus, Registry: app.NewRegistry(), Limits: lim, Cell: &decl, Log: zerolog.Nop()})
+	require.NoError(t, err)
+	s.owners = ownersOf(manifests(), zerolog.Nop())
+	t.Cleanup(s.Close)
+
+	clientA := bus.NewClient(appA, []app.SubjectFilter{{Pattern: Subject(tagA), Direction: app.CapDirectionPub}})
+
+	var re *RefusedError
+	// Managed-host Clearances.Export (GREEN) caps Limits.Ceiling (AMBER).
+	err = Check(t.Context(), clientA, tagA, Request{Tier: uint8(agentrun.TierAmber), Files: oneFile()})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "above the GREEN")
+
+	// Canary in snapshot name is refused.
+	err = Check(t.Context(), clientA, tagA, Request{Name: "snap CANARY-SPLIT-999", Files: oneFile()})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "snapshot name")
+
+	// Canary in file path is refused.
+	err = Check(t.Context(), clientA, tagA, Request{Files: []File{{Path: "dir/CANARY-SPLIT-999.txt", Data: []byte("ok")}}})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "in path")
+
+	// Canary split across adjacent files is refused.
+	err = Check(t.Context(), clientA, tagA, Request{Files: []File{
+		{Path: "a.txt", Data: []byte("prefix CANARY-SP")},
+		{Path: "b.txt", Data: []byte("LIT-999 suffix")},
+	}})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "across boundary")
+
+	// Oversized payload is refused by MaxBytes before canary scanning.
+	err = Check(t.Context(), clientA, tagA, Request{Files: []File{{Path: "big.bin", Data: make([]byte, 256)}}})
+	require.ErrorAs(t, err, &re)
+	assert.Contains(t, re.Result.Reason, "more than the 128")
 }

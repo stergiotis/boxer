@@ -56,7 +56,7 @@ func TestModeratorStopsATask(t *testing.T) {
 // drives: the account it sees the loop's model calls charged to.
 func TestModeratorStopsByCoordinatorWindow(t *testing.T) {
 	r := newRig(t, true)
-	bc := r.bus.NewClient("test.coordinator", ClientCaps("test: drive apps"))
+	bc := r.bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps"))
 	bc.SetInstanceKey(3)
 	r.cli = NewClient(bc)
 	g := r.grant(ModeAct)

@@ -102,11 +102,11 @@ func (inst permissions) ceiling(apps bool) (ceil agent.Ceiling) {
 	if !apps {
 		return
 	}
+	if inst.allow == allowRead {
+		return agent.Ceiling{Mode: agent.ModeObserve, Effect: app.OperationEffectNone, Reach: agent.ReachHost}
+	}
 	ceil = agent.Ceiling{Mode: agent.ModeObserve, Effect: app.OperationEffectNone, Launch: inst.launch, Desktop: inst.desktop, Reach: inst.reach,
 		Unpaced: inst.unpaced}
-	if inst.allow == allowRead {
-		return
-	}
 	ceil.Mode = agent.ModeSuggest
 	if inst.changes == changesApply {
 		ceil.Mode = agent.ModeAct

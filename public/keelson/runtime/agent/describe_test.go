@@ -66,7 +66,7 @@ func serve(t *testing.T) *Client {
 	svc, err := NewService(t.Context(), bus, zerolog.Nop(), Config{Journal: AcceptAnyIntent{}, Registry: registry(t)})
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
-	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test: drive apps")))
+	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps")))
 	cli.Timeout = 5 * time.Second
 	return cli
 }
@@ -160,7 +160,7 @@ func TestDescribeCarriesWhenToUseAndDirect(t *testing.T) {
 	svc, err := NewService(t.Context(), bus, zerolog.Nop(), Config{Journal: AcceptAnyIntent{}, Registry: r})
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
-	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test: drive apps")))
+	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps")))
 	cli.Timeout = 5 * time.Second
 
 	apps, err := cli.Describe(context.Background(), DescribeRequest{})

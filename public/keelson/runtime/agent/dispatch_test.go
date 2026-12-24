@@ -356,7 +356,7 @@ func newRigWith(t *testing.T, configure func(cfg *Config)) *rig {
 		svc.captures.SetSealedDir(t.TempDir())
 	}
 	host.engines[7].SetListener(func(e opengine.LogEntry) { svc.Listener()(7, e) })
-	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test: drive apps")))
+	cli := NewClient(bus.NewClient("test.coordinator", ClientCaps("test.coordinator", "test: drive apps")))
 	return &rig{t: t, host: host, svc: svc, cli: cli, bus: bus, docKey: 7}
 }
 
@@ -453,7 +453,7 @@ func TestTheDispatcherDecides(t *testing.T) {
 	narrow := r.grant(ModeAct, "get_text")
 	assert.Equal(t, "input_required", r.call(narrow, "a", "set_text", `{"text":"x"}`).Phase)
 
-	other := NewClient(r.bus.NewClient("test.other", ClientCaps("test")))
+	other := NewClient(r.bus.NewClient("test.other", ClientCaps("test.other", "test")))
 	out, err = other.Call(context.Background(), CallRequest{Handle: g.Handle, Instance: 7, Operation: "get_text", Key: "x"})
 	require.NoError(t, err)
 	assert.Equal(t, "denied", out.Phase, "a handle is honoured only from its actor")

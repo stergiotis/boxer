@@ -28,7 +28,7 @@ func init() {
 var manifest = app.Manifest{ /* … */ Operations: ops.Catalog() }
 ```
 
-A caller holds `agent.ClientCaps(reason)` and asks the host:
+A caller holds `agent.ClientCaps(appId, reason)` and asks the host:
 
 ```go
 apps, err := agent.NewClient(ctx.Bus()).Describe(ctx, agent.DescribeRequest{Search: "document"})

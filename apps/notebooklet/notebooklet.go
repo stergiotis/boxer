@@ -90,6 +90,7 @@ func ParseDoc(doc appbook.Document) (def *Def, err error) {
 		LaunchDestinations: notebook.RunDestinations,
 		Help:               help.MustSub(helpFS, "help"),
 		Caps:               Caps(),
+		ExternalReads:      notebook.EmbedExternalReads(),
 		SurfaceHints: app.SurfaceHints{
 			PreferredWidth:  1100,
 			PreferredHeight: 860,

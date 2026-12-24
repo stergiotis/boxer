@@ -287,7 +287,7 @@ func TestService_Watch_OnReadHandleFollowsTheFile(t *testing.T) {
 }
 
 // TestService_Watch_RejectedOnWriteHandle keeps the refusal coverage the
-// read-handle seam narrowed: write and bundle handles still cannot watch.
+// read-handle seam narrowed: write handles still cannot watch.
 func TestService_Watch_RejectedOnWriteHandle(t *testing.T) {
 	inst := inprocbus.NewInst(zerolog.Nop())
 	inst.SetRequestTimeout(time.Second)

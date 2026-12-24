@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -101,6 +102,9 @@ func (inst *Service) addLaunches(t *task, ls []wireLaunchEntry) {
 		}
 		if e := t.launches[id]; e != nil {
 			e.count += int(l.Count)
+			if m > e.mode {
+				e.mode = m
+			}
 			continue
 		}
 		t.launches[id] = &launchEntry{mode: m, count: int(l.Count)}
@@ -140,17 +144,21 @@ func (inst *Service) launch(msg *app.Msg) (rep wireLaunchReply) {
 		return
 	}
 	id, known := inst.resolveApp(req.App)
-	// A derived task opens within its parent's launches: the entry, its
-	// mode and its count are the parent's (ADR-0412 §SD4).
-	granter := t
-	if t.parent != nil {
-		granter = t.parent
+	// A derived task opens within its ancestors' launch allowlists and shares
+	// the root task's launch entry and count (ADR-0412 §SD4, ADR-0438 §SD3).
+	granter, chainAllowed := launchAllowedByChain(t, id)
+	var le *launchEntry
+	if chainAllowed {
+		le = granter.launches[id]
 	}
-	le := granter.launches[id]
 	// The launch leaves an action row naming the window it opened, so which
 	// task opened a window is a join on the window's key (ADR-0277 §SD7).
+	reqTier := clampTier(req.Tier)
+	if reqTier > 0 {
+		inst.joinLabelLocked(t, agentrun.Label{Tier: agentrun.TierE(reqTier)})
+	}
 	rec := &callRec{key: req.Key, callId: inst.mintCallId(t), app: id,
-		spec: app.OperationSpec{Name: launchOperation}, turn: req.Turn, tier: req.Tier,
+		spec: app.OperationSpec{Name: launchOperation}, turn: req.Turn, tier: reqTier,
 		cause: causeOf(wireCall{ModelCall: req.ModelCall, ToolCall: req.ToolCall, ToolIndex: req.ToolIndex}), created: time.Now()}
 	t.keys[req.Key] = rec
 	defer func() {
@@ -223,11 +231,22 @@ func (inst *Service) openFor(t *task, id app.AppIdT, le *launchEntry, kind strin
 	// A window opening is a change the person sees, paced like the rest.
 	inst.pace(t)
 	inst.mu.Lock()
-	if t.endedNow() != "" {
-		// The task ended while the launch waited its turn: nothing opens.
+	t.followParent()
+	var refuseWhy string
+	switch {
+	case t.endedNow() != "":
+		refuseWhy = "the task ended before its window opened"
+	case taskExpired(t, time.Now()):
+		refuseWhy = reasonDeadline
+	case t.ceiling.refuseLaunch() != "":
+		refuseWhy = t.ceiling.refuseLaunch()
+	case t.ceiling.refuseMode(mode) != "":
+		refuseWhy = t.ceiling.refuseMode(mode)
+	}
+	if refuseWhy != "" {
 		le.used--
 		inst.mu.Unlock()
-		err = eh.Errorf("the task ended before its window opened")
+		err = eh.New(refuseWhy)
 		return
 	}
 	inst.mu.Unlock()
@@ -241,11 +260,11 @@ func (inst *Service) openFor(t *task, id app.AppIdT, le *launchEntry, kind strin
 	load, loadReason = inst.waitLoaded(key)
 	opened := inst.openedRevisions(id, key)
 	inst.mu.Lock()
-	if t.revoked != "" {
+	if t.endedNow() != "" {
 		// The task ended while its window opened, so its end did not see
 		// the window: it goes where that end would have sent it.
 		e := &entry{instance: key, app: id, alias: app.AliasOf(id), mode: mode}
-		passed := t.parent != nil && t.parent.revoked == "" && t.parent.entries[key] == nil
+		passed := t.parent != nil && t.parent.endedNow() == "" && t.parent.entries[key] == nil
 		if passed {
 			inst.handOver(t.parent, key, e)
 			// Attached under mu, so the parent's end cannot give the

@@ -212,11 +212,17 @@ func (inst *Service) requestGrant(msg *app.Msg) (rep wireGrantReply) {
 			return
 		}
 		inst.mu.Lock()
+		t.syncCeiling()
+		eff := t.ceiling
 		if ceiling != nil {
-			inst.setCeiling(t, *ceiling)
+			c := ceiling.normal()
+			if t.lowered != nil {
+				c = lowerOf(c, *t.lowered)
+			}
+			eff = &c
 		}
-		req.Destinations = inst.withLaunchDestinations(req.Destinations, req.Launches, t.ceiling)
-		why := overCeiling(t.ceiling, req)
+		req.Destinations = inst.withLaunchDestinations(req.Destinations, req.Launches, eff)
+		why := overCeiling(eff, req)
 		inst.mu.Unlock()
 		if why != "" {
 			rep.Reason = why
@@ -252,6 +258,21 @@ func (inst *Service) requestGrant(msg *app.Msg) (rep wireGrantReply) {
 		return inst.testWiden(r)
 	}
 	inst.mu.Lock()
+	if r.task != nil {
+		r.task.syncCeiling()
+		if ended := r.task.endedNow(); ended != "" {
+			rep.Reason = reasonTaskEnded + ": " + ended
+			inst.grantEvent(trail.GrantEventRefused, "host", rep.Reason, r.task, r)
+			inst.mu.Unlock()
+			return
+		}
+		if why := overCeiling(r.task.ceiling, req); why != "" {
+			rep.Reason = why
+			inst.grantEvent(trail.GrantEventRefused, "host", why, r.task, r)
+			inst.mu.Unlock()
+			return
+		}
+	}
 	if !inst.autoDecides(r) {
 		// What reaches the person counts against the flood limit (ADR-0324
 		// §SD6); what unattended mode decides does not.
@@ -403,6 +424,15 @@ func (inst *Service) testWiden(r *request) (rep wireGrantReply) {
 	}
 	inst.mu.Lock()
 	route := inst.approve(r)
+	if r.state != reqStateApproved || r.task == nil {
+		why := r.why
+		if why == "" {
+			why = "widening could not be approved"
+		}
+		inst.mu.Unlock()
+		rep.Reason = why
+		return
+	}
 	t := r.task
 	terms := termsOf(t)
 	inst.mu.Unlock()
@@ -425,6 +455,25 @@ func (inst *Service) approveAs(r *request, decidedBy string, reason string) (rou
 	if r.state != reqStatePending {
 		return
 	}
+	if r.task != nil {
+		r.task.syncCeiling()
+		if ended := r.task.endedNow(); ended != "" {
+			r.state, r.why = reqStateExpired, "the task ended"
+			return
+		}
+		effCeiling := r.task.ceiling
+		if r.ceiling != nil {
+			c := r.ceiling.normal()
+			if r.task.lowered != nil {
+				c = lowerOf(c, *r.task.lowered)
+			}
+			effCeiling = &c
+		}
+		if why := requestOverCeiling(effCeiling, r); why != "" {
+			r.state, r.why = reqStateExpired, why
+			return
+		}
+	}
 	event := trail.GrantEventWidened
 	if r.task == nil {
 		t := inst.newTask(r.actor, r.actorInstance, r.conversation, r.plan, r.destinations, r.calls, r.deadline, false)
@@ -432,8 +481,12 @@ func (inst *Service) approveAs(r *request, decidedBy string, reason string) (rou
 		inst.tasks[t.handle] = t
 		event = trail.GrantEventApproved
 		if r.ceiling != nil {
-			t.ceiling = r.ceiling
+			c := r.ceiling.normal()
+			t.personCeiling = &c
+			t.syncCeiling()
 		}
+	} else if r.ceiling != nil {
+		inst.setCeiling(r.task, *r.ceiling)
 	}
 	t := r.task
 	// A widening's destinations join the task's.
@@ -461,10 +514,15 @@ func (inst *Service) approveAs(r *request, decidedBy string, reason string) (rou
 			if m > e.mode {
 				e.mode = m
 			}
-			if ops := r.wantedOps[k]; len(ops) > 0 && len(e.ops) > 0 {
-				for _, op := range ops {
-					if !slices.Contains(e.ops, op) {
-						e.ops = append(e.ops, op)
+			if ops := r.wantedOps[k]; len(e.ops) > 0 {
+				if r.held == nil && len(ops) == 0 && r.wanted[k] != ModeUnspecified {
+					// Widening explicitly asks for all operations on this instance.
+					e.ops = nil
+				} else {
+					for _, op := range ops {
+						if !slices.Contains(e.ops, op) {
+							e.ops = append(e.ops, op)
+						}
 					}
 				}
 			}
@@ -525,6 +583,14 @@ func (inst *Service) routeHeld(h *held) {
 			inst.mu.Unlock()
 			return
 		}
+		t.followParent()
+		if ended := t.endedNow(); ended != "" {
+			out := phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+ended)
+			h.rec.outcome = out
+			inst.mu.Unlock()
+			inst.record(t, h.rec, "dispatch", out)
+			return
+		}
 		out, spec, e, need, mode, consent := inst.check(t, h.req)
 		h.rec.spec, h.rec.consent = spec, consent
 		if time.Now().After(t.deadline) {
@@ -535,11 +601,17 @@ func (inst *Service) routeHeld(h *held) {
 		// Unattended (ADR-0298): accepted on arrival, as in call.
 		out, _ = inst.acceptOnArrival(t, h.rec, out)
 		if out.Phase == opwire.PhaseProposed {
-			h.rec.req, h.rec.entry = h.req, e
-			h.rec.proposal = &proposal{confirm: spec.Effect == app.OperationEffectConsequential && consent == "",
-				expects: inst.expectsFor(t, h.req, spec)}
-			if why := inst.admitProposal(t, h.rec); why != "" {
-				out = phaseOutcome(opwire.PhaseRefused, why)
+			if _, aerr := encodeArgs(spec, h.req.Args); aerr != nil {
+				out = phaseOutcome(opwire.PhaseRefused, aerr.Error())
+			} else {
+				t.callsUsed++
+				h.rec.req, h.rec.entry = h.req, e
+				h.rec.proposal = &proposal{confirm: spec.Effect == app.OperationEffectConsequential && consent == "",
+					expects: inst.expectsFor(t, h.req, spec)}
+				if why := inst.admitProposal(t, h.rec); why != "" {
+					t.callsUsed--
+					out = phaseOutcome(opwire.PhaseRefused, why)
+				}
 			}
 		}
 		var again *held
@@ -604,7 +676,7 @@ func (inst *Service) attach(key uint64) {
 // mode: one task at a time does (ADR-0269 §SD4). The caller holds mu.
 func (inst *Service) holder(key uint64, t *task) (other *task) {
 	for _, cand := range inst.tasks {
-		if cand == t || cand.revoked != "" {
+		if cand == t || cand.endedNow() != "" {
 			continue
 		}
 		if e := cand.entries[key]; e != nil && e.mode >= ModeSuggest {
@@ -621,15 +693,49 @@ func (inst *Service) endTask(t *task, why string, by string) {
 	inst.endTaskAsked(t, why, by, wireCause{})
 }
 
+type taskEndCleanup struct {
+	taskId string
+	why    string
+	queued map[uint64][]string
+	passed map[uint64]bool
+}
+
 // endTaskAsked is endTask with the model call that asked for the end, when
-// one did.
+// one did. The task and its entire descendant subtree are marked revoked
+// atomically under one mu lock acquisition before host notifications run.
 func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCause) {
 	inst.mu.Lock()
-	if t.revoked != "" {
-		inst.mu.Unlock()
+	var cleanups []taskEndCleanup
+	inst.endSubtreeLocked(t, why, by, asked, &cleanups)
+	inst.mu.Unlock()
+	if inst.cfg.Host == nil {
+		return
+	}
+	for _, cl := range cleanups {
+		// The authority the task's marks were drawn under is gone
+		// (ADR-0297 §SD8).
+		inst.cfg.Host.Marks().Clear(cl.taskId, "")
+		for k, ids := range cl.queued {
+			if len(ids) > 0 {
+				inst.cfg.Host.OpsExpire(k, ids, cl.why)
+			}
+			// One attachment per task and window (attach); a window passed
+			// to the parent keeps the one it was opened with.
+			if !cl.passed[k] {
+				inst.cfg.Host.OpsAttach(k, false)
+			}
+		}
+	}
+}
+
+func (inst *Service) endSubtreeLocked(t *task, why string, by string, asked wireCause, cleanups *[]taskEndCleanup) {
+	if t == nil || t.revoked != "" {
 		return
 	}
 	t.revoked = why
+	if t.parent != nil {
+		inst.joinLabelLocked(t.parent, t.label)
+	}
 	inst.grantEventAsked(inst.ctx, trail.GrantEventEnded, by, why, t, nil, asked)
 	inst.unpinCoordinator(t)
 	// The task's captures go with it: each sealed artifact's key is dropped
@@ -642,7 +748,6 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 		}
 	}
 	t.epoch++
-	children := t.children
 	// What the task held of notifications goes with its epoch (ADR-0411
 	// §SD4).
 	t.discardNotifications()
@@ -664,11 +769,11 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 		e := t.entries[k]
 		switch {
 		case e == nil:
-		case t.parent != nil && t.parent.revoked == "" && t.parent.entries[k] == nil && inst.isOpen(k):
+		case t.parent != nil && t.parent.endedNow() == "" && t.parent.entries[k] == nil && inst.isOpen(k):
 			inst.handOver(t.parent, k, e)
 			// The child's attachment becomes the parent's.
 			passed[k] = true
-		case t.parent != nil && t.parent.revoked == "" && t.parent.entries[k] != nil:
+		case t.parent != nil && t.parent.endedNow() == "" && t.parent.entries[k] != nil:
 			// The parent was granted the window meanwhile and holds it; at
 			// its end the window is left as one a task opened.
 			t.parent.launched[k] = true
@@ -676,28 +781,10 @@ func (inst *Service) endTaskAsked(t *task, why string, by string, asked wireCaus
 			inst.leftBy[k] = t.id
 		}
 	}
-	inst.mu.Unlock()
-	if inst.cfg.Host != nil {
-		// The authority the task's marks were drawn under is gone
-		// (ADR-0297 §SD8).
-		inst.cfg.Host.Marks().Clear(t.id, "")
-	}
-	// A derived task ends with the task it was made from (ADR-0412 §SD4).
-	for _, c := range children {
-		inst.endTask(c, "its parent task ended: "+why, by)
-	}
-	for k, ids := range queued {
-		if inst.cfg.Host == nil {
-			break
-		}
-		if len(ids) > 0 {
-			inst.cfg.Host.OpsExpire(k, ids, why)
-		}
-		// One attachment per task and window (attach); a window passed
-		// to the parent keeps the one it was opened with.
-		if !passed[k] {
-			inst.cfg.Host.OpsAttach(k, false)
-		}
+	*cleanups = append(*cleanups, taskEndCleanup{taskId: t.id, why: why, queued: queued, passed: passed})
+	// A derived task ends atomically with the task it was made from (ADR-0412 §SD4).
+	for _, c := range t.children {
+		inst.endSubtreeLocked(c, "its parent task ended: "+why, by, wireCause{}, cleanups)
 	}
 }
 
@@ -837,60 +924,55 @@ func overCeiling(ceiling *Ceiling, req wireGrantRequest) (why string) {
 		modes = append(modes, m)
 	}
 	for _, l := range req.Launches {
-		modes = append(modes, ParseMode(l.Mode))
+		m := ParseMode(l.Mode)
+		if m == ModeUnspecified {
+			m = ModeAct
+		}
+		modes = append(modes, m)
 	}
 	return ceiling.refuseRequest(modes, len(req.Launches) > 0, ParseMode(req.Desktop), req.Destinations)
 }
 
-// unmatchableConsents is why a requested destination can never cover a
-// call, "" when every one can. A clickhouse: or clickhouse-session:
-// destination names an endpoint by its host and port, so one without a host
-// covers no run. The names a publish consent covers — bundle aliases,
-// dataset names — are at most 64 bytes of letters, digits and underscores
-// that do not start with a digit, so a publish:<prefix> or an
-// expose:<prefix> outside that shape matches none. The reason names what to
-// ask for instead.
-func unmatchableConsents(destinations []string) (why string) {
-	for _, d := range destinations {
-		for _, class := range []string{"clickhouse:", "clickhouse-session:"} {
-			if host, ok := strings.CutPrefix(d, class); ok && strings.TrimSpace(host) == "" {
-				return d + " names no endpoint, so it covers no run: ask for " + class + "<host:port>, as a refusal or the window's state names it"
-			}
-		}
-		class, what := app.ConsentClassPublish, "a publish"
-		prefix, ok := strings.CutPrefix(d, class+":")
-		if !ok {
-			class, what = "expose", "an exposure"
-			prefix, ok = strings.CutPrefix(d, class+":")
-		}
-		if !ok {
-			continue
-		}
-		valid := publishablePrefix(prefix)
-		if valid == prefix && prefix != "" {
-			continue
-		}
-		why = d + " can never cover " + what + ": a published name is at most 64 letters, digits and underscores, not starting with a digit, so no name starts with " + strconv.Quote(prefix)
-		if valid != "" {
-			why += "; ask for " + class + ":" + valid + " instead"
-		}
-		return
+// requestOverCeiling re-checks a pending *request against ceiling (used when a
+// ceiling lowers while a request is pending, and right before approval).
+func requestOverCeiling(ceiling *Ceiling, r *request) (why string) {
+	if ceiling == nil || r == nil {
+		return ""
 	}
-	return
+	modes := make([]ModeE, 0, len(r.share)+len(r.launches))
+	for k, share := range r.share {
+		if !share {
+			continue
+		}
+		m := r.mode[k]
+		if m == ModeUnspecified {
+			m = ModeObserve
+		}
+		modes = append(modes, m)
+	}
+	for _, l := range r.launches {
+		m := ParseMode(l.Mode)
+		if m == ModeUnspecified {
+			m = ModeAct
+		}
+		modes = append(modes, m)
+	}
+	desktop := ModeUnspecified
+	if r.desktopShare {
+		desktop = r.desktop
+	}
+	return ceiling.refuseRequest(modes, len(r.launches) > 0, desktop, r.destinations)
 }
 
-// publishablePrefix is the longest leading part of prefix that a published
-// name can start with.
-func publishablePrefix(prefix string) (valid string) {
-	for i := 0; i < len(prefix) && i < 64; i++ {
-		c := prefix[i]
-		ok := c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && c >= '0' && c <= '9')
-		if !ok {
-			break
+// unmatchableConsents validates every requested destination via
+// ParseDestination, returning the first actionable reason or "".
+func unmatchableConsents(destinations []string) (why string) {
+	for _, d := range destinations {
+		if _, err := ParseDestination(d); err != nil {
+			return err.Error()
 		}
-		valid = prefix[:i+1]
 	}
-	return
+	return ""
 }
 
 // withLaunchDestinations adds to a request's destinations those the apps it

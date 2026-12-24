@@ -246,7 +246,11 @@ func TestPprofBookQueriesExecute(t *testing.T) {
 
 	query := func(sql string, format string) (out string) {
 		t.Helper()
-		resp, perr := http.Post(srv.BaseURL()+"/query", "text/plain", strings.NewReader(sql+" FORMAT "+format))
+		req, rerr := http.NewRequest(http.MethodPost, srv.BaseURL()+"/query", strings.NewReader(sql+" FORMAT "+format))
+		require.NoError(t, rerr)
+		req.Header.Set("Content-Type", "text/plain")
+		req.Header.Set("Authorization", "Bearer "+srv.SealedToken())
+		resp, perr := http.DefaultClient.Do(req)
 		require.NoError(t, perr)
 		defer func() { _ = resp.Body.Close() }()
 		raw, _ := io.ReadAll(resp.Body)

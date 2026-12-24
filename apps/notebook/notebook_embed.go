@@ -329,12 +329,19 @@ func (inst *EmbeddedPane) ProblemSource() string { return inst.pane.problemSourc
 func (inst *EmbeddedPane) SetRecordings(r notebookview.RecordingsI) { inst.pane.recordings = r }
 
 // EmbedCaps is what a host adds to its manifest to embed a pane: what a
-// run needs, and nothing of collection. A document widens none of them.
+// run needs on the bus, and nothing of collection. A document widens none of
+// them.
 func EmbedCaps() (caps []app.SubjectFilter) {
-	return append(slices.Clone(task.ProducerCaps()),
-		// A declaration, not a route: nothing publishes on
-		// `runtime.ch.server.read.*`. It says what the host's process dials on the
-		// pane's behalf, where a reviewer looks for it (ADR-0026 §SD10).
-		app.SubjectFilter{Pattern: "runtime.ch.server.read.records", Direction: app.CapDirectionPub,
-			Reason: "notebook pane: a live reading runs each record's statement on the server the environment names, read-only (ADR-0380 §SD3)"})
+	return slices.Clone(task.ProducerCaps())
+}
+
+// EmbedExternalReads documents the direct ClickHouse server reads a host's
+// process performs on an embedded notebook pane's behalf.
+func EmbedExternalReads() (reads []app.ExternalRead) {
+	return []app.ExternalRead{
+		{
+			Target: "clickhouse:records",
+			Reason: "notebook pane: a live reading runs each record's statement on the server the environment names, read-only (ADR-0380 §SD3)",
+		},
+	}
 }

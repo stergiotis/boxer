@@ -44,7 +44,7 @@ var manifest = app.Manifest{
 	Kind:     app.KindDemo,
 	Surface:  app.SurfaceWindowed,
 	Help:     help.MustSub(helpFS, "help"),
-	Caps: append(agent.ClientCaps("agentconsole: call operations by hand"),
+	Caps: append(agent.ClientCaps(AppId, "agentconsole: call operations by hand"),
 		windowopen.OpenCap("agentconsole: open a window to work in")),
 	SurfaceHints: app.SurfaceHints{
 		PreferredWidth:  styletokens.SurfaceApp.W,

@@ -1,8 +1,9 @@
 package watchbill
 
 import (
+	"strings"
+
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
-	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 )
 
@@ -32,33 +33,84 @@ const (
 	SubjectJobAll    = "runtime.watchbill.job.*"
 )
 
+// Kind-scope capability subjects (ADR-0438): an app declares the job-kind
+// namespaces it owns or collaborates on under `runtime.watchbill.kind.<pattern>`.
+// The worker checks the sender's live bus caps against `SubjectKindPrefix + kind`
+// before enqueueing, reading, listing, cancelling, or retrying a job.
+const (
+	SubjectKindPrefix = "runtime.watchbill.kind."
+	SubjectKindAll    = "runtime.watchbill.kind.>"
+)
+
 // SubjectJob is the request subject for op.
 func SubjectJob(op string) (subject string) { return SubjectJobPrefix + op }
 
+// SubjectKindPattern turns a job-kind name or dot-terminated namespace prefix
+// into its capability pattern under SubjectKindPrefix. Returns "" when
+// kindPrefix is empty (fail-closed).
+//
+//   - "demo.sleep" -> "runtime.watchbill.kind.demo.sleep" (exact kind)
+//   - "mail."      -> "runtime.watchbill.kind.mail.>"     (all kinds in namespace)
+//   - ">" or "*"   -> "runtime.watchbill.kind.>"          (every kind; admin)
+func SubjectKindPattern(kindPrefix string) (pattern string) {
+	p := strings.TrimSpace(kindPrefix)
+	switch {
+	case p == "":
+		return ""
+	case p == ">" || p == "*":
+		return SubjectKindAll
+	case strings.HasSuffix(p, "."):
+		return SubjectKindPrefix + p + ">"
+	default:
+		return SubjectKindPrefix + p
+	}
+}
+
 // WorkerCaps is the subject-filter set a worker's bus client needs: the
-// wake to hear, the changed to say, the job requests to serve and the
-// inboxes to answer on, and the task producer's, since every run is a
-// task.
+// wake to hear, the changed to say, the job requests to serve, and the
+// task producer's, since every run is a task. Replies travel through
+// BusReplyI without an ambient _INBOX.> capability.
 func WorkerCaps() (caps []app.SubjectFilter) {
 	caps = []app.SubjectFilter{
 		{Pattern: SubjectWake, Direction: app.CapDirectionSub, Reason: "watchbill: hear the doorbell"},
 		{Pattern: SubjectChanged, Direction: app.CapDirectionPub, Reason: "watchbill: announce a row"},
 		{Pattern: SubjectJobAll, Direction: app.CapDirectionSub, Reason: "watchbill: serve job requests"},
-		{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionPub, Reason: "watchbill: reply to inboxes"},
 	}
 	caps = append(caps, task.ProducerCaps()...)
 	return
 }
 
-// ClientCaps is what an app that uses the queue declares: the job verbs
-// to ask, the doorbell to ring, the announcements to hear. The reply
-// inbox needs no cap of its own — the in-proc client bypasses it for its
-// own requests, and a NATS server grants it with the request.
-func ClientCaps() (caps []app.SubjectFilter) {
+// ClientCapsFor is what an app declares to operate on jobs whose kind matches
+// one of kindPrefixes (exact kind such as "demo.sleep", or a dot-terminated
+// namespace prefix such as "mail."). With no kindPrefixes no kind capability
+// is granted and every job verb is refused.
+func ClientCapsFor(kindPrefixes ...string) (caps []app.SubjectFilter) {
 	caps = []app.SubjectFilter{
 		{Pattern: SubjectJobAll, Direction: app.CapDirectionPub, Reason: "watchbill: enqueue, cancel, retry, get and list jobs"},
 		{Pattern: SubjectWake, Direction: app.CapDirectionPub, Reason: "watchbill: wake the worker after a row"},
 		{Pattern: SubjectChanged, Direction: app.CapDirectionSub, Reason: "watchbill: hear which rows changed"},
 	}
+	for _, kp := range kindPrefixes {
+		pat := SubjectKindPattern(kp)
+		if pat == "" {
+			continue
+		}
+		caps = append(caps, app.SubjectFilter{
+			Pattern:   pat,
+			Direction: app.CapDirectionPub,
+			Reason:    "watchbill: operate on jobs in kind scope " + strings.TrimSpace(kp),
+		})
+	}
 	return
+}
+
+// AdminCaps grants queue-wide access across all job kinds for administrative
+// monitoring windows and tests.
+func AdminCaps() (caps []app.SubjectFilter) {
+	return []app.SubjectFilter{
+		{Pattern: SubjectJobAll, Direction: app.CapDirectionPub, Reason: "watchbill: administer enqueue, cancel, retry, get and list jobs"},
+		{Pattern: SubjectWake, Direction: app.CapDirectionPub, Reason: "watchbill: wake the worker after a row"},
+		{Pattern: SubjectChanged, Direction: app.CapDirectionSub, Reason: "watchbill: hear which rows changed"},
+		{Pattern: SubjectKindAll, Direction: app.CapDirectionPub, Reason: "watchbill: administer jobs of every kind"},
+	}
 }

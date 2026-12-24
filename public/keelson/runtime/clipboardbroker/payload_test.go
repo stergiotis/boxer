@@ -226,3 +226,31 @@ func TestAMalformedPayloadIsRefusedNotForwarded(t *testing.T) {
 	decl.Managed = false
 	assert.Equal(t, clipboardbroker.PolicyModeRecord, clipboardbroker.PolicyOf(decl).Mode)
 }
+
+// Planted canaries above the clipboard's clearance are refused by cell.GateExit
+// for both labelled payloads (even claiming CLEAR) and raw unlabelled writes.
+func TestClipboardCanaryRefusedForLabelledAndRaw(t *testing.T) {
+	decl := cell.Defaults()
+	decl.Clearances.Clipboard = agentrun.TierGreen
+	decl.Managed = true
+	decl.Canaries = []cell.Canary{{Scope: "payroll", Tier: agentrun.TierAmber, Token: "CANARY-PAYROLL-42"}}
+	_, svc, cli := policyBus(t, clipboardbroker.PolicyOf(decl))
+
+	// Labelled payload claiming CLEAR but containing an AMBER canary -> refused.
+	_, err := clipboardbroker.Write(t.Context(), cli, clipboardbroker.Payload{
+		Text: "leaked CANARY-PAYROLL-42 token", Label: agentrun.Label{Tier: agentrun.TierClear}, Source: "play/result",
+	})
+	var refused *clipboardbroker.RefusedError
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.Record.Reason, "canary of scope payroll")
+	assert.Nil(t, svc.DrainPending())
+
+	// Raw unlabelled text containing the canary -> refused, nothing enqueued.
+	reply, err := cli.Request(t.Context(), clipboardbroker.SubjectWrite, []byte("raw CANARY-PAYROLL-42 leak"))
+	require.NoError(t, err)
+	rec, err := buscodec.Decode[clipboardbroker.CopyRecord](reply)
+	require.NoError(t, err)
+	assert.True(t, rec.Refused)
+	assert.Contains(t, rec.Reason, "canary of scope payroll")
+	assert.Nil(t, svc.DrainPending())
+}

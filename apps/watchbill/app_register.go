@@ -46,7 +46,7 @@ var manifest = app.Manifest{
 	// The split between the list and the detail, kept across the process
 	// (watchbill_split.go); the host injects the persist cap for it.
 	PersistedKeys: []string{splitKey},
-	Caps: append(append(append(wb.ClientCaps(), task.ObserverCaps()...), task.CancelerCaps()...),
+	Caps: append(append(append(wb.AdminCaps(), task.ObserverCaps()...), task.CancelerCaps()...),
 		append(keelsonquery.ClientCaps(wb.TableEvent, wb.TableWorker), supervisor.RequesterCaps()...)...),
 }
 

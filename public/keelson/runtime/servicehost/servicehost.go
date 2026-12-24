@@ -480,13 +480,7 @@ func (inst *Inst) open(ctx context.Context, s *service, r *run) (ok bool) {
 	var storageC app.StorageI
 	if inst.cfg.Bus != nil {
 		caps := append([]app.SubjectFilter(nil), m.Caps...)
-		if len(m.PersistedKeys) > 0 {
-			caps = append(caps, app.SubjectFilter{
-				Pattern:   persist.SubjectPrefix + m.SubjectAlias() + ".>",
-				Direction: app.CapDirectionPub,
-				Reason:    "host-injected for declared PersistedKeys",
-			})
-		}
+		caps = append(caps, persist.CapsFor(m.SubjectAlias(), m.PersistedKeys)...)
 		client, busErr := inst.cfg.Bus.NewBusClient(m.Id, caps)
 		if busErr != nil {
 			inst.cfg.Log.Warn().Err(busErr).Str("id", string(m.Id)).Msg("servicehost: bus client construction failed; using NoopBus")

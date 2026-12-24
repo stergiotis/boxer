@@ -95,7 +95,6 @@ func TestPickerOptionsFor_OpRouting(t *testing.T) {
 		{op: "", wantMode: filepicker.ModeOpen, wantTitle: "Open file"},
 		{op: "read", wantMode: filepicker.ModeOpen, wantTitle: "Open file"},
 		{op: "write", wantMode: filepicker.ModeSave, wantTitle: "Save as"},
-		{op: "bundle", wantMode: filepicker.ModePickFolder, wantTitle: "Pick folder"},
 		{op: "watch", wantMode: filepicker.ModePickFolder, wantTitle: "Pick folder to watch"},
 		// Unknown op should fall through to the default rather than
 		// erroring or returning an empty title.
@@ -129,8 +128,8 @@ func TestPickerOptionsFor_EmptyOverrideKeepsDefault(t *testing.T) {
 	// Empty override means "use the op-derived default" — guards
 	// against a regression where startPicker accidentally consumes the
 	// empty string as a title.
-	_, title := pickerOptionsFor("bundle", "")
-	assert.Equal(t, "Pick folder", title)
+	_, title := pickerOptionsFor("watch", "")
+	assert.Equal(t, "Pick folder to watch", title)
 }
 
 func TestSaveFilenameHint(t *testing.T) {

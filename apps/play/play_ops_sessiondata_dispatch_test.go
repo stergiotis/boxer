@@ -189,7 +189,7 @@ func newDispatchRigFor(t *testing.T, l *PlayLauncher, h app.OperationsHandlerI, 
 	require.NoError(t, err)
 	t.Cleanup(svc.Close)
 	host.eng.SetListener(func(e opengine.LogEntry) { svc.Listener()(key, e) })
-	cli := agent.NewClient(bus.NewClient("test.coordinator", agent.ClientCaps("test: drive play")))
+	cli := agent.NewClient(bus.NewClient("test.coordinator", agent.ClientCaps("test.coordinator", "test: drive play")))
 
 	g, err := cli.Request(ctx, agent.GrantRequest{Plan: "keep and drop a data set",
 		Entries: []agent.GrantEntry{{Instance: key, Mode: agent.ModeAct}}, Destinations: dests})

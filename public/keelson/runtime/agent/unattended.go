@@ -38,6 +38,9 @@ func (inst *Service) autoDecides(r *request) (yes bool) {
 	if r.ceiling == nil && (r.task == nil || r.task.ceiling == nil) {
 		return false
 	}
+	if inst.requestTainted(r) {
+		return false
+	}
 	if r.task != nil && time.Now().After(r.task.deadline) {
 		return false
 	}
@@ -56,6 +59,8 @@ func (inst *Service) leftToPerson(r *request) (why string) {
 		return ""
 	case r.ceiling == nil && (r.task == nil || r.task.ceiling == nil):
 		return "its coordinator set no ceiling to bound what the host may approve"
+	case inst.requestTainted(r):
+		return "the conversation read untrusted content, and widening its grant is yours to decide"
 	case r.held != nil && r.held.need == needBudget:
 		return "the task's call budget is spent, and more calls are yours to give"
 	case r.held != nil && r.held.need == needDeadline, r.task != nil && time.Now().After(r.task.deadline):
@@ -68,12 +73,12 @@ func (inst *Service) leftToPerson(r *request) (why string) {
 // window's grant made by sharing it in suggest mode, under a ceiling that
 // allows act. A proposal the ceiling forced — a suggest ceiling, or none to
 // bound the host — and a consequential command waiting for confirmation
-// stay the person's. The caller holds mu.
+// (or after untrusted input) stay the person's. The caller holds mu.
 func (inst *Service) autoAccepts(t *task, spec app.OperationSpec, consent string) (yes bool) {
 	if !inst.Unattended() || t.ceiling == nil || t.ceiling.normal().Mode < ModeAct {
 		return false
 	}
-	return !(spec.Effect == app.OperationEffectConsequential && consent == "")
+	return !(spec.Effect == app.OperationEffectConsequential && (consent == "" || inst.tainted(t)))
 }
 
 // acceptOnArrival accepts a proposal in the person's place when

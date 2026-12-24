@@ -14,9 +14,9 @@ User-mediated filesystem access. The path is never exposed to the
 app — the app addresses the file via an opaque handle subject the
 broker mints on resolve.
 
-**Dialog flow (read / write / bundle):**
+**Dialog flow (read / write):**
 
-1. App publishes `runtime.fs.dialog.read` (or `.write` / `.bundle`).
+1. App publishes `runtime.fs.dialog.read` (or `.write`).
 2. `fsbroker.Service` queues a `PendingRequest` and replies are
    suspended on the request inbox.
 3. `pickerbridge.Bridge` (running every frame as an overlay above the
@@ -24,8 +24,8 @@ broker mints on resolve.
    file picker.
 4. On user selection, `Service.Resolve(reqId, path)` mints a uuid,
    registers `(uuid, path, mode)`, augments the requesting client's
-   caps with `runtime.fs.handle.{uuid}.>` (Pub direction for read/write/bundle
-   handles), and replies with
+   caps with `runtime.fs.handle.{uuid}.>` (Pub direction; plus Sub on
+   `runtime.fs.handle.{uuid}.event` for read handles), and replies with
    `DialogReply{Granted: true, HandleSubjectPrefix: "runtime.fs.handle.{uuid}"}`.
 5. App publishes `runtime.fs.handle.{uuid}.read` to fetch the file contents
    over the same bus.
@@ -40,9 +40,10 @@ it doesn't time out.
    dialogs; the picker overlay opens with the "Pick folder to watch"
    header.
 2. On user selection, `Service.Resolve` mints a `HandleModeWatch`
-   handle and augments the app's caps with `runtime.fs.handle.{uuid}.>` at
-   `CapDirectionBoth` — the Sub direction is the wrinkle that lets the
-   app subscribe to the streaming event subject.
+   handle and augments the app's caps with `runtime.fs.handle.{uuid}.>` (Pub)
+   and `runtime.fs.handle.{uuid}.event` (Sub) — the narrow event subscription
+   lets the app receive the streaming watch events without subscribing to
+   handle commands.
 3. App subscribes to `runtime.fs.handle.{uuid}.event` *before* starting the
    watch so early kernel events aren't missed.
 4. App publishes `runtime.fs.handle.{uuid}.watch` with an optional

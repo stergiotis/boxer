@@ -375,10 +375,12 @@ func TestAnEmbeddedPaneRunsUnderItsHostsName(t *testing.T) {
 	assert.Equal(t, 2, pane.State().Records)
 
 	var dials, publishes int
-	for _, cp := range EmbedCaps() {
-		if cp.Pattern == "runtime.ch.server.read.records" {
+	for _, er := range EmbedExternalReads() {
+		if er.Target == "clickhouse:records" {
 			dials++
 		}
+	}
+	for _, cp := range EmbedCaps() {
 		if cp.Pattern == ladingpublish.Subject(mountTag) {
 			publishes++
 		}

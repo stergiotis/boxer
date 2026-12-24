@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
 )
 
 // FormatE is what a capture produces.
@@ -88,6 +90,33 @@ type ScopeParams struct {
 // String names an obligation with its version, as the record keeps it.
 func (inst Obligation) String() string {
 	return inst.Name + "@" + strconv.FormatUint(uint64(inst.Version), 10)
+}
+
+// ToCellObligation maps a capture obligation onto the unified cell.Obligation
+// vocabulary (ADR-0438 §SD4).
+func (inst Obligation) ToCellObligation() (out cell.Obligation) {
+	out = cell.Obligation{Name: inst.Name, Version: inst.Version}
+	switch inst.Name {
+	case ObligationScope:
+		out.Kind = cell.ObligationKindScope
+		if inst.Scope != nil {
+			out.Detail = "windows=" + strconv.Itoa(len(inst.Scope.Windows))
+			if inst.Scope.Crop != nil {
+				out.Detail += " crop=" + inst.Scope.Crop.String()
+			}
+		}
+	case "watermark":
+		out.Kind = cell.ObligationKindWatermark
+	case "seal":
+		out.Kind = cell.ObligationKindSeal
+	case "audit-record":
+		out.Kind = cell.ObligationKindAuditRecord
+	case "handle-only":
+		out.Kind = cell.ObligationKindHandleOnly
+	default:
+		out.Kind = cell.ObligationKindUnspecified
+	}
+	return out
 }
 
 // PolicyI is a policy decision point.

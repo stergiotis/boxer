@@ -23,6 +23,8 @@ import (
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chhttp"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/keelson/data/passreg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonsql"
@@ -53,6 +55,9 @@ type Server struct {
 	// /tables, /table/*, and /query when requireAuthAll is true.
 	sealedToken    string
 	requireAuthAll bool
+	// allowedTables, when non-empty, restricts /table/{name} and keelson()
+	// references in /query to this exact allowlist.
+	allowedTables map[string]bool
 	// probes holds the outstanding E6 reachability nonces (probe.go). The
 	// zero value is ready to use.
 	probes probeStore
@@ -76,6 +81,9 @@ type Config struct {
 	// token (SealedToken) on /tables, /table/*, and /query (in addition to
 	// sealed datasets, which always require it).
 	RequireAuthAll bool
+	// AllowedTables, when non-empty, restricts /table/{name} and keelson()
+	// references in /query to this exact table allowlist.
+	AllowedTables []string
 }
 
 // QueryRunner executes SQL (the FORMAT clause is already part of sql) with
@@ -149,6 +157,13 @@ func New(cfg Config, log zerolog.Logger) (s *Server) {
 	if ps == nil {
 		ps = passreg.Default
 	}
+	var allowed map[string]bool
+	if len(cfg.AllowedTables) > 0 {
+		allowed = make(map[string]bool, len(cfg.AllowedTables))
+		for _, t := range cfg.AllowedTables {
+			allowed[t] = true
+		}
+	}
 	var raw [32]byte
 	_, _ = rand.Read(raw[:])
 	s = &Server{
@@ -159,6 +174,7 @@ func New(cfg Config, log zerolog.Logger) (s *Server) {
 		passes:         ps,
 		sealedToken:    hex.EncodeToString(raw[:]),
 		requireAuthAll: cfg.RequireAuthAll,
+		allowedTables:  allowed,
 	}
 	s.routes = s.handler()
 	s.srv = &http.Server{Handler: s.hostGuard(s.routes), ReadHeaderTimeout: 5 * time.Second}
@@ -281,6 +297,9 @@ func (s *Server) handleTables(w http.ResponseWriter, r *http.Request) {
 		if s.reg.IsSealed(n) {
 			continue
 		}
+		if len(s.allowedTables) > 0 && !s.allowedTables[n] {
+			continue
+		}
 		_, _ = w.Write([]byte(n + "\n"))
 	}
 }
@@ -295,6 +314,10 @@ func (s *Server) handleTable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	if len(s.allowedTables) > 0 && !s.allowedTables[name] {
+		http.Error(w, "forbidden introspection table: "+name, http.StatusForbidden)
+		return
+	}
 	p, ok := s.reg.Lookup(name)
 	if !ok {
 		http.Error(w, "unknown introspection table: "+name, http.StatusNotFound)
@@ -403,6 +426,107 @@ func (inst *erroringReadSeeker) Seek(offset int64, whence int) (pos int64, err e
 // maxQueryBytes caps the SQL a /query request may carry.
 const maxQueryBytes = 1 << 20
 
+// safeQueryTableFunctions lists pure in-memory row generators and the
+// keelson() macro permitted in FROM/JOIN position on /query. All other table
+// functions (file, url, remote, s3, view, merge, dictionary, executable, ...)
+// are refused fail-closed.
+var safeQueryTableFunctions = map[string]bool{
+	keelsonsql.FuncName: true,
+	"numbers":           true,
+	"numbers_mt":        true,
+	"zeros":             true,
+	"zeros_mt":          true,
+	"primes":            true,
+	"generaterandom":    true,
+	"generate_series":   true,
+	"generateseries":    true,
+	"values":            true,
+	"sqlstandardvalues": true,
+	"format":            true,
+	"null":              true,
+	"one":               true,
+}
+
+// checkQueryGate enforces a fail-closed SQL security gate over /query before
+// macro expansion or execution (ADR-0438 §SD4). Only parseable read-only SELECT
+// queries classified as QuerySecurityRead with no nested block comments, no
+// database-qualified tables, only allowlisted table functions, only registered
+// introspection tables (restricted to AllowedTables when configured), and no
+// foreign IN operands (which clickhouse-local opens as filesystem paths) are
+// admitted. It returns the deduplicated list of referenced registry table names.
+func (s *Server) checkQueryGate(sql string) (referenced []string, reason string) {
+	pr, perr := nanopass.Parse(sql)
+	if perr != nil {
+		return nil, "query refused: statement did not parse as a read-only SELECT (" + perr.Error() + ")"
+	}
+	if _, nested := analysis.NestedBlockComment(pr); nested {
+		return nil, "query refused: nested block comments are not permitted on /query"
+	}
+	sec, witnesses, serr := analysis.ClassifyQuerySecurity(pr)
+	if serr != nil {
+		return nil, "query refused: security classification failed: " + serr.Error()
+	}
+	if sec != analysis.QuerySecurityRead {
+		if len(witnesses) > 0 {
+			return nil, "query refused (" + sec.String() + "): " + witnesses[0].Describe() + " " + witnesses[0].Name
+		}
+		return nil, "query refused: statement class " + sec.String() + " is not permitted on /query"
+	}
+	scopes, scopeErr := nanopass.BuildScopes(pr, "")
+	if scopeErr != nil {
+		return nil, "query refused: cannot resolve query scopes: " + scopeErr.Error()
+	}
+	seen := make(map[string]struct{})
+	addRef := func(name string) {
+		if _, dup := seen[name]; !dup {
+			seen[name] = struct{}{}
+			referenced = append(referenced, name)
+		}
+	}
+	for _, scope := range nanopass.FlattenScopes(scopes) {
+		for _, ts := range scope.Tables {
+			switch {
+			case ts.IsCTE || ts.IsSubquery:
+				continue
+			case ts.Database != "":
+				return nil, "query refused: qualified table " + ts.Database + "." + ts.Table + " is not permitted on /query"
+			case ts.IsFunction:
+				if !safeQueryTableFunctions[strings.ToLower(ts.Table)] {
+					return nil, "query refused: table function " + ts.Table + " is not permitted on /query"
+				}
+			default:
+				if s.reg == nil {
+					return nil, "query refused: table " + ts.Table + " is not a registered introspection table"
+				}
+				if _, ok := s.reg.Lookup(ts.Table); !ok {
+					return nil, "query refused: table " + ts.Table + " is not a registered introspection table"
+				}
+				if len(s.allowedTables) > 0 && !s.allowedTables[ts.Table] {
+					return nil, "query refused: table " + ts.Table + " is not allowed on this listener"
+				}
+				addRef(ts.Table)
+			}
+		}
+	}
+	for _, name := range keelsonsql.References(sql) {
+		if s.reg != nil {
+			if _, ok := s.reg.Lookup(name); !ok {
+				return nil, "query refused: unknown keelson table " + name
+			}
+		}
+		if len(s.allowedTables) > 0 && !s.allowedTables[name] {
+			return nil, "query refused: table " + name + " is not allowed on this listener"
+		}
+		addRef(name)
+	}
+	if s.reg != nil {
+		if name, found := keelsonsql.ForeignInOperand(s.reg, pr, referenced); found {
+			return nil, "query refused: foreign IN operand " + name + " is not permitted on /query"
+		}
+	}
+	return referenced, ""
+}
+
 // handleQuery runs a SQL statement against clickhouse-local after
 // expanding keelson('<table>') macros to url() references against this
 // server (ADR-0094 §SD4). A client (e.g. apps/play) can point at this
@@ -413,7 +537,8 @@ const maxQueryBytes = 1 << 20
 // The wire dialect — statement extraction, `param_*` binding, settings
 // tolerance, the summary header and exception envelope — is chhttp
 // (ADR-0133 §SD3); this handler owns only the endpoint policy on top:
-// pre-execute passes, the keelson macro rewrite, and the runner.
+// pre-execute passes, the SQL security gate, the keelson macro rewrite,
+// and the runner.
 func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if s.requireAuthAll && !s.validSealedBearer(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -449,6 +574,20 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// installed (identsql only emits them for real servers). Best-effort: a
 	// failing pass is skipped and the SQL from before it runs instead.
 	sql := s.passes.ApplyBestEffort(passreg.StagePreExecute, req.SQL, s.log)
+	referenced, why := s.checkQueryGate(sql)
+	if why != "" {
+		s.log.Warn().Str("queryId", req.QueryID).Str("reason", why).Msg("introspecthttp: /query refused by security gate")
+		chhttp.WriteException(w, http.StatusBadRequest, why)
+		return
+	}
+	if s.reg != nil {
+		for _, name := range referenced {
+			if s.reg.IsSealed(name) && !s.validSealedBearer(r) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+	}
 	rewritten := sql
 	if _, resolves := s.runner.(MacroRunnerI); !resolves {
 		var rerr error

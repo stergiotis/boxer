@@ -519,3 +519,41 @@ func TestOpenExposed_ConcurrentPublishRace(t *testing.T) {
 	}
 	<-done
 }
+
+// TestManagedHostPersonExposureLapsesWhenRepublishExceedsExportClearance
+// verifies that a person-created exposure on a managed host lapses immediately
+// if a later republish raises the dataset's tier above Clearances.Export.
+func TestManagedHostPersonExposureLapsesWhenRepublishExceedsExportClearance(t *testing.T) {
+	r := newExposeRig(t)
+	r.svc.cell.Managed = true
+	r.svc.cell.Clearances.Export = agentrun.TierAmber
+
+	_, err := r.svc.PublishBundle(t.Context(), BundlePublishInput{
+		Alias:    "report",
+		Document: []byte(testDoc),
+		Datasets: []BundleDatasetInput{{LocalName: "data", ArrowIPCStream: int64Stream(t, false, 7)}},
+		By:       windowA,
+	})
+	require.NoError(t, err)
+	exp, err := r.svc.Expose(t.Context(), ExposeInput{Alias: "report__data", By: windowA})
+	require.NoError(t, err)
+
+	status, _, _ := fetch(t, http.MethodGet, exp.URL, exp.Token)
+	require.Equal(t, http.StatusOK, status)
+
+	// Republish under a RED call context (above the AMBER export clearance).
+	d := &fakeDispatcher{call: agentCall()}
+	d.call.Tier = uint8(agentrun.TierRed)
+	r.svc.SetDispatcher(d)
+	_, err = r.svc.PublishBundle(t.Context(), BundlePublishInput{
+		Alias:      "report",
+		Document:   []byte(testDoc),
+		Datasets:   []BundleDatasetInput{{LocalName: "data", ArrowIPCStream: int64Stream(t, false, 99)}},
+		By:         windowA,
+		OnBehalfOf: oboOf(d.call),
+	})
+	require.NoError(t, err)
+
+	status, _, _ = fetch(t, http.MethodGet, exp.URL, exp.Token)
+	assert.NotEqual(t, http.StatusOK, status, "republish above managed-host export clearance must lapse the exposure")
+}

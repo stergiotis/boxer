@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opjson"
@@ -165,7 +166,26 @@ type linkWay struct {
 // the app the grant covers, in key order, and a launch — and is minted
 // when one of them runs the call. The caller holds mu.
 func (inst *Service) linkRecord(t *task, req wireMakeLink) (rec applink.Record, spec app.OperationSpec, id app.AppIdT, why string) {
-	rec = applink.Record{V: applink.RecordVersion, AuthorLevel: applink.LevelOwnModel, AuthorTier: req.Tier,
+	reqTier := clampTier(req.Tier)
+	if reqTier > 0 {
+		inst.joinLabelLocked(t, agentrun.Label{Tier: agentrun.TierE(reqTier)})
+	}
+	eff := inst.effectiveLabel(t)
+	// Integrity lattice is ascending-less-trusted (0=Person .. 4=OtherModel):
+	// an untainted model link is LevelOwnModel (3); a tainted task's model link
+	// must never become MORE trusted than LevelOwnModel, so it rises to
+	// LevelOtherModel (4).
+	authorLevel := max(applink.LevelOwnModel, uint8(eff.Level))
+	if eff.Level >= agentrun.LevelExternal && authorLevel == applink.LevelOwnModel {
+		authorLevel = applink.LevelOtherModel
+	}
+	authorTier := max(reqTier, uint8(eff.Tier))
+	for _, r := range t.keys {
+		if tTier := clampTier(r.tier); tTier > authorTier {
+			authorTier = tTier
+		}
+	}
+	rec = applink.Record{V: applink.RecordVersion, AuthorLevel: authorLevel, AuthorTier: authorTier,
 		Task: t.id, Epoch: t.epoch, Conversation: t.conversation}
 	var ways []linkWay
 	switch req.Target {
@@ -331,7 +351,7 @@ func (inst *Service) FollowLink(ctx context.Context, c LinkClick) (out LinkFollo
 		t.followParent()
 	}
 	switch {
-	case t == nil, t.revoked != "", t.epoch != r.Epoch:
+	case t == nil, t.endedNow() != "", t.epoch != r.Epoch:
 		inst.mu.Unlock()
 		out.Reason = "the task that made the link has ended"
 		return
@@ -432,7 +452,15 @@ func (inst *Service) FollowLink(ctx context.Context, c LinkClick) (out LinkFollo
 			t.callsUsed--
 			o = phaseOutcome(opwire.PhaseRefused, why)
 			rec.outcome = o
+			detachOpened := out.Opened && t.endedNow() == "" && t.entries[key] != nil
+			if detachOpened {
+				delete(t.entries, key)
+				delete(t.launched, key)
+			}
 			inst.mu.Unlock()
+			if detachOpened {
+				inst.cfg.Host.OpsAttach(key, false)
+			}
 			inst.record(t, rec, "dispatch", o)
 			out.Reason = why
 			return
@@ -445,9 +473,18 @@ func (inst *Service) FollowLink(ctx context.Context, c LinkClick) (out LinkFollo
 	default:
 		// Not authorised now — not covered, observe mode, a spent budget,
 		// busy, paused, above the ceiling: the link is followed as an
-		// authorless one. A click never asks the person to widen.
+		// authorless one. Detach any window opened by this click only if the
+		// task has not already ended (endTaskAsked detaches all entries).
 		rec.outcome = o
+		detachOpened := out.Opened && t.endedNow() == "" && t.entries[key] != nil
+		if detachOpened {
+			delete(t.entries, key)
+			delete(t.launched, key)
+		}
 		inst.mu.Unlock()
+		if detachOpened {
+			inst.cfg.Host.OpsAttach(key, false)
+		}
 		inst.record(t, rec, "dispatch", o)
 		out.Reason = o.Reason
 		return
@@ -532,7 +569,8 @@ func (inst *Service) LinkLive(taskId string, epoch uint64) (live bool) {
 	defer inst.mu.Unlock()
 	for _, t := range inst.tasks {
 		if t.id == taskId {
-			return t.revoked == "" && t.epoch == epoch && time.Now().Before(t.deadline)
+			t.followParent()
+			return t.endedNow() == "" && t.epoch == epoch && time.Now().Before(t.deadline)
 		}
 	}
 	return false

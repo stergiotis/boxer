@@ -70,17 +70,26 @@ type wireAuditAck struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// AuditServiceCaps are the service's grants.
+// AuditServiceCaps are the service's grants. Replies travel through BusReplyI
+// without an ambient _INBOX.> capability.
 func AuditServiceCaps() (caps []app.SubjectFilter) {
 	return []app.SubjectFilter{
 		{Pattern: AuditSubjectAll, Direction: app.CapDirectionSub, Reason: "trail: serve runtime.audit requests"},
-		{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionPub, Reason: "trail: reply to inboxes"},
 	}
 }
 
-// AuditClientCaps are what an app declares to write its audit events.
-func AuditClientCaps(reason string) (caps []app.SubjectFilter) {
-	return []app.SubjectFilter{{Pattern: AuditSubjectAll, Direction: app.CapDirectionPub, Reason: reason, Sticky: true}}
+// AuditClientCaps are what appId declares to write its own audit events on
+// AuditSubjectOf(appId). Returns nil when appId is empty or would produce a
+// malformed or wildcard subject.
+func AuditClientCaps(appId app.AppIdT, reason string) (caps []app.SubjectFilter) {
+	if appId == "" {
+		return nil
+	}
+	subj := AuditSubjectOf(appId)
+	if err := inprocbus.ValidateSubject(subj); err != nil {
+		return nil
+	}
+	return []app.SubjectFilter{{Pattern: subj, Direction: app.CapDirectionPub, Reason: reason}}
 }
 
 // AuditService answers runtime.audit.* over the host's recorder.
@@ -101,7 +110,7 @@ func NewAuditService(bus *inprocbus.Inst, log zerolog.Logger, rec *Recorder) (s 
 		return
 	}
 	s = &AuditService{rec: rec, log: log.With().Str("app", string(AuditServiceAppId)).Logger(), Timeout: 30 * time.Second}
-	s.busClient = bus.NewClient(AuditServiceAppId, AuditServiceCaps())
+	s.busClient = bus.NewServiceClient(AuditServiceAppId, nil, AuditSubjectAll)
 	if s.unsub, err = s.busClient.Subscribe(AuditSubjectAll, s.handle); err != nil {
 		_ = s.busClient.Close()
 		err = eh.Errorf("subscribe: %w", err)
@@ -126,10 +135,10 @@ func (inst *AuditService) handle(msg *app.Msg) {
 		return
 	}
 	if why := inst.record(msg); why != "" {
-		inst.reply(msg.Reply, wireAuditAck{V: auditWireVersion, Reason: why})
+		inst.reply(msg, wireAuditAck{V: auditWireVersion, Reason: why})
 		return
 	}
-	inst.reply(msg.Reply, wireAuditAck{V: auditWireVersion, Ok: true})
+	inst.reply(msg, wireAuditAck{V: auditWireVersion, Ok: true})
 }
 
 // record takes one message's event, or says why not.
@@ -176,9 +185,14 @@ func (inst *AuditService) record(msg *app.Msg) (why string) {
 	return
 }
 
-func (inst *AuditService) reply(subject string, v any) {
-	if err := buscodec.Reply(inst.busClient.Publish, subject, v); err != nil {
-		inst.log.Warn().Err(err).Str("subject", subject).Msg("reply failed")
+func (inst *AuditService) reply(msg *app.Msg, v any) {
+	b, err := buscodec.Encode(v)
+	if err != nil {
+		inst.log.Warn().Err(err).Str("subject", msg.Reply).Msg("encode reply failed")
+		return
+	}
+	if err = inst.busClient.Reply(msg, b); err != nil {
+		inst.log.Warn().Err(err).Str("subject", msg.Reply).Msg("reply failed")
 	}
 }
 

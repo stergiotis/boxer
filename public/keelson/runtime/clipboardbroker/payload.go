@@ -173,12 +173,19 @@ func Write(ctx context.Context, bus app.BusI, p Payload) (rec CopyRecord, err er
 }
 
 // WriteText hands raw text to the broker, the legacy form: plain text with
-// no label.
+// no label. If the broker refuses the copy (for example due to a canary above
+// clipboard clearance), WriteText returns a *RefusedError.
 func WriteText(ctx context.Context, bus app.BusI, text string) (err error) {
-	if _, err = bus.Request(ctx, SubjectWrite, []byte(text)); err != nil {
-		err = eh.Errorf("clipboardbroker: write: %w", err)
+	reply, err := bus.Request(ctx, SubjectWrite, []byte(text))
+	if err != nil {
+		return eh.Errorf("clipboardbroker: write: %w", err)
 	}
-	return
+	if len(reply) > 0 {
+		if rec, derr := buscodec.Decode[CopyRecord](reply); derr == nil && rec.Refused {
+			return &RefusedError{Record: rec}
+		}
+	}
+	return nil
 }
 
 // Resolve asks the broker for the payload behind a handle, so a paste

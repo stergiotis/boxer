@@ -85,14 +85,17 @@ var manifest = app.Manifest{
 		audioout.OpenCap("notebook: play a recording the notebook holds"),
 		fsbroker.DialogReadCap("notebook: Open file… — open a notebook from a file the person chooses"),
 		fsbroker.DialogWriteCap("notebook: Export… — write the notebook and the files it names as one file the person chooses"),
-		// The two below are declarations, not routes: nothing publishes on
-		// `runtime.ch.server.read.*`. They say what this process dials from the
-		// window's own code, where a reviewer looks for it (ADR-0026 §SD10).
-		app.SubjectFilter{Pattern: "runtime.ch.server.read.lading", Direction: app.CapDirectionPub,
-			Reason: "notebook: open a notebook and the stored results beside it from a lading snapshot"},
-		app.SubjectFilter{Pattern: "runtime.ch.server.read.records", Direction: app.CapDirectionPub,
-			Reason: "notebook: Run sends the notebook's queries, read-only, to the server the environment names (ADR-0380 §SD3)"},
 	),
+	ExternalReads: []app.ExternalRead{
+		{
+			Target: "clickhouse:lading",
+			Reason: "notebook: open a notebook and the stored results beside it from a lading snapshot",
+		},
+		{
+			Target: "clickhouse:records",
+			Reason: "notebook: Run sends the notebook's queries, read-only, to the server the environment names (ADR-0380 §SD3)",
+		},
+	},
 	SurfaceHints: app.SurfaceHints{
 		PreferredWidth:  styletokens.SurfaceWorkspace.W,
 		PreferredHeight: styletokens.SurfaceWorkspace.H,

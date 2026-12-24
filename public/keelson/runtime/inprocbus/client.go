@@ -2,8 +2,9 @@ package inprocbus
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
-	"math/rand/v2"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,18 +25,20 @@ import (
 // because the prefix is internal — clients never publish there directly.
 const InboxPrefix = "_INBOX."
 
+type trackedSub struct {
+	pattern string
+	isInbox bool
+}
+
 // Client is the per-app BusI implementation backed by an Inst. Every
 // Publish, Subscribe, and Request is permission-checked against the app's
 // declared SubjectFilter caps. The caller obtains a *Client from
-// Inst.NewClient; the type is exported so privileged consumers (e.g. the
-// cap broker) can call AddCap to extend permissions at runtime.
+// Inst.NewClient or Inst.NewServiceClient.
 //
 // A client is the accumulator of one app INSTANCE's bus effects (ADR-0188
 // §SD1): it remembers every subscription it created and every cap it was
-// granted, and Close releases them all at once. The host mints one client
-// per window and closes it after the app's Unmount, so a subscription the
-// app forgot to release, or a grant the broker never revoked, ends with the
-// window rather than with the process.
+// granted, and Close releases them all at once. Lock order is strictly
+// capsMu -> subMu -> Inst.mu.
 type Client struct {
 	inst        *Inst
 	appId       app.AppIdT
@@ -45,7 +48,7 @@ type Client struct {
 	inboxN      atomic.Uint64
 
 	subMu  sync.Mutex
-	subIds map[uint64]struct{}
+	subs   map[uint64]trackedSub
 	closed atomic.Bool
 }
 
@@ -53,6 +56,7 @@ var _ app.BusI = (*Client)(nil)
 var _ app.BusCloserI = (*Client)(nil)
 var _ app.BusInstanceI = (*Client)(nil)
 var _ app.BusInboxI = (*Client)(nil)
+var _ app.BusReplyI = (*Client)(nil)
 
 // SetInstanceKey stamps the host-minted window/embed key on the client;
 // every subscription created afterwards carries it (ADR-0188 §SD1). Zero
@@ -70,20 +74,17 @@ func (inst *Client) InstanceKey() (key uint64) {
 // Close releases everything this client acquired: every subscription it
 // created is dropped from the router, and the client leaves the router's
 // live registry, which is what makes runtime grants (AddCap) die with it.
-// Idempotent; every operation afterwards returns ErrClosed. Handlers that
-// are mid-dispatch on another goroutine finish; none is invoked afterwards
-// for a subscription this client held. Mirrors natsbus.Client.Close, where
-// closing the connection has the same meaning.
+// Idempotent; every operation afterwards returns ErrClosed.
 func (inst *Client) Close() (err error) {
 	if !inst.closed.CompareAndSwap(false, true) {
 		return
 	}
 	inst.subMu.Lock()
-	ids := make([]uint64, 0, len(inst.subIds))
-	for id := range inst.subIds {
+	ids := make([]uint64, 0, len(inst.subs))
+	for id := range inst.subs {
 		ids = append(ids, id)
 	}
-	inst.subIds = nil
+	inst.subs = nil
 	inst.subMu.Unlock()
 	for _, id := range ids {
 		inst.inst.unsubscribe(id)
@@ -94,13 +95,7 @@ func (inst *Client) Close() (err error) {
 }
 
 // announceClosed publishes app.SubjectInstanceClosed for a client that
-// carried an instance key (ADR-0240 §SD5). It runs after the client's own
-// subscriptions are gone, so the instance never hears its own closing, and
-// it bypasses the cap check the way the bus's own inboxes do — the bus is
-// the speaker here, in the closed client's name. Delivery is synchronous
-// like every publish on this bus, so a service that retracts on it has
-// done so by the time Close returns. A client with no instance key owns
-// nothing and announces nothing.
+// carried an instance key (ADR-0240 §SD5).
 func (inst *Client) announceClosed() {
 	key := inst.instanceKey.Load()
 	if key == 0 {
@@ -122,13 +117,13 @@ func (inst *Client) IsClosed() (closed bool) {
 	return
 }
 
-func (inst *Client) trackSub(id uint64) (accepted bool) {
+func (inst *Client) trackSub(id uint64, pattern string, isInbox bool) (accepted bool) {
 	inst.subMu.Lock()
 	defer inst.subMu.Unlock()
-	if inst.subIds == nil {
+	if inst.subs == nil {
 		return
 	}
-	inst.subIds[id] = struct{}{}
+	inst.subs[id] = trackedSub{pattern: pattern, isInbox: isInbox}
 	accepted = true
 	return
 }
@@ -136,8 +131,8 @@ func (inst *Client) trackSub(id uint64) (accepted bool) {
 func (inst *Client) untrackSub(id uint64) {
 	inst.subMu.Lock()
 	defer inst.subMu.Unlock()
-	if inst.subIds != nil {
-		delete(inst.subIds, id)
+	if inst.subs != nil {
+		delete(inst.subs, id)
 	}
 }
 
@@ -146,8 +141,23 @@ func (inst *Client) untrackSub(id uint64) {
 func (inst *Client) SubscriptionCount() (n int) {
 	inst.subMu.Lock()
 	defer inst.subMu.Unlock()
-	n = len(inst.subIds)
+	n = len(inst.subs)
 	return
+}
+
+func (inst *Client) auditDenied(subject string, payloadLen int) {
+	sink := inst.inst.currentAuditSink()
+	if sink == nil {
+		return
+	}
+	sink.Record(audit.AuditRecord{
+		AppId:        inst.appId,
+		InstanceKey:  inst.instanceKey.Load(),
+		Subject:      subject,
+		Result:       audit.AuditResultDenied,
+		RequestSizeB: uint32(payloadLen),
+		Ts:           time.Now(),
+	})
 }
 
 func (inst *Client) Publish(subject string, payload []byte) (err error) {
@@ -156,7 +166,12 @@ func (inst *Client) Publish(subject string, payload []byte) (err error) {
 			Errorf("bus publish: %w", ErrClosed)
 		return
 	}
+	if err = ValidateSubject(subject); err != nil {
+		err = eh.Errorf("bus publish: %w", err)
+		return
+	}
 	if !inst.canPublish(subject) {
+		inst.auditDenied(subject, len(payload))
 		err = eb.Build().Str("subject", subject).Str("appId", string(inst.appId)).
 			Errorf("bus publish denied: %w", ErrPermissionViolation)
 		return
@@ -168,48 +183,110 @@ func (inst *Client) Publish(subject string, payload []byte) (err error) {
 	return
 }
 
-// AppId returns the identity associated with this client. Used by privileged
-// callers (e.g., the cap broker) to look the client up by app identity.
+// Reply answers a request message on its capability-bound, one-shot reply
+// inbox without requiring an ambient _INBOX.> publish capability. Refuses
+// non-inbox, malformed, unknown, unauthorized, or already-answered inboxes
+// with ErrPermissionViolation.
+func (inst *Client) Reply(msg *app.Msg, payload []byte) (err error) {
+	if inst.closed.Load() {
+		err = eb.Build().Str("appId", string(inst.appId)).Errorf("bus reply: %w", ErrClosed)
+		return
+	}
+	if msg == nil || msg.Reply == "" {
+		err = eb.Build().Str("appId", string(inst.appId)).Errorf("bus reply: empty reply subject")
+		return
+	}
+	if !strings.HasPrefix(msg.Reply, InboxPrefix) || ValidateSubject(msg.Reply) != nil {
+		inst.auditDenied(msg.Reply, len(payload))
+		err = eb.Build().Str("subject", msg.Reply).Str("appId", string(inst.appId)).
+			Errorf("bus reply denied: invalid inbox target: %w", ErrPermissionViolation)
+		return
+	}
+	_, err = inst.inst.publishReply(inst.appId, inst.instanceKey.Load(), msg.Reply, payload)
+	if err != nil {
+		if errors.Is(err, ErrPermissionViolation) {
+			inst.auditDenied(msg.Reply, len(payload))
+			err = eb.Build().Str("subject", msg.Reply).Str("appId", string(inst.appId)).
+				Errorf("bus reply denied: %w", err)
+			return
+		}
+		err = eh.Errorf("bus reply: %w", err)
+	}
+	return
+}
+
+// AppId returns the identity associated with this client.
 func (inst *Client) AppId() (id app.AppIdT) {
 	id = inst.appId
 	return
 }
 
-// AddCap extends the client's permission set with an additional
-// SubjectFilter. Intended for the cap broker (post-M2.3): apps go from
-// "denied" to "allowed" on a subject once a grant lands, without recreating
-// the client. Idempotent — duplicate filters add a duplicate slice entry
-// (cheap; SubjectAllowed short-circuits on first match).
+// AddCap extends the client's permission set with an additional validated
+// SubjectFilter. Structurally malformed patterns or invalid directions are
+// rejected with a warning.
 func (inst *Client) AddCap(filter app.SubjectFilter) {
+	if err := ValidatePattern(filter.Pattern); err != nil || !filter.Direction.IsValid() {
+		inst.inst.log.Warn().Str("app", string(inst.appId)).Str("pattern", filter.Pattern).
+			Uint8("direction", uint8(filter.Direction)).Msg("inprocbus: ignoring invalid AddCap filter")
+		return
+	}
 	inst.capsMu.Lock()
 	defer inst.capsMu.Unlock()
 	inst.caps = append(inst.caps, filter)
 }
 
-// RemoveCap drops every SubjectFilter whose Pattern equals pattern and
-// returns the number removed. The cap broker / fs Powerbox call this to
-// revoke a grant when its backing resource goes away (e.g. an fs handle is
-// closed): without it, caps only ever grow, a long session accumulates dead
-// permissions, and a revoked subject keeps matching on every subsequent
-// Publish/Subscribe. Idempotent — removing an absent pattern returns 0.
+// RemoveCap drops every SubjectFilter whose Pattern equals pattern (all
+// directions) and tears down every active non-inbox subscription no longer
+// covered by remaining caps.
 func (inst *Client) RemoveCap(pattern string) (removed int) {
+	return inst.RemoveCapDir(pattern, app.CapDirectionBoth)
+}
+
+// RemoveCapDir strips the direction bits in dir from every SubjectFilter whose
+// Pattern equals pattern and atomically unsubscribes any active non-inbox
+// subscription no longer covered by the remaining caps (membrane revocation).
+func (inst *Client) RemoveCapDir(pattern string, dir app.CapDirectionE) (removed int) {
+	if !dir.IsValid() {
+		return 0
+	}
 	inst.capsMu.Lock()
 	defer inst.capsMu.Unlock()
 	kept := inst.caps[:0]
 	for _, c := range inst.caps {
-		if c.Pattern == pattern {
+		if c.Pattern == pattern && c.Direction&dir != 0 {
 			removed++
+			rem := c.Direction &^ dir
+			if rem != 0 {
+				c.Direction = rem
+				kept = append(kept, c)
+			}
 			continue
 		}
 		kept = append(kept, c)
 	}
-	// Clear the now-unused tail so revoked filters don't linger in the
-	// backing array (the strings they reference can be GC'd).
 	for i := len(kept); i < len(inst.caps); i++ {
 		inst.caps[i] = app.SubjectFilter{}
 	}
 	inst.caps = kept
-	return
+	if removed == 0 {
+		return 0
+	}
+	var revoked []uint64
+	inst.subMu.Lock()
+	for id, s := range inst.subs {
+		if s.isInbox {
+			continue
+		}
+		if !SubjectAllowed(inst.caps, s.pattern, app.CapDirectionSub) {
+			delete(inst.subs, id)
+			revoked = append(revoked, id)
+		}
+	}
+	inst.subMu.Unlock()
+	for _, id := range revoked {
+		inst.inst.unsubscribe(id)
+	}
+	return removed
 }
 
 // Caps returns a snapshot of the current subject-filter set. Returned slice
@@ -222,20 +299,35 @@ func (inst *Client) Caps() (caps []app.SubjectFilter) {
 	return
 }
 
+// ClientCapsOf returns a snapshot of the live bus caps held by the client
+// identified by (appId, instanceKey) on the same Inst. Services use it to
+// enforce scoped sub-capabilities (such as job-kind prefixes) against the
+// sender's verified client grants.
+func (inst *Client) ClientCapsOf(appId app.AppIdT, instanceKey uint64) (caps []app.SubjectFilter, ok bool) {
+	peer, found := inst.inst.ClientByInstance(appId, instanceKey)
+	if !found {
+		return nil, false
+	}
+	return peer.Caps(), true
+}
+
 func (inst *Client) Subscribe(subject string, handler app.MsgHandlerFunc) (unsubscribe func(), err error) {
-	// Every public subscribe is cap-checked, including _INBOX.* subjects.
-	// Request allocates and subscribes its own reply inbox through the
-	// internal Inst.subscribe (which bypasses the cap check by design), so
-	// no legitimate caller needs a public _INBOX bypass — and granting one
-	// would let any client wildcard-subscribe `_INBOX.>` and read every
-	// reply in the process (file bytes, query results), defeating the
-	// Powerbox subjects whose whole point is mediated access.
 	if inst.closed.Load() {
 		err = eb.Build().Str("subject", subject).Str("appId", string(inst.appId)).
 			Errorf("bus subscribe: %w", ErrClosed)
 		return
 	}
-	if !inst.canSubscribe(subject) {
+	if err = ValidatePattern(subject); err != nil {
+		err = eh.Errorf("bus subscribe: %w", err)
+		return
+	}
+	// Hold capsMu.RLock across the cap check, router subscribe, and tracking
+	// insert so RemoveCapDir cannot race Subscribe and leave an uncovered
+	// subscription alive.
+	inst.capsMu.RLock()
+	if !SubjectAllowed(inst.caps, subject, app.CapDirectionSub) {
+		inst.capsMu.RUnlock()
+		inst.auditDenied(subject, 0)
 		err = eb.Build().Str("subject", subject).Str("appId", string(inst.appId)).
 			Errorf("bus subscribe denied: %w", ErrPermissionViolation)
 		return
@@ -243,17 +335,18 @@ func (inst *Client) Subscribe(subject string, handler app.MsgHandlerFunc) (unsub
 	var id uint64
 	id, err = inst.inst.subscribe(inst.appId, inst.instanceKey.Load(), subject, handler)
 	if err != nil {
+		inst.capsMu.RUnlock()
 		err = eh.Errorf("bus subscribe: %w", err)
 		return
 	}
-	if !inst.trackSub(id) {
-		// Close raced this Subscribe: the client is already released, so
-		// the subscription must not outlive it.
+	if !inst.trackSub(id, subject, false) {
+		inst.capsMu.RUnlock()
 		inst.inst.unsubscribe(id)
 		err = eb.Build().Str("subject", subject).Str("appId", string(inst.appId)).
 			Errorf("bus subscribe: %w", ErrClosed)
 		return
 	}
+	inst.capsMu.RUnlock()
 	unsubscribe = func() {
 		inst.untrackSub(id)
 		inst.inst.unsubscribe(id)
@@ -271,12 +364,12 @@ func (inst *Client) SubscribeInbox(handler app.MsgHandlerFunc) (inbox string, un
 	}
 	inbox = inst.allocateInbox()
 	var id uint64
-	id, err = inst.inst.subscribe(inst.appId, inst.instanceKey.Load(), inbox, handler)
+	id, err = inst.inst.subscribeInbox(inst.appId, inst.instanceKey.Load(), inbox, handler)
 	if err != nil {
 		err = eh.Errorf("bus inbox: %w", err)
 		return
 	}
-	if !inst.trackSub(id) {
+	if !inst.trackSub(id, inbox, true) {
 		inst.inst.unsubscribe(id)
 		err = eb.Build().Str("appId", string(inst.appId)).Errorf("bus inbox: %w", ErrClosed)
 		return
@@ -367,14 +460,14 @@ func (inst *Client) request(ctx context.Context, subject string, payload []byte,
 			Errorf("bus request: %w", ErrClosed)
 		return
 	}
-	if !inst.canPublish(subject) {
-		err = eb.Build().Str("subject", subject).Str("appId", string(inst.appId)).
-			Errorf("bus request denied: %w", ErrPermissionViolation)
-		return
-	}
 	err = ValidateSubject(subject)
 	if err != nil {
 		err = eh.Errorf("bus request: publish: %w", err)
+		return
+	}
+	if !inst.canPublish(subject) {
+		err = eb.Build().Str("subject", subject).Str("appId", string(inst.appId)).
+			Errorf("bus request denied: %w", ErrPermissionViolation)
 		return
 	}
 	matched := inst.inst.matching(subject)
@@ -385,7 +478,7 @@ func (inst *Client) request(ctx context.Context, subject string, payload []byte,
 	inbox := inst.allocateInbox()
 	replyCh := make(chan []byte, 1)
 	var inboxId uint64
-	inboxId, err = inst.inst.subscribe(inst.appId, inst.instanceKey.Load(), inbox, func(msg *app.Msg) {
+	inboxId, err = inst.inst.subscribeRequestInbox(inst.appId, inst.instanceKey.Load(), inbox, matched, func(msg *app.Msg) {
 		select {
 		case replyCh <- msg.Payload:
 		default:
@@ -475,12 +568,11 @@ func goroutineId() (id uint64) {
 
 func (inst *Client) allocateInbox() (inbox string) {
 	n := inst.inboxN.Add(1)
-	// 32-bit random salt + monotonic per-client counter gives uniqueness
-	// across clients within an Inst without coordinating a global state.
-	inbox = InboxPrefix +
-		strconv.FormatUint(uint64(rand.Uint32()), 36) +
-		"." +
-		strconv.FormatUint(n, 36)
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		panic("inprocbus: crypto/rand failed: " + err.Error())
+	}
+	inbox = InboxPrefix + hex.EncodeToString(nonce[:]) + "." + strconv.FormatUint(n, 36)
 	return
 }
 

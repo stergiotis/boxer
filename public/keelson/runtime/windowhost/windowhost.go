@@ -775,13 +775,7 @@ func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key
 		// Copy the manifest caps before minting so a later AddCap on the client
 		// (capbroker grants) can never alias-mutate the manifest's slice.
 		caps := append([]app.SubjectFilter(nil), m.Caps...)
-		if len(m.PersistedKeys) > 0 {
-			caps = append(caps, app.SubjectFilter{
-				Pattern:   persist.SubjectPrefix + m.SubjectAlias() + ".>",
-				Direction: app.CapDirectionPub,
-				Reason:    "host-injected for declared PersistedKeys",
-			})
-		}
+		caps = append(caps, persist.CapsFor(m.SubjectAlias(), m.PersistedKeys)...)
 		client, busErr := inst.busProvider.NewBusClient(m.Id, caps)
 		if busErr != nil {
 			inst.logger.Warn().Err(busErr).Str("appId", string(m.Id)).

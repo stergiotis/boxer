@@ -145,24 +145,23 @@ func TestService_AliasSeparation_TwoAppsDontCollide(t *testing.T) {
 	assert.Equal(t, "i", string(imzReply.Value))
 }
 
-func TestService_AliasMismatch_LoggedButProceeds(t *testing.T) {
-	// "imztop" client publishes to "runtime.persist.play.tabs.set" — under
-	// hygiene-mode the service logs the mismatch and proceeds. The bus
-	// would normally deny via cap, but here we give imztop a permissive cap
-	// so the message reaches the service.
+func TestService_AliasMismatch_Refused(t *testing.T) {
+	// Even if a sender were given a permissive bus cap, persist.Service
+	// refuses cross-alias writes and writes nothing to the target namespace.
 	inst, svc, _, mem := newSetup(t)
 	defer svc.Close()
 
 	imzBus := inst.NewClient("imztop", []app.SubjectFilter{
 		{Pattern: "runtime.persist.>", Direction: app.CapDirectionPub},
 	})
-	_, err := imzBus.Request(t.Context(), SubjectFor("play", "tabs", OpSet), []byte("x"))
+	raw, err := imzBus.Request(t.Context(), SubjectFor("play", "tabs", OpSet), []byte("x"))
 	require.NoError(t, err)
-	// The subject's alias is "play", so the value lands under "play"
-	// regardless of the actual sender's identity (M4 NKey would enforce).
-	got, found, _ := mem.Get(t.Context(), aliasRef("play"), "tabs")
-	assert.True(t, found)
-	assert.Equal(t, "x", string(got))
+	rep, err := UnmarshalReply(raw)
+	require.NoError(t, err)
+	assert.Contains(t, rep.Error, "cannot access play")
+
+	_, found, _ := mem.Get(t.Context(), aliasRef("play"), "tabs")
+	assert.False(t, found, "refused cross-alias write must not mutate target namespace")
 }
 
 // refRecorder is a StorageBackendI that captures the ref of the last call
@@ -235,10 +234,9 @@ func TestService_AttributesSenderAppId(t *testing.T) {
 	assert.Equal(t, id, got.StateAppId())
 }
 
-// A sender addressing an alias it does not own is not vouched for: the id
-// is withheld so a recorded row is never misattributed to the sender. The
-// write still proceeds — this stays the hygiene-only check it was.
-func TestService_WithholdsAppIdOnAliasMismatch(t *testing.T) {
+// A sender addressing an alias it does not own is refused before the backend
+// is touched.
+func TestService_RefusesBackendWriteOnAliasMismatch(t *testing.T) {
 	inst, svc, rec := newRecorderSetup(t)
 	defer svc.Close()
 
@@ -246,11 +244,24 @@ func TestService_WithholdsAppIdOnAliasMismatch(t *testing.T) {
 		{Pattern: "runtime.persist.>", Direction: app.CapDirectionPub, Reason: "permissive for the test"},
 	})
 
-	_, err := imzBus.Request(t.Context(), SubjectFor("play", "tabs", OpSet), []byte("x"))
+	raw, err := imzBus.Request(t.Context(), SubjectFor("play", "tabs", OpSet), []byte("x"))
 	require.NoError(t, err)
+	rep, err := UnmarshalReply(raw)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rep.Error)
 
 	got := rec.Last()
-	assert.Equal(t, "play", got.Alias)
-	assert.Empty(t, got.AppId, "sender does not own the addressed alias")
-	assert.Equal(t, app.AppIdT("play"), got.StateAppId(), "falls back to the addressed alias")
+	assert.Empty(t, got.Alias, "backend must not be called on cross-alias mismatch")
+	assert.Empty(t, got.AppId)
+}
+
+func TestCapsForAndKeyAllowed(t *testing.T) {
+	exact := CapsFor("play", []string{"selectedTab", "rowLimit"})
+	require.Len(t, exact, 2)
+	assert.Equal(t, "runtime.persist.play.selectedTab.*", exact[0].Pattern)
+	assert.Equal(t, "runtime.persist.play.rowLimit.*", exact[1].Pattern)
+	assert.True(t, KeyAllowed([]string{"selectedTab", "title-"}, "selectedTab"))
+	assert.True(t, KeyAllowed([]string{"selectedTab", "title-"}, "title-abc"))
+	assert.False(t, KeyAllowed([]string{"selectedTab", "title-"}, "other"))
+	assert.False(t, KeyAllowed([]string{"selectedTab"}, "selectedTab2"))
 }

@@ -35,7 +35,6 @@ var manifest = runtimeapp.Manifest{
 			Pattern:   ChLocalCapPattern,
 			Direction: runtimeapp.CapDirectionPub,
 			Reason:    "interactive regex evaluation via clickhouse-local",
-			Sticky:    true,
 		},
 		// The ADR-0017 extraction hand-off. Without these two the
 		// button is still drawn, and each publish is refused with a

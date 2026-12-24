@@ -1,7 +1,6 @@
 package inprocbus
 
 import (
-	"slices"
 	"sync"
 	"time"
 
@@ -29,6 +28,7 @@ const DefaultRequestTimeout = 5 * time.Second
 type Inst struct {
 	mu             sync.RWMutex
 	subs           []*subscription
+	replyInboxes   map[string]*replyInboxEntry
 	clients        map[app.AppIdT][]*Client
 	nextId         uint64
 	requestTimeout time.Duration
@@ -36,6 +36,18 @@ type Inst struct {
 
 	auditMu   sync.RWMutex
 	auditSink audit.AuditSinkI
+}
+
+type responderKey struct {
+	appId       app.AppIdT
+	instanceKey uint64
+}
+
+type replyInboxEntry struct {
+	subId      uint64
+	responders map[responderKey]struct{}
+	oneShot    bool
+	used       bool
 }
 
 type subscription struct {
@@ -54,6 +66,7 @@ type subscription struct {
 // zerolog.Nop() in tests to silence.
 func NewInst(log zerolog.Logger) (inst *Inst) {
 	inst = &Inst{
+		replyInboxes:   make(map[string]*replyInboxEntry),
 		clients:        make(map[app.AppIdT][]*Client),
 		requestTimeout: DefaultRequestTimeout,
 		log:            log,
@@ -70,27 +83,48 @@ func (inst *Inst) SetRequestTimeout(d time.Duration) {
 }
 
 // NewClient returns a Client rooted at this Inst with the given app identity
-// and subject permission set. The client is the handle apps consume as
-// app.BusI; Inst itself stays internal to the host. The client is also
-// registered on the Inst so privileged consumers (the cap broker) can look
-// it up by AppId; several clients may be live under one app id (one per
-// window), and ClientByAppId answers with the newest that has not been
-// closed. Close removes a client from the registry (ADR-0188 §SD1).
+// and subject permission set. Structurally malformed patterns or invalid
+// directions are dropped with a warning rather than stored. Close removes a
+// client from the registry and releases all subscriptions it created.
 func (inst *Inst) NewClient(appId app.AppIdT, caps []app.SubjectFilter) (c *Client) {
+	// Copy and sanitize: AddCap and RemoveCap mutate in place, and the
+	// caller's slice is usually a shared manifest.
+	valid := make([]app.SubjectFilter, 0, len(caps))
+	for _, f := range caps {
+		if err := ValidatePattern(f.Pattern); err != nil || !f.Direction.IsValid() {
+			inst.log.Warn().Str("app", string(appId)).Str("pattern", f.Pattern).
+				Uint8("direction", uint8(f.Direction)).Msg("inprocbus: dropping invalid capability filter")
+			continue
+		}
+		valid = append(valid, f)
+	}
 	c = &Client{
 		inst:  inst,
 		appId: appId,
-		// A copy: AddCap and RemoveCap change the list in place, and the
-		// caller's slice is usually an app's manifest, which every window
-		// of that app is handed. Shared, one window's grant would be
-		// written where another's is read, under two different locks.
-		caps:   slices.Clone(caps),
-		subIds: make(map[uint64]struct{}),
+		caps:  valid,
+		subs:  make(map[uint64]trackedSub),
 	}
 	inst.mu.Lock()
 	inst.clients[appId] = append(inst.clients[appId], c)
 	inst.mu.Unlock()
 	return
+}
+
+// NewServiceClient returns a Client for an internal runtime service that
+// subscribes to subPatterns (CapDirectionSub only) plus any optional extraCaps
+// it publishes on. The service answers requests via Client.Reply without
+// needing an ambient _INBOX.> publish capability.
+func (inst *Inst) NewServiceClient(appId app.AppIdT, extraCaps []app.SubjectFilter, subPatterns ...string) (c *Client) {
+	caps := make([]app.SubjectFilter, 0, len(extraCaps)+len(subPatterns))
+	caps = append(caps, extraCaps...)
+	for _, p := range subPatterns {
+		caps = append(caps, app.SubjectFilter{
+			Pattern:   p,
+			Direction: app.CapDirectionSub,
+			Reason:    string(appId) + ": serve " + p,
+		})
+	}
+	return inst.NewClient(appId, caps)
 }
 
 // dropClient removes c from the live-client registry; a no-op when c was
@@ -296,6 +330,99 @@ func (inst *Inst) subscribe(appId app.AppIdT, instanceKey uint64, pattern string
 	return
 }
 
+func (inst *Inst) subscribeInbox(appId app.AppIdT, instanceKey uint64, inbox string, handler app.MsgHandlerFunc) (id uint64, err error) {
+	if handler == nil {
+		err = eh.Errorf("subscribe: nil handler")
+		return
+	}
+	err = ValidateSubject(inbox)
+	if err != nil {
+		return
+	}
+	inst.mu.Lock()
+	inst.nextId++
+	id = inst.nextId
+	inst.subs = append(inst.subs, &subscription{
+		id:          id,
+		pattern:     inbox,
+		appId:       appId,
+		instanceKey: instanceKey,
+		handler:     handler,
+	})
+	inst.mu.Unlock()
+	return
+}
+
+func (inst *Inst) subscribeRequestInbox(appId app.AppIdT, instanceKey uint64, inbox string, matched []*subscription, handler app.MsgHandlerFunc) (id uint64, err error) {
+	if handler == nil {
+		err = eh.Errorf("subscribe: nil handler")
+		return
+	}
+	err = ValidateSubject(inbox)
+	if err != nil {
+		return
+	}
+	responders := make(map[responderKey]struct{}, len(matched))
+	for _, s := range matched {
+		responders[responderKey{appId: s.appId, instanceKey: s.instanceKey}] = struct{}{}
+	}
+	inst.mu.Lock()
+	inst.nextId++
+	id = inst.nextId
+	inst.subs = append(inst.subs, &subscription{
+		id:          id,
+		pattern:     inbox,
+		appId:       appId,
+		instanceKey: instanceKey,
+		handler:     handler,
+	})
+	inst.replyInboxes[inbox] = &replyInboxEntry{
+		subId:      id,
+		responders: responders,
+		oneShot:    true,
+	}
+	inst.mu.Unlock()
+	return
+}
+
+func (inst *Inst) publishReply(sender app.AppIdT, senderInstance uint64, inbox string, payload []byte) (n int, err error) {
+	err = ValidateSubject(inbox)
+	if err != nil {
+		return
+	}
+	inst.mu.Lock()
+	entry, ok := inst.replyInboxes[inbox]
+	if !ok {
+		inst.mu.Unlock()
+		return 0, ErrPermissionViolation
+	}
+	if _, allowed := entry.responders[responderKey{appId: sender, instanceKey: senderInstance}]; !allowed {
+		inst.mu.Unlock()
+		return 0, ErrPermissionViolation
+	}
+	if entry.oneShot && entry.used {
+		inst.mu.Unlock()
+		return 0, ErrPermissionViolation
+	}
+	var target *subscription
+	for _, s := range inst.subs {
+		if s.id == entry.subId {
+			target = s
+			break
+		}
+	}
+	if target == nil {
+		inst.mu.Unlock()
+		return 0, ErrPermissionViolation
+	}
+	if entry.oneShot {
+		entry.used = true
+	}
+	inst.mu.Unlock()
+	inst.callHandler(target, newMsg(sender, senderInstance, inbox, "", payload))
+	return 1, nil
+}
+
 // heldBy says whether the app instance holds a subscription to exactly
 // subject.
 func (inst *Inst) heldBy(subject string, appId app.AppIdT, instanceKey uint64) bool {
@@ -314,6 +441,9 @@ func (inst *Inst) unsubscribe(id uint64) {
 	defer inst.mu.Unlock()
 	for i, s := range inst.subs {
 		if s.id == id {
+			if cur, ok := inst.replyInboxes[s.pattern]; ok && cur.subId == id {
+				delete(inst.replyInboxes, s.pattern)
+			}
 			inst.subs = append(inst.subs[:i], inst.subs[i+1:]...)
 			return
 		}

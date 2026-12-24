@@ -17,6 +17,7 @@ import (
 	"lukechampine.com/blake3"
 
 	"github.com/stergiotis/boxer/public/functional/option"
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opjson"
@@ -145,6 +146,7 @@ type resultRef struct {
 	data         []byte
 	confined     bool
 	untrusted    bool
+	tier         agentrun.TierE
 	source       string
 }
 
@@ -179,7 +181,8 @@ type callRec struct {
 	// consent is what admitted the call: ConsentDialogPerson once the person
 	// confirmed it, or the grant destination that admitted a consequential call
 	// without the person's confirmation.
-	consent string
+	consent      string
+	autoAccepted bool
 	// routed is true once the call reached the instance; until then, or
 	// when the dispatcher decided it, outcome is all there is.
 	routed bool
@@ -264,11 +267,12 @@ type task struct {
 	// unread are the notifications the task holds that its coordinator has
 	// not read, oldest first (ADR-0411 §SD4).
 	unread []unreadNote
-	// ceiling is the most the coordinator's settings let the model do
-	// (ADR-0280); nil is a coordinator that set none. nextChange is the
-	// earliest a paced task's next visible change may land.
-	ceiling    *Ceiling
-	nextChange time.Time
+	// personCeiling is the ceiling set by the coordinator's settings on a
+	// root task (ADR-0280); nil means unset. ceiling is the effective ceiling
+	// in force after intersecting parent, personCeiling, and lowered.
+	personCeiling *Ceiling
+	ceiling       *Ceiling
+	nextChange    time.Time
 	// parent is the task a derived task was made from, nil for a task the
 	// person granted; children are the tasks derived from this one, ended
 	// with it (ADR-0412 §SD4).
@@ -277,9 +281,19 @@ type task struct {
 	// windows says a derived task may open windows of the apps its parent
 	// may open and work in them (ADR-0412 §SD4, the second step).
 	windows bool
-	// lowered is a lowering made on a derived task itself; its ceiling is
-	// the parent's with this on top (followParent).
+	// lowered is a monotonic floor applied by moderation or Derive masks to
+	// any task (root or derived); effective ceiling always intersects it via
+	// syncCeiling.
 	lowered *Ceiling
+	// deadlineCap is an optional shorter deadline cap set by Derive; the
+	// effective deadline is always <= every ancestor's deadline.
+	deadlineCap time.Time
+	// launchAllow optionally restricts which apps a derived task with
+	// windows=true may open; nil inherits the parent's launchable apps.
+	launchAllow map[app.AppIdT]bool
+	// label is the task's monotonically joined dual-lattice DIFC label
+	// (confidentiality tier, integrity level, and provenance marks).
+	label agentrun.Label
 }
 
 // launchEntry is one app a task may open windows of (ADR-0269 §SD6).
@@ -516,7 +530,8 @@ func (inst *Service) testGrant(msg *app.Msg, req wireGrantRequest) (rep wireGran
 		time.Duration(req.DeadlineSecs)*time.Second, true)
 	if req.Ceiling != nil {
 		c := ceilingOfWire(*req.Ceiling).normal()
-		t.ceiling = &c
+		t.personCeiling = &c
+		t.syncCeiling()
 	}
 	inst.addLaunches(t, req.Launches)
 	t.desktop = desktop
@@ -574,8 +589,12 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 		inst.mu.Unlock()
 		return
 	}
+	reqTier := clampTier(req.Tier)
 	rec := &callRec{key: req.Key, instance: req.Instance, argsDigest: digest(req.Args), created: time.Now(),
-		turn: req.Turn, cause: causeOf(req), tier: req.Tier, run: req.Run, title: boundLabel(req.Title, maxCallTitleRunes), why: boundLabel(req.Reason, maxCallReasonRunes)}
+		turn: req.Turn, cause: causeOf(req), tier: reqTier, run: req.Run, title: boundLabel(req.Title, maxCallTitleRunes), why: boundLabel(req.Reason, maxCallReasonRunes)}
+	if reqTier > 0 {
+		inst.joinLabelLocked(t, agentrun.Label{Tier: agentrun.TierE(reqTier)})
+	}
 	if t.test {
 		rec.args = req.Args
 	}
@@ -604,7 +623,7 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 	}
 	// Unattended (ADR-0298): a proposal the grant made may be accepted on
 	// arrival; it is then routed below like any call, and paced as one.
-	out, _ = inst.acceptOnArrival(t, rec, out)
+	out, rec.autoAccepted = inst.acceptOnArrival(t, rec, out)
 	if out.Phase == opwire.PhaseProposed {
 		if _, aerr := encodeArgs(spec, req.Args); aerr != nil {
 			out = schemaRefusal(spec, aerr)
@@ -633,9 +652,9 @@ func (inst *Service) call(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	t.callsUsed++
-	if t.parent != nil {
-		// A derived task's calls are the parent's too.
-		t.parent.callsUsed++
+	for p := t.parent; p != nil; p = p.parent {
+		// A derived task's calls count against every ancestor's budget.
+		p.callsUsed++
 	}
 	inst.mu.Unlock()
 	if spec.Effect != app.OperationEffectNone {
@@ -722,11 +741,39 @@ func (inst *Service) route(ctx context.Context, t *task, rec *callRec, req wireC
 		return
 	}
 	inst.mu.Lock()
-	// The task may have ended while the call was prepared without mu: what
-	// it queued was expired then, and this call must not land after it.
+	// The task may have ended, expired, had its ceiling/mode lowered, or
+	// become tainted while the call was paced or prepared without mu.
+	t.followParent()
 	if ended := t.endedNow(); ended != "" {
 		inst.mu.Unlock()
 		out := phaseOutcome(opwire.PhaseDenied, reasonTaskEnded+": "+ended)
+		inst.settle(t, rec, out, false)
+		inst.record(t, rec, "dispatch", out)
+		return
+	}
+	var postWhy string
+	eNow := t.entries[req.Instance]
+	switch {
+	case taskExpired(t, time.Now()):
+		postWhy = reasonDeadline
+	case eNow == nil || !eNow.covers(spec.Name):
+		postWhy = "the grant no longer covers this instance or operation"
+	case t.ceiling.refuseEffect(spec.Effect) != "":
+		postWhy = t.ceiling.refuseEffect(spec.Effect)
+	case spec.Effect == app.OperationEffectNone && t.ceiling.refuseMode(ModeObserve) != "":
+		postWhy = t.ceiling.refuseMode(ModeObserve)
+	case spec.Effect != app.OperationEffectNone && rec.proposal != nil && t.modeOf(eNow) < ModeSuggest:
+		postWhy = "the window mode was lowered below suggest before the call ran"
+	case spec.Effect != app.OperationEffectNone && rec.proposal == nil && rec.autoAccepted && (t.ceiling.refuseMode(ModeAct) != "" || t.modeOf(eNow) < ModeSuggest):
+		postWhy = "the ceiling or window mode was lowered before the call ran"
+	case spec.Effect != app.OperationEffectNone && rec.proposal == nil && !rec.autoAccepted && t.modeOf(eNow) < ModeAct:
+		postWhy = "the ceiling or window mode was lowered below act before the call ran"
+	case spec.Effect == app.OperationEffectConsequential && rec.proposal == nil && inst.tainted(t):
+		postWhy = "the conversation read untrusted content before this consequential call ran; confirm explicitly"
+	}
+	if postWhy != "" {
+		inst.mu.Unlock()
+		out := phaseOutcome(opwire.PhaseRefused, postWhy)
 		inst.settle(t, rec, out, false)
 		inst.record(t, rec, "dispatch", out)
 		return
@@ -773,7 +820,7 @@ func (inst *Service) check(t *task, req wireCall) (out opwire.Outcome, spec app.
 		return
 	}
 	spec, ok = m.Operations.Lookup(req.Operation)
-	if ok && spec.Effect == app.OperationEffectConsequential {
+	if ok && spec.Effect == app.OperationEffectConsequential && !inst.tainted(t) && !refsUntrusted(t, spec, req.Args) {
 		consent = consentFor(t, spec.Consent, req.Args)
 	}
 	mode = ModeObserve
@@ -839,9 +886,12 @@ func (inst *Service) check(t *task, req wireCall) (out opwire.Outcome, spec app.
 // instead, naming that destination as the remedy: nobody is there to
 // confirm, and the host decides a request for the destination within the
 // ceiling as it decides any other. Without a ceiling, or for a destination
-// the ceiling refuses, the host decides no request, so the call stays the
-// person's.
+// the ceiling refuses, or once the conversation has read untrusted content
+// (ADR-0307 law L15), the call stays the person's to confirm.
 func (inst *Service) unconsented(t *task, spec app.OperationSpec, args string) (out opwire.Outcome) {
+	if inst.tainted(t) {
+		return phaseOutcome(opwire.PhaseProposed, "the conversation read untrusted content; a consequential command needs the person's confirmation")
+	}
 	reason := "a consequential command: the person confirms it"
 	pattern := spec.Consent.Pattern()
 	if pattern == "" {
@@ -901,30 +951,12 @@ func consentFor(t *task, c app.OperationConsent, args string) (destination strin
 		return
 	}
 	for _, d := range t.destinations {
-		prefix, ok := strings.CutPrefix(d, c.Destination(""))
-		if ok && prefix != "" && consentPrefixMatches(value, prefix) && t.ceiling.refuseDestination(d) == "" {
+		dc, err := ParseDestination(d)
+		if err == nil && dc.MatchesConsentValue(c.Class, value) && t.ceiling.refuseDestination(d) == "" {
 			return d
 		}
 	}
 	return
-}
-
-func consentPrefixMatches(value string, prefix string) bool {
-	if strings.Contains(prefix, "..") || !strings.HasPrefix(value, prefix) {
-		return false
-	}
-	if len(value) == len(prefix) {
-		return true
-	}
-	switch prefix[len(prefix)-1] {
-	case '/', ':', '_', '-', '.':
-		return true
-	}
-	switch value[len(prefix)] {
-	case '/', ':':
-		return true
-	}
-	return false
 }
 
 // encodeArgs validates the model's JSON against the declared argument type
@@ -991,7 +1023,7 @@ func (inst *Service) absorb(t *task, rec *callRec, out opwire.Outcome) {
 	if rec.ref == "" && len(out.Result) > 0 && rec.spec.Result != nil {
 		rec.ref = "ref-" + randomHex(8)
 		t.refs[rec.ref] = &resultRef{instance: rec.instance, typ: rec.spec.Result, data: out.Result,
-			confined: out.Confined, untrusted: rec.spec.Untrusted,
+			confined: out.Confined, untrusted: rec.spec.Untrusted, tier: agentrun.TierE(rec.tier),
 			source: "window " + strconv.FormatUint(rec.instance, 10) + " · " + string(rec.app) + " · " + rec.spec.Name}
 	}
 }
@@ -1146,12 +1178,27 @@ func (inst *Service) read(msg *app.Msg) (rep wireReadReply) {
 		rep.Reason = out.Reason
 		return
 	}
+	if why := t.ceiling.refuseMode(ModeObserve); why != "" {
+		inst.mu.Unlock()
+		rep.Reason = why
+		return
+	}
 	ref := t.refs[req.Ref]
-	var job *callRec
+	var (
+		hasJob      bool
+		jobId       string
+		jobConfined bool
+		jobTier     uint8
+		jobInstance uint64
+	)
 	if ref == nil {
 		for _, rec := range t.keys {
 			if rec.job != "" && rec.job == req.Ref {
-				job = rec
+				hasJob = true
+				jobId = rec.job
+				jobConfined = rec.outcome.Confined
+				jobTier = clampTier(rec.tier)
+				jobInstance = rec.instance
 			}
 		}
 	}
@@ -1175,33 +1222,40 @@ func (inst *Service) read(msg *app.Msg) (rep wireReadReply) {
 		}
 		rep.Ok, rep.MediaType, rep.Text, rep.Confined = true, "application/json", string(js), ref.confined
 		rep.Untrusted, rep.Source = ref.untrusted, ref.source
+		var readLabel agentrun.Label
 		if ref.untrusted {
-			inst.taint(t)
+			readLabel.Level = agentrun.LevelExternal
+		}
+		if ref.tier > 0 {
+			readLabel.Tier = ref.tier
+		}
+		if readLabel.Level > 0 || readLabel.Tier > 0 {
+			inst.joinLabel(t, readLabel)
 		}
 		if ref.notification {
 			inst.mu.Lock()
 			t.readNotification(req.Ref)
 			inst.mu.Unlock()
 		}
-	case job != nil && inst.cfg.Host != nil:
-		st, found := inst.captures.Status(job.job)
+	case hasJob && inst.cfg.Host != nil:
+		st, found := inst.captures.Status(jobId)
 		if !found || st.Phase != opwire.PhaseCompleted {
 			rep.Reason = "the capture is not complete"
 			return
 		}
-		if job.outcome.Confined && !inst.modelLocal() {
+		if jobConfined && !inst.modelLocal() {
 			rep.Reason = "a confined capture stays an artifact handle"
 			return
 		}
-		data, media, err := inst.captures.Bytes(job.job)
+		data, media, err := inst.captures.Bytes(jobId)
 		if err != nil {
 			rep.Reason = "the capture: " + err.Error()
 			return
 		}
 		// Every capture is untrusted: it shows whatever the window holds.
-		rep.Ok, rep.MediaType, rep.Data, rep.Confined = true, media, data, job.outcome.Confined
-		rep.Untrusted, rep.Source = true, "window "+strconv.FormatUint(job.instance, 10)+" · capture"
-		inst.taint(t)
+		rep.Ok, rep.MediaType, rep.Data, rep.Confined = true, media, data, jobConfined
+		rep.Untrusted, rep.Source = true, "window "+strconv.FormatUint(jobInstance, 10)+" · capture"
+		inst.joinLabel(t, agentrun.Label{Level: agentrun.LevelExternal, Tier: agentrun.TierE(jobTier)})
 	default:
 		rep.Reason = "no result or artifact by that reference in this task"
 	}
@@ -1277,6 +1331,9 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	if inst.captures == nil {
+		inst.mu.Lock()
+		t.callsUsed--
+		inst.mu.Unlock()
 		out = phaseOutcome(opwire.PhaseRefused, "no window host renders captures")
 		inst.settle(t, rec, out, false)
 		rep.Outcome = wireOutcomeOf(out, "", "")
@@ -1293,7 +1350,8 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 	covered := func(w uint64) bool {
 		inst.mu.Lock()
 		defer inst.mu.Unlock()
-		return t.revoked == "" && t.epoch == epoch && t.entries[w] != nil
+		t.followParent()
+		return t.endedNow() == "" && !taskExpired(t, time.Now()) && t.ceiling.refuseMode(ModeObserve) == "" && t.epoch == epoch && t.entries[w] != nil
 	}
 	job, decision, err := inst.captures.Capture(creq, capture.Facts{Covered: covered}, func() bool {
 		for _, w := range windows {
@@ -1313,6 +1371,7 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 	}
 	if err == nil && decision.Effect != capture.EffectPermit {
 		inst.mu.Lock()
+		t.callsUsed--
 		inst.recordCapture(context.WithoutCancel(msg.Context()), t, rec, decision, capture.Info{}, opwire.PhaseRefused, decision.Reason, confined)
 		inst.mu.Unlock()
 		out = phaseOutcome(opwire.PhaseRefused, decision.Reason)
@@ -1321,6 +1380,9 @@ func (inst *Service) capture(msg *app.Msg) (rep wireCallReply) {
 		return
 	}
 	if err != nil {
+		inst.mu.Lock()
+		t.callsUsed--
+		inst.mu.Unlock()
 		out = phaseOutcome(opwire.PhaseRefused, err.Error())
 		inst.settle(t, rec, out, false)
 		rep.Outcome = wireOutcomeOf(out, "", "")
@@ -1350,9 +1412,14 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 	// sub-run's end hands a window to this task from another goroutine.
 	var modes map[uint64]ModeE
 	if ok {
-		modes = make(map[uint64]ModeE, len(t.entries))
-		for k, e := range t.entries {
-			modes[k] = e.mode
+		if why := t.ceiling.refuseMode(ModeObserve); why != "" {
+			ok = false
+			out = phaseOutcome(opwire.PhaseRefused, why)
+		} else {
+			modes = make(map[uint64]ModeE, len(t.entries))
+			for k, e := range t.entries {
+				modes[k] = e.mode
+			}
 		}
 	}
 	inst.mu.Unlock()
@@ -1374,12 +1441,15 @@ func (inst *Service) list(msg *app.Msg) (rep wireListReply) {
 			tainted = true
 		}
 		load, reason := loadOf(info)
+		if reason != "" {
+			tainted = true
+		}
 		rep.Instances = append(rep.Instances, wireInstance{Instance: info.Key, App: string(info.App), Title: title,
 			Mode: mode.String(), Ops: info.Ops, Confined: info.Confined, Load: load.String(), LoadReason: reason,
 			StalledSecs: uint64(info.Stalled / time.Second)})
 	}
 	if tainted {
-		// Titles are untrusted text (ADR-0269 §SD7).
+		// Titles and load reasons are untrusted text (ADR-0269 §SD7).
 		inst.taint(t)
 	}
 	rep.Ok = true

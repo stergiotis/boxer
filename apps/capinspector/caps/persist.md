@@ -11,10 +11,11 @@ status: draft
 
 # runtime.persist.* — per-app key-value state
 
-Apps that declare `PersistedKeys` in their Manifest get the
-runtime-allocated host-injected cap
-`runtime.persist.{ownAlias}.>` and a per-app
-`persist.Client` threaded through `MountCtx.Storage()`.
+Apps that declare `PersistedKeys` in their Manifest get host-injected
+per-key publish caps `runtime.persist.{ownAlias}.{key}.*` (or a bounded
+two-token filter `runtime.persist.{ownAlias}.*.*` for declared prefix keys
+ending in `-` or `_`, enforced against `PersistedKeys` by `persist.Service`)
+and a per-app `persist.Client` threaded through `MountCtx.Storage()`.
 
 Each `Storage.Set` / `.Get` / `.Delete` translates to a
 `bus.Request("runtime.persist.{ownAlias}.{key}.{op}", payload)`. The

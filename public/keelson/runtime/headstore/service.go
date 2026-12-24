@@ -105,7 +105,7 @@ func ServiceCaps() (caps []app.SubjectFilter) {
 
 // ClientCaps are what a writer declares to ship and read heads.
 func ClientCaps(reason string) (caps []app.SubjectFilter) {
-	return []app.SubjectFilter{{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason, Sticky: true}}
+	return []app.SubjectFilter{{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason}}
 }
 
 // Service answers runtime.anchor.* over an anchor store: the host's client

@@ -10,6 +10,7 @@ import "sync/atomic"
 // at run time. Lock-free: one server per process is expected, and a second
 // publisher simply overwrites the first (last-writer-wins).
 var localQueryEndpoint atomic.Pointer[string]
+var localQueryToken atomic.Pointer[string]
 
 // SetLocalQueryEndpoint records the in-process introspection `/query` URL.
 // The host start hook calls this once the HTTP table source is listening;
@@ -26,6 +27,22 @@ func SetLocalQueryEndpoint(url string) {
 func LocalQueryEndpoint() (url string) {
 	if p := localQueryEndpoint.Load(); p != nil {
 		url = *p
+	}
+	return
+}
+
+// SetLocalQueryToken records the per-process bearer token accepted by this
+// process's loopback `/query` endpoint when reading sealed ad-hoc datasets.
+// Cleared with an empty string when the server stops.
+func SetLocalQueryToken(token string) {
+	localQueryToken.Store(&token)
+}
+
+// LocalQueryToken returns the per-process bearer token for this process's
+// loopback `/query` endpoint, or "" when none is published.
+func LocalQueryToken() (token string) {
+	if p := localQueryToken.Load(); p != nil {
+		token = *p
 	}
 	return
 }

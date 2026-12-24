@@ -111,17 +111,17 @@ const (
 )
 
 // ValidateCapPattern reports a capability pattern outside the subject
-// grammar: an empty token, a single bare root, invalid wildcard placement or
-// token bytes, a first token that is not one of the roots, or an ext pattern
-// that names no module token of its own.
+// grammar: an empty token, invalid wildcard placement or token bytes, a first
+// token outside {runtime, app, ext}, or a missing/wildcard second token
+// (<service>, <alias>, or <module>) or fewer than three tokens.
 func ValidateCapPattern(pattern string) (err error) {
 	if pattern == "" {
 		err = eh.Errorf("capability pattern is empty")
 		return
 	}
 	tokens := strings.Split(pattern, ".")
-	if len(tokens) < 2 {
-		err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q must have at least two tokens", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+	if len(tokens) < 3 {
+		err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q must have at least three tokens", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
 		return
 	}
 	for i, tok := range tokens {
@@ -147,9 +147,18 @@ func ValidateCapPattern(pattern string) (err error) {
 		}
 	}
 	switch tokens[0] {
-	case SubjectRootRuntime, SubjectRootApp, SubjectRootInbox:
+	case SubjectRootRuntime:
+		if tokens[1] == "*" || tokens[1] == ">" {
+			err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q: a runtime subject is runtime.<service>.…, with the service token spelled out", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+			return
+		}
+	case SubjectRootApp:
+		if tokens[1] == "*" || tokens[1] == ">" {
+			err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q: an app subject is app.<alias>.…, with the alias spelled out", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+			return
+		}
 	case SubjectRootExt:
-		if len(tokens) < 3 || tokens[1] == "*" || tokens[1] == ">" {
+		if tokens[1] == "*" || tokens[1] == ">" {
 			err = eb.Build().Str("pattern", pattern).Errorf("capability pattern %q: an ext subject is ext.<module-token>.<service>…, with the module token spelled out", pattern) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
 			return
 		}
@@ -243,6 +252,11 @@ var AllCapDirections = []CapDirectionE{
 	CapDirectionBoth,
 }
 
+// IsValid reports whether inst is a non-zero combination of Pub and Sub bits.
+func (inst CapDirectionE) IsValid() (ok bool) {
+	return inst == CapDirectionPub || inst == CapDirectionSub || inst == CapDirectionBoth
+}
+
 func (inst CapDirectionE) String() (s string) {
 	switch inst {
 	case CapDirectionPub:
@@ -277,13 +291,21 @@ func ParseCapDirection(s string) (d CapDirectionE) {
 
 // SubjectFilter is a NATS-style subject permission. Pattern follows NATS
 // wildcards: '*' matches one token, '>' matches the rest; its first token
-// is a root of the subject grammar (ValidateCapPattern). The in-process bus
-// enforces it; the capability broker grants further filters at runtime.
+// is a root of the subject grammar (ValidateCapPattern). Every filter
+// declared in Manifest.Caps is enforced by the in-process bus.
 type SubjectFilter struct {
 	Pattern   string
 	Reason    string
 	Direction CapDirectionE
-	Sticky    bool
+}
+
+// ExternalRead documents a direct non-bus read an app performs from its own
+// code (such as dialing a configured ClickHouse server directly). It is
+// descriptive metadata kept separate from Manifest.Caps so that Manifest.Caps
+// contains only bus-enforced subject capabilities.
+type ExternalRead struct {
+	Target string
+	Reason string
 }
 
 // SurfaceHints carries per-surface initial geometry and host-specific knobs.
@@ -406,9 +428,14 @@ type Manifest struct {
 	// helper per capability taking the reason (windowopen.OpenCap).
 	Caps []SubjectFilter
 
+	// ExternalReads documents direct non-bus reads the app performs from its
+	// own code (for example dialing a ClickHouse server directly), kept
+	// separate from bus-enforced Caps.
+	ExternalReads []ExternalRead
+
 	// PersistedKeys are the keys the app keeps in its storage
 	// (MountContextI.Storage). Declaring any makes the host add the
-	// capability on the app's persist subjects, runtime.persist.{alias}.>.
+	// capability on the app's persist subjects.
 	PersistedKeys []string
 
 	// LaunchKind names the launch-config vocabulary kind this app accepts
@@ -556,20 +583,51 @@ func (inst Manifest) Validate() (err error) {
 			return
 		}
 	}
+	ownAlias := inst.SubjectAlias()
+	if ownAlias == "" {
+		err = eb.Build().Str("id", string(inst.Id)).Errorf("manifest: empty derived subject alias")
+		return
+	}
+	ownAuditSubject := "runtime.audit." + strings.ReplaceAll(string(inst.Id), "/", ".")
+	for _, k := range inst.PersistedKeys {
+		if k == "" || k == "-" || k == "_" || strings.HasPrefix(k, ".") || strings.HasSuffix(k, ".") || strings.Contains(k, "..") || strings.ContainsAny(k, "*> \t\r\n") {
+			err = eb.Build().Str("id", string(inst.Id)).Str("key", k).Errorf("manifest: invalid PersistedKeys entry")
+			return
+		}
+		for i := 0; i < len(k); i++ {
+			if k[i] <= ' ' || k[i] >= 0x7f {
+				err = eb.Build().Str("id", string(inst.Id)).Str("key", k).Errorf("manifest: invalid PersistedKeys entry")
+				return
+			}
+		}
+	}
 	for _, c := range inst.Caps {
 		if cErr := ValidateCapPattern(c.Pattern); cErr != nil {
 			err = eb.Build().Str("id", string(inst.Id)).Errorf("manifest: %w", cErr)
 			return
 		}
-		switch c.Direction {
-		case CapDirectionPub, CapDirectionSub, CapDirectionBoth:
-		default:
+		if !c.Direction.IsValid() {
 			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).
 				Uint8("direction", uint8(c.Direction)).Errorf("manifest: invalid capability direction")
 			return
 		}
-		if strings.HasPrefix(c.Pattern, SubjectRootInbox+".") && c.Direction != CapDirectionPub {
-			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).Errorf("manifest: subscribing to %s subjects is forbidden", SubjectRootInbox) //boxer:lint disable=CS013 reason="a registration or manifest refusal is read as text when a host refuses to start: the name it refuses belongs in the message"
+		if CapReachesOperationSubjects(c.Pattern) {
+			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).
+				Errorf("manifest: a capability reaches the operation subjects app.{id}.{instance}.op.{name}")
+			return
+		}
+		if strings.HasPrefix(c.Pattern, SubjectRootApp+".") {
+			rest := c.Pattern[len(SubjectRootApp)+1:]
+			aliasTok, _, _ := strings.Cut(rest, ".")
+			if aliasTok != ownAlias {
+				err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).Str("alias", ownAlias).
+					Errorf("manifest: app capability must target this app's own alias")
+				return
+			}
+		}
+		if strings.HasPrefix(c.Pattern, "runtime.audit.") && c.Pattern != ownAuditSubject {
+			err = eb.Build().Str("id", string(inst.Id)).Str("pattern", c.Pattern).Str("expected", ownAuditSubject).
+				Errorf("manifest: runtime.audit capability must target this app's own audit subject")
 			return
 		}
 	}

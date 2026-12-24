@@ -481,6 +481,7 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	retractEndpoint := func() {}
 	if cfg.Runner != nil {
 		introspect.SetLocalQueryEndpoint(endpoint)
+		introspect.SetLocalQueryToken(srv.SealedToken())
 		// Listed by name too, beside whatever else this process serves.
 		if retract, perr := queryendpoint.Publish(queryendpoint.Endpoint{
 			Name:    queryendpoint.NameIntrospection,
@@ -512,6 +513,7 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 
 	stop = func(ctx context.Context) error {
 		introspect.SetLocalQueryEndpoint("")
+		introspect.SetLocalQueryToken("")
 		retractEndpoint()
 		introspect.SetLocalSealedPredicate(nil)
 		introspect.SetLocalCatalog(nil)

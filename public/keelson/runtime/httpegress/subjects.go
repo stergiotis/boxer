@@ -60,12 +60,10 @@ func ServiceCaps() (caps []app.SubjectFilter) {
 }
 
 // ClientCaps is what an app declares in Manifest.Caps for one destination.
-// Sticky (ADR-0262 §SD1): a server the deployment configured is not a
-// per-session consent. reason names the app's purpose, e.g. "play: basemap
-// tiles".
+// reason names the app's purpose, e.g. "play: basemap tiles".
 func ClientCaps(destination string, reason string) (caps []app.SubjectFilter) {
 	caps = []app.SubjectFilter{
-		{Pattern: Subject(destination), Direction: app.CapDirectionPub, Reason: reason, Sticky: true},
+		{Pattern: Subject(destination), Direction: app.CapDirectionPub, Reason: reason},
 	}
 	return
 }

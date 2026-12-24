@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opjson"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -43,7 +44,7 @@ const EventKindNotification = "notification"
 // NotifyCaps is what an app declares in Manifest.Caps to send
 // notifications, and nothing else of the agent services.
 func NotifyCaps(reason string) (caps []app.SubjectFilter) {
-	return []app.SubjectFilter{{Pattern: SubjectNotify, Direction: app.CapDirectionPub, Reason: reason, Sticky: true}}
+	return []app.SubjectFilter{{Pattern: SubjectNotify, Direction: app.CapDirectionPub, Reason: reason}}
 }
 
 // The host's bounds on unsolicited input (ADR-0411 §SD4): starting values,
@@ -323,10 +324,10 @@ func (inst *Service) notify(msg *app.Msg) (rep wireNotifyReply) {
 		}
 		ref := "n" + randomHex(8)
 		t.refs[ref] = &resultRef{instance: msg.SenderInstance, typ: spec.Payload, data: data, confined: confined, untrusted: spec.Untrusted,
-			source: string(msg.Sender) + " · notification " + req.Name, notification: true}
+			tier: agentrun.TierE(req.Tier), source: string(msg.Sender) + " · notification " + req.Name, notification: true}
 		t.unread = append(t.unread, unreadNote{ref: ref, instance: msg.SenderInstance, name: req.Name})
 		rep.Delivered++
-		evs = append(evs, wireEvent{V: wireVersion, Task: t.id, Instance: msg.SenderInstance, Kind: EventKindNotification, App: string(msg.Sender),
+		evs = append(evs, wireEvent{actor: t.actor, V: wireVersion, Task: t.id, Instance: msg.SenderInstance, Kind: EventKindNotification, App: string(msg.Sender),
 			Name: req.Name, Ref: ref, Tier: req.Tier, Confined: confined, Untrusted: spec.Untrusted, Coalesce: spec.Coalesce, Wakes: spec.Wakes})
 		decisions = append(decisions, decided{t: t, ref: ref, phase: phase})
 	}

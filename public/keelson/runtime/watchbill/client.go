@@ -2,6 +2,7 @@ package watchbill
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -14,7 +15,7 @@ import (
 )
 
 // Client is the queue as an app sees it (ADR-0234 §SD1): five verbs over
-// a bus client that holds [ClientCaps], answered by whichever worker in
+// a bus client that holds [ClientCapsFor], answered by whichever worker in
 // the process serves `runtime.watchbill.job.*`. It is River's Client on the bus:
 // Enqueue is Insert, and the rest carry their names. The zero value is
 // unusable; take one from [NewClient] with the bus the host minted for
@@ -72,7 +73,7 @@ func (inst *Client) Enqueue(ctx context.Context, req Request) (job watchbillstor
 
 // Cancel asks for the job to stop, with a note for the event. ok is false
 // when the job is in a state a cancel does not apply to, or does not
-// exist; err is a transport or store failure.
+// exist; err is a transport, authorisation, or store failure.
 func (inst *Client) Cancel(ctx context.Context, id string, note string) (ok bool, err error) {
 	return inst.verb(ctx, watchbillrequest.OpCancel, id, note)
 }
@@ -90,8 +91,13 @@ func (inst *Client) verb(ctx context.Context, op string, id string, note string)
 	if err != nil {
 		return
 	}
-	ok = r.Ok
-	return
+	if !r.Ok {
+		if r.Reason == "watchbill: no such job" || strings.Contains(r.Reason, "which the verb does not apply to") {
+			return false, nil
+		}
+		return false, eh.New(r.Reason)
+	}
+	return true, nil
 }
 
 // Get reads one job.
@@ -103,8 +109,14 @@ func (inst *Client) Get(ctx context.Context, id string) (job watchbillstore.Job,
 	if err != nil {
 		return
 	}
+	if !r.Ok {
+		if r.Reason == "watchbill: no such job" {
+			return job, false, nil
+		}
+		return job, false, eh.New(r.Reason)
+	}
 	jobs := JobsOf(r)
-	if !r.Ok || len(jobs) == 0 {
+	if len(jobs) == 0 {
 		return job, false, nil
 	}
 	return jobs[0], true, nil

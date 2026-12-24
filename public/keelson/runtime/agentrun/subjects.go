@@ -47,5 +47,5 @@ func ServiceCaps() (caps []app.SubjectFilter) {
 
 // ClientCaps are what an app declares to write and read its own runs.
 func ClientCaps(reason string) (caps []app.SubjectFilter) {
-	return []app.SubjectFilter{{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason, Sticky: true}}
+	return []app.SubjectFilter{{Pattern: SubjectAll, Direction: app.CapDirectionPub, Reason: reason}}
 }

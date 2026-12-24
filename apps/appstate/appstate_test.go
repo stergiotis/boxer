@@ -39,9 +39,7 @@ func TestManifest(t *testing.T) {
 	require.Len(t, manifest.Caps, 2)
 	assert.Equal(t, as.SubjectAll, manifest.Caps[0].Pattern)
 	assert.Equal(t, app.CapDirectionPub, manifest.Caps[0].Direction)
-	assert.False(t, manifest.Caps[0].Sticky, "a remembered grant to clear every app's state must not exist (ADR-0185 §SD3)")
 	assert.Equal(t, keelsonquery.Subject(providers.TableAppState), manifest.Caps[1].Pattern)
-	assert.True(t, manifest.Caps[1].Sticky, "reading the table is the low end of what an app asks for (ADR-0253 §SD1)")
 	assert.LessOrEqual(t, utf8.RuneCountInString(manifest.Summary), 72)
 }
 

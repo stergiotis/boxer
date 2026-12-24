@@ -42,9 +42,10 @@ var manifest = app.Manifest{
 	SurfaceHints: app.SurfaceHints{PreferredWidth: 1100, PreferredHeight: 900},
 	// What the panes need, and nothing of collection or the store: a
 	// document widens none of it (ADR-0380 §SD5).
-	Caps:       notebook.EmbedCaps(),
-	Operations: ops.Catalog(),
-	Help:       help.MustSub(helpFS, "help"),
+	Caps:          notebook.EmbedCaps(),
+	ExternalReads: notebook.EmbedExternalReads(),
+	Operations:    ops.Catalog(),
+	Help:          help.MustSub(helpFS, "help"),
 }
 
 func init() {

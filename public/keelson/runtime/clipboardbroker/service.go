@@ -24,8 +24,10 @@
 package clipboardbroker
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,6 +36,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/cell"
+	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
@@ -79,6 +82,10 @@ type Policy struct {
 	// resolve inside boxer; every other path above the free tier is
 	// refused. Nil is the default mapping.
 	Approvals cell.ApprovalPolicy
+	// Cell, when set (populated by PolicyOf), supplies the full cell
+	// declaration including planted canaries and protected-body shingles
+	// enforced by cell.GateExit (ADR-0438 §SD4).
+	Cell *cell.Declaration
 }
 
 // DefaultPolicy is the compile-date behaviour: every tier free, recorded.
@@ -89,18 +96,24 @@ func DefaultPolicy() (p Policy) { return Policy{FreeTier: agentrun.TierRed, Mode
 // the cell's, and an organisation-managed host enforces where one the
 // person administers records.
 func PolicyOf(decl cell.Declaration) (p Policy) {
-	p = Policy{FreeTier: decl.Clearances.Clipboard, Mode: PolicyModeRecord, Approvals: decl.Approvals}
+	d := decl
+	p = Policy{FreeTier: decl.Clearances.Clipboard, Mode: PolicyModeRecord, Approvals: decl.Approvals, Cell: &d}
 	if decl.Managed {
 		p.Mode = PolicyModeEnforce
 	}
 	return
 }
 
-func (inst Policy) path(t agentrun.TierE) cell.ApprovalTierE {
-	if inst.Approvals == nil {
-		return cell.DefaultApprovalPolicy().Path(t)
+func (inst Policy) decl() (d cell.Declaration) {
+	if inst.Cell != nil {
+		d = *inst.Cell
 	}
-	return inst.Approvals.Path(t)
+	d.Clearances.Clipboard = inst.FreeTier
+	if inst.Approvals != nil {
+		d.Approvals = inst.Approvals
+	}
+	d.Managed = inst.Mode == PolicyModeEnforce
+	return d
 }
 
 // maxHandles bounds the handles the broker keeps; the oldest go first.
@@ -127,19 +140,27 @@ const maxPending = 256
 // and acks each request so the requester's Request returns and is audited. The
 // host frame loop drains the accumulated text via DrainPending and emits the
 // egui copy opcode for each entry.
+type storedHandle struct {
+	payload       Payload
+	ownerApp      app.AppIdT
+	ownerInstance uint64
+}
+
 type Service struct {
-	inst      *inprocbus.Inst
-	log       zerolog.Logger
-	busClient *inprocbus.Client
-	unsub     func()
-	unsubRes  func()
-	policy    Policy
+	inst        *inprocbus.Inst
+	log         zerolog.Logger
+	busClient   *inprocbus.Client
+	unsub       func()
+	unsubRes    func()
+	unsubClosed func()
+	policy      Policy
 
 	mu      sync.Mutex
 	pending []string
 	// handles are the copies by reference the broker holds, by id, and
-	// handleOrder their ids oldest first.
-	handles     map[string]Payload
+	// handleOrder their ids oldest first. Each handle tracks the window
+	// instance that minted it so closing that window expires its handles.
+	handles     map[string]storedHandle
 	handleOrder []string
 	// records are the copies the broker made, oldest first, bounded by
 	// maxRecords: its own audit beside the bus's, since the bus record
@@ -150,8 +171,9 @@ type Service struct {
 }
 
 // NewService constructs and subscribes the service. The returned Service holds
-// a bus client scoped to ServiceAppId with just the two caps it needs: receive
-// on runtime.clipboard.write and reply on inboxes.
+// a bus client scoped to ServiceAppId with just the subscriptions it needs:
+// receive on runtime.clipboard.write, runtime.clipboard.resolve, and
+// app.SubjectInstanceClosed.
 func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error) {
 	return NewServiceWithPolicy(inst, log, DefaultPolicy())
 }
@@ -167,13 +189,9 @@ func NewServiceWithPolicy(inst *inprocbus.Inst, log zerolog.Logger, policy Polic
 		inst:    inst,
 		log:     log.With().Str("app", string(ServiceAppId)).Logger(),
 		policy:  policy,
-		handles: make(map[string]Payload),
+		handles: make(map[string]storedHandle),
 	}
-	s.busClient = inst.NewClient(ServiceAppId, []app.SubjectFilter{
-		{Pattern: SubjectWrite, Direction: app.CapDirectionBoth, Reason: "clipboard Powerbox serves runtime.clipboard.write"},
-		{Pattern: SubjectResolve, Direction: app.CapDirectionBoth, Reason: "clipboard Powerbox resolves copy handles (ADR-0317 §SD3)"},
-		{Pattern: inprocbus.InboxPrefix + ">", Direction: app.CapDirectionPub, Reason: "clipboard acks replies to inboxes"},
-	})
+	s.busClient = inst.NewServiceClient(ServiceAppId, nil, SubjectWrite, SubjectResolve, app.SubjectInstanceClosed)
 	s.unsub, err = s.busClient.Subscribe(SubjectWrite, s.handleWrite)
 	if err != nil {
 		_ = s.busClient.Close()
@@ -185,6 +203,14 @@ func NewServiceWithPolicy(inst *inprocbus.Inst, log zerolog.Logger, policy Polic
 		s.unsub()
 		_ = s.busClient.Close()
 		err = eh.Errorf("clipboardbroker: subscribe resolve: %w", err)
+		return
+	}
+	s.unsubClosed, err = s.busClient.Subscribe(app.SubjectInstanceClosed, s.handleInstanceClosed)
+	if err != nil {
+		s.unsubRes()
+		s.unsub()
+		_ = s.busClient.Close()
+		err = eh.Errorf("clipboardbroker: subscribe instance closed: %w", err)
 		return
 	}
 	return
@@ -200,6 +226,10 @@ func (inst *Service) Close() {
 		inst.unsubRes()
 		inst.unsubRes = nil
 	}
+	if inst.unsubClosed != nil {
+		inst.unsubClosed()
+		inst.unsubClosed = nil
+	}
 	if inst.busClient != nil {
 		_ = inst.busClient.Close()
 	}
@@ -212,8 +242,11 @@ func (inst *Service) Policy() (p Policy) { return inst.policy }
 func (inst *Service) Resolve(id string) (p Payload, ok bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	p, ok = inst.handles[id]
-	return
+	h, found := inst.handles[id]
+	if !found {
+		return p, false
+	}
+	return h.payload, true
 }
 
 // Records are the copies the broker made, oldest first, raw ones with
@@ -232,17 +265,18 @@ func (inst *Service) note(rec CopyRecord) {
 	}
 }
 
-// handle keeps the payload behind a fresh random id, bounded. The id
+// handle keeps the payload behind a fresh random id, bounded, attributed to the
+// owning app and window instance so closing that window expires it. The id
 // carries nothing of the content: the string on the outside clipboard
 // must not confirm a guess of what it stands for. The caller holds the
 // mutex.
-func (inst *Service) handle(p Payload) (id string) {
+func (inst *Service) handle(p Payload, ownerApp app.AppIdT, ownerInstance uint64) (id string) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		panic("clipboardbroker: the random source failed: " + err.Error())
 	}
 	id = hex.EncodeToString(b[:])
-	inst.handles[id] = p
+	inst.handles[id] = storedHandle{payload: p, ownerApp: ownerApp, ownerInstance: ownerInstance}
 	inst.handleOrder = append(inst.handleOrder, id)
 	if len(inst.handleOrder) > maxHandles {
 		delete(inst.handles, inst.handleOrder[0])
@@ -251,6 +285,35 @@ func (inst *Service) handle(p Payload) (id string) {
 		inst.handleOrder = inst.handleOrder[:len(inst.handleOrder)-1]
 	}
 	return
+}
+
+// handleInstanceClosed expires every handle minted by a closing window instance.
+func (inst *Service) handleInstanceClosed(msg *app.Msg) {
+	if msg.Sender == "" || msg.SenderInstance == 0 {
+		return
+	}
+	inst.mu.Lock()
+	expired := 0
+	kept := inst.handleOrder[:0]
+	for _, id := range inst.handleOrder {
+		h, ok := inst.handles[id]
+		if !ok {
+			continue
+		}
+		if h.ownerApp == msg.Sender && h.ownerInstance == msg.SenderInstance {
+			delete(inst.handles, id)
+			expired++
+			continue
+		}
+		kept = append(kept, id)
+	}
+	clear(inst.handleOrder[len(kept):])
+	inst.handleOrder = kept
+	inst.mu.Unlock()
+	if expired > 0 {
+		inst.log.Info().Str("app", string(msg.Sender)).Uint64("instance", msg.SenderInstance).Int("expired", expired).
+			Msg("clipboardbroker: expired handles for closed instance")
+	}
 }
 
 // decide is what the policy does with a labelled payload (ADR-0317 §SD3,
@@ -266,29 +329,63 @@ func (inst *Service) handle(p Payload) (id string) {
 // is not an approval; Approval is set only where one was given, and no
 // path gives one here, since the person's approval of a plaintext exit
 // is the deferred plugin's dialog (§SD2). The caller holds the mutex.
-func (inst *Service) decide(p Payload) (text string, rec CopyRecord) {
-	rec = CopyRecord{Digest: agentrun.ContentDigest(p.Text), Label: p.Label, Level: uint8(p.Label.Level), Tier: uint8(p.Label.Tier), Source: p.Source, Bytes: len(p.Text)}
-	above := p.Label.Tier > inst.policy.FreeTier
-	modelTouched := p.Label.Level > agentrun.LevelOwnModel
-	switch {
-	case modelTouched && (!above || inst.policy.Mode != PolicyModeEnforce):
-		rec.Handle, rec.Recorded = HandlePrefix+inst.handle(p), above && inst.policy.Mode != PolicyModeEnforce
-		return rec.Handle, rec
-	case inst.policy.Mode != PolicyModeEnforce:
-		rec.Plaintext, rec.Recorded = true, above
-		return p.Text, rec
-	case !above:
-		rec.Plaintext = true
-		return p.Text, rec
+func (inst *Service) evaluateExit(policy Policy, p Payload, labelled bool) (exitDec cell.ExitDecision, hasExit bool) {
+	if !labelled && policy.Cell == nil {
+		return exitDec, false
 	}
-	path := inst.policy.path(p.Label.Tier)
-	if path != cell.ApprovalTierPerson {
+	decl := policy.decl()
+	sink := cell.Sink{Kind: cell.SinkKindClipboard, Edge: "viewport", Clearance: policy.FreeTier}
+	lbl := p.Label
+	if !labelled {
+		lbl = agentrun.Label{Level: agentrun.LevelOtherModel}
+	}
+	return cell.GateExit(context.Background(), cell.ExitRequest{
+		Decl:    decl,
+		Sink:    sink,
+		Label:   lbl,
+		Payload: p.Text,
+	}), true
+}
+
+func (inst *Service) decide(p Payload, ownerApp app.AppIdT, ownerInstance uint64, exitDec cell.ExitDecision) (text string, rec CopyRecord) {
+	rec = CopyRecord{Digest: agentrun.ContentDigest(p.Text), Label: p.Label, Level: uint8(p.Label.Level), Tier: uint8(p.Label.Tier), Source: p.Source, Bytes: len(p.Text)}
+	if len(exitDec.LeakedScopes) > 0 {
 		rec.Refused = true
-		rec.Reason = p.Label.Tier.String() + " content does not leave by the clipboard (cleared " + inst.policy.FreeTier.String() + "): the approval path for it is " + path.String()
+		rec.Reason = exitDec.Reason
 		return "", rec
 	}
-	rec.Handle = HandlePrefix + inst.handle(p)
-	return rec.Handle, rec
+	above := p.Label.Tier > inst.policy.FreeTier
+	handleOnly := slices.ContainsFunc(exitDec.Obligations, func(o cell.Obligation) bool {
+		return o.Kind == cell.ObligationKindHandleOnly
+	}) || p.Label.Level > agentrun.LevelOwnModel
+	if inst.policy.Mode != PolicyModeEnforce {
+		if handleOnly {
+			rec.Handle, rec.Recorded = HandlePrefix+inst.handle(p, ownerApp, ownerInstance), above
+			return rec.Handle, rec
+		}
+		rec.Plaintext, rec.Recorded = true, above
+		return p.Text, rec
+	}
+	switch exitDec.Decision {
+	case harness.DecisionAllow:
+		if handleOnly {
+			rec.Handle = HandlePrefix + inst.handle(p, ownerApp, ownerInstance)
+			return rec.Handle, rec
+		}
+		rec.Plaintext = true
+		return p.Text, rec
+	case harness.DecisionAsk:
+		rec.Handle = HandlePrefix + inst.handle(p, ownerApp, ownerInstance)
+		return rec.Handle, rec
+	default:
+		rec.Refused = true
+		if exitDec.Reason != "" {
+			rec.Reason = exitDec.Reason
+		} else {
+			rec.Reason = p.Label.Tier.String() + " content does not leave by the clipboard (cleared " + inst.policy.FreeTier.String() + "): the approval path for it is " + exitDec.ApprovalPath.String()
+		}
+		return "", rec
+	}
 }
 
 // decideRaw is what the policy does with unlabelled text, the legacy
@@ -296,16 +393,22 @@ func (inst *Service) decide(p Payload) (text string, rec CopyRecord) {
 // label. Under enforcement its provenance is unknown, and unknown is
 // read as content another model may have touched (LevelOtherModel at
 // the free tier), so it copies by reference like the rest; a caller that
-// knows better labels its payload. The caller holds the mutex.
-func (inst *Service) decideRaw(text string) (out string, rec CopyRecord) {
+// knows better labels its payload. Canaries above the clipboard clearance are
+// always refused via cell.GateExit. The caller holds the mutex.
+func (inst *Service) decideRaw(text string, ownerApp app.AppIdT, ownerInstance uint64, exitDec cell.ExitDecision, hasExit bool) (out string, rec CopyRecord) {
 	rec = CopyRecord{Digest: agentrun.ContentDigest(text), Raw: true, Bytes: len(text)}
+	if hasExit && len(exitDec.LeakedScopes) > 0 {
+		rec.Refused = true
+		rec.Reason = exitDec.Reason
+		return "", rec
+	}
 	if inst.policy.Mode != PolicyModeEnforce {
 		rec.Plaintext = true
 		return text, rec
 	}
 	p := Payload{Text: text, Label: agentrun.Label{Level: agentrun.LevelOtherModel}}
 	rec.Level, rec.Label = uint8(p.Label.Level), p.Label
-	rec.Handle = HandlePrefix + inst.handle(p)
+	rec.Handle = HandlePrefix + inst.handle(p, ownerApp, ownerInstance)
 	return rec.Handle, rec
 }
 
@@ -341,19 +444,24 @@ func (inst *Service) handleWrite(msg *app.Msg) {
 	if derr != nil {
 		inst.log.Warn().Err(derr).Str("from", string(msg.Sender)).Msg("clipboardbroker: payload refused")
 		if msg.Reply != "" {
-			if err := buscodec.Reply(inst.busClient.Publish, msg.Reply, CopyRecord{Refused: true, Reason: "the payload does not decode: " + derr.Error()}); err != nil {
+			if err := inst.replyRecord(msg, CopyRecord{Refused: true, Reason: "the payload does not decode: " + derr.Error()}); err != nil {
 				inst.log.Error().Err(err).Msg("clipboardbroker: refusal publish failed")
 			}
 		}
 		return
 	}
 	inst.mu.Lock()
+	policy := inst.policy
+	inst.mu.Unlock()
+	exitDec, hasExit := inst.evaluateExit(policy, p, labelled)
+
+	inst.mu.Lock()
 	var text string
 	var rec CopyRecord
 	if labelled {
-		text, rec = inst.decide(p)
+		text, rec = inst.decide(p, msg.Sender, msg.SenderInstance, exitDec)
 	} else {
-		text, rec = inst.decideRaw(p.Text)
+		text, rec = inst.decideRaw(p.Text, msg.Sender, msg.SenderInstance, exitDec, hasExit)
 	}
 	rec.At, rec.From, rec.FromInstance = time.Now(), msg.Sender, msg.SenderInstance
 	inst.note(rec)
@@ -361,7 +469,7 @@ func (inst *Service) handleWrite(msg *app.Msg) {
 		inst.mu.Unlock()
 		inst.log.Warn().Str("from", string(msg.Sender)).Str("label", p.Label.String()).Str("source", p.Source).Str("reason", rec.Reason).Msg("clipboardbroker: copy refused")
 		if msg.Reply != "" {
-			if err := buscodec.Reply(inst.busClient.Publish, msg.Reply, rec); err != nil {
+			if err := inst.replyRecord(msg, rec); err != nil {
 				inst.log.Error().Err(err).Msg("clipboardbroker: refusal publish failed")
 			}
 		}
@@ -394,29 +502,50 @@ func (inst *Service) handleWrite(msg *app.Msg) {
 	if !labelled {
 		// Empty ack: the requester's Request returns (and is audited) on
 		// receipt; the payload carries no information beyond "received".
-		if err := inst.busClient.Publish(msg.Reply, nil); err != nil {
+		if err := inst.busClient.Reply(msg, nil); err != nil {
 			inst.log.Error().Err(err).Msg("clipboardbroker: ack publish failed")
 		}
 		return
 	}
-	if err := buscodec.Reply(inst.busClient.Publish, msg.Reply, rec); err != nil {
+	if err := inst.replyRecord(msg, rec); err != nil {
 		inst.log.Error().Err(err).Msg("clipboardbroker: ack publish failed")
 	}
 }
 
-// handleResolve answers a handle id with its payload, or nothing.
+func (inst *Service) replyRecord(msg *app.Msg, rec CopyRecord) (err error) {
+	b, err := buscodec.Encode(rec)
+	if err != nil {
+		return
+	}
+	return inst.busClient.Reply(msg, b)
+}
+
+// handleResolve answers a handle id with its labelled payload, or nothing.
+// Rejects unauthenticated senders (empty Sender) and audits every resolution.
 func (inst *Service) handleResolve(msg *app.Msg) {
 	if msg.Sender == ServiceAppId || msg.Reply == "" {
 		return
 	}
-	p, ok := inst.Resolve(string(msg.Payload))
+	if msg.Sender == "" {
+		inst.log.Warn().Uint64("instance", msg.SenderInstance).Msg("clipboardbroker: resolve refused for empty sender")
+		_ = inst.busClient.Reply(msg, nil)
+		return
+	}
+	id := string(msg.Payload)
+	p, ok := inst.Resolve(id)
 	var reply []byte
 	if ok {
 		if b, err := p.Encode(); err == nil {
 			reply = b
 		}
+		inst.log.Info().Str("from", string(msg.Sender)).Uint64("instance", msg.SenderInstance).
+			Str("handle", id).Str("label", p.Label.String()).Str("source", p.Source).
+			Msg("clipboardbroker: handle resolved")
+	} else {
+		inst.log.Warn().Str("from", string(msg.Sender)).Uint64("instance", msg.SenderInstance).
+			Str("handle", id).Msg("clipboardbroker: handle resolve miss")
 	}
-	if err := inst.busClient.Publish(msg.Reply, reply); err != nil {
+	if err := inst.busClient.Reply(msg, reply); err != nil {
 		inst.log.Error().Err(err).Msg("clipboardbroker: resolve reply failed")
 	}
 }

@@ -813,6 +813,9 @@ type CallContext struct {
 	// (ADR-0312 §SD4), as the dispatcher recorded it; 0 where it declared
 	// none. A wall takes the higher of this and what the sender declares.
 	Tier uint8
+	// Level is the effective dual-lattice integrity level of the task when the
+	// call was attested (0=person .. 4=other-model).
+	Level uint8
 	// Run is the run journal's tagged id the coordinator declared on the
 	// call, as the dispatcher recorded it; 0 where it declared none.
 	Run uint64

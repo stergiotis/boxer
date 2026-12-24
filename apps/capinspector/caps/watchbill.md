@@ -25,7 +25,7 @@ An app inside the runtime declares the client set and drives the queue
 through the typed client:
 
 ```go
-Caps: append(watchbill.ClientCaps(), task.ObserverCaps()...),
+Caps: append(watchbill.ClientCapsFor("tender."), task.ObserverCaps()...),
 
 func (inst *App) Mount(ctx app.MountContextI) error {
     inst.queue = watchbill.NewClient(ctx.Bus())

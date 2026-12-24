@@ -65,7 +65,7 @@ its bus client. Nothing else is owed: the worker rings its own doorbell and
 attributes the job to the sender.
 
 ```go
-Caps: append(watchbill.ClientCaps(), task.ObserverCaps()...),
+Caps: append(watchbill.ClientCapsFor("tender."), task.ObserverCaps()...),
 ```
 
 ```go

@@ -49,8 +49,9 @@ func ParseDocSource(bookID string, path string, src []byte, topics []app.TopicT)
 		}
 	}
 	r := reader{bookID: bookID, path: path, meta: meta}
-	m := chat.BaseManifest()
-	m.Id, m.Display, m.Title, m.Summary = app.AppIdT(idPrefix+def.Slug), def.Title, def.Title, def.Summary
+	chatletId := app.AppIdT(idPrefix + def.Slug)
+	m := chat.BaseManifestFor(chatletId)
+	m.Id, m.Display, m.Title, m.Summary = chatletId, def.Title, def.Title, def.Summary
 	m.Kind = app.KindChatlet
 	// The chat's grade is the chat's: a document promises what its prompt
 	// and its permissions do, which nobody has graded (ADR-0375 §SD6).

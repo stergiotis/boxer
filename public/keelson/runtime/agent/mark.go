@@ -123,6 +123,12 @@ func markCheck(t *task, req wireMark) (out opwire.Outcome) {
 	if len(req.Anchors) == 0 {
 		return phaseOutcome(opwire.PhaseRefused, "a mark names at least one target")
 	}
+	if why := t.ceiling.refuseEffect(app.OperationEffectView); why != "" {
+		return phaseOutcome(opwire.PhaseRefused, why)
+	}
+	if why := t.ceiling.refuseMode(ModeSuggest); why != "" {
+		return phaseOutcome(opwire.PhaseRefused, why)
+	}
 	for _, a := range req.Anchors {
 		if a.Viewport {
 			switch {

@@ -62,7 +62,7 @@ func newFixture(t *testing.T) (f *fixture) {
 	require.NoError(t, err)
 	require.NoError(t, w.Start(context.Background()))
 	t.Cleanup(w.Stop)
-	f.consumer = wb.NewClient(bus.NewClient("apps/consumer", wb.ClientCaps()))
+	f.consumer = wb.NewClient(bus.NewClient("apps/consumer", wb.ClientCapsFor("mgr.")))
 	// The tables answer empty: the fixture is about the verbs, and a
 	// window that reads nothing must still refresh clean.
 	stubTables(t, bus, func(table string, _ string) any {

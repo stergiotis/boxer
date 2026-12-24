@@ -60,20 +60,24 @@ func NewService(inst *inprocbus.Inst, log zerolog.Logger, store StoreI) (s *Serv
 		return
 	}
 	s = &Service{store: store, log: log.With().Str("app", string(ServiceAppId)).Logger()}
-	s.busClient = inst.NewClient(ServiceAppId, ServiceCaps())
+	s.busClient = inst.NewServiceClient(ServiceAppId, nil, SubjectAll)
 	s.unsub, err = s.busClient.Subscribe(SubjectAll, s.handleRequest)
 	if err != nil {
+		_ = s.busClient.Close()
 		err = eb.Build().Str("subject", SubjectAll).Errorf("appstate: subscribe: %w", err)
 		return
 	}
 	return
 }
 
-// Close releases the subscription. Safe to call more than once.
+// Close releases the subscription and bus client. Safe to call more than once.
 func (inst *Service) Close() {
 	if inst.unsub != nil {
 		inst.unsub()
 		inst.unsub = nil
+	}
+	if inst.busClient != nil {
+		_ = inst.busClient.Close()
 	}
 }
 
@@ -85,19 +89,19 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	op := strings.TrimPrefix(msg.Subject, SubjectPrefix)
 	req, err := buscodec.Decode[appstaterequest.AppStateRequest](msg.Payload)
 	if err != nil {
-		inst.refuse(msg.Reply, "appstate: malformed request: "+err.Error())
+		inst.refuse(msg, "appstate: malformed request: "+err.Error())
 		return
 	}
 	if req.Op != "" && req.Op != op {
-		inst.refuse(msg.Reply, "appstate: op in subject ("+op+") and payload ("+req.Op+") disagree")
+		inst.refuse(msg, "appstate: op in subject ("+op+") and payload ("+req.Op+") disagree")
 		return
 	}
 	if inst.store == nil {
-		inst.refuse(msg.Reply, "appstate: no durable state store in this process — nothing another run could see is stored here")
+		inst.refuse(msg, "appstate: no durable state store in this process — nothing another run could see is stored here")
 		return
 	}
 	if req.AppId == "" {
-		inst.refuse(msg.Reply, "appstate: the request names no app")
+		inst.refuse(msg, "appstate: the request names no app")
 		return
 	}
 	var reply appstatereply.AppStateReply
@@ -107,7 +111,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	case appstaterequest.OpForget:
 		reply = inst.opForget(msg.Context(), app.AppIdT(req.AppId))
 	default:
-		inst.refuse(msg.Reply, "appstate: unknown op: "+op)
+		inst.refuse(msg, "appstate: unknown op: "+op)
 		return
 	}
 	lg := inst.log.Info()
@@ -117,7 +121,7 @@ func (inst *Service) handleRequest(msg *app.Msg) {
 	lg.Str("op", op).Str("sender", string(msg.Sender)).Str("appId", req.AppId).
 		Str("kind", req.Kind).Str("key", req.Key).Bool("ok", reply.Ok).Str("reason", reply.Reason).
 		Msg("appstate: request")
-	inst.reply(msg.Reply, reply)
+	inst.reply(msg, reply)
 }
 
 // opDelete clears one entry. It is named as keelson('app_state') shows it:
@@ -254,12 +258,17 @@ func refusalOf(reason string) appstatereply.AppStateReply {
 	return appstatereply.AppStateReply{At: time.Now().UTC(), Reason: reason}
 }
 
-func (inst *Service) refuse(replySubject string, reason string) {
-	inst.reply(replySubject, refusalOf(reason))
+func (inst *Service) refuse(msg *app.Msg, reason string) {
+	inst.reply(msg, refusalOf(reason))
 }
 
-func (inst *Service) reply(replySubject string, r appstatereply.AppStateReply) {
-	if err := buscodec.Reply(inst.busClient.Publish, replySubject, r); err != nil {
-		inst.log.Warn().Err(err).Str("reply", replySubject).Msg("appstate: publish reply")
+func (inst *Service) reply(msg *app.Msg, r appstatereply.AppStateReply) {
+	b, err := buscodec.Encode(r)
+	if err != nil {
+		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("appstate: encode reply")
+		return
+	}
+	if err = inst.busClient.Reply(msg, b); err != nil {
+		inst.log.Warn().Err(err).Str("reply", msg.Reply).Msg("appstate: publish reply")
 	}
 }
