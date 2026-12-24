@@ -1,8 +1,8 @@
 // Package colormap maps a stream of float32 samples to packed RGBA
 // (0xRRGGBBAA) u32 colors, with NaN/Inf and out-of-range substitution
 // (matplotlib set_bad / set_under / set_over style), intensity scaling
-// (linear, log10, or dB-from-linear-power), and linearly-interpolated
-// palette lookup.
+// (linear, log10, dB-from-linear-power, sqrt, or symlog), and
+// linearly-interpolated palette lookup.
 //
 // See doc/adr/0009-imzero2-scrolling-texture-widget.md SD1, SD5, SD6 for
 // why the colormap lives in Go and not Rust. The package is widget-neutral:
@@ -74,8 +74,6 @@ type Config struct {
 	// UnderflowColor / OverflowColor.
 	DataMin float64
 	DataMax float64
-	// Scale selects Linear / Log / Db / Sqrt / SymLog behaviour (see ScaleE docs).
-	Scale ScaleE
 	// LinThresh sets the linear core half-width for ScaleSymLogE. Non-positive
 	// values default to 1.0 (see EffectiveLinThresh). Ignored by other scales.
 	LinThresh float64
@@ -88,6 +86,8 @@ type Config struct {
 	// OverflowColor substitutes samples strictly above DataMax.
 	// Default transparent.
 	OverflowColor color.NRGBA
+	// Scale selects Linear / Log / Db / Sqrt / SymLog behaviour (see ScaleE docs).
+	Scale ScaleE
 }
 
 // NewConfig constructs a Config with a linear scale, the given palette
@@ -127,8 +127,8 @@ func (inst *Config) EffectiveLinThresh() float64 {
 
 // Normalize returns the 0..1 palette position for value under the configured
 // scale, clamped to [0, 1] — the single-value form of the per-scale math in Map.
-// Domain-invalid values (non-positive under Log/Db, negative under Sqrt) and
-// degenerate ranges return 0.
+// Domain-invalid values (non-positive under Log/Db, negative under Sqrt),
+// NaN, and degenerate ranges return 0.
 func (inst *Config) Normalize(value float64) (t float64) {
 	switch inst.Scale {
 	case ScaleLogE:
@@ -175,7 +175,7 @@ func (inst *Config) Normalize(value float64) (t float64) {
 		}
 		t = (value - inst.DataMin) / span
 	}
-	if t < 0 {
+	if !(t > 0) {
 		t = 0
 	}
 	if t > 1 {
@@ -376,7 +376,11 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 		if !(tSpan > 0) {
 			panic("colormap: Scale=SymLog requires DataMax > DataMin")
 		}
-		invSpan := 1.0 / tSpan
+		invLt := 1.0 / lt
+		aMin := tMin * invLt
+		aSpan := tSpan * invLt
+		invASpan := 1.0 / aSpan
+		fastScale := !math.IsInf(invLt, 0) && !math.IsInf(aMin, 0) && !math.IsInf(invASpan, 0) && invASpan > 0
 		for i, v := range src {
 			f := float64(v)
 			switch {
@@ -390,7 +394,16 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 				stats.Overflow++
 				dst[i] = overRGBA
 			default:
-				t := (finddivisions.SymLogForward(f, lt) - tMin) * invSpan
+				var t float64
+				if fastScale {
+					if q := f * invLt; !math.IsInf(q, 0) && (q != 0 || f == 0) {
+						t = (math.Asinh(q) - aMin) * invASpan
+					} else {
+						t = (finddivisions.SymLogForward(f, lt) - tMin) / tSpan
+					}
+				} else {
+					t = (finddivisions.SymLogForward(f, lt) - tMin) / tSpan
+				}
 				dst[i] = paletteLerp(inst.Palette, t)
 			}
 		}

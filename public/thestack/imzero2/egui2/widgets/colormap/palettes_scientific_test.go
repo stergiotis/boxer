@@ -154,3 +154,58 @@ func TestMapAndNormalizeSymLogScale(t *testing.T) {
 	require.Equal(t, cfg.Palette[0], dst[1])
 	require.Equal(t, cfg.Palette[len(cfg.Palette)-1], dst[3])
 }
+
+func TestNormalizeNaNAllScalesAndSymLogConsistency(t *testing.T) {
+	pal := FromDiverging(styletokens.DivergingVik)
+	for _, tc := range []struct {
+		name  string
+		scale ScaleE
+		lo    float64
+		hi    float64
+	}{
+		{"linear", ScaleLinearE, -10, 10},
+		{"log", ScaleLogE, 1, 1000},
+		{"db", ScaleDbE, -80, 0},
+		{"sqrt", ScaleSqrtE, 0, 100},
+		{"symlog", ScaleSymLogE, -1e4, 1e4},
+	} {
+		cfg := NewConfig(pal, tc.lo, tc.hi)
+		cfg.Scale = tc.scale
+		got := cfg.Normalize(math.NaN())
+		require.False(t, math.IsNaN(got), "%s: Normalize(NaN) must not return NaN", tc.name)
+		require.Equal(t, 0.0, got, "%s: Normalize(NaN) must return 0", tc.name)
+	}
+
+	// Verify hoisted Map fast path matches scalar At across normal and extreme LinThresh.
+	for _, lt := range []float64{1.0, 0.01, 1e-30, 1e-320} {
+		cfg := NewConfig(pal, -1e4, 1e4)
+		cfg.Scale = ScaleSymLogE
+		cfg.LinThresh = lt
+		src := []float32{-1e4, -500, -1, 0, 1, 500, 1e4}
+		dst := make([]uint32, len(src))
+		stats := cfg.Map(src, dst)
+		require.Equal(t, ColumnStats{}, stats, "lt=%v", lt)
+		for i, v := range src {
+			require.Equal(t, cfg.At(float64(v)), dst[i], "lt=%v sample %v", lt, v)
+		}
+	}
+}
+
+func BenchmarkColormapMapSymLog(b *testing.B) {
+	const n = 256 * 256
+	src := make([]float32, n)
+	for i := range n {
+		// Sweep symmetrically across [-1e4, 1e4].
+		t := float64(i)/float64(n-1)*2.0 - 1.0
+		src[i] = float32(t * 1e4)
+	}
+	dst := make([]uint32, n)
+	cfg := NewConfig(FromDiverging(styletokens.DivergingVik), -1e4, 1e4)
+	cfg.Scale = ScaleSymLogE
+	cfg.LinThresh = 1.0
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		cfg.Map(src, dst)
+	}
+}
