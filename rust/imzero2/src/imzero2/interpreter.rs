@@ -11642,6 +11642,9 @@ egui::Window::new(label).id(i);
                 let format = egui::TextFormat {
                     font_id: egui::FontSelection::Default.resolve(style),
                     color: style.visuals.text_color(),
+                    // As the styled runs are: a job mixing the two in a row
+                    // taller than its text keeps one baseline.
+                    valign: egui::Align::Center,
                     ..Default::default()
                 };
                 lj.append(&s, 0.0, format);
