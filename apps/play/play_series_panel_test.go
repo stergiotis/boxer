@@ -279,6 +279,37 @@ func TestEnvelopeKeepsEndpoints(t *testing.T) {
 	}
 }
 
+func TestEnvelopePreservesNaNGapsAndAvoidsOffScreenSpikeLeak(t *testing.T) {
+	const n = 2000
+	ts := make([]float64, n)
+	vs := make([]float64, n)
+	for i := range n {
+		ts[i] = float64(i)
+		vs[i] = 10.0
+	}
+	// Off-screen spike well left of [500, 1500] and well right of [500, 1500].
+	vs[100] = 1e6
+	vs[1900] = -1e6
+	// Interior NaN gap inside a dense bucket.
+	vs[1000] = math.NaN()
+
+	outT, outV := envelopeDecimate(ts, vs, 500, 1500, 50)
+	sawNaN := false
+	for i := range outT {
+		if math.IsNaN(outV[i]) {
+			sawNaN = true
+			continue
+		}
+		// Off-screen spikes at t=100 and t=1900 must never enter the output.
+		require.NotEqual(t, 1e6, outV[i], "left off-screen spike leaked at t=%v", outT[i])
+		require.NotEqual(t, -1e6, outV[i], "right off-screen spike leaked at t=%v", outT[i])
+	}
+	require.True(t, sawNaN, "interior NaN gap must be preserved as a polyline break")
+	// Endpoints still preserved for FitNext and trendsmooth seam.
+	require.Equal(t, ts[0], outT[0])
+	require.Equal(t, ts[n-1], outT[len(outT)-1])
+}
+
 // Segmentation is the "never fill" commitment made concrete: a line breaks at
 // a null value AND at a grid gap, so nothing is drawn across time that
 // carries no samples.

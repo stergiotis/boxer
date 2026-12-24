@@ -54,7 +54,12 @@ func TestSampleAtNormalized(t *testing.T) {
 	logCm.Scale = colormap.ScaleLogE
 	db := colormap.NewConfig(palette, -80, 0)
 	db.Scale = colormap.ScaleDbE
-	for _, cm := range []*colormap.Config{lin, logCm, db} {
+	sq := colormap.NewConfig(palette, 0, 100)
+	sq.Scale = colormap.ScaleSqrtE
+	sym := colormap.NewConfig(palette, -1000, 1000)
+	sym.Scale = colormap.ScaleSymLogE
+	sym.LinThresh = 1.0
+	for _, cm := range []*colormap.Config{lin, logCm, db, sq, sym} {
 		for _, frac := range []float64{0, 0.25, 0.5, 0.75, 1} {
 			if got := cm.Normalize(sampleAtNormalized(cm, frac)); math.Abs(got-frac) > 1e-9 {
 				t.Errorf("scale %d: Normalize(sampleAtNormalized(%v)) = %v", cm.Scale, frac, got)
@@ -64,6 +69,34 @@ func TestSampleAtNormalized(t *testing.T) {
 	if got := sampleAtNormalized(logCm, 0.5); math.Abs(got-1000) > 1e-6 {
 		t.Errorf("log midpoint: got %v want 1000", got)
 	}
+	if got := sampleAtNormalized(sq, 0.5); math.Abs(got-25) > 1e-9 {
+		t.Errorf("sqrt midpoint: got %v want 25", got)
+	}
+	if got := sampleAtNormalized(sym, 0.5); math.Abs(got) > 1e-9 {
+		t.Errorf("symlog midpoint: got %v want 0", got)
+	}
+}
+
+func TestSqrtAndSymLogTicks(t *testing.T) {
+	pal := colormap.FromSequential(styletokens.SequentialBatlow)
+	sq := colormap.NewConfig(pal, 0, 100)
+	sq.Scale = colormap.ScaleSqrtE
+	cs := New(c.NewWidgetIdStack(), "sq", sq, Options{Width: 400, Height: 42})
+	ax := cs.ensureAxis(0, 100, 400)
+	require.GreaterOrEqual(t, len(ax.TickValues), 3)
+	require.Equal(t, len(ax.TickValues), len(ax.TickLabels))
+	for _, v := range ax.TickValues {
+		require.GreaterOrEqual(t, v, 0.0)
+		require.LessOrEqual(t, v, 100.0)
+	}
+
+	// Switch the same ColorScale's Config to SymLog and verify cache invalidation.
+	sq.Scale = colormap.ScaleSymLogE
+	sq.DataMin, sq.DataMax, sq.LinThresh = -1e4, 1e4, 1.0
+	axSym := cs.ensureAxis(-1e4, 1e4, 400)
+	require.Contains(t, axSym.TickValues, 0.0)
+	require.GreaterOrEqual(t, len(axSym.TickValues), 5)
+	require.Equal(t, len(axSym.TickValues), len(axSym.TickLabels))
 }
 
 // Every tick lies inside the range, whichever search placed it, and the

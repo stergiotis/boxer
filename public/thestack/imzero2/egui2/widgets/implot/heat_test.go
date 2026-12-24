@@ -73,9 +73,24 @@ func TestHeatSignature_CoversWhatThePixelsDependOn(t *testing.T) {
 		return heatFrame{values: values, rows: rows, cols: cols, cm: colormap.NewConfig([]uint32{0x000000ff, 0xffffffff}, 1, 5000)}
 	}
 	ref := base()
-	want := ref.signature(rows * cols)
-	if same := base(); same.signature(rows*cols) != want {
+	want := ref.signature(rows*cols, false, false)
+	if same := base(); same.signature(rows*cols, false, false) != want {
 		t.Fatal("equal declarations differ in signature")
+	}
+	if ref.signature(rows*cols, true, false) == want {
+		t.Error("invertX: the signature did not change")
+	}
+	if ref.signature(rows*cols, false, true) == want {
+		t.Error("invertY: the signature did not change")
+	}
+	symBase := base()
+	symBase.cm.Scale = colormap.ScaleSymLogE
+	symBase.cm.LinThresh = 1
+	symOther := base()
+	symOther.cm.Scale = colormap.ScaleSymLogE
+	symOther.cm.LinThresh = 10
+	if symBase.signature(rows*cols, false, false) == symOther.signature(rows*cols, false, false) {
+		t.Error("symlog linthresh: the signature did not change")
 	}
 	for name, change := range map[string]func(h *heatFrame){
 		"scale":     func(h *heatFrame) { h.cm.Scale = colormap.ScaleLogE },
@@ -98,7 +113,7 @@ func TestHeatSignature_CoversWhatThePixelsDependOn(t *testing.T) {
 	} {
 		h := base()
 		change(&h)
-		if h.signature(rows*cols) == want {
+		if h.signature(rows*cols, false, false) == want {
 			t.Errorf("%s: the signature did not change", name)
 		}
 	}

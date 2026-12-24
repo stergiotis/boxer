@@ -80,32 +80,33 @@ func (p *Plot) Text(x float64, y float64, colHex uint32, text string) *Plot {
 func (p *Plot) emitBoxes(s *seriesFrame, tr transform) {
 	b := s.boxes
 	for i := range b.args {
-		if math.IsNaN(b.args[i]) || math.IsNaN(b.q1s[i]) || math.IsNaN(b.q3s[i]) {
+		if !tr.validX(b.args[i]) || !tr.validY(b.q1s[i]) || !tr.validY(b.q3s[i]) || !isFinite(b.widths[i]) {
 			continue
 		}
 		hw := b.widths[i] / 2
 		x0, x1 := tr.pxX(b.args[i]-hw), tr.pxX(b.args[i]+hw)
-		yLo, yHi := tr.pxY(b.q1s[i]), tr.pxY(b.q3s[i])
-		if yHi > yLo {
-			yLo, yHi = yHi, yLo
+		if x1 < x0 {
+			x0, x1 = x1, x0
 		}
-		c.PaintRectFilled(x0, yHi, x1, yLo, 0, color.Hex(b.fills[i])).Send()
+		yq1, yq3 := tr.pxY(b.q1s[i]), tr.pxY(b.q3s[i])
+		yMin, yMax := min(yq1, yq3), max(yq1, yq3)
+		c.PaintRectFilled(x0, yMin, x1, yMax, 0, color.Hex(b.fills[i])).Send()
 		if b.strokeW > 0 {
-			c.PaintRectStroke(x0, yHi, x1, yLo, 0, color.Hex(b.strokeHex), b.strokeW).Send()
+			c.PaintRectStroke(x0, yMin, x1, yMax, 0, color.Hex(b.strokeHex), b.strokeW).Send()
 		}
-		if !math.IsNaN(b.medians[i]) {
+		if tr.validY(b.medians[i]) {
 			ym := tr.pxY(b.medians[i])
 			c.PaintLine(x0, ym, x1, ym, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
 		}
 		cx := tr.pxX(b.args[i])
-		if !math.IsNaN(b.wmaxs[i]) && b.wmaxs[i] > b.q3s[i] {
+		if tr.validY(b.wmaxs[i]) && b.wmaxs[i] > b.q3s[i] {
 			yw := tr.pxY(b.wmaxs[i])
-			c.PaintLine(cx, yHi, cx, yw, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
+			c.PaintLine(cx, yq3, cx, yw, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
 			c.PaintLine(x0, yw, x1, yw, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
 		}
-		if !math.IsNaN(b.wmins[i]) && b.wmins[i] < b.q1s[i] {
+		if tr.validY(b.wmins[i]) && b.wmins[i] < b.q1s[i] {
 			yw := tr.pxY(b.wmins[i])
-			c.PaintLine(cx, yLo, cx, yw, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
+			c.PaintLine(cx, yq1, cx, yw, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
 			c.PaintLine(x0, yw, x1, yw, color.Hex(b.strokeHex), max(b.strokeW, 1.0)).Send()
 		}
 	}
@@ -114,6 +115,9 @@ func (p *Plot) emitBoxes(s *seriesFrame, tr transform) {
 // emitText renders one inlay text declaration, centered at its point.
 func (p *Plot) emitText(s *seriesFrame, tr transform) {
 	t := s.txt
+	if !tr.validPoint(t.x, t.y) {
+		return
+	}
 	c.PaintText(tr.pxX(t.x), tr.pxY(t.y), 1, 1, t.text, tickFontSize,
 		color.Hex(t.colHex)).Monospace().Send()
 }

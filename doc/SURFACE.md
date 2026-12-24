@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 233 |
+| [Unclassified](#unclassified) | 235 |
 
 ## Stable
 
@@ -981,8 +981,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 ### math
 
+- `public/math/numerical/density2d` — Package density2d implements viewport-adaptive 2D spatial aggregation and perceptually equalized rasterization to eliminate overplotting on large scatter datasets.
 - `public/math/numerical/entropy` — Package entropy provides numerically stable Shannon entropy computation.
 - `public/math/numerical/finddivisions` — Package finddivisions computes numeric axis tick positions and unified label notations for linear and logarithmic scales.
+- `public/math/numerical/resample` — Package resample provides visual-accuracy-preserving 1D line resampling algorithms for high-volume interactive plotting.
 
 ### net
 

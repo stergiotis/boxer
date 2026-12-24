@@ -12,6 +12,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/resample"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
@@ -556,68 +557,51 @@ func buildSeriesSegments(valid []bool, breaks []int) (segs []seriesSegment) {
 // outside it collapse into one bucket per side, so the line still enters and
 // leaves the viewport at the right slope.
 func envelopeDecimate(t []float64, v []float64, xMin float64, xMax float64, widthPx int) (outT []float64, outV []float64) {
-	span := xMax - xMin
-	if widthPx < 1 || !(span > 0) || len(t) <= 2*widthPx {
+	n := min(len(t), len(v))
+	if widthPx < 1 || !(xMax > xMin) || n <= 2*widthPx {
 		return t, v
 	}
-	outT = make([]float64, 0, 2*widthPx+4)
-	outV = make([]float64, 0, 2*widthPx+4)
-	bucketOf := func(x float64) (b int) {
-		switch {
-		case x < xMin:
-			return -1
-		case x >= xMax:
-			return widthPx
-		}
-		b = int((x - xMin) / span * float64(widthPx))
-		if b >= widthPx {
-			b = widthPx - 1
-		}
-		return
+	resT, resV, stats := resample.M4(t[:n], v[:n], resample.M4Options{
+		ViewMin:   xMin,
+		ViewMax:   xMax,
+		WidthPx:   widthPx,
+		MinPoints: 2 * widthPx,
+	}, nil, nil)
+	if !stats.Resampled {
+		return t, v
 	}
-	// Per bucket: the extremes and the times they occur at. Emitting them in
-	// time order (rather than always min-then-max) is what keeps a rising run
-	// rising instead of sawtoothing at pixel scale.
-	var (
-		cur           = bucketOf(t[0])
-		lo, hi        = v[0], v[0]
-		tLo, tHi      = t[0], t[0]
-		tFirst, tLast = t[0], t[0]
-		vFirst, vLast = v[0], v[0]
-		flush         func()
-	)
-	flush = func() {
-		type pt struct{ x, y float64 }
-		pts := []pt{{tFirst, vFirst}, {tLo, lo}, {tHi, hi}, {tLast, vLast}}
-		sort.SliceStable(pts, func(i, j int) bool { return pts[i].x < pts[j].x })
-		for i, p := range pts {
-			// The four candidates collapse to 1–4 distinct samples; drop the
-			// repeats so a flat bucket costs one point, not four.
-			if i > 0 && p.x == pts[i-1].x && p.y == pts[i-1].y {
-				continue
-			}
-			outT = append(outT, p.x)
-			outV = append(outV, p.y)
-		}
+	// Preserve finite run endpoints outside the viewport so FitNext and the
+	// trendsmooth Settled/Edge seam stay exact without pulling off-screen
+	// spikes across the viewport boundary (M4 already emitted the exact
+	// single entering/exiting neighbor next to [xMin, xMax]).
+	prependStart := !math.IsNaN(t[0]) && !math.IsInf(t[0], 0) && !math.IsNaN(v[0]) && !math.IsInf(v[0], 0) &&
+		(len(resT) == 0 || (!math.IsNaN(resT[0]) && resT[0] > t[0]))
+	appendEnd := !math.IsNaN(t[n-1]) && !math.IsInf(t[n-1], 0) && !math.IsNaN(v[n-1]) && !math.IsInf(v[n-1], 0) &&
+		(len(resT) == 0 || (!math.IsNaN(resT[len(resT)-1]) && resT[len(resT)-1] < t[n-1])) &&
+		(!prependStart || len(resT) > 0 || t[n-1] > t[0])
+	if !prependStart && !appendEnd {
+		return resT, resV
 	}
-	for i := range t {
-		b := bucketOf(t[i])
-		if b != cur {
-			flush()
-			cur = b
-			lo, hi, tLo, tHi = v[i], v[i], t[i], t[i]
-			tFirst, vFirst = t[i], v[i]
-		}
-		if v[i] < lo {
-			lo, tLo = v[i], t[i]
-		}
-		if v[i] > hi {
-			hi, tHi = v[i], t[i]
-		}
-		tLast, vLast = t[i], v[i]
+	extra := 0
+	if prependStart {
+		extra++
 	}
-	flush()
-	return
+	if appendEnd {
+		extra++
+	}
+	outT = make([]float64, 0, len(resT)+extra)
+	outV = make([]float64, 0, len(resV)+extra)
+	if prependStart {
+		outT = append(outT, t[0])
+		outV = append(outV, v[0])
+	}
+	outT = append(outT, resT...)
+	outV = append(outV, resV...)
+	if appendEnd {
+		outT = append(outT, t[n-1])
+		outV = append(outV, v[n-1])
+	}
+	return outT, outV
 }
 
 // render folds the result (cached), draws the status line, the grid finding
@@ -814,6 +798,9 @@ func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit S
 	for p := range implot.Scoped(inst.ids, "##play-series", w, h) {
 		inst.wheel.apply(p)
 		p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
+		if !inst.decimate {
+			p.SetupLineResampling(implot.ResampleModeOff)
+		}
 		if len(inst.scores.t) > 0 {
 			// Linked only when a score plot is below to link WITH: an
 			// unlinked single plot must keep its own autofit.

@@ -25,6 +25,7 @@ const (
 	kindText
 	kindCustom
 	kindBarsH
+	kindDensity
 )
 
 // MarkerE selects a scatter glyph; the numbering is the paintMarkers wire
@@ -104,7 +105,7 @@ func (p *Plot) addBars(s seriesFrame) {
 	half := s.width / 2
 	n := min(len(s.xs), len(s.ys))
 	for i := range n {
-		if !math.IsNaN(pos[i]) {
+		if isFinite(pos[i]) {
 			fitPos(pos[i] - half)
 			fitPos(pos[i] + half)
 		}
@@ -194,9 +195,9 @@ func (p *Plot) ErrorBarsH(label string, xs []float64, ys []float64, neg []float6
 }
 
 // whiskerMissing reports an error bar that is not drawn: one whose point or
-// whose extent is NaN.
+// whose extent is NaN or ±Inf.
 func whiskerMissing(x float64, y float64, neg float64, pos float64) bool {
-	return math.IsNaN(x) || math.IsNaN(y) || math.IsNaN(neg) || math.IsNaN(pos)
+	return !isFinite(x) || !isFinite(y) || !isFinite(neg) || !isFinite(pos)
 }
 
 // ShadedBetween declares a filled region between two curves sharing xs —
@@ -209,7 +210,7 @@ func (p *Plot) ShadedBetween(label string, xs []float64, ys1 []float64, ys2 []fl
 	if !p.st.hidden[label] {
 		n := min(len(xs), len(ys2))
 		for i := range n {
-			if !math.IsNaN(xs[i]) && !math.IsNaN(ys2[i]) {
+			if isFinite(xs[i]) && isFinite(ys2[i]) {
 				p.fitY(ys2[i])
 			}
 		}
@@ -244,21 +245,21 @@ func (p *Plot) Digital(label string, xs []float64, ys []float64) *Plot {
 
 // digitalRuns walks (xs, ys) pairwise and emits one run per stretch of
 // equal y: emit(x0, x1, v) covers x0..x1 at value v, ending at the next
-// transition sample. NaN in either coordinate ends the current run before
-// it and starts fresh past it, like the upstream digital renderer.
+// transition sample. Non-finite samples (NaN/±Inf) in either coordinate end
+// the current run before them and start fresh past them.
 func digitalRuns(xs []float64, ys []float64, emit func(x0 float64, x1 float64, v float64)) {
 	n := min(len(xs), len(ys))
 	i := 0
 	for i < n {
-		if math.IsNaN(xs[i]) || math.IsNaN(ys[i]) {
+		if !isFinite(xs[i]) || !isFinite(ys[i]) {
 			i++
 			continue
 		}
 		j := i + 1
-		for j < n && !math.IsNaN(xs[j]) && !math.IsNaN(ys[j]) && ys[j] == ys[i] {
+		for j < n && isFinite(xs[j]) && isFinite(ys[j]) && ys[j] == ys[i] {
 			j++
 		}
-		if j < n && !math.IsNaN(xs[j]) && !math.IsNaN(ys[j]) {
+		if j < n && isFinite(xs[j]) && isFinite(ys[j]) {
 			emit(xs[i], xs[j], ys[i])
 		} else if j-1 > i {
 			emit(xs[i], xs[j-1], ys[i])
@@ -285,14 +286,14 @@ func (p *Plot) addSeries(s seriesFrame, fitXs bool, fitYs bool) {
 		}
 		if fitXs {
 			for i := 0; i < n && i < len(s.xs); i++ {
-				if !math.IsNaN(s.xs[i]) {
+				if isFinite(s.xs[i]) {
 					p.fitX(s.xs[i])
 				}
 			}
 		}
 		if fitYs {
 			for i := 0; i < n && i < len(s.ys); i++ {
-				if !math.IsNaN(s.ys[i]) {
+				if isFinite(s.ys[i]) {
 					p.fitY(s.ys[i])
 				}
 			}
@@ -301,10 +302,10 @@ func (p *Plot) addSeries(s seriesFrame, fitXs bool, fitYs bool) {
 	p.series = append(p.series, s)
 }
 
-// fitX widens the x auto-fit to v. A value that is not finite is no place on
-// an axis, and one of them would take the whole fit with it.
+// fitX widens the x auto-fit to v. Non-finite values (and non-positive values
+// when the x axis is ScaleLog10) have no position on the axis and are ignored.
 func (p *Plot) fitX(v float64) {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+	if !isFinite(v) || (p.st != nil && p.st.x.scale == ScaleLog10 && v <= 0) {
 		return
 	}
 	p.dataXMin = math.Min(p.dataXMin, v)
@@ -314,7 +315,7 @@ func (p *Plot) fitX(v float64) {
 
 // fitY is fitX for the y axis.
 func (p *Plot) fitY(v float64) {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+	if !isFinite(v) || (p.st != nil && p.st.y.scale == ScaleLog10 && v <= 0) {
 		return
 	}
 	p.dataYMin = math.Min(p.dataYMin, v)

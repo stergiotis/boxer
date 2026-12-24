@@ -144,8 +144,15 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 	// The scales' kinds are not in the transform's numbers; what each makes
 	// of a constant is.
 	view := [10]float64{tr.txmin, tr.tymin, tr.sx, tr.sy, tr.px0, tr.py0, tr.plotW, tr.plotH, apply(tr.fwdX, 2), apply(tr.fwdY, 2)}
+	var invertMask uint8
+	if tr.invertX {
+		invertMask |= 1
+	}
+	if tr.invertY {
+		invertMask |= 2
+	}
 	hand := st.movedByHand || st.dragging || st.gestures.wheelActive()
-	if st.calloutValid && sig == st.calloutSig && view == st.calloutView {
+	if st.calloutValid && sig == st.calloutSig && view == st.calloutView && invertMask == st.calloutInvert {
 		if hand {
 			return l.Placements()
 		}
@@ -154,17 +161,17 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 			return l.Placements()
 		}
 	}
-	fresh := !st.calloutValid || sig != st.calloutSig ||
+	fresh := !st.calloutValid || sig != st.calloutSig || invertMask != st.calloutInvert ||
 		scaleJumped(st.calloutView[2], tr.sx) || scaleJumped(st.calloutView[3], tr.sy) ||
 		(view != st.calloutView && !st.movedByHand)
-	st.calloutSig, st.calloutView, st.calloutValid, st.calloutSettled = sig, view, true, !hand
+	st.calloutSig, st.calloutView, st.calloutInvert, st.calloutValid, st.calloutSettled = sig, view, invertMask, true, !hand
 
 	// Any constant of the data serves as the pan-invariant reference; the
 	// first labelled point is one the transform is known to be finite at.
 	refX, refY := areaX, areaY
 	for _, f := range p.pointLabels {
 		if n := min(len(f.xs), len(f.ys), len(f.texts)); n > 0 {
-			if !math.IsNaN(f.xs[0]) && !math.IsNaN(f.ys[0]) {
+			if tr.validPoint(f.xs[0], f.ys[0]) {
 				refX, refY = tr.pxX(f.xs[0]), tr.pxY(f.ys[0])
 			}
 			break

@@ -60,7 +60,7 @@ type ChartReading struct {
 	Lanes   []ChartLaneReading `json:",omitzero" desc:"the series of a lanes chart, at most 24"`
 	Grid    *ChartGridReading  `json:",omitzero" desc:"the heatmap of a grid chart"`
 	Marks   []string           `json:",omitzero" desc:"the marks this chart offers; the first is its default"`
-	Mark    string             `desc:"the mark drawn: bar, stacked, line, scatter, heatmap or range"`
+	Mark    string             `desc:"the mark drawn: bar, stacked, line, scatter, density, heatmap or range"`
 	// MarkPicked separates a picked mark from the default that follows the
 	// data.
 	MarkPicked bool `desc:"true when the person or set_chart_options picked the mark; otherwise it follows the data"`
@@ -81,7 +81,7 @@ type ChartReading struct {
 // SetChartOptionsArgs is set_chart_options' argument; a field left out
 // keeps the person's setting.
 type SetChartOptionsArgs struct {
-	Mark       *string `json:",omitzero" desc:"bar, stacked, line, scatter, heatmap or range; one get_chart lists in marks"`
+	Mark       *string `json:",omitzero" desc:"bar, stacked, line, scatter, density, heatmap or range; one get_chart lists in marks"`
 	Horizontal *bool   `json:",omitzero" desc:"lay the bar, stacked and range marks on their side; outranks the query's chart_opts.orientation, and is kept but not drawn under the other marks"`
 	Log        *bool   `json:",omitzero" desc:"draw a log axis (log y, or log colour for a heatmap); true only when get_chart says log is available"`
 }
@@ -116,7 +116,7 @@ func chartMarkName(m chartMarkE) string { return strings.ToLower(m.String()) }
 
 // chartMarkByName is the mark a name spells.
 func chartMarkByName(name string) (m chartMarkE, ok bool) {
-	for _, m = range []chartMarkE{chartMarkBar, chartMarkStacked, chartMarkLine, chartMarkScatter, chartMarkHeatmap, chartMarkRange} {
+	for _, m = range []chartMarkE{chartMarkBar, chartMarkStacked, chartMarkLine, chartMarkScatter, chartMarkDensity, chartMarkHeatmap, chartMarkRange} {
 		if strings.EqualFold(strings.TrimSpace(name), chartMarkName(m)) {
 			return m, true
 		}
