@@ -380,6 +380,17 @@ func (inst *View[T]) renderPopupAndTether() {
 	}
 }
 
+// chipVariant fills the chip in its tone, except for the neutral one: neutral
+// at full strength is the strongest contrast a theme has, and a phase of that
+// tone, "off" or "idle", is the one with the least to say. An outline keeps
+// the chip a control.
+func chipVariant(tone badge.ToneE) badge.VariantE {
+	if tone == badge.ToneNeutral {
+		return badge.VariantOutline
+	}
+	return badge.VariantSolid
+}
+
 func (inst *View[T]) renderChip() {
 	current := inst.machine.Current()
 	label := inst.machine.Label(current)
@@ -397,7 +408,7 @@ func (inst *View[T]) renderChip() {
 	emitBadge := func() {
 		resp := badge.New(inst.ids.PrepareStr("chip"), label).
 			Tone(tone).
-			Variant(badge.VariantSolid).
+			Variant(chipVariant(tone)).
 			Size(badge.SizeMd).
 			Tooltip(tip).
 			SendResp()
