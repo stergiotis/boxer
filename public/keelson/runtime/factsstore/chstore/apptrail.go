@@ -341,6 +341,11 @@ func quoteSqlLiteral(s string) string {
 	return sqlvocab.QuoteString(s)
 }
 
+// logPattern is a filter's pattern as match() reads it: ClickHouse lets a dot
+// match a line break where Go's regexp does not, and the two have to agree on
+// which rows a pattern keeps.
+func logPattern(p string) string { return "(?-s)" + p }
+
 // composeLogRowsSql reads whole log rows newest first. Filters reference
 // the projected aliases, so a filter on the level and the projection agree
 // on what the level is; the ORDER BY is the table's sorting key, so a
@@ -365,6 +370,12 @@ func composeLogRowsSql(table string, filter factsstore.LogRowsFilter, b binds) s
 	}
 	if filter.MessageContains != "" {
 		where = append(where, "positionCaseInsensitiveUTF8(message, "+b.str("message", filter.MessageContains)+") > 0")
+	}
+	for i, p := range filter.AppMatches {
+		where = append(where, "match(app_id, "+b.str("app_re"+strconv.Itoa(i), logPattern(p))+")")
+	}
+	for i, p := range filter.MessageMatches {
+		where = append(where, "match(message, "+b.str("message_re"+strconv.Itoa(i), logPattern(p))+")")
 	}
 	if filter.RunId != "" {
 		where = append(where, "run_id = "+b.str("run", filter.RunId))
