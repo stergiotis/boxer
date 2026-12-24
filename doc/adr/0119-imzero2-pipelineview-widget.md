@@ -523,3 +523,37 @@ neither shape.
   consumers.
 - [ADR-0097](./0097-play-reactive-query-graph.md) — play's system graph, the
   in-repo precedent for a layered dataflow drawing.
+
+### 2026-12-24 — a long spine wraps into rows, and the drawing names its parts
+
+**What was wrong.** The view scaled any layout to its canvas. The play Passes
+tab puts its whole pass catalog on one spine, so in the tab's pane the text
+came out at a few points and could not be read. In a wide canvas a short
+pipeline was scaled up instead. Colours, dashes and widths had no words
+anywhere, and a host showed its selection by replacing a stage's fill, which
+hid the status the fill was there for.
+
+**Rows.** `LayoutOpts.MaxWidth` breaks the outermost series into rows that are
+read like lines of text. A parallel group stays in one row, and 0 keeps the
+single spine of §SD2. Skip and feedback edges run in the channel beside their
+row, and between rows they change channel in a margin west of everything. The
+alternatives were pan and zoom, which hides the order the drawing exists to
+show, and a serpentine with every second row running backwards, which takes
+away the left-to-right reading of §SD2.
+
+**Scale.** The view no longer scales up, and `view.Size` gives the canvas a
+layout wants, so a host sets the canvas to the drawing and not the drawing to
+the canvas. It still scales down where a single unit is wider than the pane.
+
+**Anchors.** Skip and feedback edges meet a stage a quarter of its height off
+the centre line, on the side their lane is on. Their arrow heads were drawn
+over the spine's.
+
+**Names.** Nodes, edges and ports declare hit regions (ADR-0149) in place of
+bare sense regions: each has an accessible name, and a tooltip with what a
+stage takes and gives, a port's class and an edge's volume. The host adds
+lines with `NodeTooltip` and the unit with `FormatVolume`.
+`RenderOpts.Selected` draws the selection as a ring and leaves the fill to
+the status; `RenderResult.BackgroundClicked` lets go of it.
+`pipelineview.Layout.Links` lists the same connections for a host's own
+detail pane.

@@ -4,7 +4,8 @@
 // below, configuration above, written artifacts hanging as leaves
 // (ADR-0119). The primary input is the series/parallel structure the caller
 // already knows, not a flat edge list; layout is grid recursion over that
-// tree, not graph-structure recovery.
+// tree, not graph-structure recovery. A spine too long for its pane goes on
+// in rows, like text (LayoutOpts.MaxWidth).
 //
 // The package is UI-free. This file declares the model; layout.go turns it
 // into positioned geometry (painter space: points, top-left origin, y-down);

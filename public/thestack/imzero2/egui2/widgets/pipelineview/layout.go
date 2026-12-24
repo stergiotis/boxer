@@ -22,6 +22,13 @@ type LayoutOpts struct {
 	// height) — adequate for box sizing; a renderer with real measurements
 	// (MeasureTextBind) can inject them for tighter boxes.
 	MeasureText func(text string, fontSize float64) (w, h float64)
+	// MaxWidth wraps the spine into rows, read like lines of text, when one
+	// row would be wider; 0 keeps a single row. Only the outermost series
+	// breaks: a parallel group stays in one row, so a layout holding a wide
+	// one can still come out wider than MaxWidth. Pass the width of the pane
+	// the layout is drawn in, and a long pipeline keeps its text at FontSize
+	// where a single row would have to be scaled down to fit.
+	MaxWidth float64
 }
 
 // Spacing constants (points). Deliberately not knobs until a consumer needs
@@ -40,6 +47,8 @@ const (
 	sideGap           = 22.0 // stage edge → north/south endpoint gap
 	axialGap          = 40.0 // stage edge → east/west endpoint gap
 	laneSep           = 24.0 // separation between stacked skip/feedback lanes
+	wrapSep           = 18.0 // separation between lanes, and lanes and boxes, in the channel between two rows
+	turnGap           = 20.0 // row end → the first vertical segment of an edge leaving or entering the row there
 	trackSep          = 10.0 // separation between vertical segments in one gap
 	epStackGap        = 10.0 // separation between endpoints homed to one pin
 	storeCapPad       = 20.0 // extra height for Store cylinders: the ellipse caps eat ~2×ry of visual height, so the body still fits the label block
@@ -113,10 +122,12 @@ const (
 	// EdgeSide connects a named side port with its endpoint.
 	EdgeSide
 	// EdgeSkip is an explicit forward primary edge bypassing at least one
-	// column; routed through a lane above the diagram.
+	// column; routed through a lane above its row, or between the rows it
+	// joins.
 	EdgeSkip
 	// EdgeFeedback is an explicit primary edge whose target is not later
-	// than its source; routed through a lane below the diagram, dashed.
+	// than its source; routed through a lane below its row, or between the
+	// rows it joins, dashed.
 	EdgeFeedback
 )
 
@@ -167,7 +178,7 @@ const (
 
 type stageInfo struct {
 	st               Stage
-	col              int
+	col, row         int
 	w                float64
 	centerX, centerY float64
 	southPorts       []Port // diagnostics (decl order) then artifacts (decl order)
@@ -457,7 +468,7 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 		shelfW[sid] = math.Max(rowWidth(southRow[sid]), rowWidth(northRow[sid]))
 	}
 
-	// ---- columns → x ------------------------------------------------------
+	// ---- columns and rows → x ---------------------------------------------
 	colW := make([]float64, nCols)
 	for _, id := range order {
 		si := byID[id]
@@ -465,23 +476,204 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 			colW[si.col] = w
 		}
 	}
+	// What a column's axial endpoints reach past it, west and east.
+	westOf, eastOf := make([]float64, nCols), make([]float64, nCols)
+	for _, id := range epOrder {
+		ei := eps[id]
+		col := byID[ei.stage].col
+		switch ei.side {
+		case homeWest:
+			westOf[col] = math.Max(westOf[col], axialGap+ei.w)
+		case homeEast:
+			eastOf[col] = math.Max(eastOf[col], axialGap+ei.w)
+		}
+	}
+	// colRow is the row of each column; a break falls between two elements
+	// of the outermost series only.
+	colRow := make([]int, nCols)
 	colX := make([]float64, nCols)
-	xcur := 0.0
-	for ci := range colW {
-		colX[ci] = xcur
-		xcur += colW[ci] + colGap
+	nRows := 1
+	{
+		units := outermostSeries(p.Root)
+		maxW := opts.MaxWidth - 2*margin
+		col, xcur := 0, 0.0
+		for i, u := range units {
+			span := colSpan(u)
+			uw := colGap * float64(span-1)
+			for ci := col; ci < col+span; ci++ {
+				uw += colW[ci]
+			}
+			// An edge to the next row leaves past the row's last column.
+			tail := eastOf[col+span-1]
+			if i+1 < len(units) {
+				tail = math.Max(tail, turnGap)
+			}
+			switch {
+			case i == 0:
+				xcur = westOf[col]
+			case opts.MaxWidth > 0 && xcur+uw+tail > maxW:
+				nRows++
+				xcur = math.Max(westOf[col], turnGap)
+			}
+			for ci := col; ci < col+span; ci++ {
+				colRow[ci] = nRows - 1
+				colX[ci] = xcur
+				xcur += colW[ci] + colGap
+			}
+			col += span
+		}
 	}
 	for _, id := range order {
 		si := byID[id]
+		si.row = colRow[si.col]
 		si.centerX = colX[si.col] + colW[si.col]/2
 	}
-	// gapX(g) is the centre of the gap right of column g; g = -1 is the
-	// virtual gap left of the first column, g = nCols-1 right of the last.
-	gapX := func(g int) float64 {
-		if g < 0 {
-			return colX[0] - colGap/2
+	// The gap an edge uses after or before a column, and the vertical tracks
+	// in it. Between two columns of a row the tracks spread both ways from
+	// the gap's centre; at a row's end they step outward from the boxes.
+	trackCount := make(map[int]int, 8)
+	trackAfter := func(col int) float64 {
+		idx := trackCount[col]
+		trackCount[col]++
+		if col+1 >= nCols || colRow[col+1] != colRow[col] {
+			return colX[col] + colW[col] + turnGap + float64(idx)*trackSep
 		}
-		return colX[g] + colW[g] + colGap/2
+		// 0, +1, -1, +2, -2, … around the gap centre.
+		var k float64
+		if idx > 0 {
+			if idx%2 == 1 {
+				k = float64((idx + 1) / 2)
+			} else {
+				k = -float64(idx / 2)
+			}
+		}
+		return colX[col] + colW[col] + colGap/2 + k*trackSep
+	}
+	trackBefore := func(col int) float64 {
+		if col > 0 && colRow[col-1] == colRow[col] {
+			return trackAfter(col - 1)
+		}
+		idx := trackCount[-1-col]
+		trackCount[-1-col]++
+		return colX[col] - turnGap - float64(idx)*trackSep
+	}
+
+	// ---- endpoint placement, every row on line 0 --------------------------
+	// Shelves centre on their stage; edges elbow from their pin when pin and
+	// endpoint drift apart (sideRoute).
+	placeRow := func(si *stageInfo, ids []string, north bool) {
+		x := si.centerX - rowWidth(ids)/2
+		for _, id := range ids {
+			ei := eps[id]
+			ei.centerX = x + ei.w/2
+			if north {
+				ei.centerY = si.centerY - stageH/2 - sideGap - ei.h/2
+			} else {
+				ei.centerY = si.centerY + stageH/2 + sideGap + ei.h/2
+			}
+			x += ei.w + epStackGap
+		}
+	}
+	stacked := make(map[string]int, 4) // east/west axial stacking per stage
+	for _, sid := range order {
+		si := byID[sid]
+		placeRow(si, southRow[sid], false)
+		placeRow(si, northRow[sid], true)
+	}
+	for _, id := range epOrder {
+		ei := eps[id]
+		si := byID[ei.stage]
+		switch ei.side {
+		case homeEast:
+			k := ei.stage + "\x01east"
+			ei.centerX = colX[si.col] + colW[si.col] + axialGap + ei.w/2
+			ei.centerY = si.centerY + float64(stacked[k])*(ei.h+epStackGap)
+			stacked[k]++
+		case homeWest:
+			k := ei.stage + "\x01west"
+			ei.centerX = colX[si.col] - axialGap - ei.w/2
+			ei.centerY = si.centerY + float64(stacked[k])*(ei.h+epStackGap)
+			stacked[k]++
+		}
+	}
+
+	// ---- lanes: how many each channel holds -------------------------------
+	// Channel k runs between row k-1 and row k: channel 0 is above the
+	// first row and channel nRows below the last. An edge that cannot run
+	// along its row leaves through one channel and arrives through another;
+	// where the two differ it changes over along the west margin.
+	explicitAdjacent := make(map[[2]string]bool, 4)
+	for _, e := range p.Edges {
+		if !e.From.IsEndpoint() && !e.To.IsEndpoint() && e.From.Port == "" && e.To.Port == "" {
+			a, b := byID[e.From.Stage], byID[e.To.Stage]
+			if b.col == a.col+1 {
+				explicitAdjacent[[2]string{e.From.Stage, e.To.Stage}] = true
+			}
+		}
+	}
+	implied := impliedSpineEdges(p.Root)
+	laneCount := make([]int, nRows+1)
+	countLanes := func(a, b *stageInfo, spine bool) {
+		if spine && a.row == b.row {
+			return
+		}
+		out, in := channelsOf(a, b)
+		laneCount[out]++
+		if in != out {
+			laneCount[in]++
+		}
+	}
+	for _, pr := range implied {
+		if !explicitAdjacent[pr] {
+			countLanes(byID[pr[0]], byID[pr[1]], true)
+		}
+	}
+	for _, e := range p.Edges {
+		if !e.From.IsEndpoint() && !e.To.IsEndpoint() {
+			a, b := byID[e.From.Stage], byID[e.To.Stage]
+			countLanes(a, b, b.col == a.col+1)
+		}
+	}
+
+	// ---- rows → y ---------------------------------------------------------
+	rowTop, rowBottom := make([]float64, nRows), make([]float64, nRows)
+	for r := range rowTop {
+		rowTop[r], rowBottom[r] = math.Inf(1), math.Inf(-1)
+	}
+	for _, id := range order {
+		si := byID[id]
+		rowTop[si.row] = math.Min(rowTop[si.row], si.centerY-stageH/2)
+		rowBottom[si.row] = math.Max(rowBottom[si.row], si.centerY+stageH/2)
+	}
+	for _, id := range epOrder {
+		ei := eps[id]
+		r := byID[ei.stage].row
+		rowTop[r] = math.Min(rowTop[r], ei.centerY-ei.h/2)
+		rowBottom[r] = math.Max(rowBottom[r], ei.centerY+ei.h/2)
+	}
+	rowShift := make([]float64, nRows)
+	for r := 1; r < nRows; r++ {
+		rowShift[r] = rowBottom[r-1] + wrapSep*float64(laneCount[r]+1) - rowTop[r]
+		rowTop[r] += rowShift[r]
+		rowBottom[r] += rowShift[r]
+	}
+	for _, id := range order {
+		byID[id].centerY += rowShift[byID[id].row]
+	}
+	for _, id := range epOrder {
+		eps[id].centerY += rowShift[byID[eps[id].stage].row]
+	}
+	laneUsed := make([]int, nRows+1)
+	nextLane := func(ch int) float64 {
+		laneUsed[ch]++
+		n := float64(laneUsed[ch])
+		switch ch {
+		case 0:
+			return rowTop[0] - laneSep*n
+		case nRows:
+			return rowBottom[nRows-1] + laneSep*n
+		}
+		return rowBottom[ch-1] + wrapSep*n
 	}
 
 	// ---- pins -------------------------------------------------------------
@@ -515,81 +707,7 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 		}
 	}
 
-	// ---- endpoint placement -----------------------------------------------
-	// Shelves centre on their stage; edges elbow from their pin when pin and
-	// endpoint drift apart (sideRoute).
-	placeRow := func(si *stageInfo, ids []string, north bool) {
-		x := si.centerX - rowWidth(ids)/2
-		for _, id := range ids {
-			ei := eps[id]
-			ei.centerX = x + ei.w/2
-			if north {
-				ei.centerY = si.centerY - stageH/2 - sideGap - ei.h/2
-			} else {
-				ei.centerY = si.centerY + stageH/2 + sideGap + ei.h/2
-			}
-			x += ei.w + epStackGap
-		}
-	}
-	stacked := make(map[string]int, 4) // east/west axial stacking per stage
-	for _, sid := range order {
-		si := byID[sid]
-		placeRow(si, southRow[sid], false)
-		placeRow(si, northRow[sid], true)
-	}
-	for _, id := range epOrder {
-		ei := eps[id]
-		si := byID[ei.stage]
-		switch ei.side {
-		case homeEast:
-			k := pinKey(ei.stage, "\x01east")
-			ei.centerX = colX[si.col] + colW[si.col] + axialGap + ei.w/2
-			ei.centerY = si.centerY + float64(stacked[k])*(ei.h+epStackGap)
-			stacked[k]++
-		case homeWest:
-			k := pinKey(ei.stage, "\x01west")
-			ei.centerX = colX[si.col] - axialGap - ei.w/2
-			ei.centerY = si.centerY + float64(stacked[k])*(ei.h+epStackGap)
-			stacked[k]++
-		}
-	}
-
-	// ---- content bounds (boxes + endpoints), for the lanes ----------------
-	contentMinY, contentMaxY := math.Inf(1), math.Inf(-1)
-	for _, id := range order {
-		si := byID[id]
-		contentMinY = math.Min(contentMinY, si.centerY-stageH/2)
-		contentMaxY = math.Max(contentMaxY, si.centerY+stageH/2)
-	}
-	for _, id := range epOrder {
-		ei := eps[id]
-		contentMinY = math.Min(contentMinY, ei.centerY-ei.h/2)
-		contentMaxY = math.Max(contentMaxY, ei.centerY+ei.h/2)
-	}
-
 	// ---- edges ------------------------------------------------------------
-	trackCount := make(map[int]int, 8)
-	nextTrack := func(g int) float64 {
-		idx := trackCount[g]
-		trackCount[g]++
-		// 0, +1, -1, +2, -2, … around the gap centre.
-		var k float64
-		if idx > 0 {
-			if idx%2 == 1 {
-				k = float64((idx + 1) / 2)
-			} else {
-				k = -float64(idx / 2)
-			}
-		}
-		return k * trackSep
-	}
-	routeAxial := func(x0, y0, x1, y1 float64, gapIdx int) []Point {
-		if math.Abs(y0-y1) < 0.5 {
-			return []Point{{x0, y0}, {x1, y1}}
-		}
-		gx := gapX(gapIdx) + nextTrack(gapIdx)
-		return []Point{{x0, y0}, {gx, y0}, {gx, y1}, {x1, y1}}
-	}
 	labelAt := func(pts []Point) *Point {
 		best := 0.0
 		var bp Point
@@ -611,92 +729,136 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 		}
 		return e
 	}
-
-	var edges []EdgeLayout
-	// Explicit forward-adjacent primary edges replace their implied spine
-	// twin, so a consumer can label a pipe without drawing it twice.
-	explicitAdjacent := make(map[[2]string]bool, 4)
-	for _, e := range p.Edges {
-		if !e.From.IsEndpoint() && !e.To.IsEndpoint() && e.From.Port == "" && e.To.Port == "" {
-			a, b := byID[e.From.Stage], byID[e.To.Stage]
-			if b.col == a.col+1 {
-				explicitAdjacent[[2]string{e.From.Stage, e.To.Stage}] = true
+	// side is the point on a stage's east or west edge, off its centre line
+	// by dy. A chevron's point is on its box only at the centre line, its
+	// notch only at the corners.
+	side := func(si *stageInfo, east bool, dy float64) Point {
+		in := 0.0
+		if si.st.Shape == StageChevron {
+			in = ChevronInset * math.Abs(dy) / (stageH / 2)
+			if !east {
+				in = ChevronInset - in
 			}
 		}
+		if east {
+			return Point{si.centerX + si.w/2 - in, si.centerY + dy}
+		}
+		return Point{si.centerX - si.w/2 + in, si.centerY + dy}
 	}
-	for _, pr := range impliedSpineEdges(p.Root) {
+	// The west-margin tracks lie outside everything else, so their x is
+	// known only once every other edge is routed.
+	type marginRun struct{ edge, from int }
+	var margins []marginRun
+	var edges []EdgeLayout
+	// addPrimary routes one stage-to-stage edge. spine edges stay on the
+	// centre lines; skip and feedback edges leave and arrive a quarter of
+	// the stage's height off it, on the side their lane is, so their arrow
+	// heads and first runs do not lie on the spine's.
+	addPrimary := func(e EdgeLayout, a, b *stageInfo, spine bool) {
+		if spine && a.row == b.row {
+			p0, p1 := side(a, true, 0), side(b, false, 0)
+			if math.Abs(p0.Y-p1.Y) < 0.5 {
+				e.Points = []Point{p0, p1}
+			} else {
+				gx := trackAfter(b.col - 1)
+				e.Points = []Point{p0, {gx, p0.Y}, {gx, p1.Y}, p1}
+			}
+			edges = append(edges, finish(e))
+			return
+		}
+		out, in := channelsOf(a, b)
+		outY := nextLane(out)
+		inY := outY
+		if in != out {
+			inY = nextLane(in)
+		}
+		dy0, dy1 := 0.0, 0.0
+		outCol := a.col
+		if spine {
+			// The last stage of a short parallel branch runs on to the end
+			// of its row before it turns.
+			outCol = b.col - 1
+		} else {
+			dy0 = math.Copysign(stageH/4, outY-a.centerY)
+			dy1 = math.Copysign(stageH/4, inY-b.centerY)
+		}
+		p0, p1 := side(a, true, dy0), side(b, false, dy1)
+		g0, g1 := trackAfter(outCol), trackBefore(b.col)
+		if in == out {
+			e.Points = []Point{p0, {g0, p0.Y}, {g0, outY}, {g1, outY}, {g1, p1.Y}, p1}
+		} else {
+			e.Points = []Point{p0, {g0, p0.Y}, {g0, outY}, {0, outY}, {0, inY}, {g1, inY}, {g1, p1.Y}, p1}
+			margins = append(margins, marginRun{edge: len(edges), from: 3})
+		}
+		edges = append(edges, e)
+	}
+
+	// Explicit forward-adjacent primary edges replace their implied spine
+	// twin, so a consumer can label a pipe without drawing it twice.
+	for _, pr := range implied {
 		if explicitAdjacent[pr] {
 			continue
 		}
-		a, b := byID[pr[0]], byID[pr[1]]
-		edges = append(edges, EdgeLayout{
-			From: Ref{Stage: pr[0]}, To: Ref{Stage: pr[1]},
-			Kind: EdgeSpine, Class: PortPrimary,
-			Points: routeAxial(a.centerX+a.w/2, a.centerY, b.centerX-b.w/2, b.centerY, b.col-1),
-		})
+		addPrimary(EdgeLayout{
+			From: Ref{Stage: pr[0]}, To: Ref{Stage: pr[1]}, Kind: EdgeSpine, Class: PortPrimary,
+		}, byID[pr[0]], byID[pr[1]], true)
 	}
-
-	skipLanes, feedbackLanes := 0, 0
 	for _, e := range p.Edges {
+		el := EdgeLayout{From: e.From, To: e.To, Label: e.Label, Kind: EdgeSpine, Class: PortPrimary, Volume: e.Volume}
 		switch {
 		case !e.From.IsEndpoint() && !e.To.IsEndpoint():
 			// primary stage → stage (named ports were rejected by Validate)
 			a, b := byID[e.From.Stage], byID[e.To.Stage]
-			x0, y0 := a.centerX+a.w/2, a.centerY
-			x1, y1 := b.centerX-b.w/2, b.centerY
-			if b.col > a.col {
-				if b.col == a.col+1 {
-					edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-						Kind: EdgeSpine, Class: PortPrimary, Volume: e.Volume,
-						Points: routeAxial(x0, y0, x1, y1, b.col-1)}))
-					continue
-				}
-				laneY := contentMinY - laneSep*float64(skipLanes+1)
-				skipLanes++
-				g1 := gapX(a.col) + nextTrack(a.col)
-				g2 := gapX(b.col-1) + nextTrack(b.col-1)
-				edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-					Kind: EdgeSkip, Class: PortPrimary, Volume: e.Volume,
-					Points: []Point{{x0, y0}, {g1, y0}, {g1, laneY}, {g2, laneY}, {g2, y1}, {x1, y1}}}))
-				continue
+			switch {
+			case b.col == a.col+1:
+			case b.col > a.col:
+				el.Kind = EdgeSkip
+			default:
+				el.Kind, el.Dashed = EdgeFeedback, true
 			}
-			laneY := contentMaxY + laneSep*float64(feedbackLanes+1)
-			feedbackLanes++
-			g1 := gapX(a.col) + nextTrack(a.col)
-			g2 := gapX(b.col-1) + nextTrack(b.col-1)
-			edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-				Kind: EdgeFeedback, Class: PortPrimary, Dashed: true, Volume: e.Volume,
-				Points: []Point{{x0, y0}, {g1, y0}, {g1, laneY}, {g2, laneY}, {g2, y1}, {x1, y1}}}))
+			addPrimary(el, a, b, el.Kind == EdgeSpine)
 
 		case e.To.IsEndpoint():
 			ei := eps[e.To.Endpoint]
 			if e.From.Port == "" { // axial sink: stage east → endpoint west
-				a := byID[e.From.Stage]
-				edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-					Kind: EdgeSpine, Class: PortPrimary, Volume: e.Volume,
-					Points: []Point{{a.centerX + a.w/2, a.centerY}, {ei.centerX - ei.w/2, ei.centerY}}}))
-				continue
+				el.Points = []Point{side(byID[e.From.Stage], true, 0), {ei.centerX - ei.w/2, ei.centerY}}
+			} else {
+				el.Kind, el.Class = EdgeSide, portClassOf(byID[e.From.Stage].st, e.From.Port)
+				el.Points = sideRoute(pinPos[pinKey(e.From.Stage, e.From.Port)], ei, false)
 			}
-			pt := pinPos[pinKey(e.From.Stage, e.From.Port)]
-			cl := portClassOf(byID[e.From.Stage].st, e.From.Port)
-			edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-				Kind: EdgeSide, Class: cl, Volume: e.Volume,
-				Points: sideRoute(pt, ei, false)}))
+			edges = append(edges, finish(el))
 
 		default: // e.From.IsEndpoint()
 			ei := eps[e.From.Endpoint]
 			if e.To.Port == "" { // axial source: endpoint east → stage west
-				b := byID[e.To.Stage]
-				edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-					Kind: EdgeSpine, Class: PortPrimary, Volume: e.Volume,
-					Points: []Point{{ei.centerX + ei.w/2, ei.centerY}, {b.centerX - b.w/2, b.centerY}}}))
-				continue
+				el.Points = []Point{{ei.centerX + ei.w/2, ei.centerY}, side(byID[e.To.Stage], false, 0)}
+			} else {
+				el.Kind, el.Class = EdgeSide, PortConfig
+				el.Points = reversed(sideRoute(pinPos[pinKey(e.To.Stage, e.To.Port)], ei, true))
 			}
-			pt := pinPos[pinKey(e.To.Stage, e.To.Port)]
-			edges = append(edges, finish(EdgeLayout{From: e.From, To: e.To, Label: e.Label,
-				Kind: EdgeSide, Class: PortConfig, Volume: e.Volume,
-				Points: reversed(sideRoute(pt, ei, true))}))
+			edges = append(edges, finish(el))
 		}
+	}
+	if len(margins) > 0 {
+		west := math.Inf(1)
+		for _, id := range order {
+			west = math.Min(west, byID[id].centerX-byID[id].w/2)
+		}
+		for _, id := range epOrder {
+			west = math.Min(west, eps[id].centerX-eps[id].w/2)
+		}
+		for i := range colX {
+			// The outermost track any edge took at the row's west end.
+			west = math.Min(west, colX[i]-turnGap-trackSep*float64(max(trackCount[-1-i]-1, 0)))
+		}
+		for i, m := range margins {
+			x := west - trackSep*float64(i+1)
+			edges[m.edge].Points[m.from].X = x
+			edges[m.edge].Points[m.from+1].X = x
+		}
+	}
+	for i := range edges {
+		edges[i] = finish(edges[i])
 	}
 
 	// ---- assemble + normalise to a non-negative origin --------------------
@@ -755,6 +917,34 @@ func Compute(p Pipeline, opts LayoutOpts) (*Layout, error) {
 	lay.Width = maxX - minX + 2*margin
 	lay.Height = maxY - minY + 2*margin
 	return lay, nil
+}
+
+// outermostSeries is the spine's top level: the elements of the root series,
+// with a series directly inside a series opened. Rows break between them.
+func outermostSeries(el Element) (units []Element) {
+	g, ok := el.(Group)
+	if !ok || g.Par {
+		return []Element{el}
+	}
+	for _, ch := range g.Children {
+		units = append(units, outermostSeries(ch)...)
+	}
+	return
+}
+
+// channelsOf is the channel an edge leaves a's row through and the one it
+// reaches b's row through. Forward along a row it runs above, backward
+// below; between rows it takes the side of each row that faces the other.
+func channelsOf(a, b *stageInfo) (out, in int) {
+	switch {
+	case a.row < b.row:
+		return a.row + 1, b.row
+	case a.row > b.row:
+		return a.row, b.row + 1
+	case b.col > a.col:
+		return a.row, a.row
+	}
+	return a.row + 1, a.row + 1
 }
 
 // sideRoute routes from a stage-border pin to an endpoint on the stage's
