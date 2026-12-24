@@ -32,7 +32,8 @@ snapshot expires.
 
 A recording — `.wav`, `.flac`, `.mp3`, `.opus` and the rest — previews as a
 waveform with a transport: Space or *Play* starts it, clicking the waveform
-seeks, dragging pans, the wheel scrolls and ctrl-wheel zooms. Playing needs the
+seeks, dragging pans, scrolling moves along and ctrl+scroll zooms. What has
+been played is drawn in the accent colour. Playing needs the
 whole recording, so it is read out of the store once, up to a limit the app
 names when a file is over it; the copy it works from is encrypted or held in
 memory that has no name, and it is released the moment you select something

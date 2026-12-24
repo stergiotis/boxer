@@ -17,7 +17,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/audioout"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sealed"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -60,10 +59,6 @@ const (
 	// audioStagePrefix names the memfd a staged recording occupies, so it is
 	// recognisable in /proc.
 	audioStagePrefix = "tally-audio-"
-	// The zoom buttons' tooltips (A5): icon-only controls, named here so a
-	// scene can read them.
-	tipAudioZoomIn  = "Zoom in: four times closer on the waveform"
-	tipAudioZoomOut = "Zoom out: four times wider on the waveform"
 	// audioCopyChunk is the staging copy's buffer.
 	audioCopyChunk = 1 << 20
 	// audioPlayerHeight and audioMinimapHeight size the two canvases.
@@ -296,11 +291,6 @@ type audioSession struct {
 	// player is built on the render thread, which owns the id stack.
 	player  *waveform.Player
 	buildId string
-	// wallClock switches the readout between offsets and instants and volume
-	// rides the sink; both are bound to widgets, so they live as long as the
-	// session does.
-	wallClock bool
-	volume    float64
 }
 
 // openAudioSession stages p and opens it as a audiotrack. The sink is the output
@@ -396,59 +386,12 @@ func (inst *App) renderAudioPreview(s *audioSession) {
 	if s.player == nil {
 		s.player = waveform.New(inst.ids, "tally-audio", s.tr, waveform.Options{})
 		s.player.SetReadout(waveform.ReadoutRelative)
-		s.volume = 1
-		sm := c.CurrentApplicationState.StateManager
-		sm.OverrideDatabindingBPtr(&s.wallClock)
-		sm.OverrideDatabindingF64Ptr(&s.volume)
 		s.reportBuild(inst.tasks)
 	}
 	p := s.player
-	gap := styletokens.GapInline(inst.density)
-	for range c.HorizontalTop().KeepIter() {
-		playLabel := icons.PhPlay + " Play"
-		if p.IsPlaying() {
-			playLabel = icons.PhPause + " Pause"
-		}
-		if c.Button(inst.ids.PrepareStr("audio-play"), c.Atoms().Text(playLabel).Keep()).SendResp().HasPrimaryClicked() {
-			p.TogglePlay()
-		}
-		if c.Button(inst.ids.PrepareStr("audio-start"), c.Atoms().Text(icons.PhSkipBack+" Start").Keep()).SendResp().HasPrimaryClicked() {
-			p.SeekTo(0)
-		}
-		c.AddSpace(gap)
-		if c.Button(inst.ids.PrepareStr("audio-fit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
-			p.FitAll()
-		}
-		// Icon-only, so each carries its tooltip (A5).
-		for range c.HoverText(tipAudioZoomIn).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("audio-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus).Keep()).AccessibleName("Zoom in").SendResp().HasPrimaryClicked() {
-				p.ZoomBy(4)
-			}
-		}
-		for range c.HoverText(tipAudioZoomOut).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("audio-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus).Keep()).AccessibleName("Zoom out").SendResp().HasPrimaryClicked() {
-				p.ZoomBy(0.25)
-			}
-		}
-		c.AddSpace(gap)
-		if c.SliderF64(inst.ids.PrepareStr("audio-volume"), s.volume, 0, 1).Text("volume").SendRespVal(&s.volume).HasChanged() {
-			if err := s.tr.Sink().SetVolume(s.volume); err != nil {
-				inst.log.Warn().Err(err).Msg("tally: volume rejected")
-			}
-		}
-		c.AddSpace(gap)
-		// The store dates the file, not the recording, so the absolute
-		// readout is only offered where an epoch was derivable.
-		if !s.tr.TimeBase().Epoch.IsZero() {
-			if c.Checkbox(inst.ids.PrepareStr("audio-wallclock"), s.wallClock, "Wall clock").SendRespVal(&s.wallClock).HasChanged() {
-				mode := waveform.ReadoutRelative
-				if s.wallClock {
-					mode = waveform.ReadoutAbsolute
-				}
-				p.SetReadout(mode)
-			}
-		}
-	}
+	// The store dates the file, not the recording, so the switch to instants
+	// is there only where an epoch was derivable.
+	p.RenderTransport(waveform.TransportOptions{Volume: true, WallClock: true})
 	c.AddSpace(styletokens.GapItems(inst.density))
 	p.RenderFillWidth(audioPlayerHeight, audioFallbackWidth)
 	w, _ := p.Size()
@@ -467,18 +410,18 @@ func (inst *App) renderAudioPreview(s *audioSession) {
 			note = "build stopped: " + bp.Err.Error()
 		}
 		if jobprogress.Render(jobprogress.Input{
-			Title: "peaks", Fraction: frac, EtaMs: bp.EtaMs, Note: note,
+			Title: "Waveform", Fraction: frac, EtaMs: bp.EtaMs, Note: note,
 			Ids: inst.ids, ScopeKey: "audio-build", Cancel: true,
 		}).CancelClicked {
 			s.tr.CancelBuild()
 		}
 	}
 	if s.deviceErr != "" {
-		c.Label("silent: no output device (" + s.deviceErr + ")").Selectable(false).Send()
+		c.Label("Silent: no output device (" + s.deviceErr + ")").Selectable(false).Send()
 	} else if yes, reason := audioout.Audible(s.tr.Sink()); !yes {
 		// An output played elsewhere, by a viewer's page, may have nobody
 		// listening at this moment (ADR-0372 §SD9); the playhead still moves.
-		c.Label("silent: " + reason).Selectable(false).Send()
+		c.Label("Silent: " + reason).Selectable(false).Send()
 	}
 	state := "paused"
 	switch {
@@ -492,5 +435,5 @@ func (inst *App) renderAudioPreview(s *audioSession) {
 	c.Label(fmt.Sprintf("%s · %s · %d ch · %d Hz · %s · %s",
 		p.FormatOffset(p.Position()), state, format.Channels, format.SampleRate,
 		s.tr.Duration().Round(time.Millisecond), s.staged.kind)).Selectable(false).Send()
-	c.Label("Click to seek, drag to pan, wheel to scroll, Ctrl+wheel to zoom; Space plays.").Selectable(false).Send()
+	c.Label(waveform.GestureHint).Wrap().Selectable(false).Send()
 }
