@@ -46,6 +46,9 @@ const (
 	// beside it, the rows underneath — is what a corpus browser is, and it was
 	// not expressible while every result panel landed in one leaf of tabs.
 	TabZoneBottom
+	// TabZoneViews is the leaf split left of the body: the list of views
+	// (play_view_list.go).
+	TabZoneViews
 )
 
 // TabFrame is the per-frame view a tab body renders from: the active result
@@ -87,6 +90,9 @@ type TabSpec struct {
 	Lazy     bool
 	Panel    PanelI
 	Render   func(f *TabFrame)
+	// Group lists the tab in the view list, under the question it answers.
+	// Such a tab is on the strip only while it is open.
+	Group ViewGroupE
 
 	// ShapeContract marks a panel whose acceptance turns on the RESULT'S
 	// COLUMN SHAPE — the Timeline's `_tl_*` contract, the World's country
@@ -286,6 +292,7 @@ type builtinTabDef struct {
 	// fields of the same name).
 	shapeContract bool
 	writes        []SignalID
+	group         ViewGroupE
 }
 
 // Lazy marks (see TabSpec.Lazy): heavy bodies whose per-frame cost is wasted
@@ -384,60 +391,60 @@ var builtinTabDefs = []builtinTabDef{
 	// neither on screen.
 	{id: "glosses", dockID: dockTabGlosses, title: "Glosses", zone: TabZoneTools, lazy: true},
 
-	{id: "table", dockID: dockTabTable, title: "Table", writes: []SignalID{signalSelection}},
-	{id: "projection", dockID: dockTabProjection, title: "Projection", lazy: true,
+	{id: "table", dockID: dockTabTable, title: "Table", group: ViewGroupRows, writes: []SignalID{signalSelection}},
+	{id: "projection", dockID: dockTabProjection, title: "Projection", group: ViewGroupRows, lazy: true,
 		writes: []SignalID{signalSelection}},
-	{id: "timeline", dockID: dockTabTimeline, title: "Timeline", lazy: true, shapeContract: true,
+	{id: "timeline", dockID: dockTabTimeline, title: "Timeline", group: ViewGroupTrends, lazy: true, shapeContract: true,
 		writes: append([]SignalID{signalSelection}, signalsWrittenBy("timeline")...)},
 	// NoScroll: the map reads wheel/zoom input globally (no
 	// consumption), so the dock's default body ScrollArea would scroll the
 	// panel in the same gesture that pans/zooms the map.
 	// The Map is chrome (no PanelI) that nonetheless publishes its viewport —
 	// the case that puts Writes on the spec rather than on the panel.
-	{id: "map", dockID: dockTabMap, title: "Map", noScroll: true, lazy: true,
+	{id: "map", dockID: dockTabMap, title: "Map", group: ViewGroupPlaces, noScroll: true, lazy: true,
 		writes: signalsWrittenBy("map")},
 	// Vector field draws the `vector_field` CTE as particles drifting on a
 	// map (ADR-0250). NoScroll for the Map's reason: the map fills the leaf.
 	// Its channel is the CTE's schema, so it has a shape verdict like the
 	// other named-CTE panes and ignores the active result.
-	{id: "vectorfield", dockID: dockTabVectorField, title: "Vector field", noScroll: true, lazy: true, shapeContract: true,
+	{id: "vectorfield", dockID: dockTabVectorField, title: "Vector field", group: ViewGroupPlaces, noScroll: true, lazy: true, shapeContract: true,
 		writes: signalsWrittenBy("vectorfield")},
 	// Scrolls, unlike Map: the world choropleth now draws into a canvas it
 	// sizes from a ui-rect probe of the pane width (ADR-0114 Update
 	// 2026-08-01), so it no longer needs a bounded leaf to read an available
 	// size from — and a canvas is a fixed box, so a pane too short for the
 	// map's aspect scrolls instead of clipping its southern hemisphere.
-	{id: "world", dockID: dockTabWorld, title: "World", lazy: true, shapeContract: true,
+	{id: "world", dockID: dockTabWorld, title: "World", group: ViewGroupPlaces, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection, signalSelectionCountry}},
-	{id: "kanban", dockID: dockTabKanban, title: "Kanban", lazy: true, shapeContract: true,
+	{id: "kanban", dockID: dockTabKanban, title: "Kanban", group: ViewGroupItems, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Bow-tie tab draws the result as threats, barriers, a top event and
 	// consequences (ADR-0122's 2026-11-01 update): named columns, one row per
 	// element of a path. Barrier and path rows ARE result rows, so a click
 	// writes the ordinary row cursor.
-	{id: "bowtie", dockID: dockTabBowtie, title: "Bow-tie", lazy: true, shapeContract: true,
+	{id: "bowtie", dockID: dockTabBowtie, title: "Bow-tie", group: ViewGroupRisk, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Risk matrix and Impact tolerance tabs draw a risk register and a
 	// services-under-scenarios table (ADR-0122's 2026-11-01 update): named
 	// columns, a risk or an estimate per row, so a click writes the ordinary
 	// row cursor.
-	{id: "riskmatrix", dockID: dockTabRiskMatrix, title: "Risk matrix", lazy: true, shapeContract: true,
+	{id: "riskmatrix", dockID: dockTabRiskMatrix, title: "Risk matrix", group: ViewGroupRisk, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
-	{id: "tolerance", dockID: dockTabTolerance, title: "Impact tolerance", lazy: true, shapeContract: true,
+	{id: "tolerance", dockID: dockTabTolerance, title: "Impact tolerance", group: ViewGroupRisk, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Chat tab draws the result as a message transcript (ADR-0239): a
 	// named-column contract like the board's, with two optional CTEs.
-	{id: "chat", dockID: dockTabChat, title: "Chat", lazy: true, shapeContract: true,
+	{id: "chat", dockID: dockTabChat, title: "Chat", group: ViewGroupItems, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Cards tab draws the result as a paged grid of cards (ADR-0245):
 	// `card_*` slot columns, every other column a fact, glosses per row.
-	{id: "cards", dockID: dockTabCards, title: "Cards", lazy: true, shapeContract: true,
+	{id: "cards", dockID: dockTabCards, title: "Cards", group: ViewGroupItems, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Network tab draws the result as a node-link graph (ADR-0129). Its
 	// title is deliberately not "Graph" — that is the dataflow chrome below.
 	// It publishes the clicked vertex id as `selection_key` (a value); the
 	// row-index `selection` stays local to the driver, per ADR-0129 §SD4.
-	{id: "network", dockID: dockTabNetwork, title: "Network", lazy: true, shapeContract: true,
+	{id: "network", dockID: dockTabNetwork, title: "Network", group: ViewGroupFlows, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelectionKey}},
 	// Graphview is the LIVE reading of the Network's contract (ADR-0227): the
 	// same `edges`/`vertices` CTEs on the same lanes, laid out by a force
@@ -445,41 +452,41 @@ var builtinTabDefs = []builtinTabDef{
 	// one tab with a mode, because the ranked reading and the clustered one
 	// are most useful side by side. Its selection is local for the Network's
 	// reason, and it publishes the clicked vertex id.
-	{id: "graphview", dockID: dockTabGraphview, title: "Graphview", lazy: true, shapeContract: true,
+	{id: "graphview", dockID: dockTabGraphview, title: "Graphview", group: ViewGroupFlows, lazy: true, shapeContract: true,
 		writes: append([]SignalID{signalSelectionKey}, signalsWrittenBy("graphview")...)},
 	// The Sankey tab draws the result as a flow-quantity diagram (ADR-0159).
 	// Its inputs are the `flows`/`nodes` CTEs, so its selection is local for
 	// the same reason the Network's is; a pinned node publishes its id.
-	{id: "sankey", dockID: dockTabSankey, title: "Sankey", lazy: true, shapeContract: true,
+	{id: "sankey", dockID: dockTabSankey, title: "Sankey", group: ViewGroupFlows, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelectionKey}},
 	// Distribution observes the active result like Table and Kanban; its rows
 	// ARE result rows, so a series click writes the ordinary row cursor.
-	{id: "dist", dockID: dockTabDist, title: "Distribution", lazy: true, shapeContract: true,
+	{id: "dist", dockID: dockTabDist, title: "Distribution", group: ViewGroupTrends, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Icicle tab draws the result as an icicle plot or a flamegraph
 	// (ADR-0160). It observes the active result, but its frames are path
 	// PREFIXES rather than rows, so — like Network and Sankey — its selection
 	// stays local and a pinned frame publishes its label as a value.
-	{id: "icicle", dockID: dockTabIcicle, title: "Icicle", lazy: true, shapeContract: true,
+	{id: "icicle", dockID: dockTabIcicle, title: "Icicle", group: ViewGroupStructure, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelectionKey}},
 	// Series draws numbers against a time axis (ADR-0163) — the chart play
 	// had no carrier for. Its claim is TYPED rather than named, the one
 	// carve-out from the named-columns doctrine (§SD1): `SELECT t, v` is
 	// unambiguous, so requiring ceremony on it would buy nothing. Its rows
 	// ARE result rows, so a point click writes the ordinary row cursor.
-	{id: "series", dockID: dockTabSeries, title: "Series", lazy: true, shapeContract: true,
+	{id: "series", dockID: dockTabSeries, title: "Series", group: ViewGroupTrends, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// The Treemap tab draws the result as nested areas (ADR-0166), over the
 	// same hierarchy contract the Icicle tab reads. Its drill position is a
 	// place in a view and is not published; a pinned LEAF publishes its label,
 	// for the Icicle's reason — a cell is a path prefix, not a row.
-	{id: "treemap", dockID: dockTabTreemap, title: "Treemap", lazy: true, shapeContract: true,
+	{id: "treemap", dockID: dockTabTreemap, title: "Treemap", group: ViewGroupStructure, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelectionKey}},
 	// Chart draws the plain chart the specialised panes left uncovered
 	// (ADR-0172): a category against a count, a number against a number, a
 	// two-key grid against a third value. Like Table and Distribution its rows
 	// ARE result rows, so a click writes the ordinary row cursor.
-	{id: "chart", dockID: dockTabChart, title: "Chart", lazy: true, shapeContract: true,
+	{id: "chart", dockID: dockTabChart, title: "Chart", group: ViewGroupTrends, lazy: true, shapeContract: true,
 		writes: []SignalID{signalSelection}},
 	// Files browses the result as a tree of paths (ADR-0200): one required
 	// `path` column, the rest of the projection as columns beside name, size
@@ -489,17 +496,18 @@ var builtinTabDefs = []builtinTabDef{
 	// It publishes twice because the tree it draws is wider than the result:
 	// `selection_key` is the path of whatever was clicked, `selection` the
 	// row behind it, which a synthesised directory does not have.
-	{id: "files", dockID: dockTabFiles, title: "Files", lazy: true, noScroll: true, shapeContract: true,
+	{id: "files", dockID: dockTabFiles, title: "Files", group: ViewGroupStructure, lazy: true, noScroll: true, shapeContract: true,
 		writes: []SignalID{signalSelection, signalSelectionKey}},
 	// Graph stays in the body against its classification: its input is the
 	// split and the signal store, so by the criterion above it is a tool pane,
 	// but its subject is the SESSION's reactive wiring rather than the
 	// statement being typed, and it is a canvas plus the Signals section — it
 	// wants more room than the tools leaf has (ADR-0097 Update 2026-08-01).
-	{id: "graph", dockID: dockTabGraph, title: "Graph", lazy: true},
+	{id: "graph", dockID: dockTabGraph, title: "Graph", group: ViewGroupQuery, lazy: true},
 	// Schema reads like a tool pane and is not one: its input is the RESULT's
 	// Arrow schema, which is why it carries a PanelI at all.
-	{id: "schema", dockID: dockTabSchema, title: "Schema", lazy: true},
+	{id: "schema", dockID: dockTabSchema, title: "Schema", group: ViewGroupRows, lazy: true},
+	{id: viewsTabID, dockID: dockTabViews, title: "Views", zone: TabZoneViews},
 	{id: "detail", dockID: dockTabDetail, title: "Detail", zone: TabZoneSide},
 }
 
@@ -510,6 +518,7 @@ var TabZoneNames = map[string]TabZoneE{
 	"tools":  TabZoneTools,
 	"side":   TabZoneSide,
 	"bottom": TabZoneBottom,
+	"views":  TabZoneViews,
 }
 
 // TabZonesOverride is the launch-time re-zoning knob. Its use is a scripted
@@ -517,7 +526,7 @@ var TabZoneNames = map[string]TabZoneE{
 // whole central panel, and a BOXER_PLAY_FOCUS_* knob raises the pane to draw.
 var TabZonesOverride = env.NewString(env.Spec{
 	Name:        "BOXER_PLAY_TAB_ZONES",
-	Description: "re-zone tabs at launch, as comma-separated id=zone pairs (zones: body, editor, tools, side, bottom; id * names every tab; later pairs win), e.g. \"*=body\" for one full-panel leaf; a pair naming an unknown tab or zone fails the mount",
+	Description: "re-zone tabs at launch, as comma-separated id=zone pairs (zones: body, editor, tools, side, bottom, views; id * names every tab; later pairs win), e.g. \"*=body\" for one full-panel leaf; a pair naming an unknown tab or zone fails the mount",
 	Category:    env.CategoryE("boxer-play"),
 })
 
@@ -709,7 +718,7 @@ func defaultTabs(inst *PlayApp) (reg *TabRegistry) {
 	for _, def := range builtinTabDefs {
 		spec := TabSpec{ID: def.id, DockID: def.dockID, Title: def.title, Zone: def.zone,
 			NoScroll: def.noScroll, Lazy: def.lazy,
-			ShapeContract: def.shapeContract, Writes: def.writes}
+			ShapeContract: def.shapeContract, Writes: def.writes, Group: def.group}
 		switch def.id {
 		case "editor":
 			spec.Render = func(f *TabFrame) { inst.renderEditorTab() }
@@ -719,6 +728,8 @@ func defaultTabs(inst *PlayApp) (reg *TabRegistry) {
 			spec.Render = func(f *TabFrame) { scrollTab(inst.renderDatasetsTab) }
 		case "preview":
 			spec.Render = func(f *TabFrame) { scrollTab(inst.renderPreviewTab) }
+		case viewsTabID:
+			spec.Render = func(f *TabFrame) { inst.renderViewList(f) }
 		case "table":
 			spec.Panel = tablePanel{app: inst}
 			spec.Render = func(f *TabFrame) {

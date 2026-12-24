@@ -9,7 +9,7 @@ import (
 var EscalateEnv = env.NewDuration(env.Spec{
 	Name:        "BOXER_ATTENTION_ESCALATE",
 	Default:     "5m",
-	Description: "how long a decision waits in the person's queue unacknowledged before its card opens on its own; an item this close to its expiry is marked; 0 never escalates",
+	Description: "how long a decision waits in the person's queue unseen before its card opens on its own; an item this close to its expiry is marked; 0 never escalates",
 	Category:    env.CategoryDev,
 })
 

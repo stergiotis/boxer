@@ -166,8 +166,16 @@ func Command[A any, S any, In any, Out any](set *Set[A, S], spec app.OperationSp
 // Settles says when the work of the Async command name has settled, and
 // with what result (ADR-0358 §SD1). A command declaring Async must have one;
 // [Set.Bind] panics otherwise, since the call could never end. fn runs once
-// per frame on the render goroutine while the call runs.
+// per frame on the render goroutine while the call runs. What a call answers
+// with is what it settles with, so a command whose handler returns [None]
+// takes its declared Result from fn here; a host hands on no result that the
+// catalog does not declare. Declare the command first.
 func Settles[A any, S any, Out any](set *Set[A, S], name string, fn func(inst A, call app.OperationCall) (out Out, settled bool, err error)) {
+	for i := range set.ops {
+		if set.ops[i].Name == name && set.ops[i].Result == nil {
+			set.ops[i].Result = typeOrNil[Out]()
+		}
+	}
 	SettlesRaw(set, name, func(inst A, call app.OperationCall, _ []byte) (settled bool, result []byte, err error) {
 		var out Out
 		if out, settled, err = fn(inst, call); !settled || err != nil {

@@ -4,7 +4,7 @@ audience: contributor
 status: draft
 scene:
   launch: agentconsole
-  size: 1400x900
+  size: 1900x900
   requires: [clickhouse]
   env:
     BOXER_AGENT_TEST_GRANTS: "true"
@@ -25,11 +25,10 @@ reports the run's full error.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0270: get_diagnostics, the Diagnostics pane for an agent"}
-{"do":"click","name":"App","role":"text_input","whenEnabled":true,"comment":"the console's app field; a window's first frame reports its controls disabled"}
-{"do":"focus","name":"App","role":"text_input"}
-{"do":"key","text":"A","modifiers":16}
-{"do":"type","name":"App","role":"text_input","text":"play"}
-{"do":"click","name":"Open","role":"button","settleMs":2500}
+{"do":"click","value":"Operations demo","role":"combo_box","whenEnabled":true,"settleMs":400,"comment":"the choice of app; a window's first frame reports its controls disabled"}
+{"do":"click","name":"SQL playground","role":"button","settleMs":300}
+{"do":"key","text":"Escape","settleMs":300,"comment":"an accessibility click leaves the popup open"}
+{"do":"click","name":"Open a window","role":"button","settleMs":2500}
 {"do":"click","name":"Request grant","role":"button"}
 {"do":"wait","valueContains":"grant task-","role":"label"}
 {"do":"click","name":"Call","role":"button","comment":"k1: get_state, the read a write starts from"}
@@ -50,7 +49,7 @@ reports the run's full error.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{}"}
 {"do":"click","name":"Call","role":"button","comment":"k3"}
 {"do":"wait","valueContains":"k3 · get_diagnostics · completed","role":"label"}
-{"do":"wait","valueContains":"\"status\":\"unverified\"","role":"label","nth":0,"comment":"the probe was refused, so ClickHouse gave no verdict"}
+{"do":"wait","valueContains":"\"status\": \"unverified\"","role":"label","nth":0,"comment":"the probe was refused, so ClickHouse gave no verdict"}
 {"do":"wait","valueContains":"no viable alternative","role":"label","nth":0,"comment":"boxer's parse error, with its position"}
 {"do":"capture","text":"agentconsole-diagnostics-unparsed"}
 {"do":"focus","name":"Operation","role":"text_input"}
@@ -77,8 +76,8 @@ reports the run's full error.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{}"}
 {"do":"click","name":"Call","role":"button","comment":"k6"}
 {"do":"wait","valueContains":"k6 · get_diagnostics · completed","role":"label"}
-{"do":"wait","valueContains":"\"status\":\"parses\"","role":"label","nth":0}
-{"do":"wait","valueContains":"\"class\":\"read\"","role":"label","nth":0}
+{"do":"wait","valueContains":"\"status\": \"parses\"","role":"label","nth":0}
+{"do":"wait","valueContains":"\"class\": \"read\"","role":"label","nth":0}
 {"do":"wait","valueContains":"split into","role":"label","nth":0,"comment":"the query graph of the run"}
 {"do":"focus","name":"Operation","role":"text_input"}
 {"do":"key","text":"A","modifiers":16}
@@ -104,7 +103,7 @@ reports the run's full error.
 {"do":"type","name":"Arguments","role":"multiline_text_input","text":"{}"}
 {"do":"click","name":"Call","role":"button","comment":"k9"}
 {"do":"wait","valueContains":"k9 · get_diagnostics · completed","role":"label"}
-{"do":"wait","valueContains":"\"last_run_error\":true","role":"label","nth":0,"comment":"the run failed, and its full error is read"}
+{"do":"wait","valueContains":"\"last_run_error\": true","role":"label","nth":0,"comment":"the run failed, and its full error is read"}
 {"do":"wait","valueContains":"no_such_column","role":"label","nth":0}
 {"do":"capture","text":"agentconsole-diagnostics-run-error"}
 ```

@@ -2,6 +2,8 @@ package play
 
 import (
 	"encoding/json"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -225,4 +227,24 @@ func TestLabelsQueryShape(t *testing.T) {
 	assert.Contains(t, tsLabelsQuery, "argMax(verdict, created_at)",
 		"latest-wins per span is what makes an append-only table read as state")
 	assert.True(t, strings.Contains(tsLabelsDDL, "ENGINE MergeTree()"))
+}
+
+// A baseline with gaps is still measured: a position without a value is one
+// the one-liner does not point at.
+func TestReadoutTakesABaselineWithGaps(t *testing.T) {
+	scores, baseline, ts := readoutFixture(300)
+	for i := 100; i < 120; i++ {
+		scores[i], baseline[i] = 9, 9
+	}
+	labels := map[tsLabelKey]tsVerdictE{{fromMS: 100 * 60_000, toMS: 119 * 60_000}: tsVerdictConfirmed}
+	whole, ok := buildSeriesReadout(scores, baseline, ts, labels)
+	require.True(t, ok)
+	gapped := slices.Clone(baseline)
+	gapped[200], gapped[201] = math.NaN(), math.NaN()
+	out, ok := buildSeriesReadout(scores, gapped, ts, labels)
+	require.True(t, ok)
+	require.True(t, out.haveBaseline)
+	assert.Equal(t, whole.detector, out.detector, "the detector's measure does not depend on the baseline's gaps")
+	assert.InDelta(t, whole.baseline.VUSPR, out.baseline.VUSPR, 0.02)
+	assert.True(t, math.IsNaN(gapped[200]), "the drawn curve keeps its gap")
 }

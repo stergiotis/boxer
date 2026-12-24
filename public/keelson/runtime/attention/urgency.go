@@ -29,7 +29,7 @@ const SubjectUrgent = SubjectPrefix + "urgent"
 
 // UrgentKinds are the waiting items of a conversation an urgency raises to
 // critical: what a conversation asks of the person.
-var UrgentKinds = []string{KindGrantRequest, KindWidening, KindConfirmation, KindQuestion, KindExitApproval}
+var UrgentKinds = []string{KindGrantRequest, KindWidening, KindConfirmation, KindSuggestion, KindQuestion, KindExitApproval}
 
 // IsUrgent is whether s, a conversation's snapshot of the table, marks it
 // urgent: its questions raised to critical by the person.

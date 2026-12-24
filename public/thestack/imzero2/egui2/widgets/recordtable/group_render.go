@@ -211,7 +211,7 @@ func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int3
 
 // renderGroupCells emits a group line's cells: the aggregates under their
 // columns, and the key row in the gutter of a KeyIsRow level.
-func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layout, group int32, local int64, pad float32, refit bool) {
+func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layout, group int32, local int64, pad float32) {
 	ids := in.Ids
 	lead := in.lead()
 	g := &lay.Groups[group]
@@ -268,8 +268,8 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		} else if v, ok := lay.Aggregate(group, i); ok {
 			cell = Cell{Text: FormatAgg(col.Agg, v)}
 		}
-		cell.Untruncated = refit
-		if refit {
+		cell.Untruncated = in.State.fits[i]
+		if cell.Untruncated {
 			cell.Text = FitRunes(cell.Text, FitMaxRunes)
 		}
 		cellLabel(pos, cell)

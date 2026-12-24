@@ -166,12 +166,14 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	follow := func() {
 		t.Helper()
 		deadline := time.Now().Add(60 * time.Second)
-		for inst.opening != nil || !inst.checked {
+		for inst.poll() || inst.opening != nil || inst.cells.loading || inst.nb == nil {
 			require.True(t, time.Now().Before(deadline), "the snapshot was not opened in time: %s", inst.note)
-			inst.poll()
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
+
+	// What the sample stores is read before anything is collected from it.
+	follow()
 
 	// A tier above the store's ceiling is refused by the store, after the
 	// records ran and before anything is written.
@@ -189,7 +191,7 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	require.NotNil(t, inst.doc)
 	assert.Equal(t, "snapshot "+first.String(), inst.doc.origin, inst.note)
 	assert.False(t, inst.doc.edited)
-	assert.True(t, inst.check.Sealed(), "%+v", inst.check)
+	assert.Equal(t, phaseStored, inst.observePhase(), "%+v", inst.cells.needed)
 	// The figures are what the server answered, the ones the sample holds.
 	assert.Contains(t, string(inst.doc.text), "[519.5 ms](val:stats.worst_ms")
 	assert.True(t, strings.Contains(string(inst.doc.text), "report.blobs/"))
@@ -203,7 +205,7 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	assert.True(t, second.snap.After(first.snap))
 	follow()
 	assert.Equal(t, "snapshot "+second.String(), inst.doc.origin)
-	assert.True(t, inst.check.Sealed(), "%+v", inst.check)
+	assert.Equal(t, phaseStored, inst.observePhase(), "%+v", inst.cells.needed)
 	require.NoError(t, inst.Unmount(nil))
 
 	// The store lists the notebook under its mount's name, at its newest
@@ -221,13 +223,12 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	require.ErrorContains(t, command(t, other.Operations(), opOpenSnapshot, OpenSnapshotArgs{Snapshot: "not a ref"}), "a snapshot is named")
 	require.NoError(t, command(t, other.Operations(), opOpenSnapshot, OpenSnapshotArgs{Snapshot: l.files[0].ref.String()}))
 	deadline := time.Now().Add(60 * time.Second)
-	for other.opening != nil || !other.checked {
+	for other.poll() || other.opening != nil || other.cells.loading || other.nb == nil {
 		require.True(t, time.Now().Before(deadline), "the snapshot was not opened in time: %s", other.problemText(sourceDocument))
-		other.poll()
 		time.Sleep(5 * time.Millisecond)
 	}
 	assert.Equal(t, "snapshot "+second.String(), other.doc.origin)
-	assert.True(t, other.check.Sealed(), "%+v", other.check)
+	assert.Equal(t, phaseStored, other.observePhase(), "%+v", other.cells.needed)
 	doc, err := query[Document](t, other.Operations(), opGetDocument)
 	require.NoError(t, err)
 	assert.Len(t, doc.Records, 5)
@@ -246,15 +247,14 @@ func TestCollectAgainstAServerAndTheLadingStore(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, handed)
 	deadline = time.Now().Add(60 * time.Second)
-	for back.opening != nil || !back.checked {
+	for back.poll() || back.opening != nil || back.cells.loading || back.nb == nil {
 		require.True(t, time.Now().Before(deadline), "the handed-over notebook was not opened in time: %s", back.problemText(sourceDocument))
-		back.poll()
 		time.Sleep(5 * time.Millisecond)
 	}
 	assert.Equal(t, edited, string(back.doc.text))
 	assert.True(t, back.doc.edited)
-	assert.Equal(t, []string{"p99_by_hour"}, back.check.Stale)
-	assert.Empty(t, back.check.Problems, "the stored results are found beside the snapshot's text")
+	assert.Contains(t, back.cells.needed, "p99_by_hour")
+	assert.Empty(t, back.cells.stored.problems, "the stored results are found beside the snapshot's text")
 	require.NoError(t, back.Unmount(nil))
 }
 
@@ -270,15 +270,13 @@ func TestRunLiveAgainstAServer(t *testing.T) {
 	inst.run = serverRun(chclient.Config{URL: url, User: "default"}, string(AppId), "run-live", 1, LiveMaxBytes)
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "report"}))
 	read(t, inst)
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	require.Empty(t, inst.pane.lastErr())
-	st, err := query[LiveState](t, h, opGetReading)
+	require.Empty(t, inst.cells.runErr)
+	ck, err := query[CheckReport](t, h, opCheckNotebook)
 	require.NoError(t, err)
-	assert.Equal(t, readingNameLive, st.Reading)
-	assert.Equal(t, 5, st.Records)
-	assert.Empty(t, st.Problems)
-	assert.Empty(t, st.Refused)
+	assert.True(t, ck.Ready, "%+v", ck)
+	assert.Len(t, inst.cells.held, 5)
 
 	// The gate is the class; readonly is what holds behind it.
 	_, err = inst.run(context.Background(), "CREATE TABLE t (x UInt8) ENGINE = Memory")

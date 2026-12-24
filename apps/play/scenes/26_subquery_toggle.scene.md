@@ -29,6 +29,8 @@ SELECT t, n FROM busy WHERE n > (SELECT avg(n) FROM busy) ORDER BY n DESC
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":1800}
-{"do":"click","name":"Subquery","role":"check_box"}
+{"do":"click","name":"View","role":"button","settleMs":400,"comment":"the menu"}
+{"do":"click","name":"Mark the subquery at the caret","role":"check_box"}
+{"do":"key","text":"Escape","comment":"the menu closes"}
 {"do":"capture","text":"26_subquery_toggle","settleMs":600}
 ```

@@ -108,6 +108,9 @@ type AwayLog struct {
 	Entries []AwayEntry
 	// Dropped counts the entries past MaxAwayLog.
 	Dropped int
+	// Spells is how many times away the log covers: one the person had not
+	// dismissed when they left again goes on in the next.
+	Spells int
 }
 
 // StatusChange is a change of the status, for the trail.
@@ -129,12 +132,18 @@ type Presence struct {
 	before    StatusE
 	idle      time.Duration
 	lastInput time.Time
-	// log is being written while Away; returned is the last one, until the
-	// person dismisses it.
+	// log is being written while Away; returned is what the person has not
+	// dismissed.
 	log      *AwayLog
 	returned *AwayLog
 	onChange func(StatusChange)
 	version  uint64
+	// window is the active window as the chrome last said, zero for none.
+	window uint64
+	// since is what happened since the last input, sinceDropped what of it
+	// was not kept: the start of the log when idle time ends in Away.
+	since        []AwayEntry
+	sinceDropped int
 }
 
 // NewPresence is Here as of now, turning Away after idle without input
@@ -160,6 +169,48 @@ func (inst *Presence) Status() (s StatusE, byIdle bool) {
 	return inst.status, inst.byIdle
 }
 
+// SetWindow says which window is active; the chrome calls it each frame.
+func (inst *Presence) SetWindow(window uint64) {
+	if inst == nil {
+		return
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	inst.window = window
+}
+
+// InFront is whether window is in front of the person: the active one, and
+// they are not away (ADR-0431 §SD2). Without a Presence nothing is.
+func (inst *Presence) InFront(window uint64) bool {
+	if inst == nil || window == 0 {
+		return false
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.window == window && inst.status != StatusAway
+}
+
+// IsActive is whether window is the active one, whether or not anyone is there.
+func (inst *Presence) IsActive(window uint64) bool {
+	if inst == nil || window == 0 {
+		return false
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.window == window
+}
+
+// LastInput is when the person last gave input. What happened after it, they
+// may not have seen, wherever the focus is (ADR-0431 §SD3).
+func (inst *Presence) LastInput() (at time.Time) {
+	if inst == nil {
+		return
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.lastInput
+}
+
 // Set is the person setting the status by hand; it ends by hand.
 func (inst *Presence) Set(s StatusE, now time.Time) {
 	inst.mu.Lock()
@@ -167,6 +218,7 @@ func (inst *Presence) Set(s StatusE, now time.Time) {
 		inst.mu.Unlock()
 		return
 	}
+	inst.lastInput, inst.since, inst.sinceDropped = now, nil, 0
 	ch := inst.changeLocked(s, false, now)
 	hook := inst.onChange
 	inst.mu.Unlock()
@@ -179,7 +231,7 @@ func (inst *Presence) Set(s StatusE, now time.Time) {
 // ends at it, back to the status before.
 func (inst *Presence) Input(now time.Time) {
 	inst.mu.Lock()
-	inst.lastInput = now
+	inst.lastInput, inst.since, inst.sinceDropped = now, nil, 0
 	if inst.status != StatusAway || !inst.byIdle {
 		inst.mu.Unlock()
 		return
@@ -214,13 +266,34 @@ func (inst *Presence) changeLocked(to StatusE, byIdle bool, now time.Time) (ch S
 	switch {
 	case inst.status != StatusAway && to == StatusAway:
 		inst.log = &AwayLog{From: now}
+		if byIdle {
+			// They left at their last input, not when the host noticed.
+			inst.log = &AwayLog{From: inst.lastInput, Entries: inst.since, Dropped: inst.sinceDropped}
+		}
+		inst.since, inst.sinceDropped = nil, 0
 	case inst.status == StatusAway && to != StatusAway && inst.log != nil:
-		inst.log.To = now
-		inst.returned, inst.log = inst.log, nil
+		inst.log.To, inst.log.Spells = now, 1
+		inst.returned, inst.log = joinAwayLogs(inst.returned, inst.log), nil
 	}
 	inst.status, inst.byIdle = to, byIdle
 	inst.version++
 	return
+}
+
+// joinAwayLogs is the log to show after another time away: unread is what
+// the person has not dismissed, nil for none. A time away in which nothing
+// happened adds nothing and shows nothing.
+func joinAwayLogs(unread *AwayLog, l *AwayLog) (shown *AwayLog) {
+	if len(l.Entries) == 0 && l.Dropped == 0 {
+		return unread
+	}
+	if unread == nil {
+		return l
+	}
+	entries := append(append([]AwayEntry(nil), unread.Entries...), l.Entries...)
+	over := max(0, len(entries)-MaxAwayLog)
+	return &AwayLog{From: unread.From, To: l.To, Entries: entries[:len(entries)-over],
+		Dropped: unread.Dropped + l.Dropped + over, Spells: unread.Spells + l.Spells}
 }
 
 // Record adds e to the away log while the person is away.
@@ -232,6 +305,11 @@ func (inst *Presence) Record(e AwayEntry) {
 	defer inst.mu.Unlock()
 	l := inst.log
 	if l == nil {
+		if inst.idle > 0 && len(inst.since) < MaxAwayLog {
+			inst.since = append(inst.since, e)
+		} else if inst.idle > 0 {
+			inst.sinceDropped++
+		}
 		return
 	}
 	if len(l.Entries) >= MaxAwayLog {
@@ -242,7 +320,8 @@ func (inst *Presence) Record(e AwayEntry) {
 	inst.version++
 }
 
-// Returned is the log of the last time away, until the person dismisses it.
+// Returned is the log of the times away since the person last dismissed one;
+// ok is false when there is none or nothing happened.
 func (inst *Presence) Returned() (l AwayLog, ok bool) {
 	if inst == nil {
 		return
@@ -288,6 +367,10 @@ func (inst *Presence) recordRefusal(stream string, reason string, now time.Time)
 
 // recordNotice logs a highlight kept.
 func (inst *Presence) recordNotice(n Notice) {
+	if n.Item != "" {
+		// The queue logs an item's expiry itself.
+		return
+	}
 	text := n.Text
 	if text == "" {
 		text = n.Kind

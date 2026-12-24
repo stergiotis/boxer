@@ -182,7 +182,7 @@ func resolveCardgridColumns(schema *arrow.Schema) (k cardgridClaim, reason strin
 		*spec.col(&k) = -1
 	}
 	if schema == nil {
-		return k, cardgridContractHint
+		return k, "Run a query to see cards."
 	}
 	companionOf := rowGlossCompanions(schema)
 	companions := make(map[int]struct{}, len(companionOf))
@@ -224,19 +224,8 @@ func resolveCardgridColumns(schema *arrow.Schema) (k cardgridClaim, reason strin
 			k.factCols = append(k.factCols, ci)
 		}
 	}
-	if k.title < 0 && k.hero < 0 {
-		return k, cardgridContractHint
-	}
-	return k, ""
+	return k, cardgridFormat.reject(chMain, schema)
 }
-
-// cardgridContractHint is the reject shown when neither required column is
-// present — the pane's teaching moment, so it names a query that satisfies
-// the contract.
-const cardgridContractHint = "The cards need a `card_title` or a `card_hero` column. Name the slots in the query — e.g. " +
-	"SELECT name AS card_title, content AS card_hero, mime AS card_hero_gloss, kind AS card_overline FROM t — " +
-	"and optionally `card_subtitle`, `card_body`, `card_tags`, `card_tone` and `card_footer`. " +
-	"A `<slot>_gloss` column names that row's media type; every other column becomes a fact on the card."
 
 // cardgridWhy is why a resolution that names a media type cannot be honoured
 // for its column: the binding's own reason, else the value kind's refusal.
@@ -921,6 +910,7 @@ func (inst *CardGridDriver) toggleAudio(app *PlayApp, rec arrow.RecordBatch, k c
 // renderCardgridTab is the Cards dock tab body (ADR-0245): the active result
 // as a grid of cards. The same guards as the Kanban and Chat tabs.
 func (inst *PlayApp) renderCardgridTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, result ResultID) {
+	inst.renderGuideReturn(cardsPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -932,18 +922,16 @@ func (inst *PlayApp) renderCardgridTab(rec arrow.RecordBatch, schema *arrow.Sche
 		inst.renderCardgridFixtureOffer()
 		return
 	}
+	panel := cardgridPanel{app: inst}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query naming a `card_title` or a `card_hero` column to see cards.") {
-			rt.Small().Weak()
-		}
-		inst.renderCardgridFixtureOffer()
+		inst.renderPaneGuide(panel, "", nil, nil, inst.renderCardgridFixtureOffer)
 		return
 	}
+
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("cards"), rec: rec, schema: schema, sig: inst.frameSig, result: result},
 	}
-	if reject := dispatchPanel(cardgridPanel{app: inst}, inputs, inst.sigEmit); reject != "" {
-		c.LabelAtoms(c.Atoms().BeginRichText(reject).Small().Weak().End().Keep()).Wrap().Send()
-		inst.renderCardgridFixtureOffer()
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneGuide(panel, reject, inputs, schema, inst.renderCardgridFixtureOffer)
 	}
 }

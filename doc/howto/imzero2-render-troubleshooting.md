@@ -40,8 +40,9 @@ factor is usually the compositor, which none of the app-side knobs touch.
 
 ## Steps
 
-1. **Read the metrics overlay — is it a pacing problem at all?** The bottom
-   status bar shows a windowed frame-rate distribution, e.g.
+1. **Read the metrics overlay — is it a pacing problem at all?** Turn on
+   *System ▸ Show frame times* in the desktop's menu bar; the row it adds at
+   the bottom shows a windowed frame-rate distribution, e.g.
    `n=240  p0 … p25 … p50 … p75 … p100 fps`, and a per-frame split
    `Go …ms  Rust …ms  vsync …ms`.
 

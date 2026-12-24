@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 )
 
 // secFrames is the frame-time lens (ADR-0261). It has no "Open in play"
@@ -49,27 +47,22 @@ func summarizeFrames(fc *frameCols) (s frameSummary) {
 	return
 }
 
-func (inst *App) renderFrames(p *page) {
+func framesSection(p *page) (s section) {
 	fc := &p.frames.cols
-	s := summarizeFrames(fc)
-	if !inst.lensReady("frames", p.frames.state, p.frames.note, s.windows, "No window of it has drawn in this process.") {
+	f := summarizeFrames(fc)
+	s.key = secFrames
+	s.tip = "How long drawing its windows takes, over each window's recent frames. Windows are drawn one after another, " +
+		"so this time delays all of them; painting the picture, which another process does, is not in it"
+	if s.why = notReady(p.frames.state, p.frames.note, f.windows, "No window of it has been drawn in this process."); s.why != "" {
 		return
 	}
-	weak("Wall time of its Frame on the render goroutine, over each window's recent frames. " +
-		"Every window draws on that one goroutine in turn, so this time delays all of them; " +
-		"the client's paint, in its own process, is not in it.")
-	head := fmt.Sprintf("%d window(s): median %s per frame, worst p95 %s, %.0f messages.",
-		s.windows, fmtUs(s.p50Us), fmtUs(s.worstP95Us), s.messages)
-	if s.loopP50Us > 0 {
-		head += fmt.Sprintf(" The render loop's median period is %s; this app's median is %.0f%% of it.",
-			fmtUs(s.loopP50Us), 100*float64(s.p50Us)/float64(s.loopP50Us))
+	s.summary = fmt.Sprintf("%s: a frame typically takes %s", countOf(f.windows, "window", "windows"), fmtUs(f.p50Us))
+	if f.loopP50Us > 0 {
+		s.summary += fmt.Sprintf(", %.0f%% of the %s from one frame to the next", 100*float64(f.p50Us)/float64(f.loopP50Us), fmtUs(f.loopP50Us))
 	}
-	if s.mountUs > 0 {
-		head += " Mount took " + fmtUs(s.mountUs) + "."
-	}
-	c.Label(head).Send()
-	if s.worstP95Us >= slowFrameUs {
-		badge.New(inst.ids.PrepareStr("frames-slow"), "p95 at or past half a 60 Hz frame").Tone(badge.ToneWarning).Variant(badge.VariantSoft).Send()
+	s.summary += "; one in twenty takes " + fmtUs(f.worstP95Us) + " or more."
+	if f.worstP95Us >= slowFrameUs {
+		s.summary += " That is past the " + slowFrameText + " where the host warns of a slow window."
 	}
 	rows := make([]int, 0, len(fc.Scope))
 	for j, scope := range fc.Scope {
@@ -77,17 +70,20 @@ func (inst *App) renderFrames(p *page) {
 			rows = append(rows, j)
 		}
 	}
-	inst.grid("frames-grid", []string{"window", "frames", "last", "p50", "p95", "max", "messages", "mount"}, len(rows), func(k int) {
-		j := rows[k]
-		mono(windowOf(fc.InstanceKey[j]))
-		mono(fmt.Sprint(fc.Frames[j]))
-		mono(fmtUs(fc.LastUs[j]))
-		mono(fmtUs(fc.P50Us[j]))
-		mono(fmtUs(fc.P95Us[j]))
-		mono(fmtUs(fc.MaxUs[j]))
-		mono(fmt.Sprintf("%.0f", fc.MessagesMean[j]))
-		mono(fmtUs(fc.MountUs[j]))
-	})
+	us := func(header, hover string, v []int64) gridColumn[int] {
+		return numCol(header, hover, 115, func(k int) int64 { return v[rows[k]] }, fmtUs)
+	}
+	s.n = len(rows)
+	s.cols = []gridColumn[int]{
+		textCol("window", windowHover, 80, func(k int) string { return windowOf(fc.InstanceKey[rows[k]]) }),
+		numCol("frames", "How many frames it has drawn", 80, func(k int) int64 { return int64(fc.Frames[rows[k]]) }, plain),
+		us("typical frame", "Half of its recent frames take this long or less (the median)", fc.P50Us),
+		us("slow frame", "One in twenty of its recent frames takes this long or more (the 95th percentile)", fc.P95Us),
+		us("slowest", "The longest of its recent frames", fc.MaxUs),
+		us("opening", "How long opening the window took", fc.MountUs),
+		numCol("messages", "Messages to the drawing process per frame, on average", 90, func(k int) int64 { return int64(fc.MessagesMean[rows[k]]) }, plain),
+	}
+	return
 }
 
 // fmtUs is a microsecond count at the precision a frame's parts need: µs

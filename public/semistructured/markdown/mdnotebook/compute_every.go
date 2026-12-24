@@ -70,7 +70,11 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		}
 	}
 	unsendable := func(j int) bool { return sts[j].bad != nil }
+	asked := func(i int) bool { return len(opts.Only) == 0 || slices.Contains(opts.Only, sts[i].name) }
 	for i := range sts {
+		if !asked(i) {
+			continue
+		}
 		if sts[i].bad != nil {
 			failed[i] = sts[i].bad
 			continue
@@ -99,20 +103,32 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 	var errs RecordErrors
 	out := make(map[string]int, len(sts))
 	isOut := func(j int) bool { _, is := out[sts[j].name]; return is || sts[j].bad != nil }
+	// beside says record j is not asked for and i does not read it: it is
+	// left out when i is sent again, since nobody has said whether the
+	// server takes it.
+	beside := func(i int, over map[string]bool) func(j int) bool {
+		return func(j int) bool { return isOut(j) || (!asked(j) && !over[sts[j].name]) }
+	}
 	for i := range sts {
 		if failed[i] == nil {
 			continue
 		}
 		rErr := recordError(sts[i], failed[i])
+		over := readBy(sts, i)
+		alone := beside(i, over)
+		more := false
+		for j := 0; j < i && !more; j++ {
+			more = !asked(j) && sts[j].bad == nil && !over[sts[j].name]
+		}
 		switch via, reads := readsFailed(sts[i], out); {
-		case sts[i].bad != nil || len(out) == 0:
+		case sts[i].bad != nil || (len(out) == 0 && !more):
 			// Its own: refused before it was sent, or sent over records
 			// that all answered.
 		case reads:
 			rErr.Via = via
 			rErr.Err = eb.Build().Str("reads", via).Errorf("not computed: it reads the record %s, which failed", via) //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the record; the record it names is the one to mend"
 		default:
-			rec, oErr := send(ctx, composeWithout(sts, i, isOut))
+			rec, oErr := send(ctx, composeWithout(sts, i, alone))
 			if ctx.Err() != nil {
 				release()
 				return nil, ctx.Err()
@@ -133,6 +149,19 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		return nil, errs
 	}
 	return records, nil
+}
+
+// readBy are the records record i reads, directly or through others.
+func readBy(sts []recordStatement, i int) (over map[string]bool) {
+	over = make(map[string]bool)
+	tables := slices.Clone(sts[i].tables)
+	for j := i - 1; j >= 0; j-- {
+		if slices.Contains(tables, sts[j].name) {
+			over[sts[j].name] = true
+			tables = append(tables, sts[j].tables...)
+		}
+	}
+	return
 }
 
 // readsFailed names the first failed record st's statement reads.

@@ -1,6 +1,7 @@
 package play
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -195,4 +196,93 @@ func TestDistPlotHeightNeverExceedsPane(t *testing.T) {
 		assert.GreaterOrEqualf(t, d.plotHeight(), distPlotMinH,
 			"a %vpt pane must not drive the box under implot's minimum", pane)
 	}
+}
+
+// A view kept from an earlier result is drawn only while the present one
+// admits it. The Shift view reads every series at the baseline's grid
+// positions, so on differing grids it indexed past the end.
+func TestDistDrawnViewFollowsTheFold(t *testing.T) {
+	schema := distTestSchema()
+	k, reason := resolveDistColumns(schema)
+	require.Empty(t, reason)
+	fold := func(d *DistDriver, at int64, ps ...[]float64) {
+		labels, ns := make([]string, len(ps)), make([]uint64, len(ps))
+		for i := range ps {
+			labels[i], ns[i] = string(rune('a'+i)), 100
+		}
+		d.noteExecuted(time.Unix(at, 0))
+		d.rebuild(distTestRecord(t, schema, labels, ns, ps, ps), schema, k)
+		require.Empty(t, d.foldErr)
+	}
+	narrow, wide := []float64{0.25, 0.75}, []float64{0.1, 0.25, 0.5, 0.75, 0.9}
+
+	d := NewDistDriver(c.NewWidgetIdStack())
+	shift, hist := distViewNames[1], distViewNames[3]
+	require.NoError(t, d.setOptions(SetDistOptionsArgs{View: &shift}), "kept before anything folds")
+
+	fold(d, 1, narrow, wide)
+	assert.Equal(t, 0, d.drawnView(), "differing grids")
+	fold(d, 2, wide)
+	assert.Equal(t, 0, d.drawnView(), "one series")
+	fold(d, 3, wide, wide)
+	assert.Equal(t, 1, d.drawnView(), "the chosen view is back with a result that admits it")
+
+	d = NewDistDriver(c.NewWidgetIdStack())
+	require.NoError(t, d.setOptions(SetDistOptionsArgs{View: &hist}))
+	fold(d, 1, wide, wide)
+	assert.Equal(t, 0, d.drawnView(), "no histogram columns")
+}
+
+// The band on a quantile has no bound where p±eps leaves the levels the grid
+// has. Clamped to the grid's end value it shrank to nothing there.
+func TestDistShiftBandIsOpenInTheTails(t *testing.T) {
+	ps := distsql.GridLevels()
+	a, b := make([]float64, len(ps)), make([]float64, len(ps))
+	for i, p := range ps {
+		a[i], b[i] = 10*p, 10*p+3
+	}
+	const n = 100
+	eps := distsql.DkwEpsilon(n, distBandAlpha/2)
+	sa, err := distsql.NewGridOracle(ps, a, n)
+	require.NoError(t, err)
+	sb, err := distsql.NewGridOracle(ps, b, n)
+	require.NoError(t, err)
+
+	lo, hi := distShiftBand(ps, sb, sa, eps, eps)
+	open, bounded := 0, 0
+	for i, p := range ps {
+		if p-eps < ps[0] || p+eps > ps[len(ps)-1] {
+			open++
+			assert.True(t, math.IsNaN(lo[i]) && math.IsNaN(hi[i]), "bounded at p = %v", p)
+			continue
+		}
+		bounded++
+		assert.InDelta(t, 3-20*eps, lo[i], 1e-9, "p = %v", p)
+		assert.InDelta(t, 3+20*eps, hi[i], 1e-9, "p = %v", p)
+	}
+	assert.Positive(t, open)
+	assert.Positive(t, bounded)
+
+	// Series of different size: the larger one is bounded further out, but the
+	// difference needs both.
+	lo, hi = distShiftBand(ps, sb, sa, 0.01, eps)
+	for i, p := range ps {
+		assert.Equal(t, p-0.01 < ps[0] || p+eps > ps[len(ps)-1], math.IsNaN(lo[i]), "lower at %v", p)
+		assert.Equal(t, p+0.01 > ps[len(ps)-1] || p-eps < ps[0], math.IsNaN(hi[i]), "upper at %v", p)
+	}
+}
+
+// The status line speaks of a band only on the views that shade one.
+func TestDistBandNoteFollowsTheView(t *testing.T) {
+	d := NewDistDriver(c.NewWidgetIdStack())
+	d.sharedGrid = true
+	d.series = make([]distSeries, 2)
+	assert.Contains(t, d.statusLine(), "DKW 95% simultaneous, per series")
+	d.view = 1
+	assert.Contains(t, d.statusLine(), "per comparison")
+	d.view = 2
+	assert.NotContains(t, d.statusLine(), "band")
+	d.view = 0
+	d.series = make([]distSeries, distMaxBandsAll+1)
+	assert.Contains(t, d.statusLine(), "selected series only")
 }

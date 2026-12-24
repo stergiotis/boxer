@@ -411,7 +411,13 @@ func HalfWidthForBandwidth(degree int32, bandwidth float64) (halfWidth int32, er
 		err = eb.Build().Float64("bandwidth", bandwidth).Errorf("bandwidth must be in (0, 0.5], a fraction of the sampling frequency")
 		return
 	}
-	halfWidth = int32(math.Round((0.745+0.249*float64(degree))/bandwidth - 1.0))
+	m := math.Round((0.745+0.249*float64(degree))/bandwidth - 1.0)
+	if m > math.MaxInt32 {
+		err = eb.Build().Int32("degree", degree).Float64("bandwidth", bandwidth).Float64("halfWidth", m).
+			Errorf("bandwidth too low: the half-width it asks for does not fit")
+		return
+	}
+	halfWidth = int32(m)
 	if halfWidth < MinHalfWidth(degree) {
 		err = eb.Build().Int32("degree", degree).Float64("bandwidth", bandwidth).
 			Int32("halfWidth", halfWidth).Int32("min", MinHalfWidth(degree)).
@@ -477,7 +483,13 @@ func HalfWidthForPeak(degree int32, fwhm float64, fidelity FidelityE) (halfWidth
 		return
 	}
 	nn := float64(degree)
-	halfWidth = int32(math.Round(fwhm*(fc.a+fc.b*nn+fc.c*math.Log(nn)) - 1.0))
+	m := math.Round(fwhm*(fc.a+fc.b*nn+fc.c*math.Log(nn)) - 1.0)
+	if m > math.MaxInt32 {
+		err = eb.Build().Int32("degree", degree).Float64("fwhm", fwhm).Str("fidelity", fidelity.String()).
+			Float64("halfWidth", m).Errorf("peak too wide: the half-width it asks for does not fit")
+		return
+	}
+	halfWidth = int32(m)
 	if halfWidth < MinHalfWidth(degree) {
 		err = eb.Build().Int32("degree", degree).Float64("fwhm", fwhm).Str("fidelity", fidelity.String()).
 			Int32("halfWidth", halfWidth).Int32("min", MinHalfWidth(degree)).

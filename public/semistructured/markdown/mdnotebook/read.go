@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -161,6 +162,7 @@ func (inst *Notebook) readMeta(meta map[string]any) {
 			ref.Blob, _ = m["blob"].(string)
 			ref.Of, _ = m["of"].(string)
 			ref.Sent, _ = m["sent"].(string)
+			ref.At = timeOf(m["at"])
 		}
 		if !reIdent.MatchString(name) {
 			inst.Problems = append(inst.Problems, Problem{Cell: -1, Text: "record name " + name + " is not an identifier"})
@@ -172,6 +174,20 @@ func (inst *Notebook) readMeta(meta map[string]any) {
 		}
 		inst.Records = append(inst.Records, ref)
 	}
+}
+
+// timeOf reads an entry's time; one that is not a time is as if it were not
+// there. A decoder may have made a time of an unquoted one.
+func timeOf(v any) (at time.Time) {
+	switch t := v.(type) {
+	case time.Time:
+		at = t.UTC()
+	case string:
+		if p, err := time.Parse(time.RFC3339, t); err == nil {
+			at = p.UTC()
+		}
+	}
+	return
 }
 
 func sortRecords(records []RecordRef) {

@@ -132,12 +132,13 @@ func RunQuery(ctx context.Context, tables ArrowTables, query, format string, std
 	if err != nil {
 		return true, err
 	}
-	cmd, err := extbin.ClickHouseLocal.Command(ctx,
-		extbin.Opts{Path: bin, Dir: filepath.Dir(tables.Adr)},
+	cmd, cleanup, err := extbin.ClickHouseLocal.CommandScratch(ctx,
+		extbin.Opts{Path: bin, Dir: filepath.Dir(tables.Adr)}, "--path",
 		"--multiquery", "--output-format", format)
 	if err != nil {
 		return true, eb.Build().Str("query", query).Errorf("resolve clickhouse local: %w", err)
 	}
+	defer cleanup()
 	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = stdout
 	var stderr bytes.Buffer

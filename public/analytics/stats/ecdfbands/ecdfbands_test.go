@@ -60,34 +60,34 @@ func TestBandsForSampleRejectsUnsorted(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// TestBandsForGridRoundTrip exercises the streaming path by feeding
-// the sorted sample's actual ECDF positions back through BandsForGrid
-// and checking the per-grid-point bands agree with BandsForSample at
-// the same n and method.
+// TestBandsForGridRoundTrip feeds the sorted sample's own F_n back through
+// BandsForGrid. The two entry points give the same band, except that an edge
+// the family leaves trivial is bounded by its neighbours in the sample band.
 func TestBandsForGridRoundTrip(t *testing.T) {
 	const n = 20
-	sample := make([]float64, n)
+	sample, fnAt := make([]float64, n), make([]float64, n)
 	for i := range n {
 		sample[i] = float64(i+1) / float64(n+1)
-	}
-	band, err := BandsForSample(sample, 0.05, BandMethodBerkJones)
-	require.NoError(t, err)
-
-	// Build the F_n at the same grid (xs = sample, fnAt = (i+1)/n).
-	fnAt := make([]float64, n)
-	for i := range n {
 		fnAt[i] = float64(i+1) / float64(n)
 	}
-	g, err := BandsForGrid(sample, fnAt, n, 0.05, BandMethodBerkJones)
-	require.NoError(t, err)
-	require.Len(t, g.LowerCDF, n)
-	require.Len(t, g.UpperCDF, n)
-	assert.Equal(t, n, g.N)
-	assert.Equal(t, BandMethodBerkJones, g.Method)
-	assert.Equal(t, 0.05, g.Alpha)
-	for i := range n {
-		assert.InDelta(t, band.LowerCDF[i], g.LowerCDF[i], 1e-10, "lower at i=%d", i)
-		assert.InDelta(t, band.UpperCDF[i], g.UpperCDF[i], 1e-10, "upper at i=%d", i)
+	for _, method := range allMethods {
+		band, err := BandsForSample(sample, 0.05, method)
+		require.NoError(t, err)
+		g, err := BandsForGrid(sample, fnAt, n, 0.05, method)
+		require.NoError(t, err)
+		require.Len(t, g.LowerCDF, n)
+		require.Len(t, g.UpperCDF, n)
+		assert.Equal(t, n, g.N)
+		assert.Equal(t, method, g.Method)
+		assert.Equal(t, 0.05, g.Alpha)
+		for i := range n {
+			if g.LowerCDF[i] > 0 {
+				assert.InDelta(t, band.LowerCDF[i], g.LowerCDF[i], 1e-10, "%v lower at i=%d", method, i)
+			}
+			if g.UpperCDF[i] < 1 {
+				assert.InDelta(t, band.UpperCDF[i], g.UpperCDF[i], 1e-10, "%v upper at i=%d", method, i)
+			}
+		}
 	}
 }
 

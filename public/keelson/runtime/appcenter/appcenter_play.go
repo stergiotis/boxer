@@ -7,6 +7,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 )
 
@@ -157,10 +158,10 @@ func playTab(key string) string {
 }
 
 // openInPlay opens the playground running sql on the introspection
-// endpoint, focused on tab when set, off the frame goroutine. A refusal
-// lands as the status line's note.
-func (inst *App) openInPlay(sql string, tab string) {
-	inst.openPlayground("open in play", playground.Launch{
+// endpoint, focused on tab when set, off the frame goroutine; title names
+// the section in the outcome.
+func (inst *App) openInPlay(title string, sql string, tab string) {
+	inst.openPlayground(title, playground.Launch{
 		At:       time.Now().UTC(),
 		Sql:      sql,
 		AutoRun:  true,
@@ -172,7 +173,7 @@ func (inst *App) openInPlay(sql string, tab string) {
 // exploreInPlay opens the playground on a published dataset, seeded with
 // sql, focused on tab, and following alias — the CPU measurement's handover.
 func (inst *App) exploreInPlay(sql string, tab string, alias string) {
-	inst.openPlayground("explore", playground.Launch{
+	inst.openPlayground("The CPU profile", playground.Launch{
 		At:       time.Now().UTC(),
 		Sql:      sql,
 		AutoRun:  true,
@@ -189,7 +190,7 @@ func hasPlayground(apps *appCols) bool {
 }
 
 // openPlayground opens the playground on launch by kind (ADR-0361 §SD8),
-// off the frame goroutine; what prefixes a refusal on the status line.
+// off the frame goroutine; what names what play was opened on.
 func (inst *App) openPlayground(what string, launch playground.Launch) {
 	if inst.bus == nil || inst.appCtx == nil || inst.appCtx.Err() != nil {
 		return
@@ -198,13 +199,7 @@ func (inst *App) openPlayground(what string, launch playground.Launch) {
 	go func() {
 		defer inst.wg.Done()
 		_, err := playground.Open(inst.appCtx, inst.bus, launch)
-		note := ""
-		if err != nil {
-			note = what + ": " + err.Error()
-		}
-		inst.mu.Lock()
-		inst.snap.openNote = note
-		inst.mu.Unlock()
+		inst.land(what+" opened in play", what+" could not be opened in play.", err)
 	}()
 }
 
@@ -218,12 +213,18 @@ func (inst *App) request(target string, kind string, cfg []byte) {
 	go func() {
 		defer inst.wg.Done()
 		_, err := windowopen.RequestOpen(inst.appCtx, inst.bus, app.AppIdT(target), kind, cfg)
-		note := ""
-		if err != nil {
-			note = "open " + shortApp(target) + ": " + err.Error()
-		}
-		inst.mu.Lock()
-		inst.snap.openNote = note
-		inst.mu.Unlock()
+		name := inst.appName(target)
+		inst.land("Opened "+name, name+" could not be opened.", err)
 	}()
+}
+
+// land hands an open request's outcome to the next frame.
+func (inst *App) land(said string, failed string, err error) {
+	out := openOutcome{said: said}
+	if err != nil {
+		out = openOutcome{failed: &problems.Problem{Code: "open_failed", Message: failed, Cause: err}}
+	}
+	inst.mu.Lock()
+	inst.snap.opened = out
+	inst.mu.Unlock()
 }

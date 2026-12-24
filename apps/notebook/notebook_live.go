@@ -24,6 +24,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/rs/zerolog"
 
+	"github.com/stergiotis/boxer/apps/notebook/nbdraft"
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -139,10 +140,6 @@ type paneConfig struct {
 	// catalog says a click goes through the host's catalog as the
 	// window's operations (run_live, show_stored); false acts directly.
 	catalog bool
-	// menus says the host's menu bar holds the statements and fold
-	// controls (renderViewMenu) and its status row the reading
-	// (renderReading); false draws both in the pane.
-	menus bool
 	// draft says the text is being written and stores nothing yet: the
 	// line says "not run" where it would say what is stored.
 	draft bool
@@ -493,7 +490,7 @@ func (inst *Pane) pollDrawnOver() (busy bool) {
 func readingOver(nb *mdnotebook.Notebook, fsys fs.FS, records map[string]arrow.RecordBatch, textKey string, at time.Time, took time.Duration, keep bool) (r *liveReading) {
 	p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Records: records})
 	r = &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: at, took: took, records: len(records),
-		shapes: shapesOf(nb, records), figures: figuresOf(nb, records)}
+		shapes: nbdraft.ShapesOf(nb, records), figures: nbdraft.FiguresOf(nb, records)}
 	if keep {
 		// A draft has no results but these: kept as collection would
 		// store them, so the pane's exports can write them.
@@ -607,22 +604,10 @@ func (inst *Pane) runnable() (reason string) {
 		return notClassifiedYet
 	case inst.refusal != "":
 		return inst.refusal
-	case len(recordNames(inst.nb)) == 0:
+	case len(nbdraft.RecordNames(inst.nb)) == 0:
 		return "the notebook has no record"
 	}
 	return ""
-}
-
-func recordNames(nb *mdnotebook.Notebook) (names []string) {
-	if nb == nil {
-		return
-	}
-	for i := range nb.Cells {
-		if cell := &nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord {
-			names = append(names, cell.Name)
-		}
-	}
-	return
 }
 
 // startRun starts a live run. A refusal names what stands in the way;
@@ -646,7 +631,7 @@ func (inst *Pane) startRun() (err error) {
 	}
 	nb, fsys, textKey := inst.nb, inst.fsys, inst.textKey
 	keep := inst.cfg.draft
-	total := uint64(len(recordNames(nb)))
+	total := uint64(len(nbdraft.RecordNames(nb)))
 	// Every record is judged: the author mends the text from what the run
 	// reports, and one failure a run is a run a record.
 	opts := mdnotebook.ComputeOptions{Parallel: liveParallel, MaxRows: inst.cfg.maxRows, MaxBytes: inst.cfg.maxBytes, Every: true, Rewrite: rewrite}
@@ -888,28 +873,18 @@ func (inst *Pane) renderRunRow() {
 }
 
 // renderReading draws, into the row the caller has open, which reading is
-// on screen and the gestures that change it (ADR-0380 §SD4). A host whose
-// status row says the phase (cfg.menus) gets no badge for it: only what a
-// live reading adds, and the commands.
+// on screen and the gestures that change it (ADR-0380 §SD4).
 func (inst *Pane) renderReading(ctx app.FrameContextI) {
 	switch {
 	case inst.shown == readingLive && inst.live != nil:
-		if !inst.cfg.menus {
-			badge.New(inst.ids.PrepareStr("reading"), "live").Tone(badge.TonePrimary).
-				Tooltip("The records were computed on the server when this was run. Nothing of it is stored.").Send()
-		}
-		line := "computed " + inst.live.at.Format("2006-01-02 15:04:05") + " · "
-		if !inst.cfg.menus {
-			// A host's status row counts the records already.
-			line += itoa(uint64(inst.live.records)) + " records "
-		}
-		c.Label(line + "in " + inst.live.took.Round(time.Millisecond).String()).Send()
+		badge.New(inst.ids.PrepareStr("reading"), "live").Tone(badge.TonePrimary).
+			Tooltip("The records were computed on the server when this was run. Nothing of it is stored.").Send()
+		c.Label("computed " + inst.live.at.Format("2006-01-02 15:04:05") + " · " + itoa(uint64(inst.live.records)) +
+			" records in " + inst.live.took.Round(time.Millisecond).String()).Send()
 	case inst.cfg.draft:
-		if !inst.cfg.menus {
-			badge.New(inst.ids.PrepareStr("reading"), "not run").Tone(badge.ToneNeutral).
-				Tooltip("The records of this text have not been computed, so its cells show nothing. Run live computes them on the server; nothing is stored.").Send()
-		}
-	case !inst.cfg.menus:
+		badge.New(inst.ids.PrepareStr("reading"), "not run").Tone(badge.ToneNeutral).
+			Tooltip("The records of this text have not been computed, so its cells show nothing. Run live computes them on the server; nothing is stored.").Send()
+	default:
 		badge.New(inst.ids.PrepareStr("reading"), "stored").Tone(badge.ToneNeutral).
 			Tooltip("What the notebook stores, computed when it was collected. No server is asked.").Send()
 		if inst.storedChecked {
@@ -992,12 +967,8 @@ func (inst *Pane) renderBody() {
 		}
 		return
 	}
-	if !inst.cfg.menus {
-		inst.renderStatementsRow()
-	}
+	inst.renderStatementsRow()
 	inst.view.Opts.Statements = inst.statements
-	// A host with a status row of its own says whether it is sealed.
-	inst.view.Opts.StatusHidden = inst.cfg.menus
 	inst.view.Opts.Recordings = inst.recordings
 	// The view draws into the Ui it is given and scrolls by it; the scroll
 	// area is the host's to provide.
@@ -1012,8 +983,12 @@ func (inst *Pane) renderBody() {
 	}
 }
 
-// renderStatementsRow is the statements choice and the fold commands, in
-// a pane whose host has no menu bar for them.
+const (
+	labelFoldAll   = "Fold all"
+	labelUnfoldAll = "Unfold all"
+)
+
+// renderStatementsRow is the statements choice and the fold commands.
 func (inst *Pane) renderStatementsRow() {
 	for range c.HorizontalTop().KeepIter() {
 		c.Label("statements").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
@@ -1033,47 +1008,6 @@ func (inst *Pane) renderStatementsRow() {
 	}
 }
 
-const (
-	labelFoldAll        = "Fold all"
-	labelUnfoldAll      = "Unfold all"
-	labelShowStatements = "Show statements"
-	tipShowStatements   = "Draw each cell's statement above its result: the notebook. Without them the Read face is the report."
-	tipFoldAll          = "Fold every cell to its header line, which still says what the cell is and whether it is stale or refused."
-	tipUnfoldAll        = "Unfold every cell."
-)
-
-// renderViewMenu is the View menu's items: how the Read face draws the
-// notebook. open says a notebook is on screen; without one the items are
-// greyed.
-func (inst *Pane) renderViewMenu(open bool) {
-	ready := open && inst.view != nil
-	tip := func(t string) string {
-		if !ready {
-			return "No notebook is open."
-		}
-		return t
-	}
-	for range c.EnabledUi(ready).KeepIter() {
-		shown := inst.statements == notebookview.StatementsShown
-		box := shown
-		for range c.HoverText(tip(tipShowStatements)).KeepIter() {
-			if c.Checkbox(inst.ids.PrepareStr("showStatements"), shown, labelShowStatements).SendRespVal(&box).HasPrimaryClicked() && ready {
-				inst.statements = notebookview.StatementsShown
-				if shown {
-					inst.statements = notebookview.StatementsHidden
-				}
-			}
-		}
-		c.Separator().Send()
-		if c.Button(inst.ids.PrepareStr("foldAll"), c.Atoms().Text(labelFoldAll).Keep()).HoverText(tip(tipFoldAll)).SendResp().HasPrimaryClicked() && ready {
-			inst.view.FoldAll(true)
-		}
-		if c.Button(inst.ids.PrepareStr("unfoldAll"), c.Atoms().Text(labelUnfoldAll).Keep()).HoverText(tip(tipUnfoldAll)).SendResp().HasPrimaryClicked() && ready {
-			inst.view.FoldAll(false)
-		}
-	}
-}
-
 // frame draws the pane: the line, then the cell stack.
 func (inst *Pane) frame(ctx app.FrameContextI) {
 	if inst.poll() {
@@ -1081,4 +1015,20 @@ func (inst *Pane) frame(ctx app.FrameContextI) {
 	}
 	inst.renderLine(ctx)
 	inst.renderBody()
+}
+
+// reading is one text read and answered, off the render goroutine.
+type reading struct {
+	prepared *notebookview.Prepared
+	check    notebookview.Check
+}
+
+// statementModes are whether the Read face shows a cell's statement: the
+// notebook, or the report.
+var statementModes = []struct {
+	label string
+	value notebookview.StatementsE
+}{
+	{"shown", notebookview.StatementsShown},
+	{"hidden", notebookview.StatementsHidden},
 }

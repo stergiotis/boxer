@@ -294,6 +294,22 @@ ordered before the handle resolver
 ([ADR-0425](./0425-notebook-records-sent-as-play-sends.md) §SD7,
 proposed). The column the statistics are computed over is unchanged.
 
+## Update 2026-12-22 — what the bands claim
+
+§SD5's bands were narrower than what they stand for in two places.
+
+- **ECDF.** Between two grid points the band now spans the lower bound of the
+  one and the upper bound of the other. It held the left point's bounds before,
+  and with a large `n` the curve left its own band.
+- **Shift.** Where `p ± ε` leaves the grid, the quantile has no known bound. The
+  band clamped to the grid's end value and so closed towards `p` = 0 and 1. It
+  now runs to the edge of the plot there. Between two levels, band and curve
+  stay interpolated: outward rounding would hold for any distribution, but at
+  large `n` it widens the band to a multiple of the sampling error.
+
+The honesty line names a band on the two views that shade one, and says whether
+it stands for a series or for a comparison.
+
 ## Status
 
 Accepted 2026-08-02. Milestones in §Migration; the four adjacent

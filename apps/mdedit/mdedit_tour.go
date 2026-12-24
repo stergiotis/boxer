@@ -13,22 +13,22 @@ import (
 )
 
 const (
-	// gallerySrcW pins the source column in the demo scene. The live app uses
-	// a resizable side panel instead; see renderGallery for why the two hosts
-	// cannot share a layout.
+	// gallerySrcW pins the source column in the demo scene. The live app
+	// has a dock there (App.renderDock); see renderGallery for why the two
+	// hosts cannot share a layout.
 	gallerySrcW = float32(400)
-	// galleryOutlineW pins the outline column. The live app derives it from
-	// the window instead; here the stage width is fixed, so it is too.
+	// galleryOutlineW pins the outline column.
 	//
 	// Wider than the flat list needed. The outline renders through the tree
 	// widget now, so the column pays for a disclosure control, a per-level
 	// indent and the trailing count before the heading text starts.
 	galleryOutlineW = float32(190)
+	galleryStageW   = float32(980)
 	// galleryPaneH bounds both columns. The interactive gallery host is a
 	// scroll area of unbounded height, in which an unbounded child does not
 	// know where to stop. It has to leave room for the demo chrome the driver
 	// draws above the scene (title, badges, description, source link — about
-	// 200px) AND for the three bar rows, inside the Stage height below.
+	// 200px) AND for the bar and the status row, inside the Stage height below.
 	galleryPaneH = float32(380)
 
 	// tourQuery is the scene's find query. Two occurrences in sampleDoc, which
@@ -66,8 +66,8 @@ that fights the reader for the scrollbar.
 Filed under #release/notes — and note that C#sharp and issue #4 are prose,
 not tags.
 
-> [!note] No file I/O
-> Text arrives by paste and leaves by copy.
+> [!note] Files and snapshots
+> Open and save through the file picker, or load from a snapshot.
 
 ` + "```go" + `
 func main() {
@@ -81,13 +81,13 @@ func init() {
 		Name:     "mdedit-split",
 		Category: "UX",
 		Title:    icons.PhMarkdownLogo + " mdedit — source beside preview",
-		Stage:    [2]float32{980, 660},
+		Stage:    [2]float32{galleryStageW, 660},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindMixed,
-		Description: "A markdown editing surface composed from pieces that already existed: the source is a " +
-			"plain monospace TextEdit, the preview is a markdown.Doc reparsed whenever the buffer changes, " +
-			"and moving the caret into a different section scrolls the preview to it. The live app puts the " +
-			"two in a resizable split and adds a dirty marker and a clipboard export.",
+		Description: "A markdown editor's source, outline and preview: the source is a TextEdit coloured and " +
+			"set by the markdown lexer, the preview is a markdown.Doc reparsed whenever the buffer changes, " +
+			"and moving the caret into a different section scrolls the preview to it. The live app sizes the " +
+			"panes from its window and adds Source, Read and Blocks modes and a browser of stored snapshots.",
 		Init:           mdTourInit,
 		RenderStateful: mdTourRender,
 		SourceFunc:     (*App).renderPreview,
@@ -99,11 +99,14 @@ func mdTourInit(ids *c.WidgetIdStack) (state any) {
 	inst.ids = ids
 	inst.src = sampleDoc
 	inst.saved = sampleDoc
-	// The scene shows the side panel's outline — the heading tree, its
+	// The scene shows the outline — the heading tree, its
 	// indents and its disclosure controls — and the gallery stage is wide
 	// enough to earn it. Left fully expanded, which is the state a reader
 	// first meets.
-	inst.showSide, inst.sideView = true, sideOutline
+	inst.showOutline = true
+	// The stage's width: no window reports one here, and the bar drops what
+	// does not fit.
+	inst.winW = galleryStageW
 	// Pin the caret at the top of the document. Left alone, the TextEdit
 	// reports whatever cursor it starts with — the end of the buffer — and the
 	// caret-follows-preview sync then does its job and scrolls both panes past
@@ -130,8 +133,8 @@ func mdTourRender(ids *c.WidgetIdStack, state any) {
 //
 // It deliberately does not reuse renderBody. The gallery's interactive driver
 // wraps each demo in an unbounded scroll area with no CentralPanel region, and
-// egui side panels size against a CentralPanel — inside a bare scroll area
-// they collapse to a sliver and clip their contents. The tour's driver bounds
+// the window's panels and its dock size against one — inside a bare scroll
+// area they collapse to a sliver and clip their contents. The tour's driver bounds
 // its rect and would hide that entirely, so the panels would look correct in
 // every screenshot and be broken in the gallery. A pinned-width column beside
 // an unconstrained one behaves in both.
@@ -171,4 +174,5 @@ func (inst *App) renderGallery() {
 			}
 		}
 	}
+	inst.renderStatus()
 }

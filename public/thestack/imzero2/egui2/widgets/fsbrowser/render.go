@@ -22,6 +22,11 @@ const (
 	defaultColumnWidth float32 = 120
 	filterWidth        float32 = 180
 	searchBarWidth     float32 = 120
+
+	// filterChrome is the room beside the filter field for its icon and its
+	// clear button; filterMinWidth is the narrowest the field gets.
+	filterChrome   float32 = 60
+	filterMinWidth float32 = 80
 )
 
 var (
@@ -149,6 +154,15 @@ func (in Input) renderBreadcrumb(st *State, density styletokens.DensityE) (navig
 	return
 }
 
+// filterFieldWidth is the field's width: its own, or under FillWidth what the
+// pane has left beside the icon and the clear button.
+func (in Input) filterFieldWidth(st *State) float32 {
+	if !in.FillWidth || st.tableW <= 0 {
+		return filterWidth
+	}
+	return min(filterWidth, max(st.tableW-filterChrome, filterMinWidth))
+}
+
 // renderFilter draws the quick filter. The TextEdit binds to the State's own
 // field — a stable pointer, because the databinding lands a frame late. The
 // box is the regexedit input in single-pattern mode (ADR-0164 §SD4): the
@@ -158,11 +172,12 @@ func (in Input) renderBreadcrumb(st *State, density styletokens.DensityE) (navig
 // search's standing — how many matches, whether the cap cut them — is last
 // frame's, since the search runs in the list below.
 func (in Input) renderFilter(st *State, density styletokens.DensityE) {
-	for range c.Horizontal().KeepIter() {
+	// Wrapped, so in a narrow pane what stands after the field goes under it.
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Label(icons.PhFunnelSimple).Selectable(false).Send()
 		st.filterHl.TextEdit(in.Ids.PrepareStr("filter"), st.filter, false, regexedit.ModeSingle).
 			HintText("filter paths (regex)").
-			DesiredWidth(filterWidth).
+			DesiredWidth(in.filterFieldWidth(st)).
 			SendRespVal(&st.filter)
 		if st.filter != "" {
 			if c.Button(in.Ids.PrepareStr("filter-clear"), c.Atoms().Text(icons.PhX).Keep()).
@@ -172,16 +187,12 @@ func (in Input) renderFilter(st *State, density styletokens.DensityE) {
 			}
 		}
 		if st.FilterLiteral() {
-			for rt := range c.RichTextLabel("not a regex, matching literally") {
-				rt.Small().Weak()
-			}
+			c.LabelAtoms(c.Atoms().BeginRichText("not a regex, matching literally").Small().Weak().End().Keep()).Extend().Send()
 		}
 		if st.searching() {
 			in.renderSearchProgress(st)
 		} else if note := st.searchStatus(); note != "" {
-			for rt := range c.RichTextLabel(note) {
-				rt.Small().Weak()
-			}
+			c.LabelAtoms(c.Atoms().BeginRichText(note).Small().Weak().End().Keep()).Extend().Send()
 		}
 		c.AddSpace(styletokens.GapInline(density))
 		c.Label(st.filterSummary()).Selectable(false).Send()

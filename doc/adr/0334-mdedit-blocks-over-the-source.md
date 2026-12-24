@@ -502,6 +502,27 @@ Each one is a splice of the source and none needed the host:
   cutting its colour spans through `markdownhighlight.SplitSpansAt`, now
   shared with mdedit. Rendered blocks paint nothing.
 
+### 2026-12-23 — the table is edited in place, and the keyboard reaches the sub-editors
+
+[ADR-0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) (proposed)
+replaces the grid of §SD3: the table keeps its rendered look while open and
+only the current cell is a field, with handles for its row and column. Two
+things decided here change with it. Dragging a row or a column, deferred
+until now, is in. Resizing columns by their border is out, with the reset
+beside it: the width was the window's alone and the rendered table never had
+it.
+
+Defects found on the way, fixed for every sub-editor:
+
+- An arrow, Enter or Tab that opened a table, a fence, a callout or an image
+  left no field with the keyboard. The caret's place in the block now picks
+  one.
+- An undo that took the focused cell or field stranded the keyboard.
+- Tab in a fence's body and in the source pane moved the focus on as well as
+  typing a tab: capturing the key does not claim it from the focus traversal.
+- A click that opened a text block left its position behind, and a table
+  entered later from the keyboard placed its caret by it.
+
 ## References
 
 - [rich-text-editor-design-space-survey](../adr-background-work/rich-text-editor-design-space-survey.md) — the clean-room survey this decision rests on; §9 maps the shapes, §10 the forks.

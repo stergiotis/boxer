@@ -179,6 +179,7 @@ func (inst *App) storeTitle() {
 	if inst.coord != nil && (inst.titled != inst.coord || inst.titledAs != conv.title) {
 		inst.coord.setTitle(conv.title)
 		inst.titled, inst.titledAs = inst.coord, conv.title
+		inst.nameToHost(conv.id, conv.title)
 	}
 	if inst.storage == nil || !conv.started || conv.title == inst.storedTitle[conv.id] {
 		return

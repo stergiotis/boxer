@@ -33,7 +33,7 @@ the worker's acknowledgement to `cancelled`.
 
 ## The machine the chip draws
 
-The state chip in the status row, and the `job_state` and `job_machine`
+The state chip of the selected job, and the `job_state` and `job_machine`
 operations, draw the states as a graph. The window mirrors the selected
 row's state into it and never drives a transition, so the edges are
 documentation of what the store and the worker do:
@@ -53,19 +53,23 @@ success, failed and cancel warning, discarded and abandoned error.
 
 ## The trail
 
-The **Trail** section of the detail pane is `keelson('watchbill_event')`
-for the selected job, one line per transition, newest last as the table
-returns them: *at*, *state*, *attempt*, *worker run*, *note* and *error*.
-The note is what the requester or the worker said; a cancel or retry from
-this window reads "asked by *app id*: from the watchbill window". The error
-column shows the attempt's first line, and a click on the row unfolds it.
-"No transitions recorded yet" means the table has no row for the job;
-"Reading the trail…" that the poller has not landed it.
+The **Trail** tab is `keelson('watchbill_event')` for the selected job, one
+line per transition, newest last: *at* (UTC), *state*, *attempt*, *note*,
+*error* and *worker run*. The note is what the requester or the worker said; a
+cancel or retry from this window reads "asked by *app id*: from the watchbill
+window". The error column shows the first line of the attempt's error, and a
+click on the line opens all of it at the foot of the tab. "Nothing has
+happened to this job so far" means the table has no row for it; "Reading the
+trail…" that the reading has not arrived.
 
 ## The workers
 
-The bottom line is `keelson('watchbill_worker')`: one row per worker run
-on the cell with its host, kinds, queues, limit per kind, whether it is
-alive, whether it is this process, what it is running, its last heartbeat
-and poll, and whether it serves and sweeps. A job of a kind no live worker
-links stays `queued`; the line is where to look.
+The **Workers** tab is `keelson('watchbill_worker')`: one row per live worker
+run with its host, the kinds and queues it takes, how many jobs of a kind it
+runs at once, what it is doing where it is this process's own, and its run id.
+Under *doing*, "takes no jobs" is a worker that does not serve. A line over the
+table says when this process cannot tell which workers have died, and so does
+not take over the jobs they held.
+
+A job of a kind that no live worker takes on its queue stays `queued`; the
+sentence over the job's buttons says so.

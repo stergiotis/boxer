@@ -116,8 +116,10 @@ person, not the implementation to a maintainer or the contract to a model.
 
 **U6 — Builder instruments stay out of the reader's first row.** The host
 puts Save as SVG… and Pause in a Window menu at the end of every window's
-menu bar, and draws a telemetry status bar on the desktop; both are the
-builder's. While an agent's task works in a window, that menu also holds
+menu bar, and what the runtime and a frame cost are in the desktop's System
+menu; both are the builder's. The desktop's bottom row is drawn only while
+there is a warning, or the frame times someone turned on; agents' marks are
+counted and cleared at the end of its menu bar (ADR-0435). While an agent's task works in a window, that menu also holds
 the person's controls over it, and its name says the mode and what waits
 on the person. An app adds no diagnostics of its own to its first row. An app
 with menus implements `app.MenuBarAppI` so they join the host's bar rather
@@ -161,8 +163,10 @@ there is no stepper widget, §8).
 question or an object the reader asks about. One strip holds what fits at
 the window's surface size without clipping; past about seven, group them
 or move the rest to a menu. A view that cannot show the current result is
-not offered as a peer: list it in a menu with the reason it does not
-apply, as play's *Panes* menu does. Two tab levels at most, and one tab
+not offered as a peer: list it with what it needs. Where the reader would
+not know what to change, the list stands beside the result and an entry
+that does not fit still opens, on a guide that says how; play's *Views*
+list does this (ADR-0436). Two tab levels at most, and one tab
 style per level.
 
 - Don't: mark inapplicable tabs with a private sign (a trailing " -") and
@@ -387,10 +391,19 @@ window three times as wide: choose a smaller surface size (J7).
 **V3 — Nothing is clipped at the surface size, and nothing at the
 smallest size the app claims to support.** Labels, tab strips and the
 status line fit; data that must be cut carries the full text in a
-tooltip. Run the layout matrix (§6, E4) before calling a screen done.
+tooltip. A window is laid out for 900 points of width, the playground for
+1000. Run the layout matrix (§6, E4) before calling a screen done.
 
 **V4 — Selection on one side, its detail on the other, and the detail
-follows.** The empty detail says what to select (J5).
+follows.** The empty detail says what to select (J5). One row is
+highlighted, the one the detail describes and Enter acts on. The highlight
+encloses everything the row says, at every density.
+
+- Don't: light every row that stands for the selected thing. An item listed
+  under two headings has two rows; the highlight and the arrow keys stay on
+  the one that was chosen.
+- The layout checks do not see a painted highlight. Look at a capture with a
+  row selected.
 
 **V5 — A picture that cannot be read says so and offers a way in.** A
 graph past the size where labels fit states its count and offers a
@@ -419,7 +432,8 @@ substitute for E5: an agent shares the builder's vocabulary far more than
 a domain reader does.
 
 **E4 — Run the mechanical checks.** The scene's layout invariants
-(`outside`, `overlap`, `hit-size`, `clipped`, `cut`; package `scene/layoutcheck`,
+(`outside`, `overlap`, `hit-size`, `clipped`, `cut`, `row`, `main`, `menu`;
+package `scene/layoutcheck`,
 [ADR-0363](../../adr/0363-porting-from-an-end-user-egui-application.md))
 across the size, theme and density matrix; then a count of the commands
 on the first-open capture against C3, and the figure's share against V1.
@@ -449,8 +463,8 @@ unverified number.
       say what it is for and what to do first (J1, E3)
 - [ ] Reading order is the order of work; follow-up actions sit by the
       result (J2); dependent steps are drawn as steps (J3)
-- [ ] Tabs are peers that fit the strip; inapplicable views are in a menu
-      with their reason; at most two levels (J4)
+- [ ] Tabs are peers that fit the strip; inapplicable views are listed
+      with what they need; at most two levels (J4)
 - [ ] Every empty pane says what will be there and how to fill it (J5);
       required input is counted and located (J6)
 - [ ] The job fits one window at its surface size (J7); outcomes are
@@ -478,6 +492,7 @@ unverified number.
 - [ ] The figure is the largest thing and its share is stated; no pane
       holds a sentence in a sixth of the window (V1, V2); nothing clipped
       or cut across the layout matrix (V3, E4)
+- [ ] One row is highlighted, and the highlight encloses its text (V4)
 - [ ] A scene per top task, by widget name, with an assertion (E2)
 - [ ] Tested with a person of the role, or the overview says it was not
       (E5)
@@ -487,9 +502,6 @@ unverified number.
 Gaps observed 2026-11-22 that an app author cannot close from inside an
 app. Each is the toolkit's or the host's, and its own ADR when taken up.
 
-- Where the desktop's telemetry belongs for a reader who is not the
-  builder (U6); the per-window capture row became the Window menu
-  (ADR-0416).
 - A checked place for the audience and the job (U1). The launcher's detail
   pane shows the first paragraph of the help overview as what the app is
   for, so a brief written there is read by the person choosing an app;
@@ -519,11 +531,10 @@ app. Each is the toolkit's or the host's, and its own ADR when taken up.
   something is absent; a scene that launches a widget demo; a tooltip
   without a wrapping scope on widgets other than the button; an
   accessible name on a button apart from its text, for icon-only
-  controls; a check box's checked state and a panel's bounds in
-  the tree sidecar, without which C1's check boxes are hard to assert in
-  a scene and V1's share is an estimate; an accessibility click that
-  closes a menu as a pointer press does; an operation's display title
-  reaching the window that reports a call to it.
+  controls; a check box's checked state in the tree sidecar, without
+  which C1's check boxes are hard to assert in a scene; an accessibility
+  click that closes a menu as a pointer press does; an operation's display
+  title reaching the window that reports a call to it.
 - One word for the rendered view of a document: *Read* in the editor,
   the notebook and the chat, *Preview* in the playground and the store
   browser (N2).

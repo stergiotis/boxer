@@ -5,7 +5,7 @@ status: draft
 scene:
   launch: tally
   size: 1400x1000
-  requires: [clickhouse, "table:boxer.fssnap"]
+  requires: [clickhouse, "table:boxer.fssnap", "mount:tally-audio"]
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.

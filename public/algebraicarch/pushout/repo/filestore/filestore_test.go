@@ -5,9 +5,15 @@ package filestore
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	t "github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/types"
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/repo"
@@ -20,42 +26,118 @@ func TestConformance(tt *testing.T) {
 	})
 }
 
-// A torn trailing line (crash mid-append) is dropped; earlier lines
-// survive.
-func TestLoadApplied_TornTail(tt *testing.T) {
+// A last line without its newline was never acknowledged. Open cuts off a part
+// of a hash and completes a whole one, so the next append starts a new line.
+func TestOpen_RepairsATornTail(tt *testing.T) {
+	ctx := context.Background()
+	first, torn, next := t.PatchHash{1}, t.PatchHash{2}, t.PatchHash{3}
+	tornHex := hex.EncodeToString(torn[:])
+	for _, tc := range []struct {
+		name string
+		tail string
+		want []t.PatchHash
+	}{
+		{"part of a hash", tornHex[:12], []t.PatchHash{first, next}},
+		{"all but one digit", tornHex[:63], []t.PatchHash{first, next}},
+		{"a whole hash", tornHex, []t.PatchHash{first, torn, next}},
+	} {
+		tt.Run(tc.name, func(tt *testing.T) {
+			dir := tt.TempDir()
+			log := hex.EncodeToString(first[:]) + "\n" + tc.tail
+			require.NoError(tt, os.WriteFile(filepath.Join(dir, "applied.txt"), []byte(log), 0o644))
+			st, err := Open(dir)
+			require.NoError(tt, err)
+			require.NoError(tt, st.AppendApplied(ctx, next))
+			require.NoError(tt, st.Close())
+			st, err = Open(dir)
+			require.NoError(tt, err)
+			defer func() { _ = st.Close() }()
+			hs, err := st.LoadApplied(ctx)
+			require.NoError(tt, err)
+			require.Equal(tt, tc.want, hs)
+		})
+	}
+}
+
+// A malformed line that has its newline is corruption, not a torn tail.
+func TestLoadApplied_MalformedLine(tt *testing.T) {
+	dir := tt.TempDir()
+	require.NoError(tt, os.WriteFile(filepath.Join(dir, "applied.txt"), []byte("garbage\n"), 0o644))
+	st, err := Open(dir)
+	require.NoError(tt, err)
+	defer func() { _ = st.Close() }()
+	_, err = st.LoadApplied(context.Background())
+	require.Error(tt, err)
+}
+
+// An append that reached the file but could not be made durable may or may
+// not be in the log. The store says so and refuses to write the log again: a
+// retry would list the patch twice.
+func TestAppendApplied_FailedSyncLatches(tt *testing.T) {
 	ctx := context.Background()
 	dir := tt.TempDir()
 	st, err := Open(dir)
-	if err != nil {
-		tt.Fatal(err)
-	}
-	good := t.PatchHash{1}
-	if err := st.AppendApplied(ctx, good); err != nil {
-		tt.Fatal(err)
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "applied.txt"), os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		tt.Fatal(err)
-	}
-	if _, err := f.WriteString("0102deadbeef"); err != nil { // torn: short, no newline
-		tt.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		tt.Fatal(err)
-	}
+	require.NoError(tt, err)
+	h := t.PatchHash{1}
+	disk := errors.New("input/output error")
+	st.syncLog = func(*os.File) error { return disk }
+	err = st.AppendApplied(ctx, h)
+	require.ErrorIs(tt, err, disk)
+
+	st.syncLog = (*os.File).Sync
+	require.ErrorIs(tt, st.AppendApplied(ctx, h), repo.ErrReopen)
+	require.ErrorIs(tt, st.AppendAppliedBatch(ctx, []t.PatchHash{h}), repo.ErrReopen)
+	require.ErrorIs(tt, st.ReplaceApplied(ctx, nil), repo.ErrReopen)
+	require.NoError(tt, st.Close())
+
+	st, err = Open(dir)
+	require.NoError(tt, err)
+	defer func() { _ = st.Close() }()
 	hs, err := st.LoadApplied(ctx)
-	if err != nil {
-		tt.Fatalf("torn tail must be tolerated, got: %v", err)
+	require.NoError(tt, err)
+	require.Equal(tt, []t.PatchHash{h}, hs)
+	require.NoError(tt, st.AppendApplied(ctx, t.PatchHash{2}))
+}
+
+// A store opens under a parent directory the process may not list.
+func TestOpen_UnderAnUnlistableParent(tt *testing.T) {
+	parent := filepath.Join(tt.TempDir(), "parent")
+	require.NoError(tt, os.Mkdir(parent, 0o700))
+	require.NoError(tt, os.Chmod(parent, 0o300))
+	defer func() { _ = os.Chmod(parent, 0o700) }()
+	st, err := Open(filepath.Join(parent, "store"))
+	require.NoError(tt, err)
+	require.NoError(tt, st.Close())
+}
+
+// A shard directory whose creation could not be made durable is taken back, so
+// that a retry makes it durable instead of finding it there.
+func TestPutEnvelope_UnsyncedShardDirIsRemoved(tt *testing.T) {
+	if os.Geteuid() == 0 {
+		tt.Skip("root may list any directory")
 	}
-	if len(hs) != 1 || hs[0] != good {
-		tt.Fatalf("expected the acked prefix only, got %v", hs)
-	}
-	// A malformed line in the MIDDLE is corruption, not a torn tail.
-	if err := os.WriteFile(filepath.Join(dir, "applied.txt"), []byte("garbage\n"+"01"+string(make([]byte, 0))+"\n"), 0o644); err != nil {
-		tt.Fatal(err)
-	}
-	if _, err := st.LoadApplied(ctx); err == nil {
-		tt.Fatal("malformed non-tail line must be an error")
+	ctx := context.Background()
+	st, err := Open(tt.TempDir())
+	require.NoError(tt, err)
+	defer func() { _ = st.Close() }()
+	h, changes := t.PatchHash{1}, filepath.Join(st.root, "changes")
+	require.NoError(tt, os.Chmod(changes, 0o300)) // no sync without listing
+	perr := st.PutEnvelope(ctx, h, []byte("x"))
+	require.NoError(tt, os.Chmod(changes, 0o700))
+	require.Error(tt, perr)
+	require.NoDirExists(tt, filepath.Dir(st.envelopePath(h)))
+	require.NoError(tt, st.PutEnvelope(ctx, h, []byte("x")))
+}
+
+// An applied count whose byte length overflows is corruption, not a panic.
+func TestLoadSnapshot_CountPastTheEnd(tt *testing.T) {
+	st, err := Open(tt.TempDir())
+	require.NoError(tt, err)
+	defer func() { _ = st.Close() }()
+	for _, n := range []uint64{1, 1 << 59, math.MaxUint64} {
+		require.NoError(tt, os.WriteFile(st.snapshotPath(), binary.AppendUvarint([]byte(snapshotMagic), n), 0o644))
+		_, _, err = st.LoadSnapshot(context.Background())
+		require.ErrorContains(tt, err, "truncated", "count %d", n)
 	}
 }
 

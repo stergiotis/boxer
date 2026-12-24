@@ -376,3 +376,17 @@ func BenchmarkSmooth(b *testing.B) {
 	}
 	b.ReportMetric(float64(b.N*len(values))/b.Elapsed().Seconds(), "samples/s")
 }
+
+// A half-width past int32 is refused for what it is. Converted first, it was
+// reported as too small on one architecture and accepted on another.
+func TestHalfWidthPastInt32(t *testing.T) {
+	_, err := mssmooth.HalfWidthForBandwidth(4, 1e-10)
+	require.ErrorContains(t, err, "bandwidth too low")
+	_, err = mssmooth.HalfWidthForPeak(4, 1e10, mssmooth.Fidelity95)
+	require.ErrorContains(t, err, "peak too wide")
+	_, err = mssmooth.HalfWidthForBandwidth(4, math.SmallestNonzeroFloat64)
+	require.ErrorContains(t, err, "bandwidth too low")
+	halfWidth, err := mssmooth.HalfWidthForBandwidth(4, 1e-9)
+	require.NoError(t, err)
+	require.EqualValues(t, 1_740_999_999, halfWidth)
+}

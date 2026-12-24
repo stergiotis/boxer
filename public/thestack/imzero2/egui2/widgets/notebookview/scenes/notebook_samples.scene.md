@@ -27,7 +27,7 @@ is what sealed means for a file read with no server.
 {"do":"key","text":"A","modifiers":16,"comment":"select whatever filter a previous run left"}
 {"do":"type","role":"text_input","text":"notebook samples","comment":"narrow the gallery to the samples demo"}
 {"do":"wait","contains":"notebook samples (to read","settleMs":400}
-{"do":"drag","x":907,"y":647,"toX":1188,"toY":7950,"steps":8,"settleMs":600,"comment":"the gallery window by its corner, to the size of the viewport, before the demo is opened. A position, so it goes stale if the gallery's default size moves"}
+{"do":"drag","x":907,"y":670,"toX":1188,"toY":7950,"steps":8,"settleMs":600,"comment":"the gallery window by its corner, to the size of the viewport, before the demo is opened. A position, so it goes stale if the gallery's default size moves"}
 {"do":"click","contains":"notebook samples (to read","comment":"expand the demo"}
 {"do":"read","valueContains":"sample:","role":"label","pattern":"sample: (?P<cells>\\d+) cells · (?P<records>\\d+) records · (?P<problems>\\d+) problems"}
 {"do":"expect","of":"records","eq":2}

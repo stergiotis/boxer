@@ -10,10 +10,15 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/config/env"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/db/fairlead"
 	"github.com/stergiotis/boxer/public/extbin"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingpolicy"
+	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
+	"github.com/stergiotis/boxer/public/keelson/data/storeexec"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 )
 
 // requires.go is the registry of preconditions a scene may name (ADR-0248
@@ -35,6 +40,10 @@ const (
 	// same backend, so it never holds. It skips a scene about those two with
 	// that reason, where it would otherwise wait for rows that cannot come.
 	RequireDurableHost = "durable-host"
+	// RequireMountPrefix + a name holds when the lading store the environment
+	// configures has a mount declared under that name: a scene that browses a
+	// tree names the snapshot it was written against.
+	RequireMountPrefix = "mount:"
 	// RequireExePrefix + the name of a program declared in the extbin registry
 	// holds when that program resolves. Declared ones only: which programs a
 	// scene may depend on is the same auditable list as everything else boxer
@@ -76,6 +85,29 @@ func clickhouseQuery(sql string) (out string, err error) {
 		return "", eb.Build().Int("status", resp.StatusCode).Str("body", strings.TrimSpace(string(b))).Errorf("ClickHouse refused the query")
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// mountDeclared reports whether a mount of the lading store is declared under
+// name, reading the policies the way a mount list does.
+func mountDeclared(name string) (found bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	exec, err := storeexec.New(chclient.New(chclient.ConfigFromEnv(), nil), nil)
+	if err != nil {
+		return
+	}
+	var layout ladingschema.Layout
+	read, err := factsschema.ReadTableFor(layout.PolicyTable())
+	if err != nil {
+		return
+	}
+	st := ladingpolicy.NewPolicyStore(exec, nil, ladingpolicy.PolicyStoreConfig{Table: layout.PolicyTable(), ReadTable: read})
+	defer st.Close()
+	mounts, err := ladingpolicy.Current(ctx, st)
+	for _, m := range mounts {
+		found = found || m.Name == name
+	}
+	return
 }
 
 // CheckFallbackFont returns the reason why family is unavailable, or "" when
@@ -123,6 +155,19 @@ func CheckRequire(name string) (unmet string, err error) {
 			return "table " + table + " does not exist", nil
 		}
 		return "", nil
+	case strings.HasPrefix(name, RequireMountPrefix):
+		mount := strings.TrimPrefix(name, RequireMountPrefix)
+		if mount == "" {
+			return "", eb.Build().Str("require", name).Errorf("not a mount name")
+		}
+		found, e := mountDeclared(mount)
+		switch {
+		case e != nil:
+			return "the lading store's mounts are not readable", nil
+		case !found:
+			return "the lading store has no mount named " + mount, nil
+		}
+		return "", nil
 	case name == RequireDurableHost:
 		return "a scene's host keeps the runtime's store in memory (ADR-0396 §7), so it has no durable trail and no watchbill worker", nil
 	case strings.HasPrefix(name, RequireExePrefix):
@@ -138,6 +183,6 @@ func CheckRequire(name string) (unmet string, err error) {
 		return "", eb.Build().Str("require", name).Errorf("not a program the extbin registry declares")
 	default:
 		return "", eb.Build().Str("require", name).
-			Errorf("unknown scene precondition (known: " + RequireClickHouse + ", " + RequireTablePrefix + "<name>, " + RequireExistsPrefix + "<name>, " + RequireDurableHost + ", " + RequireExePrefix + "<name>)")
+			Errorf("unknown scene precondition (known: " + RequireClickHouse + ", " + RequireTablePrefix + "<name>, " + RequireExistsPrefix + "<name>, " + RequireDurableHost + ", " + RequireMountPrefix + "<name>, " + RequireExePrefix + "<name>)")
 	}
 }

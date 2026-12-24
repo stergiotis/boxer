@@ -177,6 +177,29 @@ func TestFillWidthGivesTheNameColumnWhatTheOthersLeave(t *testing.T) {
 	assert.Equal(t, float64(MinColumnWidth(density)), plan.widths[0], "a pane too narrow leaves the floor, and the table scrolls")
 }
 
+// In a narrow pane the name is what the other columns make room for.
+func TestFillLayoutKeepsTheNameReadable(t *testing.T) {
+	var f fillT
+	f.plan([]float64{320, 90, 140}, 1, 262, 30)
+	assert.InDelta(t, fillNameWidth, f.w[0], 0.01)
+	assert.InDelta(t, 260, f.w[0]+f.w[1]+f.w[2], 0.01, "the columns span the pane")
+	assert.Greater(t, f.w[2], f.w[1], "each gives in proportion to what it holds")
+
+	f = fillT{}
+	f.plan([]float64{320, 90, 140}, 1, 162, 30)
+	assert.InDeltaSlice(t, []float32{100, 30, 30}, f.w, 0.01, "at their floors they have no more to give")
+}
+
+func TestFilterWidthFitsThePane(t *testing.T) {
+	st := &State{tableW: 190}
+	assert.Equal(t, filterWidth, Input{}.filterFieldWidth(st), "a table that takes its own width leaves the field at its own")
+	assert.Equal(t, 190-filterChrome, Input{FillWidth: true}.filterFieldWidth(st))
+	st.tableW = 900
+	assert.Equal(t, filterWidth, Input{FillWidth: true}.filterFieldWidth(st))
+	st.tableW = 0
+	assert.Equal(t, filterWidth, Input{FillWidth: true}.filterFieldWidth(st), "until the probe has reported")
+}
+
 func TestFillLayoutIsASplitter(t *testing.T) {
 	const floor = 30
 	// Frames until the layout has settled: plan, then the table's report.
@@ -238,7 +261,7 @@ func TestFillLayoutSettlesOnAColumnTheTableHolds(t *testing.T) {
 	const (
 		floor   = 36
 		paneW   = 484
-		nameMin = 67.2
+		nameMin = 134.4
 	)
 	resolved := []float64{320, 36, 444.8, 64, 56.6}
 	var f fillT

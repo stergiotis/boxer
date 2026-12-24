@@ -1,0 +1,14 @@
+# The scripted model of 09_answer_a_suggestion.scene.md (ADR-0433 SD7): one
+# reply per line, picked by the conversation's position. The first turn opens
+# the notebook; in the second, with the window lowered to suggest, each write
+# waits for the person. The last write is one the window does not draw.
+{"tool":"request_access","args":{"plan":"look over the lag notebook","open":[{"app":"notebook"}],"destinations":[]}}
+{"tool":"open_window","args":{"app":"notebook"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"open_sample","args":{"name":"minimal"}}}
+{"content":"The notebook is open. Tell me what to look over."}
+{"tool":"call_operation","args":{"window":"$window","operation":"list_cells","args":{},"title":"Reading the cells"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"replace_cell","args":{"cell":4,"was":"SELECT count() AS hours, round(avg(lag_ms), 1) AS mean_ms FROM readings","kind":"record","name":"totals","text":"SELECT count() AS hours, round(median(lag_ms), 1) AS mean_ms FROM readings","note":"the median, which outliers do not move"},"reason":"use the median"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"insert_cell","args":{"kind":"prose","text":"The lag will double next week.","note":"an outlook"},"reason":"add an outlook"}}
+{"content":"I suggest two changes. Accept or reject each at its cell."}
+{"tool":"call_operation","args":{"window":"$window","operation":"rename_draft","args":{"name":"lag-by-hour"},"reason":"a name that says what it holds"}}
+{"content":"I suggest a name for the notebook."}

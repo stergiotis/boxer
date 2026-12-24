@@ -87,6 +87,11 @@ _ = ecdf.Paint(p, ecdf.Input{Style: st, Xs: xs, FnAt: fn, N: n, Band: band})
 p.End()
 ```
 
+Between two grid points the band spans the bounds of both, because the
+grid does not say where the ECDF rises in between. If the band looks
+like a staircase of tall boxes, the grid is coarser than the band is
+wide: add grid points.
+
 The exact band at large `N` is an O(n²) inversion. `BandExact`
 blocks on it unless it is cached, so a frame that cannot wait paints
 `BandPreview` — the closed-form DKW band, wider and instant — while

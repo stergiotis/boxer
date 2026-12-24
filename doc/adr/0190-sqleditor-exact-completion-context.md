@@ -478,6 +478,34 @@ expression position at not-ready, and `complete_sql` does not name it in
 carries no clause, so offering it at an expression position is the plausible
 band SD1 rules out, and per-clause keywords remain out of scope (A12).
 
+### 2026-12-21 — a list at the caret; loose matching, whole-token accept, keywords
+
+[ADR-0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md)
+(proposed) changes how the engine's answer reaches a person. What it amends
+here:
+
+- **SD8.** The pane stays, as the reference view of the domain at the caret.
+  Its match state is no longer case-sensitive prefix or exact: the typed text
+  matches a candidate by prefix, by the starts of its words or by its letters
+  in order, case ignored, and the matches are ranked. *Exact* keeps its
+  meaning — the candidate equal to the whole token, case included — so SD9's
+  tint claims what it did. `MatchPrefix` is `MatchPartial`.
+- **SD10** is replaced. Accepting a candidate replaces the token under the
+  caret with the candidate's spelling; the suffix insert and the shell-style
+  Tab are gone, and with them `Result.Prefix` and `Result.TabCompletion`. Tab
+  is captured, with other keys, by a list at the caret.
+- **A12** is discharged: keywords are offered per clause from a lexical walk,
+  and a test parses every offered keyword with grammar1. The update of
+  2026-10-24 stands for `system.completions`' keyword list, which carries no
+  clause.
+- **A call with no declared signature** is no longer silent: its argument is
+  answered as an expression position.
+- **The expression position while a table's columns have not landed** is
+  answered without them in play, instead of held at not-ready.
+
+SD1's sources of truth, the caret model, the argument domains, the silent
+reasons and the validation of literals are unchanged.
+
 ## References
 
 - [sql-completion-exact-context-probes.md](../adr-background-work/sql-completion-exact-context-probes.md)

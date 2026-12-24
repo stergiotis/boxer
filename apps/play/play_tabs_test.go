@@ -24,7 +24,7 @@ func tabsTestApp() *PlayApp {
 func TestDefaultTabsEnumeration(t *testing.T) {
 	reg := tabsTestApp().Tabs()
 	specs := reg.all()
-	require.Len(t, specs, 36)
+	require.Len(t, specs, 37)
 
 	wantDockID := map[string]uint64{
 		"editor": dockTabEditor, "history": dockTabHistory, "datasets": dockTabDatasets, "preview": dockTabPreview,
@@ -38,7 +38,7 @@ func TestDefaultTabsEnumeration(t *testing.T) {
 		"schema": dockTabSchema, "diagnostics": dockTabDiagnostics, "passes": dockTabPasses,
 		"docs": dockTabDocs, "flow": dockTabFlow, "detail": dockTabDetail,
 		"vocabulary": dockTabVocabulary,
-		"glosses":    dockTabGlosses, "completion": dockTabCompletion,
+		"glosses":    dockTabGlosses, "completion": dockTabCompletion, "views": dockTabViews,
 	}
 	seen := make(map[string]TabSpec, len(specs))
 	for _, s := range specs {

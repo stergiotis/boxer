@@ -94,11 +94,13 @@ func (inst *PushoutGraph) EncodeSnapshot() (data []byte, err error) {
 		kind t.EdgeKindE
 		by   t.PatchHash
 	}
-	sources := inst.edges.Sources()
+	type sourceRec struct {
+		src   t.NodeID
+		edges []edgeRec
+	}
 	// Sources with only pseudo-edges are omitted entirely.
-	persisted := make(map[string][]edgeRec, len(sources))
-	var srcOrder []t.NodeID
-	for _, src := range sources {
+	var persisted []sourceRec
+	for _, src := range inst.edges.Sources() {
 		var recs []edgeRec
 		for _, e := range inst.edges.Get(src) {
 			if e.Kind == t.EdgeKindPseudo {
@@ -118,15 +120,13 @@ func (inst *PushoutGraph) EncodeSnapshot() (data []byte, err error) {
 			}
 			return bytes.Compare(a.by[:], b.by[:])
 		})
-		persisted[src.String()] = recs
-		srcOrder = append(srcOrder, src)
+		persisted = append(persisted, sourceRec{src: src, edges: recs})
 	}
-	writeUvarint(uint64(len(srcOrder)))
-	for _, src := range srcOrder {
-		writeNodeID(src)
-		recs := persisted[src.String()]
-		writeUvarint(uint64(len(recs)))
-		for _, r := range recs {
+	writeUvarint(uint64(len(persisted)))
+	for _, s := range persisted {
+		writeNodeID(s.src)
+		writeUvarint(uint64(len(s.edges)))
+		for _, r := range s.edges {
 			writeNodeID(r.dest)
 			buf.WriteByte(byte(r.kind))
 			buf.Write(r.by[:])
@@ -143,13 +143,14 @@ type snapReader struct {
 	pos  int
 }
 
-func (r *snapReader) take(n int) (out []byte, err error) {
-	if n < 0 || r.pos+n > len(r.data) {
-		err = eb.Build().Int("offset", r.pos).Int("need", n).Errorf("truncated snapshot: %w", ErrBadSnapshot)
+func (r *snapReader) take(n uint64) (out []byte, err error) {
+	if n > uint64(len(r.data)-r.pos) {
+		err = eb.Build().Int("offset", r.pos).Uint64("need", n).Errorf("truncated snapshot: %w", ErrBadSnapshot)
 		return
 	}
-	out = r.data[r.pos : r.pos+n]
-	r.pos += n
+	end := r.pos + int(n)
+	out = r.data[r.pos:end]
+	r.pos = end
 	return
 }
 
@@ -211,7 +212,7 @@ const maxSnapshotCount = 1 << 28
 // SetClock.
 func DecodeSnapshot(data []byte) (g *PushoutGraph, err error) {
 	r := &snapReader{data: data}
-	magic, err := r.take(len(snapshotMagic))
+	magic, err := r.take(uint64(len(snapshotMagic)))
 	if err != nil {
 		return
 	}
@@ -236,7 +237,7 @@ func DecodeSnapshot(data []byte) (g *PushoutGraph, err error) {
 			if cerr2 != nil {
 				return cerr2
 			}
-			raw, cerr2 := r.take(int(n))
+			raw, cerr2 := r.take(n)
 			if cerr2 != nil {
 				return cerr2
 			}

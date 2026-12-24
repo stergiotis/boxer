@@ -144,8 +144,15 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 	// The scales' kinds are not in the transform's numbers; what each makes
 	// of a constant is.
 	view := [10]float64{tr.txmin, tr.tymin, tr.sx, tr.sy, tr.px0, tr.py0, tr.plotW, tr.plotH, apply(tr.fwdX, 2), apply(tr.fwdY, 2)}
+	var invertMask uint8
+	if tr.invertX {
+		invertMask |= 1
+	}
+	if tr.invertY {
+		invertMask |= 2
+	}
 	hand := st.movedByHand || st.dragging || st.gestures.wheelActive()
-	if st.calloutValid && sig == st.calloutSig && view == st.calloutView {
+	if st.calloutValid && sig == st.calloutSig && view == st.calloutView && invertMask == st.calloutInvert {
 		if hand {
 			return l.Placements()
 		}
@@ -154,17 +161,17 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 			return l.Placements()
 		}
 	}
-	fresh := !st.calloutValid || sig != st.calloutSig ||
+	fresh := !st.calloutValid || sig != st.calloutSig || invertMask != st.calloutInvert ||
 		scaleJumped(st.calloutView[2], tr.sx) || scaleJumped(st.calloutView[3], tr.sy) ||
 		(view != st.calloutView && !st.movedByHand)
-	st.calloutSig, st.calloutView, st.calloutValid, st.calloutSettled = sig, view, true, !hand
+	st.calloutSig, st.calloutView, st.calloutInvert, st.calloutValid, st.calloutSettled = sig, view, invertMask, true, !hand
 
 	// Any constant of the data serves as the pan-invariant reference; the
 	// first labelled point is one the transform is known to be finite at.
 	refX, refY := areaX, areaY
 	for _, f := range p.pointLabels {
 		if n := min(len(f.xs), len(f.ys), len(f.texts)); n > 0 {
-			if !math.IsNaN(f.xs[0]) && !math.IsNaN(f.ys[0]) {
+			if tr.validPoint(f.xs[0], f.ys[0]) {
 				refX, refY = tr.pxX(f.xs[0]), tr.pxY(f.ys[0])
 			}
 			break
@@ -198,14 +205,23 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 				ra = 2.5
 			}
 			for i := range n {
+				if !tr.validPoint(s.xs[i], s.ys[i]) {
+					continue
+				}
 				l.Mark(tr.pxX(s.xs[i]), tr.pxY(s.ys[i]), ra)
 			}
 		case kindLine:
 			for i := 1; i < n; i++ {
+				if !tr.validPoint(s.xs[i-1], s.ys[i-1]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+					continue
+				}
 				l.Segment(tr.pxX(s.xs[i-1]), tr.pxY(s.ys[i-1]), tr.pxX(s.xs[i]), tr.pxY(s.ys[i]))
 			}
 		case kindStairs:
 			for i := 1; i < n; i++ {
+				if !tr.validPoint(s.xs[i-1], s.ys[i-1]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+					continue
+				}
 				x0, y0 := tr.pxX(s.xs[i-1]), tr.pxY(s.ys[i-1])
 				x1, y1 := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
 				l.Segment(x0, y0, x1, y0)
@@ -213,13 +229,33 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 			}
 		case kindErrV:
 			for i := range n {
+				if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+					continue
+				}
+				lo, hi := s.ys[i]-s.neg[i], s.ys[i]+s.pos[i]
+				if tr.logY && lo <= 0 {
+					lo = tr.yMin
+				}
+				if !tr.validY(lo) || !tr.validY(hi) {
+					continue
+				}
 				px := tr.pxX(s.xs[i])
-				l.Segment(px, tr.pxY(s.ys[i]-s.neg[i]), px, tr.pxY(s.ys[i]+s.pos[i]))
+				l.Segment(px, tr.pxY(lo), px, tr.pxY(hi))
 			}
 		case kindErrH:
 			for i := range n {
+				if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+					continue
+				}
+				lo, hi := s.xs[i]-s.neg[i], s.xs[i]+s.pos[i]
+				if tr.logX && lo <= 0 {
+					lo = tr.xMin
+				}
+				if !tr.validX(lo) || !tr.validX(hi) {
+					continue
+				}
 				py := tr.pxY(s.ys[i])
-				l.Segment(tr.pxX(s.xs[i]-s.neg[i]), py, tr.pxX(s.xs[i]+s.pos[i]), py)
+				l.Segment(tr.pxX(lo), py, tr.pxX(hi), py)
 			}
 		}
 	}
@@ -229,7 +265,7 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 		for i := range min(len(f.xs), len(f.ys), len(f.texts)) {
 			key++
 			text := f.texts[i]
-			if text == "" || math.IsNaN(f.xs[i]) || math.IsNaN(f.ys[i]) {
+			if text == "" || !tr.validPoint(f.xs[i], f.ys[i]) {
 				continue
 			}
 			px, py := tr.pxX(f.xs[i]), tr.pxY(f.ys[i])
@@ -282,7 +318,7 @@ func labelObstacles(p *Plot) iter.Seq2[*seriesFrame, int] {
 }
 
 // pointLabelSig hashes what the frame's point-label layout is made of
-// besides the view: the options, the legend's box, the obstacles and every
+// besides the view: the options, the legend's box and corner, the obstacles and every
 // label by its text and its point. Two frames with the same signature and
 // the same view have the same layout.
 func (p *Plot) pointLabelSig() (sig uint64) {
@@ -294,6 +330,7 @@ func (p *Plot) pointLabelSig() (sig uint64) {
 	}
 	if p.legendInArea() {
 		sig = mix64(mix64(sig, uint64(math.Float32bits(p.legendW))), uint64(math.Float32bits(p.legendH)))
+		sig = mix64(sig, uint64(p.st.legendCorner))
 	}
 	for s, n := range labelObstacles(p) {
 		sig = mix64(mix64(sig, uint64(s.kind)<<32|uint64(uint32(n))), uint64(math.Float32bits(s.radius)))

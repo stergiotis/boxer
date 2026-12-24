@@ -25,10 +25,10 @@ The vector-field layer of ADR-0249 in the widget gallery: an analytic jet and a 
 {"do":"expect","of":"particles","min":1000}
 {"do":"read","valueContains":"requests","role":"label","pattern":"(?P<before>\\d+) requests"}
 {"do":"expect","of":"before","eq":2,"comment":"one request served the first view, and one fetched the steps the time strip says playback reaches next (ADR-0251 SD9)"}
-{"do":"drag","x":520,"y":420,"toX":620,"toY":460,"steps":12,"durationMs":500,"settleMs":1200,"comment":"a pan of 100 x 40 pixels, inside the margin the window was asked with"}
+{"do":"drag","x":520,"y":443,"toX":620,"toY":483,"steps":12,"durationMs":500,"settleMs":1200,"comment":"a pan of 100 x 40 pixels, inside the margin the window was asked with"}
 {"do":"read","valueContains":"requests","role":"label","pattern":"(?P<after>\\d+) requests, (?P<dropped>\\d+) late"}
 {"do":"expect","of":"after","minus":"before","eq":0,"comment":"the margin is what a pan spends"}
-{"do":"hover","x":560,"y":540,"settleMs":600,"comment":"over the map, which has no node of its own"}
+{"do":"hover","x":560,"y":563,"settleMs":600,"comment":"over the map, which has no node of its own"}
 {"do":"read","valueContains":"vector mean","role":"label","pattern":"vector mean (?P<vmean>[\\d.]+) m/s .* scalar mean (?P<smean>[\\d.]+) m/s","comment":"the readout tells the two means apart"}
 {"do":"expect","of":"smean","minus":"vmean","min":-0.051,"comment":"the scalar mean is never the shorter, to the readout's rounding"}
 {"do":"wait","valueContains":"step 1 of 9","role":"label","comment":"the time strip (ADR-0251) reads the first step"}

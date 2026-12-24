@@ -16,6 +16,7 @@ pub mod fresh;
 pub mod linked;
 pub mod pill;
 pub mod progress;
+pub mod row;
 pub mod selection;
 pub mod slider;
 pub mod tokens;
@@ -132,6 +133,15 @@ pub fn slider_rail() -> egui::Color32 {
     match tokens::theme::active() {
         tokens::Theme::Fresh => fresh::RAIL,
         tokens::Theme::Dark => slider::RAIL,
+    }
+}
+
+/// The colour of a slider's trailing fill, for a theme that draws one and
+/// whose `selection.bg_fill`, egui's choice, does not do; see [`slider`].
+pub fn slider_fill() -> Option<egui::Color32> {
+    match tokens::theme::active() {
+        tokens::Theme::Fresh => Some(fresh::slider_fill()),
+        tokens::Theme::Dark => None,
     }
 }
 

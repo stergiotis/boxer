@@ -70,9 +70,12 @@ func (inst *PlayApp) ActivateTab(id string) (err error) {
 // tab (ADR-0148 §SD8) — the dock's own tab state lives on the Rust side
 // and is not readable from here, so a tab the user raised by clicking the
 // dock strip directly is invisible to the record. What play itself
-// raises — the panes menu, a snippet delivering into the editor, a launch
+// raises — the view list, a snippet delivering into the editor, a launch
 // config's Tab tier — is what it can honestly report.
 func (inst *PlayApp) raiseDockTab(dockID uint64) {
+	if id, ok := inst.tabs.slugForDockID(dockID); ok {
+		inst.openView(id)
+	}
 	inst.pendingDockActivate = dockID
 	inst.raisedTab = dockID
 }
@@ -94,8 +97,7 @@ func (inst *PlayApp) SetLiveMain(on bool) {
 }
 
 // SetToolbarMinimal attenuates the top bar to the applet surface (ADR-0132
-// §SD3): Open…, the endpoint switcher, and the prelude/conditions
-// toggles disappear; Run/Cancel, the Live toggle, and the unfilled-inputs
+// §SD3): the endpoint switcher and the window's menus disappear; Run/Cancel, the Live toggle, and the unfilled-inputs
 // hint stay; the "Open in Playground" escape hatch (ADR-0135 §SD7) appears
 // when a bus is wired. Call it between construction and mount, like the tab
 // registry. The other escape hatch, "Definition", rides
@@ -106,7 +108,7 @@ func (inst *PlayApp) SetToolbarMinimal(on bool) {
 }
 
 // SetBufferHosted says the buffer belongs to a document the host keeps,
-// as a notebook's records do: the bar leaves out Open…, Save as applet…
+// as a notebook's records do: the Query menu leaves out Open…, Save as applet…
 // and Copy as notebook, which would open another buffer in its place or
 // keep this one apart from its document. The editor, the endpoint and the
 // panes stay, unlike under [PlayApp.SetToolbarMinimal]. Call it between

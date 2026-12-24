@@ -39,11 +39,11 @@ SELECT * FROM boxer.facts LIMIT 12
 {"do":"wait","valueContains":"rows 1–12 of 12","role":"label","comment":"the pager counts the result's rows, not the exploded lines"}
 {"do":"capture","text":"02_table_per_attribute","comment":"bands per entity over their attributes, the path's steps nested, sections stacked"}
 
+{"do":"note","text":"--- the chevron folds the entity ---"}
+{"do":"click","name":"","nth":0,"comment":"Phosphor caret-down on the first open band, row 1's; the chevrons of its path groups come after it"}
+{"do":"wait","value":"row 2","role":"label","settleMs":400,"comment":"with row 1 folded, the second band is on screen however many attributes row 1 has; the fold went through set_table_options"}
+
 {"do":"note","text":"--- a band click selects the entity; the Detail pane follows ---"}
 {"do":"click","value":"row 2","role":"label","pointer":true,"comment":"the band's label; its row block reports the click as a selection"}
 {"do":"wait","valueContains":"row 2 / 12","role":"label","comment":"the Detail pane's header names the selected row"}
-
-{"do":"note","text":"--- the chevron folds the entity ---"}
-{"do":"click","name":"","nth":0,"comment":"Phosphor caret-down on the first open band, row 1's; the chevrons of its path groups come after it"}
-{"do":"wait","value":"row 3","role":"label","settleMs":400,"comment":"with row 1 folded, the third band is on screen; the fold went through set_table_options"}
 ```

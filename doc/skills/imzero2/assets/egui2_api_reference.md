@@ -24,7 +24,7 @@ status: draft
 | AnimateBoolWithTime | Procedural | No | 3 | 0 | - | - |
 | AnimateValueWithTime | Procedural | No | 3 | 0 | - | - |
 | Announce | Procedural | No | 2 | 0 | - | - |
-| Atoms | BuilderFactory | No | 0 | 0 | 21 | Retained |
+| Atoms | BuilderFactory | No | 0 | 0 | 22 | Retained |
 | Button | BuilderFactory | Yes | 0 | 1 | 13 | Immediate, Retained |
 | CaptureReplay | Procedural | No | 9 | 0 | - | - |
 | CaptureUiAvailableRect | Procedural | No | 1 | 0 | - | - |
@@ -88,7 +88,7 @@ status: draft
 | FetchShellChords | Fetcher | No | 0 | 0 | - | - |
 | FetchVideoCapabilities | Fetcher | No | 0 | 0 | - | - |
 | FetchVideoStreamInfo | Fetcher | No | 0 | 0 | - | - |
-| Frame | BuilderFactory | Yes | 0 | 0 | 26 | Immediate, Retained, BlockIterator |
+| Frame | BuilderFactory | Yes | 0 | 0 | 27 | Immediate, Retained, BlockIterator |
 | Grid | BuilderFactory | Yes | 0 | 0 | 6 | Immediate, BlockIterator |
 | Group | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | GuiZoomZoomMenuButtons | Procedural | No | 0 | 0 | - | - |
@@ -144,16 +144,16 @@ status: draft
 | PaintSenseRegion | BuilderFactory | Yes | 4 | 0 | 0 | Immediate |
 | PaintText | BuilderFactory | No | 7 | 0 | 2 | Immediate |
 | PaintTriangles | BuilderFactory | No | 3 | 0 | 1 | Immediate |
-| PanelBottom | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelBottomInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
+| PanelBottom | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelBottomInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
 | PanelCentral | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | PanelCentralInside | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
-| PanelLeft | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelLeftInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelRight | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelRightInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelTop | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
-| PanelTopInside | BuilderFactory | Yes | 0 | 0 | 3 | Immediate, BlockIterator |
+| PanelLeft | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelLeftInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelRight | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelRightInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelTop | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
+| PanelTopInside | BuilderFactory | Yes | 0 | 0 | 4 | Immediate, BlockIterator |
 | Passthrough | Procedural | Yes | 1 | 0 | - | - |
 | PrepareNextFrame | Procedural | No | 0 | 0 | - | - |
 | ProgressBar | BuilderFactory | No | 1 | 0 | 7 | Immediate, Retained |
@@ -193,6 +193,8 @@ status: draft
 | UiClipToMaxRect | Procedural | No | 0 | 0 | - | - |
 | UiClipToMaxRectX | Procedural | No | 0 | 0 | - | - |
 | UiDisable | Procedural | No | 0 | 0 | - | - |
+| UiKeepPlace | Procedural | No | 2 | 0 | - | - |
+| UiMultiplyOpacity | Procedural | No | 1 | 0 | - | - |
 | UiScrollWithDelta | Procedural | No | 2 | 0 | - | - |
 | UiSetHeight | Procedural | No | 1 | 0 | - | - |
 | UiSetItemSpacing | Procedural | No | 2 | 0 | - | - |
@@ -209,7 +211,7 @@ status: draft
 | WarnIfDebugBuild | Procedural | No | 0 | 0 | - | - |
 | WidgetText | BuilderFactory | No | 0 | 0 | 1 | Retained |
 | WidgetsGlobalThemePreferenceButtons | Procedural | No | 0 | 0 | - | - |
-| Window | BuilderFactory | Yes | 0 | 1 | 17 | Immediate, BlockIterator |
+| Window | BuilderFactory | Yes | 0 | 1 | 18 | Immediate, BlockIterator |
 | WindowPlace | Procedural | Yes | 4 | 0 | - | - |
 
 
@@ -323,6 +325,7 @@ Block
 - **SmallRaised**()
 - **Raised**()
 - **TextStyleName**(name: s)
+- **ShrinkLast**()
 
 #### Return Type
 
@@ -909,6 +912,7 @@ EtHeaderText
 - **CaptureKeyEdges**()
 - **HoverCursorPointer**()
 - **EdgeBarLeft**(width: f32)
+- **OnLine**()
 - **PresetGroup**()
 - **PresetWindow**()
 - **PresetPopup**()
@@ -1977,6 +1981,7 @@ PaintCmd
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -1995,6 +2000,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2037,6 +2043,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2055,6 +2062,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2073,6 +2081,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2091,6 +2100,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2109,6 +2119,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2127,6 +2138,7 @@ Block
 
 - **Resizable**(val: b)
 - **DefaultSize**(val: f32)
+- **MaxSize**(val: f32)
 - **ExactSize**(val: f32)
 
 #### Return Type
@@ -2778,6 +2790,7 @@ WidgetText
 - **OpenBound**(bindingId: u64)
 - **DragFromTitleBar**(val: b)
 - **Maximized**(val: b)
+- **OfShell**(val: b)
 
 #### Return Type
 
@@ -3237,6 +3250,33 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+
+---
+
+### UiKeepPlace
+
+- **Type:** Procedural
+- **Identity:** No
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| slot | plain | u64 |
+| keep | plain | b |
+
+---
+
+### UiMultiplyOpacity
+
+- **Type:** Procedural
+- **Identity:** No
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| factor | plain | f32 |
 
 ---
 

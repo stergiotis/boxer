@@ -190,7 +190,7 @@ func readerOf(store factsstore.LogReaderI) logviewer.ReadFunc {
 			limit = uint32(q.Limit)
 		}
 		read, err := store.LogRows(ctx, factsstore.LogRowsFilter{
-			Since: q.Since, Levels: q.Levels, AppContains: q.App, MessageContains: q.Message,
+			Since: q.Since, Levels: q.Levels, AppMatches: q.App, MessageMatches: q.Message,
 			RunId: q.RunId, InstanceKey: q.InstanceKey, Limit: limit,
 		})
 		if err != nil {

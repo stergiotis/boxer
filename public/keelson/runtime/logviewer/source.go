@@ -26,9 +26,10 @@ type Query struct {
 	Since time.Time
 	// Levels keeps rows whose level is one of these; empty keeps every row.
 	Levels []string
-	// App and Message are case-insensitive substrings.
-	App     string
-	Message string
+	// App and Message are RE2 patterns, every one of which has to match the
+	// app id, or the message.
+	App     []string
+	Message []string
 	RunId   string
 	// InstanceKey keeps one window's rows; 0 keeps every window's.
 	InstanceKey uint64
@@ -40,7 +41,7 @@ type Query struct {
 type ReadFunc func(ctx context.Context, q Query) (rows []Entry, err error)
 
 // Source is what the host hands the viewer: where log rows are read from
-// and the bridge whose counters the strip shows. A host whose log lines do
+// and the bridge whose losses the window reports. A host whose log lines do
 // not reach boxer.facts leaves Read nil and says why in NotPersisted.
 type Source struct {
 	// Sink is the bridge writing log rows; nil when the host installed
@@ -84,10 +85,13 @@ func Register(s *Source) {
 // notPersistedReason is what a window and a refused operation say when no
 // source reads boxer.facts.
 func notPersistedReason(src *Source) (reason string) {
-	why := "the host did not install the log bridge"
-	if src != nil && src.NotPersisted != "" {
-		why = src.NotPersisted
-	}
-	reason = "log lines are not persisted on this host (" + why + "); set BOXER_LOG_FACTS=1 with a reachable ClickHouse to read them here"
+	reason = "log lines are not persisted on this host (" + notPersistedWhy(src) + "); set BOXER_LOG_FACTS=1 with a reachable ClickHouse to read them here"
 	return
+}
+
+func notPersistedWhy(src *Source) string {
+	if src != nil && src.NotPersisted != "" {
+		return src.NotPersisted
+	}
+	return "the host did not install the log bridge"
 }

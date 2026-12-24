@@ -28,7 +28,7 @@ line's name is followed by the value the line is last seen at.
 {"do":"wait","contains":"implot series labels","settleMs":400}
 {"do":"click","contains":"implot series labels"}
 {"do":"wait","name":"Keep the legend","settleMs":600}
-{"do":"hover","x":40,"y":500,"comment":"the strip left of the plots: the wheel scrolls the gallery there and zooms no plot"}
+{"do":"hover","x":40,"y":523,"comment":"the strip left of the plots: the wheel scrolls the gallery there and zooms no plot"}
 {"do":"scroll","x":0,"y":-150,"settleMs":600}
 {"do":"read","valueContains":"Series labels:","role":"label","pattern":"Series labels: (?P<s1>\\d+) shown, (?P<b1>\\d+) beside, (?P<l1>\\d+) left · (?P<s2>\\d+) shown, (?P<l2>\\d+) left · (?P<third>\\w+)"}
 {"do":"expect","of":"s1","eq":6}
@@ -55,7 +55,7 @@ line's name is followed by the value the line is last seen at.
 {"do":"note","text":"--- each name followed by the value its line is last seen at ---"}
 {"do":"click","name":"Values","settleMs":500}
 {"do":"capture","text":"implot-series-labels-values"}
-{"do":"hover","x":40,"y":500}
+{"do":"hover","x":40,"y":523}
 {"do":"scroll","x":0,"y":-330,"settleMs":600}
 {"do":"capture","text":"implot-series-labels-values-rows"}
 ```

@@ -251,8 +251,8 @@ func (inst *coordinator) unattended() bool {
 	return inst.grant.Unattended
 }
 
-// askFarDown puts the offer in the host's queue, once the person is not in
-// this window: the bar says the same there. Not where near may not take the
+// askFarDown puts the offer in the host's queue, which opens no card while
+// this window is in front of them: the bar says the same there. Not where near may not take the
 // conversation, or does not answer either; the bar's panel says why.
 func (inst *App) askFarDown() {
 	coord := inst.coord
@@ -269,10 +269,10 @@ func (inst *App) askFarDown() {
 	}
 	qs := []askQuestion{{Header: "Far is down", Question: downLine(llm.RouteFar, coord.laneOf(llm.RouteFar).health) + " Migrate this conversation to near?",
 		Options: []askOption{{Label: "Migrate to near", Description: then}, {Label: "Stay on far", Description: "the conversation waits for your next message"}}}}
-	via, focused := coord.hostAsk(attention.KindQuestion), inst.windowFocused.Load
+	via := coord.hostAsk(attention.KindQuestion)
 	inst.lanes.ask.Start(nil, bgjob.Spec{Kind: "chat-far-down", Title: "far is down"}, func(ctx context.Context) (*askReply, error) {
 		reply := make(chan askReply, 1)
-		watchHost(ctx, host, qs, via, focused, reply)
+		watchHost(ctx, host, qs, via, reply)
 		select {
 		case r := <-reply:
 			return &r, nil

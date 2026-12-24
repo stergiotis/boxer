@@ -428,7 +428,7 @@ func (inst *Service) FollowLink(ctx context.Context, c LinkClick) (out LinkFollo
 		t.callsUsed++
 		rec.req, rec.entry = req, e
 		rec.proposal = &proposal{expects: inst.expectsFor(t, req, checked)}
-		if why := inst.admitConfirmation(t, rec); why != "" {
+		if why := inst.admitProposal(t, rec); why != "" {
 			t.callsUsed--
 			o = phaseOutcome(opwire.PhaseRefused, why)
 			rec.outcome = o

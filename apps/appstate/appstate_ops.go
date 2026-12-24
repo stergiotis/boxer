@@ -13,7 +13,8 @@ import (
 // of their own — and filter by their own arguments; the one command over
 // the view selects an app, and refresh asks the poller to read again.
 // Clearing an entry or forgetting an app writes the store and is the
-// person's act at the window (ADR-0345 §SD4).
+// person's act at the window (ADR-0345 §SD4), and so is selecting the entry
+// to clear.
 
 const (
 	resSelection = "selection"
@@ -201,7 +202,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opRefresh, Version: 1,
 		Summary: "ask the window to read keelson('app_state') again; the read lands in a later frame, and get_view's read_at says when",
 		Effect:  app.OperationEffectView, Writes: []string{resRead}, Agents: true,
-		Gesture: "the Refresh button", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "Refresh in the State menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, _ appops.None) (out appops.None, err error) {
 			inst.markDirty()
 			return

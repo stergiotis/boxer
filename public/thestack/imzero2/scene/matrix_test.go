@@ -3,6 +3,7 @@ package scene
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,19 +115,36 @@ func TestCheckLayout(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(filepath.Join(out, "wide.tree.jsonl"), []byte(tree), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(out, "narrow.tree.jsonl"), []byte(tree), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(out, "pictureonly.tree.jsonl"), []byte(tree), 0o644))
 
 	rep, err := CheckLayout(doc, out)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"wide", "narrow"}, rep.Checked)
+	assert.Equal(t, []string{"wide", "narrow", "pictureonly"}, rep.Checked,
+		"a capture is checked whether or not its step asks for the tree")
 	assert.Equal(t, []string{"absent.tree.jsonl"}, rep.Missing)
 	// Export fits 1400 and not the 1000 the resize left.
 	require.Len(t, rep.Findings, 1)
 	assert.Equal(t, "narrow", rep.Findings[0].Capture)
 	assert.Equal(t, layoutcheck.InvariantOutside, rep.Findings[0].Invariant)
-	assert.Len(t, rep.Excused, 2)
+	assert.Len(t, rep.Excused, 3)
+	// The same finding in a capture that did not ask fails nothing.
+	require.Len(t, rep.Advisory, 1)
+	assert.Equal(t, "pictureonly", rep.Advisory[0].Capture)
 	require.Error(t, rep.Err())
 	assert.Contains(t, PlainError(rep.Err()), `narrow: outside  button "Export"`)
-	assert.Equal(t, "layout: 2 checked, 2 excused", rep.Summary())
+	assert.Equal(t, "layout: 3 checked, 3 excused, 1 advisory", rep.Summary())
+
+	results := []Result{{Doc: doc, Layout: rep}}
+	assert.Equal(t, "layout: 3 captures checked: outside 2", LayoutTotals(results))
+	assert.Empty(t, LayoutTotals([]Result{{Doc: doc}}), "a run that checked nothing has no totals")
+	require.NoError(t, WriteLayoutFindings(out, results))
+	b, err := os.ReadFile(filepath.Join(out, LayoutFindingsFile))
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	require.Len(t, lines, 5, "the two findings and the three excused ones")
+	assert.Contains(t, lines[0], `"scene":"layout","capture":"narrow","invariant":"outside","status":"fails"`)
+	assert.Contains(t, lines[1], `"capture":"pictureonly","invariant":"outside","status":"advisory"`)
+	assert.Contains(t, lines[2], `"status":"excused"`)
 }
 
 func TestMatrixRejectsCaseInsensitiveDuplicateSizes(t *testing.T) {

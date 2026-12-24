@@ -55,15 +55,15 @@ var regexListSpec highlighterSpec
 var regexTokensSpec highlighterSpec
 
 func init() {
-	defaultColor := internRgb(212, 212, 212) // light gray — plain literals
-	blue := internRgb(86, 156, 214)          // anchors: zero-width assertions
-	purple := internRgb(197, 134, 192)       // . and | — the control operators
-	yellow := internRgb(220, 220, 170)       // quantifiers and inline flags
-	orange := internRgb(206, 145, 120)       // escapes (matches the string-lit family)
-	teal := internRgb(78, 201, 176)          // named classes and group names
-	green := internRgb(181, 206, 168)        // class brackets and the range dash
-	lightBlue := internRgb(156, 220, 254)    // class members
-	red := internRgb(244, 71, 71)            // the two byte-level certainties
+	defaultColor := internPlain()
+	blue := internRgb(86, 156, 214)       // anchors: zero-width assertions
+	purple := internRgb(197, 134, 192)    // . and | — the control operators
+	yellow := internRgb(220, 220, 170)    // quantifiers and inline flags
+	orange := internRgb(206, 145, 120)    // escapes (matches the string-lit family)
+	teal := internRgb(78, 201, 176)       // named classes and group names
+	green := internRgb(181, 206, 168)     // class brackets and the range dash
+	lightBlue := internRgb(156, 220, 254) // class members
+	red := internRgb(244, 71, 71)         // the two byte-level certainties
 
 	regexColors[regexhighlight.CategoryLiteral] = defaultColor
 	regexColors[regexhighlight.CategoryMeta] = purple

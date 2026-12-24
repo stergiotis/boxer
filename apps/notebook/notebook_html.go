@@ -25,7 +25,7 @@ import (
 
 const (
 	labelExportHTML = "Export as HTML…"
-	tipExportHTML   = "Show the notebook as a page a browser reads with nothing beside it — the prose, each cell's picture, tables, images, recordings and fonts in one HTML file — and save it. The page is what the notebook stores; nothing is computed."
+	tipExportHTML   = "Show the notebook as a page a browser reads with nothing beside it — the prose, each cell's picture, tables, images, recordings and fonts in one HTML file — and save it. The page holds the results that are on screen; nothing is computed."
 	labelPage       = "Page"
 	labelSavePage   = "Save…"
 	tipSavePage     = "Write the page as one HTML file. The window draws each cell's picture alone for a moment while it takes it."
@@ -89,6 +89,9 @@ type pageHost struct {
 	key  string
 	// why is the host's reason Save… cannot be chosen now, "" for none.
 	why string
+	// waiting says nb is still being put together: the key is the one it will
+	// have.
+	waiting bool
 	// save writes the page to a file the person chooses: build puts it
 	// together off the frame. It returns at once.
 	save func(suggested string, notWritten string, build func(ctx context.Context, report bgjob.Reporter) (saved, error))
@@ -121,6 +124,11 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 		// The text moved under the export: its pictures are of another one.
 		pg.export, pg.staged, pg.exportKey = nil, nil, ""
 		h.note("the text changed while the page's pictures were taken, so no page was written")
+	}
+	if h.waiting {
+		c.RequestRepaint()
+		c.Label("Putting the results on the page…").Send()
+		return
 	}
 	if nb == nil {
 		c.Label("There is no notebook to show as a page.").Wrap().Send()
@@ -278,15 +286,16 @@ func (inst *pageState) save(h pageHost, ex *notebookview.Export, svgs [][]byte) 
 
 // The Page tab in the notebook window.
 
-// pageHost is the window as its Page tab needs it. The page is what the
-// notebook stores, whatever reading the Read face shows.
+// pageHost is the window as its Page tab needs it. The page is the notebook
+// with the results on screen.
 func (inst *App) pageHost() (h pageHost) {
 	h = pageHost{ids: inst.ids, nb: inst.nb, key: inst.textKey, note: inst.setNote, failed: inst.notExported,
 		save: func(suggested string, notWritten string, build func(ctx context.Context, report bgjob.Reporter) (saved, error)) {
 			inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, suggested, notWritten, build))
 		}}
-	if inst.doc != nil {
+	if inst.doc != nil && inst.nb != nil {
 		h.name, h.fsys = inst.doc.name, inst.doc.fsys
+		inst.pageOf(&h)
 	}
 	switch {
 	case inst.bus == nil:
@@ -297,8 +306,34 @@ func (inst *App) pageHost() (h pageHost) {
 	return
 }
 
+// pageOf puts the results that are not stored on the page: the notebook is
+// sealed over them off the frame, once for each set of them.
+func (inst *App) pageOf(h *pageHost) {
+	results := inst.cells.unstored()
+	if len(results) == 0 {
+		return
+	}
+	h.key = inst.sealKey(results)
+	sealed, done, err, running := inst.pageSeal.Demand(h.key, nil)
+	switch {
+	case running || (!done && err == nil):
+		if !running {
+			s := inst.sealing()
+			_, _, _, _ = inst.pageSeal.Demand(h.key, func(context.Context) (*sealedText, error) { return s.seal() })
+		}
+		h.nb, h.waiting = nil, true
+	case err != nil || sealed == nil:
+		h.why = "The results on screen could not be put on the page: " + errText(err) + "."
+	default:
+		h.nb, h.fsys = sealed.nb, sealed.fsys
+	}
+}
+
 // showPage opens the Page tab and brings it forward.
-func (inst *App) showPage() { inst.page.show() }
+func (inst *App) showPage() {
+	inst.page.show()
+	inst.views.show(viewPage)
+}
 
 // notExported publishes why no page was written.
 func (inst *App) notExported(reason string, cause error) {
@@ -312,4 +347,8 @@ func (inst *App) renderPage(ctx app.FrameContextI) { inst.page.render(ctx, inst.
 func (inst *App) takePage() { inst.page.take() }
 
 // landPage takes a stage the host finished and writes the page.
-func (inst *App) landPage(ctx app.FrameContextI) { inst.page.land(ctx, inst.pageHost()) }
+func (inst *App) landPage(ctx app.FrameContextI) {
+	if inst.page.busy() {
+		inst.page.land(ctx, inst.pageHost())
+	}
+}

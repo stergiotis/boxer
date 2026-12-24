@@ -492,7 +492,7 @@ pre-S3 sketch differed in two places, corrected below):
 | `StorageI` method | store verbs | notes |
 | --- | --- | --- |
 | `PutEnvelope(h, framed)` | existence check via `Latest`, then `Begin("env/"+hex).AddEnvelope(…).Commit()` + `Flush` | first-write-wins must hold even for **different** bytes under the same hash (the suite tests it), so read-before-insert — race-free because StorageI writes are engine-locked; "duplicate rows are harmless" was not enough |
-| `GetEnvelope(h)` / `HasEnvelope(h)` | one cache-view `GetFetch` (cached hit, or an immediate batch fetch with the error surfaced) | `GetFetch` collapsed the earlier Get/force/Get/`Latest` ritual; `found=false, err=nil` is the authoritative absent; immutable-by-key — the ideal cache case |
+| `GetEnvelope(h)` | one cache-view `GetFetch` (cached hit, or an immediate batch fetch with the error surfaced) | `GetFetch` collapsed the earlier Get/force/Get/`Latest` ritual; `found=false, err=nil` is the authoritative absent; immutable-by-key — the ideal cache case |
 | `AppendApplied(h)` | `Begin("log", seqTs).AddLogEntry(hex).Commit()` + `Flush` | torn tail = row never inserted = "never acknowledged" |
 | `LoadApplied()` | `Replay("log", 0)`, keeping entries after the **last tombstone** | no generation marker needed — the state-view tombstone is the log reset |
 | `ReplaceApplied(hs)` | `Delete("log", seqTs)` (tombstone) + new entries, **one** `Flush` | a single Arrow insert: readers observe the old or the new log, never a mixture |
@@ -623,7 +623,7 @@ The QOC options above carry the rankings; notes below record nuance.
   streaming-group / transaction semantics the store glue does not model and
   are rejected at generation.
 - **Negative caching.** Absent keys are never recorded, so every `GetFetch`
-  of a missing key re-queries — the pushout adapter's `HasEnvelope(absent)`
+  of a missing key re-queries — the pushout adapter's `GetEnvelope(absent)`
   pays a forced fetch on every probe. Needs a `public/caching` feature
   (absent-entries with a TTL), not a store-side hack.
 - **Freshness TTL for cached reads** (SD5). Auto-staleness after a bound, so

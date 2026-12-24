@@ -131,20 +131,7 @@ func resolveBowtieColumns(schema *arrow.Schema) (k bowtieClaim, reason string) {
 		evidenceCol: fieldIndexByLabel(schema, bowtieEvidenceCol),
 		selRow:      -1,
 	}
-	var missing []string
-	for _, req := range []struct {
-		col  int
-		name string
-	}{{k.topCol, bowtieTopEventCol}, {k.sideCol, bowtieSideCol}, {k.pathCol, bowtiePathCol}} {
-		if req.col < 0 {
-			missing = append(missing, "`"+req.name+"`")
-		}
-	}
-	if len(missing) > 0 {
-		reason = fmt.Sprintf("The bow-tie needs %s. One row per element of a path: "+
-			"SELECT 'Data breach' AS top_event, 'prevention' AS side, 'Phishing' AS path, "+
-			"1 AS step, 'MFA' AS barrier, 'effective' AS status — see the Snippets library's \"Bow-tie\".",
-			strings.Join(missing, ", "))
+	if reason = bowtieFormat.reject(chMain, schema); reason != "" {
 		return
 	}
 	if k.barrierCol >= 0 && k.stepCol < 0 {
@@ -323,6 +310,7 @@ func (inst *BowtieDriver) paneStatus() (line string, reject string) {
 // renderBowtieTab is the Bow-tie dock tab body: the active result as a
 // bow-tie, with the guards every active-result pane has.
 func (inst *PlayApp) renderBowtieTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn("bowtie")
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -331,19 +319,17 @@ func (inst *PlayApp) renderBowtieTab(rec arrow.RecordBatch, schema *arrow.Schema
 		inst.renderResultsFailed()
 		return
 	}
+	panel := bowtiePanel{driver: inst.bowtieDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query with `top_event`, `side`, `path`, `step`, `barrier` and `status` columns to see a bow-tie.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.bowtieDriver.noteExecuted(executed)
-	reject := dispatchPanel(bowtiePanel{driver: inst.bowtieDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("bowtie"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

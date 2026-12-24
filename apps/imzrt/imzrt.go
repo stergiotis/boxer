@@ -66,7 +66,7 @@ type App struct {
 	// problems is the window's problem board (ADR-0413): the sampler's
 	// start and each profile kind's capture and handover, re-stated every
 	// frame from the shared state (publishProblems). problemsChip is the
-	// top bar chip's state, problemsBadge the Profiles header's,
+	// status row chip's state, problemsBadge the Profiles header's,
 	// problemsList the init-failure panel's.
 	problems      *problems.Board
 	problemsChip  problemview.State
@@ -147,7 +147,7 @@ const (
 )
 
 // renderApp lays the body out inside the runtime-created window scope: a pinned
-// top bar plus a DockArea holding the Heap and GC tabs. M3 adds the Scheduler tab
+// top bar, a status row at the foot, and a DockArea holding the Heap and GC tabs. M3 adds the Scheduler tab
 // to the same leaf (ADR-0061).
 func (inst *App) renderApp(snap *PublishedSnapshot, s *Sampler) {
 	inst.smooth.BeginFrame()
@@ -159,7 +159,10 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s *Sampler) {
 	}
 
 	for range c.PanelTopInside(inst.ids.PrepareStr("imzrt-topbar")).Resizable(false).KeepIter() {
-		inst.renderTopBar(snap, s)
+		inst.renderTopBar(s)
+	}
+	for range c.PanelBottomInside(inst.ids.PrepareStr("imzrt-status")).Resizable(false).KeepIter() {
+		inst.renderStatusRow(snap)
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		for dock := range c.DockArea(inst.ids.PrepareStr("imzrt-dock")) {

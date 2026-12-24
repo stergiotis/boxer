@@ -1020,6 +1020,17 @@ asks for this of every presentation statement; the statement is still
 only a pick of columns. A cell that names a column its record lacks is
 told the columns the record has, and a refused cell is named by its index.
 
+### 2026-12-22 — A stored result can carry its own time (SD8)
+
+[ADR-0433](./0433-one-notebook-window.md) §SD8 stores the results a window
+shows instead of running every record again, and those can be of different
+times. A record's frontmatter entry takes an optional `at`: the time its
+result was computed, in RFC 3339 and quoted, since unquoted a YAML reader takes
+it for a timestamp. An entry without it, or with a value that is not a time,
+reads as before, and the snapshot's time stands for it. The key says when a
+result was computed. It takes no part in staleness, and the format's number
+does not move.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

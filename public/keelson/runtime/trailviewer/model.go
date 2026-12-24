@@ -363,13 +363,12 @@ func ParseStripBy(s string) (by StripByE, ok bool) {
 	return
 }
 
-// TabE is the window's tab (ADR-0350 §SD4, §SD11): one of the detail
-// pane's tabs — the row's fields, its previous-state diff, the rows around
-// it, its comparison with a second row — under which the central area shows
-// the table, or one of the analytic views, which takes the central area's
-// place: the tree of the case's chain, the actor × object matrix, the
-// dotted chart, the day × hour grid, the numeric series. Under an analytic
-// view the detail pane shows the fields.
+// TabE is one of the window's tabs (ADR-0350 §SD4, §SD11), of two strips. The
+// selected row's pane has the row's fields, its previous-state diff, the rows
+// around it and its comparison with a second row. The central area has the
+// table and the analytic views: the tree of the case's chain, the actor ×
+// object matrix, the dotted chart, the day × hour grid, the numeric series.
+// The table came last and has the last value.
 type TabE uint8
 
 const (
@@ -382,19 +381,20 @@ const (
 	TabDotted
 	TabDayHour
 	TabSeries
+	// TabTable is the table, the view the window opens on.
+	TabTable
 )
 
 // AllTabs lists the tabs in the order their names are listed.
-var AllTabs = []TabE{TabFields, TabPrevious, TabContext, TabCompare, TabTree, TabMatrix, TabDotted, TabDayHour, TabSeries}
+var AllTabs = []TabE{TabFields, TabPrevious, TabContext, TabCompare, TabTree, TabMatrix, TabDotted, TabDayHour, TabSeries, TabTable}
 
-// DetailTabs are the detail pane's tabs, in the order it shows them.
+// DetailTabs are the row pane's tabs, in the order it shows them.
 var DetailTabs = []TabE{TabFields, TabPrevious, TabContext, TabCompare}
 
-// ViewTabs are the central area's analytic views, in the order the bar
-// above it shows them after the table.
-var ViewTabs = []TabE{TabTree, TabMatrix, TabDotted, TabDayHour, TabSeries}
+// ViewTabs are the central area's views, in the order its strip shows them.
+var ViewTabs = []TabE{TabTable, TabTree, TabMatrix, TabDotted, TabDayHour, TabSeries}
 
-var tabNames = [...]string{"fields", "previous", "context", "compare", "tree", "matrix", "dotted", "dayhour", "series"}
+var tabNames = [...]string{"fields", "previous", "context", "compare", "tree", "matrix", "dotted", "dayhour", "series", "table"}
 
 func (inst TabE) String() string {
 	if int(inst) < len(tabNames) {
@@ -403,9 +403,17 @@ func (inst TabE) String() string {
 	return "unknown"
 }
 
-// Label is how the bar above the central area names a view tab.
+// Label is the tab's title in its strip.
 func (inst TabE) Label() string {
 	switch inst {
+	case TabFields:
+		return "Fields"
+	case TabPrevious:
+		return "Previous"
+	case TabContext:
+		return "Context"
+	case TabCompare:
+		return "Compare"
 	case TabTree:
 		return "Tree"
 	case TabMatrix:
@@ -420,14 +428,30 @@ func (inst TabE) Label() string {
 	return "Table"
 }
 
-// detail reports whether the tab is one of the detail pane's, under which
-// the central area shows the table.
+// detail reports whether the tab is one of the row pane's; every other is a
+// view of the central area.
 func (inst TabE) detail() bool { return inst <= TabCompare }
 
-// availableFor reports whether the tab exists for a case kind: the tree
-// only where the case carries a chain (ADR-0350 §SD4).
+// availableFor reports whether the tab has something to draw for a case
+// kind: the tree only where the case carries a chain (ADR-0350 §SD4).
 func (inst TabE) availableFor(k CaseKindE) bool {
 	return inst != TabTree || k.chained()
+}
+
+// tabPair is the window's two tabs: the view in the central area, and the
+// row pane's tab. Each is set without moving the other.
+type tabPair struct{ View, Detail TabE }
+
+var defaultTabs = tabPair{View: TabTable, Detail: TabFields}
+
+// with is the pair with t in its place.
+func (inst tabPair) with(t TabE) tabPair {
+	if t.detail() {
+		inst.Detail = t
+	} else {
+		inst.View = t
+	}
+	return inst
 }
 
 func tabNameList() string { return strings.Join(tabNames[:], ", ") }

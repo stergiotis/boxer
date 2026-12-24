@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -206,6 +207,31 @@ func TestComputeTickMap_AxisStartOffset_PreservedInTickX(t *testing.T) {
 	for i, tk := range tm.Ticks {
 		if tk.X < 200 || tk.X > 800 {
 			t.Errorf("tick %d: X=%v outside axis [200,800]", i, tk.X)
+		}
+	}
+}
+
+// A calendar view may span a thousand years, and time.Duration holds 292.
+// The mapping has to stay linear, and the inverse of MapXToMS, past that.
+func TestMapTimeToX_SpansLongerThanADuration(t *testing.T) {
+	const w = 1000.0
+	from := time.Date(1700, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
+	tm := ComputeTickMap(from, to, 0, w, nil, timeticks.TimeStep{})
+	for year := 1700; year <= 2200; year += 50 {
+		at := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
+		want := float64(year-1700) / 500 * w
+		if got := tm.MapTimeToX(at); math.Abs(got-want) > 0.1 {
+			t.Errorf("year %d: got x %v want %v", year, got, want)
+		}
+		back := tm.MapXToMS(tm.MapMSToX(at.UnixMilli()))
+		if d := back - at.UnixMilli(); d < -1000 || d > 1000 {
+			t.Errorf("year %d: the round trip is off by %d ms", year, d)
+		}
+	}
+	for _, tick := range tm.Ticks {
+		if got := tm.MapTimeToX(tick.T); math.Abs(got-tick.X) > 1e-6 {
+			t.Errorf("tick %s: drawn at %v, mapped to %v", tick.Label, tick.X, got)
 		}
 	}
 }

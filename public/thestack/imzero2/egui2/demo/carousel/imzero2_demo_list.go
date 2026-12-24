@@ -176,6 +176,10 @@ func renderManifestList(manifests []runtimeapp.Manifest, outputPath, format stri
 // "TabSeparated", "PrettyCompact"); empty string defaults to PrettyCompact.
 // On a non-zero exit the `clickhouse local` stderr and the executed query
 // are folded into the returned error for diagnostic visibility.
+//
+// The child gets a directory of its own: every host resolves its --launch
+// through here, and two that start at once must not share the locked per-user
+// one.
 func runChLocalQuery(arrowBytes []byte, query, format string, stdout io.Writer) (ok bool, err error) {
 	if format == "" {
 		format = "PrettyCompact"
@@ -190,8 +194,8 @@ func runChLocalQuery(arrowBytes []byte, query, format string, stdout io.Writer) 
 		// A refusal is not an unreachable binary.
 		return true, err
 	}
-	cmd, err := extbin.ClickHouseLocal.Command(context.Background(),
-		extbin.Opts{Path: chPath},
+	cmd, cleanup, err := extbin.ClickHouseLocal.CommandScratch(context.Background(),
+		extbin.Opts{Path: chPath}, "--path",
 		"--input-format", "ArrowStream",
 		"--output-format", format,
 		"--query", query,
@@ -201,6 +205,7 @@ func runChLocalQuery(arrowBytes []byte, query, format string, stdout io.Writer) 
 		// with no error so callers fall back to the ASCII renderer.
 		return false, nil
 	}
+	defer cleanup()
 	ok = true
 	cmd.Stdin = bytes.NewReader(arrowBytes)
 	cmd.Stdout = stdout

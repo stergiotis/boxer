@@ -154,21 +154,7 @@ func resolveToleranceColumns(schema *arrow.Schema) (k toleranceClaim, reason str
 	if reason != "" {
 		return k, reason
 	}
-	var missing []string
-	for _, req := range []struct {
-		col  int
-		name string
-	}{{k.serviceCol, tolServiceCol}, {k.toleranceCol, tolToleranceCol + tolHoursSuffix}, {k.scenarioCol, tolScenarioCol}, {k.recoveryCol, tolRecoveryCol + tolHoursSuffix}} {
-		if req.col < 0 {
-			missing = append(missing, "`"+req.name+"`")
-		}
-	}
-	if len(missing) > 0 {
-		return k, "Impact tolerance needs " + strings.Join(missing, ", ") + ". Name them in the query — one row per service and scenario: " +
-			"SELECT svc AS service, mtd_h AS tolerance_hours, exercise AS scenario, rto_h AS recovery_hours FROM estimates — " +
-			"or say the unit with a gloss: rto_m AS `recovery@gloss/duration;unit=min`."
-	}
-	return k, ""
+	return k, toleranceFormat.reject(chMain, schema)
 }
 
 // resolveToleranceTime finds one time column of the contract, under its plain
@@ -393,6 +379,7 @@ func (inst *ToleranceDriver) paneStatus() (line string, reject string) {
 // renderToleranceTab is the Impact tolerance dock tab body: a plain PanelI
 // observer with the Kanban tab's guards.
 func (inst *PlayApp) renderToleranceTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn("tolerance")
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -401,19 +388,17 @@ func (inst *PlayApp) renderToleranceTab(rec arrow.RecordBatch, schema *arrow.Sch
 		inst.renderResultsFailed()
 		return
 	}
+	panel := tolerancePanel{driver: inst.toleranceDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query naming `service`, `tolerance_hours`, `scenario` and `recovery_hours` columns, or `tolerance` and `recovery` carrying gloss/duration, to see impact tolerances.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.toleranceDriver.noteExecuted(executed)
-	reject := dispatchPanel(tolerancePanel{driver: inst.toleranceDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("tolerance"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

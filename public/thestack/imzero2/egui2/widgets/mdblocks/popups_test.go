@@ -1,6 +1,7 @@
 package mdblocks
 
 import (
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -54,7 +55,7 @@ func TestSlashQueryReadsALineStartSlash(t *testing.T) {
 			t.Errorf("%q@%d: at %d query %q ok %v", tc.buf, tc.caret, at, q, ok)
 		}
 	}
-	if m := slashMatches("HEAD"); len(m) != 3 || slashItems[m[0]].name != "Heading 1" {
+	if m := slashMatches("HEAD"); len(m) != 3 || mdline.BlockTypes[m[0]].Name != "Heading 1" {
 		t.Fatalf("matches: %v", m)
 	}
 	if m := slashMatches("zzz"); len(m) != 0 {

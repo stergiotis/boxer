@@ -35,7 +35,7 @@ reads its outcome. Tagged slow, since it waits out the deadline.
 {"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
-{"do":"click","name":"Approve","role":"button"}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true}
 {"do":"sleep","settleMs":12000,"comment":"the model takes its time; the deadline passes"}
 {"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
 {"do":"click","contains":"Your turn","role":"button"}
@@ -45,7 +45,7 @@ reads its outcome. Tagged slow, since it waits out the deadline.
 {"do":"sleep","settleMs":11000,"comment":"past the chat's ten seconds"}
 {"do":"wait","valueContains":"waiting for you","role":"label"}
 {"do":"capture","text":"chat-afk-late-call-waiting"}
-{"do":"click","name":"Approve","role":"button","comment":"more time"}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true,"comment":"more time"}
 {"do":"wait","name":"rendered","role":"radio_button","comment":"the model read the write's outcome"}
 {"do":"wait","valueContains":"SELECT 5151 AS chat_afk_marker","role":"multiline_text_input"}
 ```

@@ -31,7 +31,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mddocfacts"
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
 const (
@@ -44,11 +43,6 @@ const (
 	tipUpload = "Persist the document as boxer.facts rows: the mdDoc row plus its extracted heading, code, link, emphasis, tag and frontmatter items — the markdown ingestor's shape, so it queries the same way a vault does. Needs a reachable ClickHouse (CLICKHOUSE_ENDPOINT) with the facts schema provisioned."
 
 	tipSendPlay = "Upload to boxer.facts AND open the SQL playground on a query that reads the document row back — the content renders as markdown in play's Detail pane."
-)
-
-var (
-	atomsUpload   = c.Atoms().Text("Upload to boxer.facts").Keep()
-	atomsSendPlay = c.Atoms().Text("Send to play").Keep()
 )
 
 // playLaunchSQL is the query the play window opens with: the one row this

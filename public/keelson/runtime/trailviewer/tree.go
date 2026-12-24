@@ -212,7 +212,7 @@ func (inst *App) setTreeGesture(expanded bool) {
 // outline with headline, elapsed-ms, status and kind.
 func (inst *App) renderTree() {
 	if !inst.caseValue.Kind.chained() {
-		c.Label("The tree is drawn for a task or a conversation case, whose rows hang off one another.").Wrap().Send()
+		c.Label("The tree is drawn for a task or a conversation, whose rows hang off one another. Choose that kind of case at the top and enter its id.").Wrap().Send()
 		return
 	}
 	tv := &inst.treeV
@@ -221,7 +221,7 @@ func (inst *App) renderTree() {
 		c.Label("(no rows to draw a tree of)").Send()
 		return
 	}
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Label(tr.line()).Send()
 		c.AddSpace(styletokens.GapPanels(inst.density))
 		if c.Button(inst.ids.PrepareStr("tree-expand"), c.Atoms().Text("Expand all").Keep()).SendResp().HasPrimaryClicked() {

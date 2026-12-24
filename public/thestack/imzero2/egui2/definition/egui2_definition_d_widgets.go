@@ -57,6 +57,35 @@ func definitionsWidgetProc() (widgets []*ir.ProceduralNode) {
 					}
 `)).
 		Build())
+	// uiKeepPlace marks where the current Ui, the content of a scroll area,
+	// has got to as the top of `slot`. With `keep`, that top stays where it
+	// was on screen last pass when what is above it changed height: in the
+	// pass whose layout changed, not a frame after as with a rect read back
+	// and uiScrollWithDelta. Mark every slot that may be kept later, each
+	// frame; keep one at most.
+	widgets = append(widgets, idl.NewProceduralNode("uiKeepPlace").WithEffect(ir.EffectLocal).
+		AddArguments(idl.NewArgumentsBuilder().
+			PlainArg("slot", ctabb.U64).
+			PlainArg("keep", ctabb.B).
+			Build()).
+		WithApplyCodeClientRust(rustClientCode(`
+					if {{EguiUiOptionalOuter}}.is_some() {
+						crate::imzero2::keep_place::keep_place({{EguiUiOptionalOuter}}.as_mut().unwrap(), slot, keep);
+					}
+`)).
+		Build())
+	// uiMultiplyOpacity dims what is drawn after it in the current Ui and in
+	// the children opened after it; the enclosing Ui is untouched. It is for
+	// content that is still there to be read and no longer current. Unlike a
+	// disabled Ui it takes no click away.
+	widgets = append(widgets, idl.NewProceduralNode("uiMultiplyOpacity").WithEffect(ir.EffectLocal).
+		AddArguments(idl.NewArgumentsBuilder().PlainArg("factor", ctabb.F32).Build()).
+		WithApplyCodeClientRust(rustClientCode(`
+					if {{EguiUiOptionalOuter}}.is_some() {
+						{{EguiUiOptionalOuter}}.as_mut().unwrap().multiply_opacity(factor);
+					}
+`)).
+		Build())
 	// uiSetItemSpacing — override `spacing.item_spacing` for the CURRENT Ui.
 	//
 	// Scope is the Ui the op lands in: egui's Style is cloned into each
@@ -412,7 +441,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			AddArguments(idl.NewArgumentsBuilder().EvaluatedArg("atoms", structAtoms()).Build()).
 			AddMethods(idl.NewMethodBuilder().
 				BeginMethod("frame").Arg("val", ctabb.B).EndMethod().
-				BeginMethod("small").EndMethod().
+				// A small button is as low as its text and never narrower than
+				// egui's icon width, so that one holding a single glyph, a
+				// tree's fold arrow, can still be hit.
+				BeginMethod("small").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.small().min_size(egui::vec2(14.0, 0.0));\n")).EndMethod().
 				BeginMethod("wrap").EndMethod().
 				BeginMethod("truncate").EndMethod().
 				// Extend keeps the label on one line: in a wrapping row the
@@ -420,7 +452,11 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				// where Wrap would fold its label into what is left of this
 				// one, down to a letter a line.
 				BeginMethod("extend").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Extend);\n")).EndMethod().
-				BeginMethod("selected").Arg("selected", ctabb.B).EndMethod().
+				// A selected button is framed at rest whatever its kind and
+				// frameWhenInactive say, or its selection would show only on
+				// hover (style::button::IdsButton).
+				BeginMethod("selected").Arg("selected", ctabb.B).
+				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.selected(selected);\nids_selected = selected;\n")).EndMethod().
 				BeginMethod("frameWhenInactive").Arg("val", ctabb.B).
 				CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.frame_when_inactive(val);\nframe_at_rest = val;\n")).EndMethod().
 				// ReserveFrame: a button that draws no frame at rest
@@ -449,10 +485,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				BeginMethod("hoverText").Arg("text", ctabb.S).
 				CodeClientRust(rustClientCode("hover_text = Some(text);\n")).EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\n")).
+			WithConstructionCodeClientRust(rustClientCode("egui::Button::new(atoms);\nlet mut ids_kind: u8 = 0;\nlet mut hover_text: Option<String> = None;\nlet mut frame_at_rest = true;\nlet mut reserve_frame = false;\nlet mut ids_selected = false;\n")).
 			// Added through the design system's wrapper, which colours the
 			// button by its kind and adds the secondary kind unchanged.
-			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) && let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n")).
+			WithApplyCodeClientRust(rustClientCode("let reserve = reserve_frame && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);\nif let Some(r) = self.apply_widget(imzero2_egui::style::button::IdsButton({{Instance}},ids_kind,reserve,ids_selected),{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},Some({{Id}})) && let Some(t) = hover_text { let _ = r.on_hover_text(t.clone()).on_disabled_hover_text(t); }\n")).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
 			WithReturnType(structButton()).
@@ -673,7 +709,11 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				BeginMethod("interactive").Arg("interactive", ctabb.B).EndMethod().
 				BeginMethod("desired_width").Arg("width", ctabb.F32).EndMethod().
 				BeginMethod("desired_rows").Arg("rows", ctabb.U32).CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.desired_rows(rows as usize);\n")).EndMethod().
-				BeginMethod("lock_focus").Arg("lock", ctabb.B).EndMethod().
+				// Applied with the Escape claim as one event filter: see the
+				// apply block.
+				BeginMethod("lock_focus").Arg("lock", ctabb.B).
+				CodeClientRust(rustClientCode("te_lock_tab = lock;\n")).
+				EndMethod().
 				BeginMethod("cursor_at_end").Arg("val", ctabb.B).EndMethod().
 				BeginMethod("clip_text").Arg("val", ctabb.B).EndMethod().
 				BeginMethod("char_limit").Arg("chars", ctabb.U32).CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.char_limit(chars as usize);\n")).EndMethod().
@@ -786,6 +826,10 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				// completion pane that asks for it (ADR-0190 §SD5), and a
 				// widened mask is not the shape to express "only while I have
 				// something to complete".
+				//
+				// A field whose mask names Escape keeps the keyboard when the
+				// key is pressed: the press is reported and what it means is the
+				// app's. One that does not lets go of it, as egui does.
 				BeginMethod("captureKeys").Arg("mask", ctabb.U64).
 				CodeClientRust(rustClientCode("self.text_edit_pending_capture_keys = mask;\n")).
 				EndMethod().
@@ -800,7 +844,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				CodeClientRust(rustClientCode("self.text_edit_pending_capture_chords = (mask, mods);\n")).
 				EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("if multiline { egui::TextEdit::multiline(&mut text).id({{Id}}) } else { egui::TextEdit::singleline(&mut text).id({{Id}}) };\n")).
+			WithConstructionCodeClientRust(rustClientCode("if multiline { egui::TextEdit::multiline(&mut text).id({{Id}}) } else { egui::TextEdit::singleline(&mut text).id({{Id}}) };\nlet mut te_lock_tab = false;\n")).
 			WithSettingImmediate(true).
 			// Apply: keep the user-edit changed-push, and fold in the
 			// programmatic insert-at-cursor (TextEditFluid.InsertAtCursor).
@@ -835,6 +879,11 @@ if let Some(cl) = hl_layouter.as_mut() {
         te_mask |= 1u64 << crate::imzero2::keycodes::imzero_key_code(egui::Key::Tab);
     }
     let (te_chord_mask, te_chord_mods) = std::mem::take(&mut self.text_edit_pending_capture_chords);
+    // egui takes the focus away on Escape at the start of a pass, before any
+    // capture looks for a focused field, unless the field claimed the key the
+    // pass before (ADR-0433 SD2). A field that captures Escape claims it, as a
+    // focusable frame does; a chord is no bare Escape and claims nothing.
+    {{Instance}} = {{Instance}}.event_filter(crate::imzero2::text_edit_filter::text_edit_event_filter(te_mask, te_lock_tab));
     if te_mask != 0 || te_chord_mask != 0 {
         if let Some(ctx) = {{EguiUiOptionalOuter}}.as_deref().map(|ui| ui.ctx().clone()) {
             if ctx.memory(|m| m.has_focus({{Id}})) {

@@ -1,8 +1,8 @@
 // Package colormap maps a stream of float32 samples to packed RGBA
 // (0xRRGGBBAA) u32 colors, with NaN/Inf and out-of-range substitution
 // (matplotlib set_bad / set_under / set_over style), intensity scaling
-// (linear, log10, or dB-from-linear-power), and linearly-interpolated
-// palette lookup.
+// (linear, log10, dB-from-linear-power, sqrt, or symlog), and
+// linearly-interpolated palette lookup.
 //
 // See doc/adr/0009-imzero2-scrolling-texture-widget.md SD1, SD5, SD6 for
 // why the colormap lives in Go and not Rust. The package is widget-neutral:
@@ -26,6 +26,8 @@ package colormap
 import (
 	"image/color"
 	"math"
+
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 )
 
 // ScaleE selects how an input float32 value is transformed before it is
@@ -44,6 +46,16 @@ const (
 	// [DataMin, DataMax] — which are interpreted as dB values (e.g. -80, 0).
 	// Non-positive samples count as underflow.
 	ScaleDbE
+	// ScaleSqrtE: t = (sqrt(v) - sqrt(DataMin)) / (sqrt(DataMax) - sqrt(DataMin)).
+	// DataMin must be non-negative and DataMax > DataMin; negative samples
+	// count as underflow. Useful for count/Poisson-variance data where
+	// low values need extra perceptual resolution without discarding zero.
+	ScaleSqrtE
+	// ScaleSymLogE: smooth symmetric-log mapping using
+	// linthresh * asinh(v / linthresh), linear near zero and logarithmic in
+	// both positive and negative tails. Configured via Config.LinThresh
+	// (defaults to 1 when non-positive).
+	ScaleSymLogE
 )
 
 // Config is the full f32 → RGBA mapping configuration. A zero-valued
@@ -62,17 +74,20 @@ type Config struct {
 	// UnderflowColor / OverflowColor.
 	DataMin float64
 	DataMax float64
-	// Scale selects Linear / Log / Db behaviour (see ScaleE docs).
-	Scale ScaleE
+	// LinThresh sets the linear core half-width for ScaleSymLogE. Non-positive
+	// values default to 1.0 (see EffectiveLinThresh). Ignored by other scales.
+	LinThresh float64
 	// BadColor substitutes samples that are NaN or ±Inf (matplotlib
 	// set_bad equivalent). Default transparent (Map zero-allocs on this).
 	BadColor color.NRGBA
 	// UnderflowColor substitutes samples strictly below DataMin (or
-	// non-positive in Log/Db mode). Default transparent.
+	// non-positive in Log/Db mode, or negative in Sqrt mode). Default transparent.
 	UnderflowColor color.NRGBA
 	// OverflowColor substitutes samples strictly above DataMax.
 	// Default transparent.
 	OverflowColor color.NRGBA
+	// Scale selects Linear / Log / Db / Sqrt / SymLog behaviour (see ScaleE docs).
+	Scale ScaleE
 }
 
 // NewConfig constructs a Config with a linear scale, the given palette
@@ -101,9 +116,19 @@ func (inst *Config) Range() (min, max float64) { return inst.DataMin, inst.DataM
 // log-spaced ticks. Db is linear in decibels, so it reports false.
 func (inst *Config) IsLog() bool { return inst.Scale == ScaleLogE }
 
+// EffectiveLinThresh returns the positive linear-core half-width used by
+// ScaleSymLogE, defaulting to 1.0 when LinThresh is non-positive or non-finite.
+func (inst *Config) EffectiveLinThresh() float64 {
+	if !(inst.LinThresh > 0) || math.IsInf(inst.LinThresh, 0) || math.IsNaN(inst.LinThresh) {
+		return 1.0
+	}
+	return inst.LinThresh
+}
+
 // Normalize returns the 0..1 palette position for value under the configured
 // scale, clamped to [0, 1] — the single-value form of the per-scale math in Map.
-// Non-positive values under Log/Db, and degenerate ranges, return 0.
+// Domain-invalid values (non-positive under Log/Db, negative under Sqrt),
+// NaN, and degenerate ranges return 0.
 func (inst *Config) Normalize(value float64) (t float64) {
 	switch inst.Scale {
 	case ScaleLogE:
@@ -122,6 +147,27 @@ func (inst *Config) Normalize(value float64) (t float64) {
 			return 0
 		}
 		t = (10*math.Log10(value) - inst.DataMin) / span
+	case ScaleSqrtE:
+		if value < 0 || inst.DataMin < 0 || !(inst.DataMax > inst.DataMin) {
+			return 0
+		}
+		sMin := math.Sqrt(inst.DataMin)
+		sSpan := math.Sqrt(inst.DataMax) - sMin
+		if !(sSpan > 0) {
+			return 0
+		}
+		t = (math.Sqrt(value) - sMin) / sSpan
+	case ScaleSymLogE:
+		if !(inst.DataMax > inst.DataMin) {
+			return 0
+		}
+		lt := inst.EffectiveLinThresh()
+		tMin := finddivisions.SymLogForward(inst.DataMin, lt)
+		tSpan := finddivisions.SymLogForward(inst.DataMax, lt) - tMin
+		if !(tSpan > 0) {
+			return 0
+		}
+		t = (finddivisions.SymLogForward(value, lt) - tMin) / tSpan
 	default: // ScaleLinearE
 		span := inst.DataMax - inst.DataMin
 		if !(span > 0) {
@@ -129,7 +175,7 @@ func (inst *Config) Normalize(value float64) (t float64) {
 		}
 		t = (value - inst.DataMin) / span
 	}
-	if t < 0 {
+	if !(t > 0) {
 		t = 0
 	}
 	if t > 1 {
@@ -291,6 +337,74 @@ func (inst *Config) Map(src []float32, dst []uint32) (stats ColumnStats) {
 					t := (dBVal - inst.DataMin) * invSpan
 					dst[i] = paletteLerp(inst.Palette, t)
 				}
+			}
+		}
+	case ScaleSqrtE:
+		if !(inst.DataMin >= 0) || !(inst.DataMax > inst.DataMin) {
+			panic("colormap: Scale=Sqrt requires DataMin >= 0 and DataMax > DataMin")
+		}
+		sMin := math.Sqrt(inst.DataMin)
+		sSpan := math.Sqrt(inst.DataMax) - sMin
+		if !(sSpan > 0) {
+			panic("colormap: Scale=Sqrt requires DataMax > DataMin")
+		}
+		invSpan := 1.0 / sSpan
+		for i, v := range src {
+			f := float64(v)
+			switch {
+			case math.IsNaN(f) || math.IsInf(f, 0):
+				stats.BadSamples++
+				dst[i] = badRGBA
+			case f < 0 || f < inst.DataMin:
+				stats.Underflow++
+				dst[i] = underRGBA
+			case f > inst.DataMax:
+				stats.Overflow++
+				dst[i] = overRGBA
+			default:
+				t := (math.Sqrt(f) - sMin) * invSpan
+				dst[i] = paletteLerp(inst.Palette, t)
+			}
+		}
+	case ScaleSymLogE:
+		if !(inst.DataMax > inst.DataMin) {
+			panic("colormap: Scale=SymLog requires DataMax > DataMin")
+		}
+		lt := inst.EffectiveLinThresh()
+		tMin := finddivisions.SymLogForward(inst.DataMin, lt)
+		tSpan := finddivisions.SymLogForward(inst.DataMax, lt) - tMin
+		if !(tSpan > 0) {
+			panic("colormap: Scale=SymLog requires DataMax > DataMin")
+		}
+		invLt := 1.0 / lt
+		aMin := tMin * invLt
+		aSpan := tSpan * invLt
+		invASpan := 1.0 / aSpan
+		fastScale := !math.IsInf(invLt, 0) && !math.IsInf(aMin, 0) && !math.IsInf(invASpan, 0) && invASpan > 0
+		for i, v := range src {
+			f := float64(v)
+			switch {
+			case math.IsNaN(f) || math.IsInf(f, 0):
+				stats.BadSamples++
+				dst[i] = badRGBA
+			case f < inst.DataMin:
+				stats.Underflow++
+				dst[i] = underRGBA
+			case f > inst.DataMax:
+				stats.Overflow++
+				dst[i] = overRGBA
+			default:
+				var t float64
+				if fastScale {
+					if q := f * invLt; !math.IsInf(q, 0) && (q != 0 || f == 0) {
+						t = (math.Asinh(q) - aMin) * invASpan
+					} else {
+						t = (finddivisions.SymLogForward(f, lt) - tMin) / tSpan
+					}
+				} else {
+					t = (finddivisions.SymLogForward(f, lt) - tMin) / tSpan
+				}
+				dst[i] = paletteLerp(inst.Palette, t)
 			}
 		}
 	default:

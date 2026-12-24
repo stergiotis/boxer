@@ -10,24 +10,26 @@ import (
 
 // DockSplits are the fractions of the initial dock layout, one per split the
 // zones make. Each is the share the existing leaf keeps when the zone's leaf
-// is split off it (egui_dock's frac, DockAreaFluid.Split). Like the zones they
+// is split off it (DockAreaFluid.Split), except Views, which is split off on
+// the left and names its own share. Like the zones they
 // are a preset: once the user drags a separator the persisted dock state wins.
 type DockSplits struct {
 	Editor float32 // height the editor row keeps above the body
 	Tools  float32 // width the editor keeps left of the tools leaf
 	Side   float32 // width the body keeps left of the side leaf
 	Bottom float32 // height the body keeps above the bottom leaf
+	Views  float32 // width the view list takes, left of the body
 }
 
 // DefaultDockSplits is the layout play opens with.
-var DefaultDockSplits = DockSplits{Editor: 0.45, Tools: 0.55, Side: 0.70, Bottom: 0.60}
+var DefaultDockSplits = DockSplits{Editor: 0.45, Tools: 0.55, Side: 0.70, Bottom: 0.60, Views: 0.22}
 
 // DockSplitsOverride is the launch-time knob for the split fractions. Its use
 // is a scripted capture that wants a short editor over a tall result, or a
 // narrow tools leaf beside a wide editor.
 var DockSplitsOverride = env.NewString(env.Spec{
 	Name:        "BOXER_PLAY_DOCK_SPLITS",
-	Description: "initial dock split fractions, as comma-separated zone=fraction pairs (zones: editor, tools, side, bottom; fraction in (0,1), the share the leaf split from keeps — editor=0.3 gives the editor row 30% of the height); unnamed zones keep their default; a malformed pair fails the mount",
+	Description: "initial dock split fractions, as comma-separated zone=fraction pairs (zones: editor, tools, side, bottom, views; fraction in (0,1), the share the leaf split from keeps — editor=0.3 gives the editor row 30% of the height — except views, which names the width of the view list); unnamed zones keep their default; a malformed pair fails the mount",
 	Category:    env.CategoryE("boxer-play"),
 })
 
@@ -58,6 +60,8 @@ func ApplyDockSplits(base DockSplits, spec string) (out DockSplits, err error) {
 			out.Side = float32(f)
 		case "bottom":
 			out.Bottom = float32(f)
+		case "views":
+			out.Views = float32(f)
 		default:
 			return base, eb.Build().Str("pair", pair).Str("zone", zone).Errorf("unknown dock split zone")
 		}

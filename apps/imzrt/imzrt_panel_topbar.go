@@ -3,6 +3,7 @@ package imzrt
 import (
 	"fmt"
 	"runtime"
+	"strings"
 	"time"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -10,7 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
-// The top bar's texts, as constants so a scene can read them (A5).
+// The texts of the top bar and the status row, as constants so a scene can read them (A5).
 const (
 	// labelFreeze and labelGoLive stop and restart the shared sampler for
 	// every imzrt window — imztop's verbs for the same act (L3); Pause is the
@@ -25,32 +26,15 @@ const (
 	// interval buttons (A5). The sampler clamps to 100 ms and 60 s.
 	tipIntervalDown = "Sample 500 ms more often, down to every 100 ms. Sampling runs inside the process it measures, so a shorter interval costs more of what the plots show."
 	tipIntervalUp   = "Sample 500 ms less often, up to every 60 s. A longer interval smooths the plots and misses short spikes."
+	// tipSelfMeasured is the hover of the status row's caveat.
+	tipSelfMeasured = "imzrt runs inside the process it measures. Its own sampling and drawing are part of every figure here."
 )
 
-func (inst *App) renderTopBar(snap *PublishedSnapshot, s *Sampler) {
+// renderTopBar draws what the person sets: the sampler and the smoothing. What
+// the window reads is in the status row (renderStatusRow).
+func (inst *App) renderTopBar(s *Sampler) {
 	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel("imzrt") {
-			rt.Strong()
-		}
-		c.Separator().Vertical().Send()
-
-		// Static build facts.
-		c.Label(fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH)).Send()
-		c.Separator().Vertical().Send()
-
-		// Knobs (read-only).
-		c.Label(fmt.Sprintf("GOMAXPROCS %d/%d", runtime.GOMAXPROCS(0), runtime.NumCPU())).Send()
-		c.Label(fmt.Sprintf("GOGC %s", gogcLabel(snap.GOGCPercent))).Send()
-		c.Label(fmt.Sprintf("limit %s", memLimitLabel(snap))).Send()
-		c.Separator().Vertical().Send()
-
-		// Live gauges.
-		c.Label(fmt.Sprintf("goroutines %s", humanCount(snap.Goroutines))).Send()
-		c.Label(fmt.Sprintf("live %s", humanBytes(snap.HeapLiveBytes))).Send()
-		c.Label(fmt.Sprintf("GC %s", humanCount(snap.GCCyclesTotal))).Send()
-		c.Separator().Vertical().Send()
-
-		// Sampler controls. Freeze is the top bar's one action (L2).
+		// Freeze is the top bar's one action (L2).
 		frozen := s.IsPaused()
 		freezeLabel := labelFreeze
 		if frozen {
@@ -85,28 +69,51 @@ func (inst *App) renderTopBar(snap *PublishedSnapshot, s *Sampler) {
 		if trendsmooth.Render(trendsmooth.Input{Ids: inst.ids, ScopeKey: "trendsmooth", State: inst.smooth}).Changed {
 			inst.smoothingGesture()
 		}
-		c.Separator().Vertical().Send()
+	}
+}
 
-		ts := time.UnixMilli(snap.SampledAtUnixMs).Format("15:04:05")
-		c.Label(fmt.Sprintf("last %s", ts)).Send()
-
-		// Observer-effect disclosure: imzrt runs inside the process it measures,
-		// so its own sampling/rendering perturbs these very numbers (ADR-0061 SD7).
-		c.Separator().Vertical().Send()
-		for rt := range c.RichTextLabelColored(colorWarn, colorBgClear, "⊙ self-measured") {
-			rt.Weak()
-		}
-
-		if snap.MissingMetrics > 0 {
-			c.Separator().Vertical().Send()
-			c.Label(fmt.Sprintf("%d metric(s) n/a", snap.MissingMetrics)).Send()
-		}
-
+// renderStatusRow draws what is wrong, that the process measures itself, and
+// the runtime's figures that hold on every tab. It wraps in a narrow window.
+func (inst *App) renderStatusRow(snap *PublishedSnapshot) {
+	for range c.HorizontalWrapped().KeepIter() {
 		// What is wrong (ADR-0413): the board's chip, drawn only while it
 		// holds a record.
 		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
 			Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
+
+		// Observer-effect disclosure: imzrt runs inside the process it measures,
+		// so its own sampling/rendering perturbs these very numbers (ADR-0061 SD7).
+		for range c.HoverText(tipSelfMeasured).KeepIter() {
+			for rt := range c.RichTextLabelColored(colorWarn, colorBgClear, "⊙ self-measured") {
+				rt.Small()
+			}
+		}
+		for rt := range c.RichTextLabel(statusFigures(snap)) {
+			rt.Small().Weak()
+		}
 	}
+}
+
+// statusFigures is the status row's text: the live figures, the settings that
+// explain them, the build, and when the sample was taken.
+func statusFigures(snap *PublishedSnapshot) string {
+	parts := []string{
+		"goroutines " + humanCount(snap.Goroutines),
+		"live " + humanBytes(snap.HeapLiveBytes),
+		"GC " + humanCount(snap.GCCyclesTotal),
+		fmt.Sprintf("GOMAXPROCS %d/%d", runtime.GOMAXPROCS(0), runtime.NumCPU()),
+		"GOGC " + gogcLabel(snap.GOGCPercent),
+		"limit " + memLimitLabel(snap),
+		fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
+		"sampled " + time.UnixMilli(snap.SampledAtUnixMs).Format("15:04:05"),
+	}
+	switch n := snap.MissingMetrics; {
+	case n == 1:
+		parts = append(parts, "1 metric not available")
+	case n > 1:
+		parts = append(parts, fmt.Sprintf("%d metrics not available", n))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // gogcLabel renders /gc/gogc:percent, mapping the disabled state (GOGC=off, which

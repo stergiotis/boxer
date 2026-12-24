@@ -97,7 +97,7 @@ func TestCaptureFilesListsSidecars(t *testing.T) {
 		"```\n"))
 	require.NoError(t, err)
 	assert.Equal(t, []CaptureFile{
-		{PNG: "plain.png"},
+		{PNG: "plain.png", Sidecars: []string{"plain.tree.jsonl"}},
 		{PNG: "measured.png", Sidecars: []string{"measured.svg", "measured.tree.jsonl"}},
 	}, doc.CaptureFiles())
 }

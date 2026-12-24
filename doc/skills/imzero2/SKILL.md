@@ -963,23 +963,25 @@ APIs with `egui::Ui` callbacks (like `egui_table::TableDelegate`) use `WithDefer
   hover_resp.on_hover_text(text);
   ```
 
-## Ragged Control Row (First Item in a Centered Horizontal Row)
-* **The Symptom:** A toolbar of mixed controls — combo boxes, checkboxes, labels — laid out with `c.Horizontal()` does not sit on a single baseline. The *first* widget in the row renders a few pixels higher than everything after it, so the row reads as vertically "unstable" / ragged even though every control is the same height.
-* **The Cause:** `c.Horizontal()` maps to egui's `ui.horizontal()` = `Layout::left_to_right(Align::Center)`, which vertically centers each item against the row. In immediate mode egui fixes the row's cross-axis line from the first item and anchors it differently from the items that follow; when the controls are all `interact_size.y` tall (combos, checkboxes, sliders) the leading widget lands a few px *above* its neighbours instead of on the shared centre line. (Observed against egui 0.34; the `sccmap` app's control row hit this exact issue.)
-* **The Pattern:** **Top-Align Equal-Height Control Rows**. When every control in the row is the same height, use `c.HorizontalTop()` (`Align::Min`) instead of `c.Horizontal()`. Top-aligning skips the per-item cross-axis centering, so identical-height controls all land on one stable line. Reserve `c.Horizontal()` (centered) for rows that deliberately mix tall and short widgets and want them centred relative to one another.
+## Ragged Control Row (a Row That Is Not on One Centre Line)
+* **The Symptom:** In a toolbar of mixed controls the first ones, usually a caption, a combo box or a check box, stand a few pixels higher than the buttons after them. The layout check `row` reports it.
+* **The Cause:** egui centres each item of a horizontal layout in the height the row has *so far*, and starts that height at `interact_size.y`. The IDS spacing makes that less than a button is high, so the first taller item moved the centre line and the items before it stayed where they were.
+* **The Pattern:** **Use `c.Horizontal()`, and put the captions in it as they come.** The client starts the row, and sizes the combo boxes, check boxes and sliders in it, at a button's height (`style/row.rs` in `imzero2_egui`); the same holds for `c.HorizontalLeftToRight()` and `c.HorizontalWrapped()`. A column or a grid inside the row has its usual spacing again.
+  * `c.HorizontalTop()` aligns the top edges. It is for columns of different heights beside each other. A label beside a button in it sits at the button's top edge, so it is not a way to straighten a toolbar.
+  * A line of text in a box of fixed height, such as a two-line `endETable` row, is not a row of controls: started at a button's height it pushes what is under it out of the box, past the row's highlight. Use `c.HorizontalTop()` for a name with an icon and badges; they are all about a line of text high.
+  * An item taller than a button (a multi-line editor, a picture) still moves the line for what follows it. Put it first in the row, or beside the row.
+  * egui stretches a `c.Frame` in a centred row to the row's height, so a badge drawn by hand comes out as high as a button and reads as one. `widgets/badge` keeps its own height; a hand-made one takes `.OnLine()`, which is for a line of text and not for controls or content that fills.
   ```go
-  // WRONG: centered row — the first control anchors a few px above the rest
-  for range c.Horizontal().KeepIter() {
-      sizeIdx = renderMetricCombo(ids, "size", "Size", sizeIdx)
-      colorIdx = renderMetricCombo(ids, "color", "Color", colorIdx)
-      c.Checkbox(ids.PrepareStr("tests"), incTests, "Include tests").SendRespVal(&incTests)
+  // WRONG: tops aligned — the caption stands above the button's text
+  for range c.HorizontalTop().KeepIter() {
+      c.Label("colour").Send()
+      if c.Button(ids.PrepareStr("value"), c.Atoms().Text("value").Keep()).SendResp().HasPrimaryClicked() { ... }
   }
 
-  // RIGHT: equal-height controls top-aligned → one stable baseline
-  for range c.HorizontalTop().KeepIter() {
-      sizeIdx = renderMetricCombo(ids, "size", "Size", sizeIdx)
-      colorIdx = renderMetricCombo(ids, "color", "Color", colorIdx)
-      c.Checkbox(ids.PrepareStr("tests"), incTests, "Include tests").SendRespVal(&incTests)
+  // RIGHT: one centre line, whatever the order
+  for range c.Horizontal().KeepIter() {
+      c.Label("colour").Send()
+      if c.Button(ids.PrepareStr("value"), c.Atoms().Text("value").Keep()).SendResp().HasPrimaryClicked() { ... }
   }
   ```
 

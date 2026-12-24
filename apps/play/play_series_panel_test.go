@@ -7,7 +7,10 @@ import (
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/stergiotis/boxer/public/analytics/timeseries/mssmooth"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,14 +45,14 @@ func TestSeriesClaimRejectsWithAReason(t *testing.T) {
 		strField("host"),
 		f64Field("cpu"),
 	))
-	assert.Contains(t, reason, "time column")
+	assert.Contains(t, reason, "a column with a time")
 	// The reject names what the result ACTUALLY carries, so it says what is
 	// wrong with this result rather than restating the contract.
 	assert.Contains(t, reason, "`cpu`")
 
 	_, reason = resolveSeriesColumns(seriesSchema(tsField("t"),
 		strField("host")))
-	assert.Contains(t, reason, "numeric column")
+	assert.Contains(t, reason, "a column with a number")
 	assert.Contains(t, reason, "`t`", "the reject names the axis it found")
 }
 
@@ -276,25 +279,56 @@ func TestEnvelopeKeepsEndpoints(t *testing.T) {
 	}
 }
 
+func TestEnvelopePreservesNaNGapsAndAvoidsOffScreenSpikeLeak(t *testing.T) {
+	const n = 2000
+	ts := make([]float64, n)
+	vs := make([]float64, n)
+	for i := range n {
+		ts[i] = float64(i)
+		vs[i] = 10.0
+	}
+	// Off-screen spike well left of [500, 1500] and well right of [500, 1500].
+	vs[100] = 1e6
+	vs[1900] = -1e6
+	// Interior NaN gap inside a dense bucket.
+	vs[1000] = math.NaN()
+
+	outT, outV := envelopeDecimate(ts, vs, 500, 1500, 50)
+	sawNaN := false
+	for i := range outT {
+		if math.IsNaN(outV[i]) {
+			sawNaN = true
+			continue
+		}
+		// Off-screen spikes at t=100 and t=1900 must never enter the output.
+		require.NotEqual(t, 1e6, outV[i], "left off-screen spike leaked at t=%v", outT[i])
+		require.NotEqual(t, -1e6, outV[i], "right off-screen spike leaked at t=%v", outT[i])
+	}
+	require.True(t, sawNaN, "interior NaN gap must be preserved as a polyline break")
+	// Endpoints still preserved for FitNext and trendsmooth seam.
+	require.Equal(t, ts[0], outT[0])
+	require.Equal(t, ts[n-1], outT[len(outT)-1])
+}
+
 // Segmentation is the "never fill" commitment made concrete: a line breaks at
 // a null value AND at a grid gap, so nothing is drawn across time that
 // carries no samples.
 func TestSeriesSegmentsBreakAtNullsAndGaps(t *testing.T) {
 	valid := []bool{true, true, true, true, true, true}
-	assert.Equal(t, []seriesSegment{{0, 6}}, buildSeriesSegments(valid, nil),
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 6}}, buildSeriesSegments(valid, nil),
 		"a clean lane is one run")
 
-	assert.Equal(t, []seriesSegment{{0, 2}, {3, 6}},
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 2}, {lo: 3, hi: 6}},
 		buildSeriesSegments([]bool{true, true, false, true, true, true}, nil),
 		"a null breaks the line rather than being interpolated across")
 
-	assert.Equal(t, []seriesSegment{{0, 3}, {3, 6}}, buildSeriesSegments(valid, []int{3}),
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 3}, {lo: 3, hi: 6}}, buildSeriesSegments(valid, []int{3}),
 		"a grid gap breaks it too, so the draw never spans the hole")
 
 	assert.Empty(t, buildSeriesSegments([]bool{false, false}, nil))
 
 	// A break landing on a null must not emit an empty run.
-	assert.Equal(t, []seriesSegment{{0, 2}, {3, 5}},
+	assert.Equal(t, []seriesSegment{{lo: 0, hi: 2}, {lo: 3, hi: 5}},
 		buildSeriesSegments([]bool{true, true, false, true, true}, []int{2}))
 }
 
@@ -409,4 +443,85 @@ func TestSeriesPlotHeightsSplitThePane(t *testing.T) {
 		seriesH, _ = d.plotHeights()
 		assert.GreaterOrEqualf(t, seriesH, seriesPlotMinH, "lone box, %vpt pane", pane)
 	}
+}
+
+// Thinning is for drawing. The curve that is thinned is the smoothed full
+// series, so the smoothing does not depend on the zoom or the pane's width.
+func TestSeriesIsSmoothedBeforeItIsThinned(t *testing.T) {
+	const n = 20_000
+	d := NewSeriesDriver(c.NewWidgetIdStack(), nil)
+	d.smooth.On = true
+	vals, valid := make([]float64, n), make([]bool, n)
+	d.t = make([]float64, n)
+	for i := range n {
+		d.t[i], valid[i] = float64(i), true
+		vals[i] = math.Sin(float64(i)/900) + 0.4*math.Sin(float64(i)*2.1)
+		if i%97 == 0 {
+			vals[i] += 5 // spikes on one side: the extremes are no fair sample
+		}
+	}
+	d.lanes = []seriesLane{{label: "v", vals: vals, valid: valid, segs: buildSeriesSegments(valid, nil)}}
+	kernel, err := mssmooth.NewKernel(4, d.smooth.HalfWidth())
+	require.NoError(t, err)
+	want, err := kernel.Smooth(vals, nil)
+	require.NoError(t, err)
+
+	for _, view := range [][2]float64{{0, n}, {4000, 9000}, {500, 18_000}} {
+		for _, width := range []int{300, 800} {
+			l := d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run {
+				r.T, r.V = envelopeDecimate(r.T, r.V, view[0], view[1], width)
+				return r
+			})
+			require.Less(t, len(l.Raw.T), n)
+			require.Less(t, len(l.Settled.T), n)
+			for _, r := range []trendsmooth.Run{l.Settled, l.Edge} {
+				require.NotEmpty(t, r.T)
+				for i, at := range r.T {
+					require.Equal(t, want[int(at)], r.V[i], "view %v width %d: at %v", view, width, at)
+				}
+			}
+			m := float64(d.smooth.HalfWidth())
+			assert.Equal(t, n-m-1, l.Edge.T[0], "the tail is the trailing half-width, wherever the view ends")
+			assert.Equal(t, l.Edge.T[0], l.Settled.T[len(l.Settled.T)-1], "the two parts meet")
+		}
+	}
+
+	// Another half-width is another curve; off is none.
+	before := d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r })
+	d.smooth.SetHalfWidth(d.smooth.HalfWidth() + 8)
+	after := d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r })
+	assert.NotEqual(t, before.Settled.V[n/2], after.Settled.V[n/2])
+	d.smooth.On = false
+	assert.Empty(t, d.laneLayers(&d.lanes[0], 0, func(r trendsmooth.Run) trendsmooth.Run { return r }).Settled.V)
+}
+
+func TestEnvelopeDoesNotBridgeNaNGapAtViewportEdgeOrEmptyView(t *testing.T) {
+	const n = 200
+	ts := make([]float64, n)
+	vs := make([]float64, n)
+	for i := range n {
+		ts[i] = float64(i)
+		vs[i] = float64(i)
+	}
+	// Put a NaN gap right before xMin=50 and right after xMax=150.
+	vs[49] = math.NaN()
+	vs[151] = math.NaN()
+	outT, outV := envelopeDecimate(ts, vs, 50, 150, 20)
+	require.GreaterOrEqual(t, len(outT), 5)
+	// Outer endpoints are preserved for auto-fit, separated by NaN breaks so no
+	// fake chord bridges across the gaps at 49 or 151.
+	assert.Equal(t, 0.0, outT[0])
+	assert.True(t, math.IsNaN(outT[1]) && math.IsNaN(outV[1]), "must separate t[0] from post-gap visible run")
+	assert.Equal(t, float64(n-1), outT[len(outT)-1])
+	assert.True(t, math.IsNaN(outT[len(outT)-2]) && math.IsNaN(outV[len(outV)-2]), "must separate pre-gap visible run from t[n-1]")
+
+	// Entire visible window [50, 150] is a NaN gap: endpoints must NOT connect.
+	for i := 45; i <= 155; i++ {
+		vs[i] = math.NaN()
+	}
+	emptyT, emptyV := envelopeDecimate(ts, vs, 50, 150, 20)
+	require.Len(t, emptyT, 3)
+	assert.Equal(t, 0.0, emptyT[0])
+	assert.True(t, math.IsNaN(emptyT[1]) && math.IsNaN(emptyV[1]), "empty visible gap must not bridge t[0] to t[n-1]")
+	assert.Equal(t, float64(n-1), emptyT[2])
 }

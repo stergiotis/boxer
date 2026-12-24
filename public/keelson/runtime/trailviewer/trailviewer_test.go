@@ -117,7 +117,11 @@ func TestTheStripFoldsKeysAndStatesItsLine(t *testing.T) {
 	keys, index := foldKeys(b)
 	require.Equal(t, []string{"auditEvent", "llmCall"}, keys, "busiest first")
 	assert.Equal(t, 1, index("llmCall"))
-	assert.Equal(t, "9 rows in 2 buckets of 1m0s; busiest 1970-01-01 00:02:00 UTC with 5", stripLine(b, time.Minute))
+	assert.Equal(t, "1 row in 1 bucket of 1h30m, from 1970-01-01 00:02:00 UTC", stripLine([]Bucket{{Bucket: 120, Key: "a", N: 1}}, 90*time.Minute))
+	for step, want := range map[time.Duration]string{30 * time.Second: "30s", time.Minute: "1m", 90 * time.Second: "1m30s", 10 * time.Minute: "10m", 24 * time.Hour: "24h"} {
+		assert.Equal(t, "3 buckets of "+want, bucketsOf(3, step))
+	}
+	assert.Equal(t, "9 rows in 2 buckets of 1m; busiest 1970-01-01 00:02:00 UTC with 5", stripLine(b, time.Minute))
 	assert.Equal(t, "0 rows in the window", stripLine(nil, time.Minute))
 	var many []Bucket
 	for i, k := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {

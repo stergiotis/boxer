@@ -2,7 +2,6 @@ package logviewer
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -128,7 +127,7 @@ func (inst *logCache) close() {
 // the store can apply goes into the read, so the row cap counts matching
 // rows.
 func buildQuery(f filterState, runId string, now time.Time, limit int) (q Query) {
-	q = Query{Since: now.Add(-lookBack), App: f.AppId, Message: f.Message, InstanceKey: f.Instance, Limit: limit}
+	q = Query{Since: now.Add(-lookBack), App: patternsOf(f.AppId), Message: patternsOf(f.Message), InstanceKey: f.Instance, Limit: limit}
 	if !f.AllRuns {
 		q.RunId = runId
 	}
@@ -140,14 +139,4 @@ func buildQuery(f filterState, runId string, now time.Time, limit int) (q Query)
 		}
 	}
 	return
-}
-
-// covers reports whether every row a query with these arguments would
-// keep is a row the cache's scope kept, so filtering the cache answers it
-// in full. Each argument must be at least as narrow as the scope's: a
-// level floor no lower, and a substring that contains the scope's.
-func covers(scope filterState, level zerolog.Level, app, msg string) bool {
-	return level >= scope.Level &&
-		strings.Contains(strings.ToLower(app), strings.ToLower(scope.AppId)) &&
-		strings.Contains(strings.ToLower(msg), strings.ToLower(scope.Message))
 }

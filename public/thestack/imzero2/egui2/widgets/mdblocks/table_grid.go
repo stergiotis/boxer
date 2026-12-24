@@ -1,37 +1,35 @@
 package mdblocks
 
 import (
-	"iter"
+	"slices"
 	"unicode/utf8"
 
-	"github.com/stergiotis/boxer/public/functional"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
-	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 )
 
-// The table grid (ADR-0334 §SD3): the open table drawn through the
-// deferred-body table op as a grid of single-line fields in resizable
-// columns, with a handle before every row and above every column. A
-// handle's menu holds the structural operations of table.go for that row
-// or column; the top-left handle holds the table's. The keys walk the
-// cells and reshape the grid without the menu.
+// The open table (ADR-0437): the grid the renderer draws, cell for cell and
+// at the same place, with one difference — the current cell is a text field
+// over the cell's source. A click on another cell makes that one current, and
+// the keys walk the cells and reshape the table. What acts on a row or a
+// column hangs on the table's edge beside the current cell (table_handles.go)
+// and takes no room in the grid, so opening a table moves nothing.
 //
 // A menu's click lands as a response one frame late and would reshape the
 // rows while they are being drawn, so it is recorded as the pending
 // operation and applied at the start of the next frame, after that
-// frame's write-back has put last frame's typing in the cells it was typed
+// frame's write-back has put last frame's typing in the cell it was typed
 // in. That is the same frame the click's response would have arrived in
 // anyway.
 
-// tableKeyMask is what every cell captures unmodified: Escape leaves for a
-// block selection, Enter walks down, the vertical arrows walk the rows (a
-// single-line field has no use for them). The horizontal arrows join per
-// frame at the field's text edges, from the caret the cell reported.
+// tableKeyMask is what the current cell captures unmodified: Escape leaves
+// for a block selection, Enter walks down, the vertical arrows walk the rows.
+// The horizontal arrows join per frame at the field's text edges, from the
+// caret the cell reported.
 var tableKeyMask = keycodes.MaskOf(keycodes.Escape, keycodes.Enter, keycodes.ArrowUp, keycodes.ArrowDown)
 
 // tableChordMask is what a cell captures under the command modifier, which
@@ -40,48 +38,13 @@ var tableKeyMask = keycodes.MaskOf(keycodes.Escape, keycodes.Enter, keycodes.Arr
 // the column. Typora's Ctrl+Enter for a row below is not here: the window
 // host polls the command-Enter fetcher every frame as its sign of input,
 // and whoever polls it owns the chord for the whole process. A row below
-// is the handle's menu, or Enter in the last row.
+// is the row's menu, or Enter in the last row.
 var tableChordMask = keycodes.MaskOf(keycodes.KeyZ, keycodes.KeyY, keycodes.KeyB, keycodes.KeyI, keycodes.KeyK, keycodes.KeyE,
 	keycodes.ArrowUp, keycodes.ArrowDown, keycodes.ArrowLeft, keycodes.ArrowRight)
 
-const (
-	// tableCellPad is what a field adds to the renderer's column width:
-	// its frame and margin. It is also the slack the handle column keeps
-	// beside its button.
-	tableCellPad float32 = 8
-	// tableHoverLift is how far a hovered or focused widget's frame grows
-	// past its rect (the widget visuals' expansion, one point in both
-	// themes). A cell clips what it holds, so every cell insets its widget
-	// by it (see [insetCell]) and the row leaves room for it.
-	tableHoverLift float32 = 1
-)
-
-// insetCell is a frameless frame around a cell's one widget, a hover
-// lift in from every edge. Without it a field or a button fills the cell,
-// and the outline it draws when hovered falls outside the cell's clip.
-func insetCell(id c.WidgetIdCreatorI) iter.Seq[functional.NilIteratorValueType] {
-	return c.Frame(id).InnerMargin(tableHoverLift).OuterMargin(0).KeepIter()
-}
-
-// tableHandleWidth is the handle column's width: a menu button's padding
-// around one glyph, taken as an em of the body size, plus the cell's
-// slack. The padding follows the theme and the density (the fresh theme
-// pads its buttons more), so a constant cuts the button's right edge off
-// in one of them.
-func tableHandleWidth() (w float32) {
-	d := styletokens.ActiveDensity()
-	w = styletokens.ScaledPt(styletokens.BodyPt, d) + 2*styletokens.ButtonPaddingX(d) + tableCellPad
-	return
-}
-
-// tableGridRowHeight is a grid row's height, header included: a menu
-// button's, the renderer's row height and the button padding above and
-// below, plus the hover lift. The button is the tallest thing in a row;
-// a field pads its text less.
-func tableGridRowHeight() (h float32) {
-	h = markdown.TableRowHeight(false) + 2*styletokens.ButtonPaddingY(styletokens.ActiveDensity()) + 2*tableHoverLift
-	return
-}
+// cellRing is the outline of the current cell. A frame's stroke takes room,
+// so the cell's padding gives up as much.
+const cellRing = 1
 
 // cellInsert is a snippet to insert at a cell's caret on the next emit.
 type cellInsert struct {
@@ -90,23 +53,118 @@ type cellInsert struct {
 	ok     bool
 }
 
-// setFocus puts the caret at the end of cell (r, col) on the next emit, or
-// at char when it is not negative.
-func (t *tableState) setFocus(r, col, char int) {
-	t.focusR, t.focusC, t.focusChar, t.focus = r, col, char, true
+// cellField is the field of the current cell: which cell it was drawn for,
+// the caret it reported, and the measured width of its text.
+type cellField struct {
+	id     uint64
+	r, col int
+	cursor uint64
+	textW  float64
 }
 
-// cellOf is the cell whose field has id, when the rows still have it:
-// the ids are last frame's and an operation may have reshaped the rows.
-func (t *tableState) cellOf(id uint64) (r, col int, ok bool) {
-	for r := range t.ids {
-		for col := range t.ids[r] {
-			if t.ids[r][col] == id {
-				return r, col, r < len(t.rows) && col < len(t.rows[r])
-			}
+// clickPlace is a point on screen waiting for the cells to have one.
+type clickPlace struct {
+	x, y   float32
+	frames int
+	ok     bool
+}
+
+// tableGeometry is where the open table's cells were drawn last frame, read
+// back from the probe each of them carries.
+type tableGeometry struct {
+	start, rows, cols int
+	seq               uint64
+	// rowH is each row's height, the tallest of its texts: a cell fills its
+	// row whatever it holds, so a click beside a short text still hits it.
+	rowH  []float32
+	moved bool
+	// wide is the cell drawn wider than its column, by wideBy, or -1.
+	wide   int
+	wideBy float32
+}
+
+// textRect is the screen rect of a cell's text; cellRect with its padding.
+func (g *tableGeometry) textRect(r, col int) (v c.UiRectValue, ok bool) {
+	if g.seq == 0 || r < 0 || col < 0 || r >= g.rows || col >= g.cols {
+		return
+	}
+	v, ok = c.CurrentApplicationState.StateManager.GetUiRect(g.seq + uint64(r*g.cols+col))
+	if g.wide == r*g.cols+col {
+		v.MaxX -= g.wideBy
+	}
+	return
+}
+
+func (g *tableGeometry) cellRect(r, col int) (v c.UiRectValue, ok bool) {
+	if v, ok = g.textRect(r, col); ok {
+		x, y := markdown.TableCellPadding()
+		v.MinX, v.MaxX = v.MinX-x, v.MaxX+x
+		v.MinY, v.MaxY = v.MinY-y, v.MinY+g.rowH[r]+y
+	}
+	return
+}
+
+// cellNear is the cell at a point, or the nearest one.
+func (g *tableGeometry) cellNear(x, y float32) (r, col int, ok bool) {
+	if _, ok = g.textRect(0, 0); !ok {
+		return
+	}
+	for ; r < g.rows-1; r++ {
+		if v, has := g.cellRect(r, 0); has && y <= v.MaxY {
+			break
 		}
 	}
-	return 0, 0, false
+	for ; col < g.cols-1; col++ {
+		if v, has := g.cellRect(0, col); has && x <= v.MaxX {
+			break
+		}
+	}
+	return r, col, true
+}
+
+// forgetHeights lets every row take the height of what is in it again, for
+// when the rows moved: a frame at another row's height is a visible jump.
+// The rects at hand are still the old rows', so the next update skips them.
+func (g *tableGeometry) forgetHeights() {
+	clear(g.rowH)
+	g.moved = true
+}
+
+// update reads last frame's rects for the block at start and reports whether
+// the rows' heights moved.
+func (g *tableGeometry) update(start, rows, cols int) (moved bool) {
+	if g.start != start || g.rows != rows || g.cols != cols {
+		*g = tableGeometry{start: start, rows: rows, cols: cols, rowH: make([]float32, rows), wide: -1}
+		return true
+	}
+	if g.moved {
+		g.moved = false
+		return true
+	}
+	for r := range g.rowH {
+		h := float32(0)
+		for col := 0; col < cols; col++ {
+			if v, ok := g.textRect(r, col); ok {
+				h = max(h, v.MaxY-v.MinY)
+			}
+		}
+		if abs32(h-g.rowH[r]) > 0.5 {
+			g.rowH[r], moved = h, true
+		}
+	}
+	return
+}
+
+// setFocus makes (r, col) the current cell and puts the caret at its end on
+// the next emit, or at char when that is not negative.
+func (t *tableState) setFocus(r, col, char int) {
+	t.focusR, t.focusC, t.focusChar, t.focus = r, col, char, true
+	t.place = clickPlace{}
+}
+
+// positionOf is the cell the field with id was drawn for last frame.
+func (t *tableState) positionOf(id uint64) (r, col int, ok bool) {
+	return t.field.r, t.field.col, id != 0 && t.field.id == id
 }
 
 // moveCell is Tab (next cell, Shift back) or Enter (next row, same column)
@@ -144,14 +202,13 @@ func (t *tableState) moveCell(r, col int, tab, shift bool) (added bool) {
 // tableOp runs a structural operation as an undo entry of its own and
 // splices it now, so the parse this frame derives from already holds it.
 // An operation that changed nothing (a move the header refused) records
-// nothing. The cells' carets are positional and the rows moved under
-// them, so they are forgotten with the shape; every cell rebinds.
+// nothing. The rows moved under the field, so it rebinds.
 func (e *Editor) tableOp(op func() bool) {
 	if !op() {
 		return
 	}
-	e.sub.tbl.cursors = nil
 	e.sub.rebind = true
+	e.grid.forgetHeights()
 	e.sealNext = true
 	e.applySubWriteBack()
 	// An operation whose bytes came out the same spliced nothing; the
@@ -159,15 +216,45 @@ func (e *Editor) tableOp(op func() bool) {
 	e.sealNext = false
 }
 
-// applyTableKey consumes one capture from cell id. Escape is the caller's.
-func (e *Editor) applyTableKey(id uint64, k c.CapturedKey) {
+// applyTableKeys applies the keys the current cell captured in one frame, in
+// order: each acts on the cell the one before it went to. Keys behind one
+// that left the table, or that undid what the fields were loaded from, are
+// dropped.
+func (e *Editor) applyTableKeys(keys []c.CapturedKey) {
 	t := &e.sub.tbl
-	r, col, ok := t.cellOf(id)
-	if !ok {
+	r, col, cursor := t.field.r, t.field.col, t.field.cursor
+	for _, k := range keys {
+		if t.focus {
+			r, col = t.focusR, t.focusC
+			if ch := t.focusChar; r < len(t.rows) && col < t.cols() {
+				if n := utf8.RuneCountInString(t.rows[r][col]); ch < 0 || ch > n {
+					ch = n
+				}
+				cursor = c.PackCursorRange(ch, ch)
+			}
+		}
+		if r >= len(t.rows) || col >= t.cols() {
+			return
+		}
+		if k.Code == keycodes.Escape && !e.menu.open {
+			e.selectCurrent()
+			return
+		}
+		e.applyTableKey(r, col, cursor, k)
+		if !e.editing || e.pendingFocus || t.insert.ok {
+			return
+		}
+	}
+}
+
+// applyTableKey runs one key in the cell (r, col) with the caret at cursor.
+func (e *Editor) applyTableKey(r, col int, cursor uint64, k c.CapturedKey) {
+	if e.applyMenuKey(k) {
 		return
 	}
+	t := &e.sub.tbl
 	cur := t.rows[r][col]
-	lo, hi := c.UnpackCursorRange(t.cursors[r][col])
+	lo, hi := c.UnpackCursorRange(cursor)
 	last := len(t.rows) - 1
 	switch {
 	case k.Command():
@@ -176,25 +263,14 @@ func (e *Editor) applyTableKey(id uint64, k c.CapturedKey) {
 			e.Undo()
 		case keycodes.KeyY:
 			e.Redo()
-		case keycodes.ArrowUp, keycodes.ArrowDown, keycodes.ArrowLeft, keycodes.ArrowRight:
-			dr, dc := 0, 0
-			switch k.Code {
-			case keycodes.ArrowUp:
-				dr = -1
-			case keycodes.ArrowDown:
-				dr = +1
-			case keycodes.ArrowLeft:
-				dc = -1
-			default:
-				dc = +1
-			}
-			e.tableOp(func() bool {
-				moved := (dr != 0 && t.moveRow(r, dr)) || (dc != 0 && t.moveColumn(col, dc))
-				if moved {
-					t.setFocus(r+dr, col+dc, -1)
-				}
-				return moved
-			})
+		case keycodes.ArrowUp:
+			e.tableOp(func() bool { return t.moveCurrentRow(r, r-1) })
+		case keycodes.ArrowDown:
+			e.tableOp(func() bool { return t.moveCurrentRow(r, r+2) })
+		case keycodes.ArrowLeft:
+			e.tableOp(func() bool { return t.moveCurrentColumn(col, col-1) })
+		case keycodes.ArrowRight:
+			e.tableOp(func() bool { return t.moveCurrentColumn(col, col+2) })
 		default:
 			if name, ok := chordWraps[k.Code]; ok {
 				t.insert = cellInsert{r: r, col: col, text: mdline.WrapSnippet(cur, mdline.Wraps[name], lo, hi), ok: true}
@@ -238,6 +314,30 @@ func (e *Editor) applyTableKey(id uint64, k c.CapturedKey) {
 	}
 }
 
+// moveCurrentRow and moveCurrentColumn move a row or a column into a gap and
+// take the caret along.
+func (t *tableState) moveCurrentRow(r, gap int) (moved bool) {
+	if gap < 1 {
+		return
+	}
+	to, moved := t.moveRowTo(r, gap)
+	if moved {
+		t.setFocus(to, t.focusC, -1)
+	}
+	return moved
+}
+
+func (t *tableState) moveCurrentColumn(col, gap int) (moved bool) {
+	if gap < 0 {
+		return
+	}
+	to, moved := t.moveColumnTo(col, gap)
+	if moved {
+		t.setFocus(t.focusR, to, -1)
+	}
+	return moved
+}
+
 // applyTableOp runs the operation a menu recorded last frame, and says
 // so: the keys captured that frame name cells of the old shape and are
 // dropped.
@@ -253,246 +353,194 @@ func (e *Editor) applyTableOp() bool {
 
 // --- rendering ---
 
-// The handles' glyphs come from the Phosphor icon font the client loads,
-// as the tree widget's disclosure glyphs do: a symbol from the text font's
-// fallback chain draws at the fallback face's size and baseline. The
-// table, a row and a column share one glyph, since their handles are the
-// same thing — the menu for what sits beside them — and the dots carry
-// neither the sort hint of a caret nor a grab.
-var (
-	atomsHandle = c.Atoms().Text(icons.PhDotsThreeVertical).Keep()
-	// The menu items' labels, retained on first use: the bodies render
-	// only while open, so each label is built once and kept.
-	tableItemAtoms = map[string]typed.RetainedFffiHolderTyped[c.AtomsS]{}
-)
-
-func tableItem(label string) typed.RetainedFffiHolderTyped[c.AtomsS] {
-	a, ok := tableItemAtoms[label]
-	if !ok {
-		a = c.Atoms().Text(label).Keep()
-		tableItemAtoms[label] = a
-	}
-	return a
-}
-
-// menuItem is one item of a handle's menu; the key must be stable across
-// frames, the body rendering only while the menu is open.
-func (e *Editor) menuItem(key, label string, selected bool) bool {
-	// A selected item shows its frame unhovered, filled as a selection;
-	// frameless, the selected flag paints nothing (egui's selectable recipe).
-	return c.Button(e.ids.PrepareStr(key), tableItem(label)).Frame(true).FrameWhenInactive(selected).Selected(selected).SendResp().HasPrimaryClicked()
-}
-
-// ensureCellSlots sizes the per-cell widget ids and carets to the rows.
-func (t *tableState) ensureCellSlots() {
-	cols := t.cols()
-	if len(t.ids) != len(t.rows) || len(t.cursors) != len(t.rows) {
-		t.ids = make([][]uint64, len(t.rows))
-		t.cursors = make([][]uint64, len(t.rows))
-	}
-	for r := range t.rows {
-		if len(t.ids[r]) != cols {
-			t.ids[r] = make([]uint64, cols)
-			t.cursors[r] = make([]uint64, cols)
-		}
-	}
-}
-
-func (e *Editor) renderTableSub() {
+// tableView is the table as the renderer has it. Without one — the parse
+// sees no table where the fields do — the columns take the same width
+// estimate and the cells show their source.
+func (e *Editor) tableView(blk block) (v markdown.TableCells) {
 	t := &e.sub.tbl
-	t.ensureCellSlots()
-	cols := t.cols()
-	rowH := tableGridRowHeight()
-	handleW := tableHandleWidth()
-	runes := t.widestCells()
-
-	c.NewTableColumn().Exact(handleW).Resizable(false).Send()
-	for i := 0; i < cols; i++ {
-		col := c.NewTableColumn()
-		if i < cols-1 {
-			col = col.Initial(markdown.TableColumnInitialWidth(runes[i], cols) + tableCellPad)
-		} else {
-			col = col.Remainder()
-		}
-		col.AtLeast(handleW * 2).Resizable(true).ClipContents(true).Send()
+	v, ok := e.doc.TableCells(blk.docIndex)
+	if ok && v.Cols == t.cols() {
+		return v
 	}
-	// The cells centre their content: a field is shorter than the handle
-	// beside it and would otherwise sit at the row's top.
-	for tbl := range c.NewTable(e.ids.PrepareStr("grid")).Striped(true).HeaderHeight(rowH).
-		AutoShrink(false, true).Vscroll(false).ApplyWidths(t.widthEpoch).CellsCenteredVertically(true).Body() {
-		for hdr := range tbl.Header() {
-			for range hdr.Col() {
-				for range insetCell(e.ids.PrepareStr("handle")) {
-					e.renderTableMenu()
-				}
-			}
-			for col := 0; col < cols; col++ {
-				for range hdr.Col() {
-					for range c.IdScope(e.ids.PrepareStr("col")) {
-						for range insetCell(e.ids.PrepareSeq(uint64(col))) {
-							e.renderColumnMenu(col)
-						}
-					}
-				}
-			}
-		}
+	v = markdown.TableCells{Cols: t.cols(), Header: t.rows[0][:t.cols()]}
+	for _, n := range t.widestCells() {
+		v.Widths = append(v.Widths, markdown.TableColumnInitialWidth(n, t.cols()))
+	}
+	for _, r := range t.rows[1:] {
+		v.Cells = append(v.Cells, r[:t.cols()]...)
+	}
+	return v
+}
+
+func (e *Editor) renderTableSub(blk block) {
+	t, g := &e.sub.tbl, &e.grid
+	cols := t.cols()
+	t.focusR, t.focusC = clampInt(t.focusR, 0, len(t.rows)-1), clampInt(t.focusC, 0, cols-1)
+	if g.update(blk.start, len(t.rows), cols) {
+		c.RequestRepaint()
+	}
+	e.placeClick()
+	view := e.tableView(blk)
+
+	picked, menu := cellInsert{}, false
+	t.field.id = 0
+	g.seq, g.wide = e.ids.ProbeSeq("cells"), -1
+	c.UiSetItemSpacing(0, markdown.TableRowGap())
+	for range c.Grid(e.ids.PrepareStr("grid")).NumColumns(uint32(cols)).Striped(true).KeepIter() {
 		for r := range t.rows {
-			for row := range tbl.Row(rowH) {
-				for range c.IdScope(e.ids.PrepareSeq(uint64(r))) {
-					for range row.Col() {
-						for range insetCell(e.ids.PrepareStr("handle")) {
-							e.renderRowMenu(r)
-						}
+			for range c.IdScope(e.ids.PrepareSeq(uint64(r))) {
+				for col := 0; col < cols; col++ {
+					var flags c.ResponseFlagsE
+					if r == t.focusR && col == t.focusC && !t.place.ok {
+						flags = e.renderCellField(r, col, view)
+					} else if flags = e.renderCellText(r, col, view); flags.HasPrimaryClicked() {
+						picked = cellInsert{r: r, col: col, ok: true}
 					}
-					for col := 0; col < cols; col++ {
-						for range row.Col() {
-							for range insetCell(e.ids.PrepareSeq(uint64(col))) {
-								e.renderCell(r, col)
-							}
-						}
+					if flags.HasSecondaryClicked() {
+						picked, menu = cellInsert{r: r, col: col, ok: true}, true
 					}
 				}
 			}
+			c.EndRow()
 		}
 	}
 	t.focus = false
+	if picked.ok {
+		if picked.r != t.focusR || picked.col != t.focusC {
+			t.setFocus(picked.r, picked.col, -1)
+		}
+		e.menu.close()
+		c.RequestRepaint()
+	}
+	if p := c.CurrentApplicationState.StateManager.GetPointer(); menu && p.Valid {
+		e.openTableMenu(menuCell, p.X, p.Y)
+	}
 }
 
-// renderCell is one cell's field, bound to its string, its caret reported.
-// The field is a one-row multiline one: a single-line field flattens the
-// newlines of a paste to spaces, and the paste of a block of cells is the
-// one way more than one row gets in. Enter is captured, so no newline is
-// typed.
-func (e *Editor) renderCell(r, col int) {
+// placeClick turns the click that opened the table into its current cell,
+// once the cells have been drawn; a click that finds none puts the caret in
+// the last cell, where opening a block puts it.
+func (e *Editor) placeClick() {
+	t := &e.sub.tbl
+	if !t.place.ok {
+		return
+	}
+	if r, col, ok := e.grid.cellNear(t.place.x, t.place.y); ok {
+		t.setFocus(r, col, -1)
+		return
+	}
+	if t.place.frames++; t.place.frames > 2 {
+		t.setFocus(len(t.rows)-1, t.cols()-1, -1)
+	}
+	c.RequestRepaint()
+}
+
+// cellBody draws the inside of a cell's frame: content where the renderer
+// has the text, probed for its natural height, in a cell as tall as its row.
+func (e *Editor) cellBody(r, col int, view markdown.TableCells, content func()) {
+	c.UiSetMinHeight(e.grid.rowH[r])
+	view.Cell(col, func() {
+		content()
+		c.CaptureUiRect(e.grid.seq + uint64(r*e.grid.cols+col))
+	})
+}
+
+func (e *Editor) renderCellText(r, col int, view markdown.TableCells) c.ResponseFlagsE {
+	x, y := markdown.TableCellPadding()
+	f := c.Frame(e.ids.PrepareSeq(uint64(col))).InnerMarginSides(x, x, y, y).SenseClick().HoverCursorPointer()
+	if r == 0 {
+		f = f.Fill(markdown.TableHeaderFill())
+	}
+	for range f.KeepIter() {
+		e.cellBody(r, col, view, func() { view.Label(view.Text(r, col), r == 0) })
+	}
+	return c.CurrentApplicationState.StateManager.GetResponseByIdRaw(f.Id())
+}
+
+// renderCellField is the current cell: a field over its source, wrapping at
+// the column's width as the text it stands for does. The field is a multiline
+// one because a single-line field flattens the newlines of a paste to spaces,
+// and the paste of a block of cells is the one way more than one row gets in;
+// Enter is captured, so no newline is typed.
+func (e *Editor) renderCellField(r, col int, view markdown.TableCells) (flags c.ResponseFlagsE) {
 	t := &e.sub.tbl
 	text := t.rows[r][col]
+	if t.focus {
+		ch := t.focusChar
+		if n := utf8.RuneCountInString(text); ch < 0 || ch > n {
+			ch = n
+		}
+		t.field.cursor = c.PackCursorRange(ch, ch)
+	}
 	mask := tableKeyMask
-	lo, hi := c.UnpackCursorRange(t.cursors[r][col])
+	lo, hi := c.UnpackCursorRange(t.field.cursor)
 	if lo == hi && lo == 0 {
 		mask |= keycodes.MaskOf(keycodes.ArrowLeft)
 	}
 	if lo == hi && int(lo) >= utf8.RuneCountInString(text) {
 		mask |= keycodes.MaskOf(keycodes.ArrowRight)
 	}
-	te := c.TextEdit(e.ids.PrepareSeq(uint64(col)), text, true).
-		DesiredRows(1).
-		DesiredWidth(1e6).
-		ReportCursor().
-		CaptureKeys(uint64(mask)).
-		CaptureTab().
-		CaptureKeyChords(uint64(tableChordMask), uint8(keycodes.ModCommand))
-	if t.insert.ok && t.insert.r == r && t.insert.col == col {
-		te = te.InsertAtCursor(t.insert.text)
-		t.insert = cellInsert{}
+
+	x, y := markdown.TableCellPadding()
+	width, wideBy := e.cellFieldWidth(text, view, col, x-cellRing)
+	if wideBy > 0 {
+		e.grid.wide, e.grid.wideBy = r*e.grid.cols+col, wideBy
+		view.Widths = slices.Clone(view.Widths)
+		view.Widths[col] += wideBy
 	}
-	if t.focus && t.focusR == r && t.focusC == col {
-		ch := t.focusChar
-		if n := utf8.RuneCountInString(text); ch < 0 || ch > n {
-			ch = n
-		}
-		te = te.SetCursor(c.PackCursorRange(ch, ch), true)
-		t.cursors[r][col] = c.PackCursorRange(ch, ch)
+	f := c.Frame(e.ids.PrepareSeq(uint64(col))).InnerMarginSides(x-cellRing, x-cellRing-wideBy, y-cellRing, y-cellRing).Stroke(cellRing, subStroke)
+	if r == 0 {
+		f = f.Fill(markdown.TableHeaderFill())
 	}
-	t.ids[r][col] = te.Id()
-	te.SendRespValCursor(&t.rows[r][col], &t.cursors[r][col])
-	if e.sub.rebind {
-		c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&t.rows[r][col])
+	for range f.KeepIter() {
+		e.cellBody(r, col, view, func() {
+			te := c.TextEdit(e.ids.PrepareStr("field"), text, true).
+				Frame(false).
+				DesiredRows(1).
+				DesiredWidth(width).
+				ReportCursor().
+				CaptureKeys(uint64(mask)).
+				CaptureTab().LockFocus(true).
+				CaptureKeyChords(uint64(tableChordMask), uint8(keycodes.ModCommand))
+			if t.insert.ok && t.insert.r == r && t.insert.col == col {
+				te = te.InsertAtCursor(t.insert.text)
+			}
+			t.insert = cellInsert{}
+			if t.focus {
+				te = te.SetCursor(t.field.cursor, true)
+			}
+			t.field.id, t.field.r, t.field.col = te.Id(), r, col
+			flags = te.SendRespValCursor(&t.rows[r][col], &t.field.cursor)
+			if e.sub.rebind {
+				c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&t.rows[r][col])
+			}
+		})
 	}
+	return
 }
 
-func (e *Editor) renderTableMenu() {
-	t := &e.sub.tbl
-	for range c.MenuButton(atomsHandle).KeepIter() {
-		if e.menuItem("add-row", "Add row", false) {
-			t.op = func() bool { t.insertRow(len(t.rows)); t.setFocus(len(t.rows)-1, 0, -1); return true }
-		}
-		if e.menuItem("add-col", "Add column", false) {
-			t.op = func() bool { t.insertColumn(t.cols()); return true }
-		}
-		// Neither of these touches the rows: no operation, no undo entry.
-		if e.menuItem("copy-table", "Copy table as TSV", false) {
-			e.copyRequest = tsv(t.rows)
-		}
-		if e.menuItem("reset-widths", "Reset column widths", false) {
-			t.widthEpoch++
-		}
+// cellFieldWidth is the field's width: the column's where the text starts at
+// its left edge. A field has no alignment of its own, so in a centred or a
+// right-aligned column it is as wide as its text, with room for the next
+// character, and the cell's layout puts it where the text was. At the right
+// that room is the cell's padding, which the field reaches into by over.
+func (e *Editor) cellFieldWidth(text string, view markdown.TableCells, col int, pad float32) (w, over float32) {
+	w = view.Widths[col]
+	if view.Leading(col) {
+		return
 	}
+	if view.Trailing(col) {
+		over = pad
+	}
+	pt := styletokens.ScaledPt(styletokens.BodyPt, styletokens.ActiveDensity())
+	seq := e.ids.ProbeSeq("text-width")
+	c.MeasureTextSizeBind(seq, seq+1, text, pt, false, &e.sub.tbl.field.textW, nil)
+	return clampF32(float32(e.sub.tbl.field.textW)+max(over, pt/2), pt, w+over), over
 }
 
-func (e *Editor) renderColumnMenu(col int) {
-	t := &e.sub.tbl
-	for range c.MenuButton(atomsHandle).KeepIter() {
-		if e.menuItem("ins-left", "Insert column left", false) {
-			t.op = func() bool { t.insertColumn(col); t.setFocus(0, col, -1); return true }
-		}
-		if e.menuItem("ins-right", "Insert column right", false) {
-			t.op = func() bool { t.insertColumn(col + 1); t.setFocus(0, col+1, -1); return true }
-		}
-		if col > 0 && e.menuItem("move-left", "Move column left", false) {
-			t.op = func() bool { return t.moveColumn(col, -1) }
-		}
-		if col < t.cols()-1 && e.menuItem("move-right", "Move column right", false) {
-			t.op = func() bool { return t.moveColumn(col, +1) }
-		}
-		c.Separator().Send()
-		cur := alignOf(t.align[col])
-		for _, a := range [...]struct {
-			key, label string
-			al         alignE
-		}{{"al-left", "Align left", alignLeft}, {"al-center", "Align center", alignCenter}, {"al-right", "Align right", alignRight}, {"al-none", "Align default", alignNone}} {
-			if cur != a.al && e.menuItem(a.key, a.label, cur == a.al) {
-				t.op = func() bool { t.setAlign(col, a.al); return true }
-			}
-		}
-		if len(t.rows) > 2 {
-			c.Separator().Send()
-			if e.menuItem("sort-asc", "Sort ascending", false) {
-				t.op = func() bool { t.sortBody(col, false); return true }
-			}
-			if e.menuItem("sort-desc", "Sort descending", false) {
-				t.op = func() bool { t.sortBody(col, true); return true }
-			}
-		}
-		if t.cols() > 1 {
-			c.Separator().Send()
-			if e.menuItem("del-col", "Delete column", false) {
-				t.op = func() bool {
-					ok := t.deleteColumn(col)
-					t.setFocus(0, min(col, t.cols()-1), -1)
-					return ok
-				}
-			}
-		}
-	}
-}
+func clampF32(v, lo, hi float32) float32 { return max(lo, min(v, hi)) }
 
-func (e *Editor) renderRowMenu(r int) {
-	t := &e.sub.tbl
-	for range c.MenuButton(atomsHandle).KeepIter() {
-		if r > 0 && e.menuItem("ins-above", "Insert row above", false) {
-			t.op = func() bool { t.insertRow(r); t.setFocus(r, 0, -1); return true }
-		}
-		if e.menuItem("ins-below", "Insert row below", false) {
-			t.op = func() bool { t.insertRow(r + 1); t.setFocus(r+1, 0, -1); return true }
-		}
-		if r > 1 && e.menuItem("move-up", "Move row up", false) {
-			t.op = func() bool { return t.moveRow(r, -1) }
-		}
-		if r > 0 && r < len(t.rows)-1 && e.menuItem("move-down", "Move row down", false) {
-			t.op = func() bool { return t.moveRow(r, +1) }
-		}
-		if e.menuItem("copy-row", "Copy row as TSV", false) {
-			e.copyRequest = tsv(t.rows[r : r+1])
-		}
-		if len(t.rows) > 1 {
-			c.Separator().Send()
-			if e.menuItem("del-row", "Delete row", false) {
-				t.op = func() bool {
-					ok := t.deleteRow(r)
-					t.setFocus(min(r, len(t.rows)-1), 0, -1)
-					return ok
-				}
-			}
-		}
-	}
+// responseOf is last frame's response of a widget drawn under id.
+func responseOf(id uint64) c.ResponseFlagsE {
+	return c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(id))
 }

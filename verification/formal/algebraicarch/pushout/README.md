@@ -252,6 +252,15 @@ counterexample — random simulation finds it within the first traces, and
   snapshot, replay exactly the entries it lacks) is a correctness
   requirement, not an optimization.
 
+**What the model leaves out.** A write is one step: it lands whole or not at
+all, and the repo knows which. Two cases outside that are the store's to
+handle, by the `repo.StorageI` contract, and are covered by tests of the
+stores. An append cut short by a crash must not damage the next one. A log
+write that failed but may have landed is followed by no other until a new
+`Open` has read the log (`repo.ErrReopen`); otherwise a retry breaks
+`LogNoDup`. `Checkpoint` is not modelled either: it excludes `Sweep` by a lock,
+so a snapshot taken before a sweep is never saved after it.
+
 ## Convergence: liveness under fairness
 
 Safety says nothing bad happens; **liveness** says something good eventually

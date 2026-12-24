@@ -83,12 +83,13 @@ func windowsAndStatus(t *testing.T, s *scene.Session) (ws []winRect, menuBottom 
 		if b := float64(n.Y + n.H); n.Role == "button" && n.Name == "Window" && (menuBottom == 0 || b < menuBottom) {
 			menuBottom = b
 		}
-		if n.Role == "button" && strings.HasPrefix(n.Name, "run:") {
+		// The bottom row is drawn while there is something to warn of.
+		if n.Role == "label" && strings.Contains(n.Value, "audit trail not durable") {
 			statusTop = float64(n.Y)
 		}
 	}
 	require.Positive(t, menuBottom, "the Window menu is not in the tree")
-	require.Positive(t, statusTop, "the status bar's run segment is not in the tree")
+	require.Positive(t, statusTop, "the bottom row's warning is not in the tree")
 	return
 }
 
@@ -186,22 +187,22 @@ func TestSceneWindowArrangements(t *testing.T) {
 		assertEvenLine(t, "Stacked", ws, false)
 	})
 
-	t.Run("gather brings a window out from under the status bar", func(t *testing.T) {
+	t.Run("a window stays above the bottom row", func(t *testing.T) {
 		ws, _ := windows(t, s)
 		w := ws[len(ws)-1]
-		// egui keeps a window inside the viewport but not inside the work
-		// area: dragged down by its title bar, it ends under the status bar.
+		// Dragged down by its title bar, a window stops at the edge of the
+		// work area, which ends where the bottom row begins.
 		x, y := (w.minX+w.maxX)/2, w.minY+12
 		scenetest.Run(t, s, fmt.Sprintf(`{"do":"drag","x":%.0f,"y":%.0f,"toX":%.0f,"toY":%.0f,"settleMs":500}`,
 			x, y, x, arrangeViewportH-1))
 		moved, _, statusTop := windowsAndStatus(t, s)
-		require.Greater(t, moved[len(moved)-1].maxY, statusTop,
-			"the drag did not move %s under the status bar", w.title)
+		require.Greater(t, moved[len(moved)-1].maxY, w.maxY, "the drag did not move %s down", w.title)
+		require.LessOrEqual(t, moved[len(moved)-1].maxY, statusTop, "%s went under the bottom row", w.title)
 		arrange(t, s, "Gather into view")
 		ws, menuBottom, statusTop := windowsAndStatus(t, s)
 		assertInside(t, "Gather into view", ws, menuBottom)
 		for _, g := range ws {
-			assert.LessOrEqual(t, g.maxY, statusTop, "Gather into view: %s still under the status bar", g.title)
+			assert.LessOrEqual(t, g.maxY, statusTop, "Gather into view: %s under the bottom row", g.title)
 		}
 	})
 }

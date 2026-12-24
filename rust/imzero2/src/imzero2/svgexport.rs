@@ -355,20 +355,15 @@ fn build_cmap_blob(mappings: &[(char, u16)]) -> Vec<u8> {
             }
         })
         .collect();
-    let supp: Vec<(u32, u16)> = mappings
-        .iter()
-        .filter_map(|(c, g)| {
-            let u = *c as u32;
-            if u > 0xFFFF { Some((u, *g)) } else { None }
-        })
-        .collect();
     bmp.sort_unstable_by_key(|(c, _)| *c);
     let format4 = build_format4(&bmp);
-    let format12 = if supp.is_empty() {
-        None
-    } else {
-        Some(build_format12(&supp))
-    };
+    // Format 12 carries every mapping, not only those format 4 cannot hold: a
+    // shaper that finds a (3, 10) subtable uses it alone.
+    let format12 = mappings.iter().any(|(c, _)| *c as u32 > 0xFFFF).then(|| {
+        let mut all: Vec<(u32, u16)> = mappings.iter().map(|(c, g)| (*c as u32, *g)).collect();
+        all.sort_unstable_by_key(|(c, _)| *c);
+        build_format12(&all)
+    });
 
     let num_sub: u32 = 1 + format12.is_some() as u32;
     let header_size: u32 = 4 + num_sub * 8;
@@ -438,8 +433,10 @@ fn build_format4(bmp: &[(u16, u16)]) -> Vec<u8> {
     out
 }
 
-fn build_format12(supp: &[(u32, u16)]) -> Vec<u8> {
-    let num_groups = supp.len() as u32;
+/// `mappings` in ascending order of codepoint, as the format asks of its
+/// groups.
+fn build_format12(mappings: &[(u32, u16)]) -> Vec<u8> {
+    let num_groups = mappings.len() as u32;
     let mut out = Vec::new();
     out.extend_from_slice(&12u16.to_be_bytes()); // format
     out.extend_from_slice(&0u16.to_be_bytes()); // reserved
@@ -447,7 +444,7 @@ fn build_format12(supp: &[(u32, u16)]) -> Vec<u8> {
     out.extend_from_slice(&0u32.to_be_bytes()); // length placeholder
     out.extend_from_slice(&0u32.to_be_bytes()); // language
     out.extend_from_slice(&num_groups.to_be_bytes());
-    for &(c, g) in supp {
+    for &(c, g) in mappings {
         out.extend_from_slice(&c.to_be_bytes()); // start
         out.extend_from_slice(&c.to_be_bytes()); // end
         out.extend_from_slice(&(g as u32).to_be_bytes()); // startGlyphID
@@ -2206,8 +2203,9 @@ impl SvgBuilder {
         // whole sheet when the mesh only uses a tile.
         let tex_w = cached.width as f32;
         let tex_h = cached.height as f32;
-        let crop_x0 = (min_u.clamp(0.0, 1.0) * tex_w).round() as u32;
-        let crop_y0 = (min_v.clamp(0.0, 1.0) * tex_h).round() as u32;
+        // The crop is at least one texel, so it starts at the last one at most.
+        let crop_x0 = ((min_u.clamp(0.0, 1.0) * tex_w).round() as u32).min(cached.width - 1);
+        let crop_y0 = ((min_v.clamp(0.0, 1.0) * tex_h).round() as u32).min(cached.height - 1);
         let crop_x1 = (max_u.clamp(0.0, 1.0) * tex_w).round() as u32;
         let crop_y1 = (max_v.clamp(0.0, 1.0) * tex_h).round() as u32;
         let crop_w = crop_x1.saturating_sub(crop_x0).max(1);
@@ -2558,9 +2556,10 @@ fn path_stroke_attr(s: &PathStroke) -> String {
             }
         }
         // UV-shaded strokes (gradient along the path) can't be expressed
-        // 1:1 in SVG; we drop the stroke and tag the shape.
+        // 1:1 in SVG; we drop the stroke and tag the shape. The tag is an
+        // attribute, since the caller writes this inside an open element.
         ColorMode::UV(_) => format!(
-            " stroke=\"none\"/><!-- PathStroke ColorMode::UV unsupported, width={} ",
+            " stroke=\"none\" data-unsupported-stroke=\"uv\" data-stroke-width=\"{:.2}\"",
             s.width,
         ),
     }
@@ -3333,5 +3332,139 @@ mod tests {
         assert!(svg.contains(
             "<rect x=\"10.00\" y=\"20.00\" width=\"20.00\" height=\"25.00\" fill=\"transparent\" stroke=\"none\"><title>bar &amp; tip</title></rect>"
         ));
+    }
+
+    /// A builder over a 200×100 viewport, with one texture when given.
+    fn test_builder(texture: Option<(u32, u32, Vec<u8>)>) -> SvgBuilder {
+        let textures = texture.map(|(w, h, rgba)| {
+            let mut cache = TexturePixelCache::default();
+            cache.insert(TextureId::User(1), w, h, rgba, true);
+            Arc::new(Mutex::new(cache))
+        });
+        SvgBuilder::new(
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(200.0, 100.0)),
+            FontResolver::default(),
+            ThemeWeights::default(),
+            textures,
+            Vec::new(),
+            None,
+        )
+    }
+
+    #[test]
+    fn cmap_covers_both_planes_in_order() {
+        // Out of order on purpose: the caller collects from a HashSet.
+        let mappings = [
+            ('\u{1F600}', 7u16),
+            ('b', 2),
+            ('\u{10000}', 5),
+            ('a', 1),
+            ('\u{1F300}', 6),
+        ];
+        let blob = build_cmap_blob(&mappings);
+        let table = ttf_parser::cmap::Table::parse(&blob).expect("cmap parses");
+        let full =
+            table.subtables.into_iter().find(|t| t.encoding_id == 10).expect("a (3, 10) subtable");
+        // A shaper that takes this subtable looks in no other one.
+        for (c, g) in mappings {
+            assert_eq!(
+                full.glyph_index(c as u32),
+                Some(ttf_parser::GlyphId(g)),
+                "{c:?}"
+            );
+        }
+        let mut stored = Vec::new();
+        full.codepoints(|c| stored.push(c));
+        assert_eq!(stored.len(), mappings.len());
+        assert!(stored.is_sorted(), "{stored:x?}");
+    }
+
+    #[test]
+    fn a_uv_coloured_stroke_leaves_the_document_well_formed() {
+        let stroke = || PathStroke::new_uv(2.0, |_, _| Color32::RED);
+        let pts = [
+            Pos2::ZERO,
+            Pos2::new(10.0, 0.0),
+            Pos2::new(10.0, 10.0),
+            Pos2::new(0.0, 10.0),
+        ];
+        let mut b = test_builder(None);
+        b.emit_path(&PathShape::line(pts.to_vec(), stroke()));
+        b.emit_quad_bezier(&QuadraticBezierShape::from_points_stroke(
+            [pts[0], pts[1], pts[2]],
+            false,
+            Color32::TRANSPARENT,
+            stroke(),
+        ));
+        b.emit_cubic_bezier(&CubicBezierShape::from_points_stroke(
+            pts,
+            false,
+            Color32::TRANSPARENT,
+            stroke(),
+        ));
+        let svg = b.finish();
+        assert_eq!(
+            svg.matches("<!--").count(),
+            svg.matches("-->").count(),
+            "{svg}"
+        );
+        assert_eq!(svg.matches("<path ").count(), 3, "{svg}");
+        assert_eq!(svg.matches("stroke=\"none\"").count(), 3, "{svg}");
+        for line in svg.lines().filter(|l| l.contains("<path ")) {
+            assert_eq!(line.matches("/>").count(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_crop_at_the_far_edge_reads_the_last_texel() {
+        // 100×100, black but for a red last column and a green last row.
+        let n = 100u32;
+        let mut rgba = Vec::with_capacity((n * n * 4) as usize);
+        for y in 0..n {
+            for x in 0..n {
+                let px: [u8; 4] = if y == n - 1 {
+                    [0, 255, 0, 255]
+                } else if x == n - 1 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 0, 255]
+                };
+                rgba.extend_from_slice(&px);
+            }
+        }
+        for (u, v, want) in [
+            ((0.999, 1.0), (0.3, 0.5), [255u8, 0, 0, 255]),
+            ((0.999, 1.0), (0.999, 1.0), [0, 255, 0, 255]),
+            ((0.3, 0.5), (0.999, 1.0), [0, 255, 0, 255]),
+        ] {
+            let mut b = test_builder(Some((n, n, rgba.clone())));
+            let mut mesh = Mesh::with_texture(TextureId::User(1));
+            mesh.add_rect_with_uv(
+                Rect::from_min_size(Pos2::ZERO, egui::vec2(10.0, 10.0)),
+                Rect::from_min_max(Pos2::new(u.0, v.0), Pos2::new(u.1, v.1)),
+                Color32::WHITE,
+            );
+            assert!(
+                b.try_emit_textured_mesh(&mesh),
+                "u {u:?} v {v:?}: mesh dropped"
+            );
+            let svg = b.finish();
+            let b64 = svg
+                .split("base64,")
+                .nth(1)
+                .and_then(|s| s.split('"').next())
+                .expect("an embedded image");
+            use base64::Engine as _;
+            let png = base64::engine::general_purpose::STANDARD.decode(b64).expect("base64");
+            let mut reader =
+                png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("png header");
+            let mut buf = vec![0; reader.output_buffer_size().expect("size")];
+            reader.next_frame(&mut buf).expect("png frame");
+            assert!(
+                buf.chunks_exact(4).all(|px| px == want),
+                "u {u:?} v {v:?}: got {:?}, want {want:?}",
+                &buf[..4]
+            );
+        }
     }
 }

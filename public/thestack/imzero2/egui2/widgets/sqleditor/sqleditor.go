@@ -1,6 +1,8 @@
 package sqleditor
 
 import (
+	"unicode/utf8"
+
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/sqlcomplete"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
@@ -66,6 +68,16 @@ type Frame struct {
 	// what a code editor's Tab means and what someone who is not completing
 	// expects. Left false the editor behaves exactly as it did.
 	CaptureTab bool
+	// CaptureKeys takes these keys away from the editor for this frame and
+	// reports them in [Result.Keys] (ADR-0177). A captured Escape leaves the
+	// keyboard with the editor; one that is not captured lets go of it. Zero
+	// captures none.
+	CaptureKeys keycodes.Mask
+	// CaptureChords takes these keys only while the command modifier is held
+	// (Ctrl, or Cmd on macOS) and reports them in [Result.Keys] with that
+	// modifier set, so the bare key stays typeable: Ctrl+Space for a
+	// completion list (ADR-0432). Zero captures none.
+	CaptureChords keycodes.Mask
 }
 
 // Decoration is the sparse overlay channel the embedder contributes — the
@@ -147,6 +159,8 @@ type Result struct {
 	// matches the key alone and reports the modifiers (ADR-0177 §SD5), so a
 	// consumer that wants only the bare Tab checks this.
 	TabShift bool
+	// Keys are the presses [Frame.CaptureKeys] took, one frame after them.
+	Keys []c.CapturedKey
 	// Site is the caret's completion context: the enclosing call frames with
 	// the caret's ordinal, the string literal it is inside, the member access
 	// it follows, the token being typed, and the brackets still open
@@ -192,6 +206,11 @@ type Editor struct {
 	captured bool
 	slotID   uint64
 
+	// focusAt is a caret [Editor.FocusAt] asked for, a byte offset into the
+	// bound buffer, applied by the next Render.
+	focusAt   int
+	focusAtOk bool
+
 	// Statement-split memo, keyed by the buffer it describes.
 	stmtRanges []StatementRange
 	stmtOffset int
@@ -223,6 +242,10 @@ type Editor struct {
 	// change re-seeds rather than carrying the old font's answer.
 	rowPx     float64
 	rowFontPt float32
+
+	// charPx is the gutter model's character advance, kept for
+	// [Editor.CharWidth].
+	charPx float32
 }
 
 // slotId is this editor's register slot for one role — the r21 pane probe, an
@@ -329,7 +352,7 @@ func (inst *Editor) Bind(f Frame) (res Result) {
 	// Offsets stay canonical — the slice narrows which spans are walked, not
 	// what they index.
 	site := highlight.SiteAt(spansWithin(spans, stmt, ok), caret)
-	tabPressed, tabShift := inst.takeCapturedTab(f)
+	tabPressed, tabShift, keys := inst.takeCaptured()
 	// The scope tier reads the same statement, in that statement's own
 	// coordinates: grammar1's QueryStmt is single-statement, so the repair and
 	// the parse operate on one, and the site is rebased for them rather than
@@ -358,9 +381,16 @@ func (inst *Editor) Bind(f Frame) (res Result) {
 		Scope:      scope,
 		TabPressed: tabPressed,
 		TabShift:   tabShift,
+		Keys:       keys,
 	}
 	return inst.result
 }
+
+// FocusAt puts the caret at a byte offset of the bound buffer and takes the
+// keyboard focus, on the next Render: for an embedder that opens the editor
+// on a gesture of its own. Call it once per gesture; the caret is the
+// person's from then on.
+func (inst *Editor) FocusAt(off int) { inst.focusAt, inst.focusAtOk = max(off, 0), true }
 
 // TextHandle is the editor's text field, as last bound: what a caller reads
 // response flags of, such as whether the person holds keyboard focus in it.
@@ -372,11 +402,64 @@ func (inst *Editor) TextHandle() (h widgethandle.WidgetHandle) {
 	return widgethandle.Make(inst.slotID)
 }
 
-// takeCapturedTab reads back the Tab [Frame.CaptureTab] consumed last frame.
+// Focused reports whether the text field held the keyboard focus last frame.
+func (inst *Editor) Focused() bool {
+	if inst.slotID == 0 {
+		return false
+	}
+	return c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(inst.slotID)).HasFocus()
+}
+
+// CaretRects is where the caret was drawn last frame, in screen points, with
+// the text field's own rect and clip: what a window that belongs at the caret
+// is placed by. ok is false before the first report and while the field is
+// not on screen.
+func (inst *Editor) CaretRects() (r c.TextRectsValue, ok bool) {
+	if inst.slotID == 0 {
+		return
+	}
+	return c.CurrentApplicationState.StateManager.GetTextRects(widgethandle.Make(inst.slotID))
+}
+
+// CharWidth is the advance of one character of the editor's monospace face,
+// as the gutter estimates it. Zero before the first [Editor.Render].
+func (inst *Editor) CharWidth() (px float32) { return inst.charPx }
+
+// Replace applies an edit to the bound buffer and puts the caret where the
+// edit says, keeping the keyboard focus in the editor. The edit is in the
+// coordinates of [Result.Buffer], as a completion reports it
+// ([CompletionEvents.Edit]).
+//
+// Call it after [Editor.Bind] and before [Editor.Render]. The frame's Result
+// describes the buffer as it was, so bind again before deriving anything
+// further from it. ok is false, and nothing changes, when the edit does not
+// lie inside the bound view.
+func (inst *Editor) Replace(e sqlcomplete.Edit) (ok bool) {
+	if !inst.bound || inst.frame.Value == nil {
+		return
+	}
+	view := *inst.frame.Value
+	lo, hi := e.Range.Start-inst.frame.Offset, e.Range.Stop-inst.frame.Offset
+	if lo < 0 || hi < lo || hi > len(view) {
+		return
+	}
+	view = view[:lo] + e.Text + view[hi:]
+	*inst.frame.Value = view
+	at := max(min(e.Caret-inst.frame.Offset, len(view)), 0)
+	ch := utf8.RuneCountInString(view[:at])
+	// The caret is set here as well as asked of the host, so a Bind later in
+	// this frame resolves the new one.
+	inst.caretPacked = c.PackCursorRange(ch, ch)
+	inst.FocusAt(at)
+	return true
+}
+
+// takeCaptured reads back the keys [Frame.CaptureTab], [Frame.CaptureKeys]
+// and [Frame.CaptureChords] consumed last frame.
 //
 // The read is by the editor's own widget id, which is the id the TextEdit
 // registers with egui — the capture needs no focus salt, unlike a Frame's.
-func (inst *Editor) takeCapturedTab(f Frame) (pressed bool, shift bool) {
+func (inst *Editor) takeCaptured() (tabPressed bool, tabShift bool, keys []c.CapturedKey) {
 	if !inst.captured {
 		return
 	}
@@ -384,10 +467,11 @@ func (inst *Editor) takeCapturedTab(f Frame) (pressed bool, shift bool) {
 	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(
 		widgethandle.Make(inst.slotID)) {
 		if k.Code != keycodes.Tab {
+			keys = append(keys, k)
 			continue
 		}
-		pressed = true
-		shift = k.Shift()
+		tabPressed = true
+		tabShift = k.Shift()
 	}
 	return
 }
@@ -509,6 +593,7 @@ func (inst *Editor) render(d Decoration) {
 		paneW = editorFallbackWidthPx
 	}
 	m := buildGutterModel(view, styled, subq, f.Density)
+	inst.charPx = m.charPx
 	editorW := editorWidthPx(view, m.charPx, paneW-m.widthPx())
 
 	// Both children are relative under the editor's scope, so two editors in
@@ -569,7 +654,23 @@ func (inst *Editor) textField(ids *c.WidgetIdStack, f Frame, view string, rows u
 		b = b.CaptureTab()
 		inst.captured = true
 	}
-	b.ReportCursor().SendRespValCursor(f.Value, &inst.caretPacked)
+	if f.CaptureKeys != 0 {
+		b = b.CaptureKeys(uint64(f.CaptureKeys))
+		inst.captured = true
+	}
+	if f.CaptureChords != 0 {
+		b = b.CaptureKeyChords(uint64(f.CaptureChords), uint8(keycodes.ModCommand))
+		inst.captured = true
+	}
+	if inst.focusAtOk {
+		ch := utf8.RuneCountInString(view[:min(inst.focusAt, len(view))])
+		inst.caretPacked = c.PackCursorRange(ch, ch)
+		b = b.SetCursor(inst.caretPacked, true)
+		inst.focusAtOk = false
+	}
+	// The caret's rect is what a list at the caret is anchored to
+	// ([Editor.CaretRects]).
+	b.ReportCursor().ReportCursorRects().SendRespValCursor(f.Value, &inst.caretPacked)
 }
 
 // spans is [highlight.HighlightLex] over the whole buffer, memoised.

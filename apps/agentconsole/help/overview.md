@@ -9,101 +9,111 @@ title: The agent console
 
 # The agent console
 
-The agent console is a coordinator driven by hand (ADR-0269): a window that
-asks for a task grant over another window and calls that window's
-operations through the host's `runtime.agent` services, showing every
-outcome. It is the developer's way to exercise an app's catalog — and the
-window host's frame, queue and dispatcher — without a model; the chat app
-is the coordinator a model drives. Everything the console does, a chat's
-model does through the same services under the same checks.
+For the developer of an app who wants to call its operations and see what an
+agent would get, without a model. Knows what the app does and what its
+operations are meant to do; does not need to know how a task or a grant works.
+The console has not been tested with such a person.
 
-The console must be registered as a coordinator for the host to answer it
-(`BOXER_AGENT_COORDINATORS=agentconsole`); a grant then needs the person's
-approval in host chrome. On a host a scene launched (headless, under a
-`scene-*` component mark), `BOXER_AGENT_TEST_GRANTS` issues grants without
-the person; any other host refuses it.
-`BOXER_AGENTCONSOLE_DESTINATIONS` seeds the destinations field of a new
-window, since a headless scene cannot focus an empty unnamed input.
+It is a coordinator driven by hand (ADR-0269): it asks for a task grant over
+another window and calls that window's operations through the host's
+`runtime.agent` services. The chat app is the coordinator a model drives, and
+what the console does goes through the same services under the same checks.
+
+The host answers the console only when it is registered as a coordinator
+(`BOXER_AGENT_COORDINATORS=agentconsole`), and a grant needs the person's
+approval. On a host a scene launched (headless, under a `scene-*` component
+mark), `BOXER_AGENT_TEST_GRANTS` issues grants without the person; any other
+host refuses it.
+
+## A first call
+
+1. **Open operations demo** opens a small window made for trying this. For
+   another app, choose it under **App** and press **Open a window**; for a
+   window that is already open, type its key into **Window**.
+2. **Request grant** asks for a task that may act on that window. You approve
+   it yourself: the request waits under *Your turn* in the desktop's menu bar.
+3. Pick an operation from the **Operations** list. Its name and a blank value
+   for each argument it requires are filled in under **Next call**.
+4. Fill in the arguments and press **Call**. What comes back is under
+   **Result**.
+
+A button that cannot be used is greyed, and the reason stands beside it.
 
 ## The window
 
-The first row opens windows and holds the grant: **Open operations demo**
-opens a window of the operations demo and fills the **Window** field with
-its key; the `app` field with **Open** does the same for any app, by id or
-subject alias. **Request grant** and **Stop** start and end the task. The
-second row is **Destinations**, a comma-separated list of what the task may
-reach beyond its windows (`keelson:apps`, `clickhouse:localhost:8123`).
-Under them a line reads `no grant` or `grant task-…`.
+The two rows at the top are the window and the grant. **May also reach** is a
+comma-separated list of what the task may reach beyond the window, such as
+`keelson:apps` or `clickhouse:localhost:8123`; it is read when the grant is
+requested. `BOXER_AGENTCONSOLE_DESTINATIONS` fills it in for a new window.
+**Stop the task** ends the task and its grant.
 
-The **Operation** row has the operation's name (`get_state` at first) and
-the verbs **Describe**, **Capture**, **Capture PNG** and **Turn**; the
-multiline **arguments** field holds the operation's arguments as JSON
-(`{}` at first); **Call** sends them. Below: the problem chip, when a
-request failed or a gesture lacked a grant or a window key — the worst first,
-a click lists them all with the host's own error under each, and a failed
-request's record goes when the same request next succeeds — then the
-console's note, the last outcome, a
-`waiting on N request(s)` line while calls are out, and the call log, newest
-first, at most 50 rows.
+- **Operations** lists what the window's app offers to agents, with the effect
+  of each: a `query` or an `external_read` reads; `view`, `document` and `run`
+  change the view, change the document or run something; `consequential`
+  writes outside the app, and you confirm every such call. A header sorts the
+  list.
+- **Next call** holds the operation, what it does, its arguments as JSON and
+  what each argument is. An operation can also be typed.
+- **Calls** is the log, newest first, at most 50 rows. A row selects the
+  result shown.
+- **Result** shows what the selected call returned. It follows the newest call
+  until you select an older one.
 
-Every request runs off the render goroutine, as work of the window's
-lifetime scope: the host refuses `runtime.agent` requests made on the render
-goroutine, and waits for the scope's work at close.
+The status row says whether there is a grant (`no grant`, `asking`,
+`granted`), how many requests are out, and the last outcome. When a request
+failed it shows the worst problem first; a click lists them all, each with the
+host's own error.
 
-## The grant request
+The **Task** menu holds every command, and three that have no button: **Read
+the operations again**, **Capture the window as SVG** and **Capture the window
+as PNG** (ADR-0281). A capture is logged like a call; its result is the media
+type and either the path or the size of the sealed picture.
 
-**Request grant** needs a window key; without one the problem chip above
-the note says "A grant needs a window key: give one first." It asks the host for a task whose plan is "drive window
-N by hand", with one entry — that window in *act* mode — and the
-destinations listed. The request waits for the person's decision: in the
-desktop host it is a card in the attention queue (ADR-0324), not a modal,
-and the console's note reads "asked the person; waiting for approval" until
-it is answered. Approved, the note reads "act on window N" and the grant
-line names the task; the demo window's **Window** menu names the task, and
-there the person can lower the mode to *observe* — a later write then waits
-as a widening, in the same queue.
+## The grant
 
-A grant ends with its coordinator (ADR-0269 §SD6): **Stop** ends it, and so
-does closing the console, once its calls have left.
+The request is for a task whose plan is "drive window N by hand", with that
+window in *act* mode and the destinations listed. In the desktop host it is a
+card in the attention queue (ADR-0324), and the status row reads `asking`
+until it is answered or expires. Under a grant, the other window's **Window**
+menu names the task. There you can lower its mode to *suggest*, where each
+write waits as a proposal, or to *observe*, where a write asks to widen the
+grant first.
 
-## Calling an operation
+A grant ends with its coordinator (ADR-0269 §SD6): **Stop the task** ends it,
+and so does closing the console, once its calls have left.
 
-**Describe** lists the task's windows to find the one the key names, then
-asks the host to describe that window's app — the one operation in the
-field, or all of them — and prints `name (effect): summary` with each
-argument schema. **Turn** does what a coordinator does before each model
-turn: it lists what other writers changed in the task's windows since the
-previous turn and lifts the task's pauses (ADR-0269 §SD3, §SD8); the note
-counts the changes and names each writer, resource and window.
+## Outcomes
 
-**Call** sends the operation with the arguments field, under a key `kN`
-and the reason "by hand from the agent console". A row appears as
-`kN · operation · sent` and then takes the outcome's phase and reason —
-`completed` for a query, `rendered` for a command that applied,
-`proposed` in *suggest* mode, `refused` with the app's reason, `conflict`
-when the person was editing the resource or it moved. A phase that is not
-final is polled, two seconds a poll, until it is. A refusal's reason is the
-app's own, and names the remedy where the app gives one.
+A call is logged as `sent` and then takes the phase the host gives it:
 
-**Capture** and **Capture PNG** ask the host for a capture of the window as
-SVG or PNG (ADR-0281); the row shows the capture's media type and either
-its path or `N bytes, sealed`.
+- `completed`: a query has its answer;
+- `rendered`: a command was applied, and the window has drawn it;
+- `proposed`: it waits for you, because the window is in *suggest* mode or the
+  operation is consequential;
+- `refused`: the reason is the app's own or the host's, and names the remedy
+  where there is one;
+- `conflict`: you were editing the same thing, or it changed since the task
+  last read it. Call the query that reads it, then call again.
+
+A phase that is not final is asked for again until it is.
+
+**Start a turn** does what a coordinator does before each model turn: it lists
+what others changed in the task's windows since the previous turn, and lifts
+the pause such a change caused (ADR-0269 §SD3, §SD8). It is logged as `t1`,
+`t2` and so on, with the changes as its result.
 
 ## Reading a result
 
-A final outcome with a result is read through the host and shown under its
-row:
+JSON is laid out over several lines, and a result is shown up to its first
+20,000 characters. Three lines can stand in front of a result or in its place:
 
-- plain text, when the operation's output is trusted;
-- `untrusted, from <source>: <text>` when the app marked its output
-  untrusted — the operations demo's `get_state` does, since the note is
-  text someone typed. The prefix is how a coordinator shows its model such
-  content: delimited and attributed, as data, never instruction (ADR-0269
-  §SD7);
-- `confined: data handle <handle> (<source>)` when the result derives from
-  sealed data the caller may not read; the handle can be passed on, not
-  opened;
-- `read: <error>` when the result could not be read.
+- `untrusted, from <source>`: the app marked its output as possibly someone
+  else's text. The operations demo's `get_state` does, since the note is text
+  someone typed. A coordinator shows its model such content the same way,
+  attributed and as data (ADR-0269 §SD7);
+- `confined: data handle <handle> (<source>)`: the result derives from sealed
+  data the caller may not read. The handle can be passed on, not opened;
+- `read: <error>`: the result could not be read.
 
 ## No catalog of its own
 

@@ -92,7 +92,8 @@ const (
 	RetentionNone
 	// RetentionCompliance: Sweep's purges must survive a restart. Open
 	// refuses (ErrCapability) a store without Capabilities.RetentionLedger,
-	// and Sweep fails rather than return a non-durable purge.
+	// and Sweep fails rather than return a non-durable purge. The stored
+	// envelopes keep the content all the same (see Sweep).
 	RetentionCompliance
 )
 
@@ -442,6 +443,9 @@ func (inst *Repo) Record(ctx context.Context, author, message string, changes []
 
 	deps := patch.ComputeDependencies(changes)
 	p := patch.NewPatch(author, message, deps, changes)
+	if err = p.CheckForm(); err != nil {
+		return
+	}
 	for attempt := uint64(1); ; attempt++ {
 		if _, clash := inst.appliedSet[p.Hash]; !clash {
 			break
@@ -486,6 +490,9 @@ func (inst *Repo) ApplyEnvelope(ctx context.Context, framed []byte) (h t.PatchHa
 	}
 	h = env.Patch.Hash
 	if _, dup := inst.appliedSet[h]; dup {
+		return
+	}
+	if err = env.Patch.CheckForm(); err != nil {
 		return
 	}
 	for _, dep := range env.Patch.Dependencies {
@@ -625,8 +632,12 @@ type SweepReport struct {
 	Durable bool
 }
 
-// Sweep destroys tombstone content older than now-horizon. Under
-// RetentionNone it is refused. Otherwise the purge is persisted in ONE
+// Sweep destroys tombstone content older than now-horizon in the graph and
+// in what is persisted of it. The envelopes that brought the content stay in
+// the store unchanged and are still shipped to peers; erasing it there is the
+// consumer's to do.
+//
+// Under RetentionNone it is refused. Otherwise the purge is persisted in ONE
 // durable write before it is committed in memory, so a fault or crash
 // leaves either "never happened" or "happened": the retention ledger
 // (carrying the purge markers) when the store keeps one, else a
@@ -672,27 +683,20 @@ func (inst *Repo) Sweep(ctx context.Context, now time.Time, horizon time.Duratio
 }
 
 // Checkpoint persists a snapshot of the current state, bounding the
-// replay work of the next Open. Safe to call at any time; a no-op over
-// a store that does not keep snapshots.
+// replay work of the next Open; a no-op over a store that does not keep
+// snapshots. It holds the engine's exclusive lock until the snapshot is
+// saved: one saved after a later Sweep would bring purged content back. So
+// readers wait for it, and it must not be called from a hook or a View.
 func (inst *Repo) Checkpoint(ctx context.Context) (err error) {
-	inst.mu.RLock()
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
 	if err = inst.checkOpenLocked(); err != nil {
-		inst.mu.RUnlock()
 		return
 	}
 	if !inst.caps.Snapshots {
-		inst.mu.RUnlock()
 		return
 	}
-	g := inst.g
-	applied := slices.Clone(inst.applied)
-	data, err := g.EncodeSnapshot()
-	inst.mu.RUnlock()
-	if err != nil {
-		return
-	}
-	err = inst.st.SaveSnapshot(ctx, Snapshot{Applied: applied, PushoutGraph: data})
-	return
+	return inst.saveSnapshotLocked(ctx, inst.g, inst.applied)
 }
 
 // saveSnapshotLocked snapshots the GIVEN state (typically the

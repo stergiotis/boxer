@@ -37,8 +37,9 @@ for i, x := range band.Xs {
 }
 ```
 
-`band.CritC` is the critical value driving the band — useful when
-comparing methods.
+Each line holds from `x` up to the next value; the coverage is that of
+all of them at once. `band.CritC` is the critical value driving the
+band — useful when comparing methods.
 
 ## Recipe 2 — Band from a streaming sketch
 
@@ -120,7 +121,7 @@ tightness in opposite directions.
 ## Verification
 
 `BandsForSample` produces an empirically (1-α)-calibrated band on
-iid uniform data. To verify a specific (n, α, method) configuration:
+iid data, over every x. To verify a specific (n, α, method) configuration:
 
 ```bash
 go test -tags slow -run TestCoverageBerkJones \

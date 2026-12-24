@@ -260,6 +260,26 @@ Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way)
 for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-23 — §SD3, §SD4, §SD4a: the page is grouped in tabs
+
+The page listed twelve sections one under the other, most of them empty for
+most apps. It now begins with one line that says how the app stands: windows
+open, use in the look-back, errors logged, what it keeps. The sections are in
+five tabs under it: Activity, Permissions, Data, Cost and Code. Sections
+without rows are listed together at the end of their tab, each with its own
+reason, so the three causes §SD3 tells apart stay apart. A read that fails is
+also a record on the window's problem board (ADR-0413).
+
+**Open in play** stands beside each section that has rows. The window's *App*
+menu offers it for every section, the empty ones included.
+
+The page reads the app's own open windows from `keelson('windows')`, one more
+statement per read. The app list and the sections' tables are `recordtable`
+grids, and the app list's filter is the regex battery described in ADR-0348's
+update of the same day.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md): the subjects and grants every read goes through.

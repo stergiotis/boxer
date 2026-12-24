@@ -98,12 +98,13 @@ inspector names the read that confined the conversation.
 ## Questions, the queue and the journal
 
 With **Questions** on, `ask_user` puts a form of options in the
-conversation and the turn waits for your answer. A question is drawn in
-one place (ADR-0379 §SD1): the form, while the chat window has your focus,
-and a card in the host's queue once you are in another window. A posted
-card stays until it is answered, and answering either settles both. Decisions the model
-owes you never open a modal: they are cards in the queue, acknowledged,
-shelved or answered there (ADR-0324).
+conversation and the turn waits for your answer. The question also waits in
+the host's queue, which the top bar counts. While the chat is in front of you
+the bar says "in this window" and no card covers the form; from another window,
+F8 shows the question's card (ADR-0431). Answering either settles both.
+Decisions you owe the model never open a modal: one card shows them in order.
+Its cross means you have seen the item, and *Later* takes it out of the count
+for 15 minutes (ADR-0324).
 
 Before every act the coordinator writes a journal entry — the intent, then
 the outcome — and the model service refuses a call that does not name the

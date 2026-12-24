@@ -226,6 +226,13 @@ the menu bar the host draws for each window; `KEELSON_WINDOW_PAUSE_BUTTON`
 hides the item. The empty state's Resume, the Running tab and the
 slow-window notice are unchanged.
 
+### 2026-12-23 — §SD4: Pause in the Running tab is for the selected window
+
+*Pause window* and *Resume window* act on the row selected in the Running tab
+and stand in the pane beside the list. Pause and resume for every window the
+filter shows are in the app center's *Running* menu. The app center's own
+window is still never among them, and its greyed button says why.
+
 ## References
 
 - [ADR-0261](./0261-one-render-goroutine-for-every-app.md) — one render goroutine.

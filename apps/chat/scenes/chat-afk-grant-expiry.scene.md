@@ -42,8 +42,7 @@ Tagged slow, since it waits out the timeout.
 {"do":"type","role":"multiline_text_input","text":"I am back, try again.","comment":"the composer"}
 {"do":"click","contains":"Send","role":"button"}
 {"do":"wait","contains":"Your turn","role":"button","comment":"the request waits in the person's queue (ADR-0324)"}
-{"do":"click","contains":"Your turn","role":"button"}
-{"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
+{"do":"key","text":"F8","comment":"from the card of the first, which says that it expired, to the new one"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0,"comment":"a new dialog, not the repeat check"}
 {"do":"capture","text":"chat-afk-grant-expiry-asked-again"}
 ```

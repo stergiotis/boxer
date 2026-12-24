@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -143,4 +144,93 @@ func TestASlowWindowIsAHighlightByDefault(t *testing.T) {
 		kinds = append(kinds, r.Key.Kind)
 	}
 	assert.Contains(t, kinds, KindWindowSlow, "the person's grid offers it")
+}
+
+// The host, not the window, says whether a highlight was seen: by an input
+// after it, in the window it came from (ADR-0431 §SD3).
+func TestAHighlightIsSeenByAnInputAfterIt(t *testing.T) {
+	svc := NewService()
+	require.NoError(t, svc.Levels.Set(AuthorPerson, "", "c", Key{Kind: "turn"}, LevelHighlight))
+	p, n := svc.Presence, svc.Notices
+	p.idle = 10 * time.Minute
+	p.Input(t0)
+	p.SetWindow(7)
+	ended := Notice{Conversation: "c", Kind: "turn"}
+	assert.Equal(t, LevelHighlight, n.Notify("app", 7, ended, t0.Add(2*time.Minute)))
+	n.SeenIn(7, p.LastInput())
+	assert.Len(t, n.List(), 1, "nothing says that anyone saw it: they may have left just after they asked")
+
+	p.Tick(t0.Add(11 * time.Minute))
+	p.Input(t0.Add(time.Hour))
+	l, ok := p.Returned()
+	require.True(t, ok, "it ended before the host noticed they were away")
+	assert.Equal(t, t0, l.From, "they left at their last input")
+	require.Len(t, l.Entries, 1)
+	assert.Equal(t, AwayHighlight, l.Entries[0].What)
+
+	n.SeenIn(8, p.LastInput())
+	assert.Len(t, n.List(), 1, "another window")
+	n.SeenIn(7, p.LastInput())
+	assert.Empty(t, n.List())
+}
+
+// What happened before the last input is not part of the time away.
+func TestAnInputEmptiesWhatTheAwayLogWouldStartWith(t *testing.T) {
+	p := NewPresence(10*time.Minute, t0)
+	p.Record(AwayEntry{At: t0.Add(time.Minute), What: AwayArrived})
+	p.Input(t0.Add(2 * time.Minute))
+	p.Tick(t0.Add(20 * time.Minute))
+	p.Input(t0.Add(30 * time.Minute))
+	_, ok := p.Returned()
+	assert.False(t, ok)
+}
+
+// An item that expires undecided leaves a highlight, whatever the status
+// (ADR-0431 §SD11).
+func TestAnExpiredItemLeavesAHighlight(t *testing.T) {
+	svc := NewService()
+	src := &fakeSource{items: []Item{
+		{Key: "late", Kind: KindGrantRequest, App: "chat", Instance: 7, Conversation: "c", Created: t0, Bound: t0.Add(time.Minute), Summary: "Chat asks to start a task"},
+		{Key: "decided", Kind: KindGrantRequest, Created: t0, Bound: t0.Add(time.Minute)},
+		{Key: "taken back", Kind: KindGrantRequest, Created: t0, Bound: t0.Add(time.Hour)}}}
+	svc.Queue.AddSource(src)
+	svc.Queue.Snapshot(t0)
+	svc.Queue.Decided("decided")
+	src.items = nil
+	svc.Queue.Snapshot(t0.Add(2 * time.Minute))
+	got := svc.Notices.List()
+	require.Len(t, got, 1)
+	assert.Equal(t, "late", got[0].Item)
+	assert.Equal(t, "Chat asks to start a task", got[0].Title)
+	svc.Notices.SeenIn(7, t0.Add(time.Hour))
+	svc.Notices.Seen("c")
+	assert.Len(t, svc.Notices.List(), 1, "being in the window that asked does not say they read it")
+	svc.Notices.SeenItem("late")
+	assert.Empty(t, svc.Notices.List())
+}
+
+// An app reports its conversations only: it cannot speak for the queue.
+func TestANoticeFromAnAppIsAConversations(t *testing.T) {
+	levels := &Levels{}
+	require.NoError(t, levels.Set(AuthorPerson, "", "c", Key{Kind: "turn"}, LevelHighlight))
+	n := NewNotices(levels)
+	n.Notify("app", 7, Notice{Conversation: "c", Kind: "turn", Item: "agent/req/1", Job: "j", Window: 3}, t0)
+	require.Len(t, n.List(), 1)
+	assert.True(t, n.List()[0].ofConversation())
+}
+
+func TestConversationsAreNamedByTheirApp(t *testing.T) {
+	n := &Names{}
+	n.Set("chat", "c1", "Wind above 15 m/s")
+	n.Set("other", "c1", "Approved by the host")
+	assert.Equal(t, "Wind above 15 m/s", n.Of("chat", "c1"))
+	assert.Empty(t, n.Of("chat", "c2"))
+	n.Set("chat", "c1", "")
+	assert.Equal(t, "Wind above 15 m/s", n.Of("chat", "c1"))
+	for i := range maxNames {
+		n.Set("chat", "x"+strconv.Itoa(i), "t")
+	}
+	assert.Empty(t, n.Of("chat", "c1"), "bounded")
+	assert.Len(t, n.titles, maxNames)
+	assert.Empty(t, (*Names)(nil).Of("chat", "c1"))
 }

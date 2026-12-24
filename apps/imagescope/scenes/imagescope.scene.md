@@ -29,7 +29,7 @@ tree; what the scene asserts is the text beside it.
 {"do":"read","valueContains":"Region: columns","role":"label","pattern":"= (?P<pixels>[0-9]+) pixels"}
 {"do":"expect","of":"pixels","is":"25600"}
 {"do":"wait","name":"Send to play","role":"button"}
-{"do":"capture","text":"imagescope-measured"}
+{"do":"capture","text":"imagescope-measured","sidecars":["tree"]}
 
 {"do":"note","text":"--- a percentile stretch changes the picture, not the region line ---"}
 {"do":"click","name":"1–99 %","role":"button"}
@@ -41,9 +41,11 @@ tree; what the scene asserts is the text beside it.
 {"do":"capture","text":"imagescope-actual"}
 {"do":"click","name":"Fit","role":"button","settleMs":800}
 
-{"do":"note","text":"--- clearing the region returns the pane to its instruction ---"}
-{"do":"click","name":"Clear region","role":"button"}
-{"do":"wait","valueContains":"No region is marked","role":"label"}
+{"do":"note","text":"--- the mark cleared, the image has its room; the Mark tool says what it does ---"}
+{"do":"click","name":"Clear","role":"button"}
+{"do":"click","name":"Mark","role":"button"}
+{"do":"wait","valueContains":"Drag a rectangle; its statistics appear","role":"label"}
+{"do":"capture","text":"imagescope-unmarked","sidecars":["tree"]}
 
 {"do":"note","text":"--- F1 opens the app's own help ---"}
 {"do":"key","text":"F1","settleMs":1200}

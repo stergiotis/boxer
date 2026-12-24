@@ -23,12 +23,12 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 321 |
+| [Experimental](#experimental) | 320 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 231 |
+| [Unclassified](#unclassified) | 235 |
 
 ## Stable
 
@@ -142,14 +142,14 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 - `public/thestack/imzero2/egui2/widgets/portolan` — Package portolan is the slippy-map widget's kernel: a Go port of the map core of Leaflet (https://github.com/Leaflet/Leaflet — BSD-2-Clause, © 2010–2026 Volodymyr Agafonkin, © 2010–2011 CloudMade), taken from upstream main at commit c96f31a7a350a07cfbc852cf88e6ca69af5f5ec9 (the 2.0.0-alpha.1 line) and re-targeted onto the imzero2 painter lane (ADR-0204).
 - `public/thestack/imzero2/egui2/widgets/portolan/landoverlay` — Package landoverlay draws the world's landmasses and country borders on a portolan map from the worldmap atlas — the vendored Natural Earth 110m admin-0 outlines — through the projector hook, so a map with no tile server still shows geography (ADR-0204 §SD9's pattern, as h3overlay follows it).
 - `public/thestack/imzero2/egui2/widgets/regexedit` — Package regexedit is the syntax-highlighted regex input, extracted from the regex_explorer demo app for reuse by the battery search boxes (ADR-0164 §SD4).
-- `public/thestack/imzero2/egui2/widgets/runtimestatus` — Package runtimestatus is an immediate-mode widget (ADR-0267) rendering a one-line snapshot of the active runtime services for the host chrome's bottom panel.
+- `public/thestack/imzero2/egui2/widgets/runtimestatus` — Package runtimestatus is an immediate-mode widget (ADR-0267) that says how the runtime's services stand, for the host chrome (ADR-0435): [Render] draws one menu item per service, in words, and [RenderWarnings] draws the states a person should not miss, which the host keeps in sight.
 - `public/thestack/imzero2/egui2/widgets/selector` — Package selector renders an "exactly one of N" choice bound directly to a Go enum value, filling the gap left by the egui2 bindings: egui's own enum-native helpers — `Ui::radio_value(&mut current, value, text)` and `Ui::selectable_value(...)`, whose whole point is to compare-and-assign an enum in one call — are not exposed in the IDL.
 - `public/thestack/imzero2/egui2/widgets/spectrumdisplay` — Package spectrumdisplay renders a spectrum-analyzer display: a scrolling waterfall with a labelled frequency axis (engineering Hz/kHz/MHz units), a power/dB colorbar legend, an optional spectrum-line trace, frequency/time annotations (markers and named regions), and a cursor readout in physical units.
 - `public/thestack/imzero2/egui2/widgets/timeline` — Package timeline is a semi-retained widget (ADR-0267) for interval events on a calendar axis.
 - `public/thestack/imzero2/egui2/widgets/timescrubber` — Package timescrubber is a time strip for a stepped series — forecast steps, snapshots, frames — drawn on the painter lane (ADR-0251): a control that shows where in time there is something to look at, and what moving there will cost, before the reader moves.
 - `public/thestack/imzero2/egui2/widgets/tree` — Package tree renders a hierarchy as an outline: one row per visible node, indented by depth, with a disclosure control on any node that has children (ADR-0176).
 - `public/thestack/imzero2/egui2/widgets/treemap` — Package treemap is a semi-retained widget (ADR-0267): an interactive Frame-based treemap with zoom-from-rect transitions on drill-in and drill-up.
-- `public/thestack/imzero2/egui2/widgets/videooutput` — Package videooutput is the ADR-0088 "video output" control for the imzero2 remote-stream pipeline, an immediate-mode widget (ADR-0267) in two parts:
+- `public/thestack/imzero2/egui2/widgets/videooutput` — Package videooutput is the ADR-0088 "video output" control for the imzero2 remote-stream pipeline, an immediate-mode widget (ADR-0267) in three parts:
 - `public/thestack/imzero2/egui2/widgets/worldmap` — Package worldmap renders a schematic world choropleth: countries from the embedded Natural Earth 110m admin-0 asset, filled by a per-country value through a colormap, drawn Go-side into a content-versioned texture (ADR-0114).
 - `public/thestack/imzero2/videopipeline` — Package videopipeline is the Go-side, first-class model of the imzero2 remote-stream video pipeline (ADR-0088 SD9).
 
@@ -204,7 +204,6 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `apps/mdedit/launchcfg` — Package launchcfg is mdedit's launch configuration (ADR-0178, update of 2026-10-03): the leeway-declared DTO a launch request may carry (ADR-0135) — a document another app hands over, opened as a document of its own beside the one mdedit keeps.
 - `apps/mdedit/mdeditlink` — Package mdeditlink is the `mdedit://` link (ADR-0347): the one string that names a document in a lading snapshot, a place in it and the view mode to show it in, and the one way every app follows it — a launch request for a new mdedit window.
 - `apps/notebook/launchcfg` — Package launchcfg is the notebook window's launch configuration (ADR-0371 §SD10): the leeway-declared DTO a launch request may carry (ADR-0135) — a notebook another app hands over.
-- `apps/notebookcreator/launchcfg` — Package launchcfg is the notebook creator's launch configuration (ADR-0424): the leeway-declared DTO a launch request may carry (ADR-0135) — a draft another app hands over, and what a closed window keeps as its workingset (ADR-0148).
 - `apps/play/launchcfg` — Package launchcfg holds play's own app id and re-exports the playground's launch contract, which moved to public/keelson/runtime/playground (ADR-0361 §SD4).
 - `apps/sqlappletcreator/appletcreatecfg` — Package appletcreatecfg is the launch contract of the SQL applet creator (ADR-0132 Update "O4" / ADR-0135 §SD7): the target app id, the config kind, and the typed arguments an app opens a creator window with over `runtime.windowhost.open`.
 - `apps/tally/launchcfg` — Package launchcfg is tally's launch configuration (ADR-0200 §SD9): the leeway-declared DTO a launch request may carry (ADR-0135) and a workingset restores (ADR-0148) — the two panes' locations, the synchronized-browsing flag and the target pane.
@@ -229,7 +228,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/db/clickhouse/dsl/nanopass/analysis` — Package analysis answers read-only questions about a parsed ClickHouse statement: which tables, columns and functions it references ([ExtractTables], [ExtractColumns], [ExtractFunctions]), which base tables pass rows through 1:1 ([ExtractPassthroughTables]), what kind of statement it is ([ClassifyStatementKind], [Classify]), which stratum a query falls in ([ClassifyQueryStratum]), what it can reach ([ClassifyQuerySecurity]), whether it carries nested block comments ([NestedBlockComment]), and its literal-free template ([StatementShape]).
 - `public/db/clickhouse/dsl/nanopass/nanopasstest` — Package nanopasstest checks a nanopass pass's declared properties from a test.
 - `public/db/clickhouse/dsl/nanopass/passes` — Package passes holds the SQL-to-SQL passes built on github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass: the canonicalize family that brings a statement into the function-call form later passes expect ([CanonicalizeFull] composes them into one pass), and rewrites such as [QualifyTables], [ExtractLiterals] with [InjectParams], [SetFormat], [StripComments], [ValidateColumnNames] and [ResolveColumnNames].
-- `public/db/clickhouse/dsl/sqlcomplete` — Package sqlcomplete answers "what may stand where the caret is" for a ClickHouse buffer (ADR-0190).
+- `public/db/clickhouse/dsl/sqlcomplete` — Package sqlcomplete answers "what may stand where the caret is" for a ClickHouse buffer (ADR-0190, ADR-0432).
 - `public/db/clickhouse/jackstay` — Package jackstay is the engine of the guided ClickHouse-to-ClickHouse sync of ADR-0259.
 - `public/db/clickhouse/sqlfield` — Package sqlfield is a [vectorfield.SourceI] over a field held in ClickHouse (ADR-0250): every window request is one reduction query, so what crosses the wire is bounded by the request and the field may be any size.
 - `public/db/clickhouse/swisstopoudf` — Package swisstopoudf provides ClickHouse SQL user-defined functions for Swiss LV95/LV03 <-> WGS84 coordinate transformations.
@@ -807,9 +806,9 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 ### apps
 
-- `apps/appstate` — Package appstate is the app-state manager window (ADR-0185 §SD6): what each app keeps across restarts — persisted values, saved workingsets, column-width overrides — read from keelson('app_state'), with a delete per entry and a forget per app through the runtime.appstate seam.
-- `apps/notebook` — Package notebook is the window a sealed notebook is worked on in (ADR-0371 §SD10): one document shown two ways.
-- `apps/notebookcreator` — Package notebookcreator is the window a notebook is written in by the chat's model (ADR-0424): the role the chat's artefact has for a markdown document (ADR-0282), for a notebook of prose, records and presentation cells (ADR-0371).
+- `apps/appstate` — Package appstate is the app-state manager window (ADR-0185 §SD6): what each app keeps across restarts — persisted values, saved workingsets, column-width overrides — read from keelson('app_state'), with a clear of one entry and a forget of an app through the runtime.appstate seam.
+- `apps/notebook` — Package notebook is the window a notebook is written, run and read in (ADR-0433): one document, which a person edits cell by cell where it stands and an agent changes through the window's operations, each change marked on its cell until the person has settled it.
+- `apps/notebook/nbdraft` — Package nbdraft is what a window that writes a notebook knows without the window: the revisions that led to a text, what is wrong with it as a notebook, the edits an agent's write makes, and how its cells, records and figures are listed.
 - `apps/notebooklet` — Package notebooklet mints a committed notebook as a launcher entry (ADR-0380 §SD6): one notebook, one app of kind notebooklet, whose window is the notebook read live and nothing else — no Records face, no collection, no store.
 
 ### caching
@@ -888,7 +887,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/appoverride` — Package appoverride lets a deployment restate the descriptive properties of the apps it boots with — their names, summaries, icons, topics, keywords and maturity — by a SQL statement over keelson.apps (ADR-0376).
 - `public/keelson/runtime/appstate` — Package appstate is the host side of the app-state manager's delete seam (ADR-0185 §SD3/§SD4): the `runtime.appstate.<op>` request/reply family and the service that answers it over the state store.
 - `public/keelson/runtime/attention` — Package attention is the host's account of what the person is shown and what they owe: the levels events are shown at (ADR-0323) and the queue of decisions waiting on the person (ADR-0324).
-- `public/keelson/runtime/attention/attentionchrome` — Package attentionchrome draws the person's queue in host chrome (ADR-0324, proposed): a control in the shell's top panel listing what waits on the person, and a non-modal card per opened item.
+- `public/keelson/runtime/attention/attentionchrome` — Package attentionchrome draws the person's queue in host chrome (ADR-0324, ADR-0431): a control in the shell's top panel listing what waits on the person, and one non-modal card that shows an item at a time.
 - `public/keelson/runtime/audit` — Package audit defines the bus audit infrastructure per ADR-0026 §SD12 M2.5.
 - `public/keelson/runtime/bgjob` — Package bgjob runs one fast, pure computation as a cancellable background job behind an imzero2 UI.
 - `public/keelson/runtime/capture` — Package capture is the host's one way to capture windows for a product path (ADR-0281): a policy enforcement point in front of the renderer.
@@ -946,7 +945,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/launchlimit` — Package launchlimit limits which apps may be opened to those a SQL predicate over keelson.apps selects (ADR-0272).
 - `public/keelson/runtime/logbridge` — Package logbridge routes zerolog events into boxer.facts.
 - `public/keelson/runtime/loghost` — Package loghost is the in-process start hook that wires boxer's facts-based logging stack into a running CLI host.
-- `public/keelson/runtime/logviewer` — Package logviewer is the imzero2 AppI that shows the host's log rows as boxer.facts holds them: counters and the cache's freshness at the top, a filter row below (level / app id substring / message substring / this run or every run), a virtualised table below that, and a collapsible detail pane that opens when the operator clicks a row.
+- `public/keelson/runtime/logviewer` — Package logviewer is the window on the program's log lines as boxer.facts holds them: one row of filters, the lines, oldest first, a pane under them with the selected line in full, and a status row that says how old the lines are and what was lost on the way.
 - `public/keelson/runtime/loopback` — Package loopback forwards to github.com/stergiotis/boxer/public/net/loopback so downstream callers continue to share the single process-wide listener gate and registry.
 - `public/keelson/runtime/persist/persiststore` — Package persiststore is the generated record store behind every kind of durable app state (ADR-0105 D3a, and its Update of 2026-08-15 extending D3a to every state-shaped kind).
 - `public/keelson/runtime/planebus` — Package planebus holds the payload-independent half of a one-way publish/subscribe data plane: the wire codec seam, a Consumer that decodes each message and hands it on, a Bridge that relays a subject between two buses, and a LatestHolder that keeps the newest value per subject key.
@@ -959,12 +958,13 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/keelson/runtime/queryrunsvc` — Package queryrunsvc is the query-run capture service (ADR-0115 S1): a stateless, idempotent, loopback-only HTTP endpoint that a ClickHouse-owned refreshable materialized view pulls.
 - `public/keelson/runtime/runid` — Package runid mints and validates the identity of a query run — the E4 extension point of doc/explanation/query-system-requirements.md.
 - `public/keelson/runtime/statestore` — Package statestore is the typed surface of the two state kinds that are not persist values: saved workingsets (ADR-0148) and table column-width overrides (ADR-0151).
+- `public/keelson/runtime/suggestions` — Package suggestions lets a window show the changes a task suggests to it, where they apply, and hand the person's answer back (ADR-0433 §SD7).
 - `public/keelson/runtime/task/estimator` — Package estimator is the throughput + humanized-form computation that gates emission inside a task.Handle.
 - `public/keelson/runtime/task/supervisor` — Package supervisor is the ADR-0038 M3 audit + heartbeat layer for the task primitive.
 - `public/keelson/runtime/topo` — Package topo is the appliance topology vocabulary (ADR-0126): the component-marking contract and the compiled-in component registry.
 - `public/keelson/runtime/trail` — Package trail is the host's audit trail on `boxer.facts` (ADR-0277): model calls and their messages, agent actions, grant decisions and egress fetches, each a row composed from shared context components and one domain component — and, for a consumer's own records of processing, the generic [AuditEvent] (ADR-0296), whose vocabulary is values rather than memberships.
 - `public/keelson/runtime/trail/trailviews` — Package trailviews composes read-only ClickHouse views over the audit trail on `boxer.facts` (ADR-0277): one flat view per trail kind and a unified timeline across all of them — data marts, row for row — and four aggregates over those: one row per agent action with its outcome, one per conversation, one per agent task, one per audited entity.
-- `public/keelson/runtime/trailviewer` — Package trailviewer is the trail viewer (ADR-0350, proposed): a runtime system app that reads the trail marts on boxer.facts by case — a run, a window, an app, a conversation, a task, a data subject, a principal, an entity, an egress destination, or every row — and time window, into a context band and a detail strip over the window (navigation.go), a windowed table, a facets pane and a detail pane with the identity chain, the rows around the selected one, and for an audit event or a grant the previous-state diff.
+- `public/keelson/runtime/trailviewer` — Package trailviewer is the trail viewer (ADR-0350): a runtime system app that reads the trail marts on boxer.facts by case — a run, a window, an app, a conversation, a task, a data subject, a principal, an entity, an egress destination, or every row — and time window.
 - `public/keelson/runtime/trailviewer/verdict` — Package verdict is the vocabulary of a writer run's evidence verdict as the trail viewer shows it (ADR-0350 §SD6, proposed): the state, the line of text that names it, the tone it is drawn in and the law it comes from.
 - `public/keelson/runtime/vocab` — Package vocab is the runtime's leeway natural-key vocabulary per ADR-0026 §SD6.
 - `public/keelson/runtime/watchbill` — Package watchbill is durable work as facts (ADR-0223): a job is a row on a store-owned table, a worker claims it by one conditional update and reads its own mark back (§SD3), every transition is a guarded update followed by an event row (§SD2), a lease is the runtime heartbeat of the run that holds the job (§SD4), and the bus carries an id as a doorbell and nothing else (§SD5).
@@ -981,8 +981,10 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 ### math
 
+- `public/math/numerical/density2d` — Package density2d implements viewport-adaptive 2D spatial aggregation and perceptually equalized rasterization to eliminate overplotting on large scatter datasets.
 - `public/math/numerical/entropy` — Package entropy provides numerically stable Shannon entropy computation.
 - `public/math/numerical/finddivisions` — Package finddivisions computes numeric axis tick positions and unified label notations for linear and logarithmic scales.
+- `public/math/numerical/resample` — Package resample provides visual-accuracy-preserving 1D line resampling algorithms for high-volume interactive plotting.
 
 ### net
 
@@ -1057,13 +1059,14 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/colwidth` — Package colwidth resolves table column widths from user-set overrides, per ADR-0151.
 - `public/thestack/imzero2/egui2/definition` — Package definition holds the FFFI2 IDL definitions for egui2 widgets, blocks, plots, and helper scaffolding.
 - `public/thestack/imzero2/egui2/demo/wasmspike` — Command wasmspike is the Go frame producer of the keelson-wasm-frame-cost trial (ADR-0077 SD2, the Phase-0 spike).
+- `public/thestack/imzero2/egui2/dockfront` — Package dockfront keeps the tab in front of a dock and an app's own value for it the same.
 - `public/thestack/imzero2/egui2/keycodes` — Package keycodes is the key vocabulary imzero2 widgets capture over the FFI (ADR-0177 SD4, extended by ADR-0279 §SD2).
 - `public/thestack/imzero2/egui2/widgets/axisruler` — Package axisruler paints a linear tick axis — a baseline, tick marks, and text labels — along one side of a rectangular plot area.
 - `public/thestack/imzero2/egui2/widgets/basemap` — Package basemap resolves the shared slippy-map basemap tile server from the BOXER_MAP_TILE_* environment variables: as a TileSource for the portolan map widget, and as the "basemap" destination of the host's HTTP egress service (ADR-0262), which the widget's tiles are fetched through.
 - `public/thestack/imzero2/egui2/widgets/camera` — Package camera is the 2D view transform shared by the painter-lane canvas widgets that pan and zoom over a world of their own: an isotropic scale and a translation, `screen = world · Zoom + Pan`, with the fit, the zoom-about-a-point and the limits that go with it (ADR-0228 §SD5).
 - `public/thestack/imzero2/egui2/widgets/codeview` — Package codeview composes the egui2 CodeViewJob primitive with the project's SQL, JSON, and Go highlighters into a small set of retained- holder builders.
 - `public/thestack/imzero2/egui2/widgets/color` — Package color provides the unified ImZero2 color type per ADR-0052.
-- `public/thestack/imzero2/egui2/widgets/colormap` — Package colormap maps a stream of float32 samples to packed RGBA (0xRRGGBBAA) u32 colors, with NaN/Inf and out-of-range substitution (matplotlib set_bad / set_under / set_over style), intensity scaling (linear, log10, or dB-from-linear-power), and linearly-interpolated palette lookup.
+- `public/thestack/imzero2/egui2/widgets/colormap` — Package colormap maps a stream of float32 samples to packed RGBA (0xRRGGBBAA) u32 colors, with NaN/Inf and out-of-range substitution (matplotlib set_bad / set_under / set_over style), intensity scaling (linear, log10, dB-from-linear-power, sqrt, or symlog), and linearly-interpolated palette lookup.
 - `public/thestack/imzero2/egui2/widgets/ecdfdigest` — Package ecdfdigest bridges a boxer tdigest.TDigest to the ecdf painter helper (ADR-0267).
 - `public/thestack/imzero2/egui2/widgets/gohighlight` — Package gohighlight performs AST-aware syntax highlighting for Go source.
 - `public/thestack/imzero2/egui2/widgets/icicle` — Package icicle lays out a hierarchy as an icicle plot: one row per depth, each node a rectangle whose width is its value, children abutting under their parent.

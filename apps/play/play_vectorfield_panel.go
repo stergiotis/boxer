@@ -179,7 +179,9 @@ func (inst vectorFieldPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema
 		}
 		shape, r := sqlfield.ShapeOf(schema)
 		if r != "" {
-			reason = "`vector_field`: " + r + "."
+			if reason = vectorFieldFormat.reject(ch, schema); reason == "" {
+				reason = "`vector_field`: " + r + "."
+			}
 			return
 		}
 		claim = vectorFieldClaim{shape: shape, sig: sig}
@@ -988,6 +990,7 @@ func (inst *PlayApp) renderVectorFieldTab() {
 	}
 	var fieldRec, optsRec, sitesRec arrow.RecordBatch
 	var fieldSchema, optsSchema, sitesSchema *arrow.Schema
+	inst.renderGuideReturn(vectorfieldPaneId)
 	d.probeLoading, d.probeErr = false, nil
 	if node, ok := findSplitNode(inst.currentSplit, vectorFieldNodeID); ok {
 		if rel, isRel := vectorFieldRelation(inst.currentSplit, vectorFieldNodeID); isRel {
@@ -1041,7 +1044,8 @@ func (inst *PlayApp) renderVectorFieldTab() {
 	if d.followWriter != "" {
 		emit = emit.as(d.followWriter)
 	}
-	reject := dispatchPanel(vectorFieldPanel{driver: d}, inputs, emit)
+	panel := vectorFieldPanel{driver: d}
+	reject := dispatchPanel(panel, inputs, emit)
 	if reject == "" {
 		return
 	}
@@ -1051,7 +1055,7 @@ func (inst *PlayApp) renderVectorFieldTab() {
 	case d.probeLoading:
 		diagWeak("reading the field's shape…")
 	default:
-		diagWeak(reject)
+		inst.renderPaneReject(panel, reject, inputs, inst.frameSchema)
 	}
 }
 

@@ -1,6 +1,7 @@
 package implot
 
 import (
+	imgcolor "image/color"
 	"math"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -204,22 +205,71 @@ func bin2D(xs []float64, ys []float64, xBins int, yBins int) (values []float64, 
 	return values, x0, x1, y0, y1, true
 }
 
-// hashF64s is an FNV-1a content signature over the value bits, used by the
-// texture route to skip recolorize+reupload for unchanged grids.
-func hashF64s(vs []float64) uint64 {
-	h := uint64(1469598103934665603)
+const hashSeed = uint64(1469598103934665603)
+
+// hashMix adds one 64-bit word to a content signature: a step of FNV-1a on
+// words, then a shift. Without the shift the high bits of a word never reach
+// the low ones, and two changed signs cancel each other.
+func hashMix(h uint64, word uint64) uint64 {
+	h ^= word
+	h *= 1099511628211
+	return h ^ h>>32
+}
+
+func hashF64s(vs []float64) (h uint64) {
+	h = hashSeed
 	for _, v := range vs {
-		h ^= math.Float64bits(v)
-		h *= 1099511628211
+		h = hashMix(h, math.Float64bits(v))
 	}
-	return h
+	return
+}
+
+// cells is the number of cells the declaration draws; ok is false when the
+// shape is empty or asks for more values than there are.
+func (h *heatFrame) cells() (n int, ok bool) {
+	// Divided, not multiplied: the product of two large counts overflows.
+	if h.rows <= 0 || h.cols <= 0 || h.rows > len(h.values)/h.cols {
+		return 0, false
+	}
+	return h.rows * h.cols, true
+}
+
+// signature covers what the texture's pixels depend on: the first n values,
+// the grid's shape, every setting of the colormap, and axis inversion flags.
+func (h *heatFrame) signature(n int, invertX, invertY bool) (sig uint64) {
+	sig = hashF64s(h.values[:n])
+	sig = hashMix(sig, uint64(h.rows))
+	sig = hashMix(sig, uint64(h.cols))
+	var inv uint64
+	if invertX {
+		inv |= 1
+	}
+	if invertY {
+		inv |= 2
+	}
+	sig = hashMix(sig, inv)
+	cm := h.cm
+	sig = hashMix(sig, uint64(cm.Scale))
+	sig = hashMix(sig, math.Float64bits(cm.DataMin))
+	sig = hashMix(sig, math.Float64bits(cm.DataMax))
+	if cm.Scale == colormap.ScaleSymLogE {
+		sig = hashMix(sig, math.Float64bits(cm.EffectiveLinThresh()))
+	}
+	for _, col := range []imgcolor.NRGBA{cm.BadColor, cm.UnderflowColor, cm.OverflowColor} {
+		sig = hashMix(sig, uint64(col.R)<<24|uint64(col.G)<<16|uint64(col.B)<<8|uint64(col.A))
+	}
+	sig = hashMix(sig, uint64(len(cm.Palette)))
+	for _, stop := range cm.Palette {
+		sig = hashMix(sig, uint64(stop))
+	}
+	return
 }
 
 // emitHeatmap renders one heatmap declaration through the SD5 routing.
 func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 	h := s.heat
-	n := h.rows * h.cols
-	if n == 0 || len(h.values) < n {
+	n, ok := h.cells()
+	if !ok {
 		return
 	}
 	pxL, pxR := tr.pxX(h.x0), tr.pxX(h.x1)
@@ -234,31 +284,70 @@ func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 		rh := (h.y1 - h.y0) / float64(h.rows)
 		for r := range h.rows {
 			cellTop := h.y1 - float64(r)*rh
+			cellBot := cellTop - rh
+			if !tr.validY(cellTop) || !tr.validY(cellBot) {
+				continue
+			}
 			for cix := range h.cols {
 				cellL := h.x0 + float64(cix)*cw
-				minXs = append(minXs, tr.pxX(cellL))
-				minYs = append(minYs, tr.pxY(cellTop))
-				maxXs = append(maxXs, tr.pxX(cellL+cw))
-				maxYs = append(maxYs, tr.pxY(cellTop-rh))
+				cellR := cellL + cw
+				if !tr.validX(cellL) || !tr.validX(cellR) {
+					continue
+				}
+				x0, x1 := tr.pxX(cellL), tr.pxX(cellR)
+				if x1 < x0 {
+					x0, x1 = x1, x0
+				}
+				y0, y1 := tr.pxY(cellTop), tr.pxY(cellBot)
+				if y1 < y0 {
+					y0, y1 = y1, y0
+				}
+				minXs = append(minXs, x0)
+				minYs = append(minYs, y0)
+				maxXs = append(maxXs, x1)
+				maxYs = append(maxYs, y1)
 				cols = append(cols, h.cm.At(h.values[r*h.cols+cix]))
 			}
 		}
-		c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()
+		if len(minXs) > 0 {
+			c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()
+		}
+		return
+	}
+	if !tr.validPoint(h.x0, h.y0) || !tr.validPoint(h.x1, h.y1) {
 		return
 	}
 
 	// Texture route: colorize into the retained per-label buffer only when
 	// the content signature moves; ship pixels only on a version change or
 	// when the host reports the texture starved (hidden-tab discard, LRU).
+	// PaintImage requires min <= max rect coordinates, so inverted axes flip
+	// the cached texture rows/columns and pass sorted rect bounds.
 	ht := p.st.heatTexFor(s.label)
-	hash := hashF64s(h.values[:n])
+	hash := h.signature(n, tr.invertX, tr.invertY)
 	if hash != ht.hash || len(ht.pix) != n {
 		if cap(ht.pix) < n {
 			ht.pix = make([]uint32, n)
 		}
 		ht.pix = ht.pix[:n]
-		for i := range n {
-			ht.pix[i] = h.cm.At(h.values[i])
+		if !tr.invertX && !tr.invertY {
+			for i := range n {
+				ht.pix[i] = h.cm.At(h.values[i])
+			}
+		} else {
+			for r := range h.rows {
+				dstR := r
+				if tr.invertY {
+					dstR = h.rows - 1 - r
+				}
+				for cix := range h.cols {
+					dstC := cix
+					if tr.invertX {
+						dstC = h.cols - 1 - cix
+					}
+					ht.pix[dstR*h.cols+dstC] = h.cm.At(h.values[r*h.cols+cix])
+				}
+			}
 		}
 		ht.hash = hash
 		ht.version++
@@ -268,6 +357,12 @@ func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 	send := ht.pix
 	if ht.version == ht.sentVersion && !sm.TextureStarved(texId) {
 		send = emptyPixels // unchanged → reuse the cached texture
+	}
+	if pxR < pxL {
+		pxL, pxR = pxR, pxL
+	}
+	if pyB < pyT {
+		pyT, pyB = pyB, pyT
 	}
 	c.PaintImage(texId, pxL, pyT, pxR, pyB, uint32(h.cols), uint32(h.rows), ht.version, send).
 		Nearest(true).

@@ -85,6 +85,16 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 				// temp memory keyed by the window id.
 				BeginMethod("maximized").Arg("val", ctabb.B).
 				CodeClientRust(rustClientCode("self.scratch_window_maximized = val;\n")).EndMethod().
+				// ofShell marks a window the shell draws at the top level,
+				// where the rect its parent Ui has left free is the desktop
+				// between the shell's panels. That rect is reported as the
+				// work area, the window stays inside it, and so does every
+				// window drawn after it in the frame: none covers the
+				// panels, which hold the control that says what waits on
+				// the person (ADR-0324 §SD2). A window drawn inside an app
+				// must not set it: what is free there is the app's own area.
+				BeginMethod("ofShell").Arg("val", ctabb.B).
+				CodeClientRust(rustClientCode("self.scratch_window_of_shell = val;\n")).EndMethod().
 				Build()...).
 			WithSettingImmediate(true).
 			WithSettingBlockIterator(true).
@@ -108,12 +118,20 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 				let maximized = std::mem::take(&mut self.scratch_window_maximized);
 				let restore_id = {{Id}}.with("__imzero2_restore_rect");
 				// The rect left free by the shell's panels — what maximized
-				// fills, and the work area reported to Go (fetchR27Windows).
+				// fills and, for a window of the shell, the work area
+				// reported to Go (fetchR27Windows).
 				let free = {{EguiUiOptionalOuter}}
 					.as_ref()
 					.map(|u| u.available_rect_before_wrap())
 					.unwrap_or_else(|| {{EguiContext}}.content_rect());
-				self.r27_work_rect = free;
+				if std::mem::take(&mut self.scratch_window_of_shell) {
+					self.r27_work_rect = free;
+				}
+				// Set before the placements below, which lift it for the
+				// frame they pin.
+				if self.r27_work_rect.is_finite() && self.r27_work_rect.is_positive() {
+					{{Instance}} = {{Instance}}.constrain_to(self.r27_work_rect);
+				}
 				// windowPlace: a one-frame placement from Go wins over the
 				// maximized pin and over a pending restore, whose saved rect
 				// it supersedes. Pinned the same way as the restore below.
@@ -389,6 +407,12 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			// inner margin at least as wide.
 			BeginMethod("edgeBarLeft").Arg("width", ctabb.F32).EvaluatedArg("col", structColor32()).AsColor().
 			CodeClientRust(rustClientCode("edge_bar_left = Some((width, col));\n")).EndMethod().
+			// onLine — a Frame in a centred row keeps the height of its
+			// content and stands on the row's line, where egui stretches it to
+			// the row's height (style::row::show_on_line). For a badge: a
+			// line of text, not a row of controls or content that fills.
+			BeginMethod("onLine").
+			CodeClientRust(rustClientCode("on_line = true;\n")).EndMethod().
 			// Preset constructors (reset to themed defaults)
 			BeginMethod("presetGroup").
 			CodeClientRust(rustClientCode("{{Instance}} = egui::Frame::group({{EguiContext}}.style_of({{EguiContext}}.theme()).as_ref());\n")).EndMethod().
@@ -410,15 +434,20 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 		WithSettingBlockIterator(true).
 		WithSettingImmediate(true).
 		WithSettingRetained(true).
-		WithConstructionCodeClientRust(rustClientCode("egui::Frame::new();\nlet mut sense_click = false;\nlet mut sense_drag = false;\nlet mut hover_cursor_pointer = false;\nlet mut focusable = false;\nlet mut capture_keys_mask: u64 = 0;\nlet mut capture_chord_mask: u64 = 0;\nlet mut capture_chord_mods: u8 = 0;\nlet mut capture_key_edges = false;\nlet mut edge_bar_left: Option<(f32, egui::Color32)> = None;\n")).
+		WithConstructionCodeClientRust(rustClientCode("egui::Frame::new();\nlet mut on_line = false;\nlet mut sense_click = false;\nlet mut sense_drag = false;\nlet mut hover_cursor_pointer = false;\nlet mut focusable = false;\nlet mut capture_keys_mask: u64 = 0;\nlet mut capture_chord_mask: u64 = 0;\nlet mut capture_chord_mods: u8 = 0;\nlet mut capture_key_edges = false;\nlet mut edge_bar_left: Option<(f32, egui::Color32)> = None;\n")).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
 						let frame_outer_margin = {{Instance}}.outer_margin;
 						let frame_corner_radius = {{Instance}}.corner_radius;
-						let r2 = {{Instance}}.show(ui, |ui| {
+						let body = |ui: &mut egui::Ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
-						});
+						};
+						let r2 = if on_line {
+							imzero2_egui::style::row::show_on_line(ui, egui::Id::new({{Id}}.value()), {{Instance}}, body)
+						} else {
+							{{Instance}}.show(ui, body)
+						};
 						if let Some((bar_width, bar_col)) = edge_bar_left {
 							// The response rect carries the outer margin; the bar
 							// goes where the stroke would, inside it.
@@ -505,10 +534,15 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithSettingBlockIterator(true).
 			WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						if {{Instance}}.show_ui({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
-							return Some(true);
-						}).inner.is_none() {
+						// In a wrapping row it moves to the next line as one.
+						if imzero2_egui::style::row::keep_whole({{EguiUiOptionalOuter}}.as_mut().unwrap(), {{Id}}, |ui| {
+							let shown = {{Instance}}.show_ui(ui, |ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+								return Some(true);
+							});
+							let width = shown.response.rect.width();
+							(shown.inner, width)
+						}).is_none() {
 							self.r7_push({{Id}}.value(), ResponseFlags::BLOCK_SKIPPED);
 							self.interpret_outer({{EguiContext}}, &mut None)?;
 						}
@@ -576,6 +610,13 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 `)).Build())
 
 	{
+		// A row and what is in it are told the height of a button, so that
+		// every control is centred on one line whatever comes first
+		// (style::row in imzero2_egui). A column inside a row puts the
+		// spacing back: its controls are not on the row's line, and would
+		// otherwise stand further apart than in the same column elsewhere.
+		// horizontalCentered takes all the height there is, and
+		// horizontalTop has no centre line; both are left as egui has them.
 		blocks = append(blocks, idl.NewBuilderFactoryNode("horizontal").
 			WithSettingImmediate(true).
 			WithSettingBlockIterator(true).
@@ -583,8 +624,10 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithApplyCodeClientRust(
 				rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						{{EguiUiOptionalOuter}}.as_mut().unwrap().horizontal(|ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+						imzero2_egui::style::row::with_control_height({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							ui.horizontal(|ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							});
 						});
 					} else {
 						self.interpret_outer({{EguiContext}}, &mut None)?;
@@ -601,10 +644,11 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithApplyCodeClientRust(
 				rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let initial = egui::vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
-						ui.allocate_ui_with_layout(initial, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+						imzero2_egui::style::row::with_control_height({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							let initial = egui::vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+							ui.allocate_ui_with_layout(initial, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							});
 						});
 					} else {
 						self.interpret_outer({{EguiContext}}, &mut None)?;
@@ -645,8 +689,10 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithApplyCodeClientRust(
 				rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						{{EguiUiOptionalOuter}}.as_mut().unwrap().horizontal_wrapped(|ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+						imzero2_egui::style::row::with_control_height({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							ui.horizontal_wrapped(|ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							});
 						});
 					} else {
 						self.interpret_outer({{EguiContext}}, &mut None)?;
@@ -659,6 +705,7 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{EguiUiOptionalOuter}}.as_mut().unwrap().vertical(|ui| {
+							imzero2_egui::style::row::leave_row(ui);
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -672,6 +719,7 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{EguiUiOptionalOuter}}.as_mut().unwrap().vertical_centered(|ui| {
+							imzero2_egui::style::row::leave_row(ui);
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -685,6 +733,7 @@ func definitionsBlock() (blocks []*ir.BuilderFactoryNode) {
 			WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{EguiUiOptionalOuter}}.as_mut().unwrap().vertical_centered_justified(|ui| {
+							imzero2_egui::style::row::leave_row(ui);
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -866,7 +915,9 @@ let mut inner_margin: f32 = 0.0;
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let retr = {{EguiUiOptionalOuter}}.as_mut().unwrap().menu_button(atoms, |ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							super::menu::menu_body(ui, |ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							});
 						});
 						if retr.inner.is_none() {
 							self.interpret_outer({{EguiContext}}, &mut None)?;
@@ -919,6 +970,9 @@ let mut layout = egui::Layout::default();`)).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{EguiUiOptionalOuter}}.as_mut().unwrap().with_layout(layout, |ui| {
+							if layout.is_vertical() {
+								imzero2_egui::style::row::leave_row(ui);
+							}
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -931,6 +985,8 @@ let mut layout = egui::Layout::default();`)).
 	// width and discards the frame, but a panel stores the size it got there,
 	// so a resizable panel inside a window collapsed to its minimum on every
 	// window resize. The size stored before the pass is put back after it.
+	// The panel's node in the accessibility tree gets its rectangle, which is
+	// how a layout check knows where a pane is.
 	sizedPanelApplyCode := `
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
@@ -939,9 +995,11 @@ let mut layout = egui::Layout::default();`)).
 						} else {
 							None
 						};
-						{{Instance}}.show(ui, |ui| {
+						let shown = {{Instance}}.show(ui, |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							ui.unique_id()
 						});
+						super::a11y::mark_area(ui.ctx(), shown.inner, egui::accesskit::Role::Pane, shown.response.rect);
 						if let Some(state) = kept {
 							ui.ctx().data_mut(|d| d.insert_persisted({{Id}}, state));
 						}
@@ -957,6 +1015,7 @@ let mut layout = egui::Layout::default();`)).
 			applyCode: `
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{Instance}}.show({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							super::a11y::mark_area(ui.ctx(), ui.unique_id(), egui::accesskit::Role::Main, ui.max_rect());
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -974,6 +1033,7 @@ let mut layout = egui::Layout::default();`)).
 			applyCode: `
 					if {{EguiUiOptionalOuter}}.is_some() {
 						{{Instance}}.show({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							super::a11y::mark_area(ui.ctx(), ui.unique_id(), egui::accesskit::Role::Main, ui.max_rect());
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -987,6 +1047,10 @@ let mut layout = egui::Layout::default();`)).
 			methods := idl.NewMethodBuilder().
 				BeginMethod("resizable").Arg("val", ctabb.B).EndMethod().
 				BeginMethod("defaultSize").Arg("val", ctabb.F32).EndMethod().
+				// maxSize bounds what the panel may take, whatever its default or
+				// the person's drag asked for: the way to keep room for the
+				// central panel.
+				BeginMethod("maxSize").Arg("val", ctabb.F32).EndMethod().
 				BeginMethod("exactSize").Arg("val", ctabb.F32).EndMethod().
 				Build()
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelTop"+item.suffix)).
@@ -1008,6 +1072,10 @@ let mut layout = egui::Layout::default();`)).
 			methods := idl.NewMethodBuilder().
 				BeginMethod("resizable").Arg("val", ctabb.B).EndMethod().
 				BeginMethod("defaultSize").Arg("val", ctabb.F32).EndMethod().
+				// maxSize bounds what the panel may take, whatever its default or
+				// the person's drag asked for: the way to keep room for the
+				// central panel.
+				BeginMethod("maxSize").Arg("val", ctabb.F32).EndMethod().
 				BeginMethod("exactSize").Arg("val", ctabb.F32).EndMethod().
 				Build()
 			blocks = append(blocks, idl.NewBuilderFactoryNode(naming.MustBeValidStylableName("panelLeft"+item.suffix)).
@@ -1047,8 +1115,10 @@ let mut layout = egui::Layout::default();`)).
 		// stream and doesn't terminate early on an inner `End` (ADR-0012).
 		applyCode := rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						{{Instance}}.show({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
-							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+						imzero2_egui::style::row::with_own_height({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							{{Instance}}.show(ui, |ui| {
+								let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
+							});
 						});
 					} else {
 						self.interpret_outer({{EguiContext}}, &mut None)?;
@@ -1312,7 +1382,9 @@ let mut layout = egui::Layout::default();`)).
 								.open_memory(cmd)
 								.at_pointer_fixed()
 								.show(|ui| {
-									let _ = self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
+									super::menu::menu_body(ui, |ui| {
+										let _ = self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
+									});
 								});
 						}
 					} else {

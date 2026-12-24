@@ -98,6 +98,29 @@ func TestReplaceCellWritesOneCellAnew(t *testing.T) {
 	}
 }
 
+// A record written anew differs from the one before in what was changed: the
+// blank lines above its id are its author's.
+func TestReplaceCellKeepsTheSpaceAboveTheId(t *testing.T) {
+	for _, gap := range []string{"\n", "\n\n", "\n\n\n", "\n  \n"} {
+		src := "# T\n\n```sql\nSELECT 1 AS a\n```" + gap + "^one\n\nAfter.\n"
+		nb := readText(t, []byte(src))
+		text, err := mdnotebook.ReplaceCell(nb, 1, mdnotebook.CellSpec{Kind: mdnotebook.CellKindRecord, Name: "one", Text: "SELECT 2 AS a"})
+		require.NoError(t, err)
+		want := strings.ReplaceAll(strings.Replace(src, "SELECT 1", "SELECT 2", 1), "  \n", "\n")
+		assert.Equal(t, want, string(text))
+	}
+
+	// A cell that becomes another kind has no id to keep space above, and one
+	// that becomes a record is written as [Writer] writes it.
+	nb := readText(t, []byte("```sql\nSELECT 1 AS a\n```\n\n^one\n\n```sql table\nSELECT a FROM one\n```\n"))
+	text, err := mdnotebook.ReplaceCell(nb, 0, mdnotebook.CellSpec{Kind: mdnotebook.CellKindProse, Text: "Said."})
+	require.NoError(t, err)
+	assert.Equal(t, "Said.\n\n```sql table\nSELECT a FROM one\n```\n", string(text))
+	text, err = mdnotebook.ReplaceCell(nb, 1, mdnotebook.CellSpec{Kind: mdnotebook.CellKindRecord, Name: "two", Text: "SELECT a FROM one"})
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(string(text), "```\n^two\n"), "%s", text)
+}
+
 func TestRemoveCellTakesOneCellOut(t *testing.T) {
 	nb := sample(t, "minimal.md")
 	for i := range nb.Cells {

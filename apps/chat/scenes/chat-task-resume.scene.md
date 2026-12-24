@@ -32,7 +32,7 @@ the earlier one and sends a second message into it.
 {"do":"wait","value":"ready","role":"label","comment":"a new conversation"}
 {"do":"click","name":"View","role":"button","comment":"the window's View menu"}
 {"do":"click","pointer":true,"contains":"Conversations","role":"check_box"}
-{"do":"click","contains":"Closed · ","role":"button","comment":"the earlier conversation, closed, once the roster has read the runs"}
+{"do":"click","whenEnabled":true,"contains":"Closed · ","role":"button","comment":"the earlier conversation, closed, once the roster has read the runs"}
 {"do":"wait","name":"Resume","role":"button"}
 {"do":"click","name":"Resume","role":"button","settleMs":1000}
 {"do":"wait","valueContains":"The layer is drawn","role":"label","comment":"its transcript is back"}

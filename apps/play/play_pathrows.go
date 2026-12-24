@@ -86,7 +86,7 @@ type pathClaim struct {
 func resolvePathRows(schema *arrow.Schema) (k pathClaim, reason string) {
 	k = pathClaim{pathCol: -1, dirCol: -1, sizeCol: -1, mtimeCol: -1, linkCol: -1, symCol: -1, selRow: -1}
 	if schema == nil {
-		reason = pathContractHint
+		reason = pathNoResult
 		return
 	}
 	for ci, f := range schema.Fields() {
@@ -107,9 +107,7 @@ func resolvePathRows(schema *arrow.Schema) (k pathClaim, reason string) {
 			k.hostCols = append(k.hostCols, ci)
 		}
 	}
-	if k.pathCol < 0 {
-		reason = pathContractHint
-	}
+	reason = filesFormat.reject(chMain, schema)
 	return
 }
 
@@ -148,9 +146,8 @@ func fieldIndexByLabel(schema *arrow.Schema, name string) int {
 	return -1
 }
 
-// pathContractHint is the empty state, and it names the shortest query that
-// satisfies the contract rather than describing it in the abstract.
-const pathContractHint = "Run a query with a `path` column — `SELECT * FROM fs('<mount>')`, or any result naming one — to browse it as files."
+// pathNoResult is the reason before anything has run.
+const pathNoResult = "Run a query with a `path` column to browse it as files."
 
 // rowNode is one node of the interned tree. row is the result row it came from
 // and -1 when the node was synthesised to hold children.

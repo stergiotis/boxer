@@ -63,7 +63,7 @@ window's first frame.
 | `get_canonical` | query | one leeway row's content digest, wire fingerprint and the CBOR items both are taken over | the result is not leeway-shaped; the row did not read as leeway; the row is longer than the byte bound |
 | `get_schema` | query | the Schema pane's reading of the result it is fed: sections, membership channels, value columns, handles and canonical types | the pane is not fed a result |
 | `list_glosses` | query | the glosses a column can render through, with their parameters and the spellings that declare them | never, once mounted |
-| `complete_sql` | query | what may stand at a byte offset of a statement, as the Completion pane would offer | the offset is past the statement; listings no pane has probed yet are named under *not_ready* rather than refused |
+| `complete_sql` | query | what may stand at a byte offset of a statement, as the editor's completion would offer: the candidates the typed text matches, best first, and the token one of them replaces | the offset is past the statement; listings no pane has probed yet are named under *not_ready* rather than refused |
 | `list_snippets` | query | the snippet libraries' worked queries, or those matching words | no snippet library is registered |
 | `read_snippet` | query | one snippet: what it does and its SQL | the snippet is not in a library |
 | `list_functions` | query | the functions boxer adds to a query in play: server UDFs, client macros, host functions, where each runs and whether the endpoint has it | never, once mounted |
@@ -185,8 +185,9 @@ on its own, since Live reruns only a statement already run.
 
 ## Panes
 
-`show_pane` raises a pane; `list_panes` says what each draws and names
-the operations that read and drive it. A pane that draws a result can be
+`show_pane` opens a pane if it is closed and raises it; `list_panes` says what
+each draws, whether it is open (`Open`), and names the operations that read and
+drive it. A pane that draws a result can be
 fed from one node of the buffer's split with `bind_pane`; a pane that
 reads named CTEs off the split (Timeline, Network, Sankey, Kanban, …)
 cannot be bound, and the refusal names the CTEs to write with `set_sql`.
@@ -201,6 +202,7 @@ has no rect; raise it with `show_pane` and read `list_panes` again.
 | --- | --- | --- | --- |
 | `show_pane` | command, view | raises a pane by id | no pane of that id |
 | `bind_pane` | command, document | feeds a panel from one split node, or from the main result again | the pane draws no result; the pane reads its CTEs by name; the node is not in the buffer (conflict, naming the nodes it has) |
+| `describe_pane` | query | the format a pane draws, before or after a run: the columns or CTEs it reads, their kinds, an example, and which of them the current result lacks | the pane draws no result; the pane takes any result, as the Table does, and has no format to describe |
 | `get_table` | query | the Table pane's sort, page, display options, each column as the header captions it, and on request the page's rows | the Table has not drawn a result; the grouping has not drawn yet |
 | `set_table_options` | command, document | sort, group and fold, turn the page, rows per page, raw cells, the leeway display options | no column of that name; a page past the last; `descending` without a sort; expand or collapse before a grouping has drawn; leeway display options on a result that is not leeway-shaped; per-attribute granularity with a sort or a grouping |
 | `get_chart` | query | the Chart pane's reading, axis, series and what its caps left out | the pane is not drawn |

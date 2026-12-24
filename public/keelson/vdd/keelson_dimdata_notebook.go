@@ -27,11 +27,17 @@ var (
 	// ordinal continues after the ad-hoc dataset wire's.
 	MembNotebookLaunchBook = KeelsonHrNkRegistry.MustBegin("notebookLaunchBook", 284).
 				MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
+	// MembNotebookLaunchHistory holds the revisions before the text, as the
+	// window encodes them (ADR-0433 §SD6). The ordinal continues after the
+	// last one in use.
+	MembNotebookLaunchHistory = KeelsonHrNkRegistry.MustBegin("notebookLaunchHistory", 292).
+					MustAddRestriction("textArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 )
 
-// The notebook creator's launch config (ADR-0424): a draft another app
-// hands over or a closed window kept — its markdown, the name it goes by,
-// and the revisions before it as the window encodes them.
+// The launch config of the notebook creator, an app that is gone (ADR-0424,
+// superseded by ADR-0433). Nothing writes these any more. They stay
+// registered so that a draft a closed window kept can still be read in the
+// store, and so that their ordinals are not given out again.
 var (
 	MembNotebookDraftText = KeelsonHrNkRegistry.MustBegin("notebookDraftText", 285).
 				MustAddRestriction("textArray", common.MembershipSpecLowCardRef, registry.CardinalityExactlyOne).End()

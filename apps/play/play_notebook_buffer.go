@@ -6,7 +6,7 @@ package play
 // file is the two directions of that reading and nothing else of a
 // notebook: play neither collects one nor draws one.
 //
-//   - get_notebook, and the toolbar's "Copy as notebook": the buffer as a
+//   - get_notebook, and the Query menu's "Copy as notebook": the buffer as a
 //     notebook's text, every WITH query a record cell and the buffer's own
 //     SELECT the last (mdnotebook.FromBuffer).
 //   - Load, and set_notebook: a text that holds record cells is read as the
@@ -98,7 +98,7 @@ func bufferOfNotebook(body []byte) (sql string, isNotebook bool, err error) {
 	return sql, true, err
 }
 
-// personCopyNotebook is the toolbar's "Copy as notebook".
+// personCopyNotebook is the Query menu's "Copy as notebook".
 func (inst *PlayApp) personCopyNotebook() {
 	out, err := notebookOfBuffer(inst.sql, "")
 	if err != nil {

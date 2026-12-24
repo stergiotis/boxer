@@ -1,6 +1,7 @@
 package play
 
 import (
+	"math"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -224,4 +225,25 @@ func TestWarmUpRunsAreContiguous(t *testing.T) {
 		"an all-warm series is one run, not three")
 	assert.Empty(t, warmUpRuns([]bool{false, false}))
 	assert.Empty(t, warmUpRuns(nil))
+}
+
+// A null is no reading. As the zero it was folded to, it put a spike into the
+// baseline at every gap of a flat series.
+func TestBaselineSkipsNulls(t *testing.T) {
+	d := &SeriesDriver{
+		lanes: []seriesLane{{label: "v", vals: []float64{100, 100, 100, 0, 100, 100, 100},
+			valid: []bool{true, true, true, false, true, true, true}, nulls: 1}},
+		scoreCall:   &tsCall{Spec: tsFuncSpec{Name: "tsAnomalyScores"}, Args: []string{"t", "v", "4"}},
+		scoreWindow: 4, scoreWindowOK: true,
+	}
+	baseline, why := d.buildSeriesBaseline()
+	require.Empty(t, why)
+	for i, b := range baseline {
+		if i == 3 {
+			assert.True(t, math.IsNaN(b), "no score where there is no value, got %v", b)
+			continue
+		}
+		assert.Zero(t, b, "position %d", i)
+	}
+	assert.Zero(t, d.lanes[0].vals[3], "the lane itself is left as it was folded")
 }

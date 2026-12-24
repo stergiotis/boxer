@@ -716,8 +716,9 @@ func (s *state) visibleRows(f frame) (lo int, hi int, ok bool) {
 	// spells out: a degenerate transform hands back a non-finite coordinate,
 	// and int() of one is INT_MIN here rather than anything a clamp on the
 	// far side would recognise. `!(a <= b)` is the NaN branch.
+	// Row k covers [k, k+1), so the deepest one ends at the row count.
 	last := float64(len(s.lay.Rows) - 1)
-	if !(a <= b) || a > last || b < 0 {
+	if !(a <= b) || a >= last+1 || b < 0 {
 		return 0, 0, false
 	}
 	if a < 0 {

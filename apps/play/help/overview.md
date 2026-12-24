@@ -24,6 +24,9 @@ the widgets. **Operating play through the catalog** lists every operation by
 name, when each is refused, the phases the result and the projection move
 through, and what play reads and publishes.
 
+**What each pane draws** lists the result panes with the columns each one reads.
+A pane that cannot draw your result shows its part of that list in its tab.
+
 ## Tabs
 
 The window is a dock of tabs you can rearrange and split (each, and every other
@@ -37,7 +40,8 @@ groups by what they read.
 - **History** — previously run queries.
 
 **The tool panes**, beside the editor — each reads the buffer, or something
-derived from it, so you keep them open while typing:
+derived from it, so you keep them open while typing. **View** in the menu bar
+opens and closes them; Docs, Diagnostics and Snippets are open at first:
 
 - **Docs** — the server's own documentation for whatever the caret is on.
 - **Preview** — the editor's SQL re-rendered in its canonical, syntax-highlighted
@@ -56,7 +60,8 @@ derived from it, so you keep them open while typing:
   or computed in play and never sent. Server functions are marked present or
   missing against what the endpoint actually carries.
 - **Completion** — what may stand at the caret: component kinds, fields,
-  introspection tables, the endpoint's tables and columns.
+  introspection tables, the endpoint's tables and columns, keywords. The same
+  answer opens as a list at the caret while you type.
 - **Glosses** — the catalog of value renderings (a temperature with its unit, a
   masked value, a URL as a link, markdown as prose, …), the buffer's rendering
   rules, and how each column of the current result resolved.

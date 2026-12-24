@@ -33,7 +33,7 @@ func TestHierarchyContractMatchesGlossLabel(t *testing.T) {
 	cl, reason := resolveHierarchy(glossSchema(
 		arrow.Field{Name: "stack", Type: arrow.ListOf(arrow.BinaryTypes.String)},
 		arrow.Field{Name: "value@gloss/bytes", Type: arrow.PrimitiveTypes.Uint64},
-	), icicleForm)
+	), &icicleFormat)
 	require.Empty(t, reason)
 	assert.Equal(t, hierModeFolded, cl.mode)
 	assert.Equal(t, 1, cl.valueCol)

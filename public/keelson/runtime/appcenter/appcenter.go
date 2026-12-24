@@ -4,7 +4,8 @@
 // what it did this run, which jobs, datasets and model calls are its, how
 // much of its code ran, and which ADRs its code cites. Its other tab, Running
 // (ADR-0348), lists every open window, what it costs the render loop, and the
-// tasks it owns.
+// tasks it owns, with the selected one beside the list and what can be done
+// to it.
 //
 // Nothing here waits on the bus from the frame goroutine: a poller reads
 // the window-wide tables once and on Refresh, the shown tab's tables — the
@@ -26,11 +27,16 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appcenter/launchcfg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
 const (
@@ -66,7 +72,9 @@ type page struct {
 	logs     lens[logCols]
 	audit    lens[auditCols]
 	frames   lens[frameCols]
-	read     time.Time
+	// open is its open windows.
+	open lens[openCols]
+	read time.Time
 }
 
 // snapshot is what one frame renders from.
@@ -76,11 +84,33 @@ type snapshot struct {
 	running running
 	// reads says the window has a reader; false only where the host minted
 	// no bus for it.
-	reads     bool
-	lastError string
-	// openNote is the last open request's refusal; it stays until the next
-	// open, since the poller's pass says nothing about it.
-	openNote string
+	reads bool
+	// opened is how the last open request went, for the frame to say.
+	opened openOutcome
+}
+
+// openOutcome is one open request's end: what was opened, or why not.
+type openOutcome struct {
+	said   string
+	failed *problems.Problem
+}
+
+// selE says what the Running tab's selection is of.
+type selE uint8
+
+const (
+	selNone selE = iota
+	selWindow
+	selService
+)
+
+// runSelection is the row the Running tab's detail pane shows: a window by
+// key or a service by id, with the name it was selected under.
+type runSelection struct {
+	kind selE
+	key  uint64
+	id   string
+	name string
 }
 
 // viewE is the window's tab.
@@ -114,6 +144,29 @@ type App struct {
 	view     viewE
 	selected string
 	filter   string
+	// follow keeps view and the tab in front the same.
+	follow dockfront.Follow
+	// The two filters are regex batteries (F1), compiled when their text
+	// moves; the caches paint the patterns in the fields.
+	filterHl    regexedit.Cache
+	runFilterHl regexedit.Cache
+	filterB     battery
+	runFilterB  battery
+	// memo is what the apps tab derives from the reads, rebuilt when they
+	// move.
+	memo appsMemo
+	// tables are the page's tables by section, their sort and widths.
+	tables map[string]*pageTable
+	// runSel is the Running tab's selected row; selectLone selects the one
+	// row a launch filter leaves, once.
+	runSel     runSelection
+	selectLone bool
+	// problems is the window's problem board (ADR-0413) and problemsChip the
+	// chip's state; note is the last outcome, set at noteAt.
+	problems     *problems.Board
+	problemsChip problemview.State
+	note         string
+	noteAt       time.Time
 	// The Running tab (appcenter_running.go): its filter, and its two
 	// grids' state and records, rebuilt once per read.
 	runFilter string
@@ -162,7 +215,8 @@ var _ app.PausableAppI = (*App)(nil)
 
 func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), density: styletokens.ActiveDensity(), dirty: make(chan struct{}, 1),
-		view: viewRunning, wantRunning: true}
+		view: viewRunning, wantRunning: true, tables: make(map[string]*pageTable, len(playSections)+2),
+		problems: problems.NewBoard(AppId, 0, zerolog.Nop())}
 	return
 }
 
@@ -176,6 +230,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.logger = ctx.Log()
 	inst.bus = ctx.Bus()
 	inst.selfKey = ctx.InstanceKey()
+	inst.problems = problems.Attach(ctx)
 	inst.tasks = task.ForApp(ctx)
 	if inst.reader == nil {
 		// A test sets its own reader before Mount.
@@ -185,14 +240,15 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	}
 	if raw := ctx.LaunchConfig(); len(raw) > 0 {
 		cfg, dErr := buscodec.Decode[launchcfg.AppCenterLaunch](raw)
-		switch {
-		case dErr != nil:
-			inst.logger.Warn().Err(dErr).Msg("appcenter: launch config does not decode; opening on the Running tab")
-		case cfg.AppId != "":
+		if dErr != nil {
+			err = eh.Errorf("appcenter: decode the launch config: %w", dErr)
+			return
+		}
+		if cfg.AppId != "" {
 			inst.selectApp(cfg.AppId)
-		default:
+		} else {
 			// A slow window's notice opens the tab on it (ADR-0351 §SD6).
-			inst.runFilter = cfg.Filter
+			inst.runFilter, inst.selectLone = cfg.Filter, cfg.Filter != ""
 		}
 	}
 	inst.mu.Lock()
@@ -214,6 +270,10 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.cpu.job.Cancel()
 	inst.wg.Wait()
 	inst.running.release()
+	inst.memo.release()
+	for _, t := range inst.tables {
+		t.release()
+	}
 	return
 }
 
@@ -222,6 +282,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.frameCtx = ctx
 	inst.ensureWidths(ctx)
 	inst.syncCpu()
+	inst.takeOutcomes()
 	inst.render()
 	return
 }
@@ -303,8 +364,8 @@ func (inst *App) refresh() {
 	if inst.reader == nil {
 		inst.mu.Lock()
 		inst.snap.reads = false
-		inst.snap.lastError = "this window has no bus to read the introspection tables through, so there is nothing to show"
 		inst.mu.Unlock()
+		inst.problems.Set(srcReads, problems.Problem{Code: "no_bus", Message: noBusText})
 		return
 	}
 	ctx, cancel := context.WithTimeout(inst.appCtx, readTimeout)
@@ -332,7 +393,7 @@ func (inst *App) refresh() {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	inst.snap.reads = true
-	inst.snap.lastError = ""
+	inst.problems.Set(srcReads, readProblems(&g, &p, &rn, wantRunning)...)
 	inst.snap.global = g
 	inst.retryGlobal = inst.retryGlobal || g.failed()
 	// The tab or the selection may have moved while the tables were read;
@@ -388,6 +449,7 @@ func readPage(ctx context.Context, r readerI, p page) page {
 	readInto(ctx, r, providers.TableAppLogs, logsSql, id, &p.logs)
 	readInto(ctx, r, providers.TableAppAudit, auditSql, id, &p.audit)
 	readInto(ctx, r, tableFrameTimes, framesSql, id, &p.frames)
+	readInto(ctx, r, tableWindows, openSql, id, &p.open)
 	p.read = time.Now()
 	return p
 }

@@ -29,8 +29,8 @@ func init() {
 		Stage:    [2]float32{1200, 800},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindUX,
-		Description: "The watchbill window over a seeded queue: the state pills and the kind battery, the job grid across " +
-			"queued, running, failed and final states, the selected job's fields and trail with its state chip, and the worker line.",
+		Description: "The watchbill window over a seeded queue: the state chips and the kind battery, the job grid across " +
+			"queued, running, failed and final states, the selected failed job with where it stands and its last error, and its trail in the dock below.",
 		Init:           tourInit,
 		RenderStateful: tourRenderStateful,
 		SourceFunc:     (*App).render,
@@ -94,6 +94,7 @@ var tourWorkers = workerCols{
 func tourInit(ids *c.WidgetIdStack) (state any) {
 	inst := newApp()
 	inst.ids = ids
+	inst.now = func() time.Time { return tourAt }
 	inst.chip = fsmview.New(ids, "job-state", inst.machine, fsmview.Options[string]{
 		Title: "job state", Tethered: true, AutoAnchor: true, BadgeTone: toneOf,
 		Provenance: inspector.Provenance{Subject: stateProvenance, SourceApp: string(manifest.Id)},
@@ -102,14 +103,14 @@ func tourInit(ids *c.WidgetIdStack) (state any) {
 	inst.selectedID = selected.ID
 	inst.mirror(selected)
 	inst.snap = snapshot{jobs: tourJobs, events: tourTrail, eventsFor: selected.ID, workers: tourWorkers,
-		lastNote: "retried " + short(selected.ID), lastNoteAt: time.Now(), reads: true}
+		lastNote: "Put back in the queue: " + selected.Kind + " " + selected.Subject, lastNoteAt: time.Now(), reads: true}
 	state = inst
 	return
 }
 
 // tourRenderStateful draws the seeded window on the tour's id stack. The
 // snapshot's read time is set to now on every frame, so the status row
-// reads "listed 0s ago" whenever the frame is captured.
+// reads "read now" whenever the frame is captured.
 func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	inst, ok := state.(*App)
 	if !ok || inst == nil {

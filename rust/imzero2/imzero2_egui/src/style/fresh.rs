@@ -20,7 +20,8 @@
 //!   so they stay squares (`style::with_checkbox_radius`).
 //! - **A hard offset shadow** on windows and popups — no blur — which is
 //!   the one thing meant to be recognisable from across the room.
-//! - **Sliders fill their trailing rail** in the accent tint.
+//! - **Sliders fill their trailing rail** in the accent, as a progress bar
+//!   is filled ([`slider_fill`]).
 //!
 //! One egui coupling shapes the widget table: `Visuals::strong_text_color`
 //! *is* `widgets.active.fg_stroke.color`, so a pressed control's text
@@ -96,6 +97,14 @@ pub const PROGRESS_LABEL: Color32 = p::NEUTRAL_TEXT_EXTREME;
 /// Clears WCAG 1.4.11's 3:1 against both the panel and the surface fill.
 pub const RAIL: Color32 = p::NEUTRAL_BORDER_DEFAULT;
 
+/// A slider's trailing fill: a progress bar's. egui paints it in
+/// `selection.bg_fill`, which here is a tint lighter than the rail, so the
+/// filled part read as the empty one. `style::slider` sets it for the
+/// slider alone.
+pub fn slider_fill() -> Color32 {
+    progress_fill()
+}
+
 /// Full colour + rounding + stroke + shadow overlay for the fresh theme.
 /// Replaces the IDS `apply_visuals` / `apply_rounding` / `apply_stroke`
 /// trio; spacing and typography are applied by the caller as usual.
@@ -121,9 +130,14 @@ pub fn apply(style: &mut Style, density: Density) {
     v.warn_fg_color = p::WARNING_STRONG;
     v.error_fg_color = p::ERROR_STRONG;
 
+    // The stroke is the text colour of whatever is selected: a button, a
+    // run of text, a table row. A row is striped in the accent at 35 %, on
+    // which the strong accent is 4.1:1, so selected text is ink like the
+    // rest and the fill alone says it is selected. egui draws a focused
+    // text field's outline with the same stroke.
     v.selection = Selection {
         bg_fill: p::ACCENT_SUBTLE,
-        stroke: Stroke::new(s::STRONG, p::ACCENT_STRONG),
+        stroke: Stroke::new(s::STRONG, p::NEUTRAL_TEXT_EXTREME),
     };
 
     v.window_stroke = Stroke::new(s::REGULAR, p::NEUTRAL_BORDER_DEFAULT);
@@ -322,6 +336,30 @@ mod tests {
         assert!(contrast(PROGRESS_LABEL, v.extreme_bg_color) >= 4.5);
         // WCAG 1.4.11: the filled part still stands off the rail.
         assert!(contrast(progress_fill(), v.extreme_bg_color) >= 3.0);
+    }
+
+    #[test]
+    fn selected_text_reads_on_every_selection_fill() {
+        let v = applied();
+        let text = v.selection.stroke.color;
+        // The etable and record grid stripe: the accent at 35 % over the row.
+        for under in [v.panel_fill, v.window_fill, v.faint_bg_color] {
+            let stripe = under.lerp_to_gamma(p::ACCENT_DEFAULT, 0.35);
+            assert!(
+                contrast(text, stripe) >= 4.5,
+                "on the stripe over {under:?}"
+            );
+        }
+        assert!(contrast(text, v.selection.bg_fill) >= 4.5);
+        // The value box of a slider selects its text on the slider's fill.
+        assert!(contrast(text, slider_fill()) >= 4.5);
+    }
+
+    #[test]
+    fn a_sliders_fill_is_darker_than_its_rail() {
+        // The rail is what is left to fill: it is the lighter of the two.
+        assert!(luminance(slider_fill()) < luminance(RAIL));
+        assert!(contrast(slider_fill(), p::NEUTRAL_BG_PANEL) >= 3.0);
     }
 
     #[test]

@@ -152,10 +152,6 @@ type asker struct {
 	// clock, when set, counts the time a question waited as time the turn
 	// did not work (chat_stops_turn.go).
 	clock *heldClock
-	// focused says the chat's window has the person's focus; while it does
-	// the question is the window's alone, and it goes to the host's queue
-	// once the person looks elsewhere. nil posts at once.
-	focused func() bool
 }
 
 // askVia shows qs and waits for the answer, or for the turn to end. When via
@@ -173,7 +169,7 @@ func (inst *asker) askVia(ctx context.Context, qs []askQuestion, via hostAsk) (r
 	if inst.host != nil && via.kind != "" {
 		hctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		go watchHost(hctx, inst.host, qs, via, inst.focused, o.reply)
+		go watchHost(hctx, inst.host, qs, via, o.reply)
 	}
 	inst.mu.Lock()
 	inst.seq++

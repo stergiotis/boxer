@@ -5,6 +5,23 @@ status: draft
 scene:
   launch: "subject_alias = 'ws-desktop-review'"
   size: 1400x900
+  layoutExceptions:
+    - invariant: outside
+      role: button
+      name: "—"
+      reason: the app center's table scrolls sideways, and half a desktop does not show all its columns
+    - invariant: outside
+      role: button
+      contains: messages
+      reason: the app center's table scrolls sideways, and half a desktop does not show all its columns
+    - invariant: outside
+      role: button
+      id: 12721052772056190681
+      reason: the app center's table scrolls sideways, and half a desktop does not show all its columns
+    - invariant: outside
+      role: button
+      id: 11061697387632423329
+      reason: the app center's table scrolls sideways, and half a desktop does not show all its columns
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.

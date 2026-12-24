@@ -1,6 +1,7 @@
 package logviewer
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -9,8 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
-	"github.com/stergiotis/boxer/public/keelson/runtime/help"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/errorview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fieldview"
@@ -27,60 +30,63 @@ func sampleRows() (rows []factsstore.LogRow) {
 	return
 }
 
-// TestApplyFilters_LevelThreshold rejects rows below the threshold.
-// "trace" is the no-floor sentinel; tightening to "warn" drops debug
-// and info but keeps warn and error.
-func TestApplyFilters_LevelThreshold(t *testing.T) {
-	got := applyFilters(sampleRows(), zerolog.WarnLevel, "", "")
-	require.Len(t, got, 2)
-	assert.Equal(t, "high cpu", got[0].Message)
-	assert.Equal(t, "connection refused", got[1].Message)
-}
-
-func TestApplyFilters_LevelTraceKeepsAll(t *testing.T) {
-	got := applyFilters(sampleRows(), zerolog.TraceLevel, "", "")
-	assert.Len(t, got, 4)
-}
-
-// TestApplyFilters_AppIdSubstring is case-insensitive and matches
-// anywhere in the AppId. Imztop is filtered out when the needle is
-// "play"; tightening to "PLAY" still works.
-func TestApplyFilters_AppIdSubstring(t *testing.T) {
-	got := applyFilters(sampleRows(), zerolog.TraceLevel, "play", "")
-	require.Len(t, got, 3)
-	for _, r := range got {
-		assert.Contains(t, string(r.AppId), "play")
+// kept is the messages filterEntries keeps of the sample lines.
+func kept(rows []factsstore.LogRow, level zerolog.Level, app, msg string) (messages []string) {
+	entries := make([]Entry, len(rows))
+	for i, r := range rows {
+		entries[i] = Entry{Row: r}
 	}
-	gotUpper := applyFilters(sampleRows(), zerolog.TraceLevel, "PLAY", "")
-	assert.Len(t, gotUpper, 3, "filter must be case-insensitive")
+	for _, e := range filterEntries(entries, level, app, msg) {
+		messages = append(messages, e.Row.Message)
+	}
+	return
 }
 
-// TestApplyFilters_MessageSubstring exercises the third filter slot.
-func TestApplyFilters_MessageSubstring(t *testing.T) {
-	got := applyFilters(sampleRows(), zerolog.TraceLevel, "", "connection")
-	require.Len(t, got, 1)
-	assert.Equal(t, "connection refused", got[0].Message)
+func TestFilterEntries(t *testing.T) {
+	all := []string{"starting", "query ok", "high cpu", "connection refused"}
+	cases := []struct {
+		name     string
+		level    zerolog.Level
+		app, msg string
+		want     []string
+	}{
+		{"trace keeps every line", zerolog.TraceLevel, "", "", all},
+		{"a floor drops what is under it", zerolog.WarnLevel, "", "", all[2:]},
+		{"an app, upper and lower case the same", zerolog.TraceLevel, "PLAY$", "", []string{all[0], all[1], all[3]}},
+		{"every token has to match", zerolog.TraceLevel, "", "conn re.used", all[3:]},
+		{"one token of two is not enough", zerolog.TraceLevel, "", "conn cpu", nil},
+		{"alternatives", zerolog.TraceLevel, "", "cpu|ok$", all[1:3]},
+		{"a token that is no pattern matches as it is written", zerolog.TraceLevel, "", "cpu(", nil},
+		{"the filters add up", zerolog.WarnLevel, "play", "connection", all[3:]},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, kept(sampleRows(), tc.level, tc.app, tc.msg), tc.name)
+	}
+	odd := []factsstore.LogRow{{AppId: "x", Message: "no level"}}
+	assert.Len(t, kept(odd, zerolog.TraceLevel, "", ""), 1, "a line without a level passes the filter that keeps every level")
+	assert.Empty(t, kept(odd, zerolog.WarnLevel, "", ""))
 }
 
-// TestApplyFilters_AllSlots combines all three filters and asserts
-// they intersect (logical AND).
-func TestApplyFilters_AllSlots(t *testing.T) {
-	got := applyFilters(sampleRows(), zerolog.WarnLevel, "play", "connection")
-	require.Len(t, got, 1)
-	assert.Equal(t, "connection refused", got[0].Message)
+func TestPatternsOf(t *testing.T) {
+	assert.Empty(t, patternsOf("  "))
+	assert.Equal(t, []string{"(?i)play$", `(?i)cpu\(`}, patternsOf("play$ cpu("))
+	assert.True(t, hasLiteral("play cpu("))
+	assert.False(t, hasLiteral("play$ a|b"))
+	assert.Equal(t, "/play$", appPattern("github.com/example/play"), "the end of the id, so that display is not play")
+	assert.Equal(t, `org\.test$`, appPattern("org.test"))
+	assert.Empty(t, appPattern(""))
 }
 
-// TestApplyFilters_LevelInvalid documents the policy for empty /
-// unparseable Level strings: a Trace threshold (the no-floor sentinel)
-// short-circuits the parse, so malformed rows pass through. Any
-// stricter threshold drops them — operators don't see broken events
-// in the filtered tail.
-func TestApplyFilters_LevelInvalid(t *testing.T) {
-	rows := []factsstore.LogRow{{AppId: "x", Level: "", Message: "no level"}}
-	keep := applyFilters(rows, zerolog.TraceLevel, "", "")
-	assert.Len(t, keep, 1, "Trace threshold short-circuits the level check; malformed level passes")
-	rej := applyFilters(rows, zerolog.WarnLevel, "", "")
-	assert.Empty(t, rej, "any non-Trace threshold drops events with unparseable Level")
+// TestCovers: the cache answers only what is as narrow as the filter it was
+// read under.
+func TestCovers(t *testing.T) {
+	scope := filterState{Level: zerolog.WarnLevel, AppId: "play", Message: `a|b`}
+	assert.True(t, covers(scope, zerolog.ErrorLevel, "play$ play", `x a|b`))
+	assert.True(t, covers(filterState{AppId: "Pl"}, zerolog.DebugLevel, "display", ""), "plain text inside plain text")
+	assert.False(t, covers(scope, zerolog.InfoLevel, "play", `a|b`), "a lower floor")
+	assert.False(t, covers(scope, zerolog.ErrorLevel, "", `a|b`), "a filter dropped")
+	assert.False(t, covers(scope, zerolog.ErrorLevel, "play", `a|b|c`), "a wider pattern that contains the text")
+	assert.False(t, covers(filterState{Message: `\s`}, zerolog.DebugLevel, "", `\S`), "the same letters in another case are another pattern")
 }
 
 // TestShortAppId trims the github.com/<org>/<repo>/.../ prefix to the
@@ -93,11 +99,7 @@ func TestShortAppId(t *testing.T) {
 	assert.Equal(t, "", shortAppId(""))
 }
 
-// TestLevelTone covers the level→badge-tone mapping that drives the
-// Level column's chip colour. Trace/debug fall to Neutral so quiet
-// events stay quiet; info → Info; warn → Warning; error / fatal /
-// panic → Error. Empty / unparseable strings fall through to Neutral
-// (no parser panic, no random colour).
+// Only what went wrong stands out.
 func TestLevelTone(t *testing.T) {
 	cases := []struct {
 		level string
@@ -105,7 +107,7 @@ func TestLevelTone(t *testing.T) {
 	}{
 		{"trace", badge.ToneNeutral},
 		{"debug", badge.ToneNeutral},
-		{"info", badge.ToneInfo},
+		{"info", badge.ToneNeutral},
 		{"warn", badge.ToneWarning},
 		{"error", badge.ToneError},
 		{"fatal", badge.ToneError},
@@ -118,16 +120,87 @@ func TestLevelTone(t *testing.T) {
 	}
 }
 
-// TestLevelLabel uppercases known levels so the badge reads as a
-// status code; empty levels render as "—" so the column never has
-// holes that disturb the table grid.
 func TestLevelLabel(t *testing.T) {
-	assert.Equal(t, "INFO", levelLabel("info"))
-	assert.Equal(t, "WARN", levelLabel("warn"))
-	assert.Equal(t, "—", levelLabel(""))
-	// `levelLabel` only uppercases — it doesn't validate. Garbage in,
-	// garbage out is fine here; the table isn't a contract surface.
-	assert.Equal(t, "MIXEDCASE", levelLabel("MIXEDcase"))
+	assert.Equal(t, "warn", levelLabel("warn"))
+	assert.Equal(t, noLevel, levelLabel(""))
+	for _, lvl := range levelOptions {
+		assert.NotEmpty(t, floorLabel(lvl))
+	}
+}
+
+func TestLineTexts(t *testing.T) {
+	now := time.Date(2026, 5, 14, 12, 0, 0, 0, time.Local)
+	assert.Equal(t, "11:59:58.250", lineTime(now.Add(-1750*time.Millisecond), now))
+	assert.Equal(t, "2026-05-13 12:00:00.000", lineTime(now.AddDate(0, 0, -1), now), "another day is said")
+	assert.Equal(t, "failed · dial tcp: refused", lineText(&factsstore.LogRow{Message: "failed", Error: "dial tcp: refused\nmore"})[:len("failed · dial tcp: refused")])
+	assert.Equal(t, "refused by db", lineText(&factsstore.LogRow{Message: "refused by db", Error: "refused"}), "an error the message has already is not repeated")
+	assert.Equal(t, "one …", lineText(&factsstore.LogRow{Message: "one\ntwo"}))
+	assert.Equal(t, "play/run.go:12", shortCaller("/src/apps/play/run.go:12"))
+	assert.Equal(t, "run.go:12", shortCaller("run.go:12"))
+}
+
+func TestStatusText(t *testing.T) {
+	now := time.Now()
+	cur := filterState{Level: zerolog.TraceLevel}
+	assert.Equal(t, "Reading the log…", statusText(0, &logCache{}, cur, 10, now))
+	assert.Equal(t, "No lines read so far", statusText(0, &logCache{lastErr: errors.New("x")}, cur, 10, now))
+	filled := &logCache{filled: true, scope: cur, refreshedAt: now.Add(-3 * time.Second), rows: make([]Entry, 10)}
+	assert.Contains(t, statusText(1, filled, cur, 11, now), "1 line shown, read ")
+	assert.Contains(t, statusText(7, filled, cur, 10, now), "7 lines shown (only the newest 10 are read), read ")
+	assert.Contains(t, statusText(7, filled, filterState{}, 11, now), "reading for the changed filter")
+}
+
+// The table scrolls by itself for a few frames where something calls for it,
+// and otherwise leaves the scrolling to the person.
+func TestTheTableFollowsAndLetsGo(t *testing.T) {
+	const rows = 100
+	tab := lineTable{}
+	settle := func(from, to int64) {
+		for tab.scrolling() {
+			tab.drawn(from, to, rows)
+		}
+	}
+	tab.note(true, true, "")
+	assert.EqualValues(t, rows-1, tab.target(rows, -1), "new lines")
+	settle(80, 100)
+	tab.note(false, true, "")
+	assert.EqualValues(t, -1, tab.target(rows, -1), "nothing new")
+	assert.False(t, tab.drawn(80, 100, rows))
+
+	// The person scrolls up.
+	tab.from = 80
+	assert.True(t, tab.drawn(60, 80, rows))
+	// A shorter pane shows fewer lines from the same first one: no scroll.
+	tab.from = 60
+	assert.False(t, tab.drawn(60, 70, rows))
+	// Down again, and up while the newest stays in view.
+	assert.False(t, tab.drawn(80, 100, rows))
+	assert.False(t, tab.drawn(79, 100, rows))
+
+	// Follow off: new lines do not move the table.
+	tab.note(false, false, "")
+	tab.note(true, false, "")
+	assert.False(t, tab.scrolling())
+	// On again: to the newest.
+	tab.note(false, true, "")
+	assert.EqualValues(t, rows-1, tab.target(rows, -1))
+	settle(80, 100)
+
+	// A selected line is brought into view only when it is not.
+	tab.note(false, true, "k")
+	assert.EqualValues(t, -1, tab.target(rows, 90))
+	assert.EqualValues(t, 12, tab.target(rows, 12))
+	assert.EqualValues(t, -1, tab.target(rows, -1), "a line the read no longer holds")
+	settle(80, 100)
+	// New lines do not take it away while it is read, nor does scrolling
+	// around it switch follow off.
+	tab.note(true, true, "k")
+	assert.EqualValues(t, -1, tab.target(rows, 90))
+	tab.from = 80
+	assert.False(t, tab.drawn(60, 80, rows))
+	// Closing it takes a followed table back to the newest.
+	tab.note(false, true, "")
+	assert.EqualValues(t, rows-1, tab.target(rows, -1))
 }
 
 // TestRowTint picks tints only for warn-and-above; clean rows return
@@ -273,16 +346,6 @@ func TestToErrorviewContext(t *testing.T) {
 	})
 }
 
-// TestHumanAge picks a unit per magnitude — sub-minute renders as
-// seconds, sub-hour as minutes, otherwise hours. Negative durations
-// (clock skew) clamp to zero to avoid "-0.4s ago" surprises.
-func TestHumanAge(t *testing.T) {
-	assert.Equal(t, "0.0s ago", humanAge(-time.Second))
-	assert.Equal(t, "1.5s ago", humanAge(1500*time.Millisecond))
-	assert.Equal(t, "2.5m ago", humanAge(150*time.Second))
-	assert.Equal(t, "3.0h ago", humanAge(3*time.Hour))
-}
-
 // TestManifestRegistered confirms the init() side-effect actually
 // landed the AppI in DefaultRegistry. A renamed Id (or a missing init
 // in a refactor) would silently make the widget unreachable from the
@@ -347,19 +410,34 @@ func TestSelectionSurvivesARefresh(t *testing.T) {
 	assert.Equal(t, "high cpu", app.selected.Row.Message)
 }
 
-// TestHelpCorpusDropsNothing is the ADR-0180 M2 zero-drops gate over the log
-// viewer's help corpus. A construct the markdown lowering has no case for is
-// dropped silently, taking the prose it covered with it; asserting zero drops
-// over a shipped corpus is what makes that visible.
-func TestHelpCorpusDropsNothing(t *testing.T) {
-	b, err := help.NewBook(manifest.Id, help.MustSub(helpFS, "help"))
-	require.NoError(t, err)
-	docs := b.Docs()
-	require.NotEmpty(t, docs, "help corpus must not be empty")
-	for _, info := range docs {
-		doc, _, parsed := b.Doc(info.Path)
-		require.Truef(t, parsed, "doc %q must parse", info.Path)
-		require.Emptyf(t, doc.Dropped(), "doc %q loses content in the lowering: %+v",
-			info.Path, doc.Dropped())
+// TestConforms runs the conformance kit (apptest, ADR-0396 §8): the manifest
+// registers as it is, the help book is sound and names every operation and
+// resource, an instance serves the declared catalog, and the window mounts,
+// draws two frames headless with no id used twice, and unmounts, with and
+// without a stored log.
+func TestConforms(t *testing.T) {
+	apptest.ManifestOK(t, manifest)
+	apptest.HelpCorpus(t, manifest.Id)
+	apptest.HelpNamesCatalog(t, manifest.Id)
+	apptest.CatalogNotWithdrawn(t, runtimeapp.DefaultRegistry, manifest.Id)
+	apptest.FrameHeadless(t, runtimeapp.DefaultRegistry, manifest.Id, apptest.FrameOpts{Strict: true})
+	opsFixture(t)
+	apptest.FrameHeadless(t, runtimeapp.DefaultRegistry, manifest.Id, apptest.FrameOpts{Strict: true})
+}
+
+// TestASelectedLineDraws: the tour's window, whose selected line has a message,
+// an error and fields, draws twice with no id used twice.
+func TestASelectedLineDraws(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	var violations []string
+	prev := c.OnIdViolation(func(what string, _ uint64) { violations = append(violations, what) })
+	t.Cleanup(func() { c.OnIdViolation(prev) })
+	ids := c.NewWidgetIdStack()
+	state := tourInit(ids)
+	require.True(t, state.(*LogViewerApp).hasSelected)
+	for range 3 {
+		c.CurrentApplicationState.StateManager.ScriptReset()
+		tourRenderStateful(ids, state)
 	}
+	assert.Empty(t, violations)
 }

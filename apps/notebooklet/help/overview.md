@@ -51,6 +51,6 @@ over a table that is being written to can disagree.
 | --- | --- | --- | --- |
 | `get_document` | query | the notebook's text, the book it is committed in, its path and its slug | never |
 | `get_reading` | query | which reading is shown, when a live one was computed, how the last run ended | the notebook cannot be read live |
-| `run_live` | command, run, async | computes every record again, read-only, and shows the results; settles with the reading | a run is under way; a record fails or is over its bound (the earlier reading stays) |
+| `run_live` | command, run, async | computes every record again, read-only, and shows the results; settles with the reading | a run is under way; the task's grant does not list the ClickHouse server; a record fails or is over its bound (the earlier reading stays) |
 | `show_stored` | command, view | shows what the notebook stores and lets the live reading go | the notebook cannot be read live |
 | `open_in_notebook` | command, view | opens the notebook window on this notebook's text | the host gives the window no bus; one is being opened |

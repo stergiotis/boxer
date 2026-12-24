@@ -246,10 +246,11 @@ func (inst *DockAreaFluid) InitRoot(tabs ...uint64) (h DockLeafIdT) {
 }
 
 // Split records a new leaf split off from `parent`. Returns the new
-// leaf's handle so further splits can nest off it. The `frac` is the
-// fraction of the parent the OLD node keeps after the split (egui_dock
-// semantics — see Tree::split_{above,below,left,right} in the upstream
-// crate).
+// leaf's handle so further splits can nest off it. The `frac` is where the
+// separator goes, as a fraction of the parent from its left or top edge: what
+// the OLD node keeps for DockRight and DockBelow, and what the NEW one takes
+// for DockLeft and DockAbove (egui_dock's own documentation says the old node
+// in all four cases).
 //
 // Splits build the dock the first time the host sees it. Once the user
 // drags a tab the persistent state wins; declared splits are a preset, not

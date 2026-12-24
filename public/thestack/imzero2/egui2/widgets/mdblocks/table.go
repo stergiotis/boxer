@@ -33,20 +33,20 @@ type tableState struct {
 	lines []string
 	src   []int
 
-	// The cells' widgets, by position, and the caret each reported.
-	ids     [][]uint64
-	cursors [][]uint64
-	// The cell to put the caret in on the next emit, when focus is set,
-	// at focusChar or at the end when it is negative.
+	// The current cell, the one drawn as a field, and whether to put the
+	// caret in it on the next emit: at focusChar, or at the end when that is
+	// negative.
 	focusR, focusC, focusChar int
 	focus                     bool
+	// field is the current cell's widget as it was last drawn.
+	field cellField
+	// place is where a click opened the table: the cell under it becomes the
+	// current one as soon as the cells have a place on screen (placeClick).
+	place clickPlace
 	// insert is a snippet for one cell's caret on the next emit; op is a
 	// menu's operation, recorded for the next frame.
 	insert cellInsert
 	op     func() bool
-	// widthEpoch bumps when the columns are asked to re-take their initial
-	// widths; the table op re-applies them once per change.
-	widthEpoch uint32
 }
 
 // alignE is a column's alignment as the delimiter row spells it.
@@ -188,16 +188,35 @@ func (t *tableState) deleteRow(i int) bool {
 	return true
 }
 
-// moveRow swaps body row i with its neighbour in direction d (-1 up, +1
-// down). The header does not move and nothing moves into its place.
-func (t *tableState) moveRow(i, d int) bool {
-	j := i + d
-	if i < 1 || j < 1 || i >= len(t.rows) || j >= len(t.rows) {
-		return false
+// moveRowTo moves body row i into the gap before row gap, and says where it
+// is then. The header neither moves nor gives up its place.
+func (t *tableState) moveRowTo(i, gap int) (to int, moved bool) {
+	if i < 1 || i >= len(t.rows) {
+		return i, false
 	}
-	t.rows[i], t.rows[j] = t.rows[j], t.rows[i]
-	t.src[i], t.src[j] = t.src[j], t.src[i]
-	return true
+	to = landing(i, clampInt(gap, 1, len(t.rows)))
+	moveItem(t.rows, i, to)
+	moveItem(t.src, i, to)
+	return to, to != i
+}
+
+// landing is the index an item at i has once it moved into the gap before
+// index gap: leaving its place closes it.
+func landing(i, gap int) int {
+	if gap > i {
+		return gap - 1
+	}
+	return gap
+}
+
+func moveItem[T any](s []T, from, to int) {
+	v := s[from]
+	if from < to {
+		copy(s[from:], s[from+1:to+1])
+	} else {
+		copy(s[to+1:from+1], s[to:from])
+	}
+	s[to] = v
 }
 
 // --- columns ---
@@ -223,17 +242,18 @@ func (t *tableState) deleteColumn(i int) bool {
 	return true
 }
 
-// moveColumn swaps column i with its neighbour in direction d.
-func (t *tableState) moveColumn(i, d int) bool {
-	j := i + d
-	if i < 0 || j < 0 || i >= t.cols() || j >= t.cols() {
-		return false
+// moveColumnTo moves column i into the gap before column gap, and says where
+// it is then.
+func (t *tableState) moveColumnTo(i, gap int) (to int, moved bool) {
+	if i < 0 || i >= t.cols() {
+		return i, false
 	}
-	t.align[i], t.align[j] = t.align[j], t.align[i]
+	to = landing(i, clampInt(gap, 0, t.cols()))
+	moveItem(t.align, i, to)
 	for r := range t.rows {
-		t.rows[r][i], t.rows[r][j] = t.rows[r][j], t.rows[r][i]
+		moveItem(t.rows[r], i, to)
 	}
-	return true
+	return to, to != i
 }
 
 // setAlign writes column col's alignment into the delimiter row.
@@ -256,10 +276,13 @@ func insertAt(s []string, at int, v string) []string {
 // before text and each among themselves — a column of prices sorts as
 // prices and a column of names as names, case ignored. An empty cell goes
 // last either way: the gap in a column is not its largest value.
+//
+// The current cell stays the same one, wherever its row went.
 func (t *tableState) sortBody(col int, desc bool) {
 	if col < 0 || col >= t.cols() || len(t.rows) <= 2 {
 		return
 	}
+	current := t.focusR
 	idx := make([]int, len(t.rows)-1)
 	for i := range idx {
 		idx[i] = i + 1
@@ -279,6 +302,9 @@ func (t *tableState) sortBody(col int, desc bool) {
 	rows[0], src[0] = t.rows[0], t.src[0]
 	for i, from := range idx {
 		rows[i+1], src[i+1] = t.rows[from], t.src[from]
+		if from == current {
+			t.focusR = i + 1
+		}
 	}
 	t.rows, t.src = rows, src
 }

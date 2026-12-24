@@ -11,11 +11,12 @@ title: Operating mdedit as an agent
 
 mdedit holds no model grant of its own. An agent reaches the window through
 its operations catalog under a task grant the person approved, reads the
-document, and proposes a replacement that the person applies or discards
+document, and proposes a replacement that the person accepts or rejects
 (ADR-0269, ADR-0318). Nothing an agent does through the catalog changes the
-buffer by itself. The catalog has three operations of its own over two
-resources, `document` and `proposal`, and the two the mounted document
-machine adds, `document_state` and `document_machine`, over the resource
+buffer by itself. The catalog has three operations of its own,
+`get_document`, `propose_edit` and `get_proposal`, over two resources,
+`document` and `proposal`, and the two the mounted document machine adds,
+`document_state` and `document_machine`, over the resource
 `document_state`; `keelson('operations')` lists them with their arguments,
 and this page says how to use them together.
 
@@ -25,7 +26,8 @@ A query over a snapshot of the window. It returns the markdown source as
 `Text`, its `Length` in bytes, a `Revision` that names that exact text, the
 selection as `Selection` with its byte offsets `SelectionStart` and
 `SelectionStop` (equal when nothing is selected), and `Modified`, which says
-the buffer differs from the last point it was saved, copied out or restored.
+the buffer differs from the last point it was saved, opened, copied out or
+restored.
 
 The text is bounded at 256 KiB. A longer document comes back cut at a
 character boundary with `Truncated` set; `Length` and `Revision` still
@@ -73,7 +75,7 @@ revision, so the next `propose_edit` needs a new `get_document` first.
 ## document_state and document_machine
 
 The document's lifecycle is a state machine the window mirrors each frame
-and shows as the chip in the summary row (keelson-app T1–T3). `document_state`
+and shows as the chip in the status row (keelson-app T1–T3). `document_state`
 returns the current phase, the transitions open from it with the gesture
 that causes each, and the latest steps; `document_machine` returns every
 phase and every declared edge. The phases:
@@ -81,7 +83,7 @@ phase and every declared edge. The phases:
 | Phase | Meaning |
 | --- | --- |
 | `restoring` | the persisted draft is being read, right after the window opens |
-| `clean` | the buffer is the checkpoint: saved, copied to the clipboard, or restored |
+| `clean` | the buffer is the checkpoint: saved, opened, copied to the clipboard, or restored |
 | `modified` | the buffer differs from the checkpoint; `get_document` reports it as `Modified` |
 | `following` | clean, and the file it was opened from is watched; a change on disk is reloaded |
 | `opening` | the file picker is up, or the file is being read (**Open**) |
@@ -92,31 +94,34 @@ phase and every declared edge. The phases:
 A gesture that is cancelled or fails returns to the phase it interrupted;
 a failure is on the window's problem list, which the status line shows. Typing moves `clean` or `following` to
 `modified`; a completed copy or save moves it back. A proposal an agent
-makes does not move the phase until the person applies it, which is an
+makes does not move the phase until the person accepts it, which is an
 edit like any other.
 
 ## What the person sees
 
 The proposal opens a pane along the bottom of the window with the title,
-a provenance line (who proposed it, what it replaces, the reason the call
-gave) and the replacement rendered as markdown beside the live preview.
-Three buttons decide it:
+the reason the call gave in quotes, the lines it replaces, and the
+replacement rendered as markdown beside the live preview. A title and a
+reason written for the document's writer are the ones that help here.
+Three buttons answer it:
 
-- **Apply** splices the replacement over the span. It is refused if the
-  buffer changed since the proposal was made (the problem list says so);
-  the person copies or discards instead. An apply is a rebind from outside
-  the editor, so the editor's own undo does not describe it.
-- **Discard** drops the proposal and leaves the buffer untouched.
+- **Accept** splices the replacement over the span (`applied` in
+  `get_proposal`). It is greyed if the document changed since the proposal
+  was made; the person copies or rejects instead. While the source pane is
+  on screen, Ctrl+Z in it takes an accepted replacement back; in Read and
+  Blocks, and for a removal, undo does not describe it.
+- **Reject** drops the proposal and leaves the document untouched
+  (`discarded`).
 - **Copy** puts the proposed text on the clipboard, labelled as model
-  output, and leaves the buffer and its modified marker alone.
+  output, and leaves the question open.
 
-Apply and Discard are the only ways a proposal reaches or leaves the
+Accept and Reject are the only ways a proposal reaches or leaves the
 document; there is no operation that applies one.
 
 ## Send to play
 
-**Send to play** and **Upload to boxer.facts** are the person's gestures on
-the bar, not catalog operations (ADR-0217). Both persist the document as
+**Send to play** and **Upload to boxer.facts** are the person's gestures in
+the File menu, not catalog operations (ADR-0217). Both persist the document as
 `boxer.facts` rows in the markdown ingestor's shape, the `MdDoc` row plus
 its extracted heading, code, link, emphasis, tag and frontmatter items, so
 a sent document queries the same way an ingested vault does. Send to play

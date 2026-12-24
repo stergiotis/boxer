@@ -178,7 +178,7 @@ func Load(nb *Notebook, fsys fs.FS) (ld *Loaded) {
 		}
 		ld.Records[ref.Name] = rec
 	}
-	ld.loadAssets(nb, fsys)
+	ld.loadAssets(nb, fsys, nil)
 	for i := range nb.Cells {
 		c := &nb.Cells[i]
 		if c.Kind != CellKindRecord {
@@ -205,24 +205,35 @@ func Load(nb *Notebook, fsys fs.FS) (ld *Loaded) {
 //
 // [Seal] stores a bound notebook, which [Load] then reads.
 func Bind(nb *Notebook, records map[string]arrow.RecordBatch, fsys fs.FS) (ld *Loaded) {
+	return BindSkipping(nb, records, fsys, nil)
+}
+
+// BindSkipping is [Bind] for a caller that holds some of the notebook's files
+// already, as one that binds the same text again after an edit does: a path
+// skip names is not read, and its asset is empty and no problem.
+func BindSkipping(nb *Notebook, records map[string]arrow.RecordBatch, fsys fs.FS, skip func(path string) bool) (ld *Loaded) {
 	ld = &Loaded{Records: make(map[string]arrow.RecordBatch, len(records)), Bound: true}
 	for name, rec := range records {
 		rec.Retain()
 		ld.Records[name] = rec
 	}
-	ld.loadAssets(nb, fsys)
+	ld.loadAssets(nb, fsys, skip)
 	return ld
 }
 
 // loadAssets reads the notebook's recordings and prose images, in document
 // order: a cell's recording, a prose cell's images.
-func (inst *Loaded) loadAssets(nb *Notebook, fsys fs.FS) {
+func (inst *Loaded) loadAssets(nb *Notebook, fsys fs.FS, skip func(path string) bool) {
 	inst.Assets = make(map[string]Asset)
 	asset := func(cell int, what string, p string) {
 		if _, seen := inst.Assets[p]; seen {
 			return
 		}
 		var a Asset
+		if skip != nil && skip(p) {
+			inst.Assets[p] = a
+			return
+		}
 		if fsys == nil {
 			a.Err = eb.Build().Str("path", p).Errorf("the notebook was given no files")
 		} else {

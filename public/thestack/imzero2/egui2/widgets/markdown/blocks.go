@@ -102,7 +102,8 @@ func (inst *Doc) FrontmatterSpan() (start, stop int, ok bool) {
 // Input.ScopeKey. The caller varies the key per block: a block's embedded
 // widgets take ids in order within that scope, so two blocks under one key
 // would share them. The block renders as if it opened the document (no gap
-// above a heading); the host owns the spacing between blocks. Scroll-to-
+// above a heading); the host owns the spacing between blocks, and one that
+// wants the reader's sets Input.OmitHeadingGaps and [Doc.BlockGaps]. Scroll-to-
 // section counts headings up to the block, so a slug still resolves to the
 // right occurrence. An index out of range draws nothing.
 func RenderBlock(in Input, index int) (res Result) {
@@ -129,6 +130,7 @@ func RenderBlock(in Input, index int) (res Result) {
 			linkHover:      in.LinkHover,
 			actionAccept:   in.CodeActionFilter,
 			actionMask:     in.CodeActionMask,
+			omitGaps:       in.OmitHeadingGaps,
 		}
 		for i := 0; i < index; i++ {
 			if doc.segments[i].kind == segKindHeading {
@@ -143,6 +145,23 @@ func RenderBlock(in Input, index int) (res Result) {
 		res.Links = rc.links
 		res.Tasks = rc.tasks
 	}
+	return
+}
+
+// BlockGaps is the air [Render] sets above and under the block at index
+// beyond the item gap every block pair gets; only a heading has any. A host
+// that draws the blocks one by one, each in a Ui of its own, adds it between
+// them and sets Input.OmitHeadingGaps: inside the block's Ui the gap below
+// would come with an item gap of its own.
+func (inst *Doc) BlockGaps(index int) (above float32, below float32) {
+	if index < 0 || index >= len(inst.segments) || inst.segments[index].kind != segKindHeading {
+		return
+	}
+	level := inst.segments[index].headingLevel
+	if index > 0 {
+		above = headingGap(level)
+	}
+	below = headingGapBelow(level)
 	return
 }
 

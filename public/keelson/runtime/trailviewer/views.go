@@ -48,7 +48,11 @@ type SavedView struct {
 	ToExpr   string    `json:"toExpr,omitempty"`
 	Tz       string    `json:"tz,omitempty"`
 	Filter   []TermArg `json:"filter,omitempty"`
-	Tab      string    `json:"tab,omitempty"`
+	// Tab is the view, Detail the row pane's tab. A view saved before the two
+	// were set apart has one name for both in Tab; a row pane's tab there
+	// means the table.
+	Tab    string `json:"tab,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type savedViewsDoc struct {
@@ -129,7 +133,7 @@ func findView(views []SavedView, name string) (v SavedView, ok bool) {
 // currentView is the window's case, window, filter and tab under name.
 func (inst *App) currentView(name string) (v SavedView) {
 	v = SavedView{Name: name, Case: inst.caseValue.Kind.String(), Value: inst.caseValue.Value, Filter: termArgs(inst.filter),
-		Tab: inst.tab.String(), FromExpr: inst.picker.fromExpr, ToExpr: inst.picker.toExpr, Tz: inst.picker.tzName}
+		Tab: inst.tabs.View.String(), Detail: inst.tabs.Detail.String(), FromExpr: inst.picker.fromExpr, ToExpr: inst.picker.toExpr, Tz: inst.picker.tzName}
 	if inst.window.Last > 0 {
 		v.Last = inst.window.Last.String()
 	} else {
@@ -139,7 +143,7 @@ func (inst *App) currentView(name string) (v SavedView) {
 }
 
 // parsed is the view as the window's state, or why it does not read.
-func (inst SavedView) parsed() (cs Case, w Window, f Filter, t TabE, err error) {
+func (inst SavedView) parsed() (cs Case, w Window, f Filter, t tabPair, err error) {
 	if cs, err = parseCaseArgs(inst.Case, inst.Value); err != nil {
 		return
 	}
@@ -149,11 +153,10 @@ func (inst SavedView) parsed() (cs Case, w Window, f Filter, t TabE, err error) 
 	if f, err = parseTerms(inst.Filter); err != nil {
 		return
 	}
-	t = TabFields
-	if inst.Tab != "" {
-		var ok bool
-		if t, ok = ParseTab(inst.Tab); !ok || !t.availableFor(cs.Kind) {
-			t = TabFields
+	t = defaultTabs
+	for _, name := range []string{inst.Tab, inst.Detail} {
+		if x, ok := ParseTab(name); ok && x.availableFor(cs.Kind) {
+			t = t.with(x)
 		}
 	}
 	return
@@ -169,7 +172,7 @@ func (inst *App) openView(v SavedView) (err error) {
 	inst.applyCase(cs)
 	inst.applyWindow(w)
 	inst.applyFilter(f)
-	inst.applyTab(t)
+	inst.tabs = t
 	if v.FromExpr != "" && v.ToExpr != "" {
 		inst.picker.fromExpr, inst.picker.toExpr = v.FromExpr, v.ToExpr
 		if v.Tz != "" {
@@ -345,9 +348,9 @@ func (inst *viewStore) names() (names []string) {
 func (inst *App) renderViews() {
 	vs := &inst.views
 	for range c.ScrollArea().Vscroll(true).Hscroll(false).AutoShrink(false, false).KeepIter() {
-		c.Label("A saved view keeps the case, the time range, the filter and the tab under a name.").Wrap().Send()
-		for range c.HorizontalTop().KeepIter() {
-			c.TextEdit(inst.ids.PrepareStr("view-name"), vs.name, false).HintText("name").DesiredWidth(150).SendRespVal(&vs.name)
+		c.Label("A saved view keeps the case, the time range, the filter and the tabs under a name.").Wrap().Send()
+		for range c.Horizontal().KeepIter() {
+			c.TextEdit(inst.ids.PrepareStr("view-name"), vs.name, false).HintText("name").AccessibleName("Name of the view to save").DesiredWidth(130).SendRespVal(&vs.name)
 			if c.Button(inst.ids.PrepareStr("view-save"), c.Atoms().Text("Save").Keep()).SendResp().HasPrimaryClicked() {
 				inst.saveViewGesture(vs.name)
 			}
@@ -367,14 +370,14 @@ func (inst *App) renderViews() {
 		for range c.IdScope(inst.ids.PrepareStr("views")) {
 			for i, v := range vs.list {
 				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-					for range c.HorizontalTop().KeepIter() {
+					for range c.Horizontal().KeepIter() {
 						if c.Button(inst.ids.PrepareStr("open"), c.Atoms().Text("Open").Keep()).SendResp().HasPrimaryClicked() {
 							inst.openViewGesture(v.Name)
 						}
 						if c.Button(inst.ids.PrepareStr("delete"), c.Atoms().Text("Delete").Keep()).SendResp().HasPrimaryClicked() {
 							inst.deleteViewGesture(v.Name)
 						}
-						c.Label(fmt.Sprintf("%s — %s %s, %s", v.Name, v.Case, v.Value, viewRange(v))).Truncate().Send()
+						c.Label(fmt.Sprintf("%s: %s %s, %s", v.Name, v.Case, v.Value, viewRange(v))).Truncate().Send()
 					}
 				}
 			}

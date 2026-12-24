@@ -19,16 +19,15 @@ const (
 	phaseEmpty      phaseE = iota // no notebook is open
 	phaseOpening                  // a snapshot is being read from the store
 	phaseUnreadable               // the text is not a notebook
-	phaseReading                  // the stored results are being read and the cells answered
-	phaseSealed                   // the notebook shows what it stores
-	phaseStale                    // a record was edited since collection; what is stored is shown
-	phaseUnsealed                 // a problem, or a cell with no answer
-	phaseCollecting               // the records run and the snapshot is published
-	phaseRunning                  // the records are computed for a live reading (ADR-0380)
-	phaseLive                     // the notebook is shown over records computed when it was run
+	phaseReading                  // the stored results are being read
+	phaseStored                   // what is on screen is what the notebook stores
+	phaseUnstored                 // the text or a result on screen is stored nowhere
+	phaseNeedsRun                 // a query has no current result
+	phaseRunning                  // queries are being computed
+	phaseStoring                  // a snapshot is being written
 )
 
-var allPhases = []phaseE{phaseEmpty, phaseOpening, phaseUnreadable, phaseReading, phaseSealed, phaseStale, phaseUnsealed, phaseCollecting, phaseRunning, phaseLive}
+var allPhases = []phaseE{phaseEmpty, phaseOpening, phaseUnreadable, phaseReading, phaseStored, phaseUnstored, phaseNeedsRun, phaseRunning, phaseStoring}
 
 func (inst phaseE) String() (s string) {
 	switch inst {
@@ -39,32 +38,30 @@ func (inst phaseE) String() (s string) {
 	case phaseUnreadable:
 		return "not a notebook"
 	case phaseReading:
-		return "reading"
-	case phaseSealed:
-		return "sealed"
-	case phaseStale:
-		return "stale"
-	case phaseUnsealed:
-		return "not sealed"
-	case phaseCollecting:
-		return "collecting"
+		return "reading results"
+	case phaseStored:
+		return "stored"
+	case phaseUnstored:
+		return "not stored"
+	case phaseNeedsRun:
+		return "needs running"
 	case phaseRunning:
-		return "running live"
-	case phaseLive:
-		return "live"
+		return "running"
+	case phaseStoring:
+		return "storing"
 	}
 	return "?"
 }
 
 // observePhase derives the phase from what the window holds this frame,
-// with no memory of its own. A running collection outranks an open, and
-// both outrank what the text on screen came to: a failure returns the
-// window to the phase it interrupted.
+// with no memory of its own. A snapshot being written outranks a run, a run
+// an open, and all of them where the text on screen stands: a failure
+// returns the window to the phase it interrupted.
 func (inst *App) observePhase() (ph phaseE) {
 	switch {
 	case inst.collect.job.Running():
-		return phaseCollecting
-	case inst.pane.job.Running():
+		return phaseStoring
+	case inst.cells.runBusy():
 		return phaseRunning
 	case inst.opening != nil:
 		return phaseOpening
@@ -72,18 +69,14 @@ func (inst *App) observePhase() (ph phaseE) {
 		return phaseEmpty
 	case inst.nb == nil:
 		return phaseUnreadable
-	case inst.pane.shown == readingLive:
-		return phaseLive
-	case !inst.checked:
+	case inst.cells.loading:
 		return phaseReading
-	case inst.check.Sealed():
-		return phaseSealed
-	case len(inst.check.Problems) == 0 && len(inst.check.Refused) == 0:
-		// Nothing is wrong but the age of what is stored: collection
-		// cures it.
-		return phaseStale
+	case len(inst.cells.needed) > 0:
+		return phaseNeedsRun
+	case inst.doc.unsaved() || inst.cells.hasRunResults():
+		return phaseUnstored
 	}
-	return phaseUnsealed
+	return phaseStored
 }
 
 // mirrorPhase moves the machine to the observed phase.
@@ -108,56 +101,56 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		StateOrder: allPhases,
 		StateColor: phaseColor,
 	})
-	settled := []phaseE{phaseUnreadable, phaseSealed, phaseStale, phaseUnsealed}
-	m.AddRule(phaseEmpty, phaseOpening, phaseReading, phaseUnreadable).
-		AddRule(phaseOpening, phaseEmpty, phaseReading, phaseUnreadable, phaseSealed, phaseStale, phaseUnsealed).
-		AddRule(phaseReading, phaseSealed, phaseStale, phaseUnsealed, phaseOpening).
-		AddRule(phaseUnreadable, phaseReading, phaseOpening).
-		AddRule(phaseSealed, phaseReading, phaseUnreadable, phaseOpening, phaseCollecting, phaseRunning).
-		AddRule(phaseStale, phaseReading, phaseUnreadable, phaseOpening, phaseCollecting, phaseRunning).
-		AddRule(phaseUnsealed, phaseReading, phaseUnreadable, phaseOpening, phaseCollecting, phaseRunning).
-		AddRule(phaseCollecting, phaseOpening, phaseSealed, phaseStale, phaseUnsealed, phaseReading, phaseLive).
-		AddRule(phaseRunning, phaseLive, phaseSealed, phaseStale, phaseUnsealed, phaseReading, phaseOpening).
-		AddRule(phaseLive, phaseRunning, phaseReading, phaseSealed, phaseStale, phaseUnsealed, phaseOpening, phaseCollecting, phaseUnreadable).
+	// Where a text that is read stands. An edit, a run and a stored snapshot
+	// lead from each of them to any other.
+	settled := []phaseE{phaseStored, phaseUnstored, phaseNeedsRun}
+	m.AddRule(phaseEmpty, append([]phaseE{phaseOpening, phaseReading, phaseUnreadable}, settled...)...).
+		AddRule(phaseOpening, append([]phaseE{phaseEmpty, phaseReading, phaseUnreadable}, settled...)...).
+		AddRule(phaseReading, append([]phaseE{phaseOpening, phaseUnreadable}, settled...)...).
+		AddRule(phaseUnreadable, append([]phaseE{phaseOpening, phaseReading}, settled...)...).
+		AddRule(phaseStored, phaseUnstored, phaseNeedsRun, phaseReading, phaseUnreadable, phaseOpening, phaseRunning, phaseStoring).
+		AddRule(phaseUnstored, phaseStored, phaseNeedsRun, phaseReading, phaseUnreadable, phaseOpening, phaseRunning, phaseStoring).
+		AddRule(phaseNeedsRun, phaseStored, phaseUnstored, phaseReading, phaseUnreadable, phaseOpening, phaseRunning, phaseStoring).
+		AddRule(phaseRunning, append([]phaseE{phaseOpening, phaseReading, phaseUnreadable, phaseStoring}, settled...)...).
+		AddRule(phaseStoring, append([]phaseE{phaseOpening, phaseReading, phaseUnreadable, phaseRunning}, settled...)...).
 		EdgeLabel(phaseEmpty, phaseOpening, "Open from the store…, or a hand-over with a snapshot").
-		EdgeLabel(phaseEmpty, phaseReading, "Open file…, Open committed, Open sample, or a hand-over of a text").
+		EdgeLabel(phaseEmpty, phaseReading, "Open file…, Open committed, a sample, or a hand-over of a text").
+		EdgeLabel(phaseEmpty, phaseUnstored, "New notebook").
 		EdgeLabel(phaseOpening, phaseEmpty, "could not be opened").
 		EdgeLabel(phaseOpening, phaseReading, "the snapshot's text").
-		EdgeLabel(phaseReading, phaseSealed, "nothing owed").
-		EdgeLabel(phaseReading, phaseStale, "a record edited since collection").
-		EdgeLabel(phaseReading, phaseUnsealed, "a problem, or a cell refused").
-		EdgeLabel(phaseCollecting, phaseOpening, "published").
-		EdgeLabel(phaseCollecting, phaseSealed, "not collected").
-		EdgeLabel(phaseCollecting, phaseStale, "not collected").
-		EdgeLabel(phaseCollecting, phaseUnsealed, "not collected")
+		EdgeLabel(phaseReading, phaseStored, "every query has its stored result").
+		EdgeLabel(phaseReading, phaseNeedsRun, "a query has no result, or was edited since it was stored").
+		EdgeLabel(phaseReading, phaseUnstored, "the text differs from what is stored").
+		EdgeLabel(phaseStored, phaseUnstored, "a text or a chart was edited").
+		EdgeLabel(phaseUnreadable, phaseReading, "the source was corrected")
 	for _, ph := range settled {
-		m.EdgeLabel(ph, phaseOpening, "Open from the store…")
-		m.EdgeLabel(phaseOpening, ph, "could not be opened")
+		m.EdgeLabel(ph, phaseOpening, "Open from the store…").
+			EdgeLabel(phaseOpening, ph, "could not be opened").
+			EdgeLabel(ph, phaseRunning, "Run").
+			EdgeLabel(ph, phaseStoring, "Store results").
+			EdgeLabel(ph, phaseReading, "Show stored results, or another notebook")
 	}
-	for _, ph := range []phaseE{phaseSealed, phaseStale, phaseUnsealed} {
-		m.EdgeLabel(ph, phaseReading, "Take the buffer back, or an editor's save").
-			EdgeLabel(ph, phaseCollecting, "Collect and publish").
-			EdgeLabel(ph, phaseRunning, "Run live").
-			EdgeLabel(phaseRunning, ph, "the run did not answer, or was cancelled")
+	for _, ph := range []phaseE{phaseStored, phaseUnstored} {
+		m.EdgeLabel(ph, phaseNeedsRun, "a query was edited or added")
 	}
-	m.EdgeLabel(phaseRunning, phaseLive, "every record answered").
-		EdgeLabel(phaseLive, phaseRunning, "Run again").
-		EdgeLabel(phaseLive, phaseReading, "Show stored, or the text changed").
-		EdgeLabel(phaseLive, phaseCollecting, "Collect and publish").
-		EdgeLabel(phaseLive, phaseOpening, "Open from the store…")
-	m.EdgeLabel(phaseUnreadable, phaseReading, "an editor's save")
+	m.EdgeLabel(phaseRunning, phaseUnstored, "every query answered").
+		EdgeLabel(phaseRunning, phaseNeedsRun, "a query failed, or the run was cancelled").
+		EdgeLabel(phaseStoring, phaseStored, "the snapshot was written").
+		EdgeLabel(phaseStoring, phaseUnstored, "nothing was stored").
+		EdgeLabel(phaseNeedsRun, phaseUnstored, "the query reads as before").
+		EdgeLabel(phaseNeedsRun, phaseStored, "Undo")
 	return
 }
 
 func phaseColor(ph phaseE, _ bool) styletokens.RGBA8 {
 	switch ph {
-	case phaseOpening, phaseReading, phaseCollecting, phaseRunning, phaseLive:
+	case phaseOpening, phaseReading, phaseRunning, phaseStoring:
 		return styletokens.AccentDefault
-	case phaseSealed:
+	case phaseStored:
 		return styletokens.SuccessDefault
-	case phaseStale:
+	case phaseNeedsRun:
 		return styletokens.WarningDefault
-	case phaseUnsealed, phaseUnreadable:
+	case phaseUnreadable:
 		return styletokens.ErrorDefault
 	}
 	return styletokens.NeutralSubtle
@@ -165,13 +158,13 @@ func phaseColor(ph phaseE, _ bool) styletokens.RGBA8 {
 
 func phaseTone(ph phaseE) badge.ToneE {
 	switch ph {
-	case phaseOpening, phaseReading, phaseCollecting, phaseRunning, phaseLive:
+	case phaseOpening, phaseReading, phaseRunning, phaseStoring:
 		return badge.TonePrimary
-	case phaseSealed:
+	case phaseStored:
 		return badge.ToneSuccess
-	case phaseStale:
+	case phaseNeedsRun:
 		return badge.ToneWarning
-	case phaseUnsealed, phaseUnreadable:
+	case phaseUnreadable:
 		return badge.ToneError
 	}
 	return badge.ToneNeutral

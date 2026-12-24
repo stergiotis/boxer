@@ -20,7 +20,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
-	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/playground"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
@@ -488,31 +487,9 @@ const (
 	tipLoadRegions     = "Read a regions document from a file you pick; it replaces the regions of the window."
 )
 
-// renderRegionsHandover draws the buttons that take the regions out of the
-// window, and what the last request came to.
-func (inst *App) renderRegionsHandover() {
-	for range c.Horizontal().KeepIter() {
-		if len(inst.regs) > 0 && inst.button("regions-play", "Send figures to play", tipRegionsHandover, false) {
-			gestureOr(inst, opSendRegionsToPlay, appops.None{}, func() { inst.regionNote = refusalText(inst.handoverRegions()) })
-		}
-		if i := regionIndex(inst.regs, inst.selRegion); i >= 0 && inst.regs[i].r.Shape.Kind() == regions.ShapeKindLine &&
-			inst.button("profile-play", "Send profile to play", tipProfileHandover, false) {
-			id := inst.selRegion
-			gestureOr(inst, opSendProfileToPlay, RegionIdArgs{Id: id}, func() { inst.regionNote = refusalText(inst.handoverProfile(id)) })
-		}
-	}
-	for range c.Horizontal().KeepIter() {
-		if len(inst.regs) > 0 && inst.button("save-regions", "Save regions…", tipSaveRegions, false) {
-			if doc, err := regionsDocument(inst.regs); err != nil {
-				inst.regionNote = refusalText(err)
-			} else {
-				inst.regionNote = refusalText(inst.saveDocument("regions.json", doc, &inst.documentOut))
-			}
-		}
-		if inst.button("load-regions", "Load regions…", tipLoadRegions, false) {
-			inst.regionNote = refusalText(inst.loadRegionsDocument())
-		}
-	}
+// renderRegionOutcomes says what the last request for a handover or a
+// document came to.
+func (inst *App) renderRegionOutcomes() {
 	for _, o := range []*outcome{&inst.regionsOut, &inst.profileOut, &inst.documentOut} {
 		// A failure is the board's record, counted by the fold's badge.
 		busy, note, errText := o.state()
@@ -523,8 +500,5 @@ func (inst *App) renderRegionsHandover() {
 		case errText == "" && note != "":
 			c.Label(note).Send()
 		}
-	}
-	if inst.bus == nil {
-		c.Label("(handovers and files need the app runtime — no bus on this host)").Send()
 	}
 }

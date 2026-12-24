@@ -49,6 +49,8 @@ const (
 	// its own frame; filesMountMinPx is the least it takes in a narrow panel.
 	filesMountSlackPx = float32(8)
 	filesMountMinPx   = float32(80)
+	// filesRefreshPx is what it leaves for the Refresh button beside it.
+	filesRefreshPx = float32(100)
 
 	// filesConnectTimeout bounds the lazy connect and the mount listing.
 	filesConnectTimeout = 15 * time.Second
@@ -56,6 +58,8 @@ const (
 
 const (
 	tipFiles = "Browse the lading snapshot store (boxer fs snapshot) and load a file into the editor. Read-only: the source is a pinned snapshot, so a loaded document is not bound to any file — Save as gives it one."
+
+	tipFilesRefresh = "Read the list of folders and their latest snapshots again."
 
 	tipFilesMount = "Which mount to browse, at its latest snapshot. Names come from the mount policy; unnamed mounts show their id."
 
@@ -84,11 +88,11 @@ type filesState struct {
 	loadFS   fs.FS
 	loadPath string
 	loadRef  snapshotRef
-	// loadHanded marks a handover's load: it replaces the buffer only while
-	// the buffer still holds loadHandedText, the text the launch carried, so
-	// edits made while it ran are kept.
-	loadHanded     bool
-	loadHandedText string
+	// loadBase is the text the load was asked to replace, so edits made
+	// while it ran are kept. loadHanded marks a handover's load, whose base
+	// is the text the launch carried.
+	loadBase   string
+	loadHanded bool
 	// loadLocation is a handover's location, queued again when its text
 	// lands (mdedit_link.go).
 	loadLocation string
@@ -113,10 +117,10 @@ func (inst *App) renderFiles() {
 		// The hint, not a modal: the pane explains itself and the app is
 		// otherwise unaffected.
 		inst.board().Check(sourceStore, cerr, problems.Problem{Code: codeStoreUnreachable, Anchor: anchorFiles,
-			Message: "The snapshot store could not be reached, so the Files view lists nothing. Check CLICKHOUSE_ENDPOINT and press Retry."})
+			Message: "The snapshot store is not available."})
 		inst.renderFilesBadge()
 		renderEmptyState(icons.PhFolderDashed, "No snapshot store",
-			"Set CLICKHOUSE_ENDPOINT to a server with a lading store, and take a snapshot with `boxer fs snapshot <dir> --mount …`.")
+			"This desktop has no store for copies of folders, or it did not answer. Retry asks again. The help (F1) says how one is set up; writing and saving need none.")
 		if c.Button(inst.ids.PrepareStr("files-retry"), c.Atoms().Text("Retry").Keep()).
 			Small().SendResp().HasPrimaryClicked() {
 			f.conn.Invalidate()
@@ -158,15 +162,20 @@ func (inst *App) renderFiles() {
 	inst.board().Clear(sourceMounts)
 	if len(rows) == 0 {
 		renderEmptyState(icons.PhFolderDashed, "No snapshots yet",
-			"Take one with `boxer fs snapshot <dir> --mount …`, or export an artefact from chat.")
+			"A snapshot is a stored copy of a folder. Exporting from a chat makes one; the help (F1) says how to take one of a folder.")
+		inst.renderFilesRefresh()
 		return
 	}
 
-	row := inst.pickMount(rows)
+	var row mountRow
+	for range c.Horizontal().KeepIter() {
+		row = inst.pickMount(rows)
+		inst.renderFilesRefresh()
+	}
 	snap, ok := row.latest()
 	if !ok {
 		renderEmptyState(icons.PhFolderDashed, "No complete snapshot",
-			"The mount has no snapshot that finished writing; one still being written is not listed.")
+			"No snapshot of it has finished writing. One still being written is not listed.")
 		return
 	}
 	fsys, verr := sc.view(row.id, snap.Snap)
@@ -221,6 +230,15 @@ func (inst *App) renderFiles() {
 	}
 }
 
+// renderFilesRefresh is the way to a snapshot taken since the list was read:
+// the lane keeps its first answer until it is invalidated.
+func (inst *App) renderFilesRefresh() {
+	if c.Button(inst.ids.PrepareStr("files-refresh"), c.Atoms().Text("Refresh").Keep()).
+		Small().HoverText(tipFilesRefresh).SendResp().HasPrimaryClicked() {
+		inst.files.mounts.Invalidate()
+	}
+}
+
 // pickMount renders the mount picker and resolves the pinned selection
 // against the current rows: the picked mount when it still exists, else the
 // first.
@@ -242,7 +260,7 @@ func (inst *App) pickMount(rows []mountRow) (row mountRow) {
 		for range c.ComboBox(inst.ids.PrepareStr("files-mount"),
 			c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(row.label()).Keep()).
-			Width(max(inst.sideInnerWidth()-filesMountSlackPx, filesMountMinPx)).Truncate().
+			Width(max(inst.filesInnerWidth()-filesMountSlackPx-filesRefreshPx, filesMountMinPx)).Truncate().
 			KeepIter() {
 			for i := range rows {
 				clicked := c.Button(inst.ids.PrepareStr("fm-"+fmt.Sprintf("%016x", rows[i].id.Value())),
@@ -264,7 +282,7 @@ func (inst *App) pickMount(rows []mountRow) (row mountRow) {
 // same way) and starts the read on a lane. fsys is a Locked view, safe from
 // the lane's goroutine.
 func (inst *App) requestSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, path string) {
-	if !inst.confirmReplace("activate again to discard them") {
+	if !inst.confirmReplace(snapshotLoadKey(ref, path), "activate again to discard them") {
 		return
 	}
 	inst.handedSnap = nil
@@ -279,18 +297,23 @@ func (inst *App) cancelSnapshotLoad() {
 		f.load.Invalidate()
 	}
 	f.loadKey, f.loadLabel, f.loadFS, f.loadPath, f.loadRef = "", "", nil, "", snapshotRef{}
-	f.loadHanded, f.loadHandedText, f.loadLocation = false, "", ""
+	f.loadBase, f.loadHanded, f.loadLocation = "", false, ""
 	inst.handedSnap = nil
+}
+
+// snapshotLoadKey names the load of path from the snapshot ref names.
+func snapshotLoadKey(ref snapshotRef, path string) (key string) {
+	return fmt.Sprintf("%016x@%d:%s", ref.mount.Value(), ref.snap.UnixNano(), path)
 }
 
 // startSnapshotLoad starts the read of path from fsys, the snapshot ref
 // names, on the lane; drainSnapshotLoad lands it as the document called label.
 func (inst *App) startSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, path string) {
 	f := &inst.files
-	f.loadKey = fmt.Sprintf("%016x@%d:%s", ref.mount.Value(), ref.snap.UnixNano(), path)
+	f.loadKey = snapshotLoadKey(ref, path)
 	f.loadLabel = label
 	f.loadFS, f.loadPath, f.loadRef = fsys, path, ref
-	f.loadHanded, f.loadHandedText = false, ""
+	f.loadBase, f.loadHanded = inst.src, false
 	inst.setStatus("loading " + path + "…")
 	// Kick off the load now; the render path polls the result.
 	_, _, _, _ = f.load.Demand(f.loadKey, func(ctx context.Context) (string, error) {
@@ -305,7 +328,7 @@ func (inst *App) startSnapshotLoad(fsys fs.FS, label string, ref snapshotRef, pa
 			return "", eb.Build().Str("path", path).Int64("size", h.Size).Int64("cap", maxSnapshotDocBytes).
 				Errorf("mdedit: file exceeds the editor's size cap")
 		}
-		return string(h.Data), nil
+		return documentText(h.Data)
 	})
 }
 
@@ -324,53 +347,29 @@ func (inst *App) drainSnapshotLoad() {
 	if busy || !done {
 		return
 	}
-	f.load.Invalidate()
-	key := f.loadKey
-	f.loadKey = ""
-	label := f.loadLabel
-	f.loadLabel = ""
-	handed, handedText, location := f.loadHanded, f.loadHandedText, f.loadLocation
-	f.loadHanded, f.loadHandedText, f.loadLocation = false, "", ""
-	if err != nil {
-		if handed {
-			inst.reportHandedSnapshot(err)
-		} else {
-			inst.fail(sourceLoad, problems.Problem{Code: codeLoadFailed, Cause: err,
-				Message: "The file was not loaded from the snapshot; the document on screen is unchanged."})
-		}
-		return
-	}
-	if handed && inst.src != handedText {
+	key, label, base, handed, location := f.loadKey, f.loadLabel, f.loadBase, f.loadHanded, f.loadLocation
+	fsys, ref := f.loadFS, f.loadRef
+	ref.path = f.loadPath
+	inst.cancelSnapshotLoad()
+	switch {
+	case err != nil && handed:
+		inst.reportHandedSnapshot(err)
+	case err != nil:
+		inst.fail(sourceLoad, problems.Problem{Code: codeLoadFailed, Cause: err,
+			Message: "The file was not loaded from the snapshot; the document on screen is unchanged."})
+	case handed && inst.src != base:
 		// Typed into while the read ran: the edits stay, and the images
 		// still come from the snapshot the text was handed with.
-		inst.setSnapshotImages(newSnapshotImages(f.loadFS, f.loadPath, key))
-		ref := f.loadRef
-		ref.path = f.loadPath
+		inst.setSnapshotImages(newSnapshotImages(fsys, ref.path, key))
 		inst.snapRef = &ref
-		f.loadFS, f.loadRef = nil, snapshotRef{}
 		inst.setStatus("kept your edits to the handed-over text; its images come from " + label)
-		return
-	}
-	// The same trio an Open lands, plus ending any follow — the snapshot is
-	// pinned, and the read handle being followed belongs to a different
-	// document now, as the save target does.
-	inst.stopFollow()
-	inst.unbindFile()
-	inst.rebindBuffer(text)
-	inst.saved = text
-	inst.persistedSrc = ""
-	inst.requestCaret(0, 0, false)
-	inst.readName = label
-	inst.readFromSnapshot = true
-	inst.setSnapshotImages(newSnapshotImages(f.loadFS, f.loadPath, key))
-	ref := f.loadRef
-	ref.path = f.loadPath
-	inst.snapRef = &ref
-	f.loadFS, f.loadRef = nil, snapshotRef{}
-	inst.setStatus("loaded " + label)
-	// The handed text may have differed from the snapshot's; the location
-	// refers to the latter, so it is resolved again over it.
-	if handed {
+	case inst.editedSince(base):
+		inst.armDiscard(key, "kept what you typed; "+label+" was not loaded — activate it again to discard your edits")
+	default:
+		inst.replaceDocument(newDocument{text: text, name: label, snapshot: &ref, images: newSnapshotImages(fsys, ref.path, key)})
+		inst.setStatus("loaded " + label)
+		// The handed text may have differed from the snapshot's; the
+		// location refers to the latter, so it is resolved again over it.
 		inst.queueLocation(location)
 	}
 }
@@ -438,5 +437,5 @@ func (inst *App) pollHandedSnapshot() (busy bool) {
 // startHandedLoad reads the handed-over document from fsys, its snapshot.
 func (inst *App) startHandedLoad(fsys fs.FS, h *handedSnapshot) {
 	inst.startSnapshotLoad(fsys, h.name, snapshotRef{mount: h.mount, snap: h.snap}, h.path)
-	inst.files.loadHanded, inst.files.loadHandedText, inst.files.loadLocation = true, h.text, h.location
+	inst.files.loadBase, inst.files.loadHanded, inst.files.loadLocation = h.text, true, h.location
 }

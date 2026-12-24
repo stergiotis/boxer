@@ -183,30 +183,32 @@ const (
 	FuncProcIdUiClipToMaxRect                     FuncProcIdE = FuncProcIdOffset + 175
 	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 176
 	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 177
-	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 178
-	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 179
-	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 180
-	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 181
-	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 182
-	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 183
-	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 184
-	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 185
-	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 186
-	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 187
-	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 188
-	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 189
-	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 190
-	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 191
-	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 192
-	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 193
-	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 194
-	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 195
+	FuncProcIdUiKeepPlace                         FuncProcIdE = FuncProcIdOffset + 178
+	FuncProcIdUiMultiplyOpacity                   FuncProcIdE = FuncProcIdOffset + 179
+	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 180
+	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 181
+	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 182
+	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 183
+	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 184
+	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 185
+	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 186
+	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 187
+	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 188
+	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 189
+	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 190
+	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 191
+	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 192
+	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 193
+	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 194
+	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 195
+	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 196
+	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 197
 )
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x74bfdf0c2c84718f
+const IdlFingerprint uint64 = 0x34d7df20aaf512b0
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -231,6 +233,7 @@ const (
 	AtomsMethodIdSmallRaised        AtomsMethodIdE = 19
 	AtomsMethodIdRaised             AtomsMethodIdE = 20
 	AtomsMethodIdTextStyleName      AtomsMethodIdE = 21
+	AtomsMethodIdShrinkLast         AtomsMethodIdE = 22
 )
 
 const (
@@ -450,14 +453,15 @@ const (
 	FrameMethodIdCaptureKeyEdges     FrameMethodIdE = 16
 	FrameMethodIdHoverCursorPointer  FrameMethodIdE = 17
 	FrameMethodIdEdgeBarLeft         FrameMethodIdE = 18
-	FrameMethodIdPresetGroup         FrameMethodIdE = 19
-	FrameMethodIdPresetWindow        FrameMethodIdE = 20
-	FrameMethodIdPresetPopup         FrameMethodIdE = 21
-	FrameMethodIdPresetMenu          FrameMethodIdE = 22
-	FrameMethodIdPresetCanvas        FrameMethodIdE = 23
-	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 24
-	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 25
-	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 26
+	FrameMethodIdOnLine              FrameMethodIdE = 19
+	FrameMethodIdPresetGroup         FrameMethodIdE = 20
+	FrameMethodIdPresetWindow        FrameMethodIdE = 21
+	FrameMethodIdPresetPopup         FrameMethodIdE = 22
+	FrameMethodIdPresetMenu          FrameMethodIdE = 23
+	FrameMethodIdPresetCanvas        FrameMethodIdE = 24
+	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 25
+	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 26
+	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 27
 )
 
 const (
@@ -617,7 +621,8 @@ const (
 
 	PanelBottomMethodIdResizable   PanelBottomMethodIdE = 1
 	PanelBottomMethodIdDefaultSize PanelBottomMethodIdE = 2
-	PanelBottomMethodIdExactSize   PanelBottomMethodIdE = 3
+	PanelBottomMethodIdMaxSize     PanelBottomMethodIdE = 3
+	PanelBottomMethodIdExactSize   PanelBottomMethodIdE = 4
 )
 
 const (
@@ -625,7 +630,8 @@ const (
 
 	PanelBottomInsideMethodIdResizable   PanelBottomInsideMethodIdE = 1
 	PanelBottomInsideMethodIdDefaultSize PanelBottomInsideMethodIdE = 2
-	PanelBottomInsideMethodIdExactSize   PanelBottomInsideMethodIdE = 3
+	PanelBottomInsideMethodIdMaxSize     PanelBottomInsideMethodIdE = 3
+	PanelBottomInsideMethodIdExactSize   PanelBottomInsideMethodIdE = 4
 )
 
 const (
@@ -633,7 +639,8 @@ const (
 
 	PanelLeftMethodIdResizable   PanelLeftMethodIdE = 1
 	PanelLeftMethodIdDefaultSize PanelLeftMethodIdE = 2
-	PanelLeftMethodIdExactSize   PanelLeftMethodIdE = 3
+	PanelLeftMethodIdMaxSize     PanelLeftMethodIdE = 3
+	PanelLeftMethodIdExactSize   PanelLeftMethodIdE = 4
 )
 
 const (
@@ -641,7 +648,8 @@ const (
 
 	PanelLeftInsideMethodIdResizable   PanelLeftInsideMethodIdE = 1
 	PanelLeftInsideMethodIdDefaultSize PanelLeftInsideMethodIdE = 2
-	PanelLeftInsideMethodIdExactSize   PanelLeftInsideMethodIdE = 3
+	PanelLeftInsideMethodIdMaxSize     PanelLeftInsideMethodIdE = 3
+	PanelLeftInsideMethodIdExactSize   PanelLeftInsideMethodIdE = 4
 )
 
 const (
@@ -649,7 +657,8 @@ const (
 
 	PanelRightMethodIdResizable   PanelRightMethodIdE = 1
 	PanelRightMethodIdDefaultSize PanelRightMethodIdE = 2
-	PanelRightMethodIdExactSize   PanelRightMethodIdE = 3
+	PanelRightMethodIdMaxSize     PanelRightMethodIdE = 3
+	PanelRightMethodIdExactSize   PanelRightMethodIdE = 4
 )
 
 const (
@@ -657,7 +666,8 @@ const (
 
 	PanelRightInsideMethodIdResizable   PanelRightInsideMethodIdE = 1
 	PanelRightInsideMethodIdDefaultSize PanelRightInsideMethodIdE = 2
-	PanelRightInsideMethodIdExactSize   PanelRightInsideMethodIdE = 3
+	PanelRightInsideMethodIdMaxSize     PanelRightInsideMethodIdE = 3
+	PanelRightInsideMethodIdExactSize   PanelRightInsideMethodIdE = 4
 )
 
 const (
@@ -665,7 +675,8 @@ const (
 
 	PanelTopMethodIdResizable   PanelTopMethodIdE = 1
 	PanelTopMethodIdDefaultSize PanelTopMethodIdE = 2
-	PanelTopMethodIdExactSize   PanelTopMethodIdE = 3
+	PanelTopMethodIdMaxSize     PanelTopMethodIdE = 3
+	PanelTopMethodIdExactSize   PanelTopMethodIdE = 4
 )
 
 const (
@@ -673,7 +684,8 @@ const (
 
 	PanelTopInsideMethodIdResizable   PanelTopInsideMethodIdE = 1
 	PanelTopInsideMethodIdDefaultSize PanelTopInsideMethodIdE = 2
-	PanelTopInsideMethodIdExactSize   PanelTopInsideMethodIdE = 3
+	PanelTopInsideMethodIdMaxSize     PanelTopInsideMethodIdE = 3
+	PanelTopInsideMethodIdExactSize   PanelTopInsideMethodIdE = 4
 )
 
 const (
@@ -913,4 +925,5 @@ const (
 	WindowMethodIdOpenBound        WindowMethodIdE = 15
 	WindowMethodIdDragFromTitleBar WindowMethodIdE = 16
 	WindowMethodIdMaximized        WindowMethodIdE = 17
+	WindowMethodIdOfShell          WindowMethodIdE = 18
 )

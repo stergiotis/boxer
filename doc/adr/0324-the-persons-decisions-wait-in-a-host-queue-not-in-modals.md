@@ -332,6 +332,30 @@ remaining stranded in unnotified panels. The host top bar also reflects items
 waiting in the active focused window (`"in active window"` / `"(M in active window)"`)
 and `Jump()` (`F8`) cycles across open cards.
 
+### 2026-12-21 — SD2: an open card outlives its item, and no window covers the control
+
+Two parts of SD2 were not what the code did.
+
+- An open card vanished when its item expired or was withdrawn. It now stays,
+  disabled, headed "No longer waiting", with a sentence that says whether it
+  expired or was settled elsewhere, until the person closes it. A card closes
+  by itself when the person decided the item in host chrome, or when it was
+  settled in the window they are working in.
+- An app window or a card could be dragged over the top panel. The windows
+  the host draws now stay inside the area the shell's panels leave free, and
+  windows drawn inside an app stay in it too.
+
+The grid of levels scrolls inside its height; it had grown past the screen.
+
+### 2026-12-21 — SD2 to SD4, SD6: one card, and what the window in front changes
+
+[ADR-0431](./0431-one-card-at-a-time-by-presence.md) replaces the card per item with one card that shows the
+queue in order; an arrival never takes it from the item shown (SD2, SD3). A
+question whose form is in front of the person opens no card and does not count
+against the flood limit (SD3, SD6). *Acknowledge* is now the card's cross and
+*Shelve* is *Later*; the trail's acts keep their names (SD4). A task's
+suggestions in one window are one item, with the key prefix `agent/suggest/`.
+
 ## References
 
 - [Juggling — one operator, many streams](../adr-background-work/juggling-many-agent-streams.md)

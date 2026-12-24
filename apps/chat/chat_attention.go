@@ -101,10 +101,12 @@ func replyOf(qs []askQuestion, a attention.Answer) (r askReply, ok bool) {
 }
 
 // watchHost posts qs to the host's queue and hands its answer to reply,
-// until ctx ends; it withdraws the question when it returns. The host's
-// refusal is an answer of its own: the model reads why and goes on. A host
-// without the queue leaves the question to the window.
-func watchHost(ctx context.Context, host hostQueueI, qs []askQuestion, via hostAsk, focused func() bool, reply chan<- askReply) {
+// until ctx ends; it withdraws the question when it returns. It posts at once,
+// wherever the person is: the host knows whether the window is in front of
+// them, and opens no card beside the form then (ADR-0431 §SD1, §SD2). The
+// host's refusal is an answer of its own: the model reads why and goes on. A
+// host without the queue leaves the question to the window.
+func watchHost(ctx context.Context, host hostQueueI, qs []askQuestion, via hostAsk, reply chan<- askReply) {
 	send := func(r askReply) {
 		select {
 		case reply <- r:
@@ -113,16 +115,6 @@ func watchHost(ctx context.Context, host hostQueueI, qs []askQuestion, via hostA
 	}
 	t := time.NewTicker(hostPollInterval)
 	defer t.Stop()
-	// One place for a decision: the window's form while the person is in
-	// the window, the queue's card once they are not. A card once posted
-	// stays until it is answered, so it does not come and go with focus.
-	for focused != nil && focused() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
 	key, refused, err := host.post(questionOf(qs, via))
 	switch {
 	case err != nil:
@@ -149,23 +141,12 @@ func watchHost(ctx context.Context, host hostQueueI, qs []askQuestion, via hostA
 	}
 }
 
-// watchHostNotice posts a non-quick notification question to the host's
-// attention queue once the chat window loses focus (Decision D3), so an
-// unfocused artefact proposal or pixel ask still shows in the host queue
-// with an Open button that raises this window. It withdraws the item when
-// ctx ends (once the person decides in the window or the turn cancels).
-func watchHostNotice(ctx context.Context, host hostQueueI, header string, text string, via hostAsk, focused func() bool) {
-	if host == nil || via.kind == "" {
+// watchHostNotice posts a decision only the window can take to the host's
+// queue, whose card raises this window. It withdraws the item when ctx ends:
+// the person decided in the window, or the turn was cancelled.
+func watchHostNotice(ctx context.Context, host hostQueueI, header string, text string, via hostAsk) {
+	if host == nil || via.kind == "" || ctx.Err() != nil {
 		return
-	}
-	t := time.NewTicker(hostPollInterval)
-	defer t.Stop()
-	for focused != nil && focused() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
 	}
 	via.note = true
 	q := questionOf([]askQuestion{{Header: header, Question: text}}, via)
@@ -177,14 +158,29 @@ func watchHostNotice(ctx context.Context, host hostQueueI, header string, text s
 	<-ctx.Done()
 }
 
-// watchUnfocused spawns watchHostNotice when a host attention queue is wired,
+// noticeHost spawns watchHostNotice when a host attention queue is wired,
 // returning a cancel function the caller defers once the person decides.
-func (inst *coordinator) watchUnfocused(ctx context.Context, header string, text string) (stop func()) {
+func (inst *coordinator) noticeHost(ctx context.Context, header string, text string) (stop func()) {
 	if inst == nil || inst.ask.host == nil {
 		return func() {}
 	}
 	nctx, cancel := context.WithCancel(ctx)
 	via := inst.hostAsk(attention.KindQuestion)
-	go watchHostNotice(nctx, inst.ask.host, header, text, via, inst.ask.focused)
+	go watchHostNotice(nctx, inst.ask.host, header, text, via)
 	return cancel
+}
+
+// nameToHost tells the host the conversation's title, so its queue names the
+// conversation on what the window did not post itself, such as a request for a
+// task (ADR-0431 §SD10).
+func (inst *App) nameToHost(conversation string, title string) {
+	if inst.bus == nil {
+		return
+	}
+	bus := inst.bus
+	inst.offFrame(func(context.Context) {
+		if err := attention.Name(inst.ioCtx, bus, conversation, title); err != nil {
+			inst.log.Debug().Err(err).Msg("chat: tell the host the conversation's title")
+		}
+	})
 }

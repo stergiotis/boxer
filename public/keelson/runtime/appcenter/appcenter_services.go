@@ -10,12 +10,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
@@ -66,12 +67,14 @@ const (
 	tableServices  = "services"
 	runServicesSql = "SELECT id, state, denied, pausable, claims, runs, started_by, started_at, stopped_at, stop_reason, last_error, linger_until, paused_since FROM keelson('services') ORDER BY id"
 	runningSvcTag  = "running-services"
-	servicesHeight = 180
 	// startPoll is how often a start's outcome is looked for, and
 	// startWatch for how long; past it the tab's own tick shows it.
 	startPoll       = 50 * time.Millisecond
 	startWatch      = 30 * time.Second
 	windowClaimHead = "window:"
+	// claimBoot and claimAsked are the service host's own claims.
+	claimBoot  = "boot"
+	claimAsked = "asked"
 
 	opStartService  = "start_service"
 	opStopService   = "stop_service"
@@ -167,115 +170,129 @@ func serviceStateText(r *serviceRow) string {
 
 // claimsText names why the service runs; a running service nothing claims
 // says when its idle stop is due.
-func claimsText(r *serviceRow, cx *cellCtx) string {
+func claimsText(r *serviceRow, v *runningView, cx *cellCtx) string {
 	if len(r.claims) > 0 {
-		return strings.Join(r.claims, ", ")
-	}
-	if r.lingerUntil != "" && r.live() {
-		if in := untilOf(r.lingerUntil, cx); in != "" {
-			return "none; stops in " + in
+		words := make([]string, 0, len(r.claims))
+		for _, cl := range r.claims {
+			words = append(words, claimWords(cl, v))
 		}
-		return "none; stopping as idle"
+		return strings.Join(words, ", ")
 	}
-	return "—"
-}
-
-// untilOf is how long until an RFC 3339 instant, to the second; "" when it
-// is past or does not parse.
-func untilOf(at string, cx *cellCtx) string {
-	age := ageOf(at, cx.now)
-	if !strings.HasPrefix(age, "-") {
+	if !r.live() {
 		return ""
 	}
-	return strings.TrimPrefix(age, "-")
+	if in := untilOf(r.lingerUntil, cx.now); in != "" {
+		return "nothing; stops in " + in
+	}
+	return "nothing; stopping"
 }
 
-var serviceColumns = []gridColumn[serviceRow]{
-	{header: "service", width: 180, hover: "the headless app; a click opens its page under Apps",
-		str: func(r *serviceRow, _ *cellCtx) string { return shortApp(r.id) },
-		cell: func(r *serviceRow, _ *cellCtx) recordtable.Cell {
-			cl := textCell(shortApp(r.id))
-			cl.Hover = r.id
-			return cl
-		}},
-	{header: "state", width: 110, hover: "not started, starting, running, paused, stopping, stopped or failed; denied when the host's deny predicate names it",
-		str: func(r *serviceRow, _ *cellCtx) string { return serviceStateText(r) },
-		cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell {
-			text := serviceStateText(r)
-			switch {
-			case r.state == svcFailed:
-				cl := textCell(text)
-				cl.Tone, cl.Toned = color.Hex(styletokens.WarningDefault.AsHex()), true
+// claimWords is one claim as the person reads it.
+func claimWords(claim string, v *runningView) string {
+	switch claim {
+	case claimBoot:
+		return "started with the host"
+	case claimAsked:
+		return "start asked for"
+	}
+	if t, ok := windowClaim(claim, v); ok {
+		return t + " needs it"
+	}
+	return claim
+}
+
+// starterWords is who caused a service's run, as the person reads it.
+func starterWords(by string, v *runningView) string {
+	switch by {
+	case "":
+		return ""
+	case claimBoot:
+		return "the host, at boot"
+	case opwire.WriterPerson:
+		return "a person, from here"
+	}
+	if task, ok := strings.CutPrefix(by, "task:"); ok {
+		return "an agent's task, " + task
+	}
+	if t, ok := windowClaim(by, v); ok {
+		return "the window " + t
+	}
+	return by
+}
+
+// untilOf is how long until an RFC 3339 instant, in words; "" when it is
+// past or does not parse.
+func untilOf(at string, now time.Time) string {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil || !t.After(now) {
+		return ""
+	}
+	return humanfmt.Span(t.Sub(now))
+}
+
+// serviceColumns is what the list shows of a service; the pane of the
+// selected one has the rest.
+func serviceColumns(v *runningView) []gridColumn[serviceRow] {
+	return []gridColumn[serviceRow]{
+		{header: "service", width: 160, hover: "An app without a window, which the host runs in the background",
+			str: func(r *serviceRow, cx *cellCtx) string { return cx.nameOf(r.id) },
+			cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell {
+				cl := textCell(cx.nameOf(r.id))
+				cl.Hover = r.id
 				return cl
-			case r.state == svcPaused && r.pausedSince != "":
-				return textCell(text + " " + ageOf(r.pausedSince, cx.now))
-			case r.state == svcRunning:
-				return textCell(text)
-			}
-			cl := textCell(text)
-			cl.Weak = true
-			return cl
-		}},
-	{header: "claimed by", width: 220, hover: "why it runs: boot, the host's service predicate; asked, a start from here or from a task; window:<key>, an open window that needs it. A running service nothing claims stops after the linger",
-		str:  func(r *serviceRow, _ *cellCtx) string { return strings.Join(r.claims, ", ") },
-		cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell { return textCell(claimsText(r, cx)) }},
-	{header: "started by", width: 130, hover: "who caused the latest run: boot, the host's service predicate; person, a Start from here; task:<id>, an agent's task whose proposal was accepted; window:<key>, a window that needs it",
-		str: func(r *serviceRow, _ *cellCtx) string { return r.startedBy },
-		cell: func(r *serviceRow, _ *cellCtx) recordtable.Cell {
-			if r.startedBy == "" {
-				return weakCell("—")
-			}
-			cl := textCell(r.startedBy)
-			cl.Weak = !r.live()
-			return cl
-		}},
-	{header: "for", width: 80, hover: "how long the latest run has been up, or how long ago it ended",
-		str: func(r *serviceRow, _ *cellCtx) string {
-			if r.live() {
-				return r.startedAt
-			}
-			return r.stoppedAt
-		},
-		cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell {
-			at := r.stoppedAt
-			if r.live() {
-				at = r.startedAt
-			}
-			if at == "" {
-				return weakCell("—")
-			}
-			return recordtable.Cell{Text: ageOf(at, cx.now)}
-		}},
-	{header: "runs", width: 56, hover: "runs this process started; each has its own instance key",
-		num:  func(r *serviceRow, _ *cellCtx) int64 { return int64(r.runs) },
-		cell: func(r *serviceRow, _ *cellCtx) recordtable.Cell { return recordtable.Cell{Text: fmt.Sprint(r.runs)} }},
-	{header: "last stop", width: 260, hover: "why the latest run ended, and its error when it had one",
-		str: func(r *serviceRow, _ *cellCtx) string { return r.stopReason },
-		cell: func(r *serviceRow, _ *cellCtx) recordtable.Cell {
-			switch {
-			case r.stopReason == "" && r.lastError == "":
-				return weakCell("—")
-			case r.lastError == "":
-				return textCell(r.stopReason)
-			}
-			cl := textCell(r.stopReason + ": " + r.lastError)
-			cl.Hover = r.lastError
-			return cl
-		}},
+			}},
+		{header: "state", width: 110, hover: "Not started, starting, running, paused, stopping, stopped or failed; denied when this host is set not to run it",
+			str: func(r *serviceRow, _ *cellCtx) string { return serviceStateText(r) },
+			cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell {
+				cl := textCell(serviceStateText(r))
+				switch {
+				case r.state == svcFailed:
+					cl.Tone, cl.Toned = color.Hex(styletokens.WarningDefault.AsHex()), true
+				case r.state == svcPaused && r.pausedSince != "":
+					cl.Text += " " + ageOf(r.pausedSince, cx.now)
+				case r.state != svcRunning:
+					cl.Weak = true
+				}
+				return cl
+			}},
+		{header: "why it runs", width: 260, hover: "A service runs while something claims it: the host at boot, a start asked for, or an open window that needs it. One that only windows claimed stops shortly after the last of them closes",
+			str: func(r *serviceRow, _ *cellCtx) string { return strings.Join(r.claims, ", ") },
+			cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell {
+				cl := textCell(claimsText(r, v, cx))
+				cl.Hover = cl.Text
+				return cl
+			}},
+		{header: "for", width: 80, hover: "How long the run has been up, or how long ago the last one ended",
+			str: func(r *serviceRow, _ *cellCtx) string {
+				if r.live() {
+					return r.startedAt
+				}
+				return r.stoppedAt
+			},
+			cell: func(r *serviceRow, cx *cellCtx) recordtable.Cell {
+				at := r.stoppedAt
+				if r.live() {
+					at = r.startedAt
+				}
+				if at == "" {
+					return weakCell("")
+				}
+				return recordtable.Cell{Text: ageOf(at, cx.now)}
+			}},
+	}
 }
 
-// serviceMatches says whether the folded filter f is a substring of the
-// service's id, its state as shown, who started it, or one of its claims.
-func serviceMatches(r *serviceRow, f string) bool {
-	if f == "" || containsFold(r.id, f) || containsFold(serviceStateText(r), f) || containsFold(r.startedBy, f) {
+// serviceMatches says whether the filter finds the service by its name or
+// id, its state as shown, who started it, or what claims it.
+func serviceMatches(r *serviceRow, v *runningView, name string, b *search.Battery) bool {
+	if b.IsZero() {
 		return true
 	}
+	texts := []string{name, r.id, serviceStateText(r), r.startedBy}
 	for _, cl := range r.claims {
-		if containsFold(cl, f) {
-			return true
-		}
+		texts = append(texts, cl, claimWords(cl, v))
 	}
-	return false
+	return hits(b, texts...)
 }
 
 // serviceAct is one change of a service in flight, or done and not yet
@@ -295,8 +312,10 @@ type servicesState struct {
 	// keyed call waits on until it has read how it ended.
 	inflight map[string]*serviceAct
 	byCall   map[string]*serviceAct
-	// note is how the person's last change failed; empty when it did not.
-	note string
+	// failed is how the person's last change failed, for the frame to put on
+	// the problem board, and did how it went, for the status row.
+	failed *problems.Problem
+	did    string
 
 	// stopArmed are the services the Stop confirmation holds, and
 	// stopArmedFilter the filter they were shown under.
@@ -352,7 +371,7 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 		}
 		// Nothing to run here: the settle reads the Mount's outcome, and the
 		// tab reads again once there is one.
-		inst.watchStart(h, appId)
+		inst.watchStart(h, appId, call.OnBehalfOf == nil)
 	case opStopService:
 		work = func(ctx context.Context) error { return h.StopService(ctx, appId, serviceStopReason, by) }
 	case opPauseService:
@@ -385,9 +404,6 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 	// A failure of the person's own change is shown on the tab; an agent's
 	// goes back to its task through the call.
 	person := call.OnBehalfOf == nil
-	if person {
-		sv.note = ""
-	}
 	if work == nil {
 		inst.markDirty()
 		return
@@ -401,11 +417,16 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 	ctx := context.WithoutCancel(inst.appCtx)
 	go func() {
 		wErr := work(ctx)
+		name := inst.appName(id)
 		sv.mu.Lock()
 		act.done, act.err = true, wErr
 		delete(sv.inflight, id)
-		if wErr != nil && person {
-			sv.note = serviceVerb(op) + " " + shortApp(id) + " failed: " + wErr.Error()
+		if person {
+			if wErr != nil {
+				sv.failed = serviceProblem(op, id, name, "failed", wErr)
+			} else {
+				sv.did = serviceDone(op) + " " + name
+			}
 		}
 		sv.mu.Unlock()
 		if wErr != nil {
@@ -419,7 +440,7 @@ func (inst *App) serviceCommand(call app.OperationCall, op string, id string) (e
 // watchStart has the tab read again once the run's Mount has returned, so
 // the row does not read "starting" until the next tick. It gives up with
 // the window, or after startWatch for a Mount that does not return.
-func (inst *App) watchStart(h ServicesHostI, id app.AppIdT) {
+func (inst *App) watchStart(h ServicesHostI, id app.AppIdT, person bool) {
 	inst.wg.Add(1)
 	go func() {
 		defer inst.wg.Done()
@@ -434,10 +455,23 @@ func (inst *App) watchStart(h ServicesHostI, id app.AppIdT) {
 			case <-giveUp.C:
 				return
 			case <-tick.C:
-				if state, _, _, _ := h.ServiceState(id); state != svcStarting {
-					inst.markDirty()
-					return
+				state, _, lastError, _ := h.ServiceState(id)
+				if state == svcStarting || state == svcStopping {
+					continue
 				}
+				if person {
+					sv, name := &inst.svc, inst.appName(string(id))
+					sv.mu.Lock()
+					switch state {
+					case svcRunning, svcPaused:
+						sv.did = "Started " + name
+					case svcFailed:
+						sv.failed = serviceProblem(opStartService, string(id), name, "failed", errors.New(lastError))
+					}
+					sv.mu.Unlock()
+				}
+				inst.markDirty()
+				return
 			}
 		}
 	}()
@@ -453,6 +487,39 @@ func serviceVerb(op string) string {
 		return "Pausing"
 	}
 	return "Resuming"
+}
+
+// serviceDone is a change's outcome as the status row reads.
+func serviceDone(op string) string {
+	switch op {
+	case opStopService:
+		return "Stopped"
+	case opPauseService:
+		return "Paused"
+	}
+	return "Resumed"
+}
+
+// serviceProblem is a change of the person's that did not happen.
+func serviceProblem(op string, id string, name string, how string, err error) *problems.Problem {
+	return &problems.Problem{Code: op + "_" + strings.TrimPrefix(how, "was "), Anchor: "services", Cause: err, Values: []problems.Value{{Key: "service", Value: id}},
+		Message: serviceVerb(op) + " " + name + " " + how + "; its row says where it stands."}
+}
+
+// takeServiceOutcome moves the last change's outcome to the problem board
+// and the status row, on the render goroutine.
+func (inst *App) takeServiceOutcome() {
+	sv := &inst.svc
+	sv.mu.Lock()
+	failed, did := sv.failed, sv.did
+	sv.failed, sv.did = nil, ""
+	sv.mu.Unlock()
+	if failed != nil {
+		inst.problems.Report("services", *failed)
+	}
+	if did != "" {
+		inst.say(did)
+	}
 }
 
 // serviceSettled says whether the change a keyed call asked for has ended,
@@ -524,21 +591,21 @@ func registerServiceOps(s *appops.Set[*App, opsSnap]) {
 	}
 	add(opStartService,
 		"start a service of this host — a headless app — or keep it running: it takes the claim 'asked', which holds until the service is stopped; keelson('services') lists the services and their state",
-		"the running tab's Start, over the services its filter shows",
+		"Start service, on the service selected in the running tab",
 		"the call stays running until the service's Mount has returned and fails with the mount error; a service that already runs is applied at once",
 		"refused for a service the host's deny predicate or launch limit excludes")
 	add(opStopService,
 		"stop a service of this host now, through its Unmount, and drop every claim on it, an open window's included; the next claim or start_service starts it again",
-		"the running tab's Stop, over the services its filter shows, after asking",
+		"Stop service, on the service selected in the running tab, after asking",
 		"the call stays running while the service unmounts and drains; a service that does not run is applied at once",
 		"windows that need the service keep running without it")
 	add(opPauseService,
 		"ask a running service to stop its work and keep its state; refused for a service that cannot (keelson('services').pausable)",
-		"the running tab's Pause, over the services its filter shows",
+		"Pause service, on the service selected in the running tab",
 		"a paused service keeps its claims, and a new claim does not resume it; resume_service does")
 	add(opResumeService,
 		"ask a paused service to take its work up again",
-		"the running tab's Resume, over the services its filter shows")
+		"Resume service, on the service selected in the running tab")
 }
 
 // serviceGesture routes the person's button through the catalog, so the
@@ -553,8 +620,9 @@ func (inst *App) serviceGesture(op string, id string) {
 		}
 	}
 	if err := inst.serviceCommand(app.OperationCall{Writer: opwire.WriterPerson}, op, id); err != nil {
+		name := inst.appName(id)
 		inst.svc.mu.Lock()
-		inst.svc.note = serviceVerb(op) + " " + shortApp(id) + " was refused: " + err.Error()
+		inst.svc.failed = serviceProblem(op, id, name, "was refused", err)
 		inst.svc.mu.Unlock()
 	}
 }
@@ -616,53 +684,33 @@ func (inst *App) pruneStopArmed(v *runningView) {
 	}
 }
 
-// armedServiceNames names the services a Stop would end, each with the
-// windows that claim it by title: those windows lose it.
-func armedServiceNames(v *runningView, ids []string) string {
-	names := make([]string, 0, armedNamesShown)
-	for _, id := range ids {
-		if len(names) == armedNamesShown {
-			break
-		}
-		name := shortApp(id)
-		for i := range v.services {
-			if v.services[i].id != id {
-				continue
-			}
-			if wins := claimingWindows(v, v.services[i].claims); len(wins) > 0 {
-				name += " (needed by " + strings.Join(wins, ", ") + ")"
-			}
-		}
-		names = append(names, name)
-	}
-	s := strings.Join(names, ", ")
-	if more := len(ids) - len(names); more > 0 {
-		s += fmt.Sprintf(" and %d more", more)
-	}
-	return s
-}
-
 // claimingWindows are the titles of the open windows among claims.
 func claimingWindows(v *runningView, claims []string) (titles []string) {
 	for _, cl := range claims {
-		rest, ok := strings.CutPrefix(cl, windowClaimHead)
-		if !ok {
-			continue
+		if t, ok := windowClaim(cl, v); ok {
+			titles = append(titles, t)
 		}
-		key, err := strconv.ParseUint(rest, 10, 64)
-		if err != nil {
-			continue
-		}
-		title := "window " + rest
-		for i := range v.rows {
-			if v.rows[i].key == key {
-				title = v.rows[i].title
-				break
-			}
-		}
-		titles = append(titles, title)
 	}
 	return
+}
+
+// windowClaim is the title of the window a claim names; ok is false for a
+// claim that names none.
+func windowClaim(claim string, v *runningView) (title string, ok bool) {
+	rest, ok := strings.CutPrefix(claim, windowClaimHead)
+	if !ok {
+		return "", false
+	}
+	key, err := strconv.ParseUint(rest, 10, 64)
+	if err != nil {
+		return "", false
+	}
+	for i := range v.rows {
+		if v.rows[i].key == key {
+			return v.rows[i].title, true
+		}
+	}
+	return "window " + rest, true
 }
 
 func countOf(n int, one string, many string) string {
@@ -670,87 +718,4 @@ func countOf(n int, one string, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
-}
-
-// renderServices is the panel under the windows: the host's services, and
-// the actions on those the filter shows.
-func (inst *App) renderServices(v *runningView, cx *cellCtx) {
-	g := &inst.running
-	strong("Services")
-	weak("The host's headless apps. A service runs while something claims it: the host's service predicate at boot, " +
-		"a start asked here or by a task, or an open window that needs it. One that only windows claimed stops shortly after the last of them closes.")
-	if h := servicesOf(); h != nil {
-		for range c.HorizontalTop().KeepIter() {
-			inst.renderServiceActions(v)
-		}
-	}
-	inst.svc.mu.Lock()
-	note := inst.svc.note
-	inst.svc.mu.Unlock()
-	if note != "" {
-		weak(note)
-	}
-	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: runningSvcTag, TableTag: runningSvcTag,
-		Record: g.services, Columns: gridColumns(serviceColumns, v.services, cx),
-		Widths: g.widths, Sort: &g.servicesSort, Order: g.servicesShown,
-		NoRowNumbers: true, State: &g.servicesGrid,
-	})
-	inst.gridResult("services", res)
-	g.servicesSort.Apply(res)
-	if res.Clicked >= 0 && res.Clicked < int64(len(v.services)) {
-		inst.selectGesture(v.services[res.Clicked].id)
-	}
-}
-
-// renderServiceActions is Start, Stop, Pause and Resume over the shown
-// services. Stop asks first and names the windows that lose the service;
-// the others are undone by their counterpart and do not ask.
-func (inst *App) renderServiceActions(v *runningView) {
-	sv := &inst.svc
-	if sv.stopArmed != nil {
-		c.Label("Stop " + armedServiceNames(v, sv.stopArmed) + "?").Send()
-		if c.Button(inst.ids.PrepareStr("svc-stop-confirm"), c.Atoms().Text(icons.PhStop+" Stop "+countOf(len(sv.stopArmed), "service", "services")).Keep()).SendResp().HasPrimaryClicked() {
-			ids := sv.stopArmed
-			inst.disarmStop()
-			for _, id := range ids {
-				inst.serviceGesture(opStopService, id)
-			}
-		}
-		if c.Button(inst.ids.PrepareStr("svc-stop-keep"), c.Atoms().Text("Keep running").Keep()).SendResp().HasPrimaryClicked() {
-			inst.disarmStop()
-		}
-		return
-	}
-	start, stop, pause, resume := inst.serviceTargets(v, inst.running.servicesShown)
-	button := func(id string, icon string, verb string, ids []string, hover string, act func()) {
-		for range c.EnabledUi(len(ids) > 0).KeepIter() {
-			for range c.HoverText(hover).KeepIter() {
-				if c.Button(inst.ids.PrepareStr(id), c.Atoms().Text(fmt.Sprintf("%s %s %d shown", icon, verb, len(ids))).Keep()).SendResp().HasPrimaryClicked() {
-					act()
-				}
-			}
-		}
-	}
-	button("svc-start", icons.PhPlay, "Start", start, "Starts every service the filter shows that does not run; each then runs until it is stopped", func() {
-		for _, id := range start {
-			inst.serviceGesture(opStartService, id)
-		}
-	})
-	button("svc-stop", icons.PhStop, "Stop", stop, "Stops every running service the filter shows, after asking; windows that need one go on without it", func() {
-		sv.stopArmed, sv.stopArmedFilter = slices.Clone(stop), inst.runFilter
-	})
-	button("svc-pause", icons.PhPause, "Pause", pause, "Asks every running service the filter shows to stop its work, where it can; it keeps its state", func() {
-		for _, id := range pause {
-			inst.serviceGesture(opPauseService, id)
-		}
-	})
-	if len(resume) == 0 {
-		return
-	}
-	if c.Button(inst.ids.PrepareStr("svc-resume"), c.Atoms().Text(fmt.Sprintf("%s Resume %d shown", icons.PhPlay, len(resume))).Keep()).SendResp().HasPrimaryClicked() {
-		for _, id := range resume {
-			inst.serviceGesture(opResumeService, id)
-		}
-	}
 }

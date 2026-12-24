@@ -31,8 +31,8 @@ a divider has no node to anchor.
 {"do":"note","text":"chat: the dock's column and its dividers"}
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"capture","text":"chat-dock-initial","sidecars":["svg","tree"]}
-{"do":"hover","x":300,"y":543}
-{"do":"drag","x":300,"y":543,"toX":300,"toY":440,"steps":12,"durationMs":500,"settleMs":600,"comment":"the divider above the composer, up"}
+{"do":"hover","x":300,"y":566}
+{"do":"drag","x":300,"y":566,"toX":300,"toY":463,"steps":12,"durationMs":500,"settleMs":600,"comment":"the divider above the composer, up"}
 {"do":"click","contains":"Model:","role":"button","comment":"the bar's words open Settings"}
 {"do":"wait","name":"Ask first","role":"radio_button","comment":"Settings in the column"}
 {"do":"click","name":"View","role":"button","comment":"the window's View menu"}
@@ -40,8 +40,8 @@ a divider has no node to anchor.
 {"do":"wait","name":"Conversations","role":"button","comment":"two views: tabs of one column"}
 {"do":"wait","name":"Close Conversations","role":"button","comment":"a side view closes from its tab"}
 {"do":"capture","text":"chat-dock-two","sidecars":["svg","tree"]}
-{"do":"hover","x":429,"y":400}
-{"do":"drag","x":429,"y":400,"toX":340,"toY":400,"steps":12,"durationMs":500,"settleMs":600,"comment":"the column's divider, left"}
+{"do":"hover","x":429,"y":423}
+{"do":"drag","x":429,"y":423,"toX":340,"toY":423,"steps":12,"durationMs":500,"settleMs":600,"comment":"the column's divider, left"}
 {"do":"capture","text":"chat-dock-dragged","sidecars":["svg","tree"],"settleMs":600}
 {"do":"click","name":"Close Conversations","role":"button","comment":"the tab's own close button; the View menu's check follows"}
 {"do":"click","name":"View","role":"button"}

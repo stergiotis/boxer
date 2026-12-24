@@ -121,18 +121,30 @@ func (p *Plot) emitToolsClipped(tr transform, areaX, areaY, areaW, areaH float32
 		}
 		switch t.kind {
 		case toolDragLineX:
+			if !tr.validX(t.x) {
+				continue
+			}
 			px := tr.pxX(t.x)
 			c.PaintLine(px, areaY, px, areaY+areaH, color.Hex(t.colHex), w).Send()
 		case toolDragLineY:
+			if !tr.validY(t.y) {
+				continue
+			}
 			py := tr.pxY(t.y)
 			c.PaintLine(areaX, py, areaX+areaW, py, color.Hex(t.colHex), w).Send()
 		case toolDragPoint:
+			if !tr.validPoint(t.x, t.y) {
+				continue
+			}
 			r := float32(4.5)
 			if t.active {
 				r = 6.0
 			}
 			c.PaintCircleFilled(tr.pxX(t.x), tr.pxY(t.y), r, color.Hex(t.colHex)).Send()
 		case toolAnnotation:
+			if !tr.validPoint(t.x, t.y) {
+				continue
+			}
 			px, py := tr.pxX(t.x), tr.pxY(t.y)
 			bx, by := px+t.dxPx, py+t.dyPx
 			bw := monoTextWidth(t.text, tickFontSize) + 8
@@ -157,30 +169,36 @@ func (p *Plot) emitToolChrome(tr transform, areaX, areaY, areaW, areaH float32, 
 		t := &p.tools[ti]
 		switch t.kind {
 		case toolDragLineX:
-			if !regions {
+			if !regions || !tr.validX(t.x) {
 				continue
 			}
 			px := tr.pxX(t.x)
 			c.PaintSenseRegion(p.ids.PrepareStr("tool-"+t.key), px-grabPx, areaY, 2*grabPx, areaH).Send()
 		case toolDragLineY:
-			if !regions {
+			if !regions || !tr.validY(t.y) {
 				continue
 			}
 			py := tr.pxY(t.y)
 			c.PaintSenseRegion(p.ids.PrepareStr("tool-"+t.key), areaX, py-grabPx, areaW, 2*grabPx).Send()
 		case toolDragPoint:
-			if !regions {
+			if !regions || !tr.validPoint(t.x, t.y) {
 				continue
 			}
 			px, py := tr.pxX(t.x), tr.pxY(t.y)
 			c.PaintSenseRegion(p.ids.PrepareStr("tool-"+t.key), px-7, py-7, 14, 14).Send()
 		case toolTagX:
+			if !tr.validX(t.x) {
+				continue
+			}
 			px := tr.pxX(t.x)
 			lbl := axisTagText(&p.st.x, p.st.ticksX, t.x)
 			bw := monoTextWidth(lbl, tickFontSize) + 6
 			c.PaintRectFilled(px-bw/2, areaY+areaH+1, px+bw/2, areaY+areaH+tickLen+13, 2.0, color.Hex(t.colHex)).Send()
 			c.PaintText(px, areaY+areaH+tickLen+3, 1, 0, lbl, tickFontSize, color.Hex(contrastText(t.colHex))).Monospace().Send()
 		case toolTagY:
+			if !tr.validY(t.y) {
+				continue
+			}
 			py := tr.pxY(t.y)
 			lbl := axisTagText(&p.st.y, p.st.ticksY, t.y)
 			bw := monoTextWidth(lbl, tickFontSize) + 6

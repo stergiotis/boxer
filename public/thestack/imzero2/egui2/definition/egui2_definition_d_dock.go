@@ -196,13 +196,18 @@ func definitionsDock() []*ir.BuilderFactoryNode {
 				.id(egui::Id::new(area_id))
 				.show_close_buttons(true)
 				.show_leaf_close_all_buttons(false);
+			let mut style = egui_dock::Style::from_egui(dock_ui.style());
+			// The divider is drawn one point wide and grabbed
+			// over nine: the crate's own three are missed by
+			// a hand on a pointer. The rest lies over the
+			// bodies' margins.
+			style.separator.extra_interact_width = 8.0;
 			if any_bare {
-				let mut style = egui_dock::Style::from_egui(dock_ui.style());
 				style.buttons.show_tab_bar_size = 0.0;
 				style.tab.tab_body.hidden_tab_bar_drag_height = Some(0.0);
-				area = area.style(style).hidable_tab_bars(true).tab_context_menus(false);
+				area = area.hidable_tab_bars(true).tab_context_menus(false);
 			}
-			area.show_inside(&mut dock_ui, &mut viewer);
+			area.style(style).show_inside(&mut dock_ui, &mut viewer);
 			viewer.closed
 		}).inner;
 

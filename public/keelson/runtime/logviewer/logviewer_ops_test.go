@@ -3,8 +3,8 @@ package logviewer
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,8 +46,8 @@ func (inst *fakeStore) read(_ context.Context, q Query) (out []Entry, err error)
 		r := e.Row
 		switch {
 		case len(q.Levels) > 0 && !slices.Contains(q.Levels, r.Level),
-			q.App != "" && !strings.Contains(strings.ToLower(string(r.AppId)), strings.ToLower(q.App)),
-			q.Message != "" && !strings.Contains(strings.ToLower(r.Message), strings.ToLower(q.Message)),
+			!everyPatternMatches(q.App, string(r.AppId)),
+			!everyPatternMatches(q.Message, r.Message),
 			q.RunId != "" && e.RunId != q.RunId,
 			q.InstanceKey != 0 && r.InstanceKey != q.InstanceKey,
 			r.Ts.Before(q.Since):
@@ -59,6 +59,10 @@ func (inst *fakeStore) read(_ context.Context, q Query) (out []Entry, err error)
 		}
 	}
 	return
+}
+
+func everyPatternMatches(patterns []string, text string) bool {
+	return !slices.ContainsFunc(patterns, func(p string) bool { return !regexp.MustCompile(p).MatchString(text) })
 }
 
 func (inst *fakeStore) prepend(e Entry) {
@@ -215,8 +219,8 @@ func TestTheCacheRefetchesOnAFilterChangeTheIntervalAndRefresh(t *testing.T) {
 	q, n := store.lastQuery()
 	assert.Equal(t, 2, n)
 	assert.Equal(t, []string{"warn", "error", "fatal", "panic"}, q.Levels)
-	assert.Equal(t, "play", q.App)
-	assert.Equal(t, "refused", q.Message)
+	assert.Equal(t, []string{"(?i)play"}, q.App)
+	assert.Equal(t, []string{"(?i)refused"}, q.Message)
 	assert.Empty(t, q.RunId, "every run")
 	assert.EqualValues(t, 4, q.InstanceKey)
 	require.Len(t, inst.cache.rows, 1)
@@ -679,7 +683,29 @@ func TestBuildQueryListsTheLevelsAtOrAboveTheFloor(t *testing.T) {
 	q = buildQuery(filterState{Level: zerolog.TraceLevel, AllRuns: true}, "r", now, 10)
 	assert.Empty(t, q.Levels)
 	assert.Empty(t, q.RunId)
-	assert.True(t, covers(filterState{Level: zerolog.WarnLevel, AppId: "pl"}, zerolog.ErrorLevel, "play", ""))
-	assert.False(t, covers(filterState{Level: zerolog.WarnLevel}, zerolog.InfoLevel, "", ""))
-	assert.False(t, covers(filterState{Message: "x"}, zerolog.TraceLevel, "", "y"))
+}
+
+// What went wrong is on the window's board while it lasts.
+func TestTheBoardSaysWhatIsWrong(t *testing.T) {
+	store, _ := opsFixture(t)
+	inst := newInstance(manifest)
+	fill(t, inst)
+	inst.publishProblems()
+	found := inst.problems.Snapshot()
+	assert.True(t, found.Empty())
+	store.mu.Lock()
+	store.fail = errors.New("connection refused by ClickHouse")
+	store.mu.Unlock()
+	fill(t, inst)
+	inst.cache.tick(time.Now(), sourceRef.Load(), inst.filterValue())
+	inst.publishProblems()
+	found = inst.problems.Snapshot()
+	require.False(t, found.Empty())
+	store.mu.Lock()
+	store.fail = nil
+	store.mu.Unlock()
+	fill(t, inst)
+	inst.publishProblems()
+	found = inst.problems.Snapshot()
+	assert.True(t, found.Empty(), "gone with the read that works again")
 }

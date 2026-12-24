@@ -37,6 +37,6 @@ Needs a ClickHouse server on the default endpoint holding `boxer.facts`.
 {"do":"wait","valueContains":"⚙ Reading the clusters · get projection in window 2 · done","role":"label"}
 {"do":"wait","valueContains":"⚙ Reading why the clusters · explain clusters in window 2","role":"label"}
 {"do":"wait","valueContains":"⚙ Reading why the clusters · explain clusters in window 2 · done","role":"label"}
-{"do":"wait","valueContains":"cluster(s)","role":"label","settleMs":2000,"comment":"the Projection pane's status line: the run landed"}
+{"do":"wait","valueContains":" noise ·","role":"label","settleMs":2000,"comment":"the Projection pane's status line: the run landed"}
 {"do":"capture","text":"chat-coordinator-projection"}
 ```

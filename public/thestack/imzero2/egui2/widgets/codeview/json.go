@@ -16,11 +16,11 @@ var jsonColors [jsonhighlight.CategoryWhitespace + 1]color.Color
 var jsonSpec highlighterSpec
 
 func init() {
-	defaultColor := internRgb(212, 212, 212) // light gray
-	lightBlue := internRgb(156, 220, 254)    // object keys (matches Go field-name)
-	orange := internRgb(206, 145, 120)       // string values (matches Go string-lit)
-	number := internRgb(181, 206, 168)       // number literals (matches Go number-lit)
-	purple := internRgb(197, 134, 192)       // bool / null (matches Go bool/nil)
+	defaultColor := internPlain()
+	lightBlue := internRgb(156, 220, 254) // object keys (matches Go field-name)
+	orange := internRgb(206, 145, 120)    // string values (matches Go string-lit)
+	number := internRgb(181, 206, 168)    // number literals (matches Go number-lit)
+	purple := internRgb(197, 134, 192)    // bool / null (matches Go bool/nil)
 
 	jsonColors[jsonhighlight.CategoryPlain] = defaultColor
 	jsonColors[jsonhighlight.CategoryPunctuation] = defaultColor

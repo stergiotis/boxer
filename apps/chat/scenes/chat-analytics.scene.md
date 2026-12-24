@@ -44,7 +44,7 @@ used, with one call each.
 {"do":"click","name":"Window","role":"button","nth":0,"comment":"play opened over the chat: lay the two side by side, from the desktop's Window menu, the first of that name"}
 {"do":"click","contains":"Side by side"}
 {"do":"key","text":"Escape","comment":"close the menu"}
-{"do":"click","name":"View","role":"button","comment":"the window's View menu"}
+{"do":"click","name":"View","role":"button","nth":0,"comment":"the chat's View menu; play has one too"}
 {"do":"click","pointer":true,"name":"Analytics","role":"check_box"}
 {"do":"wait","valueContains":"is running","role":"label","comment":"the test grant's task: the surface was read"}
 {"do":"read","valueContains":"granted used","role":"label","pattern":"(?P<used>\\d+) of (?P<granted>\\d+) granted used · (?P<calls>\\d+) calls"}

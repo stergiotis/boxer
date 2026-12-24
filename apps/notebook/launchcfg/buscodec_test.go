@@ -13,7 +13,7 @@ import (
 
 func TestRoundTripAndKindCheck(t *testing.T) {
 	orig := launchcfg.NotebookLaunch{Text: "# Report\n\n```sql\nSELECT 1 AS one\n```\n^one\n", Name: "report.md",
-		Mount: 0x2a, SnapNanos: 1731500000000000000, Path: "reports/report.md"}
+		Mount: 0x2a, SnapNanos: 1731500000000000000, Path: "reports/report.md", History: "gz1:abc"}
 	wire, err := buscodec.Encode(orig)
 	require.NoError(t, err)
 	got, err := buscodec.Decode[launchcfg.NotebookLaunch](wire)
@@ -23,6 +23,7 @@ func TestRoundTripAndKindCheck(t *testing.T) {
 	assert.Equal(t, orig.Mount, got.Mount)
 	assert.Equal(t, orig.SnapNanos, got.SnapNanos)
 	assert.Equal(t, orig.Path, got.Path)
+	assert.Equal(t, orig.History, got.History)
 	assert.NoError(t, kindcheck.Check(launchcfg.Kind, wire))
 
 	bare, err := buscodec.Encode(launchcfg.NotebookLaunch{Text: "x", Name: "n"})

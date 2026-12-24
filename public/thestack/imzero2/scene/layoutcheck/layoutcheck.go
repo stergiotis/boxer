@@ -129,14 +129,29 @@ const (
 	// a pane's edge inside a window, so text cut by an inner pane, a table
 	// column or a dock split is not seen.
 	InvariantCut InvariantE = "cut"
+	// InvariantRow: a control and its neighbour to the right, or a label and
+	// a control, stand in one row but not on one line. Advisory.
+	InvariantRow InvariantE = "row"
+	// InvariantMain: the central panel of a window, or of a pane, was left
+	// with next to none of its height or width by the panels around it.
+	// Advisory.
+	InvariantMain InvariantE = "main"
+	// InvariantMenu: an open menu reaches past an edge of the viewport.
+	// Advisory.
+	InvariantMenu InvariantE = "menu"
 )
 
-var AllInvariants = []InvariantE{InvariantOutside, InvariantOverlap, InvariantHitSize, InvariantClipped, InvariantCut}
+var AllInvariants = []InvariantE{InvariantOutside, InvariantOverlap, InvariantHitSize, InvariantClipped, InvariantCut,
+	InvariantRow, InvariantMain, InvariantMenu}
 
 // Blocking reports whether a finding of this invariant fails a scene. An
 // advisory one is reported beside the result and fails nothing.
 func (inst InvariantE) Blocking() bool {
-	return inst != InvariantOverlap && inst != InvariantCut
+	switch inst {
+	case InvariantOverlap, InvariantCut, InvariantRow, InvariantMain, InvariantMenu:
+		return false
+	}
+	return true
 }
 
 const (
@@ -159,6 +174,9 @@ type Options struct {
 	// ViewportW is the window width in logical points. Zero skips
 	// InvariantOutside against the viewport.
 	ViewportW float32
+	// ViewportH is the window height in logical points. Zero skips the
+	// vertical edges of InvariantMenu.
+	ViewportH float32
 	// MinHit is the minimum width and height. Zero means DefaultMinHit.
 	MinHit float32
 	// Tolerance is how far a node may cross an edge, or two nodes overlap in
@@ -174,6 +192,8 @@ type Finding struct {
 	Other *Node
 	// Detail says by how much, in the finding's own terms.
 	Detail string
+	// Window is the name of the window Node is in, empty for none.
+	Window string
 }
 
 func (inst Finding) String() string {
@@ -221,9 +241,9 @@ func IsTextRole(role string) bool {
 	return textRoles[role]
 }
 
-// Check applies InvariantOutside, InvariantOverlap, InvariantHitSize and
-// InvariantCut to one sidecar's nodes. Findings come in the sidecar's order,
-// outside, hit-size and cut before the overlaps a node takes part in.
+// Check applies every invariant but InvariantClipped to one sidecar's nodes.
+// Findings come in the sidecar's order, outside, hit-size, cut, main and menu
+// first, then the overlaps, then the rows.
 func Check(nodes []Node, opts Options) (findings []Finding) {
 	minHit := opts.MinHit
 	if minHit <= 0 {
@@ -235,6 +255,12 @@ func Check(nodes []Node, opts Options) (findings []Finding) {
 	}
 	parent := parents(nodes)
 	for i, n := range nodes {
+		if carrierclient.IsAreaRole(n.Role) {
+			if f, ok := area(nodes, parent, i, opts, tol); ok {
+				findings = append(findings, f)
+			}
+			continue
+		}
 		if IsTextRole(n.Role) && n.hasBounds() {
 			if f, ok := cut(nodes, parent, i, opts.ViewportW, tol); ok {
 				findings = append(findings, f)
@@ -270,6 +296,16 @@ func Check(nodes []Node, opts Options) (findings []Finding) {
 		a, b := nodes[i], nodes[j]
 		findings = append(findings, Finding{Invariant: InvariantOverlap, Node: a, Other: &b,
 			Detail: pt(min(a.X+a.W, b.X+b.W)-max(a.X, b.X)) + "×" + pt(min(a.Y+a.H, b.Y+b.H)-max(a.Y, b.Y))})
+	}
+	findings = append(findings, rows(nodes, parent)...)
+	index := make(map[uint64]int, len(nodes))
+	for i, n := range nodes {
+		index[n.ID] = i
+	}
+	for i, f := range findings {
+		if w := enclosingWindow(nodes, parent, index[f.Node.ID]); w >= 0 {
+			findings[i].Window = strings.TrimSpace(nodes[w].Name)
+		}
 	}
 	return findings
 }
@@ -344,7 +380,12 @@ func overlappingSiblings(nodes []Node, parent []int, tol float32) iter.Seq2[int,
 			if !IsInteractiveRole(n.Role) || !n.hasBounds() || n.IsDisabled() {
 				continue
 			}
+			// An area between a control and what holds it is no reason to
+			// stop comparing it with the controls beside the area.
 			p := parent[i]
+			for p >= 0 && carrierclient.IsAreaRole(nodes[p].Role) {
+				p = parent[p]
+			}
 			if _, ok := groups[p]; !ok {
 				order = append(order, p)
 			}

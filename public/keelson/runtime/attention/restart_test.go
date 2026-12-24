@@ -146,3 +146,18 @@ func TestReadPendingRestart(t *testing.T) {
 	_, _, err = ReadPendingRestart(path, "gui")
 	assert.Error(t, err)
 }
+
+// The list may still name the host just after it restarted; that entry is
+// done, and a later one is not.
+func TestARestartFromBeforeTheHostStartedIsDone(t *testing.T) {
+	since := t0
+	read := pendingSince(t0.Add(time.Second), func() (PendingRestart, bool, error) { return PendingRestart{Since: since}, true, nil })
+	_, pending, err := read()
+	require.NoError(t, err)
+	assert.False(t, pending)
+
+	since = t0.Add(time.Minute)
+	_, pending, err = read()
+	require.NoError(t, err)
+	assert.True(t, pending)
+}

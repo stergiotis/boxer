@@ -4,7 +4,7 @@ audience: contributor
 status: draft
 scene:
   launch: agentconsole
-  size: 1400x900
+  size: 1440x900
   env:
     BOXER_AGENT_TEST_GRANTS: "true"
 ---
@@ -55,11 +55,11 @@ The text fields are anchored by their accessible names, the demo's note by
 {"do":"click","name":"Call","role":"button","comment":"k3: set_note again; the person changed what the task read"}
 {"do":"wait","valueContains":"k3 · set_note · refused · paused","role":"label","comment":"the dispatcher pauses the task here until its next turn"}
 {"do":"wait","contains":"agent · act · paused","role":"button","comment":"the name of its Window menu says so"}
-{"do":"click","name":"Turn","role":"button","comment":"the coordinator's turn: what others changed, and the pause lifted"}
+{"do":"click","name":"Start a turn","role":"button","comment":"the coordinator's turn: what others changed, and the pause lifted"}
 {"do":"wait","valueContains":"person changed note in window 2","role":"label"}
 {"do":"click","name":"Call","role":"button","comment":"k4: set_note without reading again, still expecting the revision k2 left"}
 {"do":"wait","valueContains":"k4 · set_note · conflict","role":"label","comment":"the queue's re-check: the person's write-back moved the note"}
-{"do":"wait","valueContains":"moved since it was read","role":"label"}
+{"do":"wait","valueContains":"moved since it was read","role":"label","nth":0}
 {"do":"read","name":"Note","role":"multiline_text_input","pattern":"(?P<kept>and the person)","comment":"the person's text stands"}
 {"do":"capture","text":"agentconsole-tie"}
 {"do":"focus","name":"Operation","role":"text_input"}

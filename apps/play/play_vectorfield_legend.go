@@ -186,7 +186,7 @@ func (inst *VectorFieldDriver) renderVectorFieldLegend(has bool, unit string) {
 		}
 		c.PaintCanvas(inst.ids.PrepareStr("vf-legend"), w, vectorFieldLegendH).Send()
 		c.AddSpace(vectorFieldStatusGap)
-		diagWeak(legendWords(has, floorSpeed, fullSpeed, unit))
+		c.LabelAtoms(c.Atoms().BeginRichText(legendWords(has, floorSpeed, fullSpeed, unit)).Small().Weak().End().Keep()).Wrap().Send()
 	}
 }
 

@@ -3,6 +3,7 @@ package mdblocks
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -29,6 +30,11 @@ type Opts struct {
 	LinkHover func(url string) string
 	// HintText is what an empty block shows while nothing is typed.
 	HintText string
+	// Flush draws the blocks as close as a rendered document has them, with
+	// no margin of their own and no affordance to write after the last one:
+	// for a host that swaps a rendered text for the editor in its place,
+	// where whatever the editor adds moves what the person was reading.
+	Flush bool
 }
 
 // Events is what one Render reports.
@@ -90,6 +96,10 @@ type Editor struct {
 	// sealNext says the next write-back lands a gesture — a wrap, a marker
 	// continuation, a soft break — that is an undo entry of its own.
 	sealNext bool
+	// keyBatch says several captured keys are being applied in one frame, so
+	// an insert goes into the source at once instead of through the widget:
+	// the next key acts on it (insert).
+	keyBatch bool
 	// tailAt is where Shift+Enter at the end of a block puts the caret: the
 	// empty line right after it, one past the block's end. While the caret
 	// is there the binding extends over that newline, so the next text
@@ -117,6 +127,14 @@ type Editor struct {
 	// sub is the open sub-editor, when the focused block is a fence, a
 	// table, an image or a callout (subeditors.go).
 	sub subState
+
+	// The open table's cells on screen, its menu and a handle being dragged
+	// (table_grid.go, table_handles.go); openAt is the click that opened a
+	// block, for the block that can tell where in it the click fell.
+	grid   tableGeometry
+	menu   tableMenu
+	drag   tableDrag
+	openAt c.PointerValue
 
 	// The popups over an open text block (popups.go).
 	bubble anchorSeq
@@ -165,6 +183,8 @@ func (e *Editor) SetSource(src string) {
 	e.editing = false
 	e.selMode = false
 	e.hist.clear()
+	e.menu.close()
+	e.drag = tableDrag{}
 	e.pendingInsert = ""
 	e.sealNext = false
 	e.tailOk = false
@@ -191,6 +211,25 @@ func (e *Editor) FocusAt(off int) {
 	e.selMode = false
 	e.pendingFocus = true
 	e.pendingCaretOk = true
+}
+
+// Focused reports whether the open block's text field, or one of the fields
+// of its sub-editor, had the keyboard last frame. A host asks to tell a
+// person who left it from one who did not: Editing stays set until the
+// editor itself closes the block.
+func (e *Editor) Focused() bool {
+	if e.editing && e.sub.kind != subNone {
+		_, ok := e.sub.focusedField()
+		return ok
+	}
+	return e.editing && e.editorId != 0 &&
+		c.CurrentApplicationState.StateManager.GetResponse(widgethandle.Make(e.editorId)).HasFocus()
+}
+
+// Leave ends the editing of the open block, which is drawn rendered from the
+// next Render on, and selects nothing. The text keeps what was typed.
+func (e *Editor) Leave() {
+	e.editing, e.selMode, e.pendingOpenOk = false, false, false
 }
 
 // CanUndo and CanRedo report the history's state.
@@ -321,14 +360,23 @@ func (e *Editor) Render() (ev Events) {
 
 	for range c.IdScope(e.ids.PrepareStr(e.scopeKey)) {
 		if w, _, ok := c.CapturePaneSize(e.ids.ProbeSeq("pane")); ok && w > 0 {
-			e.paneW = w
+			e.paneW = w - e.gutter()
 		}
-		kf := c.Frame(e.ids.PrepareStr("keys")).
-			CaptureKeys(uint64(frameKeyMask)).
-			CaptureKeyChords(uint64(frameChordMask), uint8(keycodes.ModCommand))
-		e.frameId = kf.Id()
-		for range kf.KeepIter() {
-			ev.Links = e.renderBlocks()
+		// The handles of an open table reach past the blocks, to the left and
+		// below. The outer frame's negative margins take that back, so what
+		// the host draws next stays where it is.
+		origin := e.ids.ProbeSeq("blocks")
+		for range c.Frame(e.ids.PrepareStr("reach")).InnerMargin(0).OuterMarginSides(e.gutter()-rowHandleWidth, 0, 0, -e.handlesBelow(origin)).KeepIter() {
+			kf := c.Frame(e.ids.PrepareStr("keys")).
+				InnerMarginSides(rowHandleWidth, 0, 0, 0).
+				CaptureKeys(uint64(frameKeyMask)).
+				CaptureKeyChords(uint64(frameChordMask), uint8(keycodes.ModCommand))
+			e.frameId = kf.Id()
+			for range kf.KeepIter() {
+				ev.Links = e.renderBlocks()
+			}
+			c.CaptureUiRect(origin)
+			e.renderTableHandles(origin)
 		}
 		e.renderPopups()
 	}
@@ -425,15 +473,75 @@ func (e *Editor) applyEditorKeys() {
 	if !e.editing || e.editorId == 0 {
 		return
 	}
-	keys := c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.editorId))
-	// One gesture per frame: the next acts on a moved caret.
-	if len(keys) == 0 {
-		return
+	e.applyKeys(c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.editorId)))
+}
+
+// applyKeys applies the keys the TextEdit captured in one frame, in order.
+// The widget has consumed all of them, so each acts on what the one before it
+// left: the binding is derived again in between, and once a key left the text
+// for a block selection the rest go there. Keys behind one that opened a
+// sub-editor are dropped, its fields having keys of their own.
+func (e *Editor) applyKeys(keys []c.CapturedKey) {
+	e.keyBatch = len(keys) > 1
+	for i, k := range keys {
+		if i > 0 && e.editing {
+			e.deriveBuffer()
+			if e.sub.kind != subNone {
+				break
+			}
+			if e.pendingCaretOk {
+				ch := mdline.ByteToChar(e.buf, e.caret-e.bufStart)
+				e.bufCursor = c.PackCursorRange(ch, ch)
+			}
+			if !e.edgeKeyHolds(k) {
+				continue
+			}
+		}
+		if e.editing {
+			e.applyEditorKey(k)
+		} else {
+			e.applyFrameKey(k)
+		}
 	}
-	k := keys[0]
+	e.keyBatch = false
+}
+
+// edgeKeyHolds reports whether k, captured with the caret where it was before
+// an earlier key of the same frame, still means a gesture where the caret is
+// now. Backspace away from the block's start deletes a character, as the
+// widget would have. An arrow away from the text's ends is let go: which row
+// the caret is on is not known before the widget has laid the text out.
+func (e *Editor) edgeKeyHolds(k c.CapturedKey) (yes bool) {
+	if k.Command() || e.slash.open {
+		return true
+	}
+	switch k.Code {
+	case keycodes.Backspace, keycodes.ArrowUp, keycodes.ArrowDown:
+	default:
+		return true
+	}
+	cb := clampInt(e.caret-e.bufStart, 0, len(e.buf))
+	if edgeKeyMask(cb, len(e.buf), true, c.TextRectsValue{}, false)&keycodes.MaskOf(k.Code) != 0 {
+		return true
+	}
+	if k.Code == keycodes.Backspace {
+		_, n := utf8.DecodeLastRuneInString(e.buf[:cb])
+		e.splice(e.caret-n, e.buf[cb-n:cb], "", e.caret-n, false)
+		e.pendingCaretOk = true
+	}
+	return false
+}
+
+// applyEditorKey runs one captured key in the open text block.
+func (e *Editor) applyEditorKey(k c.CapturedKey) {
 	cb := clampInt(e.caret-e.bufStart, 0, len(e.buf))
 	if e.applySlashKey(k) {
 		return
+	}
+	// The menu belongs to the text as it was; the next frame opens it again
+	// if a slash still stands before the caret.
+	if e.keyBatch && e.slash.open {
+		e.slash.close()
 	}
 	switch {
 	case k.Command():
@@ -453,18 +561,39 @@ func (e *Editor) applyEditorKeys() {
 	}
 }
 
+// insert puts text where the caret is, replacing the selection, as an undo
+// entry of its own. The widget does it, inside its own edit path, unless more
+// keys of this frame are waiting to act on the result.
+func (e *Editor) insert(text string) {
+	if !e.keyBatch {
+		e.pendingInsert = text
+		e.sealNext = true
+		return
+	}
+	start, stop := c.UnpackCursorRange(e.bufCursor)
+	lo, hi := mdline.CharToByte(e.buf, min(start, stop)), mdline.CharToByte(e.buf, max(start, stop))
+	before, after := "", ""
+	if e.bufStart == e.bufStop {
+		before, after = e.gapPadding(e.bufStart)
+	}
+	at := e.bufStart + lo
+	e.splice(at, e.buf[lo:hi], before+text+after, at+len(before)+len(text), true)
+	e.pendingCaretOk = true
+}
+
 // applyFrameKeys consumes the container's captures, which arrive while a
 // block selection holds focus.
 func (e *Editor) applyFrameKeys() {
 	if e.frameId == 0 {
 		return
 	}
-	keys := c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.frameId))
-	// One gesture per frame, as for the editor's keys.
-	if len(keys) == 0 {
-		return
+	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(e.frameId)) {
+		e.applyFrameKey(k)
 	}
-	k := keys[0]
+}
+
+// applyFrameKey runs one key on the block selection.
+func (e *Editor) applyFrameKey(k c.CapturedKey) {
 	switch {
 	case k.Command() && k.Code == keycodes.KeyZ:
 		e.Undo()
@@ -536,8 +665,7 @@ func (e *Editor) applyChord(code keycodes.Code) {
 			return
 		}
 		lo, hi := c.UnpackCursorRange(e.bufCursor)
-		e.pendingInsert = mdline.WrapSnippet(e.buf, mdline.Wraps[name], lo, hi)
-		e.sealNext = true
+		e.insert(mdline.WrapSnippet(e.buf, mdline.Wraps[name], lo, hi))
 	}
 }
 
@@ -552,11 +680,10 @@ func (e *Editor) applyEnter(cb int, shift bool) {
 	case shift, kind == kindCode, kind == kindTable, kind == kindFrontmatter, kind == kindRaw:
 		// A soft break. At the end of a text block the newline would fall
 		// outside the block's range, so the binding is told to keep it.
-		e.pendingInsert = "\n"
-		e.sealNext = true
 		if shift && f >= 0 && cb >= len(e.buf) && kind != kindHeading {
 			e.tailAt, e.tailOk = e.blocks[f].stop+1, true
 		}
+		e.insert("\n")
 	case kind == kindList, kind == kindQuote, kind == kindCallout:
 		e.applyLine(mdline.Enter(e.buf, cb, false))
 	case f < 0:
@@ -593,8 +720,7 @@ func (e *Editor) applyLine(act mdline.Action) {
 		e.splice(e.bufStart, e.buf, act.Next, e.bufStart+act.Caret, true)
 		e.pendingCaretOk = true
 	case act.Insert != "":
-		e.pendingInsert = act.Insert
-		e.sealNext = true
+		e.insert(act.Insert)
 	}
 }
 
@@ -813,6 +939,9 @@ func (e *Editor) deriveBuffer() {
 // trailing affordance to write after the last block.
 func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 	gap := styletokens.PaddingDefault(styletokens.ActiveDensity())
+	if e.opts.Flush {
+		gap = 0
+	}
 	a, b := -1, -1
 	if e.selMode {
 		a, b = e.selRange()
@@ -836,11 +965,22 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		if i > 0 {
 			c.AddSpace(gap)
 		}
+		above, below := float32(0), float32(0)
+		if e.opts.Flush && blk.kind != kindRaw && blk.docIndex >= 0 {
+			// Drawn flush, the blocks stand where the reader has them.
+			above, below = e.doc.BlockGaps(blk.docIndex)
+		}
+		if above > 0 {
+			c.AddSpace(above)
+		}
 		if editing && !inGap && blk.start == edStart && blk.stop == edStop {
 			if e.sub.kind != subNone {
 				e.renderSub(i)
 			} else {
 				e.renderEditor()
+			}
+			if below > 0 {
+				c.AddSpace(below)
 			}
 			drawnEditor = true
 			continue
@@ -850,6 +990,10 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		links = append(links, blockLinks...)
 		if clicked {
 			e.pendingOpen, e.pendingOpenOk = i, true
+			e.openAt = c.CurrentApplicationState.StateManager.GetPointer()
+		}
+		if below > 0 {
+			c.AddSpace(below)
 		}
 	}
 	if editing && !drawnEditor {
@@ -859,10 +1003,28 @@ func (e *Editor) renderBlocks() (links []markdown.LinkClick) {
 		e.renderEditor()
 		drawnEditor = true
 	}
-	if !inGap || edStart < len(e.src) {
+	if (!inGap || edStart < len(e.src)) && (!e.opts.Flush || len(e.blocks) == 0) {
 		e.renderTail(gap, drawnEditor)
 	}
 	return
+}
+
+// gutter is the room the editor takes at its left for an open table's row
+// handle. It is there with no table open, so that opening one moves nothing.
+// Drawn flush there is none, and the handle stands in the host's margin.
+func (e *Editor) gutter() float32 {
+	if e.opts.Flush {
+		return 0
+	}
+	return rowHandleWidth
+}
+
+// blockMargin is the room around a block inside its frame.
+func (e *Editor) blockMargin() float32 {
+	if e.opts.Flush {
+		return 0
+	}
+	return styletokens.PaddingHair(styletokens.ActiveDensity())
 }
 
 // renderBlock draws one unfocused block inside a hit frame and reports a
@@ -874,6 +1036,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 	if selected {
 		fill, strokeW, stroke = selectionFill, 1, selectionStroke
 	}
+	margin := e.blockMargin()
 	var fr c.FrameFluid
 	for range c.IdScope(e.ids.PrepareHighEntropy(blk.key)) {
 		// Focusable, not merely click-sensing: a focusable Frame registers
@@ -883,7 +1046,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 		// TextEdit takes that focus over on the next frame.
 		fr = c.Frame(e.ids.PrepareStr("hit")).
 			Fill(fill).Stroke(strokeW, stroke).
-			InnerMargin(styletokens.PaddingHair(styletokens.ActiveDensity())).OuterMargin(0).
+			InnerMargin(margin).OuterMargin(0).
 			SenseClick().Focusable().HoverCursorPointer()
 		for range fr.KeepIter() {
 			c.UiSetMinWidthAvailable()
@@ -893,7 +1056,7 @@ func (e *Editor) renderBlock(i int, selected bool) (links []markdown.LinkClick, 
 			case blk.docIndex < 0:
 				markdown.RenderFrontmatter(e.doc)
 			default:
-				res := markdown.RenderBlock(markdown.Input{Ids: e.ids, ScopeKey: "block", Doc: e.doc, LinkClaims: e.opts.LinkClaims, LinkHover: e.opts.LinkHover}, blk.docIndex)
+				res := markdown.RenderBlock(markdown.Input{Ids: e.ids, ScopeKey: "block", Doc: e.doc, LinkClaims: e.opts.LinkClaims, LinkHover: e.opts.LinkHover, OmitHeadingGaps: e.opts.Flush}, blk.docIndex)
 				links = res.Links
 				e.pendingTasks = append(e.pendingTasks, res.Tasks...)
 			}
@@ -993,7 +1156,7 @@ func (e *Editor) renderEditor() {
 		ReportCursor().
 		ReportCursorRects().
 		CaptureKeys(uint64(mask)).
-		CaptureTab().
+		CaptureTab().LockFocus(true).
 		CaptureKeyChords(uint64(editorChordMask), uint8(keycodes.ModCommand))
 	if e.hlJobOk {
 		b = b.HighlightJob(e.hlJob)

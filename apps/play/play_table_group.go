@@ -150,8 +150,13 @@ func (inst *PlayApp) renderTableGroupPicker(schema *arrow.Schema, visCols []int)
 	ids := inst.ids
 	gap := styletokens.GapInline(inst.density)
 	c.AddSpace(styletokens.GapPanels(inst.density))
-	for rt := range c.RichTextLabel("Group by") {
-		rt.Weak().Small()
+	add := "Group by"
+	if len(inst.tableGroupSpec) > 0 {
+		// The levels follow their caption; the combo adds one more.
+		for rt := range c.RichTextLabel("Group by") {
+			rt.Weak().Small()
+		}
+		add = "then by"
 	}
 	grouped := make(map[string]bool, len(inst.tableGroupSpec))
 	for i, lvl := range inst.tableGroupSpec {
@@ -186,7 +191,7 @@ func (inst *PlayApp) renderTableGroupPicker(schema *arrow.Schema, visCols []int)
 	}
 	for range c.ComboBox(ids.PrepareStr("table-group-add"),
 		c.WidgetText().Text("").Keep(),
-		c.WidgetText().Text("+ column").Keep()).
+		c.WidgetText().Text(add).Keep()).
 		KeepIter() {
 		for _, col := range visCols {
 			name := schema.Field(col).Name

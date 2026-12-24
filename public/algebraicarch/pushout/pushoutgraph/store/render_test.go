@@ -71,7 +71,7 @@ func TestRender_CycleConflictMarkers(tt *testing.T) {
 	}
 }
 
-func TestRender_ZombieNodeVisible(tt *testing.T) {
+func TestRender_NodeWithDeletedContextVisible(tt *testing.T) {
 	// Delete context but the child node itself should still render.
 	g := New()
 	base := patch.NewPatch("test", "base", nil, []patch.Change{
@@ -98,7 +98,7 @@ func TestRender_ZombieNodeVisible(tt *testing.T) {
 
 	rendered := string(g.Render())
 	if !strings.Contains(rendered, "X\n") {
-		tt.Fatalf("zombie-context node X should still render, got %q", rendered)
+		tt.Fatalf("node X with deleted context should still render, got %q", rendered)
 	}
 }
 
@@ -127,8 +127,8 @@ func TestRenderLines_Empty(tt *testing.T) {
 	}
 }
 
-// Render of a deep conflict pushoutgraph exercises the iterative renderDFS at
-// depth that would have blown the stack with the recursive version. Each
+// Render of a deep conflict pushoutgraph exercises the renderer at
+// a length that recursion per line would not survive. Each
 // level i owns three distinct NodeID indices (3i, 3i+1, 3i+2) for left,
 // right, and the merge anchor — distinct namespaces avoid any collision.
 func TestRender_DeepConflictNoStackOverflow(tt *testing.T) {

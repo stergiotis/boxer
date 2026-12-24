@@ -23,12 +23,13 @@ the time axis with its **›** button and waits for the selection to be shown
 and the region measured again, switches to three bands as red, green and
 blue, and hovers the image to read the readout's frame coordinates. The
 image is painted and has no node in the tree, so the hover is the one step
-aimed by coordinates: the middle of the image as this window size lays it
-out.
+aimed by coordinates: a point well inside the image at this window size, so
+a row that is a little taller in one theme does not move the image off it.
 
 ```jsonl trace
 {"do":"note","text":"--- the stack opens on its first time and first band, placed ---"}
 {"do":"wait","valueContains":"day 0 · 0 d · 1 of 3","role":"label","settleMs":1500}
+{"do":"click","name":"Details"}
 {"do":"wait","valueContains":"placed in EPSG:32632","role":"label"}
 {"do":"read","valueContains":"placed in EPSG:32632","role":"label","pattern":"pixel (?P<px>[0-9.]+) × [0-9.]+ m"}
 {"do":"expect","of":"px","is":"10"}
@@ -38,16 +39,16 @@ out.
 {"do":"note","text":"--- the time steps on; the selection is taken and the region measured again ---"}
 {"do":"click","name":"›","role":"button","nth":0,"settleMs":1200}
 {"do":"wait","valueContains":"day 16 · 16 d · 2 of 3","role":"label"}
-{"do":"wait","valueContains":"time day 16 · band B2","role":"label","comment":"the phase line names the selection shown"}
+{"do":"wait","valueContains":"time day 16 · band B2","role":"label","nth":0,"comment":"the status row and the details name the selection shown"}
 {"do":"wait","valueContains":"Region: columns 60–99, rows 20–59","role":"label","comment":"the marked region is kept"}
 
 {"do":"note","text":"--- three bands, as red, green and blue ---"}
 {"do":"click","name":"Three bands","role":"button","settleMs":1200}
-{"do":"wait","valueContains":"bands B2, B3, B4 as red, green, blue","role":"label"}
+{"do":"wait","valueContains":"bands B2, B3, B4 as red, green, blue","role":"label","nth":0}
 {"do":"capture","text":"imagescope-stack-three"}
 
 {"do":"note","text":"--- the readout gives the pointer in the frame ---"}
-{"do":"hover","x":550,"y":560,"settleMs":800}
+{"do":"hover","x":400,"y":640,"settleMs":800}
 {"do":"read","valueContains":"EPSG:32632)","role":"label","pattern":"E (?P<e>[0-9.]+) m  N (?P<n>[0-9.]+) m"}
 {"do":"expect","of":"e","min":500000,"max":501600}
 {"do":"expect","of":"n","min":5198800,"max":5200000}

@@ -85,7 +85,7 @@ func (inst *segment) render(rc *renderCtx) {
 		// scroll to. [c.AddSpace] takes no widget id, so this does not
 		// disturb the id-derivation order (EXPLANATION.md) and needs no
 		// consumer scope-key bump.
-		if !atDocStart {
+		if !atDocStart && !rc.omitGaps {
 			c.AddSpace(headingGap(inst.headingLevel))
 		}
 		// Scroll-to-section dispatch: scrollToSlug is consumed when it
@@ -109,7 +109,9 @@ func (inst *segment) render(rc *renderCtx) {
 		}
 		rc.headingIdx++
 		renderRuns(inst.runs, rc)
-		c.AddSpace(headingGapBelow(inst.headingLevel))
+		if !rc.omitGaps {
+			c.AddSpace(headingGapBelow(inst.headingLevel))
+		}
 	case segKindParagraph:
 		renderRuns(inst.runs, rc)
 	case segKindCodeBlock:
@@ -144,6 +146,10 @@ func (inst *segment) render(rc *renderCtx) {
 		renderCallout(inst, rc)
 	case segKindTable:
 		renderTable(inst, rc)
+		// The last row's stripe reaches into the gap to the next block.
+		if !rc.omitGaps {
+			c.AddSpace(TableRowGap())
+		}
 	case segKindFootnotes:
 		// The definitions after a rule, as goldmark's HTML sets them apart.
 		// Separator and the list's layout containers take no widget id, so
@@ -401,15 +407,7 @@ func renderTable(s *segment, rc *renderCtx) {
 // alignment becomes the cell's cross alignment. The grid lays out every
 // row each frame, which is why tableFlows bounds the rows this path takes.
 func renderTableGrid(s *segment, rc *renderCtx, seq uint64, cols, rows int) {
-	colCap := tableColumnCap(cols)
-	widths := make([]float32, cols)
-	for i := range widths {
-		var runes uint32
-		if i < len(s.tableColRunes) {
-			runes = s.tableColRunes[i]
-		}
-		widths[i] = tableColumnWidth(runes, colCap)
-	}
+	widths := tableWidths(s.tableColRunes, cols)
 	align := func(i int) (a east.Alignment) {
 		if i < len(s.tableAligns) {
 			a = s.tableAligns[i]
@@ -420,7 +418,7 @@ func renderTableGrid(s *segment, rc *renderCtx, seq uint64, cols, rows int) {
 	// between them, so the header's band is one surface across the row
 	// as `th` is in the stylesheets; the row gap stays, and the stripes
 	// span it.
-	c.UiSetItemSpacing(0, styletokens.GapInline(styletokens.ActiveDensity()))
+	c.UiSetItemSpacing(0, TableRowGap())
 	for range c.Grid(rc.ids.PrepareSeq(seq)).NumColumns(uint32(cols)).Striped(true).KeepIter() {
 		if len(s.tableHeader) > 0 {
 			for i, h := range s.tableHeader {
@@ -442,10 +440,8 @@ func renderTableGrid(s *segment, rc *renderCtx, seq uint64, cols, rows int) {
 // there. Bounding the scope shrinks only its maximum, so a short cell
 // stays as narrow as its text and the column does not grow to the bound.
 func renderTableCell(text string, width float32, a east.Alignment, header bool, rc *renderCtx) {
-	d := styletokens.ActiveDensity()
-	frame := c.Frame(rc.ids.PrepareSeq(rc.idSeq)).
-		InnerMarginSides(styletokens.PaddingDefault(d), styletokens.PaddingDefault(d),
-			styletokens.PaddingInner(d), styletokens.PaddingInner(d))
+	x, y := TableCellPadding()
+	frame := c.Frame(rc.ids.PrepareSeq(rc.idSeq)).InnerMarginSides(x, x, y, y)
 	rc.idSeq++
 	if header {
 		frame = frame.Fill(tableHeaderBg)
@@ -458,6 +454,11 @@ func renderTableCell(text string, width float32, a east.Alignment, header bool, 
 // renderTableCellText lays the cell's text out at the column's width and
 // alignment, a header in the bold face.
 func renderTableCellText(text string, width float32, a east.Alignment, header bool) {
+	tableCellScope(width, a, func() { tableCellLabel(text, header) })
+}
+
+// tableCellScope is the scope a cell's content is laid out in.
+func tableCellScope(width float32, a east.Alignment, body func()) {
 	layout := c.UiWithLayout().MainDirTopDown()
 	switch a {
 	case east.AlignCenter:
@@ -467,16 +468,24 @@ func renderTableCellText(text string, width float32, a east.Alignment, header bo
 	default:
 		layout = layout.CrossAlignMin()
 	}
+	// Bounded before the aligned scope opens as well as in it: a grid offers
+	// its last column all the room that is left, and a right-aligned or
+	// centred scope places its text by the room it is offered.
+	c.UiSetMaxWidth(width)
 	for range layout.KeepIter() {
 		// Min and max at the column's width, so a cell's frame — and the
 		// header's band — spans the column rather than the text in it.
 		c.UiSetMinWidth(width)
 		c.UiSetMaxWidth(width)
-		if header {
-			c.LabelAtoms(c.Atoms().BeginRichText(text).Strong().Bold().End().Keep()).Wrap().Send()
-		} else {
-			c.Label(text).Wrap().Send()
-		}
+		body()
+	}
+}
+
+func tableCellLabel(text string, header bool) {
+	if header {
+		c.LabelAtoms(c.Atoms().BeginRichText(text).Strong().Bold().End().Keep()).Wrap().Send()
+	} else {
+		c.Label(text).Wrap().Send()
 	}
 }
 

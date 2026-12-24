@@ -17,6 +17,6 @@ local time with the date in a row below, and the readout names the instant.
 ```jsonl trace
 {"do":"wait","name":"Freeze","role":"button"}
 {"do":"sleep","settleMs":6000}
-{"do":"hover","x":400,"y":450}
+{"do":"hover","x":400,"y":473}
 {"do":"capture","text":"imzrt-history"}
 ```

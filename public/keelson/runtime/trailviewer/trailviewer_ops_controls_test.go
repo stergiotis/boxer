@@ -145,7 +145,7 @@ func TestTheControlsRouteThroughTheirCommands(t *testing.T) {
 	person(resTab)
 	assert.Equal(t, Case{Kind: CaseApp, Value: "apps/a"}, inst.caseValue)
 	assert.Equal(t, Window{Last: 2 * time.Hour}, inst.window)
-	assert.Equal(t, TabContext, inst.tab)
+	assert.Equal(t, TabContext, inst.tabs.Detail)
 
 	w.frame(func() { w.inst.saveViewGesture("new") })
 	person(resViews)
@@ -431,13 +431,13 @@ func TestSavedViewCommands(t *testing.T) {
 	require.NoError(t, command(t, inst, opSetCase, SetCaseArgs{Case: "all"}))
 	require.NoError(t, command(t, inst, opSetRange, RangeArgs{Last: "5m"}))
 	require.NoError(t, command(t, inst, opSetFilter, SetFilterArgs{}))
-	assert.Equal(t, TabFields, inst.tab, "the tree tab left with the task case")
+	assert.Equal(t, TabTable, inst.tabs.View, "the tree tab left with the task case")
 	for range 2 {
 		require.NoError(t, command(t, inst, opOpenView, ViewNameArgs{Name: "my task"}))
 		assert.Equal(t, Case{Kind: CaseTask, Value: "task-1"}, inst.caseValue)
 		assert.Equal(t, Window{Last: 6 * time.Hour}, inst.window)
 		assert.Equal(t, "kind = agentAction", inst.filter.String())
-		assert.Equal(t, TabTree, inst.tab)
+		assert.Equal(t, TabTree, inst.tabs.View)
 	}
 
 	require.NoError(t, command(t, inst, opDeleteView, ViewNameArgs{Name: "my task"}))

@@ -27,7 +27,8 @@ import (
 // applies is either a snippet spliced at the caret (insertAtCursor, inside
 // the widget's own edit path) or, for the two gestures that rewrite a line
 // start, a buffer rebind with the caret moved along — the standing trade
-// ADR-0178 M3 records: a rebind is outside egui's undo.
+// ADR-0178 M3 records: a rebind is outside egui's undo. Several keys of one
+// frame land together as one of the two.
 
 // editorKeyMask is what the source editor captures plainly.
 var editorKeyMask = keycodes.MaskOf(keycodes.Enter)
@@ -59,61 +60,63 @@ func (inst *App) applyEditorKeys() {
 	if inst.editorFieldId == 0 {
 		return
 	}
-	keys := c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(inst.editorFieldId))
+	inst.applyKeys(c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(inst.editorFieldId)))
+}
+
+// applyKeys applies the keys captured in one frame, in order. The widget has
+// consumed all of them, so none may be left out; each acts on the text and
+// caret the one before it left. The outcome lands once: as a snippet when the
+// keys only inserted — every insert goes where the last one ended, so they
+// join up — and as a rebind when one of them rewrote a line.
+func (inst *App) applyKeys(keys []c.CapturedKey) {
 	if len(keys) == 0 {
 		return
 	}
-	caret, _ := c.UnpackCursorRange(inst.cursor)
-	caretByte := mdline.CharToByte(inst.src, caret)
-	// One gesture per frame: a second key in the same batch would act on a
-	// caret the first one has already moved. Key repeat delivers the rest on
-	// the frames that follow.
-	k := keys[0]
+	src := inst.src
+	selStart, selEnd := c.UnpackCursorRange(inst.cursor)
+	caret, anchor := mdline.CharToByte(src, selStart), mdline.CharToByte(src, selEnd)
+	inserted, rewritten := "", false
+	for _, k := range keys {
+		act := keyAction(src, caret, anchor, k)
+		switch {
+		case act.Rebind:
+			src, caret, rewritten = act.Next, act.Caret, true
+		case act.Insert != "":
+			lo, hi := min(caret, anchor), max(caret, anchor)
+			src, caret = src[:lo]+act.Insert+src[hi:], lo+len(act.Insert)
+			inserted += act.Insert
+		default:
+			continue
+		}
+		anchor = caret
+	}
+	switch {
+	case rewritten:
+		if inst.rebindBuffer(src) {
+			inst.requestCaret(caret, caret, true)
+		}
+	case inserted != "":
+		inst.pendingInsert = inserted
+	}
+}
+
+// keyAction is what one captured key does to src with the caret at caret and
+// the selection's other end at anchor, in bytes: a line gesture (mdline), or
+// a formatting chord, which does exactly what its bar button would.
+func keyAction(src string, caret, anchor int, k c.CapturedKey) (act mdline.Action) {
 	switch {
 	case k.Code == keycodes.Enter:
-		inst.applyEnter(caretByte, k.Shift())
+		return mdline.Enter(src, caret, k.Shift())
 	case k.Code == keycodes.Tab:
-		inst.applyTab(caretByte, k.Shift())
-	case k.Command():
-		if key, ok := editorChords[k.Code]; ok {
-			inst.applyChord(key)
-		} else if level, ok := headingChords[k.Code]; ok {
-			inst.applyLineAction(mdline.SetHeading(inst.src, caretByte, level))
-		}
+		return mdline.Tab(src, caret, k.Shift())
+	case !k.Command():
+		return
 	}
-}
-
-// applyEnter is the Enter gesture at a caret, in bytes (mdline.Enter).
-func (inst *App) applyEnter(caretByte int, shift bool) {
-	inst.applyLineAction(mdline.Enter(inst.src, caretByte, shift))
-}
-
-// applyTab is the Tab gesture at a caret, in bytes (mdline.Tab).
-func (inst *App) applyTab(caretByte int, shift bool) {
-	inst.applyLineAction(mdline.Tab(inst.src, caretByte, shift))
-}
-
-// applyLineAction lands a line gesture: a snippet goes to the widget as
-// insertAtCursor, a rewrite is a rebind with the caret moved along.
-func (inst *App) applyLineAction(act mdline.Action) {
-	switch {
-	case act.Rebind:
-		if inst.rebindBuffer(act.Next) {
-			inst.requestCaret(act.Caret, act.Caret, true)
-		}
-	case act.Insert != "":
-		inst.pendingInsert = act.Insert
+	if level, ok := headingChords[k.Code]; ok {
+		return mdline.SetHeading(src, caret, level)
 	}
-}
-
-// applyChord runs one formatting action from the keyboard, exactly as its bar
-// button would.
-func (inst *App) applyChord(key string) {
-	for _, act := range formatActions {
-		if act.key == key {
-			selStart, selEnd := c.UnpackCursorRange(inst.cursor)
-			inst.pendingInsert = formatSnippet(inst.src, act, selStart, selEnd)
-			return
-		}
+	if name, ok := editorChords[k.Code]; ok {
+		act.Insert = mdline.WrapSnippet(src, mdline.Wraps[name], mdline.ByteToChar(src, caret), mdline.ByteToChar(src, anchor))
 	}
+	return
 }

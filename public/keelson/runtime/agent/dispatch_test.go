@@ -62,6 +62,12 @@ var docOps = func() *appops.Set[*doc, docSnap] {
 			d.text = in.Text
 			return appops.None{}, nil
 		})
+	appops.Command(s, app.OperationSpec{Name: "append_text", Version: 1, Summary: "add to the text", AnyRevision: true,
+		Effect: app.OperationEffectDocument, Writes: []string{"text"}, Agents: true},
+		func(d *doc, call app.OperationCall, in setTextArgs) (appops.None, error) {
+			d.text += in.Text
+			return appops.None{}, nil
+		})
 	appops.Command(s, app.OperationSpec{Name: "use_ref", Version: 1, Summary: "take a result by reference",
 		Effect: app.OperationEffectDocument, Writes: []string{"text"}, Refs: []string{"source"}, Agents: true},
 		func(d *doc, call app.OperationCall, in useRefArgs) (appops.None, error) {

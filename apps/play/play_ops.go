@@ -218,7 +218,7 @@ type ShowPaneArgs struct {
 // PaneState is one pane as list_panes reports it.
 type PaneState struct {
 	Pane  string `desc:"the pane id, as show_pane and bind_pane take it"`
-	Title string `desc:"its title on the dock strip"`
+	Title string `desc:"its title on the tab and in the Views list"`
 	// Panel says the pane draws a result; the others are tools.
 	Panel bool `desc:"true when the pane draws a result and can be bound to a node"`
 	// Node is the split node feeding the pane when it is not the active
@@ -233,6 +233,8 @@ type PaneState struct {
 	Draws PaneDrawE `desc:"whether the pane can draw what it is fed: unknown before anything has landed, yes, or no (Reason says why)"`
 	// Raised is the pane play last brought to the front.
 	Raised bool `desc:"whether the pane is the one play last raised"`
+	// Open says the pane has a tab; a closed one draws nothing.
+	Open bool `desc:"whether the pane has a tab; show_pane opens a closed one"`
 	// Publishes is every signal the pane writes when the person uses it,
 	// whether or not the buffer reads it yet.
 	Publishes []string `desc:"every signal the pane publishes when used; Writes is the part the buffer reads"`
@@ -254,7 +256,7 @@ type PaneState struct {
 
 // PanesState is list_panes' result.
 type PanesState struct {
-	Panes []PaneState `desc:"the panes in dock-strip order"`
+	Panes []PaneState `desc:"the panes, in a fixed order"`
 	// Nodes are what bind_pane accepts.
 	Nodes []string `desc:"the split nodes of the buffer: its top-level CTEs and the statement"`
 }
@@ -291,6 +293,10 @@ type opsSnap struct {
 	// main result (play_ops_check.go).
 	results opsResults
 	check   checkSnap
+	// formats is the declared formats by pane, unformatted the panels that
+	// declare none (play_ops_pane_format.go).
+	formats     map[string]*paneFormat
+	unformatted []string
 	// runSql is the text a run would ship (runBuffer): the buffer, or the
 	// caret's statement of a multi-statement buffer with the prelude. The
 	// statement reads that take an optional sql default to it.
@@ -479,8 +485,8 @@ var playOps = func() (s *appops.Set[*PlayLauncher, opsSnap]) {
 			p.markAgent(call.OnBehalfOf)
 			return appops.None{}, nil
 		})
-	appops.Command(s, app.OperationSpec{Name: opShowPane, Version: 1, Summary: "raise a pane",
-		Effect: app.OperationEffectView, Writes: []string{opsResPanes}, Agents: true, Gesture: "clicking the pane's tab",
+	appops.Command(s, app.OperationSpec{Name: opShowPane, Version: 1, Summary: "open a pane if it is closed, and raise it",
+		Effect: app.OperationEffectView, Writes: []string{opsResPanes}, Agents: true, Gesture: "clicking the pane's tab, or its entry in the Views list",
 		Rebuild: app.OperationRebuildRefold, Fork: app.OperationForkPerInstance},
 		func(inst *PlayLauncher, call app.OperationCall, in ShowPaneArgs) (appops.None, error) {
 			if inst.inner == nil {
@@ -516,6 +522,7 @@ var playOps = func() (s *appops.Set[*PlayLauncher, opsSnap]) {
 	addRunOps(s)
 	addQueryOp(s)
 	addLinkStageOp(s)
+	addPaneFormatOp(s)
 	addReferenceOps(s)
 	addSchemaOps(s)
 	addCheckOp(s)
@@ -709,6 +716,7 @@ func snapshotPlay(inst *PlayLauncher) (sn opsSnap) {
 		sn.panes.Panes = append(sn.panes.Panes, ps)
 	}
 	sn.results = snapshotResults(p)
+	sn.formats, sn.unformatted = snapshotFormats(p)
 	sn.check = snapshotCheck(p)
 	for _, n := range p.currentSplit.Nodes {
 		sn.panes.Nodes = append(sn.panes.Nodes, string(n.ID))

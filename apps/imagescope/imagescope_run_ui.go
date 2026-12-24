@@ -15,8 +15,8 @@ import (
 	"github.com/stergiotis/boxer/public/science/imaging"
 	imgops "github.com/stergiotis/boxer/public/science/imaging/ops"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 // Hover help of the operations panel.
@@ -125,114 +125,139 @@ func (inst *App) fillOverAxis(axis int) {
 	}
 }
 
-// renderImagesRow is the Images row: a button per image of the window,
-// and Drop for a result shown.
-func (inst *App) renderImagesRow() {
-	if len(inst.images) < 2 && inst.shownId != runningId {
+func (inst *App) hasImageChoice() bool {
+	return len(inst.images) > 1 || inst.shownId == runningId
+}
+
+// maxImageSegments is the most images drawn as one switch, which is a click
+// to flip between; more are listed.
+const maxImageSegments = 5
+
+// renderImageChoice is which image of the window is shown, the one opened
+// or a result.
+func (inst *App) renderImageChoice() {
+	if !inst.hasImageChoice() {
 		return
 	}
-	for range c.Horizontal().KeepIter() {
-		c.Label("Images").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("images")) {
-			for _, e := range inst.images {
-				if inst.button(e.id, e.id, describeEntry(e), e.id == inst.shownId) && e.id != inst.shownId {
-					id := e.id
-					inst.viewGesture(opShowImage, ImageIdArgs{Id: id}, func() error { return inst.showImage(id) })
-				}
-			}
-		}
-		if e, ok := entryOf(inst.images, inst.shownId); ok && e.isResult() && inst.button("drop-image", "Drop", tipDropImage, false) {
-			id := e.id
-			inst.viewGesture(opDropImage, ImageIdArgs{Id: id}, func() error { return inst.dropImage(id) })
-		}
-		metric("results hold "+formatBytes(heldResultBytes(inst.images))+" of "+formatBytes(maxResultBytes), tipImages)
+	caption("Image")
+	show := func(id string) {
+		inst.viewGesture(opShowImage, ImageIdArgs{Id: id}, func() error { return inst.showImage(id) })
 	}
-	if e, ok := entryOf(inst.images, inst.shownId); ok && e.record != nil {
-		inst.renderRecord(e)
+	if len(inst.images) <= maxImageSegments {
+		opts := make([]choice, 0, len(inst.images))
+		for _, e := range inst.images {
+			opts = append(opts, choice{e.id, imageLabel(e.id), describeEntry(e)})
+		}
+		if id, ok := inst.choose("images", inst.shownId, opts); ok {
+			show(id)
+		}
+		return
 	}
+	ids := make([]string, 0, len(inst.images))
+	for _, e := range inst.images {
+		ids = append(ids, e.id)
+	}
+	if id, ok := inst.pick("image", inst.shownId, tipImages, ids); ok {
+		show(id)
+	}
+}
+
+// imageLabel is an image's id as a switch shows it.
+func imageLabel(id string) string {
+	if id == openedId {
+		return "Opened"
+	}
+	return id
 }
 
 // renderRecord states a result's record, readably, with its JSON a button
 // away.
 func (inst *App) renderRecord(e imageEntry) {
 	sum := recordSummaryOf(*e.record)
-	for range c.HoverText(tipRecord).KeepIter() {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("record"), c.WidgetText().Text("Record of "+e.id+": "+sum.Operator+" · digest "+sum.Digest+"…").Keep()).KeepIter() {
-			c.Label("parameters: " + strings.Join(sum.Params, ", ")).Send()
-			for k, in := range sum.Inputs {
-				s := "input " + in.Name + ": samples " + in.Digest + "…"
-				if len(in.Positions) > 0 {
-					s += " at " + strings.Join(in.Positions, ", ")
-				}
-				if in.Result != "" {
-					s += " — a result of " + in.Result + ", whose record it carries"
-				}
-				// The whole digest is the hover, the short one the line.
-				metric(s, "BLAKE3 digest of the input's samples: "+e.record.Inputs[k].Digest.String())
-			}
-			for _, q := range sum.Quantities {
-				c.Label("found: " + q).Send()
-			}
-			for _, n := range sum.Notes {
-				c.Label(n).Send()
-			}
-			c.Label("result digest " + e.record.Output.Digest.String()).Send()
-			if inst.button("save-record", "Save record…", tipSaveRecord, false) {
-				if doc, err := e.record.Encode(); err != nil {
-					inst.runErr = refusalText(err)
-				} else if err = inst.saveDocument(e.id+"-record.json", doc, &inst.recordOut); err != nil {
-					inst.runErr = refusalText(err)
-				}
-			}
-			// A failed save is the board's record, counted by the fold's
-			// badge.
-			if busy, note, errText := inst.recordOut.state(); errText == "" && (busy || note != "") {
-				c.Label(strings.TrimSpace(note)).Send()
-			}
+	line := func(s string) { c.Label(s).Wrap().Send() }
+	sectionhead.New("Record of " + e.id).Tip(tipRecord).Send()
+	line("operator " + sum.Operator + " · digest " + sum.Digest + "…")
+	line("parameters: " + strings.Join(sum.Params, ", "))
+	for k, in := range sum.Inputs {
+		s := "input " + in.Name + ": samples " + in.Digest + "…"
+		if len(in.Positions) > 0 {
+			s += " at " + strings.Join(in.Positions, ", ")
 		}
+		if in.Result != "" {
+			s += " — a result of " + in.Result + ", whose record it carries"
+		}
+		// The whole digest is the hover, the short one the line.
+		for range c.HoverText("BLAKE3 digest of the input's samples: " + e.record.Inputs[k].Digest.String()).KeepIter() {
+			line(s)
+		}
+	}
+	for _, q := range sum.Quantities {
+		line("found: " + q)
+	}
+	for _, n := range sum.Notes {
+		line(n)
+	}
+	line("result digest " + e.record.Output.Digest.String())
+	for range c.HorizontalWrapped().KeepIter() {
+		if inst.bus != nil && inst.button("save-record", "Save record…", tipSaveRecord, false) {
+			inst.saveRecord(e)
+		}
+		if inst.button("drop-image", "Drop the result", tipDropImage, false) {
+			inst.dropGesture(e.id)
+		}
+	}
+	// A failed save is the board's record, counted by the status row.
+	if busy, note, errText := inst.recordOut.state(); errText == "" && (busy || note != "") {
+		line(strings.TrimSpace(note))
 	}
 }
 
-// renderOperationsPane is the Operations section.
+// renderOperationsPane is the form of one operator: its inputs, its
+// parameters, what it would make, and Run.
 func (inst *App) renderOperationsPane() {
 	if inst.panel.op == "" {
 		inst.chooseOperator("expr")
-	}
-	for range c.Horizontal().KeepIter() {
-		c.Label("Operator").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("operator")) {
-			for op := range imgops.All() {
-				d := op.Declaration()
-				if inst.button(d.Id, d.Id, d.Summary, inst.panel.op == d.Id) && inst.panel.op != d.Id {
-					inst.chooseOperator(d.Id)
-				}
-			}
-		}
 	}
 	op, ok := imgops.Lookup(inst.panel.op)
 	if !ok {
 		return
 	}
 	d := op.Declaration()
-	c.Label(d.Summary).Send()
-	for range c.CollapsingHeader(inst.ids.PrepareStr("operator-help"), c.WidgetText().Text("Help — "+d.Ref()).Keep()).KeepIter() {
-		c.Label(d.Help()).Send()
-		c.Label(valueRules).Send()
+	for range c.Horizontal().KeepIter() {
+		caption("Operator")
+		var names []string
+		for o := range imgops.All() {
+			names = append(names, o.Declaration().Id)
+		}
+		if id, picked := inst.pick("operator", d.Id, d.Summary, names); picked {
+			inst.chooseOperator(id)
+			op, _ = imgops.Lookup(id)
+			d = op.Declaration()
+		}
 	}
+	c.Label(d.Summary).Wrap().Send()
+	for range c.CollapsingHeader(inst.ids.PrepareStr("operator-help"), c.WidgetText().Text("How "+d.Ref()+" computes").Keep()).KeepIter() {
+		c.Label(d.Help()).Wrap().Send()
+		c.Label(valueRules).Wrap().Send()
+	}
+	sectionhead.New("Inputs").Tip(d.InputsDoc).Send()
 	inst.renderInputRows(d)
+	if len(d.Params) > 0 {
+		sectionhead.New("Parameters").Send()
+	}
 	for range c.IdScope(inst.ids.PrepareStr("params")) {
 		for _, q := range d.Params {
 			inst.renderParamField(d, q)
 		}
 	}
-	for range c.Horizontal().KeepIter() {
-		c.TextEdit(inst.ids.PrepareStr("result-name"), inst.panel.name, false).AccessibleName("Result name").HintText("result name (optional)").DesiredWidth(200).SendRespVal(&inst.panel.name)
-	}
 	reason := inst.refreshPlan()
 	if reason == "" {
-		metric("Plan: "+inst.panel.plan, tipPlan)
+		for range c.HoverText(tipPlan).KeepIter() {
+			c.Label("Plan: " + inst.panel.plan).Wrap().Send()
+		}
 	} else {
-		badge.New(inst.ids.PrepareStr("plan-refused"), "cannot run: "+reason).Tone(badge.ToneWarning).Variant(badge.VariantSoft).Send()
+		// Nothing is wrong yet: this is what is still missing.
+		c.Label("Cannot run: " + reason).Wrap().Send()
 	}
 	for range c.Horizontal().KeepIter() {
 		running := inst.runJob.Running()
@@ -244,6 +269,8 @@ func (inst *App) renderOperationsPane() {
 				}
 			}
 		}
+		caption("Name of the result")
+		c.TextEdit(inst.ids.PrepareStr("result-name"), inst.panel.name, false).AccessibleName("Result name").HintText("optional").DesiredWidth(120).SendRespVal(&inst.panel.name)
 		if running {
 			bgjobrow.Render(bgjobrow.Input{Ids: inst.ids, ScopeKey: "run-row", Job: &inst.runJob, Note: "running…", Cancel: true, Inline: true})
 			c.RequestRepaint()
@@ -269,16 +296,18 @@ func (inst *App) renderInputRows(d imgops.Declaration) {
 		inst.panel.change = nil
 		f()
 	}
-	c.Label(d.InputsDoc).Send()
 	remove := -1
 	for k := range inst.panel.inputs {
 		for range c.IdScope(inst.ids.PrepareSeq(uint64(k))) {
-			for range c.Horizontal().KeepIter() {
+			for range c.HorizontalWrapped().KeepIter() {
 				in := &inst.panel.inputs[k]
 				for range c.HoverText(tipInputName).KeepIter() {
 					c.TextEdit(inst.ids.PrepareStr("name"), in.Name, false).AccessibleName("Input " + strconv.Itoa(k+1) + " name").HintText("name").DesiredWidth(70).SendRespVal(&in.Name)
 				}
-				inst.imageCombo(in)
+				// With one image there is nothing to pick.
+				if len(inst.images) > 1 || (in.Image != "" && in.Image != inst.shownId) {
+					inst.imageCombo(in)
+				}
 				if inst.inputIsStack(in) {
 					inst.bandPicker(in)
 					inst.positionPickers(in)
@@ -301,7 +330,7 @@ func (inst *App) renderInputRows(d imgops.Declaration) {
 		}
 		if stk := inst.stk; stk != nil && d.MaxInputs == 0 {
 			for i, a := range stk.axes {
-				if a.Role == imaging.AxisRoleSelector && inst.button("fill-"+a.Name, "every "+a.Name, tipFillAxis, false) {
+				if a.Role == imaging.AxisRoleSelector && inst.button("fill-"+a.Name, "Every "+a.Name, tipFillAxis, false) {
 					inst.panel.change = func() { inst.fillOverAxis(i) }
 				}
 			}
@@ -359,7 +388,7 @@ func (inst *App) imageCombo(in *RunInputArgs) {
 	if current == "" {
 		current = "Shown"
 	}
-	for range c.ComboBox(inst.ids.PrepareStr("image"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
+	for range c.ComboBox(inst.ids.PrepareStr("image"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).Width(bandComboWidth).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("image-items")) {
 			if c.Button(inst.ids.PrepareStr("shown"), c.Atoms().Text("Shown").Keep()).Selected(in.Image == "").SendResp().HasPrimaryClicked() {
 				in.Image = ""
@@ -383,7 +412,7 @@ func (inst *App) bandPicker(in *RunInputArgs) {
 	if current == "" {
 		current = "Band shown"
 	}
-	for range c.ComboBox(inst.ids.PrepareStr("band"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
+	for range c.ComboBox(inst.ids.PrepareStr("band"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).Width(bandComboWidth).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("band-items")) {
 			for b := range min(stk.axes[stk.band].Size, maxComboEntries) {
 				l := stk.label(stk.band, b)
@@ -422,7 +451,7 @@ func (inst *App) planePicker(in *RunInputArgs) {
 		current = "Every plane"
 	}
 	for range c.HoverText(tipInputPlane).KeepIter() {
-		for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).KeepIter() {
+		for range c.ComboBox(inst.ids.PrepareStr("plane"), c.WidgetText().Text("").Keep(), c.WidgetText().Text(current).Keep()).Width(bandComboWidth).KeepIter() {
 			for range c.IdScope(inst.ids.PrepareStr("plane-items")) {
 				if c.Button(inst.ids.PrepareStr("every"), c.Atoms().Text("Every plane").Keep()).Selected(in.Band == "").SendResp().HasPrimaryClicked() {
 					in.Band = ""
@@ -472,7 +501,10 @@ func (inst *App) positionPickers(in *RunInputArgs) {
 // once whether its value will be taken.
 func (inst *App) renderParamField(d imgops.Declaration, q imgops.Param) {
 	text := inst.panel.param(q.Name)
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
+		if q.Type == imgops.ParamTypeChoice {
+			c.UiSetMinHeight(switchRowHeight)
+		}
 		label := q.Name
 		if q.Unit != "" {
 			label += " (" + q.Unit + ")"
@@ -484,12 +516,21 @@ func (inst *App) renderParamField(d imgops.Declaration, q imgops.Param) {
 		}
 		switch q.Type {
 		case imgops.ParamTypeChoice:
-			for range c.IdScope(inst.ids.PrepareStr(q.Name)) {
-				for _, ch := range q.Choices {
-					if inst.button(ch.Name, ch.Name, ch.Doc, text == ch.Name) && text != ch.Name {
-						inst.panel.setParam(q.Name, ch.Name)
-					}
-				}
+			opts := make([]choice, 0, len(q.Choices))
+			names := make([]string, 0, len(q.Choices))
+			for _, ch := range q.Choices {
+				opts = append(opts, choice{ch.Name, sentenceCase(ch.Name), ch.Doc})
+				names = append(names, ch.Name)
+			}
+			var picked string
+			var ok bool
+			if len(opts) <= maxImageSegments {
+				picked, ok = inst.choose(q.Name, text, opts)
+			} else {
+				picked, ok = inst.pick(q.Name, text, tip, names)
+			}
+			if ok {
+				inst.panel.setParam(q.Name, picked)
 			}
 		default:
 			width := float32(paramTextWidth)
@@ -506,7 +547,7 @@ func (inst *App) renderParamField(d imgops.Declaration, q imgops.Param) {
 		}
 	}
 	if msg := inst.fieldMessage(d, q, text); msg != "" {
-		c.Label(msg).Send()
+		c.Label(msg).Wrap().Send()
 	}
 }
 

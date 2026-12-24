@@ -147,6 +147,8 @@ func TestCheckRequireRejectsWhatItDoesNotKnow(t *testing.T) {
 	require.Error(t, err)
 	_, err = CheckRequire(RequireExePrefix + "surely-not-a-declared-program")
 	require.Error(t, err, "only programs the extbin registry declares can be required")
+	_, err = CheckRequire(RequireMountPrefix)
+	require.Error(t, err, "a mount is named")
 	unmet, err := CheckRequire(RequireExePrefix + "go")
 	require.NoError(t, err)
 	assert.Empty(t, unmet, "the go toolchain is what runs this test")

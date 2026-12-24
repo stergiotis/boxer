@@ -622,22 +622,7 @@ func resolveSankeyFlows(schema *arrow.Schema) (fc sankeyFlowsClaim, reason strin
 			fc.toneCol = ci
 		}
 	}
-	var missing []string
-	if fc.srcCol < 0 {
-		missing = append(missing, "`source`")
-	}
-	if fc.tgtCol < 0 {
-		missing = append(missing, "`target`")
-	}
-	if fc.valCol < 0 {
-		missing = append(missing, "`value`")
-	}
-	if len(missing) > 0 {
-		reason = fmt.Sprintf("The diagram's `flows` CTE needs a %s column. Name them in the query — e.g. "+
-			"WITH flows AS (SELECT a AS source, b AS target, sum(v) AS value FROM t GROUP BY 1, 2) SELECT * FROM flows "+
-			"— and optionally add a `nodes` CTE (`id`, `label`, `stage`, `order`, `group`, `tone`) to decorate them.",
-			strings.Join(missing, ", a "))
-	}
+	reason = sankeyFormat.reject(chFlows, schema)
 	return
 }
 
@@ -926,6 +911,7 @@ func sankeyQty(v float64) string {
 // their lanes, then the PanelI dispatch. Like the Network tab it does not read
 // the active result — its inputs are the `flows` and `nodes` CTEs by name.
 func (inst *PlayApp) renderSankeyTab() {
+	inst.renderGuideReturn(sankeyPaneId)
 	flowsRec, flowsSchema := inst.demandSankeyFlows()
 	if flowsRec != nil {
 		defer flowsRec.Release()
@@ -944,7 +930,8 @@ func (inst *PlayApp) renderSankeyTab() {
 	if nodesRec != nil || nodesSchema != nil {
 		inputs[chNodes] = channelInput{node: sankeyNodesNodeID, rec: nodesRec, schema: nodesSchema, sig: inst.frameSig}
 	}
-	reject := dispatchPanel(sankeyPanel{driver: inst.sankeyDriver}, inputs, inst.sigEmit)
+	panel := sankeyPanel{driver: inst.sankeyDriver}
+	reject := dispatchPanel(panel, inputs, inst.sigEmit)
 	if reject != "" {
 		if inst.sankeyDriver != nil && inst.sankeyDriver.flowsLoading {
 			for rt := range c.RichTextLabel("building the diagram…") {
@@ -952,9 +939,11 @@ func (inst *PlayApp) renderSankeyTab() {
 			}
 			return
 		}
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
+		if inst.sankeyDriver != nil && inst.sankeyDriver.flowsErr != nil {
+			c.Label("The `flows` CTE failed: " + inst.sankeyDriver.flowsErr.Error()).Wrap().Send()
+			return
 		}
+		inst.renderPaneReject(panel, reject, inputs, inst.frameSchema)
 	}
 }
 

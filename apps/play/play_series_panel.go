@@ -12,6 +12,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/resample"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
@@ -181,6 +182,12 @@ type seriesLane struct {
 // seriesSegment is a half-open [lo, hi) run of samples.
 type seriesSegment struct {
 	lo, hi int
+	// smoothed is the whole run through the kernel of half-width smoothedAt,
+	// nil when the smoother declined it. It is kept until the half-width
+	// changes or the result is folded again: a run can be as long as the
+	// result, and only what is drawn of it depends on the frame.
+	smoothed   []float64
+	smoothedAt int32
 }
 
 // SeriesDriver owns the Series tab state: the folded series, its cache key,
@@ -368,18 +375,8 @@ func resolveSeriesColumns(schema *arrow.Schema) (k seriesClaim, reason string) {
 			k.vCols = append(k.vCols, ci)
 		}
 	}
-	if k.tCol < 0 {
-		reason = "A series needs a time column — a DateTime64 or a Date. The first one " +
-			"in the result becomes the x axis. Note that a plain DateTime arrives as " +
-			"a bare UInt32 (epoch seconds) and cannot be told from a count, so wrap it: " +
-			"`toDateTime64(toStartOfMinute(t), 3)`. " + seriesShapeHint(schema)
-		return
-	}
-	if len(k.vCols) == 0 {
-		reason = "A series needs at least one numeric column to draw against " +
-			"`" + schema.Field(k.tCol).Name + "`. Every number in the result becomes a lane; " +
-			seriesShapeHint(schema)
-		return
+	if reason = seriesFormat.reject(chMain, schema); reason != "" {
+		reason += ". " + seriesShapeHint(schema)
 	}
 	return
 }
@@ -392,9 +389,9 @@ func seriesShapeHint(schema *arrow.Schema) (hint string) {
 		names = append(names, "`"+f.Name+"` "+f.Type.String())
 	}
 	if len(names) == 0 {
-		return "this result has no columns."
+		return "This result has no columns."
 	}
-	return "this result has " + strings.Join(names, ", ") + "."
+	return "This result has " + strings.Join(names, ", ") + "."
 }
 
 // acceptSeriesScores accepts the optional score channel: a temporal column
@@ -410,9 +407,7 @@ func acceptSeriesScores(schema *arrow.Schema) (claim ChannelClaim, reason string
 			k.vCols = append(k.vCols, ci)
 		}
 	}
-	if k.tCol < 0 || len(k.vCols) == 0 {
-		reason = "A `scores` CTE needs a time column and a numeric `score` column — " +
-			"what tsAnomalyScores(t, v, window) emits."
+	if reason = seriesFormat.reject(chScores, schema); reason != "" {
 		return
 	}
 	claim = k
@@ -431,9 +426,9 @@ func acceptSeriesSpans(schema *arrow.Schema) (claim ChannelClaim, reason string)
 		}
 	}
 	if have < 3 {
-		reason = fmt.Sprintf("A `spans` CTE needs %q, %q and %q — the Timeline band contract, "+
-			"which tsAnomalySpans(t, v, window, k) emits.",
-			timelineSlotBandFrom, timelineSlotBandTo, timelineSlotBandColor)
+		if reason = seriesFormat.reject(chSpans, schema); reason == "" {
+			reason = "The `spans` CTE names its columns without a gloss."
+		}
 		return
 	}
 	claim = struct{}{}
@@ -562,68 +557,77 @@ func buildSeriesSegments(valid []bool, breaks []int) (segs []seriesSegment) {
 // outside it collapse into one bucket per side, so the line still enters and
 // leaves the viewport at the right slope.
 func envelopeDecimate(t []float64, v []float64, xMin float64, xMax float64, widthPx int) (outT []float64, outV []float64) {
-	span := xMax - xMin
-	if widthPx < 1 || !(span > 0) || len(t) <= 2*widthPx {
+	n := min(len(t), len(v))
+	if widthPx < 1 || !(xMax > xMin) || n <= 2*widthPx {
 		return t, v
 	}
-	outT = make([]float64, 0, 2*widthPx+4)
-	outV = make([]float64, 0, 2*widthPx+4)
-	bucketOf := func(x float64) (b int) {
-		switch {
-		case x < xMin:
-			return -1
-		case x >= xMax:
-			return widthPx
-		}
-		b = int((x - xMin) / span * float64(widthPx))
-		if b >= widthPx {
-			b = widthPx - 1
-		}
-		return
+	resT, resV, stats := resample.M4(t[:n], v[:n], resample.M4Options{
+		ViewMin:   xMin,
+		ViewMax:   xMax,
+		WidthPx:   widthPx,
+		MinPoints: 2 * widthPx,
+	}, nil, nil)
+	if !stats.Resampled {
+		return t, v
 	}
-	// Per bucket: the extremes and the times they occur at. Emitting them in
-	// time order (rather than always min-then-max) is what keeps a rising run
-	// rising instead of sawtoothing at pixel scale.
-	var (
-		cur           = bucketOf(t[0])
-		lo, hi        = v[0], v[0]
-		tLo, tHi      = t[0], t[0]
-		tFirst, tLast = t[0], t[0]
-		vFirst, vLast = v[0], v[0]
-		flush         func()
-	)
-	flush = func() {
-		type pt struct{ x, y float64 }
-		pts := []pt{{tFirst, vFirst}, {tLo, lo}, {tHi, hi}, {tLast, vLast}}
-		sort.SliceStable(pts, func(i, j int) bool { return pts[i].x < pts[j].x })
-		for i, p := range pts {
-			// The four candidates collapse to 1–4 distinct samples; drop the
-			// repeats so a flat bucket costs one point, not four.
-			if i > 0 && p.x == pts[i-1].x && p.y == pts[i-1].y {
-				continue
-			}
-			outT = append(outT, p.x)
-			outV = append(outV, p.y)
+	// Preserve finite run endpoints outside the viewport so FitNext and the
+	// trendsmooth Settled/Edge seam stay exact without pulling off-screen
+	// spikes across the viewport boundary (M4 already emitted the exact
+	// single entering/exiting neighbor next to [xMin, xMax]).
+	//
+	// When M4 did NOT emit an entering sample (< xMin) — because a NaN gap
+	// preceded the visible run or the entire visible window was empty — insert
+	// a (NaN, NaN) sentinel so prepending t[0] never draws a fake chord across
+	// the gap; likewise on the right edge when M4 emitted no exiting sample
+	// (> xMax).
+	startFinite := !math.IsNaN(t[0]) && !math.IsInf(t[0], 0) && !math.IsNaN(v[0]) && !math.IsInf(v[0], 0)
+	endFinite := !math.IsNaN(t[n-1]) && !math.IsInf(t[n-1], 0) && !math.IsNaN(v[n-1]) && !math.IsInf(v[n-1], 0)
+	prependStart := startFinite && (len(resT) == 0 || (!math.IsNaN(resT[0]) && resT[0] > t[0]))
+	appendEnd := endFinite &&
+		(len(resT) == 0 || (!math.IsNaN(resT[len(resT)-1]) && resT[len(resT)-1] < t[n-1])) &&
+		(!prependStart || len(resT) > 0 || t[n-1] > t[0])
+	if !prependStart && !appendEnd {
+		return resT, resV
+	}
+	// Break between t[0] and resT[0] if M4 left no entering point < xMin.
+	breakAfterStart := prependStart && ((len(resT) > 0 && resT[0] >= xMin) || (len(resT) == 0 && appendEnd))
+	// Break between resT[last] and t[n-1] if M4 left no exiting point > xMax.
+	breakBeforeEnd := appendEnd && len(resT) > 0 && resT[len(resT)-1] <= xMax
+
+	extra := 0
+	if prependStart {
+		extra++
+	}
+	if breakAfterStart {
+		extra++
+	}
+	if breakBeforeEnd {
+		extra++
+	}
+	if appendEnd {
+		extra++
+	}
+	outT = make([]float64, 0, len(resT)+extra)
+	outV = make([]float64, 0, len(resV)+extra)
+	if prependStart {
+		outT = append(outT, t[0])
+		outV = append(outV, v[0])
+		if breakAfterStart {
+			outT = append(outT, math.NaN())
+			outV = append(outV, math.NaN())
 		}
 	}
-	for i := range t {
-		b := bucketOf(t[i])
-		if b != cur {
-			flush()
-			cur = b
-			lo, hi, tLo, tHi = v[i], v[i], t[i], t[i]
-			tFirst, vFirst = t[i], v[i]
+	outT = append(outT, resT...)
+	outV = append(outV, resV...)
+	if appendEnd {
+		if breakBeforeEnd {
+			outT = append(outT, math.NaN())
+			outV = append(outV, math.NaN())
 		}
-		if v[i] < lo {
-			lo, tLo = v[i], t[i]
-		}
-		if v[i] > hi {
-			hi, tHi = v[i], t[i]
-		}
-		tLast, vLast = t[i], v[i]
+		outT = append(outT, t[n-1])
+		outV = append(outV, v[n-1])
 	}
-	flush()
-	return
+	return outT, outV
 }
 
 // render folds the result (cached), draws the status line, the grid finding
@@ -820,6 +824,9 @@ func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit S
 	for p := range implot.Scoped(inst.ids, "##play-series", w, h) {
 		inst.wheel.apply(p)
 		p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
+		if !inst.decimate {
+			p.SetupLineResampling(implot.ResampleModeOff)
+		}
 		if len(inst.scores.t) > 0 {
 			// Linked only when a score plot is below to link WITH: an
 			// unlinked single plot must keep its own autofit.
@@ -839,30 +846,58 @@ func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit S
 		if _, _, pw, _, ok := p.PlotAreaPrev(); ok && pw > 1 {
 			areaW = int(pw)
 		}
+		thin := func(r trendsmooth.Run) trendsmooth.Run { return r }
+		if inst.decimate && haveRange {
+			thin = func(r trendsmooth.Run) trendsmooth.Run {
+				r.T, r.V = envelopeDecimate(r.T, r.V, xMin, xMax, areaW)
+				return r
+			}
+		}
 		for li := range inst.lanes {
 			lane := &inst.lanes[li]
 			cl := color.Hex(styletokens.QualitativeCycle(li).AsHex())
-			for _, s := range lane.segs {
-				ts, vs := inst.t[s.lo:s.hi], lane.vals[s.lo:s.hi]
-				inst.sourced += len(ts)
-				if inst.decimate && haveRange {
-					ts, vs = envelopeDecimate(ts, vs, xMin, xMax, areaW)
-				}
-				inst.drawn += len(ts)
-				// Only the run that ends the series carries a live edge: it
-				// is the only place the smoother's boundary extrapolation
-				// meets data that has not arrived yet.
-				if s.hi == len(inst.t) {
-					inst.smooth.LineWithEdge(p, lane.label, ts, vs, cl, 1.6)
-					continue
-				}
-				inst.smooth.Line(p, lane.label, ts, vs, cl, 1.6)
+			for si, s := range lane.segs {
+				l := inst.laneLayers(lane, si, thin)
+				inst.sourced += s.hi - s.lo
+				inst.drawn += len(l.Raw.T)
+				inst.smooth.DrawLayers(p, lane.label, l, cl, 1.6)
 			}
 		}
 		if x, _, ok := p.Clicked(); ok {
 			inst.publishNearest(x, k, emit)
 		}
 	}
+}
+
+// laneLayers is what is drawn of one run: the raw values and, with smoothing
+// on, the smoothed curve, each reduced by thin. The full run is smoothed and
+// the result thinned, never the reverse (see [trendsmooth.Layers]).
+//
+// Only the run that ends the series carries a live edge: it is the only place
+// the smoother's boundary extrapolation meets data that has not arrived yet.
+func (inst *SeriesDriver) laneLayers(lane *seriesLane, si int, thin func(r trendsmooth.Run) trendsmooth.Run) (l trendsmooth.Layers) {
+	s := &lane.segs[si]
+	ts, vs := inst.t[s.lo:s.hi], lane.vals[s.lo:s.hi]
+	l.Raw = thin(trendsmooth.Run{T: ts, V: vs})
+	if !inst.smooth.On {
+		return
+	}
+	if hw := inst.smooth.HalfWidth(); s.smoothedAt != hw {
+		s.smoothed, _ = inst.smooth.Smoothed(vs, nil)
+		s.smoothedAt = hw
+	}
+	if len(s.smoothed) == 0 {
+		return
+	}
+	settled, edge := trendsmooth.Run{T: ts, V: s.smoothed}, trendsmooth.Run{}
+	if s.hi == len(inst.t) {
+		settled, edge = inst.smooth.SplitEdge(settled)
+	}
+	l.Settled = thin(settled)
+	if len(edge.V) > 0 {
+		l.Edge = thin(edge)
+	}
+	return
 }
 
 // publishNearest maps a click in plot space back to a RESULT ROW and writes
@@ -1061,6 +1096,7 @@ func (inst *SeriesDriver) gridScaffold() (sql string) {
 // renderSeriesTab is the dock-tab entry (spec.Render): frame plumbing around
 // the PanelI dispatch, mirroring the Distribution tab.
 func (inst *PlayApp) renderSeriesTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(seriesPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -1069,18 +1105,13 @@ func (inst *PlayApp) renderSeriesTab(rec arrow.RecordBatch, schema *arrow.Schema
 		inst.renderResultsFailed()
 		return
 	}
+	panel := seriesPanel{driver: inst.seriesDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query returning a time column and at least one number (ADR-0163) to draw a series.") {
-			rt.Small().Weak()
-		}
-		// The fixture lab belongs HERE too, and arguably most of all: an
-		// empty workbench is exactly when a labelled series with known
-		// ground truth is worth having, and a lab reachable only once you
-		// already have data would be a lab for people who do not need it.
 		inst.noteFixtureLab()
-		inst.seriesDriver.renderFixtureLab()
+		inst.renderPaneGuide(panel, "", nil, nil, inst.seriesDriver.renderFixtureLab)
 		return
 	}
+
 	inst.seriesDriver.noteExecuted(executed)
 	// What the score channel's node IS — a client call or an ordinary CTE —
 	// is resolved here, where the split and the resolved params both exist.
@@ -1112,11 +1143,8 @@ func (inst *PlayApp) renderSeriesTab(rec arrow.RecordBatch, schema *arrow.Schema
 		}
 	}
 	inst.seriesDriver.auxNotes = notes
-	reject := dispatchPanel(seriesPanel{driver: inst.seriesDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneGuide(panel, reject, inputs, schema, inst.seriesDriver.renderFixtureLab)
 	}
 }
 

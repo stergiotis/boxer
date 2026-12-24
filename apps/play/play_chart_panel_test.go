@@ -2,6 +2,7 @@ package play
 
 import (
 	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -96,41 +97,39 @@ func TestResolveChartColumnsGridAndRejects(t *testing.T) {
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: "name", Type: arrow.BinaryTypes.String},
 		{Name: "note", Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "at least one numeric column")
+	assert.Contains(t, reason, "a column with a number")
 	assert.Contains(t, reason, "`name` utf8", "the hint names what this result carries")
 
 	// `x` but nothing to draw against it.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColX, Type: arrow.BinaryTypes.String},
 		{Name: "label", Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "at least one numeric column besides `x`")
+	assert.Contains(t, reason, "a column with a number")
 
 	// `z` present but not a value.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColX, Type: arrow.BinaryTypes.String},
 		{Name: chartColY, Type: arrow.BinaryTypes.String},
 		{Name: chartColZ, Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "must be numeric")
+	assert.Contains(t, reason, "`z` to be a number")
 
 	// `z` without `y`.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColX, Type: arrow.BinaryTypes.String},
 		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64}}, nil))
-	assert.Contains(t, reason, "`x`, `y` and `z`")
-	assert.Contains(t, reason, "no `y`")
+	assert.Contains(t, reason, "needs a column `y`.")
 
 	// `z` and `y` but no `x`. The lanes reading numbers the rows when `x` is
 	// absent; the grid reading must NOT, so this stays a reject and says why.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColY, Type: arrow.PrimitiveTypes.Uint8},
 		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64}}, nil))
-	assert.Contains(t, reason, "no `x`")
-	assert.Contains(t, reason, "every row would be its own cell")
+	assert.Contains(t, reason, "needs a column `x`.")
 
 	// Neither key.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64}}, nil))
-	assert.Contains(t, reason, "no `x` and no `y`")
+	assert.Contains(t, reason, "a column `x` and a column `y`")
 }
 
 // §SD2: with no `x` column the rows number themselves. The claim is otherwise
@@ -164,8 +163,8 @@ func TestResolveChartColumnsImplicitX(t *testing.T) {
 	// the abscissa is free, so the message must not ask for one.
 	_, reason = resolveChartColumns(arrow.NewSchema([]arrow.Field{
 		{Name: "name", Type: arrow.BinaryTypes.String}}, nil))
-	assert.Contains(t, reason, "at least one numeric column to draw")
-	assert.NotContains(t, reason, "besides `x`")
+	assert.Contains(t, reason, "a column with a number")
+	assert.NotContains(t, reason, "column `x`")
 }
 
 // §SD2: a numeric or temporal key sorts ascending because it has an intrinsic
@@ -707,4 +706,128 @@ func TestChartGridRowAt(t *testing.T) {
 
 	_, ok = d.cellRowAt(2.5, 0.5)
 	assert.False(t, ok, "outside the grid selects nothing")
+}
+
+// A grid of one small positive value still has a range a log colormap can
+// divide: both ends above zero, the value between them.
+func TestChartGridColorRangeOnALogScale(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: chartColX, Type: arrow.PrimitiveTypes.Int64},
+		{Name: chartColY, Type: arrow.PrimitiveTypes.Int64},
+		{Name: chartColZ, Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	fold := func(z ...float64) *ChartDriver {
+		rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+			for i, v := range z {
+				b.Field(0).(*array.Int64Builder).Append(int64(i))
+				b.Field(1).(*array.Int64Builder).Append(0)
+				b.Field(2).(*array.Float64Builder).Append(v)
+			}
+		})
+		t.Cleanup(rec.Release)
+		d, _ := chartFold(t, schema, rec)
+		return d
+	}
+	for _, z := range []float64{0.25, 0.5, 1e-9, 3, 1e12} {
+		d := fold(z, z)
+		d.logScale, d.logSet = true, true
+		require.True(t, d.logActive(), "z = %v", z)
+		lo, hi := d.gridColorRange()
+		assert.True(t, 0 < lo && lo < z && z < hi, "z = %v: range [%v, %v]", z, lo, hi)
+	}
+	d := fold(0.25, 0.25)
+	lo, hi := d.gridColorRange()
+	assert.Equal(t, []float64{-0.25, 0.75}, []float64{lo, hi}, "a linear range may reach below zero")
+
+	// A bound from chart_opts that a log scale cannot place is left out.
+	d = fold(2, 8)
+	d.logScale, d.logSet = true, true
+	d.optsZMin, d.optsZMinSet = 0, true
+	lo, hi = d.gridColorRange()
+	assert.Equal(t, []float64{2, 8}, []float64{lo, hi})
+}
+
+// Rows of a series past the cap are not drawn, so they do not move the axis
+// or name a category on it.
+func TestChartDroppedSeriesDoNotShapeTheAxis(t *testing.T) {
+	for _, categorical := range []bool{false, true} {
+		xType := arrow.DataType(arrow.PrimitiveTypes.Float64)
+		if categorical {
+			xType = arrow.BinaryTypes.String
+		}
+		schema := arrow.NewSchema([]arrow.Field{
+			{Name: chartColX, Type: xType},
+			{Name: chartColSeries, Type: arrow.BinaryTypes.String},
+			{Name: chartColY, Type: arrow.PrimitiveTypes.Float64},
+		}, nil)
+		rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+			for i := range chartMaxSeries + 3 {
+				x := 1 + i%2
+				if i >= chartMaxSeries {
+					x = 1000 + i
+				}
+				if categorical {
+					b.Field(0).(*array.StringBuilder).Append(strconv.Itoa(x))
+				} else {
+					b.Field(0).(*array.Float64Builder).Append(float64(x))
+				}
+				b.Field(1).(*array.StringBuilder).Append("s" + strconv.Itoa(i))
+				b.Field(2).(*array.Float64Builder).Append(1)
+			}
+		})
+		d, _ := chartFold(t, schema, rec)
+		rec.Release()
+		assert.Len(t, d.lanes, chartMaxSeries)
+		assert.Equal(t, 3, d.droppedSeries)
+		if categorical {
+			assert.Equal(t, []string{"1", "2"}, d.catLabels)
+		} else {
+			assert.Equal(t, []float64{1, 2}, []float64{d.xMin, d.xMax})
+		}
+	}
+}
+
+func TestChartDensityMarkAvailableForNumericX(t *testing.T) {
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: chartColX, Type: arrow.PrimitiveTypes.Float64},
+		{Name: chartColSeries, Type: arrow.BinaryTypes.String},
+		{Name: chartColY, Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	rec := chartRecord(t, schema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.Float64Builder).AppendValues([]float64{1, 2, 3, 4}, nil)
+		b.Field(1).(*array.StringBuilder).AppendValues([]string{"a", "a", "b", "b"}, nil)
+		b.Field(2).(*array.Float64Builder).AppendValues([]float64{10, 20, 30, 40}, nil)
+	})
+	defer rec.Release()
+
+	d, _ := chartFold(t, schema, rec)
+	require.Contains(t, d.availableMarks(), chartMarkDensity)
+
+	m, ok := chartMarkByName("density")
+	require.True(t, ok)
+	require.Equal(t, chartMarkDensity, m)
+
+	// Draw into a detached plot and verify multi-lane categorical flattening caches cleanly.
+	p := implot.NewDetached()
+	d.drawDensity(p)
+	require.Len(t, d.densXs, 4)
+	require.Len(t, d.densCats, 4)
+	require.Len(t, d.densCatCols, 2)
+	v1 := d.densVer
+	d.drawDensity(implot.NewDetached())
+	require.Equal(t, v1, d.densVer, "unchanged fold and visibility must reuse flattened density buffer")
+
+	// Temporal X axes also offer chartMarkDensity for dense time-value clouds.
+	tSchema := arrow.NewSchema([]arrow.Field{
+		{Name: chartColX, Type: &arrow.TimestampType{Unit: arrow.Millisecond}},
+		{Name: chartColY, Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	tRec := chartRecord(t, tSchema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.TimestampBuilder).AppendValues([]arrow.Timestamp{1000, 2000, 3000}, nil)
+		b.Field(1).(*array.Float64Builder).AppendValues([]float64{1, 2, 3}, nil)
+	})
+	defer tRec.Release()
+	td, _ := chartFold(t, tSchema, tRec)
+	require.Equal(t, chartAxisTemporal, td.xAxis)
+	require.Contains(t, td.availableMarks(), chartMarkDensity)
 }

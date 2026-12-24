@@ -118,7 +118,7 @@ before choosing to harden in place:
 - The generated recordstore caches (`ADR-0100` SD5) get the documented
   `MarkStale` / accept-stale semantics they already claim, with no
   regeneration: the consumed surface is unchanged. Adopting `Clear()` for
-  `InvalidateAll` and negative caching for `HasEnvelope` are recorded
+  `InvalidateAll` and negative caching for absent envelopes are recorded
   follow-ups.
 - The disk stashes' on-disk value encoding changed (a CBOR envelope
   carrying the stale bit). Pre-existing cache directories decode as

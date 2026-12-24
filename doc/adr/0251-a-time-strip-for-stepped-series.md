@@ -258,6 +258,16 @@ are all it has. The readout words the range only while the range controls
 are shown: a host that hides them has given the range a meaning of its own
 and words it itself.
 
+`Options.Controls` draws a host's own controls at the start of the row under
+the strip, for a host that hides the transport because what a person steps
+through is not a step.
+
+`Options.Unplaced` leaves out the playhead and its time and empties the time
+field, for a host whose playhead is something a person picks: a trail's
+selected row, of which there may be none. A playhead at the first step would
+read as a choice nobody made. The gestures still work, and a drag shows the
+playhead it moves.
+
 ### Milestones
 
 - **M1 — the widget.** ✓ Axis mapping, transport, strip, transport row, keys.

@@ -371,12 +371,18 @@ func (inst *Patch) Unapply(g t.GraphStoreI) (err error) {
 // are re-resolved. It is the mutation tail shared by Unapply and by
 // Apply's rollback of a partially applied patch.
 func (inst *Patch) revert(g t.GraphStoreI, changes []Change) (err error) {
-	// Pass 1: undelete nodes.
+	// Pass 1: undelete nodes, each once: the store keeps a node's deleters as
+	// a set, so a patch that deletes a node twice is in it once.
+	undeleted := make(map[t.NodeID]struct{})
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
 		if c.Kind != ChangeKindDeleteNode {
 			continue
 		}
+		if _, done := undeleted[c.NodeID]; done {
+			continue
+		}
+		undeleted[c.NodeID] = struct{}{}
 		err = g.UndeleteNode(c.NodeID, inst.Hash)
 		if err != nil {
 			err = eb.Build().Stringer("nodeID", c.NodeID).Errorf("unapply DeleteNode: %w", err)

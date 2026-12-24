@@ -37,7 +37,7 @@ const (
 var playStepDocs = map[string]string{
 	rewriteStepExtractParams:    "lift the SET param_* prelude into query parameters",
 	rewriteStepSpliceExpr:       "substitute the buffer's `-- play: expr` SQL-valued placeholders",
-	rewriteStepExposeConditions: "expose leeway selection conditions as columns, when the toolbar toggle is on (ADR-0121)",
+	rewriteStepExposeConditions: "expose leeway selection conditions as columns, when Show conditions as columns is on (ADR-0121)",
 	rewriteStepSetFormat:        "append the wire format, ArrowStream; an INSERT takes none",
 }
 

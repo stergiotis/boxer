@@ -56,7 +56,11 @@ pub(super) fn set_tour_neutral() {
 /// width for the button's own `ui` call, which brings the unframed margin to
 /// `button_padding`; nothing is drawn with the rest frame, so nothing else
 /// changes.
-pub struct IdsButton<'a>(pub Button<'a>, pub u8, pub bool);
+///
+/// The fourth field is the button's own `selected`, which egui does not let
+/// a wrapper read: a selected button is framed at rest whatever its kind and
+/// `frame_when_inactive`, since the frame's fill is all that shows a selection.
+pub struct IdsButton<'a>(pub Button<'a>, pub u8, pub bool, pub bool);
 
 /// Whether a button of `kind` with `frame_when_inactive` draws no frame at
 /// rest: the ghost kinds never do.
@@ -66,7 +70,12 @@ pub fn rests_unframed(kind: u8, frame_when_inactive: bool) -> bool {
 
 impl Widget for IdsButton<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let IdsButton(button, kind, reserve) = self;
+        let IdsButton(button, kind, reserve, selected) = self;
+        let button = if selected {
+            button.frame_when_inactive(true)
+        } else {
+            button
+        };
         let Some(states) = states(tokens::theme::active(), kind) else {
             if !reserve {
                 return ui.add(button);
@@ -77,7 +86,7 @@ impl Widget for IdsButton<'_> {
             ui.visuals_mut().widgets.inactive = saved;
             return response;
         };
-        let button = if matches!(kind, KIND_GHOST | KIND_DANGER_GHOST) {
+        let button = if matches!(kind, KIND_GHOST | KIND_DANGER_GHOST) && !selected {
             button.frame_when_inactive(false)
         } else {
             button
@@ -413,15 +422,40 @@ mod tests {
         assert!(!rests_unframed(KIND_TERTIARY, true));
     }
 
+    /// The fill is all that shows a selection, so a button without a frame at
+    /// rest paints one when it is selected; an unselected one does not.
+    #[test]
+    fn a_selected_button_shows_at_rest() {
+        let fills = |kind: u8, selected: bool| {
+            let ctx = egui::Context::default();
+            super::super::apply_style_only(&ctx, tokens::density::Density::Standard);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let button = Button::new("x").selected(selected).frame_when_inactive(false);
+                ui.add(IdsButton(button, kind, true, selected));
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter(
+                    |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill != Color32::TRANSPARENT),
+                )
+                .count()
+        };
+        for kind in KINDS {
+            assert_eq!(fills(kind, false), 0, "kind {kind}");
+            assert_eq!(fills(kind, true), 1, "kind {kind}");
+        }
+    }
+
     #[test]
     fn the_override_does_not_outlive_the_button() {
         let ctx = egui::Context::default();
         super::super::apply_style_only(&ctx, tokens::density::Density::Standard);
         ctx.run_ui(egui::RawInput::default(), |ui| {
             let before = ui.visuals().clone();
-            ui.add(IdsButton(Button::new("x"), KIND_PRIMARY, false));
-            ui.add(IdsButton(Button::new("y"), KIND_DANGER_GHOST, true));
-            ui.add(IdsButton(Button::new("z"), KIND_SECONDARY, true));
+            ui.add(IdsButton(Button::new("x"), KIND_PRIMARY, false, false));
+            ui.add(IdsButton(Button::new("y"), KIND_DANGER_GHOST, true, false));
+            ui.add(IdsButton(Button::new("z"), KIND_SECONDARY, true, false));
             assert_eq!(before, *ui.visuals());
         })
         .textures_delta

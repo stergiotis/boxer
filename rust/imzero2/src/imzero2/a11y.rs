@@ -178,6 +178,21 @@ pub fn mark_row(
     }
 }
 
+/// Gives the node of a `Ui` that holds a part of a window its role and
+/// rectangle: `Main` for what a central panel holds, `Pane` for a side panel
+/// or a dock tab, `Menu` for an open menu. egui makes a node for every `Ui`
+/// but says neither what it is nor where, so without this a reader of the
+/// tree cannot tell a pane that was given no room from one that is empty. The
+/// node gets no name: a locator goes on passing it by. A rectangle turned
+/// inside out, which is what is left when other panels took all the room, is
+/// reported as empty at its start.
+pub fn mark_area(ctx: &Context, id: Id, role: Role, rect: Rect) {
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_role(role);
+        node.set_bounds(bounds(Rect::from_min_max(rect.min, rect.max.max(rect.min))));
+    });
+}
+
 fn bounds(rect: Rect) -> egui::accesskit::Rect {
     egui::accesskit::Rect {
         x0: rect.min.x.into(),
@@ -201,6 +216,27 @@ mod tests {
 
     fn node(update: &TreeUpdate, id: Id) -> &Node {
         &update.nodes.iter().find(|(n, _)| *n == id.accesskit_id()).expect("node in the tree").1
+    }
+
+    #[test]
+    fn a_central_panel_left_without_room_is_an_empty_main() {
+        let ctx = Context::default();
+        let mut main = Id::NULL;
+        let mut top = Id::NULL;
+        let u = pass(&ctx, |ui| {
+            let shown = egui::Panel::top("top").exact_size(20_000.0).show(ui, |ui| ui.unique_id());
+            top = shown.inner;
+            mark_area(ui.ctx(), top, Role::Pane, shown.response.rect);
+            egui::CentralPanel::default().show(ui, |ui| {
+                main = ui.unique_id();
+                mark_area(ui.ctx(), main, Role::Main, ui.max_rect());
+            });
+        });
+        assert_eq!(node(&u, top).role(), Role::Pane);
+        assert!(node(&u, top).bounds().expect("bounds").height() > 0.0);
+        assert_eq!(node(&u, main).role(), Role::Main);
+        assert_eq!(node(&u, main).label(), None);
+        assert_eq!(node(&u, main).bounds().expect("bounds").height(), 0.0);
     }
 
     #[test]

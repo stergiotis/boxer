@@ -154,7 +154,7 @@ func (inst *coordinator) artefactCall(ctx context.Context, o toolOrigin, name st
 	}
 	if p.ask {
 		done := inst.awaitPerson()
-		stopNotice := inst.watchUnfocused(ctx, "Artefact proposal", "The model proposes a change to the artefact ("+title+"). Open the chat window to review it.")
+		stopNotice := inst.noticeHost(ctx, "Artefact proposal", "The model proposes a change to the artefact ("+title+"). Open the chat window to review it.")
 		accepted, err := art.propose(ctx, &artProposal{base: base, text: ch.text, tool: name, title: title})
 		stopNotice()
 		done()

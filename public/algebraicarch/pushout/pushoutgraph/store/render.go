@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"maps"
 	"slices"
 
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/algo"
@@ -24,7 +25,6 @@ func (inst *PushoutGraph) Render() []byte {
 		return inst.renderLinear(order)
 	}
 
-	// Conflict case: DFS-based rendering with conflict markers.
 	return inst.renderWithConflicts()
 }
 
@@ -40,140 +40,214 @@ func (inst *PushoutGraph) renderLinear(order []t.NodeID) []byte {
 	return buf.Bytes()
 }
 
-// renderWithConflicts does a DFS traversal of the live subgraph,
-// emitting conflict markers where the graph forks.
+// renderWithConflicts renders a live subgraph that has no linear order.
 //
-// The output is replica-independent: sibling branches of an order
-// conflict are emitted in CompareNodeID order of each SCC's smallest
-// member, and the members of a cycle conflict in CompareNodeID order.
-// Tarjan's SCC numbering and stack order follow adjacency-list order,
-// which is apply order — two replicas that converged on the same graph
-// by applying the same patches in different orders would otherwise
-// render the same conflict with its branches swapped (found by the
-// mixed-patch commutativity property; DetectConflicts sorts for the
-// same reason).
+// Lines the graph orders are printed in that order, without markers. An order
+// conflict encloses lines the graph does not order in full. Its sides are
+// unordered against each other and can hold conflicts of their own. Where
+// lines are partly ordered in a way no such nesting expresses (a before c, b
+// before c and d), each is a side of its own and the order among them is not
+// shown. The members of a cycle are printed as one cycle conflict. A node not
+// reachable from the root is unordered against the root and so against the
+// lines after it, also when it comes before the root. Every live line is
+// printed once.
 //
-// The traversal is iterative: a recursive DFS would blow the goroutine
-// stack on long files. We use a work stack with two op kinds — visit (do
-// the SCC's own emission and queue its children) and emit (write a literal
-// string). To preserve the ">>>>>>> ... ======= ... <<<<<<<" bracketing
-// around recursive children, we push the trailing marker first, then the
-// children in reverse with separators interleaved, then the leading marker
-// — LIFO pop order then yields the desired output sequence.
+// The time taken grows with the number of lines and edges times the depth to
+// which conflicts nest.
+//
+// The output is a function of the graph, not of the order patches were
+// applied in: sides are sorted by their smallest node, cycle members by node.
 func (inst *PushoutGraph) renderWithConflicts() []byte {
-	var buf bytes.Buffer
-	visited := make(map[t.NodeID]bool)
-
-	// Build the condensed DAG from Tarjan SCCs.
 	sccs := algo.Tarjan(inst)
-	sccID := make(map[t.NodeID]int)
-	sccKey := make([]t.NodeID, len(sccs)) // smallest member: the SCC's canonical name
+	slices.Reverse(sccs) // sinks first to sources first: a topological order
+	r := conflictRenderer{
+		g:      inst,
+		sccs:   sccs,
+		succ:   make([][]int, len(sccs)),
+		pos:    make([]int, len(sccs)),
+		region: make([]int, len(sccs)),
+	}
+	index := make(map[t.NodeID]int)
+	all := make([]int, len(sccs))
 	for i, scc := range sccs {
 		slices.SortFunc(scc, t.CompareNodeID)
-		sccKey[i] = scc[0]
+		all[i] = i
 		for _, v := range scc {
-			sccID[v] = i
+			index[v] = i
 		}
 	}
-
-	type opKind uint8
-	const (
-		opVisit opKind = iota
-		opEmit
-	)
-	type op struct {
-		kind opKind
-		scc  int
-		s    string
-	}
-
-	work := []op{{kind: opVisit, scc: sccID[t.RootNodeID]}}
-	for len(work) > 0 {
-		top := work[len(work)-1]
-		work = work[:len(work)-1]
-
-		if top.kind == opEmit {
-			buf.WriteString(top.s)
-			continue
-		}
-
-		scc := top.scc
-		if visited[sccs[scc][0]] {
-			continue
-		}
-		for _, v := range sccs[scc] {
-			visited[v] = true
-		}
-
-		if len(sccs[scc]) > 1 || liveSelfEdge(inst, sccs[scc][0]) {
-			buf.WriteString(">>>>>>> cycle conflict\n")
-			for _, v := range sccs[scc] {
-				if v == t.RootNodeID {
-					continue
-				}
-				buf.Write(inst.contents[v])
-			}
-			buf.WriteString("<<<<<<< cycle conflict\n")
-		} else {
-			v := sccs[scc][0]
-			if v != t.RootNodeID {
-				buf.Write(inst.contents[v])
-			}
-		}
-
-		// Find successor SCCs.
-		childSCCs := make(map[int]struct{})
-		for _, v := range sccs[scc] {
+	root := index[t.RootNodeID]
+	for i, scc := range sccs {
+		for _, v := range scc {
 			for w := range inst.LiveChildren(v) {
-				if !inst.IsLive(w) {
-					continue
-				}
-				ws := sccID[w]
-				if ws != scc && !visited[sccs[ws][0]] {
-					childSCCs[ws] = struct{}{}
+				if j, live := index[w]; live && j != i && j != root {
+					r.succ[i] = append(r.succ[i], j)
 				}
 			}
 		}
-		if len(childSCCs) == 0 {
-			continue
-		}
-		children := make([]int, 0, len(childSCCs))
-		for c := range childSCCs {
-			children = append(children, c)
-		}
-		slices.SortFunc(children, func(a, b int) int { return t.CompareNodeID(sccKey[a], sccKey[b]) })
-
-		if len(children) == 1 {
-			work = append(work, op{kind: opVisit, scc: children[0]})
-			continue
-		}
-
-		// Multi-child order conflict. Push trailing marker, then children in
-		// reverse with "=======" separators, then leading marker so LIFO pop
-		// produces: leading marker, child0, separator, child1, ..., trailing.
-		work = append(work, op{kind: opEmit, s: "<<<<<<< order conflict\n"})
-		for i := len(children) - 1; i >= 0; i-- {
-			if i > 0 {
-				work = append(work, op{kind: opVisit, scc: children[i]})
-				work = append(work, op{kind: opEmit, s: "=======\n"})
-			} else {
-				work = append(work, op{kind: opVisit, scc: children[i]})
-			}
-		}
-		work = append(work, op{kind: opEmit, s: ">>>>>>> order conflict\n"})
+		slices.Sort(r.succ[i])
+		r.succ[i] = slices.Compact(r.succ[i])
 	}
-
-	return buf.Bytes()
+	r.render(all)
+	return r.buf.Bytes()
 }
 
-// liveSelfEdge reports whether v carries a live/pseudo edge to itself.
-func liveSelfEdge(g *PushoutGraph, v t.NodeID) bool {
-	for w := range g.LiveChildren(v) {
-		if w == v {
-			return true
+// conflictRenderer renders the condensation of a live subgraph: its SCCs in a
+// topological order, named by their index, and the edges between them. A
+// region is an ascending list of such indices that holds every SCC on a path
+// between two of its own.
+type conflictRenderer struct {
+	g    *PushoutGraph
+	sccs [][]t.NodeID
+	succ [][]int
+	buf  bytes.Buffer
+
+	// pos and region give an SCC's place in the region entered last that
+	// holds it; regions counts the regions entered.
+	pos     []int
+	region  []int
+	regions int
+}
+
+// render prints a region: its ordered parts one after the other, each part of
+// several SCCs as an order conflict.
+func (inst *conflictRenderer) render(members []int) {
+	for _, part := range inst.series(members) {
+		if len(part) == 1 {
+			inst.renderSCC(inst.sccs[part[0]])
+			continue
+		}
+		inst.buf.WriteString(">>>>>>> order conflict\n")
+		for i, side := range inst.sides(part) {
+			if i > 0 {
+				inst.buf.WriteString("=======\n")
+			}
+			inst.render(side)
+		}
+		inst.buf.WriteString("<<<<<<< order conflict\n")
+	}
+}
+
+func (inst *conflictRenderer) renderSCC(scc []t.NodeID) {
+	cycle := algo.IsCycle(inst.g, scc)
+	if cycle {
+		inst.buf.WriteString(">>>>>>> cycle conflict\n")
+	}
+	for _, v := range scc {
+		inst.buf.Write(inst.g.contents[v]) // the root has none
+	}
+	if cycle {
+		inst.buf.WriteString("<<<<<<< cycle conflict\n")
+	}
+}
+
+// enter makes members the current region and returns the test for an SCC
+// being in it.
+func (inst *conflictRenderer) enter(members []int) (holds func(v int) bool) {
+	inst.regions++
+	current := inst.regions
+	for i, v := range members {
+		inst.pos[v] = i
+		inst.region[v] = current
+	}
+	return func(v int) bool { return inst.region[v] == current }
+}
+
+// series cuts a region into the most parts such that everything in one part
+// comes before everything in the next.
+//
+// A cut after position i holds when every sink of the prefix up to i has an
+// edge to every source of the rest: a path from such a sink to such a source
+// has no room for a node between them. A node is a sink of the prefixes from
+// itself to just before its first successor, a source of the rests from its
+// last predecessor to just before itself, and an edge joins the two on the
+// overlap, so running sums count all three for every cut in one pass.
+func (inst *conflictRenderer) series(members []int) (parts [][]int) {
+	holds := inst.enter(members)
+	n := len(members)
+	firstSucc := make([]int, n)
+	lastPred := make([]int, n)
+	for i := range members {
+		firstSucc[i] = n
+	}
+	for i, v := range members {
+		for _, w := range inst.succ[v] {
+			if holds(w) {
+				j := inst.pos[w]
+				firstSucc[i] = min(firstSucc[i], j)
+				lastPred[j] = max(lastPred[j], i)
+			}
 		}
 	}
-	return false
+	sinks, sources, edges := make([]int, n+1), make([]int, n+1), make([]int, n+1)
+	for i, v := range members {
+		sinks[i]++
+		sinks[firstSucc[i]]--
+		sources[lastPred[i]]++
+		sources[i]--
+		for _, w := range inst.succ[v] {
+			if holds(w) && lastPred[inst.pos[w]] < firstSucc[i] {
+				edges[lastPred[inst.pos[w]]]++
+				edges[firstSucc[i]]--
+			}
+		}
+	}
+	start, nSinks, nSources, nEdges := 0, 0, 0, 0
+	for i := range n - 1 {
+		nSinks += sinks[i]
+		nSources += sources[i]
+		nEdges += edges[i]
+		if nEdges == nSinks*nSources {
+			parts = append(parts, members[start:i+1])
+			start = i + 1
+		}
+	}
+	parts = append(parts, members[start:])
+	return
+}
+
+// sides splits a part series could not cut into the sides of its conflict:
+// the components no edge joins, or every SCC by itself when edges join all.
+func (inst *conflictRenderer) sides(part []int) (sides [][]int) {
+	holds := inst.enter(part)
+	parent := make([]int, len(part))
+	for i := range parent {
+		parent[i] = i
+	}
+	find := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	for i, v := range part {
+		for _, w := range inst.succ[v] {
+			if holds(w) {
+				parent[find(i)] = find(inst.pos[w])
+			}
+		}
+	}
+	byRoot := make(map[int][]int)
+	for i, v := range part {
+		byRoot[find(i)] = append(byRoot[find(i)], v)
+	}
+	if len(byRoot) > 1 {
+		sides = slices.Collect(maps.Values(byRoot))
+	} else {
+		sides = slices.Collect(slices.Chunk(part, 1))
+	}
+	smallest := func(side []int) t.NodeID {
+		least := inst.sccs[side[0]][0]
+		for _, v := range side[1:] {
+			if id := inst.sccs[v][0]; t.CompareNodeID(id, least) < 0 {
+				least = id
+			}
+		}
+		return least
+	}
+	slices.SortFunc(sides, func(a, b []int) int { return t.CompareNodeID(smallest(a), smallest(b)) })
+	return
 }
 
 // RenderLines returns the rendered output split into lines (each line keeps

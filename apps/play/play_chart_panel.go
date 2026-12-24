@@ -14,6 +14,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/density2d"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
@@ -193,6 +194,10 @@ const (
 	// chartMarkRange draws each point as a dot on a whisker from its `lo` to
 	// its `hi`; offered, and the default, when the result carries both.
 	chartMarkRange
+	// chartMarkDensity renders numeric (x, y) clouds through viewport-adaptive
+	// 2D histogram-equalized density shading (implot.DensityScatter), preventing
+	// overplotting on large scatter results.
+	chartMarkDensity
 )
 
 func (inst chartMarkE) String() (name string) {
@@ -207,6 +212,8 @@ func (inst chartMarkE) String() (name string) {
 		name = "Stacked"
 	case chartMarkRange:
 		name = "Range"
+	case chartMarkDensity:
+		name = "Density"
 	default:
 		name = "Line"
 	}
@@ -439,6 +446,16 @@ type ChartDriver struct {
 	cm    *colormap.Config
 	cbar  *colorscale.ColorScale
 	cmLog bool
+
+	// Flattened multi-lane density buffers cached by (foldGen, hiddenMask) so
+	// chartMarkDensity stays zero-alloc across steady frames.
+	densXs         []float64
+	densYs         []float64
+	densCats       []uint8
+	densCatCols    []uint32
+	densGen        uint64
+	densHiddenMask uint64
+	densVer        uint64
 }
 
 func NewChartDriver(ids *c.WidgetIdStack) (inst *ChartDriver) {
@@ -843,20 +860,12 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 	// cell keys and `z` is the value. It is claimed by name, so a `z` that
 	// cannot BE a cell value is a mistake worth naming rather than ignoring.
 	if k.zCol >= 0 {
-		if !chrows.IsNumeric(schema.Field(k.zCol).Type) {
-			reason = fmt.Sprintf("Column `z` is a heatmap's cell value and must be numeric; it is %s. "+
-				"Cast it, or rename it if this result is not a grid.", schema.Field(k.zCol).Type)
-			return
-		}
-		// Both keys must be REAL columns. The lanes reading numbers the rows
-		// when `x` is absent, and that substitution is wrong here rather than
-		// merely unhelpful: one cell key per row puts every row in a column of
-		// its own, which is a diagonal, not a grid.
-		if k.yCol < 0 || k.xCol < 0 {
-			reason = "A heatmap needs `x`, `y` and `z` — the two cell keys and the cell value " +
-				"(ADR-0172), e.g. `SELECT toHour(ts) AS x, toDayOfWeek(ts) AS y, count() AS z " +
-				"FROM t GROUP BY x, y`. This result has `z` but no " + chartMissingGridKeys(k) + ". " +
-				"A grid key is never filled in by the row number: every row would be its own cell."
+		// Both keys must be real columns as well. The lanes reading numbers the
+		// rows when `x` is absent, and that substitution is wrong here: one
+		// cell key per row puts every row in a column of its own, which is a
+		// diagonal, not a grid.
+		if reason = chartFormat.reject(chMain, schema); reason != "" {
+			reason += ". " + chartShapeHint(schema)
 			return
 		}
 		k.reading = chartReadingGrid
@@ -907,34 +916,11 @@ func resolveChartColumns(schema *arrow.Schema) (k chartClaim, reason string) {
 		return
 	}
 	if len(k.laneCols) == 0 {
-		if k.xCol >= 0 {
-			reason = "A chart needs at least one numeric column besides `x` to draw against it. " +
-				"Every number in the result becomes a series labelled by its own column name. " +
-				chartShapeHint(schema)
-			return
-		}
-		// Without `x` the abscissa is free — the rows number themselves — so
-		// what is missing is the value, and saying THAT is the difference
-		// between a message about the query and one about the contract.
-		reason = "A chart needs at least one numeric column to draw. With no `x` column the rows " +
-			"number themselves 1, 2, 3 … in the order the query returned them, but there is still " +
-			"nothing to draw against that. " + chartShapeHint(schema)
+		reason = chartFormat.reject(chMain, schema) + ". " + chartShapeHint(schema)
 		return
 	}
 	k.reading = chartReadingLanes
 	return
-}
-
-// chartMissingGridKeys names which cell keys a `z`-carrying result is short of,
-// so the reject is about this result rather than about the contract.
-func chartMissingGridKeys(k chartClaim) (missing string) {
-	switch {
-	case k.xCol < 0 && k.yCol < 0:
-		return "`x` and no `y`"
-	case k.xCol < 0:
-		return "`x`"
-	}
-	return "`y`"
 }
 
 // chartShapeHint names what the result actually carries (the Series tab's
@@ -1115,6 +1101,11 @@ func (inst *ChartDriver) availableMarks() (marks []chartMarkE) {
 		// available because with the ticks labelled a line across categories
 		// is exactly as meaningful as the row order it follows.
 		return inst.withStacked([]chartMarkE{chartMarkBar, chartMarkLine, chartMarkScatter})
+	}
+	if inst.xAxis == chartAxisNumeric || inst.xAxis == chartAxisTemporal {
+		// Numeric and temporal (x, y) results also offer viewport-adaptive 2D
+		// density shading (Density) to prevent overplotting on large scatter clouds.
+		return inst.withStacked([]chartMarkE{chartMarkLine, chartMarkBar, chartMarkScatter, chartMarkDensity})
 	}
 	// The implicit row number takes the continuous default with the numeric
 	// axis, which is Line: with no key to label them, what a numbered result
@@ -1503,7 +1494,13 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 				p.BarGroups(labels, inst.stackVals, inst.stackPos, inst.barSlot*0.8, implot.BarGroupsStacked)
 			}
 		}
+		if mark == chartMarkDensity {
+			inst.drawDensity(p)
+		}
 		for i := range inst.lanes {
+			if mark == chartMarkDensity {
+				break
+			}
 			l := &inst.lanes[i]
 			if inst.laneStepped(i, mark) {
 				xs, ys := inst.stepLine(l)
@@ -1529,7 +1526,7 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 				p.Line(l.label, l.xs, l.ys)
 			}
 		}
-		if mark == chartMarkScatter || mark == chartMarkLine || mark == chartMarkRange {
+		if mark == chartMarkScatter || mark == chartMarkLine || mark == chartMarkRange || mark == chartMarkDensity {
 			inst.paintPointLabels(p, hz)
 			labelled = len(inst.labelOrder) > 0
 		}
@@ -1548,6 +1545,72 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 		inst.labelsLeft = left
 		c.RequestRepaint()
 	}
+}
+
+// drawDensity renders numeric lanes via implot.DensityScatter: a single lane
+// uses perceptually uniform histogram-equalized Batlow density shading; multi-
+// lane results blend overlapping categories unbiasedly in linear RGB while
+// keeping per-lane legend toggles active.
+func (inst *ChartDriver) drawDensity(p *implot.Plot) {
+	if len(inst.lanes) == 0 {
+		return
+	}
+	if len(inst.lanes) == 1 {
+		l := &inst.lanes[0]
+		p.DensityScatter(l.label, l.xs, l.ys, implot.DensityOptions{
+			Palette:     colormap.FromSequential(styletokens.SequentialBatlow),
+			Transfer:    density2d.TransferEqHist,
+			DataVersion: inst.foldGen,
+		})
+		return
+	}
+	// Multi-lane: register one legend row per lane via zero-point Scatter so
+	// legend swatches and visibility toggles stay functional, then blend all
+	// visible lanes unbiasedly in linear RGB.
+	hiddenHash := uint64(14695981039346656037) ^ uint64(len(inst.lanes))
+	inst.densCatCols = inst.densCatCols[:0]
+	for i := range inst.lanes {
+		l := &inst.lanes[i]
+		p.Scatter(l.label, nil, nil, implot.MarkerCircle, 0)
+		if len(inst.densCatCols) < 256 {
+			inst.densCatCols = append(inst.densCatCols, p.SeriesColor(l.label))
+		}
+		hiddenHash *= 1099511628211
+		if p.SeriesHidden(l.label) {
+			hiddenHash ^= 1
+		}
+	}
+	if inst.densGen != inst.foldGen || inst.densHiddenMask != hiddenHash {
+		inst.densGen = inst.foldGen
+		inst.densHiddenMask = hiddenHash
+		inst.densVer++
+		inst.densXs = inst.densXs[:0]
+		inst.densYs = inst.densYs[:0]
+		inst.densCats = inst.densCats[:0]
+		nColors := max(len(inst.densCatCols), 1)
+		for i := range inst.lanes {
+			l := &inst.lanes[i]
+			if p.SeriesHidden(l.label) {
+				continue
+			}
+			n := min(len(l.xs), len(l.ys))
+			cat := uint8(i % nColors)
+			for j := range n {
+				inst.densXs = append(inst.densXs, l.xs[j])
+				inst.densYs = append(inst.densYs, l.ys[j])
+				inst.densCats = append(inst.densCats, cat)
+			}
+		}
+	}
+	if len(inst.densXs) == 0 {
+		return
+	}
+	p.DensityScatter("", inst.densXs, inst.densYs, implot.DensityOptions{
+		Categories:     inst.densCats,
+		CategoryColors: inst.densCatCols,
+		Transfer:       density2d.TransferEqHist,
+		DataVersion:    inst.densVer,
+	})
 }
 
 // drawRange draws one lane under the Range mark: the whiskers in the
@@ -1697,22 +1760,38 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 	})
 }
 
+// gridColorRange is the value range the grid's colormap spans: the cells' own,
+// or the chart_opts bounds where given. On a log scale both ends are above
+// zero, which the colormap needs to divide the range at all; a bound that is
+// not is left out.
+func (inst *ChartDriver) gridColorRange() (lo float64, hi float64) {
+	g := &inst.grid
+	log := inst.logActive()
+	lo, hi = g.vmin, g.vmax
+	if inst.optsZMinSet && (!log || inst.optsZMin > 0) {
+		lo = inst.optsZMin
+	}
+	if inst.optsZMaxSet && (!log || inst.optsZMax > 0) {
+		hi = inst.optsZMax
+	}
+	if hi > lo {
+		return
+	}
+	// One distinct value across every cell: widen so the colormap has a range
+	// to normalise into rather than dividing by zero. Half a decade to either
+	// side is the log scale's reading of half a unit.
+	if log {
+		return g.vmin / math.Sqrt(10), g.vmin * math.Sqrt(10)
+	}
+	pad := max(0.5, math.Abs(g.vmin)*1e-9)
+	return g.vmin - pad, g.vmin + pad
+}
+
 // renderGrid draws the grid reading as a heatmap plus the colorscale legend
 // bound to the same Config — without it the cells carry no readable magnitude.
 func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit SignalEmitterI) {
 	g := &inst.grid
-	inst.cm.DataMin, inst.cm.DataMax = g.vmin, g.vmax
-	if inst.optsZMinSet {
-		inst.cm.DataMin = inst.optsZMin
-	}
-	if inst.optsZMaxSet {
-		inst.cm.DataMax = inst.optsZMax
-	}
-	if !(inst.cm.DataMax > inst.cm.DataMin) {
-		// One distinct value across every cell: widen so the colormap has a
-		// range to normalise into rather than dividing by zero.
-		inst.cm.DataMin, inst.cm.DataMax = g.vmin-0.5, g.vmin+0.5
-	}
+	inst.cm.DataMin, inst.cm.DataMax = inst.gridColorRange()
 	inst.cm.Scale = colormap.ScaleLinearE
 	if inst.logActive() {
 		inst.cm.Scale = colormap.ScaleLogE
@@ -2034,7 +2113,9 @@ func (inst *ChartDriver) foldLanes(rec arrow.RecordBatch, schema *arrow.Schema, 
 		if k.seriesCol >= 0 {
 			group = groupIdx[chartKeyLabel(rec, k.seriesCol, row)]
 		}
-		if group >= len(slotsOfGroup) {
+		if len(slotsOfGroup[group]) == 0 {
+			// A series past the cap: not drawn, so its rows neither widen the
+			// axis nor name a category on it.
 			continue
 		}
 		ordinals[group]++
@@ -2456,7 +2537,11 @@ func (inst *ChartDriver) foldGrid(rec arrow.RecordBatch, schema *arrow.Schema, k
 func (inst *ChartDriver) staticWarning() string {
 	var parts []string
 	if inst.labelsLeft > 0 && inst.reading == chartReadingLanes {
-		parts = append(parts, fmt.Sprintf("%s point labels omitted for space", humanize.Comma(int64(inst.labelsLeft))))
+		noun := "labels"
+		if inst.labelsLeft == 1 {
+			noun = "label"
+		}
+		parts = append(parts, fmt.Sprintf("%s point %s omitted for space", humanize.Comma(int64(inst.labelsLeft)), noun))
 	}
 	if inst.droppedSeries > 0 {
 		parts = append(parts, fmt.Sprintf("%d more series not shown (cap %d)", inst.droppedSeries, chartMaxSeries))
@@ -2585,6 +2670,7 @@ func chartNum(v float64) string {
 // renderChartTab is the dock-tab entry (spec.Render): frame plumbing around the
 // PanelI dispatch, mirroring the Distribution tab's.
 func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(chartPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -2594,10 +2680,7 @@ func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema,
 		return
 	}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query with at least one numeric column — plus an `x` to draw " +
-			"it against, or `x`, `y` and `z` for a heatmap (ADR-0172) — to see a chart.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(chartPanel{driver: inst.chartDriver}, "", nil, nil)
 		return
 	}
 	inst.chartDriver.noteExecuted(executed)
@@ -2615,10 +2698,8 @@ func (inst *PlayApp) renderChartTab(rec arrow.RecordBatch, schema *arrow.Schema,
 		}
 	}
 	inst.chartDriver.laneNotes = notes
-	reject := dispatchPanel(chartPanel{driver: inst.chartDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	panel := chartPanel{driver: inst.chartDriver}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

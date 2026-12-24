@@ -3,12 +3,14 @@ package appcenter
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
 )
 
@@ -205,6 +207,12 @@ type frameCols struct {
 	MountUs      []int64   `ch:"mount_us"`
 }
 
+// openCols is keelson('windows') for one app: its windows open now.
+type openCols struct {
+	Key   []int64  `ch:"key"`
+	Title []string `ch:"title"`
+}
+
 // runsRead is how many sessions a page reads; the summary says when it hit
 // it, since a count of a capped list is not the app's history.
 const (
@@ -244,6 +252,7 @@ const (
 		"WHERE app_id = {app:String} ORDER BY ts_ms DESC"
 	framesSql = "SELECT scope, instance_key, frames, samples, last_us, mean_us, p50_us, p95_us, max_us, messages_mean, mount_us FROM keelson('frame_times') " +
 		"WHERE app_id = {app:String} OR scope = 'loop' ORDER BY scope, instance_key"
+	openSql  = "SELECT key, title FROM keelson('windows') WHERE app_id = {app:String} ORDER BY key"
 	auditSql = "SELECT subject, result, requests, first_ms, last_ms, mean_latency_ms, max_latency_ms FROM keelson('app_audit') " +
 		"WHERE app_id = {app:String} ORDER BY requests DESC, subject, result"
 )
@@ -268,6 +277,66 @@ type lens[T any] struct {
 	cols  T
 	state lensStateE
 	note  string
+}
+
+// srcReads is the problem board's source for the reads: each pass publishes
+// what failed in it, so a read that answers again takes its problem away.
+const srcReads = "reads"
+
+const noBusText = "This window has no connection to the runtime, so there is nothing it can read or show."
+
+// unserved is a refusal that means the host does not serve the table; it is
+// said in the section and is no problem.
+func unserved(note string) bool { return strings.Contains(note, "unknown keelson table") }
+
+// problem is what a lens's last read has to say, ok false for nothing.
+func (inst *lens[T]) problem(what string, table string) (p problems.Problem, ok bool) {
+	p = problems.Problem{Anchor: table, Values: []problems.Value{{Key: "table", Value: table}}, Cause: errors.New(inst.note)}
+	switch {
+	case inst.state == lensStateFailed:
+		p.Code, p.Severity = "read_failed", problems.SeverityWarning
+		p.Message = what + " could not be read; what is shown is from the last read that answered, and the next one tries again."
+	case inst.state == lensStateRefused && !unserved(inst.note):
+		p.Code, p.Severity = "read_refused", problems.SeverityWarning
+		p.Message = what + " cannot be shown: the runtime refused the read."
+	default:
+		return problems.Problem{}, false
+	}
+	return p, true
+}
+
+// readProblems is what the last pass over the tables could not read.
+func readProblems(g *global, p *page, rn *running, running bool) (out []problems.Problem) {
+	add := func(p problems.Problem, ok bool) {
+		if ok {
+			out = append(out, p)
+		}
+	}
+	add(g.apps.problem("The list of apps", tableApps))
+	if running {
+		add(rn.windows.problem("The open windows", tableWindows))
+		add(rn.frames.problem("The windows' frame times", tableFrameTimes))
+		add(rn.tasks.problem("The tasks", tableTasks))
+		add(rn.services.problem("The services", tableServices))
+		return
+	}
+	add(g.adrs.problem("The ADR titles", tableAdr))
+	add(g.coderefs.problem("The ADR citations", tableCoderef))
+	add(g.coverage.problem("Whether coverage is sampled", tableCoverageStatus))
+	add(p.runs.problem("The app's sessions", providers.TableAppRuns))
+	add(p.logs.problem("The app's log", providers.TableAppLogs))
+	add(p.audit.problem("The app's requests", providers.TableAppAudit))
+	add(p.events.problem("The app's events", tableRunEvents))
+	add(p.frames.problem("The app's frame times", tableFrameTimes))
+	add(p.open.problem("The app's open windows", tableWindows))
+	add(p.caps.problem("The app's capabilities", tableClientCaps))
+	add(p.state.problem("What the app keeps", tableAppState))
+	add(p.coverage.problem("The app's coverage", tableCoveragePkgs))
+	add(p.jobs.problem("The app's jobs", watchbill.TableJobs))
+	add(p.datasets.problem("The app's datasets", adhocdata.CatalogTableName))
+	add(p.llm.problem("The app's model calls", llm.TableCalls))
+	add(p.tasks.problem("The app's tasks", tableTasks))
+	return
 }
 
 // readInto runs one read and records its outcome on l. A failure keeps the

@@ -20,4 +20,6 @@ var (
 	// condition as store.ErrContentPurged; this sentinel is the
 	// patch-level classification (no patch→store import).
 	ErrRetentionPermanent = errors.New("content purged past retention horizon; patch is permanent past retention")
+	// ErrIllFormed: CheckForm found a change that is wrong in every graph.
+	ErrIllFormed = errors.New("patch carries an ill-formed change")
 )

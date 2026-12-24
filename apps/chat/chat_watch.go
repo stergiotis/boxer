@@ -14,8 +14,9 @@ import (
 // looked" when they come back, until they leave again, and the highest level
 // it reached is the roster's for this window. Watch is "tell me when this
 // turn ends": the conversation's finished turn raised to highlight, which
-// the window reports to the host when it ends unseen; the host's control
-// counts it beside what waits on the person.
+// the window reports to the host. The host knows whether the person is there:
+// it keeps the highlight unless the window is in front of them, and drops it
+// once it is (ADR-0431 §SD3); its control counts it beside what waits.
 
 // lookState is what the person has seen of the window's conversation.
 type lookState struct {
@@ -29,9 +30,6 @@ type lookState struct {
 	focused bool
 	// level is the highest level of what landed unseen.
 	level attention.LevelE
-	// noticed is the conversation whose notice the host keeps from this
-	// window, empty for none.
-	noticed string
 }
 
 // syncLooked follows the window's focus and its conversation's entries. The
@@ -54,10 +52,6 @@ func (inst *App) syncLooked() {
 			l.mark = inst.firstUnseen(l.to)
 		}
 		l.to, l.level = n, attention.LevelUnspecified
-		if l.noticed != "" {
-			inst.seen(l.noticed)
-			l.noticed = ""
-		}
 	} else {
 		if l.focused {
 			// They left: what they saw is behind them.
@@ -80,17 +74,6 @@ func (inst *App) firstUnseen(i int) int {
 		}
 	}
 	return -1
-}
-
-// seen tells the host the person looked at conversation, off the frame.
-func (inst *App) seen(conversation string) {
-	if bus := inst.bus; bus != nil {
-		inst.offFrame(func(context.Context) {
-			if err := attention.Seen(inst.ioCtx, bus, conversation); err != nil {
-				inst.log.Debug().Err(err).Msg("chat: tell the host the conversation was seen")
-			}
-		})
-	}
 }
 
 // renderLookedMark is the transcript's row above the first entry that
@@ -156,7 +139,7 @@ func cloneLevels(m map[attention.Key]attention.LevelE) (out map[attention.Key]at
 }
 
 const tipWatch = "Watch: tell me when this conversation's turn ends. Its finished turns are raised to highlight, " +
-	"and one that ends while you are in another window shows in the host's control, beside what waits on you. Untick to stop."
+	"and one that ends while you are away or in another window shows in the host's control, beside what waits on you. Untick to stop."
 
 // renderWatchToggle is Watch, a check box in the Conversation menu; drawn
 // disabled where it does not apply (canTellHost). The box shows the host's state; a click asks for
@@ -189,19 +172,18 @@ func (inst *App) canTellHost() bool {
 }
 
 // turnEnded classifies a turn that landed: while the window has no focus
-// its level counts as unseen, and a highlight is reported to the host.
+// its level counts as unseen. A highlight is reported to the host either way:
+// a focused window does not say that anyone is there.
 func (inst *App) turnEnded(text string) {
-	if inst.focused {
-		return
-	}
 	ev := attention.Event{Kind: watchKey.Kind, Conversation: inst.conv.id}
 	level := inst.levels.snap.Classify(ev)
-	inst.looked.level = max(inst.looked.level, level)
+	if !inst.focused {
+		inst.looked.level = max(inst.looked.level, level)
+	}
 	if level < attention.LevelHighlight || inst.bus == nil {
 		return
 	}
 	bus, n := inst.bus, attention.Notice{Conversation: inst.conv.id, Title: inst.conv.title, Kind: ev.Kind, Text: text}
-	inst.looked.noticed = n.Conversation
 	inst.offFrame(func(context.Context) {
 		if _, err := attention.Notify(inst.ioCtx, bus, n); err != nil {
 			inst.log.Debug().Err(err).Msg("chat: report the turn's end to the host")

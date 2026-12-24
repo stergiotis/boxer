@@ -271,6 +271,10 @@ func TestStore_LogRows_RoundTripAndFilters_LiveCH(t *testing.T) {
 	assert.Equal(t, []string{full.Message}, pick(factsstore.LogRowsFilter{MessageContains: `S A \ "QUOTED`}),
 		"quotes and backslashes in a needle stay inside the literal")
 	assert.Empty(t, pick(factsstore.LogRowsFilter{MessageContains: `'; DROP TABLE x; --`}))
+	assert.Equal(t, []string{"high cpu"}, pick(factsstore.LogRowsFilter{AppMatches: []string{"(?i)IMZ(top|rt)$"}}))
+	assert.Equal(t, []string{"high cpu"}, pick(factsstore.LogRowsFilter{MessageMatches: []string{"(?i)CPU", `^high\s`}}), "every pattern has to match")
+	assert.Empty(t, pick(factsstore.LogRowsFilter{MessageMatches: []string{"cpu", "nowhere"}}))
+	assert.Empty(t, pick(factsstore.LogRowsFilter{MessageMatches: []string{`'; DROP TABLE x; --`}}))
 	assert.Equal(t, []string{"high cpu"}, pick(factsstore.LogRowsFilter{InstanceKey: 3}))
 	assert.Len(t, pick(factsstore.LogRowsFilter{RunId: "run-a"}), 4)
 	assert.Empty(t, pick(factsstore.LogRowsFilter{RunId: "run-b"}))

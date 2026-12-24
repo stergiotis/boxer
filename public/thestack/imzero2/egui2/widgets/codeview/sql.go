@@ -19,7 +19,7 @@ var sqlSpec highlighterSpec
 var sqlLexSpec highlighterSpec
 
 func init() {
-	defaultColor := internRgb(212, 212, 212) // light gray
+	defaultColor := internPlain()
 	blue := internRgb(86, 156, 214)
 	teal := internRgb(78, 201, 176)
 	lightBlue := internRgb(156, 220, 254)

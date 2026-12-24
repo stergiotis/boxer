@@ -435,10 +435,17 @@ withdrawn, deferred — is described in the
 | [0421](./0421-engine-log-ingestion.md) | An inference server's logs become facts on the server's own machine — one reader, three kinds on the trail, and nothing that crosses machines | accepted | 2026-12-13 |  |
 | [0422](./0422-texts-beside-the-chat-artefact.md) | Markdown texts the person adds beside the chat's artefact, which the model reads and lints | accepted | 2026-12-13 |  |
 | [0423](./0423-axis-ticks-from-one-package.md) | Axis ticks come from one package, with one search for a fixed axis and one for a moving axis | accepted | 2026-12-13 |  |
-| [0424](./0424-notebook-creator-app.md) | A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision | proposed | 2026-12-14 |  |
+| [0424](./0424-notebook-creator-app.md) | A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision | superseded | 2026-12-14 | ADR-0433 |
 | [0425](./0425-notebook-records-sent-as-play-sends.md) | A notebook record is sent as a play window sends it, and the frontmatter keeps the hash of what was sent | proposed | 2026-12-14 |  |
 | [0426](./0426-reasoning-kept-in-the-journal-and-sent-back.md) | A reply's reasoning is kept in the journal and sent back with its message | accepted | 2026-12-14 |  |
 | [0427](./0427-a-replys-calls-run-in-order-and-share-their-journal-appends.md) | A reply's calls run in order and share their journal appends | accepted | 2026-12-14 |  |
 | [0428](./0428-migrating-a-conversation-between-lanes.md) | Migrating a conversation between lanes is an act the person sees | accepted | 2026-12-16 |  |
 | [0429](./0429-direct-tools-app-declared-top-level-tools.md) | Direct tools — app-declared top-level tools that acquire access and open a window on first call | proposed | 2026-12-17 |  |
 | [0430](./0430-a-question-another-app-hands-to-the-chat.md) | A question another app hands to the chat | proposed | 2026-12-18 |  |
+| [0431](./0431-one-card-at-a-time-by-presence.md) | The queue holds every question, the host decides what opens by presence, and one card is shown at a time | accepted | 2026-12-21 |  |
+| [0432](./0432-sql-completion-opens-at-the-caret-matches-loosely-and-ranks.md) | SQL completion opens at the caret, matches loosely and ranks | proposed | 2026-12-21 |  |
+| [0433](./0433-one-notebook-window.md) | One notebook window: a person and an agent change the same cells where they stand | accepted | 2026-12-21 |  |
+| [0434](./0434-app-declared-attention-kinds-and-untrusted-notices.md) | App-declared attention kinds on the attention scale and untrusted notices | proposed | 2026-12-22 |  |
+| [0435](./0435-system-menu-and-warnings.md) | The desktop keeps warnings in sight and puts the runtime's readings in a System menu | accepted | 2026-12-23 |  |
+| [0436](./0436-panes-declare-the-format-they-draw.md) | play's panes declare the format they draw, and every surface teaches from it | accepted | 2026-12-22 |  |
+| [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | proposed | 2026-12-23 |  |

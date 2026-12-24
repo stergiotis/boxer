@@ -22,7 +22,7 @@ type BandMethodE uint8
 const (
 	// BandMethodBerkJones picks the Berk & Jones (1979) statistic.
 	//
-	//	T_n^BJ = max_i n · D(i/n ‖ U_{(i)})
+	//	T_n^BJ = sup_x n · D(F_n(x) ‖ F(x))
 	//
 	// where D is the binomial Kullback-Leibler divergence. Tail-tight
 	// — dominates the Kolmogorov-Smirnov statistic in the Bahadur
@@ -48,7 +48,7 @@ const (
 	// BandMethodHigherCriticism picks the Donoho & Jin (2004)
 	// higher-criticism statistic.
 	//
-	//	T_n^HC = max_i √n (F_n(X_{(i)}) - i/n) / √((i/n)(1 - i/n))
+	//	T_n^HC = sup_x √n |F_n(x) - F(x)| / √(F_n(x)(1 - F_n(x)))
 	//
 	// Adaptive in the tails — extremely sensitive to sparse
 	// heterogeneous departures at small or large i/n.
@@ -84,18 +84,12 @@ type bandFamilyI interface {
 	// cache keys.
 	name() string
 
-	// boundaries fills lower/upper (each length n; allocated by
-	// caller) with the per-rank band edges at critical value c.
-	// Both result slices must satisfy 0 ≤ lower[i] ≤ upper[i] ≤ 1
-	// and be non-decreasing in i — the postcondition required by
-	// the crossing-probability engines.
-	boundaries(n int, c float64, lower, upper []float64)
-
-	// bandAtP returns the band edge (lo, hi) at an arbitrary
-	// p ∈ [0, 1] — the continuous-p analogue of boundaries. Used
-	// by BandsForGrid for grid points where F_n is fractional and
-	// does not coincide with the integer rank lattice. Edge
-	// handling at p ∈ {0, 1} is per-family.
+	// bandAtP returns the family's band (lo, hi) on F wherever F_n = p, at
+	// critical value c. It is the one statement of the band's shape: the
+	// edges the critical value is calibrated for come from it through
+	// rankBoundaries, and BandsForGrid reads it at any p ∈ [0, 1]. Both
+	// edges must be non-decreasing in p except where one is trivial (0 or
+	// 1), which clampMonotone resolves.
 	bandAtP(n int, c, p float64) (lo, hi float64)
 
 	// criticalValueBracket returns an initial (lo, hi) interval on c
@@ -105,6 +99,28 @@ type bandFamilyI interface {
 	// containment must return a wide (lo, hi) and accept some
 	// initial bisection waste.
 	criticalValueBracket(n int, alpha float64) (lo, hi float64)
+}
+
+// rankBoundaries fills lower/upper (each length n) with the edges the i-th
+// order statistic of n uniform draws has to keep for the family's band to hold
+// the CDF at every x. From U_{(i)} on F_n is i/n, so the lower edge is the
+// band's at i/n. Up to U_{(i)} F_n is still (i-1)/n while the CDF rises to
+// U_{(i)}, so the upper edge is the band's at (i-1)/n. Taking both at i/n
+// calibrates a band that holds at the sample points only.
+//
+// The result satisfies 0 ≤ lower[i] ≤ upper[i] ≤ 1 and is non-decreasing in i,
+// the postcondition the crossing-probability engines require.
+func rankBoundaries(family bandFamilyI, n int, c float64, lower, upper []float64) {
+	for k := range n + 1 {
+		lo, hi := family.bandAtP(n, c, float64(k)/float64(n))
+		if k > 0 {
+			lower[k-1] = lo
+		}
+		if k < n {
+			upper[k] = hi
+		}
+	}
+	clampMonotone(lower, upper)
 }
 
 // bandFamilyDispatch maps a BandMethodE to its implementation. Lookup

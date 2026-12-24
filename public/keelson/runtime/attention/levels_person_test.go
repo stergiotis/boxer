@@ -64,6 +64,12 @@ func TestTheGridRowsCarryTheirDefaults(t *testing.T) {
 	}
 	assert.Equal(t, LevelData, byKey[Key{Kind: "intent", Effect: app.OperationEffectView}].Default)
 	assert.Equal(t, LevelMessage, byKey[Key{Kind: "intent", Effect: app.OperationEffectRun}].Default)
-	assert.Equal(t, LevelCritical, byKey[Key{Kind: "asked", Effect: app.OperationEffectConsequential}].Default)
+	assert.Equal(t, []Key{{Kind: "asked", Effect: app.OperationEffectConsequential}}, byKey[Key{Kind: KindConfirmation}].Also)
+	assert.Equal(t, []Key{{Kind: "asked"}}, byKey[Key{Kind: KindQuestion}].Also)
+	for _, r := range rows {
+		for _, k := range r.Also {
+			assert.Equal(t, r.Default, DefaultLevel(Event{Kind: k.Kind, Effect: k.Effect}), "one row, one default: %v", k)
+		}
+	}
 	assert.Equal(t, LevelCritical, byKey[Key{Kind: KindConfirmation}].Default)
 }

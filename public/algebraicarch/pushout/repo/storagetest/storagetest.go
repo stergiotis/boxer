@@ -13,7 +13,7 @@
 // takes decodable ones and a logical equality for such a store. The batch verbs
 // (PutEnvelopes, LoadEnvelopes, AppendAppliedBatch) are checked against
 // their one-by-one counterparts, and the retention ledger is checked as
-// what it is since ADR-0221 — a set folded from deltas.
+// what it is — a set folded from deltas.
 //
 // Implementors: the factory you pass to Run must open a store over the
 // given location string, and OPENING THE SAME LOCATION AGAIN after
@@ -157,14 +157,6 @@ func CheckEnvelopesWith(ctx context.Context, open OpenFunc, location string, fx 
 	}
 	if !fx.Equal(got, e1.Framed) {
 		return eh.Errorf("get returned %q, want %q", got, e1.Framed)
-	}
-	ok, err := st.HasEnvelope(ctx, e1.Hash)
-	if err != nil || !ok {
-		return eh.Errorf("has(present) = %v, %v", ok, err)
-	}
-	ok, err = st.HasEnvelope(ctx, absent)
-	if err != nil || ok {
-		return eh.Errorf("has(absent) = %v, %v", ok, err)
 	}
 	if _, err2 := st.GetEnvelope(ctx, absent); !errors.Is(err2, repo.ErrEnvelopeNotFound) {
 		return eh.Errorf("get(absent): want ErrEnvelopeNotFound, got %v", err2)

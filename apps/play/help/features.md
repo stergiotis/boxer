@@ -14,7 +14,7 @@ see the **Overview**, for a verified query set see **Example queries**, and for
 ready-to-run fragments see **Snippets**. This page describes each feature in turn.
 
 The window is a rearrangeable, splittable dock of tabs between a pinned top bar
-(Run, Load, connection) and a status bar (the query-state inspector). They fall
+(Run, the query endpoint, and what the query still needs) and a status bar (the query-state inspector). They fall
 into three groups: the **editor** (Editor, History), the **tool panes** beside
 it (Docs, Preview, Flow, Passes, Diagnostics, Snippets, Vocabulary,
 Completion, Glosses — each reads the buffer, or something derived
@@ -133,9 +133,9 @@ buffer restored from the last session, or one seeded by `BOXER_PLAY_SQL`, has
 its caret at offset 0 — the head of the buffer, which resolves to the whole
 query.
 
-### The Subquery toggle
+### Marking the subquery
 
-The **Subquery** checkbox in the top bar, off by default, turns on the editor's
+**View > Mark the subquery at the caret**, off by default, turns on the editor's
 full account of that gesture, and adds a **Run subquery** button beside Run. It
 changes nothing about what Run or Ctrl+Enter do.
 
@@ -311,7 +311,7 @@ outside the endpoint (a `url(…)`, a `remote(…)`) is refused before it runs,
 naming the knob and what raised the class. The playground itself sets no
 ceiling: its editor already accepts arbitrary SQL.
 
-The **Hide prelude** checkbox (top bar, shown only when the query has parameters)
+**View > Hide the SET lines** (when the query has parameters)
 collapses the `SET param_*` lines: the prelude renders as a read-only label above
 the editor and you edit it only through the widgets, while the editor binds to the
 query body. Toggle it off to hand-edit the `SET` lines directly.
@@ -377,6 +377,21 @@ appears below the editor under an `AFFORDANCES` divider. Today this covers the
 and reports the match count against a shared **test input** field you type into —
 so you can tune the patterns without leaving the panel.
 
+## The menus
+
+What you do now and then is in the window's menu bar. An item that does not
+apply is greyed, and its hover says why.
+
+- **Query** runs the statement or the subquery at the caret, opens, saves or
+  copies the buffer, hands it to the host's editor app, publishes the result as
+  a bundle, and sends its rows to tally.
+- **View** opens and closes the tool panes beside the editor. Docs, Diagnostics
+  and Snippets are open at first; Preview, Flow, Passes, Vocabulary, Completion
+  and Glosses wait there. It also holds the two settings of the editor, **Mark
+  the subquery at the caret** and **Hide the SET lines**. The result panes have
+  a list of their own, **Views**.
+- **Window** is the host's.
+
 ## Running a query
 
 - **Run** executes the editor SQL; while it runs the button becomes **Cancel** with
@@ -384,31 +399,32 @@ so you can tune the patterns without leaving the panel.
 - Run is **refused** — with an actionable hint in the status bar — when the query
   references a placeholder that neither a `SET` nor a signal fills (see
   **Signals**); nothing is sent, since the server could only reject it.
-- **Open…** shows where a buffer is opened from. *Committed* lists the applets
+- **Query > Open…** shows where a buffer is opened from. *Committed* lists the applets
   this build ships and *Stored* the ones the applet store keeps, each by its
   title with where it comes from beside it; a click replaces the buffer with
   that applet's SQL. **File…** (shown when the host wired the file capability)
   opens a file picker and replaces the buffer with the chosen file's contents.
   A sealed notebook (ADR-0371) — markdown with `sql` fences that carry an id —
   is loaded as the buffer of its records: each record a WITH query, the last
-  the statement's own SELECT. **Save as applet…** keeps the buffer the other
+  the statement's own SELECT. **Query > Save as applet…** keeps the buffer the other
   way, in the store.
-- **Copy as notebook** copies the buffer the other way: each WITH query as a
+- **Query > Copy as notebook** copies the buffer the other way: each WITH query as a
   record cell, the buffer's own SELECT as the record `main`, and one table
   cell over it. Pasted into a file, `boxer markdown notebook collect`
   computes and stores the results. A buffer with parameters, a WITH
   expression or a node computed in play is refused, with the part a notebook
   cannot hold in the status bar. **Notebook renderers** lists the panes a
   notebook's cell can name and what each reads.
-- **Edit in** `<editor>` (shown when the host registers one editor app, such as
+- **Query > Edit in** `<editor>` (shown when the host registers one editor app, such as
   a terminal; ADR-0365) hands the buffer to that app. Each save there
   replaces the buffer while it still holds what was handed over; if you
   edited it here meanwhile, the save waits until you take it or keep yours.
-  **Stop editing** ends it.
+  Meanwhile the top bar shows where the edit stands, and **Stop editing**
+  there ends it.
 - Results land in the **Table** tab and feed every result pane whose contract
   they meet (see [How a pane reads the query](#how-a-pane-reads-the-query)); the
   **status bar** names the outcome.
-- **Conditions** (top bar, off by default; ADR-0121) rewrites the statement so
+- **Query > Show conditions as columns** (off by default; ADR-0121) rewrites the statement so
   that each OR-free part of its `WHERE` comes back as a named result column,
   so every row says which part of the query admitted it. It applies to
   retrieval queries over a known schema and is offered only where the
@@ -529,11 +545,24 @@ it. An **optional** CTE that ran but does not match, such as a `vertices` CTE
 without an `id`, is left out and the pane draws without it, with one line above
 the picture naming the CTE and what it lacked.
 
-The tab titles carry one mark each: `-` when the pane cannot draw what the
-last Run would hand it, `*` when it writes a signal the buffer reads, and `!`
-when it writes a name the buffer reads that nothing has filled yet (or, on a
-tool pane, when it has something to report). A pane is never marked merely
-because nothing has run.
+The **Views** list left of the result names every one of these tabs, under the
+question it answers: rows, amounts and time, places, structure, connections,
+items, risk, and the query itself. Beside each stands *fits*, or what the result
+lacks for it (*needs lane, title*, *needs a CTE edges*); the hover has the whole
+reason. *drives the query* says that using the view writes a signal the buffer
+reads, *the query waits for it* that nothing has filled that signal yet. Nothing
+is said about a view before a query has run. A view that can only tell from the
+values, such as World with a text column that holds no countries, says *fits*
+until it has drawn the result once.
+
+Click a view to open it as a tab beside the others; its tab has a button that
+closes it. A view that does not fit opens on a guide: the columns it reads, which
+of yours could fill them, and an example. A window opens with **Table**.
+
+An applet has no list. There every view it offers is a tab, and the title carries
+one mark: `-` when the view cannot draw the result, `*` when it writes a signal
+the buffer reads, `!` when nothing has filled that signal yet. A tool pane with
+something to report carries `!` everywhere.
 
 Clicks publish signals (see [Signals](#signals-live-parameters)). The panes
 whose marks are result rows (Table, Projection, Timeline, World, Kanban, Bow-tie,
@@ -560,7 +589,7 @@ Above the grid, the pager pages through large results and lets you pick the page
 are sized from a sample of the first rows and are drag-resizable.
 
 **Group by** on the pager row groups the rows held ([ADR-0336](../../../doc/adr/0336-recordtable-row-grouping-a-line-sequence-over-the-permutation.md)):
-pick a column from **+ column** to add a level, nested in the one before;
+pick a column from it, and another from **then by** to add a level nested in the one before;
 each level's chip shows its direction, and a click cycles it: reversed,
 then dropped. A band per group carries its chevron, its
 key and the number of rows under it, the null group last; the rows under an
@@ -720,19 +749,25 @@ Click **Compute projection** to run it (needs at least three rows): the rows' fe
 become a k-nearest-neighbour graph, HDBSCAN clusters it, and the graph is laid out
 under the neighbour-embedding force model. The button becomes **Cancel** while it
 works, and an fsmview chip shows the projector's lifecycle (extracting → running →
-done, or failed / cancelled). **Neighbours** and **min cluster** apply on the next
-Compute, as does **features**: *structure* (the default) builds the graph over a
+done, or failed / cancelled); the line beside the chip counts the rows, the clusters
+and the noise and says how far the layout has got.
+
+**Settings** is a fold, closed until you open it, whose label says what the settings
+are. Its first row is what the next compute uses, with **Recompute** at its end; while
+a setting differs from the run on screen, the label says so. **Neighbours** and **min
+cluster** are there, and **features**: *structure* (the default) builds the graph over a
 hashed vector of which sections and attributes each record has, under cosine, so
 records of one kind sit together whatever their values or sizes, *shape* over the
 sixteen size-and-skew features under Euclidean distance, and *components* over
 which registered component kinds each record carries, one column per kind, for a
-facts-shaped result; **exaggeration** applies live and moves the same graph along the
-attraction–repulsion spectrum — about 1 draws t-SNE, 4 UMAP, 30 ForceAtlas2 — after
+facts-shaped result. The other rows change the picture at once: **exaggeration**
+moves the same graph along the attraction–repulsion spectrum — about 1 draws t-SNE, 4 UMAP, 30 ForceAtlas2 — after
 an annealing schedule that starts high. **Colour by** fills nodes by any feature,
 binned; **auras by cluster** draws a blob per HDBSCAN cluster with a legend, leaving
-low-probability members and noise out; **edges** shows the neighbour edges the layout
+low-probability members and noise out; **neighbour edges** shows the edges the layout
 runs on, off by default because they cover the picture. Drag pans and moves a node, ctrl+scroll zooms,
-**Fit** reframes, **Re-lay-out** restarts the schedule, **Settle** runs it ahead.
+**Fit** reframes; in the settings, **Re-lay-out** restarts the schedule and
+**Settle** runs it ahead.
 Click a node to select that row (it drives the Detail tab). Very large results are
 sampled (10000-row cap) so the exact k-NN stays interactive. HDBSCAN reads each
 row's density at its (min cluster − 1)-th neighbour rather than at the graph's
@@ -744,24 +779,25 @@ fed — any run in the window, or a re-run of the same query — drops it, wheth
 the tab is in view or not, and the tab says so until the next Compute.
 **Publish as dataset** (below) is how a run outlives the next query.
 
-**Show** switches what is drawn under the status line, over the same run and its
-cluster numbers. *graph* is the neighbour graph above. *archetypes* reads each
+**Graph**, **Archetypes**, **Rows**, **Row** and **Rules** switch what is drawn, over
+the same run and its cluster numbers. *Graph* is the neighbour graph above; *Rules*
+is described below. *Archetypes* reads each
 cluster as one line of what its rows typically hold — a number's median, a
 label and its share — then the rows holding its lowest and highest values, then
 only the rows that break the pattern, most telling first: an attribute the
 cluster nearly always has and the row lacks (`−num·disk`), one it rarely has
 (`+num·cpu`), a rare label with how many of the cluster's rows hold it
-(`state failed (1 of 12 rows)`), an extreme number with its direction. *rows*
-draws every row in its cluster's band; *row* draws the selected row against its
+(`state failed (1 of 12 rows)`), an extreme number with its direction. *Rows*
+draws every row in its cluster's band; *Row* draws the selected row against its
 cluster's typical values and its nearest peers. Membership ids are named through
-the session's registries. The **structure ↔ values** slider moves the cells from
+the session's registries. In the settings, the **structure ↔ values** slider moves the cells from
 presence to the values themselves, and **each row on its own ↔ one frame** from
 each row listing its own attributes to every row drawn against one set of
 columns. A row that shares under half of its cluster's attributes is read with
 the unclustered rows, though the graph keeps it in its cluster.
 
-**Why these clusters** (a collapsible section under the status line, present when
-HDBSCAN found any) reads the clusters back off the feature set the run used: the
+**Rules** says why the clusters are what they are. It reads them back off the
+feature set the run used: the
 shape features as thresholds, the component kinds or structural items as
 predicates. Each cluster's row
 carries a rule as a SQL predicate over the feature columns, with the rule's
@@ -808,7 +844,7 @@ and clusters are listed, and the summary line states the vocabulary and the
 number of tests. Unlike the feature rules these run against the result as it
 is; a rule whose item has no column in the result says so.
 
-**Publish as dataset** (in the toolbar once a run is done, when the session has
+**Publish as dataset** (beside the switch once a run is done, when the session has
 capabilities) writes the run as two ad-hoc datasets, `projection` and
 `projection_rules`, each on a stable handle of its own; the window binds the
 names, so a query reads them as `keelson('projection')` — the scaffold that lands
@@ -1178,6 +1214,15 @@ columns, which the macro does not emit). The pane draws 32 series and
 confidence bands on up to three, then only on the selected one. Clicking a
 series chip writes `selection`, whose row is the series, and the selection is
 the baseline the shift function compares against. A Table click selects it too.
+
+A shaded band holds the whole true curve with 95 % probability, for one series
+on ECDF and for one comparison on Shift; it is not a joint statement over all
+the series shown. On ECDF it is drawn in steps as high as the `ps` grid is
+coarse, since the grid does not say what happens between two levels. On Shift
+it runs to the edge of the plot near `p` = 0 and 1, where the sample sets no
+bound on the difference; the smaller `n`, the further in that starts. Between
+two levels, the Shift curve and its band are both interpolated.
+
 The **Snippets** library has four ("Distribution summary", "Same mean and sd,
 four different shapes", "Two treatments and the shift function", "A real
 corpus").
@@ -1609,7 +1654,7 @@ of its error, and Diagnostics has the full text. Clicking a pass shows its
 description, properties, provenance and outcome on this buffer. A **rewrite
 cost** section breaks the last Run into compile, server and transfer time and
 the rewrite into its passes. Play's own steps (parameter extraction, SQL-valued
-parameter splicing, the **Conditions** rewrite, appending `FORMAT`) appear in
+parameter splicing, the **Show conditions as columns** rewrite, appending `FORMAT`) appear in
 the outcomes but have no box on the spine.
 
 ### History
@@ -1682,21 +1727,62 @@ rather than everything this build can name. Inside `LW_COMPONENT('…')` it is t
 registered component kinds; inside `tupleElement(LW_COMPONENT('SysMem'), '…')`
 it is that kind's fields with their types; inside `keelson('…')` the
 introspection tables and this session's bound datasets; at a `FROM` or a column
-position, the endpoint's own tables and columns. It reads the enclosing call and
+position, the endpoint's own tables and columns; where an expression is
+expected, the statement's own aliases and sources, the columns of its table,
+the build's vocabulary and the endpoint's functions; after an operand or at the
+end of a clause, the keywords that may follow. It reads the enclosing call and
 which argument the caret is in, so a position whose valid values depend on a
 neighbouring argument — the field depends on the kind — gets the right list and
 not a longer one.
 
-Where nothing can answer exactly, the pane says so instead of showing a guess.
-"waiting for the endpoint" means a catalogue listing has not come back yet;
-"member access on a name needs the statement's scope" means the background parse
-has not caught up; "no signature is declared for …" means the function does not
-say what its arguments are. None of those are an empty list.
+**The list at the caret.** While you type, a list opens under the caret with
+what the typed letters match, best first. Letters match loosely and case does
+not matter: a prefix (`todate`), the starts of a name's words (`tdt` for
+`toDateTime`, `sm` for `SysMem`), or the letters in order. The matched letters
+are emphasised. Names of the statement come before the build's vocabulary, and
+that before the endpoint's functions.
 
-The pane is a table, not a popup: it takes no focus, a click on a matching row
-inserts the rest of that name, and **Tab** types as far as the matching rows
-agree — the whole name when only one matches, the common prefix when several do.
-Tab means a tab character whenever there is nothing to complete.
+| Key | Does |
+| --- | --- |
+| **↑** **↓**, **PgUp** **PgDn** | move the selection |
+| **Tab** | accepts the selected candidate |
+| **Enter** | accepts it once you have moved in the list or opened it yourself, or typed part of it where the word cannot be a name of your own; a line break otherwise |
+| **Esc** | closes the list for this token and keeps the caret where it is |
+| **Ctrl+Space** | opens the list anywhere, with the reason when nothing is offered |
+
+Accepting replaces the whole token with the candidate's own spelling, wherever
+the caret is in it. A string literal gets its closing quote, a function its
+opening parenthesis, a keyword the space after it — written in the case the
+statement's keywords are in, or in capitals when you typed one. The list opens
+by itself only after typing, never when the caret merely moves or text is
+erased, and where the choice is closed — a quoted argument's vocabulary, a
+field after a dot, `BY` after `GROUP` — it opens before the first letter. While
+it is closed the keys mean what they always do.
+
+Enter leaves a word alone that may be your own name. Directly behind a table
+or a selected expression a word can be its alias, so `FROM orders o` and Enter
+is a line break and not `ORDER BY`; the same holds for a word where an
+expression goes while the columns of the statement's table are not listed
+yet. Tab accepts there. Behind an alias, and behind an expression in `WHERE`,
+`GROUP BY` and the clauses after them, a typed word can only be a keyword, and
+Enter accepts it.
+
+Inside a call this build declares, a line above the caret names the call's
+parameters, the one the caret is in emphasised, for as long as the editor has
+the keyboard.
+
+**The Completion tab** shows the same answer as a table: the whole domain where
+it is small, with the matching rows outlined and the type, the source and a
+line of documentation for each. A click on a matching row accepts it as the
+list would.
+
+Where nothing can answer exactly, the tab says so instead of showing a guess,
+and so does the list when opened with Ctrl+Space. "waiting for the endpoint"
+means a catalogue listing has not come back yet; "member access on a name needs
+the statement's scope" means the background parse has not caught up; "a name of
+your own goes here" means the position takes an alias, and "a value of your
+own goes here" a number or a setting's value. None of those are an empty list. While the columns of the statement's table have not been listed,
+an expression position is answered without them.
 
 The editor says the same thing on the token itself. A literal that resolves
 against its position is underlined quietly; once the buffer settles, every

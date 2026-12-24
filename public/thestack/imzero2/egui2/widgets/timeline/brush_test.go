@@ -1,9 +1,11 @@
 package timeline
 
 import (
+	"math"
 	"testing"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/math/numerical/timeticks"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
@@ -563,5 +565,35 @@ func TestBrushHint_CaptionDropsWhileGestureInFlight(t *testing.T) {
 	inst.driveBrush(brushFramePress, 200)
 	if got := inst.brushHintText(); got != "" {
 		t.Fatalf("a gesture in flight must drop the caption, got %q", got)
+	}
+}
+
+// The strip need not start at the window's left edge. Off the strip, the
+// pointer's window position is read against the strip's own origin, so the
+// brush edge stays under the pointer instead of jumping to an end.
+func TestBrushCursorX_OffTheStripInAPanelToTheRight(t *testing.T) {
+	inst, _, _ := brushFixture(t)
+	const originX = 300
+	stateMgr := c.NewStateManager()
+	handle := widgethandle.Make(inst.ids.PrepareStr(brushCanvasIdKey).Derive())
+	vl := verticalLayout{axisStartPx: 0, axisEndPx: 500}
+	nan := float32(math.NaN())
+	over := func(x float32) {
+		stateMgr.ScriptCanvasCursor(handle, c.CanvasCursorValue{OriginX: originX, PosX: x, PosY: 5})
+		stateMgr.ScriptPointer(c.PointerValue{X: originX + x, Y: 5, Valid: true})
+	}
+	off := func(x float32) {
+		stateMgr.ScriptCanvasCursor(handle, c.CanvasCursorValue{OriginX: originX, PosX: nan, PosY: nan})
+		stateMgr.ScriptPointer(c.PointerValue{X: originX + x, Y: 90, Valid: true})
+	}
+	over(250)
+	if x, ok := inst.brushCursorX(stateMgr, handle, vl); !ok || x != 250 {
+		t.Fatalf("over the strip: got (%v,%v) want 250", x, ok)
+	}
+	for _, tc := range []struct{ local, want float32 }{{250, 250}, {320, 320}, {-40, 0}, {700, 500}} {
+		off(tc.local)
+		if x, ok := inst.brushCursorX(stateMgr, handle, vl); !ok || x != tc.want {
+			t.Errorf("off the strip at %v: got (%v,%v) want %v", tc.local, x, ok, tc.want)
+		}
 	}
 }

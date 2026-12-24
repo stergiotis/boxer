@@ -553,6 +553,10 @@ func lineCrossesRect(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) bool 
 	var qx, qy float32
 	have := false
 	for i := range n {
+		if !tr.validPoint(s.xs[i], s.ys[i]) {
+			have = false
+			continue
+		}
 		px, py := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
 		if !isFinite32(px) || !isFinite32(py) {
 			have = false
@@ -688,7 +692,13 @@ func lineEnd(s *seriesFrame, tr transform, x0, y0, x1, y1 float32) (ax, ay float
 	at := func(i int) (px, py float32, fin bool) {
 		y := s.ys[i]
 		if s.kind == kindShadedBetween {
+			if !tr.validY(y) || !tr.validY(s.ys2[i]) {
+				return 0, 0, false
+			}
 			y = (y + s.ys2[i]) / 2
+		}
+		if !tr.validPoint(s.xs[i], y) {
+			return 0, 0, false
 		}
 		px, py = tr.pxX(s.xs[i]), tr.pxY(y)
 		return px, py, isFinite32(px) && isFinite32(py)

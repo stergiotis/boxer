@@ -108,7 +108,7 @@ func TestADraftPaneExportsItsTextAndItsLiveResults(t *testing.T) {
 	read(t, to)
 	ck, err := query[CheckReport](t, to.Operations(), opCheckNotebook)
 	require.NoError(t, err)
-	assert.True(t, ck.Sealed, "the file's results are the notebook's: %v", ck.Problems)
+	assert.True(t, ck.Ready, "the file's results are the notebook's: %+v", ck)
 	require.Len(t, to.nb.Records, 1)
 	assert.True(t, strings.HasPrefix(to.nb.Records[0].Blob, liveBlobDir+"/"))
 	blob, err := fs.ReadFile(to.doc.fsys, to.nb.Records[0].Blob)

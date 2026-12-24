@@ -10,7 +10,7 @@ title: Operations
 # Operations
 
 The catalog an agent drives under a task grant. Every operation is offered
-to agents; the person's pills, row clicks and buttons go through the same
+to agents; the person's chips, row clicks and buttons go through the same
 handlers, so what an agent did and what a person clicked read alike in the
 command log.
 
@@ -64,13 +64,14 @@ state. The phases and their edges are on **Job states and the trail**.
 
 Sets the state filter and the kind text; a view effect. `States` is
 validated as for `list_jobs`. The list is read again under the new filter.
-The person's gesture is the state pills, the Kind field and Clear.
+The person's gesture is the state chips, the Kind field, **Clear filters** and
+**Show only what went wrong** in the **List** menu.
 
 ### `select_job`
 
 Selects a job by id; a view effect. The poller fetches its trail. An id
-that is not among the listed rows is accepted: the detail pane says the
-job is not listed and asks to widen the filter or wait. The person's
+that is not among the listed rows is accepted: the job pane says that the
+job is not among those read and offers to clear the filters. The person's
 gesture is a row click.
 
 ### `cancel_job`
@@ -83,7 +84,7 @@ request runs off the frame and the call settles once the store answered,
 with `Id`, `Applied` and `Note`. `Applied` is false when the store did not
 apply the verb, because the job was in a state it does not apply to or
 does not exist; a transport failure fails the call. The person's gesture is
-the Cancel button.
+**Cancel job**, on the pane or in the **Job** menu.
 
 ### `retry_job`
 
@@ -91,7 +92,7 @@ Asks the store to put a finished job back in the queue with its attempts
 reset; consequential and asynchronous like `cancel_job`. The window refuses
 a job it holds that is not finished: "retry applies to a finished job:
 succeeded, discarded, cancelled, abandoned". It settles the same way. The
-person's gesture is the Retry button.
+person's gesture is **Retry job**, in the same places.
 
 Both verbs are unavailable while one is in flight, with the reason "a
 cancel or retry is in flight; wait for it to settle". Settling a job no

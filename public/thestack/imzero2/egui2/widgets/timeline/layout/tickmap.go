@@ -121,14 +121,29 @@ func ComputeTickMap(viewMin, viewMax time.Time, axisStartPx, axisEndPx float64, 
 // scale the ticks used. Returns AxisStartPx for a degenerate view; the
 // caller is responsible for clipping t outside [ViewMin, ViewMax].
 func (inst TickMap) MapTimeToX(t time.Time) (px float64) {
-	span := float64(inst.ViewMax.Sub(inst.ViewMin))
+	span := secondsBetween(inst.ViewMin, inst.ViewMax)
 	if span <= 0 {
 		px = inst.AxisStartPx
 		return
 	}
-	norm := float64(t.Sub(inst.ViewMin)) / span
+	norm := secondsBetween(inst.ViewMin, t) / span
 	px = inst.AxisStartPx + norm*(inst.AxisEndPx-inst.AxisStartPx)
 	return
+}
+
+// secondsBetween is b-a in seconds. time.Time.Sub is not used for it: a
+// time.Duration ends at 292 years, and a calendar view may be wider.
+func secondsBetween(a, b time.Time) float64 {
+	return float64(b.Unix()-a.Unix()) + float64(b.Nanosecond()-a.Nanosecond())*1e-9
+}
+
+// ViewBounds is the view in the axis's own values, the ones MapXToMS
+// returns: milliseconds since the epoch, or counts of Unit on an offset map.
+func (inst TickMap) ViewBounds() (from, to int64) {
+	if inst.Unit > 0 {
+		return inst.ViewMinU, inst.ViewMaxU
+	}
+	return inst.ViewMin.UnixMilli(), inst.ViewMax.UnixMilli()
 }
 
 // MapMSToX maps an axis value — milliseconds since the epoch on a calendar
@@ -151,12 +166,8 @@ func (inst TickMap) MapMSToX(tMS int64) (px float64) {
 // direction.
 func (inst TickMap) MapXToMS(px float64) (tMS int64) {
 	width := inst.AxisEndPx - inst.AxisStartPx
-	viewMinMS := inst.ViewMin.UnixMilli()
-	spanMS := inst.ViewMax.UnixMilli() - viewMinMS
-	if inst.Unit > 0 {
-		viewMinMS = inst.ViewMinU
-		spanMS = inst.ViewMaxU - inst.ViewMinU
-	}
+	viewMinMS, viewMaxMS := inst.ViewBounds()
+	spanMS := viewMaxMS - viewMinMS
 	if width <= 0 {
 		tMS = viewMinMS
 		return

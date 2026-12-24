@@ -123,7 +123,7 @@ func TestInvariants_AfterApplyUnapply(tt *testing.T) {
 	assertNoInvariantViolations(tt, g)
 }
 
-func TestInvariants_ZombieNode(tt *testing.T) {
+func TestInvariants_NodeWithDeletedContext(tt *testing.T) {
 	g := New()
 	base := patch.NewPatch("test", "base", nil, []patch.Change{
 		{Kind: patch.ChangeKindNewNode, NodeID: t.NodeID{Patch: t.PlaceholderHash, Index: 0}, Content: []byte("a\n"), UpContext: []t.NodeID{t.RootNodeID}},
@@ -135,7 +135,7 @@ func TestInvariants_ZombieNode(tt *testing.T) {
 	lineB := t.NodeID{Patch: base.Hash, Index: 1}
 	lineC := t.NodeID{Patch: base.Hash, Index: 2}
 
-	// Insert X with context b, then delete b (zombie scenario).
+	// Insert X with context b, then delete b.
 	pX := patch.NewPatch("u1", "X after b", []t.PatchHash{base.Hash}, []patch.Change{
 		{Kind: patch.ChangeKindNewNode, NodeID: t.NodeID{Patch: t.PlaceholderHash, Index: 0}, Content: []byte("X\n"),
 			UpContext: []t.NodeID{lineB}, DownContext: []t.NodeID{lineC}},

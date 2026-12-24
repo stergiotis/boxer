@@ -21,6 +21,7 @@ SQL. **File…** opens the host's file dialog and is left alone.
 
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
+{"do":"click","name":"Query","role":"button","settleMs":400,"comment":"the menu"}
 {"do":"click","contains":"Open…","role":"button","settleMs":500}
 {"do":"wait","value":"Open a buffer","role":"label"}
 {"do":"read","valueContains":"applets this build ships","role":"label","pattern":"(?P<applets>\\d+) applets this build ships"}

@@ -44,7 +44,11 @@ type Notice struct {
 	// Window is the window key when the source is a window (ADR-0351
 	// §SD6); App is then the window's app.
 	Window uint64 `json:"window,omitempty"`
-	// Title is the conversation's title, as the app reports it.
+	// Item is the queue's key when the source is an item that expired
+	// (ADR-0431 §SD11); Instance is then the window that asked.
+	Item string `json:"item,omitempty"`
+	// Title is the conversation's title, as the app reports it, or an
+	// item's summary.
 	Title string `json:"title,omitempty"`
 	// Kind and Effect are the event's, as ADR-0323 §SD3 keys it.
 	Kind   string               `json:"kind"`
@@ -55,6 +59,14 @@ type Notice struct {
 	Instance uint64     `json:"instance,omitempty"`
 	Level    LevelE     `json:"level,omitempty"`
 	Created  time.Time  `json:"created"`
+	// Untrusted marks notices carrying externally authored text (ADR-0434 §SD2).
+	Untrusted bool `json:"untrusted,omitempty"`
+}
+
+// ofConversation is whether the notice is a conversation's, reported by its
+// app.
+func (inst Notice) ofConversation() bool {
+	return inst.Job == "" && inst.Window == 0 && inst.Item == ""
 }
 
 // Notices holds the notices. Create it with NewNotices.
@@ -65,6 +77,23 @@ type Notices struct {
 	// version counts changes, for a reader that redraws on one.
 	version uint64
 	onKept  func(Notice)
+}
+
+// SeenIn drops the conversations' notices of window from before the person's
+// last input: they are there, and did something after it (ADR-0431 §SD3).
+func (inst *Notices) SeenIn(window uint64, input time.Time) {
+	if window == 0 {
+		return
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	n := len(inst.items)
+	inst.items = slices.DeleteFunc(inst.items, func(x Notice) bool {
+		return x.Instance == window && x.ofConversation() && !x.Created.After(input)
+	})
+	if len(inst.items) != n {
+		inst.version++
+	}
 }
 
 // SetOnKept installs the hook told of each notice kept, outside the lock.
@@ -79,7 +108,8 @@ func NewNotices(levels *Levels) (n *Notices) {
 }
 
 // Notify keeps n when the table classes it as a highlight, replacing the
-// conversation's earlier notice; it reports the level the host gave it.
+// conversation's earlier notice; it reports the level the host gave it. A
+// window in front does not say that the person saw it: SeenIn does.
 func (inst *Notices) Notify(sender app.AppIdT, instance uint64, n Notice, now time.Time) (level LevelE) {
 	if n.Conversation == "" {
 		return LevelUnspecified
@@ -92,9 +122,13 @@ func (inst *Notices) Notify(sender app.AppIdT, instance uint64, n Notice, now ti
 		return
 	}
 	n.Title, n.Text = clip(n.Title, MaxLabelRunes), clip(n.Text, MaxLabelRunes)
+	if spec, ok := lookupAppKind(n.Kind); ok && spec.Untrusted {
+		n.Untrusted = true
+	}
 	n.App, n.Instance, n.Level, n.Created = sender, instance, level, now
+	n.Job, n.Window, n.Item = "", 0, ""
 	inst.mu.Lock()
-	inst.items = slices.DeleteFunc(inst.items, func(x Notice) bool { return x.Conversation == n.Conversation })
+	inst.items = slices.DeleteFunc(inst.items, func(x Notice) bool { return x.Conversation == n.Conversation && x.ofConversation() })
 	inst.items = append(inst.items, n)
 	if len(inst.items) > MaxNotices {
 		inst.items = slices.Delete(inst.items, 0, len(inst.items)-MaxNotices)
@@ -170,6 +204,42 @@ func (inst *Notices) NotifyWindow(appId app.AppIdT, window uint64, kind string, 
 	return
 }
 
+// NotifyExpired keeps an item of the queue that expired undecided, when the
+// table classes it as a highlight (ADR-0431 §SD11): nothing else would say so
+// to a person who had not opened its card.
+func (inst *Notices) NotifyExpired(it Item, now time.Time) (level LevelE) {
+	level = inst.levels.Classify(Event{Kind: KindItemExpired, App: it.App, Conversation: it.Conversation})
+	if level != LevelHighlight {
+		return
+	}
+	n := Notice{Item: it.Key, Conversation: it.Conversation, App: it.App, Instance: it.Instance, Kind: KindItemExpired,
+		Title: clip(it.Summary, MaxLabelRunes), Text: "expired before you decided", Level: level, Created: now}
+	inst.mu.Lock()
+	inst.items = append(inst.items, n)
+	if len(inst.items) > MaxNotices {
+		inst.items = slices.Delete(inst.items, 0, len(inst.items)-MaxNotices)
+	}
+	inst.version++
+	hook := inst.onKept
+	inst.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
+	return
+}
+
+// SeenItem drops an expired item's notice: the person read its card, opened
+// the window that asked, or dismissed it.
+func (inst *Notices) SeenItem(key string) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	n := len(inst.items)
+	inst.items = slices.DeleteFunc(inst.items, func(x Notice) bool { return x.Item == key && key != "" })
+	if len(inst.items) != n {
+		inst.version++
+	}
+}
+
 // SeenWindow drops a window's notice: the person opened the Running tab
 // from it or dismissed it, or the window closed.
 func (inst *Notices) SeenWindow(window uint64) {
@@ -200,7 +270,7 @@ func (inst *Notices) Seen(conversation string) {
 	defer inst.mu.Unlock()
 	n := len(inst.items)
 	inst.items = slices.DeleteFunc(inst.items, func(x Notice) bool {
-		return x.Conversation == conversation && x.Job == "" && x.Window == 0
+		return x.Conversation == conversation && x.ofConversation()
 	})
 	if len(inst.items) != n {
 		inst.version++

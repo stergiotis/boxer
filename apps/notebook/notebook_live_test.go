@@ -17,8 +17,10 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/logcomment"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
+	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -65,17 +67,49 @@ func sampleText(t *testing.T, name string) []byte {
 func ran(t *testing.T, inst *App) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	for inst.pane.runDone < inst.pane.runSeq {
+	for inst.poll() || inst.cells.runDone < inst.cells.runSeq || inst.cells.next != nil {
 		require.True(t, time.Now().Before(deadline), "the run did not end in time")
-		inst.poll()
 		time.Sleep(2 * time.Millisecond)
 	}
 	inst.poll()
 }
 
-// A sample is run live: what collection would send is sent, the Read face
-// shows the records computed, and show_stored returns to what is stored.
-func TestASampleRunsLiveAndReturnsToWhatItStores(t *testing.T) {
+// settledAs polls the window until a call has settled, and gives its result.
+func settledAs[T any](t *testing.T, inst *App, writer string, op string, args any) (out T, err error) {
+	t.Helper()
+	raw, err := buscodec.Encode(args)
+	require.NoError(t, err)
+	h, ok := inst.Operations().(app.OperationsAsyncI)
+	require.True(t, ok)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		settled, res, sErr := h.SettleAsync(app.OperationCall{Writer: writer}, op, raw)
+		if settled || sErr != nil {
+			if sErr != nil {
+				return out, sErr
+			}
+			out, err = buscodec.Decode[T](res)
+			require.NoError(t, err)
+			return out, nil
+		}
+		require.True(t, time.Now().Before(deadline), "%s did not settle", op)
+		inst.poll()
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// states are the records' states by name.
+func states(r Reading) (out map[string]string) {
+	out = make(map[string]string)
+	for _, st := range r.Records {
+		out[st.Record] = st.State
+	}
+	return
+}
+
+// A sample is run: each record is sent once, the notebook shows what was
+// computed, and show_stored returns to what is stored.
+func TestASampleRunsAndReturnsToWhatItStores(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
 	h := inst.Operations()
@@ -83,41 +117,47 @@ func TestASampleRunsLiveAndReturnsToWhatItStores(t *testing.T) {
 	inst.run = storedServer(t, sampleText(t, "minimal"), samples.FS(), "", &asked)
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
 	read(t, inst)
-	require.Equal(t, phaseSealed, inst.observePhase())
+	require.Equal(t, phaseStored, inst.observePhase())
 
-	st, err := query[LiveState](t, h, opGetReading)
+	st, err := query[Reading](t, h, opGetReading)
 	require.NoError(t, err)
-	assert.Equal(t, readingNameStored, st.Reading)
+	assert.Equal(t, map[string]string{"readings": "current", "totals": "current"}, states(st))
+	assert.Zero(t, st.Records[0].ResultId, "a stored result is of no run of this window")
 	assert.Equal(t, "read", st.Class)
 	assert.Empty(t, st.Refusal)
 
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	// Nothing needs it, so all of them run.
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	require.Empty(t, inst.pane.lastErr())
-	assert.Len(t, asked, 2, "one statement per record, as collection sends")
-	st, err = query[LiveState](t, h, opGetReading)
+	require.Empty(t, inst.cells.runErr)
+	assert.Len(t, asked, 2, "one statement per record")
+	st, err = query[Reading](t, h, opGetReading)
 	require.NoError(t, err)
-	assert.Equal(t, readingNameLive, st.Reading)
-	assert.Equal(t, 2, st.Records)
-	assert.False(t, st.RunAt.IsZero())
-	assert.Empty(t, st.Problems, "a bound reading owes no stored result")
-	assert.Empty(t, st.Refused)
-	assert.Equal(t, phaseLive, inst.observePhase())
-	assert.True(t, inst.check.Sealed(), "the stored reading's check is kept beside the live one")
-	assert.True(t, inst.pane.view.Notebook() != nil)
+	require.Len(t, st.Records, 2)
+	for _, r := range st.Records {
+		assert.EqualValues(t, 1, r.ResultId, r.Record)
+		assert.False(t, r.RunAt.IsZero(), r.Record)
+	}
+	assert.Equal(t, phaseUnstored, inst.observePhase())
+
+	// Named, a record runs with the ones it belongs with.
+	require.ErrorContains(t, command(t, h, opRunLive, RunArgs{Queries: []string{"nope"}}), "nope")
+	require.NoError(t, command(t, h, opRunLive, RunArgs{Queries: []string{"totals"}}))
+	ran(t, inst)
+	assert.Len(t, asked, 4, "totals reads readings: their results are of one run")
 
 	require.NoError(t, command(t, h, opShowStored, struct{}{}))
 	read(t, inst)
-	inst.poll()
-	st, err = query[LiveState](t, h, opGetReading)
+	st, err = query[Reading](t, h, opGetReading)
 	require.NoError(t, err)
-	assert.Equal(t, readingNameStored, st.Reading)
-	assert.Equal(t, phaseSealed, inst.observePhase())
+	assert.Zero(t, st.Records[0].ResultId)
+	assert.Equal(t, phaseStored, inst.observePhase())
+	require.NoError(t, inst.Unmount(nil))
 }
 
-// A run that fails names the record and leaves the earlier reading on
-// screen (ADR-0380 §SD4).
-func TestAFailedRunKeepsTheEarlierReading(t *testing.T) {
+// A run in which a record fails says so of the record, and every other
+// result stays on screen.
+func TestAFailedRunKeepsTheEarlierResults(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
 	h := inst.Operations()
@@ -125,20 +165,19 @@ func TestAFailedRunKeepsTheEarlierReading(t *testing.T) {
 	inst.run = storedServer(t, sampleText(t, "minimal"), samples.FS(), "totals", &asked)
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
 	read(t, inst)
-	given := inst.pane.givenKey
 
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	st, err := query[LiveState](t, h, opGetReading)
+	st, err := query[Reading](t, h, opGetReading)
 	require.NoError(t, err)
-	assert.Equal(t, readingNameStored, st.Reading)
-	assert.Contains(t, st.LastErr, "totals")
-	assert.Contains(t, st.LastErr, "the server is gone")
-	assert.Equal(t, given, inst.pane.givenKey, "the view still holds what it held")
-	assert.Equal(t, phaseSealed, inst.observePhase())
+	assert.Equal(t, "failed", states(st)["totals"])
+	assert.Contains(t, st.LastRun, "totals")
+	assert.Contains(t, st.LastRun, "the server is gone")
+	assert.Len(t, inst.cells.held, 2, "every record keeps a result")
+	assert.Equal(t, phaseNeedsRun, inst.observePhase())
 
-	// The failure is the live source's condition on the window's board.
-	e, ok := inst.problems.Snapshot().Source(sourceLive).Worst()
+	// The failure is the run's condition on the window's board.
+	e, ok := inst.problems.Snapshot().Source(sourceRun).Worst()
 	require.True(t, ok)
 	assert.Equal(t, codeRunFailed, e.Code)
 	assert.Equal(t, problems.LifeCondition, e.Life)
@@ -148,18 +187,18 @@ func TestAFailedRunKeepsTheEarlierReading(t *testing.T) {
 
 	// The next run that answers clears it.
 	inst.run = storedServer(t, sampleText(t, "minimal"), samples.FS(), "", &asked)
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	st, err = query[LiveState](t, h, opGetReading)
+	st, err = query[Reading](t, h, opGetReading)
 	require.NoError(t, err)
-	assert.Equal(t, readingNameLive, st.Reading)
-	assert.Empty(t, st.LastErr)
-	assert.True(t, inst.problems.Snapshot().Source(sourceLive).Empty())
+	assert.Empty(t, st.LastRun)
+	assert.True(t, inst.problems.Snapshot().Source(sourceRun).Empty())
+	require.NoError(t, inst.Unmount(nil))
 }
 
-// The board keeps a cause's first lines; what the pane says of a failed run
+// The board keeps a cause's first lines; what an agent reads of a failed run
 // is the server's answer at length, since the statement is mended from it,
-// and a run that failed leaves what a command on the reading is held to.
+// and a run that failed leaves what a command on the results is held to.
 func TestAFailedRunQuotesTheServerAtLength(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
@@ -169,19 +208,20 @@ func TestAFailedRunQuotesTheServerAtLength(t *testing.T) {
 	inst.run = func(context.Context, string) ([]byte, error) { return nil, errors.New(long) }
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
 	read(t, inst)
-	before := inst.pane.onScreen()
+	before := inst.cells.gen
 
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	st, err := query[LiveState](t, h, opGetReading)
+	st, err := query[Reading](t, h, opGetReading)
 	require.NoError(t, err)
-	require.NotEmpty(t, st.Failed)
-	assert.Contains(t, st.Failed[0].Error, tail)
-	assert.Contains(t, st.LastErr, tail)
-	assert.Equal(t, before, inst.pane.onScreen(), "the reading on screen is the earlier one")
-	e, ok := inst.problems.Snapshot().Source(sourceLive).Worst()
+	assert.Contains(t, st.LastRun, tail)
+	assert.Equal(t, before, inst.cells.gen, "the results on screen are the earlier ones")
+	_, sErr := settledAs[RunOutcome](t, inst, "task:t", opRunLive, RunArgs{})
+	require.ErrorContains(t, sErr, tail)
+	e, ok := inst.problems.Snapshot().Source(sourceRun).Worst()
 	require.True(t, ok)
 	assert.NotContains(t, e.CauseText, tail)
+	require.NoError(t, inst.Unmount(nil))
 }
 
 // A live run sends each record as the window's rewrite leaves it — play's
@@ -207,11 +247,9 @@ func TestALiveRunSendsWhatTheRewriteLeaves(t *testing.T) {
 	}
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
 	read(t, inst)
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	st, err := query[LiveState](t, h, opGetReading)
-	require.NoError(t, err)
-	require.Empty(t, st.Failed, st.LastErr)
+	require.Empty(t, inst.cells.runFailed, inst.cells.runErr)
 	require.Len(t, sent, len(asked))
 	require.NotEmpty(t, sent)
 	for _, statement := range sent {
@@ -222,13 +260,11 @@ func TestALiveRunSendsWhatTheRewriteLeaves(t *testing.T) {
 	inst.rewrite = func(_ context.Context, statement string) (string, []string) {
 		return statement, []string{"GlossExpand: not a media type"}
 	}
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	st, err = query[LiveState](t, h, opGetReading)
-	require.NoError(t, err)
-	require.NotEmpty(t, st.Failed)
-	assert.Contains(t, st.Failed[0].Error, "Unknown function gloss")
-	assert.Contains(t, st.Failed[0].Error, "passed over: GlossExpand: not a media type")
+	require.NotEmpty(t, inst.cells.runFailed)
+	assert.Contains(t, inst.cells.runFailed[0].Error, "Unknown function gloss")
+	assert.Contains(t, inst.cells.runFailed[0].Error, "passed over: GlossExpand: not a media type")
 }
 
 // A text that is not a notebook is the document's condition, and the next
@@ -246,9 +282,9 @@ func TestATextThatIsNotANotebookIsOnTheBoard(t *testing.T) {
 	assert.True(t, inst.problems.Snapshot().Source(sourceDocument).Empty())
 }
 
-// A text that changes drops the live reading: its records were computed
-// from statements the text no longer holds.
-func TestAnEditedTextDropsTheLiveReading(t *testing.T) {
+// A text edit leaves the results of a run on screen, and current: they were
+// computed from statements the text still holds.
+func TestAnEditedTextKeepsTheResultsOfItsQueries(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
 	h := inst.Operations()
@@ -257,14 +293,16 @@ func TestAnEditedTextDropsTheLiveReading(t *testing.T) {
 	inst.run = storedServer(t, text, samples.FS(), "", &asked)
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "minimal"}))
 	read(t, inst)
-	require.NoError(t, command(t, h, opRunLive, struct{}{}))
+	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
-	require.Equal(t, readingLive, inst.pane.shown)
 
-	require.True(t, inst.setText([]byte(strings.Replace(string(text), "# A notebook in two records", "# A notebook, edited", 1))))
+	changed(t, inst, strings.Replace(string(text), "# A notebook in two records", "# A notebook, edited", 1))
 	read(t, inst)
-	assert.Equal(t, readingStored, inst.pane.shown)
-	assert.Nil(t, inst.pane.live)
+	st, err := query[Reading](t, h, opGetReading)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"readings": "current", "totals": "current"}, states(st))
+	assert.EqualValues(t, 1, st.Records[0].ResultId)
+	require.NoError(t, inst.Unmount(nil))
 }
 
 // The text of a notebook whose record reaches outside the server.

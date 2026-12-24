@@ -1,5 +1,7 @@
 package mdnotebook
 
+import "time"
+
 // CellKindE is what a cell is, decided from its spelling alone.
 type CellKindE uint8
 
@@ -81,6 +83,11 @@ type RecordRef struct {
 	// sender's rewrite made of the statement (ADR-0425). It says nothing
 	// about staleness, which follows Of.
 	Sent string
+	// At is when the result was computed, in UTC, for a notebook whose
+	// results are of several runs (ADR-0433 §SD8); zero when the frontmatter
+	// does not say, and the results are then of the time the notebook was
+	// stored.
+	At time.Time
 }
 
 // ValRef is one `val:` link in a prose cell: a figure in a sentence.

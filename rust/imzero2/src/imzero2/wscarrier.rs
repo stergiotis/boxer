@@ -955,10 +955,13 @@ impl WsCarrier {
         let msg = pb::SessionControl {
             control: Some(pb::session_control::Control::TreeSnapshot(snapshot)),
         };
+        // Cleared before the send: a client asks again as soon as it has the
+        // snapshot, and clearing after would wipe that request unanswered.
+        self.inner.tree_wanted.store(false, std::sync::atomic::Ordering::SeqCst);
         if send_control_to_active(&self.inner, &msg) {
-            self.inner.tree_wanted.store(false, std::sync::atomic::Ordering::Relaxed);
             tracing::debug!(nodes, "accessibility tree sent to active connection");
         } else {
+            self.inner.tree_wanted.store(true, std::sync::atomic::Ordering::SeqCst);
             tracing::debug!(nodes, "tree snapshot dropped — will retry next pass");
         }
     }

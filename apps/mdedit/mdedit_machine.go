@@ -219,10 +219,12 @@ func docPhaseTone(ph phaseE) badge.ToneE {
 	return badge.ToneNeutral
 }
 
-// renderPhase draws the state chip in the status row with its one-line
-// summary. The chip opens the inspector: the graph, the history of phases
-// and where they come from. Built on first use rather than at Mount, so the
-// tour, which mounts nothing, draws the same chip.
+// renderPhase draws the state chip in the status row. Its hover says what
+// the phase means; beside the chip that stands only where the phase waits on
+// something, so an ordinary one leaves the row to the note. The chip opens
+// the inspector: the graph, the history of phases and where they come from.
+// Built on first use rather than at Mount, so the tour, which mounts
+// nothing, draws the same chip.
 func (inst *App) renderPhase() {
 	if inst.docMachine == nil {
 		return
@@ -239,9 +241,11 @@ func (inst *App) renderPhase() {
 		Subject:   "app.mdedit.document.phase",
 		SourceApp: string(manifest.Id),
 	}
+	s := inst.phaseLine()
+	inst.docChip.Opts.ChipTooltip = s
 	inst.docChip.Opts.Summary = func() {
-		s := inst.phaseLine()
-		if s == "" {
+		switch inst.docMachine.Current() {
+		case phaseClean, phaseModified, phaseFollowing:
 			return
 		}
 		muted := color.Hex(styletokens.NeutralTextSecondary.AsHex())
@@ -250,16 +254,15 @@ func (inst *App) renderPhase() {
 	inst.docChip.Render()
 }
 
-// phaseLine is the chip's summary: what the phase means for the buffer, in
-// the words the badges it replaced used to carry as tooltips.
+// phaseLine is what the phase means for the buffer, in one line.
 func (inst *App) phaseLine() (s string) {
 	switch inst.docMachine.Current() {
 	case phaseRestoring:
 		return "reading the persisted document…"
 	case phaseClean:
-		return tipDirty
+		return tipClean
 	case phaseModified:
-		return "the buffer differs from the last checkpoint: a save, a completed copy to the clipboard, or the restore"
+		return tipModified
 	case phaseFollowing:
 		return "the opened file is watched; a change on disk is reloaded while the buffer is clean"
 	case phaseOpening:

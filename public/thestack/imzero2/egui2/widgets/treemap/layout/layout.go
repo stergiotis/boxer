@@ -175,10 +175,10 @@ func squarify(box Rect, areas []float64) []Rect {
 	maxY := box.Y + box.H
 	for i, b := range s.boxes {
 		if d := (b.X + b.W) - maxX; d > 0 {
-			s.boxes[i].W -= d
+			s.boxes[i].W = math.Max(b.W-d, 0)
 		}
 		if d := (b.Y + b.H) - maxY; d > 0 {
-			s.boxes[i].H -= d
+			s.boxes[i].H = math.Max(b.H-d, 0)
 		}
 	}
 
@@ -231,9 +231,14 @@ func (inst *sqState) stackBoxes(areas []float64) {
 		return
 	}
 	totalArea := inst.freeSpace.W * inst.freeSpace.H
-	if totalArea == 0 {
+	// The scaled areas add up to the box only to rounding, so the last strips
+	// can find a little less than nothing left. What the strip takes is held to
+	// what there is: a free space of negative size would multiply the error up
+	// into tiles as large as the box.
+	if totalArea <= 0 {
 		return
 	}
+	share := math.Min(stackArea/totalArea, 1)
 	if inst.freeSpace.W >= inst.freeSpace.H {
 		// Vertical stacking
 		offset := inst.freeSpace.Y
@@ -241,12 +246,12 @@ func (inst *sqState) stackBoxes(areas []float64) {
 			h := inst.freeSpace.H * a / stackArea
 			inst.boxes = append(inst.boxes, Rect{
 				X: inst.freeSpace.X,
-				W: inst.freeSpace.W * stackArea / totalArea,
+				W: inst.freeSpace.W * share,
 				Y: offset, H: h,
 			})
 			offset += h
 		}
-		used := inst.freeSpace.W * stackArea / totalArea
+		used := inst.freeSpace.W * share
 		inst.freeSpace = Rect{
 			X: inst.freeSpace.X + used, W: inst.freeSpace.W - used,
 			Y: inst.freeSpace.Y, H: inst.freeSpace.H,
@@ -259,11 +264,11 @@ func (inst *sqState) stackBoxes(areas []float64) {
 			inst.boxes = append(inst.boxes, Rect{
 				X: offset, W: w,
 				Y: inst.freeSpace.Y,
-				H: inst.freeSpace.H * stackArea / totalArea,
+				H: inst.freeSpace.H * share,
 			})
 			offset += w
 		}
-		used := inst.freeSpace.H * stackArea / totalArea
+		used := inst.freeSpace.H * share
 		inst.freeSpace = Rect{
 			X: inst.freeSpace.X, W: inst.freeSpace.W,
 			Y: inst.freeSpace.Y + used, H: inst.freeSpace.H - used,

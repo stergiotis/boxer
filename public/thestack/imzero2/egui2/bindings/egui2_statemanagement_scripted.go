@@ -44,6 +44,12 @@ func (inst *StateManager) ScriptCapturedKeys(h widgethandle.WidgetHandle, keys [
 	inst.r26KeyCaptures[h.Resolve()] = keys
 }
 
+// ScriptEtColWidths sets the column widths an etable reports, as it drew them
+// last frame.
+func (inst *StateManager) ScriptEtColWidths(h widgethandle.WidgetHandle, widths []float32) {
+	inst.etColWidths.UpsertSingle(h.Resolve(), EtColWidthsValue{Widths: widths})
+}
+
 // ScriptPointer sets the R20 global pointer.
 func (inst *StateManager) ScriptPointer(v PointerValue) { inst.r20Pointer = v }
 
@@ -51,11 +57,12 @@ func (inst *StateManager) ScriptPointer(v PointerValue) { inst.r20Pointer = v }
 func (inst *StateManager) ScriptModifiers(v ModifiersValue) { inst.r17Modifiers = v }
 
 // ScriptReset is the scripted frame boundary: it clears the registers the
-// Script* setters fill — every response, canvas row, wheel and key capture,
-// the pointer and the modifiers — and the frame's seen-id set, as Sync does.
+// Script* setters fill — every response, column width, canvas row, wheel and
+// key capture, the pointer and the modifiers — and the frame's seen-id set, as Sync does.
 func (inst *StateManager) ScriptReset() {
 	seenIds.Clear()
 	inst.responseFlags.Reset()
+	inst.etColWidths.Reset()
 	clear(inst.r24CanvasPointers)
 	clear(inst.r28TextRects)
 	clear(inst.r29Console)

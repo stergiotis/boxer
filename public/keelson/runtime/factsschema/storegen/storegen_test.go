@@ -330,7 +330,9 @@ func TestGenerate_PublishesTheComponentSql(t *testing.T) {
 	// Scan verb and the authoring surface cannot disagree about what a
 	// conforming row is.
 	assert.Contains(t, store, "Filter:     factsScanProbeFilter,")
-	assert.Contains(t, store, "ProbeScanProbeFilter = factsScanProbeFilter")
+	// gofmt aligns the constants of the block, so the space before the = depends
+	// on the names beside it.
+	assert.Regexp(t, `(?m)^\tProbeScanProbeFilter += factsScanProbeFilter$`, store)
 }
 
 func TestGenerate_EmitsFlatViewsAndMaterializedProjections(t *testing.T) {

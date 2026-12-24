@@ -538,7 +538,7 @@ func (inst *Service) routeHeld(h *held) {
 			h.rec.req, h.rec.entry = h.req, e
 			h.rec.proposal = &proposal{confirm: spec.Effect == app.OperationEffectConsequential && consent == "",
 				expects: inst.expectsFor(t, h.req, spec)}
-			if why := inst.admitConfirmation(t, h.rec); why != "" {
+			if why := inst.admitProposal(t, h.rec); why != "" {
 				out = phaseOutcome(opwire.PhaseRefused, why)
 			}
 		}

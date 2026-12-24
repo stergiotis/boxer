@@ -525,6 +525,11 @@ type LogRowsFilter struct {
 	// the app id and of the message.
 	AppContains     string
 	MessageContains string
+	// AppMatches and MessageMatches are RE2 patterns, every one of which
+	// has to match the app id, or the message: the sources of a filter
+	// battery's patterns (search.PatternT.EffectiveSource).
+	AppMatches     []string
+	MessageMatches []string
 	// RunId keeps the rows stamped with this run (ADR-0191 §SD3).
 	RunId string
 	// InstanceKey keeps the rows of this window (ADR-0191 §SD4); 0 keeps

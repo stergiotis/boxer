@@ -18,6 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	as "github.com/stergiotis/boxer/public/keelson/runtime/appstate"
+	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/keelsonqueryreply"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/keelsonqueryrequest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
@@ -29,6 +30,8 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/storage/recordstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/chexec"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
 func TestManifest(t *testing.T) {
@@ -47,18 +50,162 @@ func TestSummarizeAndEntriesOf(t *testing.T) {
 	rows.Add(entryRow{AppId: "x/play", Kind: "persist", Key: "a", PayloadBytes: 10})
 	rows.Add(entryRow{AppId: "x/tally", Kind: "workingset", Key: "default", PayloadBytes: 5})
 	rows.Add(entryRow{AppId: "x/play", Kind: "column_width", Key: "column//k"})
-	assert.Equal(t, []appSummary{{appId: "x/play", entries: 2, bytes: 10}, {appId: "x/tally", entries: 1, bytes: 5}}, summarize(&rows))
-	assert.Equal(t, []int{0, 2}, entriesOf(&rows, "x/play"))
+	day := time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC)
+	rows.Add(entryRow{AppId: "x/play", Kind: "persist", Key: "0", WrittenAt: day.Format(time.RFC3339)})
+	assert.Equal(t, []appSummary{
+		{appId: "x/play", name: "play", entries: 3, bytes: 10, kinds: [numKinds]int{kindValue: 2, kindWidth: 1}, written: day},
+		{appId: "x/tally", name: "tally", entries: 1, bytes: 5, kinds: [numKinds]int{kindWindow: 1}},
+	}, summarize(&rows))
+	var keys []string
+	for _, r := range entriesOf(&rows, "x/play") {
+		keys = append(keys, r.Key)
+	}
+	assert.Equal(t, []string{"0", "a", "column//k"}, keys, "values first, widths last")
 	assert.Empty(t, entriesOf(&rows, "x/none"))
 	assert.Equal(t, "play", shortApp("github.com/stergiotis/boxer/apps/play"))
 	assert.Equal(t, "flat", shortApp("flat"))
 }
 
-func TestDescribe(t *testing.T) {
-	assert.Equal(t, "forgot play: column_width ×1, persist ×2",
-		describe(as.Result{Ok: true, Outcomes: []as.Outcome{{Kind: "column_width", Cleared: 1}, {Kind: "persist", Cleared: 2}}}, "forgot play"))
-	assert.Equal(t, "forgot play (nothing was stored)", describe(as.Result{Ok: true}, "forgot play"))
-	assert.Equal(t, "not cleared: no live entry", describe(as.Result{Reason: "no live entry"}, "x"))
+func TestForgotText(t *testing.T) {
+	assert.Equal(t, "Forgot Play: 2 values and 1 column width",
+		forgotText(as.Result{Ok: true, Outcomes: []as.Outcome{{Kind: "column_width", Cleared: 1}, {Kind: "persist", Cleared: 2}}}, "Play"))
+	assert.Equal(t, "Forgot Play; nothing was stored", forgotText(as.Result{Ok: true}, "Play"))
+}
+
+// TestEntryTexts: an entry is named by its key, but a width, which is stored
+// under a digest, by where it applies.
+func TestEntryTexts(t *testing.T) {
+	for _, tc := range []struct {
+		row          entryRow
+		name, detail string
+	}{
+		{entryRow{Kind: persiststore.KindPersist, Key: "tabs"}, "tabs", ""},
+		{entryRow{Kind: persiststore.KindWorkingset, Key: "default", Detail: "playLaunch · closed"}, "default", "playLaunch · closed"},
+		{entryRow{Kind: persiststore.KindColumnWidth, Key: "column//9f3c", Detail: "260 pt @ 12"}, "a column, in every table", "260 points wide"},
+		{entryRow{Kind: persiststore.KindColumnWidth, Key: "instance/3/jobs/9f3c", Detail: "90 pt @ 12"}, "a column of the table 3/jobs", "90 points wide"},
+		{entryRow{Kind: persiststore.KindColumnWidth, Key: "shape/ab12/9f3c"}, "a column, in tables with the same columns", ""},
+		{entryRow{Kind: "later", Key: "state/x"}, "state/x", ""},
+	} {
+		assert.Equal(t, tc.name, entryName(tc.row), tc.row.Key)
+		assert.Equal(t, tc.detail, entryDetail(tc.row), tc.row.Key)
+	}
+	assert.Equal(t, "", kindsText([numKinds]int{}))
+	assert.Equal(t, "1 value", kindsText([numKinds]int{kindValue: 1}))
+	assert.Equal(t, "2 values, 1 saved window and 3 column widths", kindsText([numKinds]int{kindValue: 2, kindWindow: 1, kindWidth: 3}))
+}
+
+func TestStatusText(t *testing.T) {
+	now := time.Date(2026, 9, 22, 10, 0, 0, 0, time.UTC)
+	assert.Equal(t, "Reading what the apps keep…", statusText(snapshot{}, 0, now))
+	assert.Equal(t, "Nothing to read", statusText(snapshot{asked: true}, 0, now))
+	s := snapshot{reads: true, refreshed: now.Add(-2 * time.Second)}
+	assert.Equal(t, "Nothing stored, read 2 s ago", statusText(s, 0, now))
+	s.rows.Add(entryRow{AppId: "x/play", Kind: "persist"})
+	assert.Equal(t, "1 entry of 1 app, read 2 s ago", statusText(s, 1, now))
+}
+
+// TestTheWindowSettles: the first read with an app in it selects one, a
+// selection the person or an agent emptied stays empty, and an entry or a
+// question goes with what it is about.
+func TestTheWindowSettles(t *testing.T) {
+	inst, reader := opsFixture(t)
+	settle := func() (l *listing) {
+		snap := inst.snapshot()
+		inst.settle(&snap)
+		return inst.listingOf(&snap)
+	}
+	t.Cleanup(inst.list.release)
+	settle()
+	assert.Equal(t, "y/mdedit", inst.selected, "the first by name")
+	inst.selected = ""
+	settle()
+	assert.Empty(t, inst.selected)
+
+	inst.selected = "x/play"
+	l := settle()
+	require.Len(t, l.entries, 2)
+	inst.pick("e1")
+	inst.armClear(l.entries[0])
+	settle()
+	assert.NotNil(t, inst.armed)
+	inst.pick("e2")
+	assert.Nil(t, inst.armed, "another entry drops the question about the first")
+
+	l = settle()
+	inst.armClear(l.entries[0])
+	inst.selected = "x/tally"
+	settle()
+	assert.Nil(t, inst.armed, "another app drops it too")
+	assert.Empty(t, inst.picked)
+
+	l = settle()
+	s, ok := l.app("x/tally")
+	require.True(t, ok)
+	inst.armForget(s)
+	reader.cols = entryCols{}
+	inst.refresh(t.Context())
+	settle()
+	assert.Nil(t, inst.armed, "nothing is left to forget")
+	assert.Equal(t, "x/tally", inst.selected, "the page says that it keeps nothing")
+	assert.Equal(t, whyNothing, inst.whyNoForget(&inst.list, 0))
+}
+
+// TestTheQuestionIsSound: what is asked, for an entry of each kind and for an
+// app, is a decision the widget accepts, and says when the count moved.
+func TestTheQuestionIsSound(t *testing.T) {
+	inst := newApp()
+	for _, kind := range []string{persiststore.KindPersist, persiststore.KindWorkingset, persiststore.KindColumnWidth, "later"} {
+		inst.armClear(entryRow{AppId: "x/play", Kind: kind, Key: "k", EntityId: "e"})
+		in := inst.question(appSummary{appId: "x/play", name: "Play", entries: 1})
+		require.NoError(t, in.Validate(), kind)
+		assert.Empty(t, in.Notes)
+	}
+	inst.armForget(appSummary{appId: "x/play", name: "Play", entries: 2, kinds: [numKinds]int{kindValue: 2}})
+	in := inst.question(appSummary{appId: "x/play", name: "Play", entries: 3})
+	require.NoError(t, in.Validate())
+	assert.Equal(t, "2 values", in.Subject)
+	assert.Equal(t, "Forget 2 entries", in.Options[0].Label)
+	require.Len(t, in.Notes, 1)
+	assert.Contains(t, in.Notes[0].Text, "3 entries now")
+}
+
+// TestConforms runs the conformance kit (apptest, ADR-0396 §8): the manifest
+// registers as it is, an instance serves the declared catalog, and the window
+// mounts, draws two frames headless with no id used twice, and unmounts.
+func TestConforms(t *testing.T) {
+	apptest.ManifestOK(t, manifest)
+	apptest.CatalogNotWithdrawn(t, app.DefaultRegistry, manifest.Id)
+	apptest.FrameHeadless(t, app.DefaultRegistry, manifest.Id, apptest.FrameOpts{Strict: true})
+}
+
+// TestTheTablesDraw: the tour's window, with an entry selected, and with each
+// question open, draws with no id used twice.
+func TestTheTablesDraw(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	var violations []string
+	prev := c.OnIdViolation(func(what string, _ uint64) { violations = append(violations, what) })
+	t.Cleanup(func() { c.OnIdViolation(prev) })
+	ids := c.NewWidgetIdStack()
+	state := tourInit(ids)
+	inst := state.(*App)
+	t.Cleanup(inst.list.release)
+	draw := func() {
+		for range 3 {
+			c.CurrentApplicationState.StateManager.ScriptReset()
+			tourRenderStateful(ids, state)
+		}
+	}
+	draw()
+	require.GreaterOrEqual(t, inst.list.entry(inst.picked), 0)
+	inst.armClear(inst.list.entries[0])
+	draw()
+	require.NotNil(t, inst.armed)
+	s, ok := inst.list.app(inst.selected)
+	require.True(t, ok)
+	inst.armForget(s)
+	draw()
+	require.NotNil(t, inst.armed)
+	assert.Empty(t, violations)
 }
 
 // The read travels as a keelson.query request on the table's subject and
@@ -231,27 +378,27 @@ func TestForgetWaitsForItsConfirmation(t *testing.T) {
 
 	a.armForget(play)
 	require.NotNil(t, a.armed)
-	assert.Equal(t, 2, a.armed.entries, "the banner names what was there when armed")
+	assert.Equal(t, 2, a.armed.entries, "the question names what was there when armed")
 	a.eventuallyListed(t, 3)
-	a.cancelForget()
+	a.cancelArmed()
 	assert.Nil(t, a.armed)
-	a.confirmForget()
+	a.confirm()
 	a.eventuallyListed(t, 3)
 
 	a.armForget(play)
-	a.confirmForget()
+	a.confirm()
 	assert.Nil(t, a.armed, "a confirmed forget disarms")
 	s = a.eventuallyListed(t, 1)
 	assert.Equal(t, tallyId, s.rows.AppId[0], "forget reaches one app only")
-	assert.Contains(t, s.lastNote, "forgot play")
+	assert.Contains(t, s.lastNote, "Forgot play")
 	left, err := b.LiveEntries(t.Context(), playId)
 	require.NoError(t, err)
 	assert.Empty(t, left)
 }
 
-// TestDeleteOneEntry: a row's Delete clears that entry as the table names
-// it, and the window re-reads.
-func TestDeleteOneEntry(t *testing.T) {
+// TestClearOneEntry: a clear reaches that entry as the table names it, and the
+// window re-reads.
+func TestClearOneEntry(t *testing.T) {
 	a, b := mounted(t)
 	s := a.eventuallyListed(t, 3)
 	var width entryRow
@@ -261,20 +408,20 @@ func TestDeleteOneEntry(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, width.EntityId)
-	a.deleteEntry(width)
+	a.clearEntry(width)
 	s = a.eventuallyListed(t, 2)
-	assert.Contains(t, s.lastNote, "cleared column_width")
+	assert.Contains(t, s.lastNote, "Cleared the column width")
 	rows, err := b.ListColumnWidths(t.Context(), playId)
 	require.NoError(t, err)
 	assert.Empty(t, rows)
 }
 
-// TestARefusalIsShownNotSwallowed: a delete the service refuses surfaces as
+// TestARefusalIsShownNotSwallowed: a clear the service refuses surfaces as
 // the window's error, with the service's reason.
 func TestARefusalIsShownNotSwallowed(t *testing.T) {
 	a, _ := mounted(t)
 	a.eventuallyListed(t, 3)
-	a.deleteEntry(entryRow{AppId: playId, Kind: persiststore.KindPersist, Key: "never-written"})
+	a.clearEntry(entryRow{AppId: playId, Kind: persiststore.KindPersist, Key: "never-written"})
 	require.Eventually(t, func() bool {
 		e, ok := a.problems.Snapshot().Worst()
 		return ok && e.Code == "not_cleared" && strings.Contains(e.Message, "no live entry")

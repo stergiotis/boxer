@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
@@ -294,7 +293,7 @@ func (inst *App) takeOpen() {
 // setOpenNote sets the outcome of the last open and when it was set, so the
 // board's chip draws it while it is newer than every record.
 func (inst *App) setOpenNote(note string) {
-	inst.openNote, inst.openNoteAt = note, time.Now()
+	inst.openNote = note
 }
 
 // setPic shows a store that is no stack's, or nothing for nil.

@@ -27,6 +27,7 @@ func TestDefaultLevels(t *testing.T) {
 		{Event{Kind: KindGrantRequest}, LevelYourTurn},
 		{Event{Kind: KindQuestion}, LevelYourTurn},
 		{Event{Kind: KindConfirmation}, LevelCritical},
+		{Event{Kind: KindSuggestion}, LevelYourTurn},
 		{Event{Kind: KindModeratorQuestion}, LevelCritical},
 		{Event{Kind: "no-such-kind"}, LevelData},
 	}

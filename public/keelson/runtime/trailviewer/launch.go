@@ -81,7 +81,7 @@ func (inst *App) seed(s launchSeed) {
 		}
 	}
 	if s.hasTab {
-		inst.tab = s.tab
+		inst.applyTab(s.tab)
 	}
 	inst.views.wantOpen = s.view
 }

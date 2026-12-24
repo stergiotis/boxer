@@ -8,7 +8,6 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
-	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/semistructured/utfsafe"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
@@ -263,41 +262,6 @@ func (inst *TimelineDriver) publishWindow(emit SignalEmitterI) {
 	emit.Emit(signalTimelineTo, to)
 }
 
-// RenderContractHelp emits a descriptive multi-line block listing the
-// three column-shape modes the Timeline panel accepts (Points,
-// Intervals, Annotations) and the slot constraints. Intended for
-// empty-state and rejection-state surfaces so first-time users learn
-// the contract from the panel itself instead of having to chase it
-// elsewhere. Body line is body-sized; slot rows use the monospace
-// style so column names line up visually; the closing note is small +
-// weak so it doesn't compete with surrounding controls.
-func (inst *TimelineDriver) RenderContractHelp() {
-	for range c.Vertical().KeepIter() {
-		c.Label("Timeline column contract — return one of these shapes:").Send()
-		// PaddingInner rather than GapInline: the ladder's gap family starts at
-		// 6px and this is a sub-gap holding a heading against its own list,
-		// where 6 reads as a paragraph break. Taking the magnitude one step
-		// down keeps the spacing where it was AND makes it scale with density,
-		// which a bare literal never did.
-		c.AddSpace(styletokens.PaddingInner(styletokens.ActiveDensity()))
-		for _, line := range []string{
-			"  Points       _tl_time",
-			"  Intervals    _tl_time + _tl_time_end  (+ optional _tl_lane, _tl_intensity)",
-			"  Annotations  _tl_time + _tl_label",
-		} {
-			for rt := range c.RichTextLabel(line) {
-				rt.Monospace()
-			}
-		}
-		c.AddSpace(styletokens.PaddingInner(styletokens.ActiveDensity()))
-		for rt := range c.RichTextLabel(
-			"Timestamps must be DateTime64(N); strings for labels and lanes. " +
-				"The Snippets tab carries a ready-made query for each shape, and one for the background-bands overlay.") {
-			rt.Small().Weak()
-		}
-	}
-}
-
 // renderToolbar emits the always-visible Timeline-tab control strip
 // above the bands collapsible. Currently hosts the "Now line" toggle;
 // extensible to future per-panel toggles (view-range presets, density
@@ -386,39 +350,28 @@ func resolveContract(schema *arrow.Schema) (ct timelineContract) {
 	ct.ColIntensity = -1
 
 	if schema == nil {
-		ct.Reject = fmt.Sprintf(
-			"Timeline expected a %q column (+ optional %q for intervals or %q for annotations).",
-			timelineSlotTime, timelineSlotTimeEnd, timelineSlotLabel)
+		ct.Reject = "Run a query to see the timeline."
 		return
 	}
 
 	for i, f := range schema.Fields() {
+		// A required column of the wrong type stays unset here, and the
+		// declaration's reason names it.
 		switch f.Name {
 		case timelineSlotTime:
-			tt, ok := f.Type.(*arrow.TimestampType)
-			if !ok {
-				ct.Reject = fmt.Sprintf("%q must be a Timestamp column (got %s).",
-					timelineSlotTime, f.Type)
-				return
+			if tt, ok := f.Type.(*arrow.TimestampType); ok {
+				ct.ColTime = int32(i)
+				ct.UnitTime = tt.Unit
 			}
-			ct.ColTime = int32(i)
-			ct.UnitTime = tt.Unit
 		case timelineSlotTimeEnd:
-			tt, ok := f.Type.(*arrow.TimestampType)
-			if !ok {
-				ct.Reject = fmt.Sprintf("%q must be a Timestamp column (got %s).",
-					timelineSlotTimeEnd, f.Type)
-				return
+			if tt, ok := f.Type.(*arrow.TimestampType); ok {
+				ct.ColTimeEnd = int32(i)
+				ct.UnitTimeEnd = tt.Unit
 			}
-			ct.ColTimeEnd = int32(i)
-			ct.UnitTimeEnd = tt.Unit
 		case timelineSlotLabel:
-			if !chrows.IsStringLike(f.Type) {
-				ct.Reject = fmt.Sprintf("%q must be a String / Binary column (got %s).",
-					timelineSlotLabel, f.Type)
-				return
+			if chrows.IsStringLike(f.Type) {
+				ct.ColLabel = int32(i)
 			}
-			ct.ColLabel = int32(i)
 		case timelineSlotLane:
 			if !chrows.IsStringLike(f.Type) {
 				ct.Reject = fmt.Sprintf("%q must be a String / Binary column (got %s).",
@@ -438,25 +391,15 @@ func resolveContract(schema *arrow.Schema) (ct timelineContract) {
 
 	hasTime := ct.ColTime >= 0
 	hasEnd := ct.ColTimeEnd >= 0
-	hasLabel := ct.ColLabel >= 0
+	hasLabel := schema.HasField(timelineSlotLabel)
 
+	if ct.Reject = timelineFormat.reject(chEvents, schema); ct.Reject != "" {
+		return
+	}
 	switch {
-	case !hasTime && hasEnd && hasLabel:
-		ct.Reject = fmt.Sprintf("%q and %q both require %q.",
-			timelineSlotTimeEnd, timelineSlotLabel, timelineSlotTime)
-		return
-	case !hasTime && hasEnd:
-		ct.Reject = fmt.Sprintf("%q requires %q.",
-			timelineSlotTimeEnd, timelineSlotTime)
-		return
-	case !hasTime && hasLabel:
-		ct.Reject = fmt.Sprintf("%q requires %q.",
-			timelineSlotLabel, timelineSlotTime)
-		return
 	case !hasTime:
-		ct.Reject = fmt.Sprintf(
-			"Timeline expected a %q column (+ optional %q for intervals or %q for annotations).",
-			timelineSlotTime, timelineSlotTimeEnd, timelineSlotLabel)
+		// Declared names match without their gloss, this pane's do not.
+		ct.Reject = fmt.Sprintf("The timeline reads %q under that name alone, without a gloss.", timelineSlotTime)
 		return
 	case hasEnd && hasLabel:
 		ct.Reject = fmt.Sprintf("Ambiguous: remove %q for Intervals or %q for Annotations.",

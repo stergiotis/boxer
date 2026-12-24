@@ -22,10 +22,10 @@ it.
 {"do":"type","role":"text_input","text":"hover readout beside"}
 {"do":"wait","contains":"implot hover readout","role":"button","settleMs":400}
 {"do":"click","contains":"implot hover readout","role":"button","settleMs":1000}
-{"do":"hover","x":400,"y":430}
+{"do":"hover","x":400,"y":453}
 {"do":"capture","text":"implot-readout-corner"}
-{"do":"hover","x":800,"y":500}
+{"do":"hover","x":800,"y":523}
 {"do":"scroll","x":0,"y":-2000,"settleMs":600}
-{"do":"hover","x":530,"y":560}
+{"do":"hover","x":530,"y":583}
 {"do":"capture","text":"implot-readout-box"}
 ```

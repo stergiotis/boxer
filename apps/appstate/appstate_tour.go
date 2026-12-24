@@ -23,8 +23,8 @@ func init() {
 		Stage:    [2]float32{1100, 700},
 		Flags:    registry.DemoFlagNeedsLargeArea,
 		Kind:     registry.DemoKindUX,
-		Description: "The app-state manager over a seeded read: the app list with entry counts and sizes, and the selected app's " +
-			"persisted values, saved workingsets and dragged column widths, each with its Delete.",
+		Description: "The app-state manager over a seeded read: the apps with their entry counts and sizes, and what the selected " +
+			"one keeps, entry by entry, with one entry selected to clear.",
 		Init:           tourInit,
 		RenderStateful: tourRenderStateful,
 		SourceFunc:     (*App).render,
@@ -41,10 +41,10 @@ const (
 func tourRows() (rows entryCols) {
 	rows.Add(entryRow{Kind: persiststore.KindPersist, AppId: tourEdit, Key: "draft", EntityId: "state/mdedit/draft", PayloadBytes: 4_812,
 		WrittenAt: "2026-09-22T09:41:07Z", RunId: "run-2b9d0e", InstanceKey: 2})
-	rows.Add(entryRow{Kind: persiststore.KindColumnWidth, AppId: tourPlay, Key: "column//subject/text", EntityId: "cw/play/column//subject/text",
-		Detail: "260 pt at font 12", WrittenAt: "2026-09-22T10:02:31Z", RunId: "run-8f3a1c", InstanceKey: 1})
-	rows.Add(entryRow{Kind: persiststore.KindColumnWidth, AppId: tourPlay, Key: "instance/3/table/kind/text", EntityId: "cw/play/instance/3/table/kind/text",
-		Detail: "150 pt at font 12", WrittenAt: "2026-09-22T10:02:31Z", RunId: "run-8f3a1c", InstanceKey: 3})
+	rows.Add(entryRow{Kind: persiststore.KindColumnWidth, AppId: tourPlay, Key: "column//5f1c09ab77e2", EntityId: "cw/play/column//5f1c09ab77e2",
+		Detail: "260 pt @ 12", WrittenAt: "2026-09-22T10:02:31Z", RunId: "run-8f3a1c", InstanceKey: 1})
+	rows.Add(entryRow{Kind: persiststore.KindColumnWidth, AppId: tourPlay, Key: "instance/results/0d44e1f2c9a8", EntityId: "cw/play/instance/results/0d44e1f2c9a8",
+		Detail: "150 pt @ 12", WrittenAt: "2026-09-22T10:02:31Z", RunId: "run-8f3a1c", InstanceKey: 3})
 	rows.Add(entryRow{Kind: persiststore.KindPersist, AppId: tourPlay, Key: "session", EntityId: "state/play/session", PayloadBytes: 1_206,
 		Detail: "", WrittenAt: "2026-09-22T10:05:12Z", RunId: "run-8f3a1c", InstanceKey: 3})
 	rows.Add(entryRow{Kind: persiststore.KindPersist, AppId: tourPlay, Key: "tabs", EntityId: "state/play/tabs", PayloadBytes: 318,
@@ -56,30 +56,28 @@ func tourRows() (rows entryCols) {
 	return
 }
 
+// tourNow is the time the tour's window reckons from.
+func tourNow() time.Time { return time.Date(2026, 9, 22, 10, 20, 0, 0, time.UTC) }
+
 // tourInit builds a window bound to the tour's id stack with the seeded
-// read landed and the first app selected.
+// read landed, an app and one of its entries selected.
 func tourInit(ids *c.WidgetIdStack) (state any) {
 	inst := newApp()
 	inst.ids = ids
-	inst.selected = tourPlay
+	inst.clock = tourNow
+	inst.opened, inst.selected, inst.picked = true, tourPlay, "state/play/tabs"
 	inst.mu.Lock()
-	inst.snap = snapshot{rows: tourRows(), reads: true, lastNote: "cleared persist scratch of play"}
+	inst.snap = snapshot{rows: tourRows(), reads: true, refreshed: tourNow().Add(-2 * time.Second), lastNote: "Cleared the value scratch of play"}
 	inst.mu.Unlock()
 	state = inst
 	return
 }
 
-// tourRenderStateful draws the seeded window. The read time is set to now
-// on every frame, so the status row reads "read 0s ago" whenever the frame
-// is captured.
 func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	inst, ok := state.(*App)
 	if !ok || inst == nil {
 		return
 	}
 	inst.ids = ids
-	inst.mu.Lock()
-	inst.snap.refreshed = time.Now()
-	inst.mu.Unlock()
 	inst.render()
 }

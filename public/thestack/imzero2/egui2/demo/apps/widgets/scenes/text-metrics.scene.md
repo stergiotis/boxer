@@ -39,7 +39,7 @@ host draws it in a face built into the client.
 {"do":"expect","of":"gap","max":0.0313}
 {"do":"expect","of":"rowgap","max":0.0313}
 
-{"do":"hover","x":40,"y":600,"comment":"the strip left of the demo: the wheel scrolls the gallery there"}
+{"do":"hover","x":40,"y":623,"comment":"the strip left of the demo: the wheel scrolls the gallery there"}
 {"do":"scroll","x":0,"y":-260,"settleMs":600}
 {"do":"capture","text":"text-metrics-18pt","settleMs":600}
 ```

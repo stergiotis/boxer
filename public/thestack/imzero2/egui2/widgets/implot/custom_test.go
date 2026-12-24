@@ -55,11 +55,11 @@ func TestCustomNilFnIsNoOp(t *testing.T) {
 func TestCustomFitParticipationIsExplicit(t *testing.T) {
 	p := newTestPlot()
 	p.Custom("lanes", func(DrawCtx) {})
-	if p.dataOk {
+	if p.dataXOk || p.dataYOk {
 		t.Error("a Custom item alone must not contribute fit extents")
 	}
 	p.IncludeX(3).IncludeX(9).IncludeY(-2)
-	if !p.dataOk || p.dataXMin != 3 || p.dataXMax != 9 || p.dataYMin != -2 {
+	if !p.dataXOk || !p.dataYOk || p.dataXMin != 3 || p.dataXMax != 9 || p.dataYMin != -2 {
 		t.Errorf("IncludeX/Y extents = x[%v,%v] ymin %v, want x[3,9] ymin -2",
 			p.dataXMin, p.dataXMax, p.dataYMin)
 	}

@@ -241,6 +241,20 @@ func EndProcess() {
 	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 }
 
+// startedAt is when this process started, as near as it can tell.
+var startedAt = time.Now()
+
+// pendingSince returns read's pending restart unless it became pending before
+// started: the process that asks is then the restarted one, and whoever keeps
+// the list has yet to take the entry out.
+func pendingSince(started time.Time, read func() (PendingRestart, bool, error)) func() (PendingRestart, bool, error) {
+	return func() (p PendingRestart, pending bool, err error) {
+		p, pending, err = read()
+		pending = pending && !p.Since.Before(started)
+		return
+	}
+}
+
 // StartRestartAsk asks the person about this host's pending restart for as
 // long as ctx lives, when RestartPendingFileEnv and RestartPendingServiceEnv
 // say where it is listed; restart is what "Restart now" does. It returns
@@ -250,9 +264,9 @@ func StartRestartAsk(ctx context.Context, svc *Service, restart func(), log zero
 	if path == "" || service == "" || svc == nil || svc.Questions == nil {
 		return
 	}
-	ask := NewRestartAsk(svc.Questions, func() (PendingRestart, bool, error) {
+	ask := NewRestartAsk(svc.Questions, pendingSince(startedAt, func() (PendingRestart, bool, error) {
 		return ReadPendingRestart(path, service)
-	}, restart, RestartSnoozeEnv.Get(), log)
+	}), restart, RestartSnoozeEnv.Get(), log)
 	ctx, cancel := context.WithCancel(ctx)
 	finished := make(chan struct{})
 	go func() {

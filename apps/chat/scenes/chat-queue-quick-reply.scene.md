@@ -27,7 +27,7 @@ continues with the answer.
 {"do":"wait","contains":"Send","role":"button"}
 {"do":"click","contains":"Send","role":"button","comment":"the seeded draft"}
 {"do":"wait","valueContains":"Threshold on which speed?","role":"label"}
-{"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: a question goes to the queue once the chat loses focus (ADR-0379 §SD1)"}
+{"do":"click","contains":"Widget gallery","role":"window","pointer":true,"comment":"look elsewhere: no card opens over the form in front of the person (ADR-0431 §SD2)"}
 {"do":"wait","contains":"Your turn · 1","comment":"the question waits in the host's queue"}
 {"do":"click","contains":"Your turn · 1"}
 {"do":"capture","text":"chat-queue-menu"}
@@ -35,7 +35,7 @@ continues with the answer.
 {"do":"wait","contains":"Your turn","role":"window","comment":"the card, non-modal, above the chat"}
 {"do":"click","name":"gusts","role":"radio_button","nth":1,"comment":"gusts, in the card: the tree lists the chat window first, then the card"}
 {"do":"capture","text":"chat-queue-card"}
-{"do":"click","name":"Answer","role":"button","comment":"the card's Answer; the window's carries an icon"}
+{"do":"click","name":"Answer","role":"button","whenEnabled":true,"comment":"the card's Answer; the window's carries an icon"}
 {"do":"wait","valueContains":"Drawing the layer","role":"label","comment":"the same turn, answered from the card"}
 {"do":"wait","valueContains":"Speed: gusts","role":"label"}
 {"do":"wait","contains":"Nothing waits on you","comment":"the queue is empty"}

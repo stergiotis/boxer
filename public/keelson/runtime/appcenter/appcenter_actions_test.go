@@ -153,7 +153,7 @@ func TestTheFilterFindsPausedWindows(t *testing.T) {
 	v := assembleRunning(&w, &f, &tk)
 	var keys []uint64
 	for i := range v.rows {
-		if windowMatches(&v.rows[i], filterFold("Paused")) {
+		if windowMatches(&v.rows[i], batteryOf("Paused")) {
 			keys = append(keys, v.rows[i].key)
 		}
 	}

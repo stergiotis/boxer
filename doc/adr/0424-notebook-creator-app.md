@@ -1,12 +1,12 @@
 ---
 type: adr
-status: proposed
+status: superseded
+superseded-by: ADR-0433
+superseded-date: 2026-12-22
 date: 2026-12-14
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
 ---
 
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
+> **Superseded by [ADR-0433](./0433-one-notebook-window.md) (2026-12-22).** The notebook window takes over what the creator does, and a person edits there in place. ADR-0433 §SD1 lists what is kept of each decision here. The app is removed.
 
 # ADR-0424: A notebook creator: a window whose draft an agent writes through operations and a person reviews by revision
 
@@ -311,9 +311,6 @@ so.
   dialog.
 - **A person's edit in the window.** The person reverts; a correction in
   words goes through the conversation.
-- **The grant check on the notebook app's own `run_live`.** The creator
-  checks the destination for an agent's run; the notebook app's command
-  does not, and is left as it is here.
 - **The new-notebook case of SD6.** A launch argument that says "start
   empty" would remove the step from the help page.
 - **Results kept record by record.** A change to one record lets every
@@ -409,9 +406,9 @@ which is held.
 - The notebook pane has two constructors and the reader view one more
   state; a notebook with a missing stored result reads differently in a
   draft pane and in a reader.
-- The creator checks the grant's destination for a run and the notebook
-  app does not; the two answer the same question differently until that
-  is settled.
+- The creator, the notebook window and a notebooklet check the grant's
+  destination for a run by one function (`notebook.CheckRunDestination`),
+  and all three declare the server as a launch destination.
 - The figures of a model's sentences are whatever the last run computed;
   nothing is sealed until the notebook app collects or the person
   exports.
@@ -491,11 +488,11 @@ Nothing to migrate.
 
 ## Status
 
-Proposed 2026-12-14, built with the proposal. The verification plan holds
-in the tests of the packages it names and in the scenes
-[01_seeded_draft](../../apps/notebookcreator/scenes/01_seeded_draft.scene.md)
-and
-[chat-notebookcreator](../../apps/notebookcreator/scenes/chat-notebookcreator.scene.md).
+Superseded 2026-12-22 by [ADR-0433](./0433-one-notebook-window.md), without
+having been accepted; the app and its scenes are removed. Proposed 2026-12-14,
+built with the proposal. The verification plan held in the tests of the
+packages it names and in two scenes, `01_seeded_draft` and
+`chat-notebookcreator`.
 Not verified: the items of the gap. One unscripted drive on 2026-12-14,
 with a hosted model and the help book as its only instruction, wrote a
 notebook of three records, a chart and a table that ended *ready*; it

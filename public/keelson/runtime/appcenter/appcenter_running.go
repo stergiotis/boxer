@@ -5,6 +5,8 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 )
 
 // The Running tab (ADR-0348): every open window of this host, what its
@@ -77,8 +79,10 @@ type runningRow struct {
 	tasks          int
 	oldestTitle    string
 	oldestCreateAt string
-	// taskTitles are its tasks' titles, which the filter matches.
+	// taskTitles are its tasks' titles, which the filter matches, and
+	// taskSince when each started, both oldest first.
 	taskTitles []string
+	taskSince  []string
 	// pausedSince is since when the person paused it, RFC 3339; empty while
 	// it runs (ADR-0354).
 	pausedSince string
@@ -158,6 +162,7 @@ func assembleRunning(w *windowCols, f *frameCols, t *runTaskCols) (v runningView
 		}
 		row.tasks++
 		row.taskTitles = append(row.taskTitles, t.Title[j])
+		row.taskSince = append(row.taskSince, t.CreatedAt[j])
 	}
 	slices.SortStableFunc(v.rows, func(a, b runningRow) int {
 		if a.sampled != b.sampled {
@@ -174,14 +179,18 @@ func assembleRunning(w *windowCols, f *frameCols, t *runTaskCols) (v runningView
 	return
 }
 
-// ageOf is how long ago an RFC 3339 instant was, to the second; "" when it
-// does not parse.
+// ageOf is how long ago an RFC 3339 instant was, in words; "" when it does
+// not parse.
 func ageOf(at string, now time.Time) string {
 	t, err := time.Parse(time.RFC3339, at)
 	if err != nil {
 		return ""
 	}
-	return now.Sub(t).Truncate(time.Second).String()
+	d := now.Sub(t)
+	if d < time.Second {
+		return "under 1 s"
+	}
+	return humanfmt.Span(d)
 }
 
 // rowName is the window's app as the list names it.

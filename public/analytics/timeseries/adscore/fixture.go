@@ -441,20 +441,23 @@ var AllBaselines = [...]BaselineE{
 
 // BaselineScores computes a one-liner's per-position anomaly score. window is
 // used only by [BaselineMovingAverageResidual].
+//
+// A NaN marks a missing value. Its own score is NaN, as is a first difference
+// that needs it, and the means are taken over the values that are there. A
+// series with NaN scores in it is not one [Evaluate] accepts.
 func BaselineScores(values []float64, baseline BaselineE, window int32) (scores []float64) {
 	n := len(values)
 	scores = make([]float64, n)
 	switch baseline {
 	case BaselineAbsValue:
-		var mean float64
-		for _, v := range values {
-			mean += v
-		}
-		mean /= float64(n)
+		mean := meanOfPresent(values)
 		for i, v := range values {
 			scores[i] = math.Abs(v - mean)
 		}
 	case BaselineFirstDifference:
+		if n > 0 && math.IsNaN(values[0]) {
+			scores[0] = math.NaN()
+		}
 		for i := 1; i < n; i++ {
 			scores[i] = math.Abs(values[i] - values[i-1])
 		}
@@ -466,14 +469,24 @@ func BaselineScores(values []float64, baseline BaselineE, window int32) (scores 
 		for i := range values {
 			lo := max(i-half, 0)
 			hi := min(i+half+1, n)
-			var sum float64
-			for _, v := range values[lo:hi] {
-				sum += v
-			}
-			scores[i] = math.Abs(values[i] - sum/float64(hi-lo))
+			scores[i] = math.Abs(values[i] - meanOfPresent(values[lo:hi]))
 		}
 	}
 	return
+}
+
+// meanOfPresent is the mean of the values that are not NaN, and NaN when there
+// are none.
+func meanOfPresent(values []float64) float64 {
+	var sum float64
+	var n int
+	for _, v := range values {
+		if !math.IsNaN(v) {
+			sum += v
+			n++
+		}
+	}
+	return sum / float64(n)
 }
 
 // BaselineResult pairs a baseline with how well it did.

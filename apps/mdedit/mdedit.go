@@ -1,19 +1,19 @@
 // Package mdedit is a keelson app for writing Obsidian-flavored markdown
-// beside its rendered form. The source pane is a plain monospace TextEdit, the
-// preview is a markdown.Doc reparsed whenever the buffer changes, and the
-// caret drives the preview's scroll at heading granularity.
+// beside its rendered form. The source pane is a TextEdit coloured and set by
+// the markdown lexer, the preview is a markdown.Doc reparsed whenever the
+// buffer changes, and the caret drives the preview's scroll at heading
+// granularity. Blocks mode edits the same text one rendered block at a time
+// (widgets/mdblocks).
 //
-// The app is a composition of pieces that already existed — the obsidian
-// goldmark stack, the markdown widget, the ADR-0130 TextEdit seam, the
-// clipboard Powerbox — and adds no IDL method, no Rust and no dependency.
-// ADR-0178 records the decision, the measured reparse costs behind the update
-// policy, and what the later milestones reach; this package re-argues none of
-// it.
+// ADR-0178 records the decisions, among them the measured reparse costs behind
+// the update policy; this package re-argues none of it.
 //
-// The first cut has no file I/O by design. Text arrives through egui's own
-// paste, which is the widget's business and needs no capability, and leaves
-// through runtime.clipboard.write. The buffer is persisted to the app's own keelson
-// store — not the filesystem — so it survives the window.
+// A document comes from a file through the Powerbox (mdedit_file.go), from a
+// lading snapshot (mdedit_files.go), from another app's launch config, or by
+// typing and egui's own paste. It leaves by a save, through the clipboard
+// broker, or as boxer.facts rows (mdedit_sendplay.go). The buffer is also kept
+// in the app's keelson store, so a draft survives its window; a window opened
+// on a handed-over document stays out of that store.
 //
 // Two constraints shape the implementation and are easy to undo by accident:
 // markdown.Parse issues FFI opcodes as it lowers the AST, so it may only run
@@ -57,7 +57,6 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/codeview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
@@ -71,29 +70,9 @@ const (
 	// token — the persist service rejects dotted keys.
 	docKey = "document"
 
-	// sourceSplitFrac is the share of the window the source pane takes, and
-	// windowFallbackWidthPx stands in for one frame before the window probe
-	// reports.
-	//
-	// The split is recomputed from the measured window every frame and applied
-	// with ExactSize, rather than left to egui's resizable side panel. A
-	// SidePanel keeps its width in retained state and CLAMPS that state when
-	// the window shrinks — destructively. `DefaultSize` only seeds the first
-	// frame, so once a narrow window has squeezed the panel down, widening the
-	// window again leaves the source pane stuck at its clamped width, a ribbon
-	// a few characters wide beside a preview that took everything. Deriving
-	// the width instead means every resize lands somewhere sane and nothing
-	// can get stuck.
-	//
-	// The cost is the drag handle: a pinned panel is not user-resizable. A
-	// split the reader can drag would need its own retained fraction and a
-	// splitter widget, which is a bigger thing than this fix.
-	sourceSplitFrac       = float32(0.46)
+	// windowFallbackWidthPx stands in for the window's width in the frame
+	// before its probe reports.
 	windowFallbackWidthPx = float32(1100)
-
-	// sourceMinWidthPx keeps the source pane usable in a narrow window, down
-	// to the point where an even split is all that is left to give.
-	sourceMinWidthPx = float32(220)
 
 	// autosaveEvery throttles the persist. The buffer changes on every
 	// keystroke and the store is reached over the bus, so persisting per edit
@@ -144,29 +123,27 @@ const (
 // block of prose.
 const (
 	tipMountCommand = "Copy the command that mounts this document's snapshot read-only with rclone, the document and its images side by side. It runs `boxer fs sftp-stdio` with your shell's ClickHouse settings, so it needs rclone 1.64 or later and a `boxer` executable on PATH; change " + mountCommandDir + " to an empty directory of yours."
-	tipCopy         = "Copy the whole document to the clipboard. This is the only way text leaves the app — there is no file I/O in this cut."
-	tipDirty        = "Whether the buffer differs from the last checkpoint: a completed copy to the clipboard, or the document restored when the window opened. With no file to be out of step with, that is the only thing the marker can honestly mean."
+	tipCopy         = "Copy the whole document to the clipboard. A completed copy counts as a checkpoint, like a save: the document no longer reads as modified."
+	tipClean        = "the buffer is as it was last saved, opened, loaded, restored or copied whole to the clipboard"
+	tipModified     = "the buffer has changed since it was last saved, opened, loaded, restored or copied whole to the clipboard"
 
 	tipOutline = "The heading outline. Headings nest by level and a section folds away; clicking one scrolls the preview to it and takes the caret with it."
 
 	tipStats = "Words, characters and a reading estimate over the PROSE only — fenced code bodies, markers, URLs, table rules and frontmatter are excluded, since none of them are read at prose speed. The estimate divides by 200 words a minute, a round convention rather than a measurement of anyone."
 
-	hintEmpty = "Write markdown here, or paste a document with Ctrl+V. The preview on the right updates as you type."
+	hintSource = "Write markdown here, or paste a document with Ctrl+V."
+	hintBlocks = "Write here, or type / for a heading, a list, a table…"
 
 	tipModeSplit  = "Source beside preview — the editing layout."
 	tipModeSource = "Source only, full width. The preview pauses; the outline stays, since it navigates the caret."
 	tipModeRead   = "Preview only, full width. The editor is hidden and the formatting and replace gestures go with it. Find still counts matches and takes the preview to them."
-	tipModeBlocks = "The document as blocks, full width. Click a block to edit it as text; the others stay rendered. Enter at the end of a block starts a new one, Backspace at a block's start joins it to the one above, Escape selects the block, Ctrl+Z and Ctrl+Y walk the document's own undo. The formatting bar and replace go with the source pane; the outline follows the caret."
+	tipModeBlocks = "The document as blocks, full width. Click a block to edit it as text; the others stay rendered. Enter at the end of a block starts a new one, Backspace at a block's start joins it to the one above, Escape selects the block, Ctrl+Z and Ctrl+Y walk the document's own undo. Replace goes with the source pane; the outline follows the caret."
 )
 
 // Bar button labels, built once — identical retained bytes across frames
 // intern to one blob.
 var (
-	atomsCopy         = c.Atoms().Text("Copy to clipboard").Keep()
-	atomsMountCommand = c.Atoms().Text(icons.PhTerminalWindow + " rclone").Keep()
-	atomsOpen         = c.Atoms().Text(icons.PhFolderOpen + " Open").Keep()
-	atomsSave         = c.Atoms().Text(icons.PhFloppyDisk + " Save").Keep()
-	atomsSaveAs       = c.Atoms().Text("Save as…").Keep()
+	atomsSave = c.Atoms().Text(icons.PhFloppyDisk + " Save").Keep()
 )
 
 // viewModeE selects which of the two panes render. A mode is a deliberate
@@ -191,13 +168,14 @@ const (
 var viewModes = []struct {
 	key   string
 	mode  viewModeE
+	icon  string
+	label string
 	tip   string
-	atoms typed.RetainedFffiHolderTyped[c.AtomsS]
 }{
-	{"mode-split", viewSplit, tipModeSplit, c.Atoms().Text(icons.PhColumns + " Split").Keep()},
-	{"mode-source", viewSource, tipModeSource, c.Atoms().Text(icons.PhPencilSimple + " Source").Keep()},
-	{"mode-read", viewRead, tipModeRead, c.Atoms().Text(icons.PhBookOpen + " Read").Keep()},
-	{"mode-blocks", viewBlocks, tipModeBlocks, c.Atoms().Text(icons.PhTextAa + " Blocks").Keep()},
+	{"mode-split", viewSplit, icons.PhColumns, "Split", tipModeSplit},
+	{"mode-source", viewSource, icons.PhPencilSimple, "Source", tipModeSource},
+	{"mode-read", viewRead, icons.PhBookOpen, "Read", tipModeRead},
+	{"mode-blocks", viewBlocks, icons.PhTextAa, "Blocks", tipModeBlocks},
 }
 
 // App is the per-window mdedit instance.
@@ -275,14 +253,16 @@ type App struct {
 	pendingLocation   string
 	pendingLocationOk bool
 
-	// showSide is the reader's toggle for the side panel and sideView the
-	// tab it shows (mdedit_side.go). The panel also needs the window to be
-	// wide enough — see App.sideVisible.
-	showSide bool
-	sideView sideViewE
-	// sidePaneW is the panel's measured content width, which the views fit
-	// their widest controls to.
-	sidePaneW float32
+	// showOutline and showFiles are the views the person has open beside the
+	// text (mdedit_side.go); filesPaneW is the files view's measured width,
+	// which its picker is fitted to.
+	showOutline, showFiles bool
+	filesPaneW             float32
+	// previewPaneW is the preview's measured width.
+	previewPaneW float32
+	// previewShare and sideShare are where the person dragged the dividers,
+	// 0 while they stand where they were declared.
+	previewShare, sideShare float32
 
 	// viewMode is which panes render — see viewModeE. Session-scoped: a fresh
 	// window opens in the split.
@@ -303,7 +283,7 @@ type App struct {
 	paneH float32
 
 	// winW / winH are the window's inner size, from a probe taken before the
-	// panels claim it. The width drives the source/preview split, the height
+	// panels claim it. The width drives what the bar has room for, the height
 	// the proposal pane.
 	winW float32
 	winH float32
@@ -354,11 +334,13 @@ type App struct {
 	// where the databinding is registered — see App.rebindBuffer.
 	rebindSrc bool
 
-	// confirmDiscard is the armed half of Open's two-click confirmation, and
-	// confirmDiscardSrc the buffer it was armed against — typing disarms it.
-	// See App.clearDiscardConfirm.
-	confirmDiscard    bool
-	confirmDiscardSrc string
+	// confirmDiscard is the armed half of the two-click confirmation:
+	// for which gesture, against which buffer and since when. See
+	// App.confirmReplace and App.clearDiscardConfirm.
+	confirmDiscard        bool
+	confirmDiscardGesture string
+	confirmDiscardSrc     string
+	confirmDiscardAt      time.Time
 
 	// writeHandle is the runtime.fs.handle.{uuid} prefix a save dialog granted, empty
 	// until the reader has chosen a file. Holding it is what makes the second
@@ -380,12 +362,12 @@ type App struct {
 
 	// followActive says the opened file is being followed on disk, and
 	// diskChanged / diskGone are what following found while the buffer held
-	// unsaved edits. Render-thread only; the cross-goroutine half lives in
-	// follow (mdedit_follow.go), under mu.
+	// unsaved edits. Render-thread only, as is the follow pointer, nil for
+	// none; what crosses goroutines is inside it (mdedit_follow.go).
 	followActive bool
 	diskChanged  bool
 	diskGone     bool
-	follow       followState
+	follow       *followState
 
 	// readFromSnapshot marks readName as a lading-snapshot source rather than
 	// a Powerbox-named file — the badge tooltip says which contract applies.
@@ -405,20 +387,27 @@ type App struct {
 	// document is one (mdedit_notebook.go).
 	notebook notebookState
 
-	// files is the side panel's files view state (mdedit_files.go).
+	// files is the files view's state (mdedit_files.go).
 	files filesState
 
 	// stats is the word / character / reading-time readout, recomputed with
 	// the spans.
 	stats docStats
 
-	// pendingInsert is the formatting snippet a bar click produced, handed to
-	// the TextEdit as insertAtCursor and cleared once emitted.
+	// pendingInsert is the text the keys captured last frame came to, handed
+	// to the TextEdit as insertAtCursor and cleared once emitted; srcEdit an
+	// edit a menu or a button asked for (mdedit_menus.go).
 	pendingInsert string
+	srcEdit       sourceEdit
 
 	// editorFieldId is the source TextEdit's widget id from the last frame,
 	// the handle its captured keys are read back under (mdedit_keys.go).
 	editorFieldId uint64
+
+	// sourceId is that id, derived once. Split draws the field in a side
+	// panel and Source in the central one, under different id scopes; the
+	// field keeps its caret and its undo by id, so both use this one.
+	sourceId uint64
 
 	// blocks is the block editor the Blocks mode hosts (mdedit_blocks.go),
 	// built on first use.
@@ -436,9 +425,8 @@ type App struct {
 	pendingCaretOk bool
 
 	// numberAction is the outline's stashed numbering gesture, applied at the
-	// top of the NEXT frame — the outline renders after the source pane, so a
-	// rebind issued from its buttons would miss the frame's databinding
-	// override (see mdedit_number.go).
+	// top of the NEXT frame, before anything is derived from the buffer it
+	// rewrites (see mdedit_number.go).
 	numberAction numberActionE
 
 	// status is the one-line report under the action bar: the outcome of
@@ -497,8 +485,12 @@ type App struct {
 	// fileOp names the gesture in flight while fileBusy, for the phase.
 	fileOp fileOpE
 
+	// unmounted says no frame will take a file result any more.
+	unmounted bool
+
 	// restoreBusy is the store read Mount spawned, until applyRestore takes
-	// its answer; render-thread only. The phase shows it as restoring.
+	// its answer; render-thread only. The phase shows it as restoring, and
+	// nothing is persisted meanwhile.
 	restoreBusy bool
 
 	// The document's phase, mirrored each frame from the flags above
@@ -536,6 +528,14 @@ type caretRequest struct {
 func (inst *App) requestCaret(start, stop int, focus bool) {
 	inst.pendingCaret = caretRequest{Start: start, Stop: stop, Focus: focus}
 	inst.pendingCaretOk = true
+}
+
+// caretToTop puts the caret where a reader starts in a document they have not
+// seen. A field nobody has been in reports its caret at the end of its text,
+// which would take the preview and the outline to the last section.
+func (inst *App) caretToTop() {
+	inst.cursor = 0
+	inst.requestCaret(0, 0, false)
 }
 
 var _ app.AppI = (*App)(nil)
@@ -641,6 +641,7 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 func (inst *App) adoptDocument(text string, name string) {
 	inst.store = nil
 	inst.src = text
+	inst.caretToTop()
 	inst.cancelSnapshotLoad()
 	inst.setSnapshotImages(nil)
 	inst.snapRef = nil
@@ -659,10 +660,15 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	// revocation silences no pump — so the close must be explicit, and a
 	// goroutine started here would race that client teardown.
 	inst.mu.Lock()
-	f := inst.follow
-	inst.follow = followState{}
+	inst.unmounted = true
+	var pending *followState
+	if inst.fileDone {
+		pending = inst.fileRes.follow
+	}
 	inst.mu.Unlock()
-	teardownFollow(inst.ioCtx, inst.bus, f.handle, f.unsub)
+	teardownFollow(inst.ioCtx, inst.bus, inst.follow)
+	teardownFollow(inst.ioCtx, inst.bus, pending)
+	inst.follow = nil
 
 	// The files pane's lanes: cancel what runs, release the connection the
 	// conn lane owns (its dispose closes the stores).
@@ -671,7 +677,15 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.files.conn.Close()
 	inst.resetNotebook()
 
-	if inst.store == nil || inst.src == inst.persistedSrc {
+	// A restore still out decides whether this window may write the store at
+	// all; one that does not answer in time leaves the kept document alone.
+	for i := 0; i < 100 && inst.restoreBusy; i++ {
+		inst.applyRestore()
+		if inst.restoreBusy {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if inst.store == nil || inst.restoreBusy || inst.src == inst.persistedSrc {
 		return
 	}
 	// Wait out an autosave already in flight. Its snapshot is older than this
@@ -700,6 +714,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 
 func (inst *App) renderBody() {
 	inst.drainAsync()
+	inst.applyRestore()
 	inst.drainFollow()
 	inst.drainSnapshotLoad()
 	if inst.pollHandedSnapshot() || inst.pollSnapshotImages() {
@@ -711,6 +726,7 @@ func (inst *App) renderBody() {
 	if inst.followActive {
 		c.RequestRepaintAfter(followTickSecs)
 	}
+	inst.drainNotebookHandover()
 	inst.clearDiscardConfirm()
 	inst.mirrorPhase()
 	inst.refreshDerived()
@@ -726,8 +742,8 @@ func (inst *App) renderBody() {
 	inst.trackCaretSection()
 	inst.autosave()
 
-	// Probe the window before anything claims it, so the split below is a
-	// share of the whole rather than of whatever is left.
+	// Probe the window before anything claims it, so the bar and the proposal
+	// pane are fitted to the whole rather than to whatever is left.
 	if w, h, ok := c.CapturePaneSize(inst.paneProbeSeq("window")); ok && w > 0 {
 		inst.winW = w
 		if h > 0 {
@@ -738,6 +754,9 @@ func (inst *App) renderBody() {
 	for range c.PanelTopInside(inst.ids.PrepareStr("bar")).KeepIter() {
 		inst.renderBar()
 	}
+	for range c.PanelBottomInside(inst.ids.PrepareStr("status")).KeepIter() {
+		inst.renderStatus()
+	}
 	// A replace in the bar above rewrote the buffer AFTER everything derived
 	// from it was computed. Recomputing here rather than leaving it to the
 	// next frame is what keeps the source pane from being handed a colour job
@@ -746,8 +765,8 @@ func (inst *App) renderBody() {
 	// them.
 	inst.refreshDerived()
 
-	// The proposal pane spans the window bottom, declared before the side
-	// panels for two reasons: full width (a rendered proposal wants room),
+	// The proposal pane spans the window bottom, declared before the dock
+	// for two reasons: full width (a rendered proposal wants room),
 	// and ORDER — an Apply click in it rebinds the buffer, and the rebind's
 	// databinding override only lands if the editor's emit comes after it in
 	// the same frame.
@@ -758,216 +777,14 @@ func (inst *App) renderBody() {
 		}
 	}
 
-	// Panels must be declared before the central region claims what is left.
-	// renderSource owns its own scroll area so its pane probe measures the
-	// panel rather than the scrolled content.
-	//
-	// Each view mode only ever SKIPS panels and lets the central region absorb
-	// what they released — no width math changes per mode, because every pane
-	// derives from the measured window each frame rather than retaining a
-	// size, which is what makes mode switching safe (see sourceSplitFrac).
-	if inst.viewMode == viewSplit {
-		for range c.PanelLeftInside(inst.ids.PrepareStr("sourcepane")).
-			ExactSize(inst.sourceWidth()).KeepIter() {
-			inst.renderSource()
-		}
-	}
-	// The side panel is declared before the central region too, so an
-	// outline click can still reach the preview in the same frame. It stays
-	// in every mode — in the source-only one the outline still navigates the
-	// caret.
-	if inst.sideVisible() {
-		for range c.PanelRightInside(inst.ids.PrepareStr("sidepane")).
-			ExactSize(inst.sideWidth()).KeepIter() {
-			inst.renderSide()
-		}
-	}
 	for range c.PanelCentralInside().KeepIter() {
-		if inst.viewMode == viewBlocks {
-			inst.renderBlocks()
-			continue
-		}
-		if !inst.previewVisible() {
-			// Source-only: the editor takes the central region and with it the
-			// full remainder. renderSource is pane-agnostic — it probes
-			// whatever pane it renders in.
-			inst.renderSource()
-			continue
-		}
-		// Hscroll for the same reason as the source pane: markdown holds
-		// things that do not wrap — a wide table, a long fenced line — and an
-		// unscrollable horizontal axis would push their width back out into
-		// the window's minimum instead of scrolling them.
-		for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-			inst.renderPreview()
-		}
+		inst.renderDock()
 	}
 }
 
 // ---------------------------------------------------------------------------
 // Panes
 // ---------------------------------------------------------------------------
-
-// renderBar draws the action rows: document gestures and formatting on top,
-// view state below, the replace row under those while its toggle is on, and
-// the summary row last. Callers own the enclosing panel.
-func (inst *App) renderBar() {
-	// Row one — document gestures, then formatting. A format click's snippet
-	// is stashed rather than applied: it has to reach the TextEdit as a
-	// builder method on the widget itself, which renders later in this same
-	// frame.
-	for range c.HorizontalTop().KeepIter() {
-		// File gestures (M4). Every button renders unconditionally and drops
-		// the click while something is in flight, for the same reason the copy
-		// button below does — and more so here, since a file dialog is open
-		// for as long as a person takes to decide.
-		openClicked, saveClicked, saveAsClicked := false, false, false
-		// Save leads the row (L2); Open turns to the error role while its
-		// two-click confirmation is armed, since the second click discards.
-		openKind := c.ButtonKindSecondary
-		if inst.confirmDiscard {
-			openKind = c.ButtonKindDanger
-		}
-		for range c.HoverText(tipOpen).KeepIter() {
-			openClicked = c.Button(inst.ids.PrepareStr("open"), atomsOpen).Kind(openKind).SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipSave).KeepIter() {
-			saveClicked = c.Button(inst.ids.PrepareStr("save"), atomsSave).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipSaveAs).KeepIter() {
-			saveAsClicked = c.Button(inst.ids.PrepareStr("saveas"), atomsSaveAs).SendResp().HasPrimaryClicked()
-		}
-		if !inst.fileInFlight() {
-			switch {
-			case openClicked:
-				inst.openFile()
-			case saveAsClicked:
-				inst.saveFile(true)
-			case saveClicked:
-				inst.saveFile(false)
-			}
-		}
-
-		// Upload and send-to-play (mdedit_sendplay.go): the persistence
-		// gesture alone, and the same plus a play window on the row. Both
-		// rendered unconditionally like their neighbours; ClickHouse being
-		// unreachable surfaces in the status, the same posture tally takes.
-		uploadClicked, sendClicked := false, false
-		for range c.HoverText(tipUpload).KeepIter() {
-			uploadClicked = c.Button(inst.ids.PrepareStr("upload"), atomsUpload).SendResp().HasPrimaryClicked()
-		}
-		for range c.HoverText(tipSendPlay).KeepIter() {
-			sendClicked = c.Button(inst.ids.PrepareStr("sendplay"), atomsSendPlay).SendResp().HasPrimaryClicked()
-		}
-		if !inst.sendInFlight() {
-			switch {
-			case sendClicked:
-				inst.sendDoc(true)
-			case uploadClicked:
-				inst.sendDoc(false)
-			}
-		}
-
-		// A buffer that is a notebook is handed to the window that works on
-		// one (mdedit_notebook_handover.go).
-		inst.renderOpenNotebook()
-
-		// The button renders unconditionally. Dropping it from the tree while
-		// a request is in flight would collapse the row and strobe it back on
-		// milliseconds later; the click is ignored instead.
-		clicked := false
-		for range c.HoverText(tipCopy).KeepIter() {
-			clicked = c.Button(inst.ids.PrepareStr("copy"), atomsCopy).SendResp().HasPrimaryClicked()
-		}
-		if clicked && !inst.exportInFlight() {
-			inst.exportClipboard()
-		}
-
-		// The formatting bar edits through the editor, so it goes with it: a
-		// mode that hides the pane hides the gestures aimed at it, and the
-		// disappearance is legible because the mode was a deliberate click.
-		if inst.editorVisible() {
-			c.AddSpace(styletokens.GapInline(styletokens.DensityStandard))
-			if snippet := inst.renderFormatBar(); snippet != "" {
-				inst.pendingInsert = snippet
-			}
-		}
-	}
-
-	// Row two — view state: the mode segment, the side panel toggle and the
-	// find group.
-	for range c.HorizontalTop().KeepIter() {
-		// The segmented mode control leads the row because it governs what
-		// everything to its right applies to.
-		for _, m := range viewModes {
-			for range c.HoverText(m.tip).KeepIter() {
-				if c.Button(inst.ids.PrepareStr(m.key), m.atoms).
-					Selected(inst.viewMode == m.mode).SendResp().HasPrimaryClicked() {
-					inst.viewMode = m.mode
-				}
-			}
-		}
-		// The panel toggle renders even when the window is too narrow to
-		// honour it — a control that disappears at some width is harder to
-		// understand than one that stays and has no effect — and the tooltip
-		// is where that is said.
-		inst.renderSideToggle()
-
-		inst.renderFindRow()
-	}
-
-	// Row three — replace, present only while its toggle in the find group is
-	// on AND the editor renders: rewriting text the reader cannot see is a
-	// trap, so read mode suppresses the row without disturbing its toggle.
-	// Unlike the side panel it has no width floor to meet: it is a row rather
-	// than a column, so a narrow window wraps it instead of starving a pane.
-	if inst.find.showReplace && inst.editorVisible() {
-		for range c.HorizontalTop().KeepIter() {
-			inst.renderReplaceRow()
-		}
-	}
-
-	// The summary row, last, directly over the content it describes: which
-	// document this is and where it came from, whether it is modified, the
-	// readout and the status line. A row of its own, so the controls above
-	// keep their place whatever the status says.
-	for range c.HorizontalTop().KeepIter() {
-
-		// Which file, never where — the broker names the basename in its
-		// dialog replies and keeps the path (ADR-0026 §SD7).
-		if label, tip, show := inst.fileBadge(); show {
-			badge.New(inst.ids.PrepareStr("file"), label).
-				Tone(badge.ToneNeutral).Variant(badge.VariantSoft).Size(badge.SizeSm).
-				Tooltip(tip).Send()
-		}
-		// A snapshot document can be mounted outside the app; the window
-		// copies the command and runs nothing (ADR-0342 §SD5).
-		if inst.snapRef != nil {
-			clicked := false
-			for range c.HoverText(tipMountCommand).KeepIter() {
-				clicked = c.Button(inst.ids.PrepareStr("mountcmd"), atomsMountCommand).Small().SendResp().HasPrimaryClicked()
-			}
-			if clicked && !inst.exportInFlight() {
-				inst.copyMountCommand()
-			}
-			// And a link to it, for another app or an agent to open
-			// (ADR-0347 §SD6).
-			inst.renderCopyLink()
-		}
-
-		// The document's phase as the state chip (keelson-app T2): whether
-		// the buffer is modified, what the follow found while it could not
-		// act, and the gesture in flight, with the machine behind it on
-		// click (mdedit_machine.go).
-		inst.renderPhase()
-
-		for range c.HoverText(tipStats).KeepIter() {
-			c.Label(inst.statsLine()).Send()
-		}
-
-		inst.renderStatusNote()
-	}
-}
 
 // statsLine renders the readout. Reading time is omitted below a minute rather
 // than shown as "0 min" or rounded up to a minute a 20-word note does not
@@ -1082,21 +899,6 @@ func (inst *App) ensureHighlight() {
 	inst.hlStyled, inst.hlStyledOk = codeview.BuildStyledSections(secs)
 }
 
-// sourceWidth is the source pane's width for this frame: a fixed share of the
-// measured window, floored so a narrow window still leaves something to write
-// in, and never more than half of what there is to divide.
-func (inst *App) sourceWidth() (px float32) {
-	winW := inst.winW
-	if winW <= 0 {
-		winW = windowFallbackWidthPx
-	}
-	px = winW * sourceSplitFrac
-	if px < sourceMinWidthPx {
-		px = min(sourceMinWidthPx, winW*0.5)
-	}
-	return
-}
-
 // paneProbeSeq is the r21 slot for the editor's pane probe. Never
 // CaptureAvailableSize: that register is one process-wide scalar that the
 // frame's last capture wins, so anything else on screen that probes would size
@@ -1121,10 +923,11 @@ func (inst *App) measureRowHeight() {
 		inst.rowFontPt = pt
 		inst.rowPx = float64(pt) * rowHeightSeedFactor
 	}
-	// Proportional, since the body of the formatted pane is. Heading rows are
-	// taller than this and the row count is a floor the scroll area absorbs.
+	// Monospace, whatever face the body is drawn in: DesiredRows counts in the
+	// field's own font, which CodeEditor sets. Taller rows are the scroll
+	// area's to absorb; the count is a floor.
 	c.MeasureTextSizeBind(inst.paneProbeSeq("row-w"), inst.paneProbeSeq("row-h"),
-		rowProbeText, pt, false, nil, &inst.rowPx)
+		rowProbeText, pt, true, nil, &inst.rowPx)
 }
 
 // renderSource emits the editing surface, sized to fill the pane it is given.
@@ -1133,6 +936,9 @@ func (inst *App) measureRowHeight() {
 // scrolled content instead.
 func (inst *App) renderSource() {
 	inst.measureRowHeight()
+	if inst.sourceId == 0 {
+		inst.sourceId = inst.ids.PrepareStr("editor").Derive()
+	}
 	// Last frame's captured keys, before the editor is emitted: a rebind they
 	// issue has to precede the emit to land in this frame's override.
 	inst.applyEditorKeys()
@@ -1174,17 +980,18 @@ func (inst *App) renderSource() {
 	// axis severs that path — the editor takes the width it is given and
 	// reports nothing upward.
 	for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
-		b := c.TextEdit(inst.ids.PrepareStr("editor"), inst.src, true).
+		b := c.TextEdit(c.MakeAbsoluteIdHighEntropy(inst.sourceId), inst.src, true).
 			CodeEditor().
 			DesiredWidth(width).
 			DesiredRows(rows).
-			HintText(hintEmpty).
+			HintText(hintSource).
 			ReportCursor().
+			Frame(false). // the dock draws one around the pane
 			// The keyboard the pane answers for (mdedit_keys.go): Enter
 			// plainly, Tab, and the formatting letters only under the
 			// command modifier.
 			CaptureKeys(uint64(editorKeyMask)).
-			CaptureTab().
+			CaptureTab().LockFocus(true). // the capture alone lets Tab move the focus on as well
 			CaptureKeyChords(uint64(editorChordMask), uint8(keycodes.ModCommand))
 		inst.editorFieldId = b.Id()
 		if inst.hlJobOk {
@@ -1197,13 +1004,13 @@ func (inst *App) renderSource() {
 				b = b.SectionStyled(inst.hlStyled)
 			}
 		}
-		// Hand the formatting bar's snippet to the widget, which splices it at
-		// its own persisted caret next frame and replaces any selection with
-		// it (ADR-0063). Cleared here rather than on click, so a click that
-		// landed while this pane was not rendering is not silently dropped.
+		// Hand the keys' snippet to the widget, which splices it at its own
+		// persisted caret and replaces any selection with it (ADR-0063).
 		if inst.pendingInsert != "" {
 			b = b.InsertAtCursor(inst.pendingInsert)
 			inst.pendingInsert = ""
+		} else {
+			b = inst.srcEdit.applyTo(b, inst.src)
 		}
 		// Move the caret where something asked it to go. One-shot: sent every
 		// frame it would pin the caret against the person typing. Whether it
@@ -1219,18 +1026,15 @@ func (inst *App) renderSource() {
 		}
 		_ = b.SendRespValCursor(&inst.src, &inst.cursor)
 
-		// Both overrides are applied HERE, immediately after the emit, and not
-		// in drainAsync with everything else. OverrideDatabindingSPtr resolves
-		// the pointer through the databindings registered for THIS frame, and
-		// SendRespValCursor is what registers them — applied any earlier they
-		// would find nothing to override, and the frontend's cached buffer
-		// would win at the next Sync.
-		inst.applyRestore()
+		// The override is applied HERE, immediately after the emit.
+		// OverrideDatabindingSPtr resolves the pointer through the
+		// databindings registered for THIS frame, and SendRespValCursor is
+		// what registers them — applied any earlier it would find nothing to
+		// override, and the frontend's cached buffer would win at the next
+		// Sync.
 		if inst.rebindSrc {
-			// A find-and-replace rewrite (M3). Same mechanism as the restore,
-			// different origin: the editor is holding a buffer this app
-			// computed, so its own copy has to be dropped rather than pushed
-			// back over it.
+			// The buffer was rewritten by the app (rebindBuffer): the
+			// editor's own copy is dropped rather than pushed back over it.
 			c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.src)
 			inst.rebindSrc = false
 		}
@@ -1243,8 +1047,12 @@ func (inst *App) renderPreview() {
 	if inst.renderNotebook() {
 		return
 	}
-	if inst.doc == nil {
-		c.Label("Nothing to preview yet.").Send()
+	if inst.doc == nil || strings.TrimSpace(inst.src) == "" {
+		where := "Write in the source pane, or open a file from the File menu."
+		if !inst.editorVisible() {
+			where = "Choose Split to write, or open a file from the File menu."
+		}
+		renderEmptyState(icons.PhBookOpen, "Nothing to read yet", where)
 		return
 	}
 	// markdown.Render opens its own scope under ScopeKey, so the preview and
@@ -1253,11 +1061,10 @@ func (inst *App) renderPreview() {
 	// every surface (ADR-0409); every other link stays a
 	// hyperlink.
 	in := markdown.Input{Ids: inst.ids, ScopeKey: "preview", Doc: inst.doc, LinkClaims: applink.Claimed, LinkHover: inst.linkHover}
-	if inst.viewMode == viewRead {
-		// The reading mode owns the whole window, so the design system's
-		// column fits; Split's preview pane may be narrower than it, and an
-		// oversized centred column would overflow the pane's left edge.
-		in.Measure = markdown.ReadingMeasure()
+	if m := markdown.ReadingMeasure(); inst.viewMode == viewRead && (inst.previewPaneW <= 0 || inst.previewPaneW >= m) {
+		// The design system's column, where the pane has room for it: a
+		// centred column wider than its pane loses its left edge.
+		in.Measure = m
 	}
 	if slug, changed := inst.takeScrollTarget(); changed {
 		in.ScrollToSection = slug
@@ -1484,9 +1291,11 @@ func copyNote(what string, rec clipboardbroker.CopyRecord) (note string) {
 }
 
 // autosave persists the buffer at most once per autosaveEvery, and only when
-// it differs from what last landed in the store.
+// it differs from what last landed in the store. Nothing is written before
+// the restore has been applied: until then the store holds a document this
+// window has not shown.
 func (inst *App) autosave() {
-	if inst.store == nil || inst.src == inst.persistedSrc {
+	if inst.store == nil || inst.restoreBusy || inst.src == inst.persistedSrc {
 		return
 	}
 	now := time.Now()
@@ -1597,34 +1406,38 @@ func (inst *App) drainAsync() {
 	}
 }
 
-// applyRestore installs a restored document, if one arrived and the reader has
-// not already started writing.
+// applyRestore takes the store's answer to Mount's read. The kept document
+// goes into a window nothing was put in yet. When it cannot — the read failed,
+// or the window already holds something — neither text is lost: the window
+// lets go of the store, as one opened on a handed-over document does, so its
+// autosave never writes over a document nobody saw. Render goroutine only.
 func (inst *App) applyRestore() {
 	inst.mu.Lock()
 	done, ok, text, rErr := inst.restoreDone, inst.restoreOk, inst.restoreText, inst.restoreErr
 	inst.restoreDone, inst.restoreErr = false, nil
 	inst.mu.Unlock()
-	if done {
-		inst.restoreBusy = false
-		if rErr != nil {
-			inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreFailed, Severity: problems.SeverityWarning, Cause: rErr,
-				Message: "The document kept from the last session could not be read; the window starts empty."})
-		}
-	}
-	if !done || !ok {
+	if !done {
 		return
 	}
-	// A restore never clobbers work in progress. The store is read from Mount
-	// and may answer several frames later; if the reader typed in the meantime
-	// their buffer wins and the persisted copy is dropped.
-	if inst.src != "" {
-		return
+	inst.restoreBusy = false
+	untouched := inst.src == "" && inst.readName == "" && !inst.fileBound()
+	switch {
+	case rErr != nil:
+		inst.store = nil
+		inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreFailed, Severity: problems.SeverityWarning, Cause: rErr,
+			Message: "The document kept from the last session could not be read. It is left as it is, and this window is not autosaved: Save keeps what is written here."})
+	case !ok:
+		// Nothing was kept: the store is this window's to write.
+	case untouched:
+		inst.rebindBuffer(text)
+		inst.caretToTop()
+		inst.saved = text
+		inst.persistedSrc = text
+	case text == "" || text == inst.src:
+		inst.persistedSrc = text
+	default:
+		inst.store = nil
+		inst.board().Report(sourceRestore, problems.Problem{Code: codeRestoreLate, Severity: problems.SeverityWarning,
+			Message: "This window already held text when the document kept from the last session arrived. The kept one is left as it is and comes back in the next window; this one is not autosaved: Save keeps what is written here."})
 	}
-	inst.src = text
-	inst.saved = text
-	inst.persistedSrc = text
-	// The editor's frontend holds its own cache of the buffer and would
-	// overwrite this assignment at the next Sync. The override tells it to
-	// drop that cache for this widget.
-	c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.src)
 }

@@ -25,15 +25,15 @@ var helpFS embed.FS
 // manifest is the per-process AppI descriptor. Static; every newApp() returns
 // the same Manifest value.
 //
-// Three declared capabilities, and the interesting one is the capability that
-// is NOT here.
+// What each capability is for is its Reason; the interesting one is the
+// capability that is NOT here.
 //
 // runtime.clipboard.write is the document's way out to the clipboard; the way IN is
 // egui's own paste, which happens inside the TextEdit and needs no capability
 // at all — the asymmetry is the broker's, which serves no read subject
 // (ADR-0178 §Context).
 //
-// runtime.fs.dialog.read and runtime.fs.dialog.write are the two file gestures (M4), and they
+// runtime.fs.dialog.read and runtime.fs.dialog.write are the two file gestures, and they
 // authorise ASKING, not reaching: each one opens a picker the user must
 // approve, and neither names a path. `runtime.fs.handle.>` is deliberately absent even
 // though a granted handle is addressed under it — the broker adds the narrow

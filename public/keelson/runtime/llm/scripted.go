@@ -37,6 +37,9 @@ const ScriptedEndpoint = "http://127.0.0.1/scripted"
 // In Args, a string "$name" stands for the last value a tool result gave
 // "name" — "$window" for the window a launch reported, "$destination" for
 // what play's get_state names — since a scene cannot know them in advance.
+// "$part:button Clear" stands for the part of the last window tree that
+// draws the button named "Clear" (its "#12"): a position in the tree moves
+// with the app's layout, a role and a name do not.
 //
 // DelayMs holds the reply back that long, as a slow model would, so a scene
 // can look at a turn while it runs; a cancelled request stops waiting.
@@ -176,6 +179,25 @@ func lastValue(msgs []openaichat.Message, name string) (tok string, ok bool) {
 	return
 }
 
+// partPlaceholder is a "$part:<role> <name>" argument.
+var partPlaceholder = regexp.MustCompile(`"\$part:([a-z_]+) ([^"\\]+)"`)
+
+// treePart is the JSON token of the part that draws the widget of role and
+// name in the latest tool result that has one, as read_window_tree's outline
+// spells its lines: `#12 button "Clear" [x,y wxh]`.
+func treePart(msgs []openaichat.Message, role, name string) (tok string, ok bool) {
+	re := regexp.MustCompile(`(?m)^ *(#[0-9]+(?:\.[0-9]+)?) ` + regexp.QuoteMeta(role+` "`+name+`"`) + ` `)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != openaichat.ChatRoleTool {
+			continue
+		}
+		if m := re.FindStringSubmatch(msgs[i].Content); m != nil {
+			return strconv.Quote(m[1]), true
+		}
+	}
+	return
+}
+
 // Complete answers the reply at the request's position.
 func (inst *ScriptedClient) Complete(ctx context.Context, req openaichat.CompletionRequest) (resp openaichat.CompletionResponse, err error) {
 	return inst.answer(ctx, req, nil)
@@ -258,6 +280,13 @@ func (inst *ScriptedClient) answer(ctx context.Context, req openaichat.Completio
 	}
 	args = placeholder.ReplaceAllStringFunc(args, func(m string) string {
 		if tok, ok := lastValue(req.Messages, m[2:len(m)-1]); ok {
+			return tok
+		}
+		return m
+	})
+	args = partPlaceholder.ReplaceAllStringFunc(args, func(m string) string {
+		p := partPlaceholder.FindStringSubmatch(m)
+		if tok, ok := treePart(req.Messages, p[1], p[2]); ok {
 			return tok
 		}
 		return m

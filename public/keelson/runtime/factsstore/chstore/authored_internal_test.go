@@ -32,7 +32,7 @@ func authoredReadsAt(since time.Time, run string) (reads map[string]string) {
 		"app audit":    composeAppAuditSql(table, trail, b),
 		"log rows": composeLogRowsSql(table, factsstore.LogRowsFilter{
 			Since: since, Until: since.Add(time.Hour), Levels: []string{"error"}, AppContains: "a",
-			MessageContains: "m", RunId: run, InstanceKey: 7, Limit: 10,
+			MessageContains: "m", AppMatches: []string{"(?i)a"}, MessageMatches: []string{"(?i)m", "(?i)" + run}, RunId: run, InstanceKey: 7, Limit: 10,
 		}, b),
 	}
 }

@@ -239,40 +239,42 @@ const (
 	tipEntry = "The image of the file shown. A file can hold several — the header units of one format, the arrays of an archive of another — and the window shows one at a time; choosing another reads it from the file held, keeping the regions and the results. An entry the reader does not read is listed with its reason and cannot be chosen."
 )
 
-// renderEntryRow draws the entry picker of a file with more than one: a
+func (inst *App) hasEntryChoice() bool {
+	return inst.file != nil && len(inst.file.entries) > 1 && inst.stk != nil && inst.shownId == openedId
+}
+
+// renderEntryChoice draws the entry picker of a file with more than one: a
 // combo box of the entries around the one asked for, the unreadable ones
 // as labels whose hover says why, and which of how many is shown.
-func (inst *App) renderEntryRow() {
-	f := inst.file
-	if f == nil || len(f.entries) < 2 || inst.stk == nil {
+func (inst *App) renderEntryChoice() {
+	if !inst.hasEntryChoice() {
 		return
 	}
+	f := inst.file
 	asked := max(f.index(inst.want.entry), 0)
-	for range c.Horizontal().KeepIter() {
-		for range c.IdScope(inst.ids.PrepareStr("entry")) {
-			c.Label("Entry").Selectable(false).Send()
-			from := max(0, min(asked-maxComboEntries/2, len(f.entries)-maxComboEntries))
-			to := min(len(f.entries), from+maxComboEntries)
-			for range c.HoverText(tipEntry).KeepIter() {
-				for range c.ComboBox(inst.ids.PrepareStr("pick"), c.WidgetText().Text("").Keep(),
-					c.WidgetText().Text(entryText(f.entries[asked])).Keep()).KeepIter() {
-					for range c.IdScope(inst.ids.PrepareStr("items")) {
-						for k := from; k < to; k++ {
-							e := f.entries[k]
-							if !e.Readable {
-								metric(entryText(e)+" — not read", "Its reader does not read this entry: "+e.Reason)
-								continue
-							}
-							if c.Button(inst.ids.PrepareSeq(uint64(k)), c.Atoms().Text(entryText(e)).Keep()).
-								Selected(k == asked).SendResp().HasPrimaryClicked() && k != asked {
-								inst.entryGesture(e.Id)
-							}
+	for range c.IdScope(inst.ids.PrepareStr("entry")) {
+		c.Label("Entry").Selectable(false).Send()
+		from := max(0, min(asked-maxComboEntries/2, len(f.entries)-maxComboEntries))
+		to := min(len(f.entries), from+maxComboEntries)
+		for range c.HoverText(tipEntry).KeepIter() {
+			for range c.ComboBox(inst.ids.PrepareStr("pick"), c.WidgetText().Text("").Keep(),
+				c.WidgetText().Text(entryText(f.entries[asked])).Keep()).KeepIter() {
+				for range c.IdScope(inst.ids.PrepareStr("items")) {
+					for k := from; k < to; k++ {
+						e := f.entries[k]
+						if !e.Readable {
+							metric(entryText(e)+" — not read", "Its reader does not read this entry: "+e.Reason)
+							continue
+						}
+						if c.Button(inst.ids.PrepareSeq(uint64(k)), c.Atoms().Text(entryText(e)).Keep()).
+							Selected(k == asked).SendResp().HasPrimaryClicked() && k != asked {
+							inst.entryGesture(e.Id)
 						}
 					}
 				}
 			}
-			c.Label(strconv.Itoa(asked+1) + " of " + strconv.Itoa(len(f.entries)) + " in " + f.format.Title).Send()
 		}
+		c.Label(strconv.Itoa(asked+1) + " of " + strconv.Itoa(len(f.entries)) + " in " + f.format.Title).Send()
 	}
 }
 

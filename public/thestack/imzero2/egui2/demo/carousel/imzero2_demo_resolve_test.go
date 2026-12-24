@@ -1,7 +1,9 @@
 package demo
 
 import (
+	"bytes"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -189,5 +191,27 @@ func TestRegistry_CoreAppsRegistered(t *testing.T) {
 	for _, id := range wantIds {
 		_, ok := app.LookupManifest(id)
 		assert.True(t, ok, "expected %s registered", id)
+	}
+}
+
+// Hosts started at the same moment each resolve their --launch through
+// clickhouse local; sharing its per-user directory, all but the first failed.
+func TestRunChLocalQueryAtTheSameTime(t *testing.T) {
+	skipIfNoClickhouseLocal(t)
+	arrowBytes, err := manifestsToArrowIPC(app.AllManifests())
+	require.NoError(t, err)
+	const n = 6
+	errs := make([]error, n)
+	outs := make([]bytes.Buffer, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			_, errs[i] = runChLocalQuery(arrowBytes, "SELECT count() FROM table", "TabSeparated", &outs[i])
+		})
+	}
+	wg.Wait()
+	for i := range n {
+		require.NoError(t, errs[i])
+		assert.Equal(t, outs[0].String(), outs[i].String())
 	}
 }

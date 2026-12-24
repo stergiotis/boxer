@@ -26,7 +26,7 @@ import (
 //   - envelopes:  key "env/<hex hash>", immutable; PutEnvelope is
 //     first-write-wins via a read-before-insert (StorageI writes are
 //     serialized under the engine's locks, so check-then-insert cannot
-//     race); GetEnvelope/HasEnvelope ride the batched read-through cache
+//     race); GetEnvelope rides the batched read-through cache
 //     (immutable-by-key — the ideal case), falling back to the uncached
 //     Latest for the authoritative absent-vs-error answer.
 //   - applied log: key "log", one row per entry; the row's ts is a
@@ -47,8 +47,10 @@ import (
 // Durability: every mutating method Commits and Flushes before returning
 // (one synchronous Arrow insert per operation) — durable-on-return over
 // a durable engine, per the StorageI contract. A failed Flush discards
-// the operation's rows (DiscardPending), so a failed operation stays
-// "never happened" — it must not ship behind a later operation's back.
+// the operation's rows (DiscardPending), so they never ship behind a later
+// operation's back. The insert may still have landed before it failed, so
+// after a failed insert into the log every further log write is refused with
+// repo.ErrReopen: only a new Open knows what the log holds.
 //
 // Concurrency: the embedded store and cache are single-goroutine, so one
 // mutex serializes every method — writes are engine-locked anyway, and
@@ -64,6 +66,8 @@ type Storage struct {
 	ledger       map[types.NodeID]repo.RetentionEntry
 	retRows      int
 	compactEvery int // delta rows between compactions; defaultCompactEvery
+	// logErr is the failed insert into the log that may have landed.
+	logErr error
 }
 
 var _ repo.StorageI = (*Storage)(nil)
@@ -167,6 +171,21 @@ func (inst *Storage) flush(ctx context.Context) (err error) {
 		// buffered rows rather than let a later operation ship them.
 		inst.st.DiscardPending()
 	}
+	return
+}
+
+// checkLog refuses a log write after one whose outcome is unknown.
+func (inst *Storage) checkLog() (err error) {
+	if inst.logErr != nil {
+		err = eh.Errorf("%w: %w", repo.ErrReopen, inst.logErr)
+	}
+	return
+}
+
+// flushLog is flush for rows of the log.
+func (inst *Storage) flushLog(ctx context.Context) (err error) {
+	err = inst.flush(ctx)
+	inst.logErr = err
 	return
 }
 
@@ -366,23 +385,14 @@ func (inst *Storage) GetEnvelope(ctx context.Context, h types.PatchHash) (framed
 	return
 }
 
-func (inst *Storage) HasEnvelope(ctx context.Context, h types.PatchHash) (ok bool, err error) {
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
-	ent, found, err := inst.getEnvelopeLocked(ctx, envKey(h))
-	if err != nil {
-		err = eh.Errorf("has envelope: %w", err)
-		return
-	}
-	ok = found && ent.Envelope.Has
-	return
-}
-
 // --- applied log. ---
 
 func (inst *Storage) AppendApplied(ctx context.Context, h types.PatchHash) (err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	if err = inst.checkLog(); err != nil {
+		return
+	}
 	ts, err := inst.nextTs(ctx, logKey)
 	if err != nil {
 		return
@@ -394,7 +404,7 @@ func (inst *Storage) AppendApplied(ctx context.Context, h types.PatchHash) (err 
 		err = eh.Errorf("append applied commit: %w", err)
 		return
 	}
-	err = inst.flush(ctx)
+	err = inst.flushLog(ctx)
 	if err != nil {
 		err = eh.Errorf("append applied flush: %w", err)
 	}
@@ -408,6 +418,9 @@ func (inst *Storage) AppendApplied(ctx context.Context, h types.PatchHash) (err 
 func (inst *Storage) AppendAppliedBatch(ctx context.Context, hs []types.PatchHash) (err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	if err = inst.checkLog(); err != nil {
+		return
+	}
 	if len(hs) == 0 {
 		return
 	}
@@ -430,7 +443,7 @@ func (inst *Storage) AppendAppliedBatch(ctx context.Context, hs []types.PatchHas
 			return
 		}
 	}
-	err = inst.flush(ctx)
+	err = inst.flushLog(ctx)
 	if err != nil {
 		err = eh.Errorf("append applied batch flush: %w", err)
 	}
@@ -440,6 +453,9 @@ func (inst *Storage) AppendAppliedBatch(ctx context.Context, hs []types.PatchHas
 func (inst *Storage) ReplaceApplied(ctx context.Context, hs []types.PatchHash) (err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	if err = inst.checkLog(); err != nil {
+		return
+	}
 	// Multi-commit operation: an error between the tombstone and the last
 	// entry leaves earlier rows buffered — flush()'s own discard only
 	// covers flush failures, so drop them here (idempotent with it).
@@ -483,7 +499,7 @@ func (inst *Storage) ReplaceApplied(ctx context.Context, hs []types.PatchHash) (
 			return
 		}
 	}
-	err = inst.flush(ctx)
+	err = inst.flushLog(ctx)
 	if err != nil {
 		err = eh.Errorf("replace applied flush: %w", err)
 	}

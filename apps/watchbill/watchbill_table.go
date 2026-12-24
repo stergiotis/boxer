@@ -29,22 +29,28 @@ type jobColumn struct {
 	width   float32
 	numeric bool
 	text    func(j watchbillstore.Job) string
-	strKey  func(j watchbillstore.Job) string
-	numKey  func(j watchbillstore.Job) int64
-	tone    func(j watchbillstore.Job) (color.Color, bool)
-	hover   string
+	// timed is text for a cell that is read against the clock.
+	timed  func(j watchbillstore.Job, now time.Time) string
+	strKey func(j watchbillstore.Job) string
+	numKey func(j watchbillstore.Job) int64
+	tone   func(j watchbillstore.Job) (color.Color, bool)
+	hover  string
+	// full is the cell's hover: what the text shortens, nil for none.
+	full func(j watchbillstore.Job) string
 }
 
+// The columns run from what a person scans for, the state and what the job
+// is, to the ids they rarely need; a narrow list cuts the latter.
 var jobColumns = []jobColumn{
-	{header: "id", width: 120, text: func(j watchbillstore.Job) string { return j.ID }, strKey: func(j watchbillstore.Job) string { return j.ID }, hover: "the job id, the run's task id"},
-	{header: "kind", width: 150, text: func(j watchbillstore.Job) string { return j.Kind }, strKey: func(j watchbillstore.Job) string { return j.Kind }, hover: "the handler's kind"},
-	{header: "subject", width: 170, text: func(j watchbillstore.Job) string { return j.Subject }, strKey: func(j watchbillstore.Job) string { return j.Subject }, hover: "the row in the consumer's own table that says what to do"},
-	{header: "queue", width: 80, text: func(j watchbillstore.Job) string { return j.Queue }, strKey: func(j watchbillstore.Job) string { return j.Queue }, hover: "the queue a worker drains"},
-	{header: "state", width: 96, text: func(j watchbillstore.Job) string { return j.State }, strKey: func(j watchbillstore.Job) string { return j.State }, tone: stateTone, hover: "the row's state (ADR-0223 §SD2)"},
+	{header: "state", width: 96, text: func(j watchbillstore.Job) string { return j.State }, strKey: func(j watchbillstore.Job) string { return j.State }, tone: stateTone, hover: "where the job is; the chips above say what each state means"},
+	{header: "kind", width: 150, text: func(j watchbillstore.Job) string { return j.Kind }, strKey: func(j watchbillstore.Job) string { return j.Kind }, hover: "what sort of work it is; a worker runs the kinds it has a handler for"},
+	{header: "subject", width: 170, text: func(j watchbillstore.Job) string { return j.Subject }, strKey: func(j watchbillstore.Job) string { return j.Subject }, hover: "what the job works on, as its requester named it"},
+	{header: "when", width: 130, timed: momentText, numKey: func(j watchbillstore.Job) int64 { return moment(j).UnixNano() }, full: func(j watchbillstore.Job) string { return exactly(moment(j)) }, hover: "when a finished job finished, or when a waiting one is due"},
 	{header: "attempt", width: 72, numeric: true, text: func(j watchbillstore.Job) string { return fmt.Sprintf("%d/%d", j.Attempt, j.MaxAttempts) }, numKey: func(j watchbillstore.Job) int64 { return int64(j.Attempt) }, hover: "attempts made of attempts allowed"},
-	{header: "run after", width: 160, text: func(j watchbillstore.Job) string { return when(j.RunAfter) }, numKey: func(j watchbillstore.Job) int64 { return j.RunAfter.UnixNano() }, hover: "when the job became or becomes due"},
-	{header: "worker run", width: 130, text: func(j watchbillstore.Job) string { return j.WorkerRun }, strKey: func(j watchbillstore.Job) string { return j.WorkerRun }, hover: "the run that holds or last changed the row"},
-	{header: "last error", width: 300, text: func(j watchbillstore.Job) string { return firstLine(j.LastError) }, strKey: func(j watchbillstore.Job) string { return j.LastError }, hover: "the last attempt's error, first line"},
+	{header: "last error", width: 300, text: func(j watchbillstore.Job) string { return firstLine(j.LastError) }, strKey: func(j watchbillstore.Job) string { return j.LastError }, full: func(j watchbillstore.Job) string { return j.LastError }, hover: "the last attempt's error, first line"},
+	{header: "queue", width: 80, text: func(j watchbillstore.Job) string { return j.Queue }, strKey: func(j watchbillstore.Job) string { return j.Queue }, hover: "the queue a worker drains"},
+	{header: "id", width: 120, text: func(j watchbillstore.Job) string { return j.ID }, strKey: func(j watchbillstore.Job) string { return j.ID }, hover: "the job's id, which is also its run's task id"},
+	{header: "worker run", width: 130, text: func(j watchbillstore.Job) string { return j.WorkerRun }, strKey: func(j watchbillstore.Job) string { return j.WorkerRun }, hover: "the run that holds or last changed the job"},
 }
 
 // stateTone colours the state cell the way its chip is toned.
@@ -134,7 +140,7 @@ func (inst *App) listRecord(key jobsRecKey, jobs []watchbillstore.Job) (rec arro
 // jobGridColumns lays the job columns out for the grid. The width identity
 // each yields — the header, and "text" or "number" — is the one the list
 // stored widths under before it was a grid, so dragged widths carry over.
-func jobGridColumns(jobs []watchbillstore.Job) (cols []recordtable.Column) {
+func jobGridColumns(jobs []watchbillstore.Job, now time.Time) (cols []recordtable.Column) {
 	cols = make([]recordtable.Column, 0, len(jobColumns))
 	for i, col := range jobColumns {
 		typ := "text"
@@ -145,9 +151,17 @@ func jobGridColumns(jobs []watchbillstore.Job) (cols []recordtable.Column) {
 			Arrow: i, Header: col.header, Hover: col.hover, Width: col.width, WidthType: typ,
 			Cell: func(row int64) (cell recordtable.Cell) {
 				j := jobs[row]
-				cell = recordtable.Cell{Text: col.text(j), LeftAlign: !col.numeric}
+				cell = recordtable.Cell{LeftAlign: !col.numeric}
+				if col.timed != nil {
+					cell.Text = col.timed(j, now)
+				} else {
+					cell.Text = col.text(j)
+				}
 				if col.tone != nil {
 					cell.Tone, cell.Toned = col.tone(j)
+				}
+				if col.full != nil {
+					cell.Hover = col.full(j)
 				}
 				return
 			},
@@ -161,6 +175,10 @@ func jobGridColumns(jobs []watchbillstore.Job) (cols []recordtable.Column) {
 const jobsTableTag = "jobs"
 
 func (inst *App) renderList(snap snapshot, jobs []watchbillstore.Job) {
+	if len(jobs) == 0 {
+		inst.renderNoJobs(snap)
+		return
+	}
 	rec := inst.listRecord(jobsRecKey{refreshed: snap.refreshed, kind: inst.filters.kind, n: len(jobs)}, jobs)
 	selected := int64(-1)
 	for i, j := range jobs {
@@ -170,7 +188,7 @@ func (inst *App) renderList(snap snapshot, jobs []watchbillstore.Job) {
 		}
 	}
 	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: jobsTableTag, Record: rec, Columns: jobGridColumns(jobs),
+		Ids: inst.ids, ScopeKey: jobsTableTag, Record: rec, Columns: jobGridColumns(jobs, inst.now()), NoRowNumbers: true,
 		Widths: inst.widths, TableTag: jobsTableTag,
 		Sort: &inst.sort, Order: inst.sort.OrderFor(rec, rec.NumRows()),
 		Selected: selected, HasSelection: selected >= 0, State: &inst.list,
@@ -188,6 +206,23 @@ func (inst *App) renderList(snap snapshot, jobs []watchbillstore.Job) {
 	}
 }
 
+// renderNoJobs says which of the ways to have nothing to list this is (L4).
+func (inst *App) renderNoJobs(snap snapshot) {
+	switch {
+	case snap.refreshed.IsZero() && len(inst.problems.Snapshot().Source(srcList).Entries) > 0:
+		c.Label("The jobs could not be read; the line at the foot of the window says why. The window keeps trying.").Wrap().Send()
+	case snap.refreshed.IsZero():
+		c.Label("Reading the jobs…").Send()
+	case inst.whyNoClearing() == "":
+		c.Label("No job matches the filters.").Wrap().Send()
+		if inst.button("clear-empty", "Show every job", tipClear, c.ButtonKindSecondary, "") {
+			inst.clear()
+		}
+	default:
+		c.Label("There are no jobs. Work that an app hands over to run in the background is listed here; the app Watchbill demo makes some to try.").Wrap().Send()
+	}
+}
+
 // --- the trail -------------------------------------------------------------
 
 // The selected job's trail is a grid over the same shape (D1): one string
@@ -202,15 +237,18 @@ type trailColumn struct {
 	width   float32
 	numeric bool
 	text    func(e eventRow) string
+	// full is what the text shortens: the cell's hover and what the header
+	// sort compares; nil where the text is all of it.
+	full func(e eventRow) string
 }
 
 var trailColumns = []trailColumn{
-	{header: "at", hover: "when the transition was recorded", width: 190, text: func(e eventRow) string { return e.At }},
-	{header: "state", hover: "the state the row entered (ADR-0223 §SD2)", width: 96, text: func(e eventRow) string { return e.State }},
-	{header: "attempt", hover: "the attempt the transition belongs to", width: 72, numeric: true, text: func(e eventRow) string { return fmt.Sprint(e.Attempt) }},
+	{header: "at", hover: "when the change was recorded, UTC", width: 150, text: func(e eventRow) string { return trailTime(e.At) }, full: func(e eventRow) string { return e.At }},
+	{header: "state", hover: "the state the job entered", width: 96, text: func(e eventRow) string { return e.State }},
+	{header: "attempt", hover: "the attempt the change belongs to", width: 72, numeric: true, text: func(e eventRow) string { return fmt.Sprint(e.Attempt) }},
+	{header: "note", hover: "what the requester or the worker said", width: 220, text: func(e eventRow) string { return e.Note }, full: func(e eventRow) string { return e.Note }},
+	{header: "error", hover: "the attempt's error, first line; click the row to read it whole", width: 300, text: func(e eventRow) string { return firstLine(e.Error) }, full: func(e eventRow) string { return e.Error }},
 	{header: "worker run", hover: "the run that recorded it", width: 130, text: func(e eventRow) string { return short(e.WorkerRun) }},
-	{header: "note", hover: "what the requester or the worker said", width: 220, text: func(e eventRow) string { return e.Note }},
-	{header: "error", hover: "the attempt's error, first line; click the row to unfold it", width: 300, text: func(e eventRow) string { return firstLine(e.Error) }},
 }
 
 // trailSchema is one field per trail column, the attempt an Int64.
@@ -241,8 +279,12 @@ func trailRecord(events *eventCols) (rec arrow.RecordBatch) {
 			continue
 		}
 		b := array.NewStringBuilder(mem)
+		key := col.text
+		if col.full != nil {
+			key = col.full
+		}
 		for _, e := range events.All() {
-			b.Append(col.text(e))
+			b.Append(key(e))
 		}
 		arrs = append(arrs, b.NewArray())
 		b.Release()
@@ -289,6 +331,9 @@ func trailGridColumns(events *eventCols) (cols []recordtable.Column) {
 			Cell: func(row int64) (cell recordtable.Cell) {
 				e := events.Row(int(row))
 				cell = recordtable.Cell{Text: col.text(e), LeftAlign: !col.numeric}
+				if col.full != nil {
+					cell.Hover = col.full(e)
+				}
 				if col.header == "state" {
 					cell.Tone, cell.Toned = stateTone(watchbillstore.Job{State: e.State})
 				}
@@ -302,19 +347,24 @@ func trailGridColumns(events *eventCols) (cols []recordtable.Column) {
 // trailTableTag scopes the trail's stored widths and its grid.
 const trailTableTag = "trail"
 
-// trailMaxHeight bounds the grid inside the detail's scroll area.
-const trailMaxHeight = 260
-
-// renderTrailGrid draws the trail and unfolds the clicked row's error.
+// renderTrailGrid draws the trail and, at the foot of the pane, the clicked
+// row's error in full.
 func (inst *App) renderTrailGrid(snap snapshot) {
 	events := &snap.events
-	rec := inst.trailRecordFor(trailRecKey{job: snap.eventsFor, refreshed: snap.refreshed, n: events.Len()}, events)
+	if inst.shownEvent >= 0 && inst.shownEvent < events.Len() && events.Error[inst.shownEvent] != "" {
+		for range c.PanelBottomInside(inst.ids.PrepareStr("trail-error")).Resizable(true).DefaultSize(trailErrorHeight).KeepIter() {
+			for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
+				c.LabelAtoms(c.Atoms().BeginRichText(events.Error[inst.shownEvent]).Monospace().End().Keep()).Wrap().Selectable(true).Send()
+			}
+		}
+	}
+	key := trailRecKey{job: snap.eventsFor, refreshed: snap.refreshed, n: events.Len()}
+	rec := inst.trailRecordFor(key, events)
 	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: trailTableTag, Record: rec, Columns: trailGridColumns(events),
+		Ids: inst.ids, ScopeKey: trailTableTag, Record: rec, Columns: trailGridColumns(events), NoRowNumbers: true,
 		Widths: inst.widths, TableTag: trailTableTag,
 		Sort: &inst.trailSort, Order: inst.trailSort.OrderFor(rec, rec.NumRows()),
 		Selected: int64(inst.shownEvent), HasSelection: inst.shownEvent >= 0, State: &inst.trailList,
-		MaxHeight: trailMaxHeight,
 	})
 	if res.Err != nil {
 		inst.logger.Warn().Err(res.Err).Msg("watchbill app: trail refused its input")
@@ -327,7 +377,8 @@ func (inst *App) renderTrailGrid(snap snapshot) {
 			inst.shownEvent = int(res.Clicked)
 		}
 	}
-	if inst.shownEvent >= 0 && inst.shownEvent < events.Len() && events.Error[inst.shownEvent] != "" {
-		c.LabelAtoms(c.Atoms().BeginRichText(events.Error[inst.shownEvent]).Monospace().Small().End().Keep()).Send()
-	}
 }
+
+// trailErrorHeight is the pane a clicked row's error opens in; a longer one
+// scrolls, and the person can drag it taller.
+const trailErrorHeight = 90

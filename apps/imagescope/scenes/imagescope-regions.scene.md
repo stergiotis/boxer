@@ -34,12 +34,14 @@ region is drawn by the overlay and named in the tree by its hit region.
 ```jsonl trace
 {"do":"note","text":"--- the stack opens with the rectangle marked ---"}
 {"do":"wait","valueContains":"Region: columns 60–99, rows 20–59","role":"label","settleMs":1500}
+{"do":"click","name":"Regions","nth":1,"comment":"the first is the menu"}
 {"do":"wait","valueContains":"No regions.","role":"label"}
+{"do":"capture","text":"imagescope-regions-none"}
 
 {"do":"note","text":"--- the marked rectangle is kept as a region and selected ---"}
 {"do":"click","name":"Keep as region","role":"button"}
-{"do":"wait","valueContains":"Selected: rectangle 1 · rectangle · pixel frame · every position · made by person","role":"label"}
-{"do":"wait","valueContains":"1 regions","role":"label"}
+{"do":"wait","valueContains":"Rectangle · made by person","role":"label"}
+{"do":"wait","name":"Regions (1)"}
 {"do":"wait","name":"region rectangle 1","comment":"the overlay's hit region names the region drawn"}
 
 {"do":"note","text":"--- its figures, computed off the frame over the selection shown ---"}

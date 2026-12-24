@@ -18,7 +18,8 @@ app is not here: it is the person's act at the window.
 ## Resources
 
 - `selection` — the app whose entries the right pane lists; empty for
-  none. It is restorable: the host may put a selection back.
+  none. The first read that lists an app selects the first one by name. It is
+  restorable: the host may put a selection back.
 - `read` — the window's last read of the table: when it landed and what it
   reported. The poller writes between frames, so the window latches the
   value at the top of each frame and a read that lands is attributed to
@@ -66,12 +67,13 @@ the app list.
 
 Asks the window to read the table again; a view effect on the `read`
 resource. The read lands in a later frame, and `get_view`'s `ReadAt` says
-when. The person's gesture is the Refresh button.
+when. The person's gesture is **Refresh** in the **State** menu.
 
-## Not offered: delete and forget
+## Not offered: clearing and forgetting
 
-Clearing an entry and forgetting an app write the persist store, outside
-the window; they would be consequential, and no task has a reason to do
-either that the person cannot do faster. So they stay the person's own
-clicks, with forget behind an armed confirmation that names the app and
-the count. An agent that finds state worth clearing reports it and asks.
+Clearing an entry and forgetting an app write the state store, outside the
+window, and no task has a reason to do either that the person cannot do faster.
+So they stay the person's own clicks, each behind a question that names what is
+cleared. The entry the person selected for it is not a resource either. An
+agent that finds state worth clearing reports it and asks. Selecting another
+app takes back a question that is open.

@@ -583,39 +583,39 @@ const (
 // for; the image follows when it is taken.
 func (inst *App) renderStackControls() {
 	stk := inst.stk
-	if stk == nil {
+	// A result is of no position: the selection is the image's opened.
+	if stk == nil || inst.shownId != openedId {
 		return
 	}
 	for i, a := range stk.axes {
 		if a.Role != imaging.AxisRoleSelector || i >= len(inst.want.at) {
 			continue
 		}
-		for range c.Horizontal().KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("axis-" + a.Name)) {
-				inst.renderAxisRow(stk, i)
-			}
+		for range c.IdScope(inst.ids.PrepareStr("axis-" + a.Name)) {
+			inst.renderAxisRow(stk, i)
 		}
 	}
 	if stk.band >= 0 {
-		for range c.Horizontal().KeepIter() {
-			for range c.IdScope(inst.ids.PrepareStr("bands")) {
-				inst.renderBandsRow(stk)
-			}
+		for range c.IdScope(inst.ids.PrepareStr("bands")) {
+			inst.renderBandsRow(stk)
 		}
 	}
 }
 
-// renderAxisRow is one selector axis: the stepper around a slider that
-// carries the axis's name, and where it stands. An axis of one position has
+// renderAxisRow is one selector axis: the stepper, a slider that carries
+// the axis's name, and where it stands. An axis of one position has
 // no slider, and its name is a label.
 func (inst *App) renderAxisRow(stk *stackView, i int) {
 	a := stk.axes[i]
 	pos := inst.want.at[i]
 	if a.Size <= 1 || i >= len(inst.posSlider) {
-		c.Label(a.Name).Selectable(false).Send()
+		caption(a.Name)
 	}
 	if inst.button("prev", "‹", tipAxisPrev, false) && pos > 0 {
 		inst.positionGesture(a.Name, pos-1)
+	}
+	if inst.button("next", "›", tipAxisNext, false) && pos < a.Size-1 {
+		inst.positionGesture(a.Name, pos+1)
 	}
 	if a.Size > 1 && i < len(inst.posSlider) {
 		// A slider moved since the last frame shows as a bound value that
@@ -628,40 +628,51 @@ func (inst *App) renderAxisRow(stk *stackView, i int) {
 				Text(a.Name).SendRespVal(&inst.posSlider[i])
 		}
 	}
-	if inst.button("next", "›", tipAxisNext, false) && pos < a.Size-1 {
-		inst.positionGesture(a.Name, pos+1)
-	}
 	c.Label(stk.positionText(i, inst.want.at[i])).Send()
 }
 
-// renderBandsRow is the band choice: as stored, one band or three, and the
-// pickers of the bands chosen.
+// renderBandsRow is the band choice: as stored, one band and which, three,
+// or a composite. The bands of the last two are chosen in the Display tab.
 func (inst *App) renderBandsRow(stk *stackView) {
 	a := stk.axes[stk.band]
 	bands := inst.want.bands
 	composite := inst.want.composite || inst.compAsk != nil || inst.viewer.IsComposite()
-	c.Label("Bands").Selectable(false).Send()
-	if stk.stack.Model() != 0 && inst.button("stored", "As stored", tipBandsStored, bands == nil && !composite) {
-		inst.bandsGesture(nil)
+	const stored, one, three = "stored", "one", "three"
+	current := stored
+	switch {
+	case composite:
+		current = planeComposite
+	case len(bands) == 1:
+		current = one
+	case len(bands) == 3:
+		current = three
 	}
-	if inst.button("one", "One band", tipBandsOne, len(bands) == 1 && !composite) && (len(bands) != 1 || composite) {
+	var opts []choice
+	if stk.stack.Model() != 0 {
+		opts = append(opts, choice{stored, "As stored", tipBandsStored})
+	}
+	opts = append(opts, choice{one, "One band", tipBandsOne}, choice{three, "Three bands", tipBandsThree},
+		choice{planeComposite, "Composite", tipComposite})
+	caption("Bands")
+	switch to, ok := inst.choose("show", current, opts); {
+	case !ok:
+	case to == stored:
+		inst.bandsGesture(nil)
+	case to == one:
 		first := 0
 		if len(bands) > 0 {
 			first = bands[0]
 		}
 		inst.bandsGesture([]int{first})
-	}
-	if inst.button("three", "Three bands", tipBandsThree, len(bands) == 3 && !composite) && (len(bands) != 3 || composite) {
+	case to == three:
 		inst.bandsGesture(inst.defaultTriple())
-	}
-	if inst.button("composite", "Composite", tipComposite, composite) && !composite {
+	default:
 		inst.compositeGesture(inst.defaultComposite())
 	}
 	if composite {
 		return
 	}
-	switch len(bands) {
-	case 1:
+	if len(bands) == 1 {
 		b := bands[0]
 		if inst.button("prev", "‹", tipBandPick, false) && b > 0 {
 			inst.bandsGesture([]int{b - 1})
@@ -673,17 +684,35 @@ func (inst *App) renderBandsRow(stk *stackView) {
 		if a.Coords != nil {
 			c.Label(coordText(a.Coords[b], a.Unit)).Send()
 		}
-	case 3:
-		for k, ch := range []string{"R", "G", "B"} {
-			c.Label(ch).Selectable(false).Send()
+	}
+}
+
+// hasBandTriple reports a stack shown as three of its bands.
+func (inst *App) hasBandTriple() bool {
+	return inst.stackShown() != nil && len(inst.want.bands) == 3 && !inst.want.composite && inst.compAsk == nil && !inst.viewer.IsComposite()
+}
+
+// renderBandTriple is which band is drawn as red, green and blue.
+func (inst *App) renderBandTriple() {
+	stk, bands := inst.stackShown(), inst.want.bands
+	for k, ch := range []string{"Red", "Green", "Blue"} {
+		for range c.Horizontal().KeepIter() {
+			caption(ch)
 			inst.bandCombo(stk, ch, bands[k], func(x int) {
 				next := slices.Clone(bands)
 				next[k] = x
 				inst.bandsGesture(next)
 			})
+			if a := stk.axes[stk.band]; a.Coords != nil {
+				c.Label(coordText(a.Coords[bands[k]], a.Unit)).Send()
+			}
 		}
 	}
 }
+
+// bandComboWidth is room for a band's name; a longer one is cut in the
+// closed box and whole in the list.
+const bandComboWidth = 76
 
 // bandCombo draws a picker of one band: a combo box listing the band axis's
 // positions — at most maxComboEntries of them, around the one chosen, so a
@@ -695,7 +724,7 @@ func (inst *App) bandCombo(stk *stackView, key string, current int, choose func(
 	to := min(a.Size, from+maxComboEntries)
 	for range c.HoverText(tipBandPick).KeepIter() {
 		for range c.ComboBox(inst.ids.PrepareStr(key), c.WidgetText().Text("").Keep(),
-			c.WidgetText().Text(stk.label(stk.band, current)).Keep()).KeepIter() {
+			c.WidgetText().Text(stk.label(stk.band, current)).Keep()).Width(bandComboWidth).KeepIter() {
 			for range c.IdScope(inst.ids.PrepareStr(key + "-items")) {
 				for b := from; b < to; b++ {
 					if c.Button(inst.ids.PrepareSeq(uint64(b)), c.Atoms().Text(stk.label(stk.band, b)).Keep()).

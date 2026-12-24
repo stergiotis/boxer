@@ -58,6 +58,7 @@ const selectionKeyCol = "key"
 // bindTab binds a panel tab's primary channel to a split node. Rebinding
 // replaces; the lane for the node is created on the next frame's demand.
 func (inst *PlayApp) bindTab(tabID string, node NodeID) {
+	inst.openView(tabID) // a binding on a closed view would show nothing
 	if inst.tabBindings == nil {
 		inst.tabBindings = make(map[string]NodeID, 4)
 	}

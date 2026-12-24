@@ -74,7 +74,7 @@ func (inst *Engine) Validate(stmt string, scope *Scope, caret int) (findings []F
 			continue
 		}
 		req := Request{Site: site, Scope: scope, Statement: stmt, Caret: s.Stop - 1}
-		d, of, callee, _, why := inst.domainFor(req)
+		d, of, callee, _, why := inst.domainFor(req, "")
 		if why != "" || !closedInProcess(d.Kind) {
 			continue
 		}

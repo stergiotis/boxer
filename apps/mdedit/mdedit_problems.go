@@ -48,12 +48,13 @@ const (
 	codeProposalStale       = "proposal_stale"
 	codeAutosaveFailed      = "autosave_failed"
 	codeRestoreFailed       = "restore_failed"
+	codeRestoreLate         = "restore_late"
 	codeStoreUnreachable    = "store_unreachable"
 	codeMountsUnlisted      = "mounts_unlisted"
 	codeFolderUnlisted      = "folder_unlisted"
 	codeSnapshotNotViewable = "snapshot_not_viewable"
 
-	// anchorFiles is the side panel's Files view.
+	// anchorFiles is the Files view.
 	anchorFiles = "files"
 )
 

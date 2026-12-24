@@ -137,15 +137,28 @@ func (inst *Scrubber) renderTransportRow(steps []Step) (moved bool) {
 // renderReadoutRow is the line under the strip: the time as a field to type
 // into, and the readout. It is under the strip and not in the row of controls
 // so that the controls fit a pane's width and the strip does not move when
-// the words grow.
+// the words grow. The host's own controls lead it (Options.Controls), and it
+// wraps then.
 func (inst *Scrubber) renderReadoutRow(steps []Step) (moved bool) {
-	for range c.Horizontal().KeepIter() {
-		if inst.shows(PartTimeField) {
-			moved = inst.timeField(steps)
+	if inst.Opts.Controls == nil {
+		for range c.Horizontal().KeepIter() {
+			moved = inst.renderReadoutParts(steps)
 		}
-		if inst.shows(PartReadout) {
-			c.Label(inst.readout(steps)).Send()
-		}
+		return
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		inst.Opts.Controls()
+		moved = inst.renderReadoutParts(steps)
+	}
+	return
+}
+
+func (inst *Scrubber) renderReadoutParts(steps []Step) (moved bool) {
+	if inst.shows(PartTimeField) {
+		moved = inst.timeField(steps)
+	}
+	if inst.shows(PartReadout) {
+		c.Label(inst.readout(steps)).Send()
 	}
 	return
 }
@@ -200,7 +213,7 @@ func (inst *Scrubber) timeField(steps []Step) (moved bool) {
 	lab := newLabels(axis.ms, inst.location())
 	shown := ""
 	switch {
-	case n == 0:
+	case n == 0 || !inst.placed():
 	case axis.ordered():
 		at := axis.timeAt(t.Pos, inst.location())
 		shown = lab.field(at)
@@ -224,11 +237,15 @@ func (inst *Scrubber) timeField(steps []Step) (moved bool) {
 				c.UiDisable()
 			}
 			flags = c.TextEdit(inst.ids.PrepareStr("time"), inst.timeText, false).
-				DesiredWidth(150).SendRespVal(&inst.timeText)
+				HintText("Go to time").AccessibleName("Go to time").DesiredWidth(150).SendRespVal(&inst.timeText)
 		}
 	}
 	if flags.HasLostFocus() && n > 1 && inst.timeText != inst.timeBefore {
-		ref := axis.timeAt(t.Pos, inst.location())
+		at := t.Pos
+		if !inst.placed() {
+			at = float64(n - 1)
+		}
+		ref := axis.timeAt(at, inst.location())
 		if at, step, isStep, ok := lab.parseField(inst.timeText, ref, n); ok {
 			if !isStep && axis.ordered() {
 				step = int(math.Round(axis.msToPos(float64(at.UnixMilli()))))
@@ -268,6 +285,9 @@ func (inst *Scrubber) readout(steps []Step) string {
 	n := len(steps)
 	if n == 0 {
 		return "No steps"
+	}
+	if !inst.placed() {
+		return "No time picked"
 	}
 	t := &inst.Transport
 	axis := newAxis(steps, 0, 1, false)
@@ -348,6 +368,9 @@ func (inst *Scrubber) compactReadout(steps []Step) string {
 	n := len(steps)
 	if n == 0 {
 		return "No steps"
+	}
+	if !inst.placed() {
+		return "No time picked"
 	}
 	t := &inst.Transport
 	axis := newAxis(steps, 0, 1, false)

@@ -608,7 +608,7 @@ func addControlOps(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetStrip, Version: 1,
 		Summary: "set what the strip's bars are coloured by, kind or status; the strip is re-read with the table",
 		Effect:  app.OperationEffectView, Writes: []string{resStrip}, Agents: true,
-		Gesture: "the Colour by kind / by status button under the strip", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "View menu, Colour by status", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetStripArgs) (out appops.None, err error) {
 			by, ok := ParseStripBy(in.By)
 			if !ok {
@@ -622,7 +622,7 @@ func addControlOps(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetGrouping, Version: 1,
 		Summary: "set whether the table folds rows under the model call that asked for them",
 		Effect:  app.OperationEffectView, Writes: []string{resGrouping}, Agents: true,
-		Gesture: "the Group by parent button above the table", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Group by parent box above the table", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetGroupingArgs) (out appops.None, err error) {
 			inst.setGrouped(in.On)
 			return
@@ -631,7 +631,7 @@ func addControlOps(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetCompare, Version: 1,
 		Summary: "set the row the detail pane compares the selected one with, a held row's facts id; 0 clears the comparison; set_tab compare shows it",
 		Effect:  app.OperationEffectView, Writes: []string{resCompare}, Agents: true,
-		Gesture: "Compare with… then a row click, a Ctrl- or Cmd-click on a row, the Clear comparison button", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "Compare with… (the Compare tab, the Rows menu) then a row click, a Ctrl- or Cmd-click on a row, Clear comparison", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetCompareArgs) (out appops.None, err error) {
 			err = inst.applyCompare(in.Id)
 			return
@@ -671,9 +671,9 @@ func addControlOps(s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSetSide, Version: 1,
-		Summary: "set the pane beside the table: facets, exceptions, rules or views",
+		Summary: "set the list at the left of the window: facets, exceptions, rules or views",
 		Effect:  app.OperationEffectView, Writes: []string{resSide}, Agents: true,
-		Gesture: "the Facets, Exceptions, Rules and Views buttons", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Facets, Exceptions, Rules and Views tabs at the left, the View menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetSideArgs) (out appops.None, err error) {
 			side, ok := parseSide(in.Pane)
 			if !ok {
@@ -707,7 +707,7 @@ func addControlOps(s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opStopRead, Version: 1,
 		Summary: "stop the window's reads of the trail marts: cancel the read in flight and start none — no refill, no interval refresh, no extension at the table's end — until refresh or a change of the case, range, filter or colouring; the rows held stay on screen",
 		Effect:  app.OperationEffectView, Writes: []string{resRead, resReadState}, AnyRevision: true, Agents: true,
-		Gesture: "the Cancel button beside the progress bar", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Cancel button beside the progress bar in the status row", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, _ appops.None) (out appops.None, err error) {
 			inst.cache.stop()
 			return

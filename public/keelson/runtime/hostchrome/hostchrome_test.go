@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	"github.com/stergiotis/boxer/public/keelson/runtime/inscribe"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
@@ -60,4 +62,26 @@ func TestDecorateRenderer_RunsInnerAndExtraMenus(t *testing.T) {
 	require.NoError(t, fn())
 	assert.Equal(t, 1, innerCalled)
 	assert.Equal(t, 1, extraCalled)
+}
+
+func TestMarksLabelCounts(t *testing.T) {
+	assert.Contains(t, marksLabel(1), "1 agent mark")
+	assert.NotContains(t, marksLabel(1), "marks")
+	assert.Contains(t, marksLabel(3), "3 agent marks")
+}
+
+// The menu draws with one agent's marks and with several, and is absent
+// without any.
+func TestMarksMenuDraws(t *testing.T) {
+	reset := egui2test.Install()
+	t.Cleanup(reset)
+	scene := inscribe.NewScene()
+	ids := c.NewWidgetIdStack()
+	renderMarksMenu(ids, scene)
+	for _, task := range []string{"task-a", "task-b"} {
+		require.NoError(t, scene.Put(inscribe.Mark{Task: task, Id: "one", Op: inscribe.OpCallout,
+			Targets: []inscribe.Anchor{{Window: 1}}, Text: "here"}))
+		renderMarksMenu(ids, scene)
+	}
+	assert.Equal(t, 2, scene.Len(), "drawing the menu clears nothing")
 }

@@ -19,7 +19,7 @@ A dataset lives as long as the window that published it, unless the publisher
 asks for the app's lifetime instead. Closing the window retracts it; ending the
 process frees it.
 
-## What the schematic shows
+## Subjects and services
 
 **Subjects.** `runtime.adhoc.publish`, `runtime.adhoc.retract`, `runtime.adhoc.resolve` and
 `runtime.adhoc.read`, request/reply; `runtime.adhoc.event.*` announces a publish or a

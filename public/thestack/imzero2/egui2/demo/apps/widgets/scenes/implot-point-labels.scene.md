@@ -24,7 +24,7 @@ label the slots beside its point.
 {"do":"wait","contains":"implot point labels","settleMs":400}
 {"do":"click","contains":"implot point labels"}
 {"do":"wait","name":"Leader lines","settleMs":600}
-{"do":"hover","x":40,"y":500,"comment":"the strip left of the plots: the wheel scrolls the gallery there and zooms no plot"}
+{"do":"hover","x":40,"y":523,"comment":"the strip left of the plots: the wheel scrolls the gallery there and zooms no plot"}
 {"do":"scroll","x":0,"y":-150,"settleMs":600}
 {"do":"capture","text":"implot-point-labels-cars","sidecars":["tree"]}
 {"do":"scroll","x":0,"y":-345,"settleMs":600}

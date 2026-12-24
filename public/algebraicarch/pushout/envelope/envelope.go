@@ -51,6 +51,13 @@ var (
 	// ErrPlaceholderNodeID: the patch carries pre-fixup placeholder
 	// NodeIDs and can never apply meaningfully.
 	ErrPlaceholderNodeID = errors.New("patch carries a placeholder NodeID")
+	// ErrForeignNode: a NewNode change introduces a node in another
+	// patch's namespace. Whether it would apply depends on whether the
+	// receiving repo holds that patch, so it is refused at the door.
+	ErrForeignNode = errors.New("patch introduces a node in another patch's namespace")
+	// ErrDuplicateNode: two NewNode changes of one patch introduce the
+	// same node.
+	ErrDuplicateNode = errors.New("patch introduces the same node twice")
 )
 
 // Validate performs the codec-independent semantic checks on a decoded
@@ -62,6 +69,8 @@ var (
 //   - every patch referenced by the changes is declared as a dependency
 //     (post-fixup self-references excluded)
 //   - no NodeID carries the pre-fixup placeholder hash
+//   - every NewNode introduces a node in the patch's own namespace, and no
+//     node twice
 //
 // Producer, Timestamp, Author, and Description are provenance and remain
 // outside these checks.
@@ -100,6 +109,21 @@ func Validate(env EnvelopeV1) (err error) {
 	if slices.ContainsFunc(env.Patch.Changes, changeHasPlaceholder) {
 		err = eb.Build().Stringer("hash", env.Patch.Hash).Errorf("patch: %w", ErrPlaceholderNodeID)
 		return
+	}
+	introduced := make(map[t.NodeID]struct{})
+	for _, c := range env.Patch.Changes {
+		if c.Kind != patch.ChangeKindNewNode {
+			continue
+		}
+		if c.NodeID.Patch != env.Patch.Hash {
+			err = eb.Build().Stringer("hash", env.Patch.Hash).Stringer("node", c.NodeID).Errorf("patch: %w", ErrForeignNode)
+			return
+		}
+		if _, dup := introduced[c.NodeID]; dup {
+			err = eb.Build().Stringer("hash", env.Patch.Hash).Stringer("node", c.NodeID).Errorf("patch: %w", ErrDuplicateNode)
+			return
+		}
+		introduced[c.NodeID] = struct{}{}
 	}
 	return
 }

@@ -1587,3 +1587,35 @@ top-right, top-left. The legend does not give way instead: its corner is the
 one that covers the fewest marks, and it would move when a pointer enters the
 plot. Both readouts are drawn after the legend, so the box, and a readout in a
 plot too small for any free corner, are over it.
+
+## Update 2026-12-21 — a leader never runs over another point
+
+A leader could run over the mark of a point other than its own, and so read
+as that point's. Within a ring the layout took the free slot whose leader
+crossed the fewest marks, even where a longer ring had a leader that crossed
+none. A label that had to sit on a line took the slot covering the least of
+the line and did not count the marks under its leader at all. Two points a
+few pixels apart, each labelled, then had leaders through each other's mark.
+In the package's random crowd scenes about a quarter of the leaders in
+clumps ran over another point. A leader that only grazed a point was the
+other fault: in a release-date chart of a benchmark notebook, one ran
+straight down a few pixels from a neighbouring point. That walled in the
+neighbour's only free slot, and its label was left out with room to spare.
+
+In `pointlabel`, a leader now never runs over another point's mark. A mark
+that overlaps the leader's own is drawn as one with it, and does not count.
+Leaders also keep two pixels of clearance to the marks they pass. A leader
+inside that clearance is taken only where no slot on any ring has one clear
+of it, and a label on a line now prefers a leader clear of marks to a box
+clear of the line. A label whose every way out runs over another point is
+left out. Then, where a few labels are left out after the tries, each one
+gets a last attempt: one neighbour's label at a time is taken out, the
+left-out label placed, and the neighbour placed again elsewhere. The change
+stays where both find a slot.
+
+*Caveat.* Fewer labels are placed in dense clumps. Each label left out there
+would otherwise have had a leader running over a neighbour. In the crowd
+scenes of the package's tests, clumped plots place 1 to 17 % fewer labels,
+by the scene. Sparse ones place as many as before, and the benchmark notebook's
+charts as many or more. A point boxed in by marks closer together than a
+leader can pass is no longer labelled. Leaders still cross lines, as before.

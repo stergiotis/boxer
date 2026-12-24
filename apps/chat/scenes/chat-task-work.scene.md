@@ -34,7 +34,9 @@ writes its note; Stop task is on the surface while the task holds it.
 {"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
-{"do":"click","name":"Approve","role":"button"}
+{"do":"wait","valueContains":"in “Write a note in the demo app","role":"label","nth":0,"comment":"the host asks, and names the conversation it is for"}
+{"do":"capture","text":"chat-task-work-card"}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true}
 {"do":"wait","valueContains":"The note is written.","role":"label","settleMs":1000}
 {"do":"wait","valueContains":"set note in window 2 · done","role":"label","comment":"the step, in the reader's words"}
 {"do":"wait","contains":"Stop task","role":"button","comment":"the task holds the window; stopping it stays on the surface"}

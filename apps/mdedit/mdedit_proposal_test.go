@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
 // ---------------------------------------------------------------------------
@@ -94,8 +95,10 @@ func TestSpliceResult(t *testing.T) {
 
 func TestApplyProposal_SplicesTheProposedSpan(t *testing.T) {
 	inst := &App{src: "keep THIS keep"}
-	inst.offerProposal(proposal{title: "swap", content: "THAT", writer: "task:1"}, 5, 9)
+	inst.offerProposal(proposal{title: "swap", content: "THAT"}, 5, 9)
+	inst.viewMode = viewBlocks
 	require.True(t, inst.proposalPaneOpen())
+	assert.Contains(t, inst.proposalUndo(), "does not")
 
 	inst.applyProposal()
 
@@ -103,6 +106,56 @@ func TestApplyProposal_SplicesTheProposedSpan(t *testing.T) {
 	assert.True(t, inst.rebindSrc, "an apply is a rebind, not typing")
 	assert.False(t, inst.proposalPaneOpen(), "the verdict closes the pane")
 	assert.Equal(t, outcomeApplied, inst.prop.outcome)
+}
+
+// With the source pane on screen an accepted proposal goes through its field,
+// so the field's undo describes it; a removal has nothing to splice there.
+func TestApplyProposal_GoesThroughTheField(t *testing.T) {
+	inst := &App{src: "héllo THIS keep"}
+	inst.offerProposal(proposal{title: "swap", content: "THÄT"}, 7, 11)
+	assert.Contains(t, inst.proposalUndo(), "Ctrl+Z")
+	inst.applyProposal()
+	assert.Equal(t, sourceEdit{src: "héllo THIS keep", lo: 6, hi: 10, text: "THÄT", caret: 10}, inst.srcEdit)
+	assert.Equal(t, outcomeApplied, inst.prop.outcome)
+
+	inst = &App{src: "keep THIS keep"}
+	inst.offerProposal(proposal{title: "cut", content: ""}, 5, 10)
+	inst.applyProposal()
+	assert.Equal(t, "keep keep", inst.src)
+	assert.True(t, inst.rebindSrc)
+}
+
+func TestSpanDeed(t *testing.T) {
+	src := "one\ntwo\nthree\n"
+	for _, tc := range []struct {
+		start, stop int
+		content     string
+		want        string
+	}{
+		{0, len(src), "x", "replaces the whole document with the text below."},
+		{4, 7, "x", "replaces line 2 with the text below."},
+		{4, 8, "x", "replaces line 2 with the text below."},
+		{5, 7, "x", "replaces part of line 2 with the text below."},
+		{0, 7, "x", "replaces lines 1 to 2 with the text below."},
+		{4, 8, "", "removes line 2."},
+		{8, 8, "x", "adds the text below at line 3."},
+	} {
+		assert.Equal(t, tc.want, spanDeed(src, tc.start, tc.stop, tc.content), "%d..%d", tc.start, tc.stop)
+	}
+}
+
+func TestProposalQuestion(t *testing.T) {
+	inst := &App{src: "abc", ids: c.NewWidgetIdStack()}
+	inst.offerProposal(proposal{title: "Shorten it", content: "x", reason: "too long"}, 0, 1)
+	in := inst.proposalQuestion()
+	require.NoError(t, in.Validate())
+	assert.Equal(t, "“too long”", in.Subject)
+	assert.False(t, in.Options[0].Disabled)
+
+	inst.src = "abcd"
+	in = inst.proposalQuestion()
+	require.NoError(t, in.Validate())
+	assert.True(t, in.Options[0].Disabled, "a moved document greys Accept, with the reason")
 }
 
 func TestApplyProposal_RefusesAMovedBuffer(t *testing.T) {
@@ -182,7 +235,7 @@ func TestProposalPaneHeight_DerivesFromTheWindow(t *testing.T) {
 	inst := &App{}
 	assert.Equal(t, proposalPaneFallbackPx, inst.proposalPaneHeight(), "no probe yet, fallback")
 	inst.winH = 1000
-	assert.Equal(t, float32(320), inst.proposalPaneHeight())
+	assert.Equal(t, float32(420), inst.proposalPaneHeight())
 	inst.winH = 300
 	assert.Equal(t, proposalPaneMinPx, inst.proposalPaneHeight(), "floored so the header row survives")
 }

@@ -35,10 +35,21 @@ inverting their acceptance region: the Kolmogorov-Smirnov sup-norm
 (Berk & Jones 1979), and the weighted KS that equalises tail
 precision (Stepanova & Wang 2008). A fourth, higher criticism
 (Donoho & Jin 2004), trades worst-case width for sensitivity in
-sparse-heterogeneous-mixture regimes. Each defines a per-rank
-acceptance region `[a_i(c), b_i(c)]` on the i-th uniform order
-statistic; the simultaneous coverage is the boundary-crossing
-probability
+sparse-heterogeneous-mixture regimes. Each defines a band
+`[lo_c(p), hi_c(p)]` on F(x) wherever F_n(x) = p, and with it a
+per-rank acceptance region `[a_i(c), b_i(c)]` on the i-th uniform
+order statistic:
+
+```
+a_i(c) = lo_c(i/n),   b_i(c) = hi_c((i-1)/n).
+```
+
+The two edges sit at different p because the band has to hold at every
+x, not only at the sample points. From X_{(i)} on F_n is i/n; just
+before it F_n is still (i-1)/n, while F has already risen to
+F(X_{(i)}). Taking both edges at i/n calibrates a band that holds at
+the sample points and covers less than 1-α over the line. The
+simultaneous coverage is the boundary-crossing probability
 
 ```
 P( a_i(c) ≤ U_{(i)} ≤ b_i(c) for all i ) = 1 - α.
@@ -69,7 +80,7 @@ target α.
                 +------------+           +------------+
                 v                                     v
          +-------------+                     +-----------------+
-  band_*.go| family.boundaries(n, c) |   | family.bracket(n, α) |
+  band_*.go| rankBoundaries(f, n, c) |   | family.bracket(n, α) |
          +-------------+                     +-----------------+
                 |
                 v
@@ -124,45 +135,48 @@ where both algorithms agree to ~10⁻⁶.
 
 ### Layer L3 — band-shape families (`band_*.go`)
 
-Each family is a `bandFamilyI` value whose `boundaries(n, c, …)`
-method fills (lower, upper) with the per-rank band edges, and
-whose `criticalValueBracket(n, α)` returns an initial bisection
-range on c. The four built-in families:
+Each family is a `bandFamilyI` value whose `bandAtP(n, c, p)` method
+gives the band on F where F_n = p, and whose
+`criticalValueBracket(n, α)` returns an initial bisection range on c.
+`rankBoundaries` derives the per-rank edges of every family from
+`bandAtP`, so the band that is calibrated is the band that is drawn.
+The four built-in families:
 
-- **`berkJonesFamily`** — `T_n = max_i n · D(p_i ‖ U_{(i)})` with
-  p_i = i/n and D the binomial KL. Band edges via 1-D bisection of
-  `D(p_i ‖ q) = c/n` on each side of p_i. The KL curve is convex in
-  q with a unique minimum at q = p_i, so the bisection converges
+- **`berkJonesFamily`** — `T_n = sup_x n · D(F_n(x) ‖ F(x))` with D
+  the binomial KL; the likelihood band of Owen (1995), with the edges
+  as Jager and Wellner take them. Band edges via 1-D bisection of
+  `D(p ‖ q) = c/n` on each side of p. The KL curve is convex in
+  q with a unique minimum at q = p, so the bisection converges
   globally in ~60 iterations to ~10⁻¹⁵.
 
 - **`dkwFamily`** — `T_n^DKW = √n · sup_x |F_n(x) - F(x)|`.
-  Symmetric ε-strips around i/n. The closed-form Massart (1990)
+  Symmetric ε-strips around F_n. The closed-form Massart (1990)
   bound `ε = √(ln(2/α)/(2n))` seeds the bisection bracket; the
   exact finite-sample ε is slightly smaller and arrives from the
   inversion in a handful of iterations.
 
 - **`equalPrecisionFamily`** — Stepanova-Wang weighted KS. Width
-  proportional to `√(p_i(1-p_i)/n) · c`. Trims `⌈log(n)⌉` ranks
+  proportional to `√(p(1-p)/n) · c`. Trims `⌈log(n)⌉` ranks
   from each tail (η = log(n)/n) — the standard Stepanova-Wang
   asymptotic trim rate. Within the trimmed range the band reverts
   to the trivial `[0, 1]`. Visibly tighter than HC in the
   centre; unbounded at the tails.
 
 - **`higherCriticismFamily`** — Donoho-Jin HC. Same algebraic
-  width formula but no tail trim — the only excluded rank is the
-  variance-collapse point at i=n. Tight bands all the way out to
+  width formula but no tail trim — only the variance-collapse points
+  at p = 0 and p = 1 are excluded. Tight bands all the way out to
   the tails; correspondingly larger critical value than EP at the
-  same α (typically c_HC ≈ c_EP + 1 across n ∈ [20, 500]).
+  same α (c_HC lies 1.1 to 1.3 above c_EP for n ∈ [20, 500] at
+  α = 0.05).
 
-The continuous-p extension `bandEdgeAtP` evaluates each family's
-boundary at an arbitrary p ∈ [0, 1] — needed by `BandsForGrid`
-when F_n at a grid point is not on the integer-rank lattice.
+`bandAtP` takes any p ∈ [0, 1], which `BandsForGrid` needs when F_n at
+a grid point is not on the integer-rank lattice.
 
 ### Layer L4 — critical-value inversion (`invert.go`)
 
 The dispatcher takes (n, α, method), gets the family's
 `criticalValueBracket`, and bisects on c via at most 60 evaluations
-of `CrossingProbability(boundaries(n, c, …))`. Results are cached
+of `CrossingProbability(rankBoundaries(family, n, c, …))`. Results are cached
 by (n, method, quantised α), so the practical cost is paid once per
 distinct configuration — at n=100, α=0.05, the first call takes ~3
 ms; the cache hits are O(n) memcpys.
@@ -171,7 +185,9 @@ ms; the cache hits are O(n) memcpys.
 
 - `BandsForSample(sorted, α, method)` — the canonical "I have a
   sample, give me a band" entry. Returns the (Xs, LowerCDF,
-  UpperCDF) trio packaged in a `SampleBand`.
+  UpperCDF) trio packaged in a `SampleBand`. Entry i bounds F over
+  [X_{(i)}, X_{(i+1)}), so its upper edge is the one calibrated for
+  the next order statistic.
 
 - `BandsForGrid(xs, F_n, n, α, method)` — streaming-friendly entry
   for callers holding a sketch (t-digest, Greenwald-Khanna) at
@@ -186,11 +202,12 @@ ms; the cache hits are O(n) memcpys.
 
 ## Invariants
 
-- Every (lower, upper) pair returned by a family satisfies
+- Every (lower, upper) pair returned by `rankBoundaries` satisfies
   `0 ≤ lower[i] ≤ upper[i] ≤ 1` and `lower[i] ≤ lower[i+1]`,
   `upper[i] ≤ upper[i+1]` (monotone non-decreasing). The
   crossing-probability engines require this; `clampMonotone`
-  enforces it against ulp-level drift from bisection.
+  enforces it against ulp-level drift from bisection, and gives the
+  ranks a family leaves trivial the bound their neighbours imply.
 
 - For valid monotone bands, `CrossingProbability` returns a value
   in `[0, 1]`. Out-of-range inputs (NaN, lo > hi, non-monotone)
@@ -203,7 +220,8 @@ ms; the cache hits are O(n) memcpys.
 - Coverage is calibrated: the Monte Carlo `slow`-tag test verifies
   that the empirical (1-α)·100% coverage matches the nominal value
   within ±4σ at K = 10⁴ replicates, for every family at
-  (n, α) ∈ {10, 25, 50, 100} × {0.05, 0.10}.
+  (n, α) ∈ {10, 25, 50, 100} × {0.05, 0.10}. `TestBandsCoverEveryX`
+  checks the bands of the public entry points over the whole line.
 
 ## Trade-offs
 
@@ -220,11 +238,11 @@ ms; the cache hits are O(n) memcpys.
   width, which for typical BJ / DKW bands scales like √n · log(n).
   This is what makes the algorithm tractable up to n = 10⁵.
 
-- **The continuous-p extension is per-family.** Each family exports
-  its band geometry as a closed form in p so `BandsForGrid` does
-  not need to interpolate. The cost is that adding a new family
-  requires implementing both the integer-rank `boundaries` and the
-  continuous `bandEdgeAtP` arm.
+- **A family is defined in continuous p.** Each family gives its band
+  geometry as a function of p, so `BandsForGrid` does not need to
+  interpolate, and the integer-rank edges follow from it. A statistic
+  that is defined at the ranks only would need a continuous form
+  first.
 
 - **Caching shares results across goroutines.** A single mutex
   protects the inversion cache; readers acquire the read lock and
@@ -241,6 +259,10 @@ ms; the cache hits are O(n) memcpys.
 
 - Berk, R.H. & Jones, D.H. (1979). "Goodness-of-fit test statistics
   that dominate the Kolmogorov statistics." *Z. Wahrscheinlichkeitstheorie verw. Gebiete* 47, 47-59.
+- Owen, A.B. (1995). "Nonparametric likelihood confidence bands for a
+  distribution function." *JASA* 90, 516-521. Jager and Wellner's
+  [reference implementation](https://sites.stat.washington.edu/jaw/RESEARCH/SOFTWARE/BERKJONES/BJ-RBJ-C-Code/functions.c)
+  takes the edges at i/n and (i-1)/n as this package does.
 - Massart, P. (1990). "The tight constant in the
   Dvoretzky-Kiefer-Wolfowitz inequality." *Ann. Probab.* 18, 1269-1283.
 - Stepanova, N. & Wang, T. (2008). "On the optimality of the

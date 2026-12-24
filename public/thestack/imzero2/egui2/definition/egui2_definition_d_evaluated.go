@@ -121,6 +121,11 @@ loop {
 			// apply path (ADR-0030 §SD3). Built-in tiers (Heading/Body/
 			// Small/Monospace/Button) stay on their dedicated methods.
 			BeginMethod("textStyleName").Unexported().Arg("name", ctabb.S).CodeClientRust(richTextStyleWarnWithArg).EndMethod().
+			// ShrinkLast: where the widget wraps or truncates, the segment
+			// just added gives way. egui lets one segment do so, and picks
+			// the first when none is named: a title followed by a note then
+			// loses the title.
+			BeginMethod("shrinkLast").CodeClientRust(rustClientCode("let last = {{AtomsRegister0Reference}}.len();\nfor (k, atom) in {{AtomsRegister0Reference}}.iter_mut().enumerate() { atom.shrink = k + 1 == last; }\n")).EndMethod().
 			Build()...).
 		WithConstructionCodeClientRust(ir.EmptyCode).
 		WithSettingRetained(true).

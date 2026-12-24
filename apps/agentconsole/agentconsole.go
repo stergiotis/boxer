@@ -2,7 +2,6 @@ package agentconsole
 
 import (
 	"context"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,11 +16,16 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
 // keepRows bounds the call log.
 const keepRows = 50
+
+// phaseError marks a request the host did not answer; the rest of a row's
+// phases are the host's (opwire).
+const phaseError = "error"
 
 // statusWait is how long one status poll waits for a final phase.
 const statusWait = 2 * time.Second
@@ -29,13 +33,25 @@ const statusWait = 2 * time.Second
 // stopWait bounds the grant's stop at close.
 const stopWait = time.Second
 
-// row is one call in the log.
+// row is one request in the log: a call, a capture or a turn. from is the
+// source of a result the app marked untrusted, which is shown as someone
+// else's text.
 type row struct {
 	key    string
 	op     string
 	phase  string
 	reason string
+	from   string
 	result string
+}
+
+// line is the row in one line, as the status row says it.
+func (inst *row) line() string {
+	s := inst.key + " · " + inst.op + " · " + inst.phase
+	if inst.reason != "" {
+		s += " · " + inst.reason
+	}
+	return s
 }
 
 // App is one console window. Calls run on goroutines in the window's
@@ -51,8 +67,17 @@ type App struct {
 	scope    *lifetime.Scope
 	ownScope bool
 
-	// Bound to widgets; render goroutine only.
+	// Bound to widgets; render goroutine only. openApp is the id of the app
+	// a window is opened of. sel is the log's row whose result is shown, nil
+	// for the newest; turns numbers the turns, which are not calls.
 	openApp      string
+	apps         []app.Manifest
+	sel          *row
+	turns        int
+	calls        callTable
+	opsList      operationTable
+	phaseMachine *fsmview.Machine[phaseE]
+	phaseChip    *fsmview.View[phaseE]
 	destinations string
 	windowKey    string
 	op           string
@@ -72,13 +97,23 @@ type App struct {
 	noteAt    time.Time
 	rows      []*row
 	inflight  int
+	asking    bool
 	openedKey uint64
+	// granted is the window the grant is over, and cat what its app offers,
+	// read when the grant is given. picked is the operation taken from the
+	// list whose arguments the next frame fills in, once its schema is here.
+	granted uint64
+	cat     catalog
+	picked  string
+	// catGen and logGen move with the catalog and the log.
+	catGen uint64
+	logGen uint64
 }
 
 var _ app.AppI = (*App)(nil)
 
 func newApp() (inst *App) {
-	inst = &App{ids: c.NewWidgetIdStack(), op: "get_state", args: "{}", openApp: "opsdemo",
+	inst = &App{ids: c.NewWidgetIdStack(), op: "get_state", args: "{}", openApp: string(opsdemo.AppId),
 		destinations: DestinationsSeed.Get()}
 	return
 }
@@ -88,6 +123,8 @@ func (inst *App) Manifest() (m app.Manifest) { m = manifest; return }
 func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.log = ctx.Log()
+	inst.mountPhase()
+	inst.apps = callableApps()
 	inst.problems = problems.Attach(ctx)
 	inst.bus = ctx.Bus()
 	inst.cli = agent.NewClient(inst.bus)
@@ -164,12 +201,12 @@ func (inst *App) noteLocked(s string) {
 
 // The board's sources: the request each record is about.
 const (
-	sourceOpen     = "open"
-	sourceGrant    = "grant"
-	sourceStop     = "stop"
-	sourceDescribe = "describe"
-	sourceTurn     = "turn"
-	sourceGesture  = "gesture"
+	sourceOpen    = "open"
+	sourceGrant   = "grant"
+	sourceStop    = "stop"
+	sourceCatalog = "catalog"
+	sourceTurn    = "turn"
+	sourceGesture = "gesture"
 )
 
 // refuse records a gesture that lacked what it needs: an event, since what
@@ -191,91 +228,22 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		inst.windowKey = strconv.FormatUint(inst.openedKey, 10)
 		inst.openedKey = 0
 	}
-	grant, note, noteAt, inflight := inst.grant, inst.note, inst.noteAt, inst.inflight
-	rows := slices.Clone(inst.rows)
+	inst.takePickedLocked()
+	view := inst.viewLocked()
 	inst.mu.Unlock()
 
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(inst.ids.PrepareStr("open-demo"), c.Atoms().Text("Open operations demo").Keep()).SendResp().HasPrimaryClicked() {
-			inst.openDemo(string(opsdemo.AppId))
-		}
-		c.TextEdit(inst.ids.PrepareStr("open-app"), inst.openApp, false).DesiredWidth(90).HintText("app").AccessibleName("App").SendRespVal(&inst.openApp)
-		if c.Button(inst.ids.PrepareStr("open-app-button"), c.Atoms().Text("Open").Keep()).SendResp().HasPrimaryClicked() {
-			inst.openDemo(strings.TrimSpace(inst.openApp))
-		}
-		c.Label("Window").Send()
-		c.TextEdit(inst.ids.PrepareStr("window-key"), inst.windowKey, false).DesiredWidth(80).HintText("window key").AccessibleName("Window key").SendRespVal(&inst.windowKey)
-		if c.Button(inst.ids.PrepareStr("grant"), c.Atoms().Text("Request grant").Keep()).SendResp().HasPrimaryClicked() {
-			inst.requestGrant()
-		}
-		if c.Button(inst.ids.PrepareStr("stop"), c.Atoms().Text("Stop").Keep()).SendResp().HasPrimaryClicked() {
-			inst.stop()
-		}
-	}
-	for range c.HorizontalTop().KeepIter() {
-		c.Label("Destinations").Send()
-		c.TextEdit(inst.ids.PrepareStr("destinations"), inst.destinations, false).DesiredWidth(320).
-			HintText("e.g. keelson:apps, clickhouse:localhost:8123").AccessibleName("Destinations").SendRespVal(&inst.destinations)
-	}
-	grantLine := "no grant"
-	if grant.Handle != "" {
-		grantLine = "grant " + grant.Task
-	}
-	c.Label(grantLine).Send()
-	for range c.HorizontalTop().KeepIter() {
-		c.Label("Operation").Send()
-		c.TextEdit(inst.ids.PrepareStr("op"), inst.op, false).DesiredWidth(140).HintText("operation").AccessibleName("Operation").SendRespVal(&inst.op)
-		if c.Button(inst.ids.PrepareStr("describe"), c.Atoms().Text("Describe").Keep()).SendResp().HasPrimaryClicked() {
-			inst.describe()
-		}
-		if c.Button(inst.ids.PrepareStr("capture"), c.Atoms().Text("Capture").Keep()).SendResp().HasPrimaryClicked() {
-			inst.capture(agent.CaptureFormatSvg)
-		}
-		if c.Button(inst.ids.PrepareStr("capture-png"), c.Atoms().Text("Capture PNG").Keep()).SendResp().HasPrimaryClicked() {
-			inst.capture(agent.CaptureFormatPng)
-		}
-		if c.Button(inst.ids.PrepareStr("turn"), c.Atoms().Text("Turn").Keep()).SendResp().HasPrimaryClicked() {
-			inst.turn()
-		}
-	}
-	c.TextEdit(inst.ids.PrepareStr("args"), inst.args, true).DesiredRows(3).HintText("arguments").AccessibleName("Arguments").SendRespVal(&inst.args)
-	if c.Button(inst.ids.PrepareStr("call"), c.Atoms().Text("Call").Keep()).Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-		inst.call()
-	}
-	r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
-		Note: note, NoteAt: noteAt})
-	if r.Dismiss != 0 {
-		inst.problems.Dismiss(r.Dismiss)
-	}
-	if inflight > 0 {
-		c.Label("waiting on " + strconv.Itoa(inflight) + " request(s)").Send()
-	}
-	for _, r := range slices.Backward(rows) {
-		line := r.key + " · " + r.op + " · " + r.phase
-		if r.reason != "" {
-			line += " · " + r.reason
-		}
-		c.Label(line).Wrap().Send()
-		if r.result != "" {
-			c.Label("    " + r.result).Wrap().Send()
-		}
-	}
+	inst.mirrorPhase(view.phase)
+	inst.renderBody(view)
 	return
 }
 
-// openDemo opens a window of an app by id or subject alias.
-func (inst *App) openDemo(name string) {
-	bus := inst.bus
-	target := app.AppIdT(name)
-	for _, m := range app.AllManifests() {
-		if string(m.Id) == name || m.SubjectAlias() == name {
-			target = m.Id
-		}
-	}
+// openWindow opens a window of an app.
+func (inst *App) openWindow(target app.AppIdT) {
+	bus, name := inst.bus, displayOf(target)
 	inst.spawn(func(ctx context.Context) {
 		key, err := windowopen.RequestOpen(ctx, bus, target, "", nil)
 		inst.problems.Check(sourceOpen, err, problems.Problem{Code: "open_failed",
-			Message: "The host did not open a window of " + name + "; check the app's id."})
+			Message: "The host did not open a window of " + name + "."})
 		if err != nil {
 			return
 		}
@@ -298,8 +266,16 @@ func (inst *App) requestGrant() {
 			dests = append(dests, d)
 		}
 	}
-	inst.setNote("asked the person; waiting for approval")
+	inst.mu.Lock()
+	inst.asking = true
+	inst.noteLocked("asked the person; waiting for approval")
+	inst.mu.Unlock()
 	inst.spawn(func(ctx context.Context) {
+		defer func() {
+			inst.mu.Lock()
+			inst.asking = false
+			inst.mu.Unlock()
+		}()
 		g, err := inst.cli.Request(ctx, agent.GrantRequest{Plan: "drive window " + strconv.FormatUint(key, 10) + " by hand",
 			Entries: []agent.GrantEntry{{Instance: key, Mode: agent.ModeAct}}, Destinations: dests})
 		inst.problems.Check(sourceGrant, err, problems.Problem{Code: "grant_failed",
@@ -309,9 +285,11 @@ func (inst *App) requestGrant() {
 			return
 		}
 		inst.mu.Lock()
-		inst.grant = g
+		inst.grant, inst.granted, inst.cat = g, key, catalog{}
+		inst.asking = false
 		inst.noteLocked("act on window " + strconv.FormatUint(key, 10))
 		inst.mu.Unlock()
+		inst.readCatalog(ctx, g.Handle, key)
 	})
 }
 
@@ -319,6 +297,7 @@ func (inst *App) stop() {
 	inst.mu.Lock()
 	handle := inst.grant.Handle
 	inst.grant = agent.Grant{}
+	inst.granted, inst.cat, inst.picked = 0, catalog{}, ""
 	inst.mu.Unlock()
 	if handle == "" {
 		return
@@ -332,50 +311,6 @@ func (inst *App) stop() {
 	})
 }
 
-func (inst *App) describe() {
-	inst.mu.Lock()
-	handle := inst.grant.Handle
-	inst.mu.Unlock()
-	key, ok := inst.instance()
-	if handle == "" || !ok {
-		inst.refuse("needs_grant_and_key", "Describe needs a grant and a window key.")
-		return
-	}
-	op := strings.TrimSpace(inst.op)
-	inst.spawn(func(ctx context.Context) {
-		insts, err := inst.cli.List(ctx, handle)
-		inst.problems.Check(sourceDescribe, err, problems.Problem{Code: "list_failed", Message: "The task's windows were not listed, so nothing was described."})
-		if err != nil {
-			return
-		}
-		appId := ""
-		for _, i := range insts {
-			if i.Instance == key {
-				appId = i.App
-			}
-		}
-		req := agent.DescribeRequest{App: appId}
-		if op != "" {
-			req.Operation = op
-		}
-		apps, err := inst.cli.Describe(ctx, req)
-		inst.problems.Check(sourceDescribe, err, problems.Problem{Code: "describe_failed", Message: "The host did not describe the window's app."})
-		if err != nil {
-			return
-		}
-		var b strings.Builder
-		for _, a := range apps {
-			for _, o := range a.Operations {
-				b.WriteString(o.Name + " (" + o.Effect + "): " + o.Summary + "\n")
-				if o.ArgsSchema != "" {
-					b.WriteString("  args " + o.ArgsSchema + "\n")
-				}
-			}
-		}
-		inst.setNote(strings.TrimSpace(b.String()))
-	})
-}
-
 // turn starts a turn the way a coordinator does before each model turn:
 // it lists what other writers changed and lifts the task's pauses.
 func (inst *App) turn() {
@@ -386,41 +321,62 @@ func (inst *App) turn() {
 		inst.refuse("needs_grant", "A turn needs a grant.")
 		return
 	}
+	inst.turns++
+	r := &row{key: "t" + strconv.Itoa(inst.turns), op: "turn", phase: "sent"}
+	inst.addRow(r)
 	inst.spawn(func(ctx context.Context) {
 		changes, err := inst.cli.Turn(ctx, handle)
 		inst.problems.Check(sourceTurn, err, problems.Problem{Code: "turn_failed", Message: "The turn was not started."})
 		if err != nil {
+			inst.update(r, agent.Outcome{Phase: phaseError, Reason: err.Error()})
 			return
 		}
 		var b strings.Builder
-		b.WriteString("turn: " + strconv.Itoa(len(changes)) + " change(s) by others")
 		for _, ch := range changes {
-			b.WriteString("\n  " + ch.Writer + " changed " + strings.Join(ch.Resources, ", ") + " in window " +
+			b.WriteString(ch.Writer + " changed " + strings.Join(ch.Resources, ", ") + " in window " +
 				strconv.FormatUint(ch.Instance, 10))
 			if ch.Op != "" {
 				b.WriteString(" (" + ch.Op + ")")
 			}
+			b.WriteString("\n")
 		}
-		inst.setNote(b.String())
+		inst.mu.Lock()
+		r.result = strings.TrimSpace(b.String())
+		inst.mu.Unlock()
+		inst.update(r, agent.Outcome{Phase: "completed", Reason: counted(len(changes), "change by others", "changes by others")})
 	})
 }
 
 func (inst *App) newRow(op string) (r *row) {
 	inst.n++
 	r = &row{key: "k" + strconv.Itoa(inst.n), op: op, phase: "sent"}
+	inst.addRow(r)
+	return
+}
+
+// addRow puts a request in the log and in front: its result is the one shown
+// when it lands.
+func (inst *App) addRow(r *row) {
+	inst.sel = nil
 	inst.mu.Lock()
+	defer inst.mu.Unlock()
 	inst.rows = append(inst.rows, r)
+	inst.logGen++
 	if len(inst.rows) > keepRows {
 		inst.rows = inst.rows[len(inst.rows)-keepRows:]
 	}
-	inst.mu.Unlock()
-	return
 }
 
 func (inst *App) update(r *row, out agent.Outcome) {
 	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if r.phase == out.Phase && r.reason == out.Reason {
+		// A poll that found nothing new is not an outcome.
+		return
+	}
 	r.phase, r.reason = out.Phase, out.Reason
-	inst.mu.Unlock()
+	inst.logGen++
+	inst.noteLocked(r.line())
 }
 
 func (inst *App) call() {
@@ -438,7 +394,7 @@ func (inst *App) call() {
 		out, err := inst.cli.Call(ctx, agent.CallRequest{Handle: handle, Instance: key, Operation: r.op, Args: args,
 			Key: r.key, Reason: "by hand from the agent console"})
 		if err != nil {
-			inst.update(r, agent.Outcome{Phase: "error", Reason: err.Error()})
+			inst.update(r, agent.Outcome{Phase: phaseError, Reason: err.Error()})
 			return
 		}
 		inst.update(r, out)
@@ -459,7 +415,7 @@ func (inst *App) capture(format string) {
 	inst.spawn(func(ctx context.Context) {
 		out, err := inst.cli.CaptureAs(ctx, handle, key, agent.Asked{Key: r.key}, format)
 		if err != nil {
-			inst.update(r, agent.Outcome{Phase: "error", Reason: err.Error()})
+			inst.update(r, agent.Outcome{Phase: phaseError, Reason: err.Error()})
 			return
 		}
 		inst.update(r, out)
@@ -473,7 +429,7 @@ func (inst *App) follow(ctx context.Context, handle string, r *row, out agent.Ou
 		var err error
 		out, err = inst.cli.Status(ctx, handle, r.key, statusWait)
 		if err != nil {
-			inst.update(r, agent.Outcome{Phase: "error", Reason: err.Error()})
+			inst.update(r, agent.Outcome{Phase: phaseError, Reason: err.Error()})
 			return
 		}
 		inst.update(r, out)
@@ -494,11 +450,9 @@ func (inst *App) follow(ctx context.Context, handle string, r *row, out agent.Ou
 	case res.DataHandle != "":
 		r.result = "confined: data handle " + res.DataHandle + " (" + res.Source + ")"
 	case res.Text != "" && res.Untrusted:
-		// How a coordinator shows its model untrusted content: delimited
-		// and attributed, as data (ADR-0269 §SD7).
-		r.result = "untrusted, from " + res.Source + ": " + res.Text
+		r.from, r.result = res.Source, shownResult(res.Text)
 	case res.Text != "":
-		r.result = res.Text
+		r.result = shownResult(res.Text)
 	default:
 		r.result = res.MediaType + " " + res.Path
 		if len(res.Data) > 0 {

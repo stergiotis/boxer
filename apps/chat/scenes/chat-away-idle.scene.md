@@ -15,8 +15,10 @@ scene:
 
 ADR-0328 §SD1 on the headless host, with the idle interval at
 three seconds. Without input the host sets the person Away and the control
-says so; the pointer moving ends it, back to Here, and the host opens the
-away log, empty.
+says so; the pointer moving ends it, back to Here. Nothing happened
+meanwhile, so no away log opens
+(`TestAnUndismissedAwayLogGoesOn` holds the absence, which a trace cannot
+assert); [chat-away](./chat-away.scene.md) has one to show.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0328 SD1: Away for idle time"}
@@ -24,8 +26,6 @@ away log, empty.
 {"do":"sleep","settleMs":4000,"comment":"no input for longer than the idle interval"}
 {"do":"wait","contains":"Away · ","role":"button","comment":"the host set Away"}
 {"do":"hover","x":700,"y":500,"comment":"input"}
-{"do":"wait","contains":"While you were away","role":"window","comment":"Away ended; the log opens"}
-{"do":"wait","value":"Nothing happened.","role":"label"}
-{"do":"wait","contains":"Nothing waits on you","role":"button"}
+{"do":"read","contains":"Nothing waits on you","role":"button","on":"name","pattern":"^(?P<here>\\S+ Nothing waits on you)$","comment":"Away ended: the control names no status"}
 {"do":"capture","text":"chat-away-idle"}
 ```

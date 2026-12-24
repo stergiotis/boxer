@@ -572,20 +572,26 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 // the demo's KV-row pattern share their parent and child anchors (all
 // were inserted by `LineDiff` between the same two unchanged
 // neighbours), so the first sibling's first live parent / child gives
-// the right anchors. Returns nil slices if a sibling sits at a graph
-// boundary.
+// the right anchors. The parent is the root when the sibling has no other,
+// and the child is none at the end of the file. An ill-formed sibling, placed
+// before the root or next to itself, does not pass that on.
 func commonAnchors(g t.GraphReaderI, conflictNodes []t.NodeID) (upContext, downContext []t.NodeID) {
 	if len(conflictNodes) == 0 {
 		return
 	}
 	sample := conflictNodes[0]
+	upContext = []t.NodeID{t.RootNodeID}
 	for p := range g.LiveParents(sample) {
-		upContext = []t.NodeID{p}
-		break
+		if p != sample {
+			upContext = []t.NodeID{p}
+			break
+		}
 	}
 	for ch := range g.LiveChildren(sample) {
-		downContext = []t.NodeID{ch}
-		break
+		if ch != t.RootNodeID {
+			downContext = []t.NodeID{ch}
+			break
+		}
 	}
 	return
 }

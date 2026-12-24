@@ -436,7 +436,13 @@ impl Table {
             self.headers.iter().map(|h| h.height).sum(),
         );
 
-        let mut ui_builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
+        // boxer delta: the salt goes on the Ui too. The scroll area below keeps
+        // its offset under an id derived from this Ui, and without the salt that
+        // id is the same for every table whose parent Uis are nested alike: they
+        // shared one offset, and one with nothing to scroll set it back to zero.
+        let mut ui_builder = UiBuilder::new()
+            .id_salt(self.id_salt)
+            .layout(Layout::top_down(Align::Min));
         if do_full_sizing_pass {
             ui_builder = ui_builder.sizing_pass().invisible();
             ui.request_discard("Full egui_table sizing");

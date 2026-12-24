@@ -43,10 +43,11 @@ func (inst *Service) proposals(key uint64, confirm bool) (out []proposalRef) {
 	return
 }
 
-// stale reports whether a revision the proposal expects has moved. The
-// caller holds mu.
+// stale reports whether a revision the proposal expects has moved. A command
+// that takes any revision is not stale: the window applies it whatever moved,
+// and refuses it itself where its arguments no longer fit. The caller holds mu.
 func (inst *Service) stale(rec *callRec) (moved bool) {
-	if inst.cfg.Host == nil || len(rec.proposal.expects) == 0 {
+	if inst.cfg.Host == nil || len(rec.proposal.expects) == 0 || rec.spec.AnyRevision {
 		return
 	}
 	revs, ok := inst.cfg.Host.OpsRevisions(rec.instance)
@@ -61,28 +62,78 @@ func (inst *Service) stale(rec *callRec) (moved bool) {
 	return
 }
 
-// accept routes a proposal the person accepted; a stale one ends as stale.
-func (inst *Service) accept(p proposalRef) {
+// accept routes a proposal the person accepted; a stale one ends as stale. why
+// says what kept it from being routed, empty for nothing.
+func (inst *Service) accept(p proposalRef) (why string) {
+	return inst.acceptAs(p, ConsentDialogPerson)
+}
+
+// acceptAs is accept with the consent it is recorded under: where the person
+// gave it.
+func (inst *Service) acceptAs(p proposalRef, consent string) (why string) {
 	inst.mu.Lock()
 	rec := p.rec
 	p.t.followParent()
 	if rec.outcome.Phase != opwire.PhaseProposed || rec.proposal.taken || p.t.revoked != "" || taskExpired(p.t, time.Now()) {
 		inst.mu.Unlock()
-		return
+		return "it no longer waited"
 	}
+	inst.followAccepted(p.t, rec.instance)
 	if inst.stale(rec) {
 		rec.outcome = phaseOutcome(opwire.PhaseStale, "a revision it expected moved before it was accepted")
 		inst.mu.Unlock()
-		return
+		return staleWhy
 	}
 	req := rec.req
 	req.Expects = rec.proposal.expects
 	rec.proposal.taken = true
-	rec.consent = ConsentDialogPerson
+	rec.consent = consent
 	e := rec.entry
 	inst.grantEventAsked(inst.ctx, trail.GrantEventConfirmed, "person", proposalReason(rec), p.t, nil, rec.asked())
 	inst.mu.Unlock()
 	go inst.route(inst.ctx, p.t, rec, req, rec.spec, e)
+	return ""
+}
+
+// staleWhy is what the person reads of a proposal that ended as stale.
+const staleWhy = "the content changed after it was suggested"
+
+// followAccepted carries the pending proposals of t in window over the changes
+// of those the person accepted before them. A task that suggests two changes
+// of one resource expects the same revision for both, and accepting the first
+// moves it. Only that move is followed: the accepted call was checked against
+// the revision the later one expects, and reports the one it left, so a change
+// by anybody else still makes the later one stale (ADR-0431 §SD7). The caller
+// holds mu.
+func (inst *Service) followAccepted(t *task, window uint64) {
+	var accepted, pending []*callRec
+	for _, rec := range t.keys {
+		switch {
+		case rec.proposal == nil || rec.instance != window:
+		case rec.proposal.taken:
+			accepted = append(accepted, rec)
+		case rec.outcome.Phase == opwire.PhaseProposed:
+			pending = append(pending, rec)
+		}
+	}
+	slices.SortFunc(accepted, func(a, b *callRec) int { return a.created.Compare(b.created) })
+	for _, done := range accepted {
+		inst.poll(t, done)
+		if done.outcome.Phase.Result() != opwire.ResultDone {
+			continue
+		}
+		for r, left := range done.outcome.Revisions {
+			found, checked := done.req.Expects[r]
+			if !checked {
+				continue
+			}
+			for _, rec := range pending {
+				if v, expects := rec.proposal.expects[r]; expects && v == found && rec.created.After(done.created) {
+					rec.proposal.expects[r] = left
+				}
+			}
+		}
+	}
 }
 
 // rejectProposal ends a proposal the person rejected.

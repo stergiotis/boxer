@@ -26,6 +26,11 @@ SELECT icao, r, t, altitude FROM default.planes_mercator_sample100 WHERE altitud
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":1800}
-{"do":"click","name":"Conditions","role":"check_box"}
+{"do":"click","name":"Query","role":"button","settleMs":400,"comment":"the menu"}
+{"do":"click","name":"Show conditions as columns","role":"check_box"}
+{"do":"capture","text":"27_conditions_menu","settleMs":300}
+{"do":"key","text":"Escape","comment":"the menu closes"}
+{"do":"click","name":"Run","role":"button"}
+{"do":"sleep","settleMs":1500}
 {"do":"capture","text":"27_conditions_toggle","settleMs":600}
 ```

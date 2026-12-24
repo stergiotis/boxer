@@ -6,8 +6,9 @@ import (
 
 // Jump is "next by weight" (the background note on juggling streams, §2.2,
 // after irssi's Alt-A): the most pressing thing first, whatever came first.
-// The head of the queue — highest level, then oldest — opens its card, or,
-// when it is open, comes to the front; with nothing waiting, the newest
+// The card shows the head of the queue — highest level, then oldest — or,
+// when it is shown already, the item after the one it shows; with nothing
+// waiting, the newest
 // highlight raises the window that reported it, or the watchbill window for
 // a job, and goes. It reports whether
 // there was anywhere to go. Call it on the render goroutine.

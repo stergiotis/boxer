@@ -17,7 +17,7 @@ scene:
 
 # vector field, a column misnamed
 
-The claim is on column names, so a misspelt one is a stated reason and not a guess (ADR-0250 §SD1): `lng` for `lon` leaves the pane saying which column it needs. No row of the field was read to find out — the pane's channel is the CTE's schema
+The claim is on column names, so a misspelt one is a stated reason and not a guess (ADR-0250 §SD1): `lng` for `lon` leaves the pane on its guide, which lists the columns it found and marks `lon` as needed. No row of the field was read to find out — the pane's channel is the CTE's schema
 
 ```sql
 WITH
@@ -30,6 +30,7 @@ SELECT count() FROM vector_field
 
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
-{"do":"wait","valueContains":"needs a column `lon`","role":"label","timeoutMs":30000,"comment":"the reason names the column"}
-{"do":"capture","text":"36_vector_field_reject"}
+{"do":"wait","valueContains":"One row is one point","role":"label","timeoutMs":30000,"comment":"the guide is up"}
+{"do":"wait","value":"lon","role":"label","comment":"it lists the missing column"}
+{"do":"capture","text":"36_vector_field_reject","sidecars":["svg","tree"]}
 ```

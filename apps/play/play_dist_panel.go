@@ -2,6 +2,7 @@ package play
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ const (
 	// distMaxBandsAll: bands paint on every series up to this many series;
 	// beyond, only the selected series carries its band (ADR-0161 §SD5).
 	distMaxBandsAll = 3
+	// distOpenBandAlpha is the fill alpha implot gives a shaded band, for the
+	// segments of one that the pane paints itself.
+	distOpenBandAlpha = 0x55
 	// distPlotHeight is the PREFERRED plot-box height; both dimensions follow
 	// the pane when the pane is smaller (one-frame lag on the probe, fine for
 	// a stable dock).
@@ -227,8 +231,8 @@ func resolveDistColumns(schema *arrow.Schema) (k distClaim, reason string) {
 			}
 		}
 	}
-	if k.seriesCol < 0 || k.nCol < 0 || k.psCol < 0 || k.qsCol < 0 {
-		return k, distContractHint(k)
+	if reason = distFormat.reject(chMain, schema); reason != "" {
+		return k, reason
 	}
 	histPresent := 0
 	for _, ci := range []int{k.histLoCol, k.histHiCol, k.histWCol} {
@@ -241,24 +245,6 @@ func resolveDistColumns(schema *arrow.Schema) (k distClaim, reason string) {
 			distsql.ColHistLo, distsql.ColHistHi, distsql.ColHistW)
 	}
 	return k, ""
-}
-
-// distContractHint is the reject shown when required columns are absent — it
-// names the contract and a query shape that satisfies it.
-func distContractHint(k distClaim) string {
-	var missing []string
-	for _, m := range []struct {
-		col  int
-		name string
-	}{{k.seriesCol, distsql.ColSeries}, {k.nCol, distsql.ColN}, {k.psCol, distsql.ColPs}, {k.qsCol, distsql.ColQs}} {
-		if m.col < 0 {
-			missing = append(missing, "`"+m.name+"`")
-		}
-	}
-	return fmt.Sprintf("Distributions need %s columns (ADR-0161): one row per series, "+
-		"e.g. SELECT 'latency' AS series, count(x) AS n, [0.25,0.5,0.75] AS ps, quantilesTDigest(0.25,0.5,0.75)(x) AS qs FROM t "+
-		"— or let SELECT descriptiveStatistics(x) FROM t write them.",
-		strings.Join(missing, ", "))
 }
 
 func isFloatListType(dt arrow.DataType) bool {
@@ -363,7 +349,7 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	}
 	// One view is drawn at a time, so all four take the same box.
 	h := inst.plotHeight()
-	switch inst.view {
+	switch inst.drawnView() {
 	case 1:
 		inst.renderShift(w, h)
 	case 2:
@@ -373,6 +359,16 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	default:
 		inst.renderEcdf(w, h)
 	}
+}
+
+// drawnView is the chosen view, or the ECDF while the fold does not admit
+// that one. The choice itself is kept, so it is back with the next result
+// that admits it.
+func (inst *DistDriver) drawnView() (view int) {
+	if len(inst.series) > 0 && !distViewAvailability(len(inst.series), inst.sharedGrid, inst.haveHist)[inst.view].Available {
+		return 0
+	}
+	return inst.view
 }
 
 // plotHeight is the plot box's height: the preferred one, or the pane when the
@@ -394,12 +390,13 @@ func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 		name string
 		ok   bool
 	}{{"ECDF", true}, {"Shift", shiftOK}, {"Boxen", true}, {"Histogram", inst.haveHist}}
+	drawn := inst.drawnView()
 	for range c.HorizontalTop().KeepIter() {
 		for i, v := range views {
 			if !v.ok {
 				continue
 			}
-			sel := inst.view == i
+			sel := drawn == i
 			if c.Button(inst.ids.PrepareSeq(uint64(0xd150+i)), c.Atoms().Text(v.name).Keep()).
 				Selected(sel).FrameWhenInactive(false).Frame(true).SendResp().HasPrimaryClicked() {
 				// Through set_dist_options (ADR-0270 §SD6).
@@ -459,7 +456,8 @@ func (inst *DistDriver) renderEcdf(w float32, h float32) {
 
 // renderShift draws Δ(p) = Q_s(p) − Q_baseline(p) per non-baseline series,
 // with the conservative α/2+α/2 combined band (ADR-0161 §SD5) built by
-// inverting each series' DKW F-band through its grid oracle.
+// inverting each series' DKW F-band through its grid oracle. Where that band
+// has no bound the fill runs to the edge of the plot.
 func (inst *DistDriver) renderShift(w float32, h float32) {
 	base := &inst.series[inst.selected]
 	baseOracle, err := distsql.NewGridOracle(base.ps, base.qs, base.n)
@@ -482,17 +480,62 @@ func (inst *DistDriver) renderShift(w float32, h float32) {
 			eps := distsql.DkwEpsilon(s.n, distBandAlpha/2)
 			ps := s.ps
 			delta := make([]float64, len(ps))
-			lo := make([]float64, len(ps))
-			hi := make([]float64, len(ps))
-			for j, pv := range ps {
+			for j := range ps {
 				delta[j] = s.qs[j] - base.qs[j]
-				lo[j] = o.Quantile(pv-eps) - baseOracle.Quantile(pv+epsBase)
-				hi[j] = o.Quantile(pv+eps) - baseOracle.Quantile(pv-epsBase)
 			}
+			lo, hi := distShiftBand(ps, o, baseOracle, eps, epsBase)
 			label := fmt.Sprintf("%s (W1 %.4g)", s.label, distsql.Wasserstein1(ps, s.qs, base.qs))
+			// The missing bounds are NaN here, so the fill leaves their
+			// segments out and the axis fits the bounds there are.
 			p.ShadedBetween(label, ps, lo, hi)
+			p.Custom(label, func(d implot.DrawCtx) { drawOpenBand(d, ps, lo, hi) })
 			p.Line(label, ps, delta)
 		}
+	}
+}
+
+// distShiftBand is the band on Q_s(p) − Q_base(p) at each level of ps. A DKW
+// band holds the quantile at p between the sample's at p−eps and at p+eps. At
+// p−eps ≤ 0 or p+eps ≥ 1 the sample does not bound it at all, and past the ends
+// of the grid the bound is not known. Both are NaN here: the grid's end value
+// in their place would draw the band narrowest where it is open.
+func distShiftBand(ps []float64, s, base *distsql.GridOracle, eps, epsBase float64) (lo, hi []float64) {
+	first, last := ps[0], ps[len(ps)-1]
+	at := func(o *distsql.GridOracle, q float64) float64 {
+		if q < first || q > last {
+			return math.NaN()
+		}
+		return o.Quantile(q)
+	}
+	lo, hi = make([]float64, len(ps)), make([]float64, len(ps))
+	for j, p := range ps {
+		lo[j] = at(s, p-eps) - at(base, p+epsBase)
+		hi[j] = at(s, p+eps) - at(base, p-epsBase)
+	}
+	return
+}
+
+// drawOpenBand fills the segments of a band that lack a bound at either end,
+// up to the plot's edge on that side.
+func drawOpenBand(d implot.DrawCtx, xs, lo, hi []float64) {
+	fill := color.Hex((d.Color &^ 0xff) | distOpenBandAlpha)
+	edge := func(a, b float64, open float32) (ya, yb float32) {
+		if math.IsNaN(a) || math.IsNaN(b) {
+			return open, open
+		}
+		return d.T.PxY(a), d.T.PxY(b)
+	}
+	for j := 1; j < len(xs); j++ {
+		if !math.IsNaN(lo[j-1] + lo[j] + hi[j-1] + hi[j]) {
+			continue
+		}
+		x0, x1 := d.T.PxX(xs[j-1]), d.T.PxX(xs[j])
+		if x0 == x1 {
+			continue // less than a pixel's worth: the painter cannot fill it
+		}
+		l0, l1 := edge(lo[j-1], lo[j], d.AreaY+d.AreaH)
+		h0, h1 := edge(hi[j-1], hi[j], d.AreaY)
+		c.PaintPolygonFilled([]float32{x0, x1, x1, x0}, []float32{l0, l1, h1, h0}, fill).Send()
 	}
 }
 
@@ -663,9 +706,11 @@ func (inst *DistDriver) statusLine() string {
 		fmt.Fprintf(&b, " (nulls %s)", humanize.Comma(int64(totalNull)))
 	}
 	fmt.Fprintf(&b, " · estimator: %s", strings.Join(estimators, ", "))
-	fmt.Fprintf(&b, " · band: DKW %.0f%% preview", (1-distBandAlpha)*100)
-	if slices.Contains(estimators, "unlabelled") || !slices.Contains(estimators, "exact-hf7") {
-		b.WriteString(" (excludes sketch error)")
+	if band := inst.bandNote(); band != "" {
+		fmt.Fprintf(&b, " · band: %s", band)
+		if slices.ContainsFunc(estimators, func(e string) bool { return e != "exact-hf7" }) {
+			b.WriteString(" (excludes sketch error)")
+		}
 	}
 	if !inst.sharedGrid && len(inst.series) > 1 {
 		b.WriteString(" · grids differ across series")
@@ -675,6 +720,22 @@ func (inst *DistDriver) statusLine() string {
 			humanize.Comma(int64(inst.truncated)), distMaxSeries)
 	}
 	return b.String()
+}
+
+// bandNote says what the shading on the drawn view stands for; "" on a view
+// that has none.
+func (inst *DistDriver) bandNote() string {
+	level := (1 - distBandAlpha) * 100
+	switch inst.drawnView() {
+	case 0:
+		if len(inst.series) > distMaxBandsAll {
+			return fmt.Sprintf("DKW %.0f%% simultaneous, selected series only", level)
+		}
+		return fmt.Sprintf("DKW %.0f%% simultaneous, per series", level)
+	case 1:
+		return fmt.Sprintf("DKW %.0f%% simultaneous, per comparison, no bound where it runs to the edge", level)
+	}
+	return ""
 }
 
 func distSeriesColor(i int) color.Color {
@@ -689,6 +750,7 @@ func distSeriesFill(i int) color.Color {
 // renderDistTab is the dock-tab entry (spec.Render): frame plumbing around
 // the PanelI dispatch, mirroring the Kanban tab minus its lanes channel.
 func (inst *PlayApp) renderDistTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn(distPaneId)
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -697,20 +759,17 @@ func (inst *PlayApp) renderDistTab(rec arrow.RecordBatch, schema *arrow.Schema, 
 		inst.renderResultsFailed()
 		return
 	}
+	panel := distPanel{driver: inst.distDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query emitting the distribution contract (`series`, `n`, `ps`, `qs` — ADR-0161) to see distributions.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.distDriver.noteExecuted(executed)
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("dist"), rec: rec, schema: schema, sig: inst.frameSig},
 	}
-	reject := dispatchPanel(distPanel{driver: inst.distDriver}, inputs, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

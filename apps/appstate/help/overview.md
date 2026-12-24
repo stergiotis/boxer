@@ -9,74 +9,69 @@ title: App state
 
 # App state
 
-Apps keep state across restarts, and this window shows what each one
-keeps and lets you clear it. It reads one introspection table,
-`keelson('app_state')`, and writes nothing of its own: a **Delete** on an
-entry and a **Forget…** on an app are requests to the runtime's app-state
-service, which appends to the store.
+For someone who runs these apps and wants to know what one of them stored, or
+wants it to start fresh because it opens in a state that is of no use. You
+know the apps; you need not know how they store things. This window lists what
+each app keeps across restarts, and clears one entry or all of an app's.
 
-## Three kinds of durable state
+## Clear something
 
-Every entry is one of three kinds, all on one store:
+1. Select the app at the left. The page at the right says what it keeps.
+2. Choose **Clear entry…** for the one entry selected in the table, or
+   **Forget everything…** for all of them.
+3. The window asks first, and says what follows. **Clear entry**, or **Forget
+   5 entries**, does it; **Cancel** leaves everything as it is.
+
+Both commands are also in the **State** menu, with **Refresh**. The line at the
+foot of the window says what was cleared.
+
+An app that is open keeps what it has already read, and may store it again.
+Close its windows first to be sure.
+
+## What an app can keep
 
 | kind | what it is | example |
 | --- | --- | --- |
-| `persist` | a value an app stored under a key of its own | an editor's draft, a window's pane split |
-| `workingset` | a saved launch configuration under a name, written when a window closes | a tally session's mounts and query |
-| `column_width` | a table column width a person dragged, kept per app, tier and column | play's result grid |
+| value | something the app stored under a name of its own | an editor's draft |
+| saved window | what a window was working on when it was closed, for the next one to start from | a file tree's folders and its query |
+| column width | the width a table column was dragged to | a result table's |
 
-The table has one row per live entry whatever its kind: `kind`, `app_id`,
-`key` (the persist key, the workingset name, or the width's
-tier/scope/column key), `entity_id` (the store's own key), `payload_bytes`
-(0 for a width), `detail` (the kind's metadata: a workingset's launch kind
-and close reason, a width's points and font size), `written_at`, `run_id`
-and `instance_key`. Payloads are described, never shown: a value's bytes
-are the owning app's to read.
+The table gives an entry's name, its size and when it was stored last, and in a
+wide window what else the store says of it. The hover over the name has all of
+it: the key as stored, and the run and the window that wrote it. The content itself is the app's own and is not
+shown.
 
-## The window
+A column width is stored under a digest of its column, so the window cannot say
+which column it is. It says where the width applies: to one table, to every
+table with the same columns, or to the column in every table of the app.
 
-The **status row** has **Refresh** and the count: "N entries across M apps,
-read Ns ago". Under it, one badge shows the last error, how many requests
-are in flight, or the last verb's note; when there is nothing to report
-the row explains what a clear is.
+A click on a column's header sorts by it.
 
-The **app list** on the left groups the entries by app, in app order, with
-each app's entry count and total payload size. The app's short name is its
-import path's last segment; the full id is on hover. A click selects the
-app, and **Forget…** arms a forget for it.
+## Clearing is not erasing
 
-The **entries pane** on the right lists the selected app's entries: kind,
-key, size, detail, when written, and **Delete**. A delete names the entry
-as the table names it, and the note reads "cleared *kind* *key* of *app*".
+A clear appends a row that says the entry no longer applies. The app starts
+from its default, and the old rows stay in the store's history. Where data must
+be gone, this window is not the tool.
 
-## Clearing and forgetting
+If the store clears a part and refuses the rest, the line at the foot of the
+window says so with the store's reason, and the list shows what is left. It
+stays there until you dismiss it. A failure to read the store goes by itself
+with the next good read; until then the list shows what was read before.
 
-A clear appends a tombstone: the app starts from its defaults at its next
-open, and the trail keeps the old rows. It is a clear, not an erasure.
+## When nothing is listed
 
-**Forget…** needs a confirmation. Arming draws a banner that names the app
-and how many entries it had when armed — "Forget all N entries *app*
-keeps? It starts from its defaults at its next open." — with a button
-carrying the same count and a **Cancel**. Only that button clears; it
-clears every kind the app has and reports a per-kind count, "forgot
-*app*: persist ×2, column_width ×1". A forget attempts every kind and does
-not stop at the first failure, so the note says what happened per kind
-rather than one verdict. A refusal or a partial clear is shown as an error
-in the status row, "The delete was refused: *reason*.", and stays there
-until you dismiss it in the problem list the row opens. A read that fails
-shows there too and goes by itself with the next good read.
+Either no app has stored anything, or the program runs without a ClickHouse
+server. Without one it keeps such things in memory until it ends, and this
+window does not list them.
 
-Deleting and forgetting are the person's own clicks and are not on the
-operations catalog: they write the store outside the window, and no task
-has a reason to do it that the person cannot do faster at the window. An
-agent sees what is kept and asks; the **Operations** page says how.
+## Where it comes from
 
-## How the rows arrive
+The window reads the table `keelson('app_state')` every few seconds and after
+each request. The same rows can be read in the playground: `kind` is `persist`
+for a value, `workingset` for a saved window and `column_width` for a width.
+Clearing is a request to the runtime's state service, and only this window's
+person can make it. An agent working in the window can list what is stored and
+select an app, and has to ask for the rest; the **Operations** page has the
+details.
 
-A poller reads the table off the frame every three seconds and after every
-verb. A failed read keeps the rows you had and shows the error. Where the
-host minted no bus for the window, the status row says there is nothing to
-read through. The window asks for two grants: reading `keelson('app_state')`,
-which is remembered, and the app-state verbs, which are not — a remembered
-grant to clear every app's state is one that should not exist, so the
-broker asks each time the window opens.
+This window has not been tried with people who do not build these apps.

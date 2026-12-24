@@ -8,7 +8,10 @@ package store
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,4 +239,47 @@ func FuzzDecodeSnapshot(f *testing.F) {
 			tt.Fatal("encode not idempotent on accepted input")
 		}
 	})
+}
+
+// Two nodes whose patch hashes share their first 8 bytes, the part
+// PatchHash.String prints, keep their own edges through a snapshot.
+func TestSnapshot_NodesWithEqualShortHashesKeepTheirEdges(tt *testing.T) {
+	long := func(last byte) (h t.PatchHash) {
+		h[0], h[31] = 0xab, last
+		return
+	}
+	g := New()
+	prev := t.RootNodeID
+	for i := range byte(4) {
+		id := t.NodeID{Patch: long(i)}
+		if err := g.AddNode(id, []byte{'a' + i, '\n'}, id.Patch, []t.NodeID{prev}, nil); err != nil {
+			tt.Fatal(err)
+		}
+		prev = id
+	}
+	data, err := g.EncodeSnapshot()
+	if err != nil {
+		tt.Fatal(err)
+	}
+	back, err := DecodeSnapshot(data)
+	if err != nil {
+		tt.Fatal(err)
+	}
+	if got, want := string(back.Render()), "a\nb\nc\nd\n"; got != want {
+		tt.Fatalf("after the round trip: %q, want %q", got, want)
+	}
+}
+
+// A content length past the end of the snapshot is corruption, whatever its
+// size: it must not overflow the bounds check.
+func TestSnapshot_ContentLengthPastTheEnd(tt *testing.T) {
+	for _, n := range []uint64{1, math.MaxInt64 - 40, math.MaxInt64, math.MaxUint64} {
+		data := []byte(snapshotMagic)
+		data = append(data, 1)                          // one live node:
+		data = append(data, make([]byte, 33)...)        // the root,
+		data = binary.AppendUvarint(append(data, 1), n) // with content of n bytes
+		if _, err := DecodeSnapshot(data); !errors.Is(err, ErrBadSnapshot) {
+			tt.Errorf("length %d: err = %v, want ErrBadSnapshot", n, err)
+		}
+	}
 }

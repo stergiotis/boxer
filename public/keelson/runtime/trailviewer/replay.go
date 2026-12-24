@@ -22,6 +22,16 @@ type replay struct {
 	next time.Time
 }
 
+// bandMiss is a place on the band the person went to where the table holds no
+// row. The time row says so until a moment later, or until another row is
+// selected.
+type bandMiss struct {
+	at, until time.Time
+	selected  uint64
+}
+
+const bandMissFor = 4 * time.Second
+
 // replayDwell is how long playback shows each row.
 const replayDwell = 1500 * time.Millisecond
 
@@ -115,34 +125,42 @@ func (inst *App) tickReplay(now time.Time) {
 	inst.replay.next = now.Add(replayDwell)
 }
 
-// renderReplay is the row above the band: Prev row, Play or Pause, Next row
-// and the selected row's place among the held rows. Its keys land while
-// the row has focus, which Play gives it.
+const (
+	labelPrevRow = icons.PhCaretLeft + " Prev row"
+	labelNextRow = "Next row " + icons.PhCaretRight
+	labelPlay    = icons.PhPlay + " Play"
+	labelPause   = icons.PhPause + " Pause"
+)
+
+// renderReplay is the replay's part of the time row: Prev row, Play or Pause,
+// Next row and the selected row's place among the held rows. Its keys land
+// while the buttons have focus, which Play gives them.
 func (inst *App) renderReplay(now time.Time) {
-	rows := inst.cache.rows
-	_, canPrev := neighbourRow(rows, inst.selectionId(), inst.hasSelected, -1)
-	_, canNext := neighbourRow(rows, inst.selectionId(), inst.hasSelected, 1)
+	prev, play, next := inst.replayControls()
 	kf := c.Frame(inst.ids.PrepareStr("replay-keys")).CaptureKeys(uint64(replayKeys))
 	frameID := kf.Id()
 	for range kf.KeepIter() {
-		for range c.Horizontal().KeepIter() {
-			if inst.replayButton("replay-prev", icons.PhCaretLeft+" Prev row", "The row before the selected one, in time · Left", canPrev) {
-				inst.stepRow(-1)
-			}
-			play, tip := icons.PhPlay+" Play", fmt.Sprintf("Replay the window's rows in time order, one every %.1f s, stopping at the newest · Space", replayDwell.Seconds())
-			if inst.replay.playing {
-				play, tip = icons.PhPause+" Pause", "Pause the replay · Space"
-			}
-			if inst.replayButton("replay-play", play, tip, len(rows) > 0) {
-				inst.toggleReplay(now)
-				c.RequestFocus(frameID)
-			}
-			if inst.replayButton("replay-next", "Next row "+icons.PhCaretRight, "The row after the selected one, in time · Right", canNext) {
-				inst.stepRow(1)
-			}
-			if place, of := rowPlace(rows, inst.selectionId(), inst.hasSelected); place > 0 {
-				c.Label(fmt.Sprintf("row %d of %d, oldest first", place, of)).Send()
-			}
+		if inst.rowButton("replay-prev", prev.label, prev.tip, prev.why) {
+			inst.stepRow(-1)
+		}
+		if inst.rowButton("replay-play", play.label, play.tip, play.why) {
+			inst.toggleReplay(now)
+			c.RequestFocus(frameID)
+		}
+		if inst.rowButton("replay-next", next.label, next.tip, next.why) {
+			inst.stepRow(1)
+		}
+		place, of := rowPlace(inst.cache.rows, inst.selectionId(), inst.hasSelected)
+		text, tip := fmt.Sprintf("none of %d", of), "The selected row's place among the rows the table holds, oldest first"
+		if place > 0 {
+			text = fmt.Sprintf("row %d of %d", place, of)
+		}
+		if m := &inst.bandMiss; now.Before(m.until) && m.selected == inst.selectionId() {
+			text = "none held at " + inst.picker.format(m.at, "15:04")
+			tip = "The table holds no row at " + inst.picker.format(m.at, "2006-01-02 15:04 MST") + ". The band also counts the rows around the window."
+		}
+		for range c.HoverText(tip).KeepIter() {
+			c.Label(text).Send()
 		}
 	}
 	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(frameID)) {
@@ -155,15 +173,4 @@ func (inst *App) renderReplay(now time.Time) {
 			inst.stepRow(1)
 		}
 	}
-}
-
-// replayButton is one control of the replay row, disabled in place when it
-// does not apply so the row does not move under the reader.
-func (inst *App) replayButton(key, label, tip string, enabled bool) (clicked bool) {
-	for range c.HoverText(tip).KeepIter() {
-		for range c.EnabledUi(enabled).KeepIter() {
-			clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).SendResp().HasPrimaryClicked()
-		}
-	}
-	return clicked && enabled
 }

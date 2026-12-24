@@ -26,7 +26,7 @@ are turned a quarter, the longer ones cut to the depth the band may take.
 {"do":"capture","text":"implot-tick-labels-slanted","sidecars":["svg","tree"]}
 
 {"do":"note","text":"--- the quarter turn, below the window's fold ---"}
-{"do":"hover","x":40,"y":500,"comment":"the gallery scrolls under the pointer; its left margin is no plot, so a scroll there does not zoom one"}
+{"do":"hover","x":40,"y":523,"comment":"the gallery scrolls under the pointer; its left margin is no plot, so a scroll there does not zoom one"}
 {"do":"scroll","x":0,"y":-300,"settleMs":600}
 {"do":"capture","text":"implot-tick-labels-quarter","sidecars":["svg"]}
 ```

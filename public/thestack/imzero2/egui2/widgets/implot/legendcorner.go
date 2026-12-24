@@ -162,8 +162,22 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 			}
 			qx, qy, have = px, py, true
 		}
+	case kindDensity:
+		stride := max(n/4096, 1)
+		for i := 0; i < n; i += stride {
+			if !tr.validPoint(s.xs[i], s.ys[i]) {
+				continue
+			}
+			px, py := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
+			if isFinite32(px) && isFinite32(py) {
+				hit(px, py, px, py)
+			}
+		}
 	case kindScatter, kindStems, kindErrV, kindErrH, kindText:
 		for i := range n {
+			if !tr.validPoint(s.xs[i], s.ys[i]) {
+				continue
+			}
 			px, py := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
 			if isFinite32(px) && isFinite32(py) {
 				hit(px, py, px, py)
@@ -172,12 +186,12 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 	case kindBars, kindBarsH:
 		half := s.width / 2
 		for i := range n {
-			if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+			if !tr.validPoint(s.xs[i], s.ys[i]) {
 				continue
 			}
 			ref := s.yref
 			if s.refs != nil {
-				if i >= len(s.refs) || math.IsNaN(s.refs[i]) {
+				if i >= len(s.refs) || !isFinite(s.refs[i]) {
 					continue
 				}
 				ref = s.refs[i]

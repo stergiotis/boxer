@@ -26,9 +26,9 @@ sixth keeps its label.
 {"do":"click","contains":"implot M3"}
 {"do":"wait","valueContains":"Last range gesture","settleMs":800}
 {"do":"note","text":"the log plot is below the edge: scroll with the pointer beside the plots"}
-{"do":"hover","x":800,"y":500}
+{"do":"hover","x":800,"y":523}
 {"do":"scroll","x":0,"y":-2000,"settleMs":600}
-{"do":"hover","x":400,"y":500}
+{"do":"hover","x":400,"y":523}
 {"do":"capture","text":"implot-log-axes-decades"}
 {"do":"scroll","x":0,"y":400,"settleMs":120}
 {"do":"capture","text":"implot-log-axes-in-1"}

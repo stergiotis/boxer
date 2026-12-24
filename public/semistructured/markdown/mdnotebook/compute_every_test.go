@@ -116,3 +116,43 @@ func TestComputeEveryCancelledIsNotAFailureOfRecords(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, mdnotebook.Failures(err))
 }
+
+// A group that fails takes no other with it, and each statement is rewritten
+// once however many groups carry it.
+func TestComputeGroupsLandEachOnItsOwn(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("```sql\nSELECT a FROM src\n```\n\n^one\n\n```sql\nSELECT a FROM one\n```\n\n^two\n\n```sql\nSELECT nope FROM src\n```\n\n^bad\n\n```sql\nSELECT b FROM src\n```\n\n^last\n"))
+	require.NoError(t, err)
+	groups := mdnotebook.ReadsOf(nb, nil).Groups()
+	require.Equal(t, [][]string{{"one", "two"}, {"bad"}, {"last"}}, groups)
+	var mu sync.Mutex
+	rewrites := make(map[string]int)
+	rewrite := func(_ context.Context, statement string) (string, []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		rewrites[statement]++
+		return statement, nil
+	}
+	var asked []string
+	got := make(map[string]mdnotebook.GroupResult)
+	mdnotebook.ComputeGroups(context.Background(), nb, groups, everyServer(t, &asked), mdnotebook.ComputeOptions{Parallel: 2, Rewrite: rewrite}, func(r mdnotebook.GroupResult) {
+		got[r.Group[0]] = r
+	})
+	require.Len(t, got, 3)
+	require.NoError(t, got["one"].Err)
+	assert.Len(t, got["one"].Records, 2)
+	assert.Len(t, got["one"].Sent, 2)
+	require.NoError(t, got["last"].Err)
+	assert.Len(t, got["last"].Records, 1)
+	failed := mdnotebook.Failures(got["bad"].Err)
+	require.Len(t, failed, 1)
+	assert.Equal(t, "bad", failed[0].Record)
+	assert.Len(t, rewrites, 4)
+	for statement, n := range rewrites {
+		assert.Equal(t, 1, n, statement)
+	}
+	for _, r := range got {
+		for _, rec := range r.Records {
+			rec.Release()
+		}
+	}
+}

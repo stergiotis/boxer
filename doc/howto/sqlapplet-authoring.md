@@ -22,7 +22,8 @@ applet book.
 Caveats up front. A slug is a durably public name the moment it ships —
 renaming one is a deprecation event. Applets saved at runtime live in the
 runtime persist facility and are only as durable as its backend (a box
-running the in-memory fallback — `persist:mem` in the status bar — forgets
+running the in-memory fallback — "App state: in memory only" in the
+desktop's *System* menu — forgets
 them at restart). The security class that gates auto-run is derived by
 static analysis of the SQL text and reaches no further than the text shows
 (ADR-0132 §SD5).
@@ -133,7 +134,7 @@ author.
    reads `keelson('…')` tables, switch the endpoint to *Keelson
    introspection* first (Endpoint ▸) — the saved document records the
    endpoint you authored against.
-2. Open **Save applet** in the top bar, fill slug, title, and optionally an
+2. Choose **Query ▸ Save as applet…**, fill slug, title, and optionally an
    icon, and press Save. The store service validates exactly as the
    committed corpus gate does; a refusal names its reason (unparseable
    buffer, slug collision with a committed applet, malformed slug, a

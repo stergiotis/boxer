@@ -87,6 +87,19 @@ type Options struct {
 	// strip's own gestures, and Escape while one is in progress, stay. A
 	// row with no part left is not drawn.
 	Hide PartE
+	// Controls, when set, draws the host's own controls at the start of the
+	// row under the strip, before the time field. It is for a host that hides
+	// the transport because what a person steps through is not a step: a
+	// trail's rows, several to a bucket. It runs inside a wrapping row, under
+	// the strip's id scope. The compact form does not draw it.
+	Controls func()
+	// Unplaced says nothing stands at the position, for a host whose
+	// playhead is something a person picks and has not: the playhead and its
+	// time are left out, except while it is being dragged, and the time field
+	// is empty. The gestures work as before and move [Transport.Pos]; the
+	// host sets this anew each frame. A clock time typed then is on the last
+	// step's day.
+	Unplaced bool
 }
 
 // PartE names the controls around the strip, one bit each, for
@@ -252,6 +265,9 @@ type Scrubber struct {
 	// markSpans are the x extents of the marks' words drawn this frame, in
 	// pairs, which the now label stands out of the way of.
 	markSpans []float32
+	// contextSpan and nowSpan are the same for the calendar context and the
+	// now label with its line; left of the strip while they are not drawn.
+	contextSpan, nowSpan [2]float32
 }
 
 // New makes a scrubber. Every id it derives is scoped under scopeKey on ids,
@@ -298,6 +314,11 @@ func (inst *Scrubber) RenderFillWidth(steps []Step, fallbackW float32) (ev Event
 	return inst.Render(w, steps)
 }
 
+// placed says whether the playhead is drawn (Options.Unplaced).
+func (inst *Scrubber) placed() bool {
+	return !inst.Opts.Unplaced || inst.drag == dragPlayhead
+}
+
 // Render draws the transport row and, below it, the strip w pixels wide, and
 // advances playback by the time since the previous call.
 func (inst *Scrubber) Render(w float32, steps []Step) (ev Events) {
@@ -322,7 +343,7 @@ func (inst *Scrubber) Render(w float32, steps []Step) (ev Events) {
 				moved = inst.renderTransportRow(steps)
 			}
 			ev = inst.keyed(func() Events { return inst.strip(w, inst.height(), steps, false) })
-			if inst.shows(PartTimeField | PartReadout) {
+			if inst.Opts.Controls != nil || inst.shows(PartTimeField|PartReadout) {
 				typed = inst.renderReadoutRow(steps)
 			}
 			ev.Moved = ev.Moved || moved || typed

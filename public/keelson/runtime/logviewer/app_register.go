@@ -2,11 +2,11 @@ package logviewer
 
 import (
 	"embed"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 )
 
 //go:embed help
@@ -19,8 +19,8 @@ var manifest = runtimeapp.Manifest{
 	Id:       "github.com/stergiotis/boxer/public/keelson/runtime/logviewer",
 	Version:  "0.1.0",
 	Display:  "Log viewer",
-	Title:    "Log Viewer",
-	Summary:  "Read this run's log lines, filtered by level and app",
+	Title:    "Log viewer",
+	Summary:  "Read what the program and its apps logged, and find the line that explains a fault",
 	Icon:     icons.PhScroll,
 	Topics:   []runtimeapp.TopicT{runtimeapp.TopicRuntime, runtimeapp.TopicObservability},
 	Keywords: []string{"log", "logs", "zerolog", "trace", "level"},

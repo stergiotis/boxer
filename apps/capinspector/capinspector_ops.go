@@ -11,7 +11,7 @@ import (
 // are keelson('client_caps') and the audit rows keelson('app_audit'), so
 // the catalog carries only what no table does: the window's selection, the
 // selected cap's static spec with its effective backend, and the
-// in-process activity counters the sparkline strip draws from.
+// in-process request counters, of which the page shows its own.
 
 const (
 	resSelection = "selection"
@@ -25,12 +25,26 @@ const (
 // drew them.
 type opsSnap struct {
 	selected CapId
+	caps     []CapChoice
 	activity []CapActivity
 }
 
 func (inst *App) opsSnapshot() (sn opsSnap) {
 	sn.selected = inst.selectedCap
+	inst.uses.refresh(app.DefaultRegistry)
 	caps := allCapIdsOrdered()
+	sn.caps = make([]CapChoice, 0, len(caps))
+	for _, g := range groups() {
+		for _, capId := range g.Caps {
+			spec := Registry[capId]
+			state, _, _ := standing(spec)
+			ch := CapChoice{Cap: capId, Display: spec.Display, Group: g.Title, Purpose: spec.Purpose, State: state, Apps: -1}
+			if spec.Everyone == "" {
+				ch.Apps = countApps(inst.uses.of[capId])
+			}
+			sn.caps = append(sn.caps, ch)
+		}
+	}
 	sn.activity = make([]CapActivity, 0, len(caps))
 	for _, capId := range caps {
 		spark := Tally.Snapshot(capId)
@@ -42,29 +56,33 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	return
 }
 
-// CapChoice is one entry of the picker.
+// CapChoice is one entry of the list.
 type CapChoice struct {
 	Cap     string `desc:"the capability id select_cap takes"`
-	Display string `desc:"the label the picker shows"`
+	Display string `desc:"its name in the list"`
+	Group   string `desc:"the heading it stands under"`
+	Purpose string `desc:"what it is for, in a sentence"`
+	State   string `desc:"how it stands in this session, as the window says it"`
+	Apps    int    `desc:"how many registered apps can ask for it; -1 when every app has it without asking"`
 }
 
 // Backend is one implementation of the selected capability.
 type Backend struct {
 	Id        string `desc:"the backend id"`
-	Display   string `desc:"the label the schematic shows"`
+	Display   string `desc:"its name in the diagram"`
 	Effective bool   `desc:"the runtime selected this one at boot"`
 }
 
-// View is get_view's result: the picker, and the selected cap's page.
+// View is get_view's result: the list, and the selected cap's page.
 type View struct {
-	Selected      string      `desc:"the selected capability id; empty shows the picker alone"`
+	Selected      string      `desc:"the selected capability id; empty shows the list alone"`
 	Display       string      `desc:"the selected cap's label"`
-	SubjectFamily string      `desc:"the subject pattern the cap serves, or what stands in for one"`
+	SubjectFamily string      `desc:"the subject patterns the cap answers on; empty when it is not reached by a subject"`
 	Backend       string      `desc:"the package and types that implement the cap"`
 	Backends      []Backend   `desc:"the shipped implementations; one is effective unless the cap is degraded"`
 	Degraded      bool        `desc:"no backend was recorded as effective: the cap's service is unbound"`
 	SchemaTable   string      `desc:"database.table the backend persists into; empty when it owns none"`
-	Caps          []CapChoice `desc:"every capability the picker offers, in picker order"`
+	Caps          []CapChoice `desc:"every capability, in the order of the list"`
 }
 
 // GetActivityArgs narrows the activity read to one cap.
@@ -72,7 +90,7 @@ type GetActivityArgs struct {
 	Cap string `json:",omitzero" desc:"a capability id; empty returns every cap"`
 }
 
-// CapActivity is one cap's audit activity as the strip draws it.
+// CapActivity is one cap's audit activity.
 type CapActivity struct {
 	Cap           string   `desc:"the capability id"`
 	Count         uint64   `desc:"audit records since the process started; for bus, every record"`
@@ -89,7 +107,7 @@ type GetActivityResult struct {
 
 // SelectCapArgs selects the cap the page shows.
 type SelectCapArgs struct {
-	Cap string `json:",omitzero" desc:"a capability id from get_view's caps; empty shows the picker alone"`
+	Cap string `json:",omitzero" desc:"a capability id from get_view's caps; empty shows the list alone"`
 }
 
 func capIdList() (s string) {
@@ -109,7 +127,7 @@ func refuseUnknownCap(capId string) (err error) {
 var ops = func() (s *appops.Set[*App, opsSnap]) {
 	s = appops.NewSet((*App).opsSnapshot)
 
-	s.Resource(resSelection, "the capability the page shows; empty for the picker alone",
+	s.Resource(resSelection, "the capability the page shows; empty for the list alone",
 		func(inst *App) any { return inst.selectedCap })
 	s.Restorable(resSelection, func(inst *App, v any) bool {
 		capId, ok := v.(CapId)
@@ -121,14 +139,12 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	})
 
 	appops.Query(s, app.OperationSpec{Name: opGetView, Version: 1,
-		Summary: "read the picker and the selected capability's page: subject family, backends, the effective one, its table; " +
+		Summary: "read every capability with its state and how many apps can ask for it, and the selected one's page: subject family, backends, the effective one, its table; " +
 			"the declared subjects per app are keelson('client_caps')",
 		Agents: true, Fork: app.OperationForkReadShared},
 		func(sn opsSnap, _ appops.None) (out View, err error) {
 			out.Selected = sn.selected
-			for _, capId := range allCapIdsOrdered() {
-				out.Caps = append(out.Caps, CapChoice{Cap: capId, Display: Registry[capId].Display})
-			}
+			out.Caps = sn.caps
 			spec, ok := Registry[sn.selected]
 			if !ok {
 				return
@@ -162,9 +178,9 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 		})
 
 	appops.Command(s, app.OperationSpec{Name: opSelectCap, Version: 1,
-		Summary: "select the capability the page shows; an empty id shows the picker alone",
+		Summary: "select the capability the page shows; an empty id shows the list alone",
 		Effect:  app.OperationEffectView, Writes: []string{resSelection}, Agents: true,
-		Gesture: "the picker", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the list at the left, or a card of the diagram on the Wiring tab", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SelectCapArgs) (out appops.None, err error) {
 			if err = refuseUnknownCap(in.Cap); err != nil {
 				return

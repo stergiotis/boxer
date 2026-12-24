@@ -147,20 +147,11 @@ func resolveRiskMatrixColumns(schema *arrow.Schema) (k riskMatrixClaim, reason s
 		nameCol: fieldIndexByLabel(schema, riskNameCol),
 		selRow:  -1,
 	}
-	var missing []string
-	if k.idCol < 0 {
-		missing = append(missing, "`"+riskIdCol+"`")
-	}
 	for i, name := range riskResidualCols {
 		k.residual[i] = fieldIndexByLabel(schema, name)
-		if k.residual[i] < 0 {
-			missing = append(missing, "`"+name+"`")
-		}
 	}
-	if len(missing) > 0 {
-		return k, "The risk matrix needs " + strings.Join(missing, ", ") + ". Name them in the query — " +
-			"one row per risk: SELECT ref AS id, title AS name, p_low AS p_lo, p_high AS p_hi, loss_low AS impact_lo, loss_high AS impact_hi FROM register — " +
-			"with likelihood per year and impact as ranges; inherent_p_lo, inherent_p_hi, inherent_impact_lo and inherent_impact_hi add the rating before controls."
+	if reason = riskMatrixFormat.reject(chMain, schema); reason != "" {
+		return k, reason
 	}
 	var inhMissing []string
 	present := 0
@@ -359,6 +350,7 @@ func (inst *RiskMatrixDriver) paneStatus() (line string, reject string) {
 // observer with the Kanban tab's guards, plus the executed timestamp handed to
 // the driver as its fold-cache key.
 func (inst *PlayApp) renderRiskMatrixTab(rec arrow.RecordBatch, schema *arrow.Schema, loading bool, err error, executed time.Time) {
+	inst.renderGuideReturn("riskmatrix")
 	if loading && rec == nil {
 		inst.renderResultsLoading()
 		return
@@ -367,19 +359,17 @@ func (inst *PlayApp) renderRiskMatrixTab(rec arrow.RecordBatch, schema *arrow.Sc
 		inst.renderResultsFailed()
 		return
 	}
+	panel := riskMatrixPanel{driver: inst.riskMatrixDriver}
 	if rec == nil {
-		for rt := range c.RichTextLabel("Run a query naming `id`, `p_lo`, `p_hi`, `impact_lo` and `impact_hi` columns to see a risk matrix.") {
-			rt.Small().Weak()
-		}
+		inst.renderPaneReject(panel, "", nil, nil)
 		return
 	}
+
 	inst.riskMatrixDriver.noteExecuted(executed)
-	reject := dispatchPanel(riskMatrixPanel{driver: inst.riskMatrixDriver}, map[ChannelID]channelInput{
+	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("riskmatrix"), rec: rec, schema: schema, sig: inst.frameSig},
-	}, inst.sigEmit)
-	if reject != "" {
-		for rt := range c.RichTextLabel(reject) {
-			rt.Small().Weak()
-		}
+	}
+	if reject := dispatchPanel(panel, inputs, inst.sigEmit); reject != "" {
+		inst.renderPaneReject(panel, reject, inputs, schema)
 	}
 }

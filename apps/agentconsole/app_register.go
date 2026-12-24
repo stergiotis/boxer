@@ -16,6 +16,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/config/env"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
@@ -46,8 +47,8 @@ var manifest = app.Manifest{
 	Caps: append(agent.ClientCaps("agentconsole: call operations by hand"),
 		windowopen.OpenCap("agentconsole: open a window to work in")),
 	SurfaceHints: app.SurfaceHints{
-		PreferredWidth:  640,
-		PreferredHeight: 560,
+		PreferredWidth:  styletokens.SurfaceApp.W,
+		PreferredHeight: styletokens.SurfaceApp.H,
 	},
 }
 

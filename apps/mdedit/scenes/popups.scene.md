@@ -45,7 +45,7 @@ slash menu. The source pane at the end shows every popup's splice.
 {"do":"key","text":"ArrowLeft","modifiers":4,"settleMs":100}
 {"do":"key","text":"ArrowLeft","modifiers":4,"settleMs":100}
 {"do":"key","text":"ArrowLeft","modifiers":4,"settleMs":500,"comment":"Shift+← four times selects the word"}
-{"do":"wait","name":"B","role":"button","settleMs":400,"comment":"the bubble toolbar over the selection"}
+{"do":"wait","name":"B","role":"button","settleMs":400,"comment":"the bubble toolbar over the selection; the window is too narrow for the bar's own B"}
 {"do":"capture","text":"popups-bubble"}
 {"do":"click","name":"B","role":"button","settleMs":600}
 {"do":"wait","role":"multiline_text_input","value":"Some words with a **link** in it.","settleMs":400}

@@ -44,4 +44,10 @@ the value rather than reading it at once.
 {"do":"key","text":"Tab","modifiers":4,"settleMs":400,"comment":"Shift+Tab takes it back"}
 {"do":"wait","role":"multiline_text_input","value":"# Title\n\n- one\n- two\n**para**\n- x","settleMs":200}
 {"do":"capture","text":"source-keys","comment":"the formatted source pane: heading scaled, prose proportional, the list continued and wrapped by the keyboard"}
+{"do":"key","text":"Enter","settleMs":400}
+{"do":"key","text":"Enter","settleMs":400,"comment":"out of the list again"}
+{"do":"type","role":"multiline_text_input","text":"z","settleMs":300}
+{"do":"key","text":"Tab","settleMs":400,"comment":"on any other line Tab inserts a tab"}
+{"do":"key","text":"B","modifiers":18,"settleMs":400,"comment":"and the pane keeps the keyboard: the next chord still lands"}
+{"do":"wait","role":"multiline_text_input","value":"# Title\n\n- one\n- two\n**para**\n- x\nz\t**bold**","settleMs":200}
 ```

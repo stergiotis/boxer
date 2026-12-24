@@ -57,9 +57,11 @@ func RenderChip(in Input) (res Result) {
 	for range c.IdScope(in.Ids.PrepareStr(in.scopeKey())) {
 		for range c.Horizontal().KeepIter() {
 			in.toggle(severityLabel(worst.Severity), worst.Severity, "Show every problem of this window")
-			c.Label(worst.Message).Truncate().Send()
 			// A named control opens the list too, so a scene, an agent and a
-			// keyboard reach it: the badge is a label to them.
+			// keyboard reach it: the badge is a label to them. It stands
+			// before the message, which is cut to the room that is left: a
+			// cut label takes all of it, and a control after one is laid out
+			// past the pane's edge and widens what the pane reports.
 			more := "Details"
 			if n := len(in.Problems.Entries) - 1; n > 0 {
 				more = "And " + strconv.Itoa(n) + " more"
@@ -69,7 +71,9 @@ func RenderChip(in Input) (res Result) {
 			}
 			if in.Note != "" && in.NoteAt.After(in.Problems.Newest()) {
 				// What the person did since the last record still reads.
-				c.LabelAtoms(c.Atoms().BeginRichText("· " + in.Note).Weak().End().Keep()).Truncate().Send()
+				c.LabelAtoms(c.Atoms().Text(worst.Message).BeginRichText(" · " + in.Note).Weak().End().Keep()).Truncate().Send()
+			} else {
+				c.Label(worst.Message).Truncate().Send()
 			}
 		}
 		res = in.popup()

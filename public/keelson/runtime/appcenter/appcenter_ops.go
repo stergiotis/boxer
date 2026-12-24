@@ -91,7 +91,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 	snap := inst.snapshot()
 	sn.reads = snap.reads
 	sn.registered = len(snap.global.apps.cols.Id)
-	sn.listed = len(matchingApps(&snap.global.apps.cols, inst.filter))
+	sn.listed = len(inst.listedApps(&snap))
 	sn.pageRead, sn.pageFor = snap.page.read, snap.page.appId
 	sn.running, sn.runningAt = snap.running.view, snap.running.read
 	sn.cpu, sn.cpuState = inst.cpu.last, inst.cpu.job.Snapshot()
@@ -102,9 +102,9 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 type View struct {
 	View          string    `desc:"the tab shown: running, every open window, or apps, the app list and an app's page"`
 	Selected      string    `desc:"the app whose page the apps tab shows; empty shows the list alone"`
-	Filter        string    `desc:"the list's filter: a case-insensitive substring of an app's id, name or summary"`
+	Filter        string    `desc:"the list's filter: regular expressions separated by spaces, each found in an app's id, name or summary, case ignored"`
 	Listed        int       `desc:"apps the list shows under the filter"`
-	RunningFilter string    `desc:"the running tab's filter: a case-insensitive substring of a window's app id, app name, title or task titles"`
+	RunningFilter string    `desc:"the running tab's filter: regular expressions separated by spaces, each found in a window's app id, app name, title or task titles, case ignored"`
 	Registered    int       `desc:"apps the window read from keelson('apps'); 0 before the first read"`
 	Reads         bool      `desc:"the window has a bus to read the introspection tables through"`
 	PageReadAt    time.Time `desc:"when the open page's tables were last read; zero while unread"`
@@ -177,12 +177,12 @@ type MeasureCpuArgs struct {
 
 // SetRunningFilterArgs sets the running tab's filter.
 type SetRunningFilterArgs struct {
-	Text string `json:",omitzero" desc:"a case-insensitive substring of a window's app id, app name, title or one of its tasks' titles; a task no open window owns matches on its title, kind or owner; empty shows every window"`
+	Text string `json:",omitzero" desc:"regular expressions separated by spaces, each found in a window's app id, app name, title or one of its tasks' titles, case ignored; 'paused' finds the paused windows; a service matches on its id, state, starter or what needs it, and a task no open window owns on its title, kind or owner; empty shows everything"`
 }
 
 // SetFilterArgs sets the list's filter.
 type SetFilterArgs struct {
-	Text string `json:",omitzero" desc:"a case-insensitive substring of an app's id, name or summary; empty lists every app"`
+	Text string `json:",omitzero" desc:"regular expressions separated by spaces, each found in an app's id, name or summary, case ignored; empty lists every app"`
 }
 
 var ops = func() (s *appops.Set[*App, opsSnap]) {

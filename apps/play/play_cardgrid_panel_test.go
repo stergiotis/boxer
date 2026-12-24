@@ -135,8 +135,8 @@ func TestCardgridAcceptContract(t *testing.T) {
 		schema *arrow.Schema
 		want   string
 	}{
-		{"no schema", nil, "need a `card_title` or a `card_hero`"},
-		{"neither required slot", cardgridSchema(strField("card_subtitle"), strField("x")), "need a `card_title` or a `card_hero`"},
+		{"no schema", nil, "Run a query"},
+		{"neither required slot", cardgridSchema(strField("card_subtitle"), strField("x")), "a column `card_title`; or `card_hero` for"},
 		{"a typo is not a fact", cardgridSchema(strField("card_title"), strField("card_titel")), "`card_titel` is not a card slot"},
 		{"a slot claimed twice", cardgridSchema(strField("card_title"), strField("card_title@text/plain")), "two columns claim `card_title`"},
 		{"a gloss for an unglossed slot", cardgridSchema(strField("card_title"), strField("card_tone"), strField("card_tone_gloss")), "does not render through one"},

@@ -23,7 +23,7 @@ carry one unit.
 {"do":"wait","contains":"spectrumdisplay","role":"button","settleMs":400}
 {"do":"click","contains":"spectrumdisplay","role":"button","settleMs":1500}
 {"do":"note","text":"the lower axes are below the edge: scroll with the pointer beside the display"}
-{"do":"hover","x":899,"y":300}
+{"do":"hover","x":899,"y":323}
 {"do":"capture","text":"spectrumdisplay-axes-top"}
 {"do":"scroll","x":0,"y":-2000,"settleMs":600}
 {"do":"capture","text":"spectrumdisplay-axes"}

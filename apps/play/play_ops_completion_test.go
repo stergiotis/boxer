@@ -74,13 +74,27 @@ func TestCompleteSqlAnswersAtAnOffsetAndNeverProbes(t *testing.T) {
 	assert.Equal(t, "LW_COMPONENT", out.Callee)
 	assert.Equal(t, int32(1), out.Argument)
 	assert.Equal(t, "Sys", out.Typed)
-	assert.Equal(t, "prefix", out.Match)
+	assert.Equal(t, "partial", out.Match)
 	texts := make([]string, 0, len(out.Candidates))
 	for _, c := range out.Candidates {
 		texts = append(texts, c.Text)
 	}
 	assert.Contains(t, texts, "SysMem")
 	assert.Empty(t, out.NotReady)
+
+	// Letters out of order and in another case still reach the name, and the
+	// range to replace is the whole token.
+	loose := queryOp[CompleteResult](t, h, opCompleteSql, CompleteArgs{Sql: "SELECT LW_COMPONENT('sm"})
+	require.NotEmpty(t, loose.Candidates)
+	assert.Equal(t, "SysMem", loose.Candidates[0].Text)
+	assert.Equal(t, CompleteRange{Start: int32(len("SELECT LW_COMPONENT('")), Stop: int32(len("SELECT LW_COMPONENT('sm"))}, loose.Replace)
+
+	// Where an operand has ended, keywords are the answer.
+	kw := queryOp[CompleteResult](t, h, opCompleteSql, CompleteArgs{Sql: "SELECT a FROM t wh"})
+	assert.True(t, kw.Keywords)
+	require.NotEmpty(t, kw.Candidates)
+	assert.Equal(t, "WHERE", kw.Candidates[0].Text)
+	assert.Equal(t, "keyword", kw.Candidates[0].Kind)
 
 	sql := "SELECT LW_COMPONENT('SysMem') AS m FROM t"
 	off := int32(len("SELECT LW_COMPONENT('SysMem"))

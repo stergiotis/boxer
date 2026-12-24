@@ -28,7 +28,7 @@ func treemapTestDriver(t *testing.T, cols ...icicleTestCol) *treemapDriver {
 	rec := icicleTestRec(t, cols...)
 	defer rec.Release()
 
-	cl, reason := resolveHierarchy(rec.Schema(), treemapForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 
 	inst := &treemapDriver{}
@@ -647,7 +647,7 @@ func TestTreemapNewTreeKeepsAPinItStillHas(t *testing.T) {
 		icicleTestCol{name: "value", num: []float64{1, 2}},
 	)
 	defer rec.Release()
-	cl, reason := resolveHierarchy(rec.Schema(), treemapForm)
+	cl, reason := resolveHierarchy(rec.Schema(), &treemapFormat)
 	require.Empty(t, reason)
 
 	inst := &treemapDriver{}

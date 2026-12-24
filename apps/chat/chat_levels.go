@@ -145,5 +145,5 @@ func levelMark(l attention.LevelE) string {
 
 // levelTip is what the mark means, for its hover.
 func levelTip(l attention.LevelE) string {
-	return "Level: " + l.String() + ". How loud a step is comes from the host's table of levels: routine steps fold, a message stands out, your turn waits on you."
+	return "Level: " + l.String() + ". How prominent a step is comes from the host's table of levels: routine steps fold, a message stands out, your turn waits on you."
 }

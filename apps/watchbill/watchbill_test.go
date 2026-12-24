@@ -129,15 +129,15 @@ func TestListFilterRetryAndCancel(t *testing.T) {
 	assert.Len(t, f.a.visibleJobs(s.jobs), 2)
 	f.a.filters.kind = ""
 
-	f.a.toggleState(watchbillstore.StateRunning)
+	f.a.setFilters([]string{watchbillstore.StateRunning}, "")
 	s = f.eventuallyListed(t, 1)
 	assert.Equal(t, running.ID, s.jobs[0].ID)
-	f.a.toggleState(watchbillstore.StateRunning)
+	f.a.setFilters(nil, "")
 	f.eventuallyListed(t, 3)
 
 	f.a.select_(failed.ID)
 	f.a.retry(failed.ID)
-	require.Eventually(t, func() bool { return f.a.snapshot().lastNote == "retried "+short(failed.ID) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return f.a.snapshot().lastNote == "Put back in the queue: "+f.a.named(failed.ID) }, 2*time.Second, 10*time.Millisecond)
 	f.eventuallyState(t, failed.ID, watchbillstore.StateDiscarded)
 	evs := f.store.Events(failed.ID)
 	require.GreaterOrEqual(t, len(evs), 3)
@@ -146,7 +146,7 @@ func TestListFilterRetryAndCancel(t *testing.T) {
 	f.a.cancel(running.ID)
 	f.eventuallyState(t, running.ID, watchbillstore.StateCancelled)
 	f.a.cancel(running.ID)
-	require.Eventually(t, func() bool { return f.a.snapshot().lastNote == "cancel did not apply to "+short(running.ID) }, 2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return f.a.snapshot().lastNote == "Cancel did not apply to "+f.a.named(running.ID) }, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestLaunchConfigSelectsAndFilters(t *testing.T) {
@@ -266,15 +266,15 @@ func TestSortJobs(t *testing.T) {
 		return
 	}
 	assert.Equal(t, []string{"b", "a", "c"}, ids(), "no sort keeps the listed order")
-	s.Clicked(0)
+	s.Clicked(7)
 	assert.Equal(t, []string{"a", "b", "c"}, ids())
-	assert.Equal(t, " ▲", s.Glyph(0))
-	s.Clicked(0)
+	assert.Equal(t, " ▲", s.Glyph(7))
+	s.Clicked(7)
 	assert.Equal(t, []string{"c", "b", "a"}, ids())
-	assert.Equal(t, " ▼", s.Glyph(0))
-	s.Clicked(0)
+	assert.Equal(t, " ▼", s.Glyph(7))
+	s.Clicked(7)
 	assert.False(t, s.Active)
-	s.Clicked(5)
+	s.Clicked(4)
 	assert.Equal(t, []string{"a", "b", "c"}, ids(), "numeric ascending, stable among equals")
 	s.Clicked(1)
 	assert.Equal(t, []string{"b", "c", "a"}, ids(), "another column starts ascending")
@@ -291,11 +291,11 @@ func TestListRecord(t *testing.T) {
 	assert.NotSame(t, rec, inst.listRecord(jobsRecKey{refreshed: at, kind: "x", n: 1}, jobs), "a filter rebuilds it")
 	defer inst.listRec.Release()
 
-	cols := jobGridColumns(jobs)
-	attempt := cols[5].Cell(0)
+	cols := jobGridColumns(jobs, at)
+	attempt := cols[4].Cell(0)
 	assert.Equal(t, "1/3", attempt.Text, "the cell shows the job's text; the record holds the attempt to sort by")
 	assert.False(t, attempt.LeftAlign, "numbers centre")
-	state := cols[4].Cell(0)
+	state := cols[0].Cell(0)
 	assert.True(t, state.Toned, "the state cell keeps its tone")
 	assert.True(t, state.LeftAlign)
 }
@@ -310,16 +310,16 @@ func TestColumnWidthsPersist(t *testing.T) {
 	res, err := colwidth.New(t.Context(), store, colwidth.Opts{AppId: appId, MinPoints: minW, MaxPoints: maxW, Debounce: time.Millisecond})
 	require.NoError(t, err)
 	require.NoError(t, res.Load())
-	cols := recordtable.WidthColumns(jobsSchema, jobGridColumns(nil), "", true)
-	// The identities the list stored widths under before it was a grid, so
-	// a width dragged then is still found.
+	cols := recordtable.WidthColumns(jobsSchema, jobGridColumns(nil, time.Now()), "", false)
+	// A column's identity is its header and its type, not its place, so a
+	// width dragged before the columns were reordered is still found.
 	assert.Equal(t, []colwidth.Column{
-		{Name: "#", Type: "rownum"}, {Name: "id", Type: "text"}, {Name: "kind", Type: "text"},
-		{Name: "subject", Type: "text"}, {Name: "queue", Type: "text"}, {Name: "state", Type: "text"},
-		{Name: "attempt", Type: "number"}, {Name: "run after", Type: "text"},
-		{Name: "worker run", Type: "text"}, {Name: "last error", Type: "text"},
+		{Name: "state", Type: "text"}, {Name: "kind", Type: "text"},
+		{Name: "subject", Type: "text"}, {Name: "when", Type: "text"}, {Name: "attempt", Type: "number"},
+		{Name: "last error", Type: "text"}, {Name: "queue", Type: "text"}, {Name: "id", Type: "text"},
+		{Name: "worker run", Type: "text"},
 	}, cols)
-	defaults := []float64{float64(recordtable.RowNumColWidth)}
+	defaults := make([]float64, 0, len(jobColumns))
 	for _, col := range jobColumns {
 		defaults = append(defaults, float64(col.width))
 	}
@@ -335,7 +335,7 @@ func TestColumnWidthsPersist(t *testing.T) {
 		res.Observe(jobsTableTag, cols, defaults, 0, false, now.Add(time.Duration(i+1)*time.Second))
 	}
 	dragged := append([]float64(nil), defaults...)
-	dragged[3] = 260
+	dragged[2] = 260
 	res.Observe(jobsTableTag, cols, dragged, 0, false, now.Add(10*time.Second))
 	_, err = res.Flush(now.Add(20 * time.Second))
 	require.NoError(t, err)
@@ -344,7 +344,7 @@ func TestColumnWidthsPersist(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, again.Load())
 	got = again.Resolve(jobsTableTag, cols, 0, defaults)
-	assert.Equal(t, 260.0, got[3], "the dragged subject column is stored")
+	assert.Equal(t, 260.0, got[2], "the dragged subject column is stored")
 	assert.Equal(t, defaults[1], got[1], "an untouched column keeps its default")
 }
 
@@ -368,17 +368,27 @@ func TestSplitState(t *testing.T) {
 	// is re-asserted for two frames.
 	exact, w = s.frame(700, true, 300, true)
 	assert.True(t, exact)
-	assert.Equal(t, float32(380), w, "drawn clamped so the detail keeps its minimum")
-	exact, _ = s.frame(700, true, 370, true)
+	assert.Equal(t, float32(300), w, "drawn clamped so the detail keeps its minimum")
+	exact, _ = s.frame(700, true, 290, true)
 	assert.True(t, exact)
-	exact, _ = s.frame(700, true, 370, true)
+	exact, _ = s.frame(700, true, 290, true)
 	assert.False(t, exact)
 	assert.False(t, s.takeDirty(), "a resize is not a drag")
 	// Growing back re-asserts the width the user left, not the clamped one.
-	exact, w = s.frame(1200, true, 370, true)
+	exact, w = s.frame(1200, true, 290, true)
 	assert.True(t, exact)
 	assert.Equal(t, float32(540), w)
 	assert.Equal(t, float32(540), s.Width)
+
+	// A window that opens too narrow for the kept width is brought to the
+	// clamped one as soon as the body has reported.
+	narrow := newSplitState()
+	exact, _ = narrow.frame(0, false, 0, false)
+	assert.False(t, exact)
+	exact, w = narrow.frame(880, true, 640, true)
+	assert.True(t, exact)
+	assert.Equal(t, float32(480), w)
+	assert.Equal(t, float32(defaultSplit), narrow.Width)
 
 	assert.Equal(t, "540.0", string(encodeSplit(540)))
 	got, ok := decodeSplit([]byte(" 612.5\n"))
@@ -548,7 +558,7 @@ func TestTrailRecord(t *testing.T) {
 	assert.Equal(t, "2", cols[2].Cell(0).Text)
 	assert.False(t, cols[2].Cell(0).LeftAlign, "numbers centre")
 	assert.True(t, cols[1].Cell(0).Toned, "the state cell keeps its tone")
-	assert.Equal(t, "boom", cols[5].Cell(0).Text, "the error cell shows the first line")
+	assert.Equal(t, "boom", cols[4].Cell(0).Text, "the error cell shows the first line")
 }
 
 // With no worker on the bus the list read fails: a condition on the board

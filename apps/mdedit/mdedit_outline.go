@@ -2,7 +2,7 @@ package mdedit
 
 // mdedit_outline.go is the heading outline: the mdoutline widget (the
 // hierarchy, the fold, the selection that follows the caret) hosted in the
-// side panel (mdedit_side.go), plus what a click means here, which is a caret
+// window's dock (mdedit_side.go), plus what a click means here, which is a caret
 // move and a preview scroll, and the numbering pair, which is this app's own.
 
 import (
@@ -53,8 +53,7 @@ func (inst *App) renderOutline() {
 // unreachable while the outline is hidden.
 //
 // Numbering rewrites the buffer, so the click is stashed rather than
-// applied: this pane renders after the source pane, and a rebind here would
-// miss the frame's databinding override (mdedit_number.go). Only when the
+// applied (mdedit_number.go). Only when the
 // editor renders — the gesture edits, and read mode suppresses edits.
 func (inst *App) renderNumberingControls() {
 	if !inst.editorVisible() {
@@ -106,8 +105,8 @@ func (inst *App) applyOutline(res mdoutline.Result) {
 	inst.requestCaret(off, off, true)
 }
 
-// outlineSummary is the one-line label the toggle carries, so the button says
-// what turning it on would show.
+// outlineSummary is the title of the outline's tab: it says how many headings
+// it lists.
 func outlineSummary(headings []markdown.HeadingInfo) (s string) {
 	var b strings.Builder
 	b.WriteString("Outline (")

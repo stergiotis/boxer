@@ -5,7 +5,7 @@ status: draft
 scene:
   launch: tally
   size: 1400x1000
-  requires: [clickhouse, "table:boxer.fssnap"]
+  requires: [clickhouse, "table:boxer.fssnap", "mount:boxer-doc", "mount:lading-src"]
 ---
 
 > **Status: draft — pre-human-review.** Not verified; do not cite as authoritative.
@@ -23,8 +23,8 @@ two mounts. The anchors below match
     boxer fs snapshot --mount 0x3BFE363BCF148002 --name boxer-doc doc
 
 taken from the repository root, and a second mount named `lading-src` for the
-diff. Without the store the runner reports the scene as skipped; with a store
-that lacks those mounts it fails at its first mount wait.
+diff. Without the store, or with a store that lacks one of the two mounts, the
+runner reports the scene as skipped and says which is missing.
 
 The Find tab's readout is read and its count expected: the pattern matches
 exactly the one ADR. The scene ends on F1 over the window, which opens

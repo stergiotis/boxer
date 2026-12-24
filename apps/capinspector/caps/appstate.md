@@ -35,7 +35,7 @@ An entry is named the way `keelson('app_state')` shows it: its kind and its
 key, or its store key for a row of a kind the host does not know. A delete
 that does not address a live entry of that app and kind is refused.
 
-## What the schematic shows
+## Subjects and services
 
 - **Subjects.** `runtime.appstate.delete` and `runtime.appstate.forget`,
   request/reply with generated codecs. There is no list verb: reading is

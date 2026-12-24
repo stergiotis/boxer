@@ -46,8 +46,9 @@ type PendingEnvelope struct {
 // the pushoutgraph takes every apply, then the envelopes are persisted,
 // then the log entries are appended in the sorted order — one
 // AppendAppliedBatch — and only then does the
-// clone become the repo state. An undecodable envelope or a patch the
-// pushoutgraph rejects fails the batch before any write. A storage
+// clone become the repo state. An undecodable envelope, an ill-formed patch
+// (patch.ErrIllFormed) or a patch the pushoutgraph rejects fails the batch
+// before any write. A storage
 // failure is crash-equivalent, as for every verb: what reached the log
 // is a dependency-closed prefix, and Open reconciles.
 //
@@ -61,8 +62,8 @@ func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report B
 		return
 	}
 
-	// Decode everything up front; a malformed envelope fails the batch
-	// before any mutation.
+	// Decode and check everything up front; a malformed envelope or patch
+	// fails the batch before any mutation.
 	type member struct {
 		info    PatchInfo
 		framed  []byte
@@ -84,6 +85,9 @@ func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report B
 		if _, dup := members[h]; dup {
 			report.Duplicates = append(report.Duplicates, h)
 			continue
+		}
+		if err = env.Patch.CheckForm(); err != nil {
+			return
 		}
 		m := &member{
 			info:   PatchInfo{Patch: env.Patch, Producer: env.Producer, Timestamp: env.Timestamp, Codec: codecName},

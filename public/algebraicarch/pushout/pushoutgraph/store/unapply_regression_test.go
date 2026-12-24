@@ -276,3 +276,38 @@ func TestProperty_UnapplySuffixEqualsReplayPrefix(tt *testing.T) {
 		}
 	}
 }
+
+// A patch that deletes one node twice is one deleter of it: unapplying the
+// patch lifts its deletion once, alone and beside a second deleter.
+func TestUnapply_NodeDeletedTwiceByOnePatch(tt *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		second bool // another patch deletes the node too
+	}{{"alone", false}, {"beside a second deleter", true}} {
+		tt.Run(tc.name, func(tt *testing.T) {
+			g, base := makeBasePushoutGraph(3, "dup_delete")
+			node := t.NodeID{Patch: base.Hash, Index: 1}
+			del := patch.Change{Kind: patch.ChangeKindDeleteNode, NodeID: node}
+			if tc.second {
+				if err := patch.NewPatch("q", "", []t.PatchHash{base.Hash}, []patch.Change{del}).Apply(g); err != nil {
+					tt.Fatal(err)
+				}
+			}
+			before := canonicalObservableState(g)
+			twice := patch.NewPatch("p", "", []t.PatchHash{base.Hash}, []patch.Change{del, del})
+			if err := twice.Apply(g); err != nil {
+				tt.Fatal(err)
+			}
+			if !g.IsDeleted(node) {
+				tt.Fatal("the node is not deleted")
+			}
+			if err := twice.Unapply(g); err != nil {
+				tt.Fatalf("unapply: %v", err)
+			}
+			if after := canonicalObservableState(g); after != before {
+				tt.Fatalf("unapply did not restore the graph\n--- before:\n%s\n--- after:\n%s", before, after)
+			}
+			assertNoInvariantViolations(tt, g)
+		})
+	}
+}

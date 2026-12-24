@@ -90,11 +90,14 @@ func (v *liveView) refSCCPartition() map[t.NodeID][]t.NodeID {
 	return out
 }
 
-// refIsLinear: acyclic and totally comparable.
+// refIsLinear: acyclic, totally comparable, and the root first.
 func (v *liveView) refIsLinear() bool {
 	for _, a := range v.nodes {
 		if v.reach[a][a] {
 			return false // on a cycle
+		}
+		if a != t.RootNodeID && !v.reach[t.RootNodeID][a] {
+			return false // an orphan
 		}
 	}
 	for i, a := range v.nodes {
@@ -292,31 +295,6 @@ func TestDifferential_AlgorithmsAgainstClosureReference(tt *testing.T) {
 		}
 		if !mapsEqual(gotCycleMembers, wantCycleMembers) {
 			rt.Fatalf("cycle members: got %v want %v", keys(gotCycleMembers), keys(wantCycleMembers))
-		}
-
-		// --- Zombie: live node with any incident deleted-kind edge.
-		wantZombie := make(map[string]struct{})
-		for _, n := range v.nodes {
-			if n == t.RootNodeID {
-				continue
-			}
-			has := false
-			for e := range g.ForwardEdges(n) {
-				if e.Kind == t.EdgeKindDeleted {
-					has = true
-				}
-			}
-			for e := range g.BackwardEdges(n) {
-				if e.Kind == t.EdgeKindDeleted {
-					has = true
-				}
-			}
-			if has {
-				wantZombie[n.String()] = struct{}{}
-			}
-		}
-		if got := canonSingletons(infos, "zombie"); !mapsEqual(got, wantZombie) {
-			rt.Fatalf("zombie conflicts: got %v want %v", keys(got), keys(wantZombie))
 		}
 	})
 }

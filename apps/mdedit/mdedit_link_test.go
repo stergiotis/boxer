@@ -39,7 +39,7 @@ func TestLaunchModeAndBlockLocation(t *testing.T) {
 	inst := handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Mode: "read", Location: "^p2"})
 	assert.Equal(t, viewRead, inst.viewMode)
 	assert.Equal(t, "^p2", inst.pendingScroll)
-	assert.False(t, inst.pendingCaretOk, "read mode shows no caret")
+	assert.Equal(t, caretRequest{}, inst.pendingCaret, "read mode shows no caret")
 	assert.False(t, inst.pendingLocationOk, "consumed")
 
 	inst = handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Mode: "sideways"})
@@ -96,7 +96,7 @@ func TestMissingLocationSaysSo(t *testing.T) {
 	inst := handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Location: "^nope"})
 	assert.Equal(t, codeLocationNotFound, worstOf(t, inst, sourceLink).Code)
 	assert.Empty(t, inst.pendingScroll)
-	assert.False(t, inst.pendingCaretOk)
+	assert.Equal(t, caretRequest{}, inst.pendingCaret)
 
 	inst = handWith(t, launchcfg.MdeditLaunch{Text: linkDoc, Location: "L99"})
 	assert.Equal(t, codeLocationNotFound, worstOf(t, inst, sourceLink).Code)

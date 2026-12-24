@@ -34,7 +34,7 @@ A caller holds `agent.ClientCaps(reason)` and asks the host:
 apps, err := agent.NewClient(ctx.Bus()).Describe(ctx, agent.DescribeRequest{Search: "document"})
 ```
 
-## What the schematic shows
+## Subjects and services
 
 - **Subjects.** `runtime.agent.<service>`, request/reply:
   - Discovery and help: `describe` lists the operations agents may call

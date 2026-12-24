@@ -41,7 +41,7 @@ func TestHostReactive(t *testing.T) {
 
 // TestGalleryRendersOneFrameHeadless renders the gallery body and the
 // dialog part over a fixed model under the discard channel (ADR-0267 W19).
-// RenderStatus is not exercised: it fetches the host's capabilities
+// Refresh is not exercised: it fetches the host's capabilities
 // synchronously, which only a live host can answer (imzero2-fetchers).
 func TestGalleryRendersOneFrameHeadless(t *testing.T) {
 	t.Cleanup(egui2test.Install())

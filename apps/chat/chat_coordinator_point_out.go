@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"strconv"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 )
@@ -22,6 +23,7 @@ func (inst *coordinator) pointOut(ctx context.Context, call *callFrame, asked ag
 	str := func(k string) (s string) { s, _ = args[k].(string); return }
 	raw, _ := args["targets"].([]any)
 	targets := make([]agent.Target, 0, len(raw))
+	var parts []string
 	for i, r := range raw {
 		m, _ := r.(map[string]any)
 		tree, _ := m["tree"].(string)
@@ -29,11 +31,14 @@ func (inst *coordinator) pointOut(ctx context.Context, call *callFrame, asked ag
 		window, _ := m["window"].(float64)
 		switch {
 		case tree != "" || node != "":
-			w, local, err := inst.treeAnchor(tree, node)
+			w, local, what, err := inst.treeAnchor(tree, node)
 			if err != nil {
 				return "error: target " + strconv.Itoa(i+1) + ": " + err.Error(), "point_out: " + err.Error()
 			}
 			targets = append(targets, agent.Target{Window: w, Rect: &local})
+			if what != "" {
+				parts = append(parts, what)
+			}
 		case window > 0:
 			targets = append(targets, agent.Target{Window: uint64(window)})
 		default:
@@ -45,6 +50,11 @@ func (inst *coordinator) pointOut(ctx context.Context, call *callFrame, asked ag
 	out, err := inst.cli.Mark(ctx, agent.MarkRequest{Handle: h, Asked: asked, Id: str("id"), Op: op,
 		Targets: targets, Text: str("text")})
 	activity = op + " " + strconv.Quote(str("id"))
+	if len(parts) > 0 {
+		// What the mark sits on, so a mark on the wrong control reads as one
+		// without looking for it on the screen.
+		activity += " on " + strings.Join(parts, ", ")
+	}
 	if err != nil {
 		call.refuse(err.Error())
 		return "error: " + err.Error(), activity + ": " + err.Error()

@@ -1,7 +1,9 @@
 package layout
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -23,7 +25,8 @@ type Bucket struct {
 // sequence works.
 //
 // Construction cost is O(N × S) where N is event count and S is scale
-// count; query cost is O(visible-buckets-at-chosen-scale). For 100k
+// count; query cost is O(visible-buckets-at-chosen-scale), and never more
+// than the index holds at that scale, sorted. For 100k
 // events across ~6 scales the build is ~600k map ops — fine for a
 // one-time pass off the render path.
 //
@@ -113,9 +116,9 @@ func (inst *LODIndex) PickScale(t0, t1 int64, pxWidth int32) (scaleIdx int32) {
 	if len(inst.scales) == 0 || pxWidth <= 0 || t1 <= t0 {
 		return
 	}
-	minPerPx := max((t1-t0)/int64(pxWidth), 1)
+	minPerPx := max(spanOf(t0, t1)/uint64(pxWidth), 1)
 	for i, s := range inst.scales {
-		if s >= minPerPx {
+		if uint64(s) >= minPerPx {
 			scaleIdx = int32(i)
 			return
 		}
@@ -137,16 +140,32 @@ func (inst *LODIndex) BucketsForRange(t0, t1 int64, pxWidth int32) (buckets []Bu
 	scaleMS := inst.scales[scaleIdx]
 	bins := inst.bins[scaleIdx]
 	startBin := floorBin(t0, scaleMS)
-	endBin := floorBin(t1-1, scaleMS) + scaleMS
-	approxN := min(int((endBin-startBin)/scaleMS)+1, len(bins))
-	buckets = make([]Bucket, 0, approxN)
-	for k := startBin; k < endBin; k += scaleMS {
-		if b, ok := bins[k]; ok {
+	lastBin := floorBin(t1-1, scaleMS)
+	steps := spanOf(startBin, lastBin) / uint64(scaleMS) // from the first bin to the last
+	if steps >= uint64(len(bins)) {
+		// More places in the range than bins in the index: a wide view of
+		// little data. Walking the bins is the shorter way.
+		buckets = make([]Bucket, 0, len(bins))
+		for start, b := range bins {
+			if start >= startBin && start <= lastBin {
+				buckets = append(buckets, *b)
+			}
+		}
+		slices.SortFunc(buckets, func(a, b Bucket) int { return cmp.Compare(a.StartMS, b.StartMS) })
+		return
+	}
+	buckets = make([]Bucket, 0, steps+1)
+	for i := range steps + 1 {
+		if b, ok := bins[startBin+int64(i)*scaleMS]; ok {
 			buckets = append(buckets, *b)
 		}
 	}
 	return
 }
+
+// spanOf is t1-t0 for t0 <= t1. The difference of two int64 need not fit an
+// int64, but it does fit a uint64.
+func spanOf(t0, t1 int64) uint64 { return uint64(t1) - uint64(t0) }
 
 // ScaleMS returns the bin width in milliseconds at the given scale index,
 // or 0 for an out-of-range index.

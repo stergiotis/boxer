@@ -3,8 +3,9 @@ package appcenter
 import (
 	"fmt"
 	"math"
-	"strings"
+	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -12,29 +13,22 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
-	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
-	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
-	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
-	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/keelson/runtime/help/search"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
 
-// The Running tab draws its two lists as recordtable grids (ADR-0348 §SD1):
-// the open windows, and beneath them the tasks no open window owns. A grid
+// The Running tab draws its lists as recordtable grids (ADR-0348 §SD1): the
+// open windows, the services, and the tasks no open window owns. A grid
 // draws a record, so each list is held as one: a column per shown column,
 // carrying the value its sort compares, while the cell text comes from the
-// row itself. The records are rebuilt once per read. The filter is a
-// case-insensitive substring, as the app list's is; it orders nothing, it
-// only leaves rows out of the order the grid draws.
+// row itself. The records are rebuilt once per read. The filter orders
+// nothing, it only leaves rows out of the order the grid draws.
 
 const (
 	runningWindowsTag = "running-windows"
 	runningUnownedTag = "running-unowned"
-	// unownedHeight is the first height of the panel under the windows; the
-	// panel is resizable.
-	unownedHeight = 160
 )
 
 // runningGrids is what the tab's grids keep between frames.
@@ -57,6 +51,9 @@ type runningGrids struct {
 	windowsShown  []int64
 	unownedShown  []int64
 	servicesShown []int64
+	windowsFit    columnFit
+	unownedFit    columnFit
+	servicesFit   columnFit
 }
 
 // records builds the grids' records from rn, once per read and per CPU
@@ -72,7 +69,7 @@ func (inst *runningGrids) records(rn *running, cx *cellCtx) {
 	inst.release()
 	inst.windows = gridRecord(windowColumns, rn.view.rows, cx)
 	inst.unowned = gridRecord(unownedColumns, rn.view.unowned, cx)
-	inst.services = gridRecord(serviceColumns, rn.view.services, cx)
+	inst.services = gridRecord(serviceColumns(&rn.view), rn.view.services, cx)
 	inst.at, inst.cpuAt = rn.read, cpuAt
 }
 
@@ -128,6 +125,19 @@ type cellCtx struct {
 	// pauseWant is what the person asked of windows' pause, until a read
 	// agrees (ADR-0354 §SD4).
 	pauseWant map[uint64]bool
+	// self is this window's key.
+	self uint64
+	// names are the registered apps' display names by id; the leaf of the
+	// id stands in for one that is missing.
+	names map[string]string
+}
+
+// nameOf is the app as the lists name it.
+func (inst *cellCtx) nameOf(appId string) string {
+	if n := inst.names[appId]; n != "" {
+		return n
+	}
+	return shortApp(appId)
 }
 
 // paused says whether the row's window is paused as the tab shows it.
@@ -169,44 +179,45 @@ func weakCell(text string) recordtable.Cell { return recordtable.Cell{Text: text
 
 func textCell(text string) recordtable.Cell { return recordtable.Cell{Text: text, LeftAlign: true} }
 
+// The columns are what tells one window from another at a glance; the rest
+// of what the read holds of a window is in the pane of the selected one.
 var windowColumns = []gridColumn[runningRow]{
-	{header: "app", width: 130, hover: "the app the window runs; a click opens its page under Apps",
+	{header: "app", width: 120, hover: "The app the window runs",
 		str: func(r *runningRow, _ *cellCtx) string { return rowName(r) },
 		cell: func(r *runningRow, _ *cellCtx) recordtable.Cell {
 			cl := textCell(rowName(r))
 			cl.Hover = r.appId
 			return cl
 		}},
-	{header: "window", width: 200, hover: "the window's title",
+	{header: "window", width: 190, hover: "The window's title, and whether it is closing, paused, or held by an agent's task",
 		str: func(r *runningRow, _ *cellCtx) string { return r.title },
 		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
-			if cx.closing[r.key] {
-				cl := textCell(r.title + "  (closing)")
-				cl.Weak = true
-				return cl
+			cl := textCell(r.title)
+			switch {
+			case cx.closing[r.key]:
+				cl.Text, cl.Weak = r.title+"  (closing)", true
+			case cx.paused(r):
+				cl.Text, cl.Weak = r.title+"  (paused)", true
+			case len(r.agentTasks) > 0:
+				cl.Text = r.title + "  (agent)"
+			case r.key == cx.self && cx.self != 0:
+				cl.Text = r.title + "  (this window)"
 			}
-			if cx.paused(r) {
-				cl := textCell(r.title + "  (paused)")
-				cl.Weak = true
-				return cl
-			}
-			if r.active {
-				return textCell(r.title + "  (active)")
-			}
-			return textCell(r.title)
+			cl.Hover = cl.Text
+			return cl
 		}},
-	{header: "p50", width: 72, hover: "median wall time of the window's Frame on the render goroutine",
+	{header: "typical frame", width: 115, hover: "How long drawing the window takes in half of its recent frames, or less (the median)",
 		num: func(r *runningRow, _ *cellCtx) int64 { return sampledOr(r, r.p50Us) },
 		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
 			if cx.paused(r) {
 				return pausedCell(r, cx)
 			}
 			if !r.sampled {
-				return weakCell("no frames")
+				return weakCell("not drawn")
 			}
 			return recordtable.Cell{Text: fmtUs(r.p50Us)}
 		}},
-	{header: "p95", width: 72, hover: "95th percentile of the same; slow ones are toned",
+	{header: "slow frame", width: 92, hover: "What one in twenty of its recent frames takes, or more (the 95th percentile). Coloured from " + slowFrameText + " on, where the host warns: every window waits while one is drawn",
 		num: func(r *runningRow, _ *cellCtx) int64 { return sampledOr(r, r.p95Us) },
 		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
 			if !r.sampled || cx.paused(r) {
@@ -218,15 +229,7 @@ var windowColumns = []gridColumn[runningRow]{
 			}
 			return cl
 		}},
-	{header: "of loop", width: 64, hover: "p50 as a share of the render loop's median period",
-		num: func(r *runningRow, _ *cellCtx) int64 { return sampledOr(r, r.p50Us) },
-		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
-			if !r.sampled || cx.loopP50Us <= 0 || cx.paused(r) {
-				return weakCell("—")
-			}
-			return recordtable.Cell{Text: fmt.Sprintf("%.0f%%", 100*float64(r.p50Us)/float64(cx.loopP50Us))}
-		}},
-	{header: "CPU", width: 72, hover: "share of one core the window's goroutines used during the last Measure CPU, its tasks' included; — before one, or for a window opened since",
+	{header: "CPU", width: 60, hover: "Share of one core the window and its tasks used during the last Measure CPU; empty before one, and for a window opened since",
 		num: func(r *runningRow, cx *cellCtx) int64 {
 			pct, ok := cx.cpu.windowShare(r.key)
 			if !ok {
@@ -237,60 +240,43 @@ var windowColumns = []gridColumn[runningRow]{
 		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
 			pct, ok := cx.cpu.windowShare(r.key)
 			if !ok {
-				return weakCell("—")
+				return weakCell("")
 			}
 			return recordtable.Cell{Text: fmtPct(pct)}
 		}},
-	{header: "messages", width: 72, hover: "FFFI messages per Frame, on average",
-		num: func(r *runningRow, _ *cellCtx) int64 { return sampledOr(r, int64(math.Round(r.messages))) },
-		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
-			if !r.sampled || cx.paused(r) {
-				return weakCell("")
-			}
-			return recordtable.Cell{Text: fmt.Sprintf("%.0f", r.messages)}
-		}},
-	{header: "tasks", width: 56, hover: "tasks in flight the window registered with the task API, a lower bound of its background work",
-		num:  func(r *runningRow, _ *cellCtx) int64 { return int64(r.tasks) },
-		cell: func(r *runningRow, _ *cellCtx) recordtable.Cell { return recordtable.Cell{Text: fmt.Sprint(r.tasks)} }},
-	{header: "oldest task", width: 220, hover: "the first of its tasks to start, and how long ago",
-		str: func(r *runningRow, _ *cellCtx) string { return r.oldestCreateAt },
+	{header: "under way", width: 200, hover: "The first to start of the background tasks the window has under way, for how long it has run, and how many more there are. Work it started without the task API is not counted",
+		num: func(r *runningRow, _ *cellCtx) int64 { return int64(r.tasks) },
 		cell: func(r *runningRow, cx *cellCtx) recordtable.Cell {
 			if r.tasks == 0 {
-				return weakCell("—")
+				return weakCell("")
 			}
-			return textCell(r.oldestTitle + ", " + ageOf(r.oldestCreateAt, cx.now))
-		}},
-	{header: "agent tasks", width: 80, hover: "the agent tasks whose grant holds the window",
-		num: func(r *runningRow, _ *cellCtx) int64 { return int64(len(r.agentTasks)) },
-		cell: func(r *runningRow, _ *cellCtx) recordtable.Cell {
-			if len(r.agentTasks) == 0 {
-				return weakCell("—")
+			cl := textCell(r.oldestTitle + ", " + ageOf(r.oldestCreateAt, cx.now))
+			if r.tasks > 1 {
+				cl.Text += fmt.Sprintf(" (and %d more)", r.tasks-1)
 			}
-			return recordtable.Cell{Text: fmt.Sprint(len(r.agentTasks))}
+			cl.Hover = cl.Text
+			return cl
 		}},
 }
 
 var unownedColumns = []gridColumn[unownedTask]{
-	{header: "task", width: 220, hover: "the task's title",
+	{header: "task", width: 220, hover: "The task's title",
 		str:  func(u *unownedTask, _ *cellCtx) string { return u.title },
 		cell: func(u *unownedTask, _ *cellCtx) recordtable.Cell { return textCell(u.title) }},
-	{header: "kind", width: 120, hover: "the task's kind",
+	{header: "kind", width: 120, hover: "The task's kind",
 		str:  func(u *unownedTask, _ *cellCtx) string { return u.kind },
 		cell: func(u *unownedTask, _ *cellCtx) recordtable.Cell { return textCell(u.kind) }},
-	{header: "state", width: 90, hover: "running, cancelling or abandoned",
+	{header: "state", width: 90, hover: "Running, cancelling or abandoned",
 		str:  func(u *unownedTask, _ *cellCtx) string { return u.state },
 		cell: func(u *unownedTask, _ *cellCtx) recordtable.Cell { return textCell(u.state) }},
-	{header: "owner", width: 120, hover: "the app that started it; empty for a runtime service",
+	{header: "started by", width: 190, hover: "The app whose window started it and has closed since, or the runtime",
 		str: func(u *unownedTask, _ *cellCtx) string { return u.ownerAppId },
-		cell: func(u *unownedTask, _ *cellCtx) recordtable.Cell {
-			cl := textCell(shortApp(u.ownerAppId))
+		cell: func(u *unownedTask, cx *cellCtx) recordtable.Cell {
+			cl := textCell(startedByText(u, cx))
 			cl.Hover = u.ownerAppId
 			return cl
 		}},
-	{header: "window", width: 80, hover: "the closed window that started it; — for none",
-		num:  func(u *unownedTask, _ *cellCtx) int64 { return int64(u.ownerKey) },
-		cell: func(u *unownedTask, _ *cellCtx) recordtable.Cell { return recordtable.Cell{Text: windowOf(u.ownerKey)} }},
-	{header: "age", width: 80, hover: "how long ago it started",
+	{header: "for", width: 80, hover: "How long it has run",
 		str: func(u *unownedTask, _ *cellCtx) string { return u.createdAt },
 		cell: func(u *unownedTask, cx *cellCtx) recordtable.Cell {
 			return recordtable.Cell{Text: ageOf(u.createdAt, cx.now)}
@@ -346,33 +332,72 @@ func gridColumns[T any](cols []gridColumn[T], rows []T, cx *cellCtx) (out []reco
 	return
 }
 
-// filterFold is the filter as rows are compared with it.
-func filterFold(filter string) string { return strings.ToLower(strings.TrimSpace(filter)) }
+// columnFit is the longest text, in characters, each column of a list was
+// last fitted to.
+type columnFit []int
 
-func containsFold(s, f string) bool { return strings.Contains(strings.ToLower(s), f) }
-
-// windowMatches says whether the folded filter f is a substring of the
-// window's app id, app name, title or one of its tasks' titles, or of
-// "paused" for a paused window.
-func windowMatches(r *runningRow, f string) bool {
-	if f == "" || containsFold(r.appId, f) || containsFold(r.display, f) || containsFold(r.title, f) {
-		return true
-	}
-	if r.pausedSince != "" && strings.Contains("paused", f) {
-		return true
-	}
-	for _, t := range r.taskTitles {
-		if containsFold(t, f) {
-			return true
+// refit says whether a text drawn now is longer than what its column was
+// fitted to, and keeps the lengths when it is. The grid fits once, on the
+// first rows it gets, and these lists change under it: "9 s" becomes "12 s",
+// a window is paused, a service gets a reason to run. A shorter text moves
+// nothing. Linear in the cells of order, or of every row when it is nil: a
+// screenful of open windows each frame, up to a few hundred rows once per
+// read on an app's page.
+func refit[T any](f *columnFit, cols []gridColumn[T], rows []T, order []int64, cx *cellCtx) bool {
+	now := make(columnFit, len(cols))
+	measure := func(row *T) {
+		for i := range cols {
+			n := utf8.RuneCountInString(cols[i].cell(row, cx).Text)
+			now[i] = max(now[i], min(n, recordtable.FitMaxRunes))
 		}
 	}
-	return false
+	if order == nil {
+		for i := range rows {
+			measure(&rows[i])
+		}
+	} else {
+		for _, i := range order {
+			measure(&rows[i])
+		}
+	}
+	grown := len(*f) != len(now)
+	for i := 0; i < len(now) && !grown; i++ {
+		grown = now[i] > (*f)[i]
+	}
+	if grown {
+		*f = now
+	}
+	return grown
 }
 
-// unownedMatches says whether f is a substring of the task's title, kind or
-// owner.
-func unownedMatches(u *unownedTask, f string) bool {
-	return f == "" || containsFold(u.title, f) || containsFold(u.kind, f) || containsFold(u.ownerAppId, f)
+// hits says whether every pattern of the battery is found in one of texts;
+// an empty battery is found in anything (F1).
+func hits(b *search.Battery, texts ...string) bool {
+	for i := range b.Patterns {
+		if !slices.ContainsFunc(texts, b.Patterns[i].Matches) {
+			return false
+		}
+	}
+	return true
+}
+
+// windowMatches says whether the filter finds the window by its app's id or
+// name, its title, one of its tasks' titles, or "paused" for a paused one.
+func windowMatches(r *runningRow, b *search.Battery) bool {
+	if b.IsZero() {
+		return true
+	}
+	texts := append([]string{r.appId, r.display, r.title}, r.taskTitles...)
+	if r.pausedSince != "" {
+		texts = append(texts, "paused")
+	}
+	return hits(b, texts...)
+}
+
+// unownedMatches says whether the filter finds the task by its title, kind
+// or owner.
+func unownedMatches(u *unownedTask, b *search.Battery) bool {
+	return hits(b, u.title, u.kind, u.ownerAppId)
 }
 
 // shownOrder is the display order of the rows keep admits: the sort's order,
@@ -393,251 +418,6 @@ func shownOrder(order []int64, n int, keep func(i int64) bool, buf []int64) []in
 		}
 	}
 	return buf
-}
-
-// renderRunningTab is the Running tab: the filter and Close all above the
-// windows, and the tasks no open window owns in a panel beneath them.
-func (inst *App) renderRunningTab(snap snapshot) {
-	rn := &snap.running
-	v := &rn.view
-	g := &inst.running
-	f := filterFold(inst.runFilter)
-	read := !rn.read.IsZero()
-	if read {
-		inst.prunePauses(v)
-	}
-	cx := &cellCtx{loopP50Us: v.loopP50Us, now: time.Now(), closing: inst.closing, cpu: inst.cpu.last, pauseWant: inst.pauseWant}
-	if read {
-		g.records(rn, cx)
-		inst.pruneClosing(v)
-		g.windowsShown = shownOrder(g.windowsSort.OrderFor(g.windows, g.windows.NumRows()), len(v.rows),
-			func(i int64) bool { return windowMatches(&v.rows[i], f) }, g.windowsShown)
-		g.unownedShown = shownOrder(g.unownedSort.OrderFor(g.unowned, g.unowned.NumRows()), len(v.unowned),
-			func(i int64) bool { return unownedMatches(&v.unowned[i], f) }, g.unownedShown)
-		g.servicesShown = shownOrder(g.servicesSort.OrderFor(g.services, g.services.NumRows()), len(v.services),
-			func(i int64) bool { return serviceMatches(&v.services[i], f) }, g.servicesShown)
-		inst.pruneStopArmed(v)
-	}
-	if read && len(g.unownedShown) > 0 {
-		for range c.PanelBottomInside(inst.ids.PrepareStr("unowned")).Resizable(true).DefaultSize(unownedHeight).KeepIter() {
-			inst.renderUnowned(v, cx)
-		}
-	}
-	// The services sit between the windows and the unowned tasks; a host
-	// with no headless app shows no panel.
-	if read && len(v.services) > 0 {
-		for range c.PanelBottomInside(inst.ids.PrepareStr("services")).Resizable(true).DefaultSize(servicesHeight).KeepIter() {
-			inst.renderServices(v, cx)
-		}
-	}
-	for range c.PanelCentralInside().KeepIter() {
-		inst.renderRunning(rn, cx)
-	}
-}
-
-func (inst *App) renderRunning(rn *running, cx *cellCtx) {
-	v := &rn.view
-	g := &inst.running
-	weak("Every open window of this host. Frame time is the window's Frame on the render goroutine, " +
-		"which every window shares; tasks are the ones the window registered with the task API, so the count is a lower bound. " +
-		"Measure CPU samples the process for a few seconds and splits it by the window each goroutine works for. " +
-		"The apps share one heap, so memory is not shown per window: imztop shows the process's.")
-	c.AddSpace(styletokens.PaddingInner(inst.density))
-	h := hostOf()
-	for range c.HorizontalTop().KeepIter() {
-		// Typing commits per keystroke inside the frame (ADR-0345 §SD3); the
-		// handle lets the running_filter resource say the person is typing.
-		inst.runFilterH = widgethandle.Make(inst.ids.PrepareStr("run-filter").Derive())
-		c.TextEdit(inst.ids.PrepareStr("run-filter"), inst.runFilter, false).
-			HintText("filter windows, services and tasks").
-			DesiredWidth(240).
-			SendRespVal(&inst.runFilter)
-		// A host that wires none shows no Close all (ADR-0348 §SD4).
-		if h != nil && !rn.read.IsZero() {
-			inst.renderCloseAll(h, v)
-			inst.renderPauseShown(h, v)
-		}
-		inst.renderMeasureCpu(v)
-	}
-	if rn.read.IsZero() {
-		c.Label("Reading…").Send()
-		return
-	}
-	if !inst.lensReady("running-windows", rn.windows.state, rn.windows.note, len(v.rows), "No window is open.") {
-		return
-	}
-	if rn.frames.state != lensStateOk {
-		inst.lensReady("running-frames", rn.frames.state, rn.frames.note, 1, "")
-	}
-	if rn.tasks.state != lensStateOk {
-		inst.lensReady("running-tasks", rn.tasks.state, rn.tasks.note, 1, "")
-	}
-	// A refusal is a host that serves no services table; only a failed
-	// read is worth a line.
-	if rn.services.state == lensStateFailed {
-		inst.lensReady("running-services", rn.services.state, rn.services.note, 1, "")
-	}
-	head := fmt.Sprintf("%d of %d window(s).", len(g.windowsShown), len(v.rows))
-	if v.loopP50Us > 0 {
-		head += " The render loop's median period is " + fmtUs(v.loopP50Us) + "."
-	}
-	c.Label(head).Send()
-	inst.renderCpuLine(v)
-	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: runningWindowsTag, TableTag: runningWindowsTag,
-		Record: g.windows, Columns: gridColumns(windowColumns, v.rows, cx),
-		Widths: g.widths, Sort: &g.windowsSort, Order: g.windowsShown,
-		NoRowNumbers: true, State: &g.windowsGrid,
-	})
-	inst.gridResult("windows", res)
-	g.windowsSort.Apply(res)
-	if res.Clicked >= 0 && res.Clicked < int64(len(v.rows)) {
-		// The app's own page under Apps, through the catalog (ADR-0345 §SD3).
-		inst.selectGesture(v.rows[res.Clicked].appId)
-	}
-}
-
-// renderCloseAll is the one action: a button naming how many of the shown
-// windows it closes, and its confirmation, which names them.
-func (inst *App) renderCloseAll(h HostI, v *runningView) {
-	if inst.closeArmed != nil {
-		c.Label("Close " + armedNames(v, inst.closeArmed) + "?").Send()
-		if c.Button(inst.ids.PrepareStr("close-confirm"), c.Atoms().Text(icons.PhX+" "+closeCount(len(inst.closeArmed))).Keep()).SendResp().HasPrimaryClicked() {
-			inst.closeAll(h)
-		}
-		if c.Button(inst.ids.PrepareStr("close-keep"), c.Atoms().Text("Keep").Keep()).SendResp().HasPrimaryClicked() {
-			inst.disarmCloseAll()
-		}
-		return
-	}
-	keys := inst.closable(v, inst.running.windowsShown)
-	for range c.EnabledUi(len(keys) > 0).KeepIter() {
-		for range c.HoverText("Closes every window the filter shows, this one last, after asking").KeepIter() {
-			if c.Button(inst.ids.PrepareStr("close-all"), c.Atoms().Text(fmt.Sprintf("%s Close %d shown", icons.PhX, len(keys))).Keep()).SendResp().HasPrimaryClicked() {
-				inst.armCloseAll(keys)
-			}
-		}
-	}
-}
-
-// renderMeasureCpu is Measure CPU, and Explore once a measurement's profile
-// is published (ADR-0351 §SD3, §SD4).
-func (inst *App) renderMeasureCpu(v *runningView) {
-	measuring := inst.cpu.job.Snapshot().State == bgjob.StateRunning
-	text := icons.PhCpu + " Measure CPU"
-	if measuring {
-		text = icons.PhCpu + " Measuring CPU…"
-	}
-	for range c.EnabledUi(!measuring).KeepIter() {
-		for range c.HoverText(fmt.Sprintf("Samples the process for %d s and splits the CPU by the window each goroutine works for", cpuDefaultSeconds)).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("cpu-measure"), c.Atoms().Text(text).Keep()).SendResp().HasPrimaryClicked() {
-				inst.measureCpuGesture()
-			}
-		}
-	}
-	if m := inst.cpu.last; m == nil || !m.published {
-		return
-	}
-	key, hover := uint64(0), "Opens the measurement's profile in play"
-	if g := inst.running.windowsShown; len(g) == 1 && g[0] < int64(len(v.rows)) {
-		key, hover = v.rows[g[0]].key, "Opens the measurement's profile in play, narrowed to the one window the filter shows"
-	}
-	for range c.HoverText(hover).KeepIter() {
-		if c.Button(inst.ids.PrepareStr("cpu-explore"), c.Atoms().Text(icons.PhFlame+" Explore").Keep()).SendResp().HasPrimaryClicked() {
-			inst.exploreCpu(key)
-		}
-	}
-}
-
-// renderCpuLine says what the CPU column was measured over, and what no open
-// window accounts for.
-func (inst *App) renderCpuLine(v *runningView) {
-	if s := inst.cpu.job.Snapshot(); s.State == bgjob.StateFailed && s.Err != nil {
-		c.Label("Measure CPU failed: " + s.Err.Error()).Send()
-	}
-	m := inst.cpu.last
-	if m == nil {
-		return
-	}
-	line := fmt.Sprintf("CPU over %.0f s, ended %s: all %s, host %s", m.length.Seconds(), m.at.Format("15:04:05"),
-		fmtPct(m.share(m.total)), fmtPct(m.share(m.host)))
-	if cl := m.closed(v); cl > 0 {
-		line += ", closed windows " + fmtPct(m.share(cl))
-	}
-	line += " of one core."
-	if m.publishErr != "" {
-		line += " Explore is unavailable: " + m.publishErr
-	}
-	weak(line)
-}
-
-// fmtPct is a share of one core.
-func fmtPct(pct float64) string { return fmt.Sprintf("%.1f%%", pct) }
-
-// renderPauseShown is Pause for the shown windows that run, and Resume for
-// those paused, this window never among them (ADR-0354 §SD4). Pausing is
-// undone by Resume, so neither asks first.
-func (inst *App) renderPauseShown(h HostI, v *runningView) {
-	pause, resume := inst.pausable(v, inst.running.windowsShown)
-	for range c.EnabledUi(len(pause) > 0).KeepIter() {
-		for range c.HoverText("Pauses every window the filter shows but this one: the host stops drawing them and they refuse commands").KeepIter() {
-			if c.Button(inst.ids.PrepareStr("pause-shown"), c.Atoms().Text(fmt.Sprintf("%s Pause %d shown", icons.PhPause, len(pause))).Keep()).SendResp().HasPrimaryClicked() {
-				inst.setPaused(h, pause, true)
-			}
-		}
-	}
-	if len(resume) == 0 {
-		return
-	}
-	if c.Button(inst.ids.PrepareStr("resume-shown"), c.Atoms().Text(fmt.Sprintf("%s Resume %d shown", icons.PhPlay, len(resume))).Keep()).SendResp().HasPrimaryClicked() {
-		inst.setPaused(h, resume, false)
-	}
-}
-
-// closeCount is the confirm button's label.
-func closeCount(n int) string {
-	if n == 1 {
-		return "Close 1 window"
-	}
-	return fmt.Sprintf("Close %d windows", n)
-}
-
-// armedNamesShown bounds the titles a confirmation names.
-const armedNamesShown = 3
-
-// armedNames names the armed windows by title, the first few and a count.
-func armedNames(v *runningView, keys []uint64) string {
-	titles := make([]string, 0, armedNamesShown)
-	for _, key := range keys {
-		if len(titles) == armedNamesShown {
-			break
-		}
-		for i := range v.rows {
-			if v.rows[i].key == key {
-				titles = append(titles, v.rows[i].title)
-				break
-			}
-		}
-	}
-	s := strings.Join(titles, ", ")
-	if more := len(keys) - len(titles); more > 0 {
-		s += fmt.Sprintf(" and %d more", more)
-	}
-	return s
-}
-
-func (inst *App) renderUnowned(v *runningView, cx *cellCtx) {
-	g := &inst.running
-	strong("Not owned by an open window")
-	weak("A closed window's work still finishing, which its window's drain waits for, and runtime services' tasks, which no window owns.")
-	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: runningUnownedTag, TableTag: runningUnownedTag,
-		Record: g.unowned, Columns: gridColumns(unownedColumns, v.unowned, cx),
-		Widths: g.widths, Sort: &g.unownedSort, Order: g.unownedShown,
-		NoRowNumbers: true, State: &g.unownedGrid,
-	})
-	inst.gridResult("unowned tasks", res)
-	g.unownedSort.Apply(res)
 }
 
 // gridResult logs what a grid refused or failed to store.

@@ -35,7 +35,7 @@ Tagged slow with the other scenes of the person being away.
 {"do":"click","contains":"Your turn","role":"button"}
 {"do":"click","contains":"Next","role":"button","comment":"its card, non-modal"}
 {"do":"wait","valueContains":"asks to start a task","role":"label","nth":0}
-{"do":"click","name":"Approve","role":"button","settleMs":1500}
+{"do":"click","name":"Approve","role":"button","whenEnabled":true,"settleMs":1500}
 {"do":"wait","contains":"agent · act","role":"button"}
 {"do":"click","contains":"agent · act","role":"button","settleMs":500,"comment":"the play window's Window menu"}
 {"do":"click","name":"observe","settleMs":500}

@@ -120,6 +120,9 @@ type Service struct {
 	// leftBy names, per window a task launched and then ended, the task
 	// that left it to the person.
 	leftBy map[uint64]string
+	// forms is, per window that shows what is suggested to it, what it shows
+	// (windowforms.go).
+	forms map[uint64]*windowForm
 	// links keeps the links tasks mint (ADR-0409 §SD7).
 	links LinkMinterI
 

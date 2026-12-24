@@ -93,10 +93,21 @@ func segmentsCross(ax, ay, bx, by, cx, cy, dx, dy float32) bool {
 	return d1*d2 < 0 && d3*d4 < 0
 }
 
+// pointSegmentDist is the distance from (px, py) to the segment a–b.
+func pointSegmentDist(px, py, ax, ay, bx, by float32) float32 {
+	dx, dy := bx-ax, by-ay
+	t := float32(0)
+	if l2 := dx*dx + dy*dy; l2 > 0 {
+		t = min(max(((px-ax)*dx+(py-ay)*dy)/l2, 0), 1)
+	}
+	return float32(math.Hypot(float64(px-ax-t*dx), float64(py-ay-t*dy)))
+}
+
 // checkCallouts asserts what every layout must hold, from the placements
 // alone — nothing here reads the layout's bitmaps, so a wrong mask cannot
 // vouch for itself: labels inside the area, off each other, off every mark,
-// and no leader crossing another leader or running through another label.
+// and no leader crossing another leader, running through another label or
+// over the mark of a point other than its own.
 func checkCallouts(t require.TestingT, s *calloutScene, dx, dy float32, place []Placement, ok []bool) {
 	boxes := make([]ctBox, len(place))
 	for li := range place {
@@ -118,6 +129,19 @@ func checkCallouts(t require.TestingT, s *calloutScene, dx, dy float32, place []
 			continue
 		}
 		pa := place[a]
+		own := s.lab[a]
+		for k := 1; k < int(pa.Leader); k++ {
+			for i := range s.px {
+				// A mark that overlaps the label's own is drawn as one with
+				// it, and a leader leaves both.
+				ox, oy := s.px[i]-s.px[own], s.py[i]-s.py[own]
+				if ox*ox+oy*oy < 4*ctMarkR*ctMarkR {
+					continue
+				}
+				d := pointSegmentDist(s.px[i]+dx, s.py[i]+dy, pa.LX[k-1], pa.LY[k-1], pa.LX[k], pa.LY[k])
+				require.Falsef(t, d < ctMarkR, "the leader of label %d runs over the mark of point %d (%.1f px from its centre)", a, i, d)
+			}
+		}
 		for b := range place {
 			if b == a || !ok[b] {
 				continue
@@ -189,20 +213,18 @@ func TestCalloutAtTheRightEdgeGoesElsewhere(t *testing.T) {
 }
 
 func TestCalloutBoxedInPointGetsALeader(t *testing.T) {
-	// A point in the middle of a tight block of marks has no slot beside it;
-	// its label has to leave the block on a leader, and clear every mark.
-	s := calloutScene{}
-	for gy := -4; gy <= 4; gy++ {
-		for gx := -8; gx <= 8; gx++ {
-			s.px = append(s.px, 400+float32(gx)*9)
-			s.py = append(s.py, 240+float32(gy)*9)
-		}
+	// A point inside a ring of marks has no slot beside it; its label has
+	// to leave the ring on a leader, through a gap between two marks.
+	s := calloutScene{px: []float32{400}, py: []float32{240}}
+	for k := range 8 {
+		a := float64(k) * math.Pi / 4
+		s.px = append(s.px, 400+float32(14*math.Cos(a)))
+		s.py = append(s.py, 240+float32(14*math.Sin(a)))
 	}
-	centre := 4*17 + 8
-	s.lab, s.w = []int{centre}, []float32{60}
+	s.lab, s.w = []int{0}, []float32{60}
 	l := &Layout{}
 	place, ok := solveScene(l, &s, 0, 0)
-	require.True(t, ok[0], "there is free space outside the block")
+	require.True(t, ok[0], "there is free space outside the ring")
 	assert.GreaterOrEqual(t, place[0].Leader, uint8(2), "and only a leader reaches it")
 	checkCallouts(t, &s, 0, 0, place, ok)
 
@@ -211,6 +233,43 @@ func TestCalloutBoxedInPointGetsALeader(t *testing.T) {
 	_, ok = solveScene(l, &s, 0, 0)
 	assert.False(t, ok[0])
 	assert.Equal(t, int32(calloutAdjacent), l.Stats().Tests, "it tried the eight slots beside the point and stopped")
+}
+
+func TestCalloutALeaderNeverRunsOverAnotherPoint(t *testing.T) {
+	// A point in the middle of a block of marks too tight for a leader to
+	// pass between them: every way out runs over a neighbour, and a leader
+	// over a point reads as that point's. The label is left out rather than
+	// drawn there.
+	s := calloutScene{}
+	for gy := -4; gy <= 4; gy++ {
+		for gx := -8; gx <= 8; gx++ {
+			s.px = append(s.px, 400+float32(gx)*9)
+			s.py = append(s.py, 240+float32(gy)*9)
+		}
+	}
+	s.lab, s.w = []int{4*17 + 8}, []float32{60}
+	l := &Layout{}
+	_, ok := solveScene(l, &s, 0, 0)
+	assert.False(t, ok[0])
+	assert.Equal(t, int32(1), l.Stats().Left)
+}
+
+func TestCalloutALeaderKeepsClearOfANeighbour(t *testing.T) {
+	// Two labelled points side by side, closer than a label's gap, and a
+	// wall of marks above and below them. Each label has to leave on a
+	// leader; the way out past the other point is the shortest, and is the
+	// one not to take, since that leader would run over the other mark.
+	s := calloutScene{px: []float32{400, 405}, py: []float32{240, 240}, lab: []int{0, 1}, w: []float32{40, 40}}
+	for x := float32(370); x <= 435; x += 13 {
+		s.px = append(s.px, x, x)
+		s.py = append(s.py, 225, 255)
+	}
+	l := &Layout{}
+	place, ok := solveScene(l, &s, 0, 0)
+	require.True(t, ok[0] && ok[1], "both have a way out away from the other")
+	checkCallouts(t, &s, 0, 0, place, ok)
+	assert.Less(t, place[0].X, float32(400), "the left one leaves to the left")
+	assert.Greater(t, place[1].X, float32(405), "the right one to the right")
 }
 
 // boxedInPair is two labelled points where the second has one slot only —

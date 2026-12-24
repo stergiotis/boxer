@@ -23,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/imageview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 // toolE is the tool in hand: what a click or a drag on the image does.
@@ -30,6 +31,7 @@ type toolE uint8
 
 const (
 	toolSelect toolE = iota
+	toolMark
 	toolPoint
 	toolLine
 	toolRectangle
@@ -37,12 +39,14 @@ const (
 	toolPolygon
 )
 
-var allTools = []toolE{toolSelect, toolPoint, toolLine, toolRectangle, toolEllipse, toolPolygon}
+var allTools = []toolE{toolSelect, toolMark, toolPoint, toolLine, toolRectangle, toolEllipse, toolPolygon}
 
 func (inst toolE) String() string {
 	switch inst {
 	case toolSelect:
 		return "select"
+	case toolMark:
+		return "mark"
 	case toolPoint:
 		return "point"
 	case toolLine:
@@ -57,20 +61,26 @@ func (inst toolE) String() string {
 	return "?"
 }
 
-// takesDrag reports a tool that makes its shape by a drag.
+// label is the tool as its switch names it.
+func (inst toolE) label() string { return sentenceCase(inst.String()) }
+
+// takesDrag reports a tool that makes a region by a drag. The mark is the
+// viewer's own box, so it is none of them.
 func (inst toolE) takesDrag() bool {
 	return inst == toolLine || inst == toolRectangle || inst == toolEllipse
 }
 
 // Hover help of the region controls (keelson-app A5).
 const (
-	tipToolSelect    = "Click a region to select it, drag the selected one to move it, Delete removes it. Elsewhere a drag pans, or marks the rectangle while Select region is on."
+	tipToolSelect    = "Click a region to select it, drag the selected one to move it, Delete removes it. Elsewhere a drag pans."
+	tipToolMark      = "Drag to mark a rectangle of pixels; its statistics appear under the image. There is one mark, and the next drag replaces it: a quick look, where a region is kept, named and measured with the others. The wheel still zooms."
 	tipToolPoint     = "Click to add a point. A point covers the pixel that contains it."
 	tipToolLine      = "Drag from one end to the other to add a line. A line covers the pixels it passes through; its profile lists them in order."
 	tipToolRectangle = "Drag across opposite corners to add a rectangle. Its rotation is a number in the fields of the selected region."
 	tipToolEllipse   = "Drag across the box that holds it to add an ellipse. Its rotation is a number in the fields of the selected region."
 	tipToolPolygon   = "Click each vertex; click the first again, or press Enter, to close it; Escape drops it."
-	tipKeepRegion    = "Keep the marked rectangle as a region of its own, with a label, in pixel coordinates; the marked rectangle stays the transient selection that the statistics above read."
+	tipKeepRegion    = "Keep the marked rectangle as a region of its own, with a label, in pixel coordinates. The mark stays where it is."
+	tipRemoveRegion  = "Remove the region and its figures. Delete does the same while the image has the keyboard."
 	tipMeasureArea   = "Add the figures by covered area: every pixel the shape touches weighted by the exact fraction of its area inside the shape. For a small shape they can differ from the figures by centre by several percent."
 	tipRegionFigures = methodRegions
 	tipProfile       = methodProfile
@@ -78,39 +88,15 @@ const (
 	tipRegionOrigin  = "Who made the region: person for your own gestures and fields, task:… or agent for an agent's call, document for a document that named none. A region an agent made is drawn dashed and its label starts with ◇."
 )
 
-var toolTips = map[toolE]string{toolSelect: tipToolSelect, toolPoint: tipToolPoint, toolLine: tipToolLine,
+var toolTips = map[toolE]string{toolSelect: tipToolSelect, toolMark: tipToolMark, toolPoint: tipToolPoint, toolLine: tipToolLine,
 	toolRectangle: tipToolRectangle, toolEllipse: tipToolEllipse, toolPolygon: tipToolPolygon}
 
 // regionKeys are the keys the viewer hands the window while it has focus.
 var regionKeys = keycodes.MaskOf(keycodes.Delete, keycodes.Backspace, keycodes.Enter, keycodes.Escape)
 
-// renderToolRow is the row of tools, and the way from the marked rectangle
-// to a region.
-func (inst *App) renderToolRow() {
-	for range c.Horizontal().KeepIter() {
-		c.Label("Tool").Selectable(false).Send()
-		for range c.IdScope(inst.ids.PrepareStr("tool")) {
-			for _, t := range allTools {
-				if inst.button(t.String(), t.String(), toolTips[t], inst.tool == t) && inst.tool != t {
-					inst.setTool(t)
-				}
-			}
-		}
-		if r, marked := inst.viewer.Region(); marked && inst.button("keep-region", "Keep as region", tipKeepRegion, false) {
-			spec := RegionSpec{Shape: ShapeArgs{Kind: "rectangle",
-				Centre: [2]float64{float64(r.Min.X+r.Max.X) / 2, float64(r.Min.Y+r.Max.Y) / 2},
-				Size:   [2]float64{float64(r.Dx()), float64(r.Dy())}}}
-			inst.addRegionGesture(spec)
-		}
-		if len(inst.polyDraft) > 0 {
-			c.Label(fmt.Sprintf("polygon: %d vertices — click the first, or Enter, to close; Escape drops it", len(inst.polyDraft))).Send()
-		}
-	}
-}
-
 // setTool takes another tool; a polygon being drawn is dropped.
 func (inst *App) setTool(t toolE) {
-	inst.tool, inst.polyDraft, inst.dragPreview = t, nil, nil
+	inst.tool, inst.polyDraft, inst.dragPreview, inst.toolNote = t, nil, nil, ""
 }
 
 // prepareViewer sets what the viewer needs from the regions before it is
@@ -120,6 +106,7 @@ func (inst *App) setTool(t toolE) {
 func (inst *App) prepareViewer() {
 	inst.viewer.Opts.Overlay = inst.paintRegions
 	inst.viewer.Opts.Keys = regionKeys
+	inst.viewer.SetSelecting(inst.tool == toolMark)
 	gestures := inst.tool.takesDrag()
 	if inst.tool == toolSelect && inst.selRegion != "" && inst.hoverOk {
 		gestures = inst.hitRegion(inst.hoverAt, inst.selRegion) == inst.selRegion
@@ -433,6 +420,12 @@ func (inst *App) closesPolygon(at imageview.PixelPoint) bool {
 func (inst *App) handleViewerEvents(ev imageview.Events) {
 	inst.hoverAt, inst.hoverOk = ev.HoverAt, ev.HoverOk
 	inst.dragPreview = nil
+	before := inst.regionNote
+	defer func() {
+		if inst.regionNote != before {
+			inst.toolNote = inst.regionNote
+		}
+	}()
 	if ev.DragOk && inst.tool.takesDrag() {
 		if spec, ok := dragShape(inst.tool, ev.DragFrom, ev.DragTo); ok {
 			if s, err := spec.shape(); err == nil {
@@ -487,8 +480,7 @@ func (inst *App) regionKey(code keycodes.Code) {
 		inst.polyDraft, inst.dragPreview = nil, nil
 	case keycodes.Delete, keycodes.Backspace:
 		if inst.selRegion != "" && len(inst.polyDraft) == 0 {
-			id := inst.selRegion
-			gestureOr(inst, opRemoveRegion, RegionIdArgs{Id: id}, func() { inst.regionNote = refusalText(inst.removeRegion(id)) })
+			inst.removeGesture(inst.selRegion)
 		}
 	}
 }
@@ -510,6 +502,7 @@ func (inst *App) closePolygon() {
 // addRegionGesture is the person's add_region.
 func (inst *App) addRegionGesture(spec RegionSpec) {
 	inst.regionNote = ""
+	inst.layout.front(sideRegions)
 	gestureOr(inst, opAddRegion, spec, func() {
 		if _, err := inst.addRegion(spec, originPerson); err != nil {
 			inst.regionNote = refusalText(err)
@@ -549,10 +542,10 @@ func (inst *App) moveSelected(dx, dy float64) {
 // ---- the pane ----
 
 // renderRegionsPane is the regions section of the side panel: the
-// selected region's fields, the measurement, the table, the profile, the
-// handovers and the document.
+// table, the selected region's fields and figures, the profile, and what the
+// last request for a handover or a document came to.
 func (inst *App) renderRegionsPane() {
-	if inst.regionNote != "" {
+	if inst.regionNote != "" && inst.regionNote != inst.toolNote {
 		badge.New(inst.ids.PrepareStr("region-note"), inst.regionNote).Tone(badge.ToneWarning).Variant(badge.VariantSoft).Send()
 	}
 	if inst.regionJob.Running() {
@@ -568,25 +561,29 @@ func (inst *App) renderRegionsPane() {
 			}
 		}
 	}
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("%d regions", len(inst.regs))).Send()
-		for range c.HoverText(tipMeasureArea).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr("measure-area"), inst.measureArea, "Area figures").SendRespVal(&inst.measureArea)
-		}
-		if len(inst.regs) > 0 && inst.button("measure-all", "Measure all", tipRegionFigures, false) && !inst.regionJob.Running() {
+	if len(inst.regs) == 0 {
+		c.Label("No regions. Take a tool above the image and draw one, keep the mark as one, or load a document from the Regions menu.").Wrap().Send()
+		inst.renderRegionOutcomes()
+		return
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		if inst.button("measure-all", "Measure all", tipRegionFigures, false) && !inst.regionJob.Running() {
 			inst.measureGesture("")
 		}
-	}
-	if i := regionIndex(inst.regs, inst.selRegion); i >= 0 {
-		inst.renderRegionEditor(inst.regs[i])
-	} else if len(inst.regs) == 0 {
-		c.Label("No regions. Pick a tool above the image and draw one, or keep the marked rectangle as one.").Send()
-	} else {
-		c.Label("No region is selected. Click one with the select tool, or a row below.").Send()
+		inst.check("measure-area", "Area figures", tipMeasureArea, &inst.measureArea)
+		if inst.bus != nil && inst.button("regions-play", "Send figures to play", tipRegionsHandover, false) {
+			inst.sendRegionsGesture()
+		}
 	}
 	inst.renderRegionsTable()
+	if i := regionIndex(inst.regs, inst.selRegion); i >= 0 {
+		sectionhead.New("Selected region").Send()
+		inst.renderRegionEditor(inst.regs[i])
+	} else {
+		c.Label("Select a row, or click a region with the Select tool, for its fields and figures.").Wrap().Send()
+	}
 	inst.renderProfile()
-	inst.renderRegionsHandover()
+	inst.renderRegionOutcomes()
 }
 
 // regionEdit is what the fields of the selected region hold: seeded from
@@ -598,7 +595,16 @@ type regionEdit struct {
 	note  string
 	nums  []string
 	poly  string
+	// seed is the fields as they were seeded.
+	seed string
 }
+
+// text is the fields in one string, to tell whether one was changed.
+func (inst *regionEdit) text() string {
+	return strings.Join(append([]string{inst.label, inst.note, inst.poly}, inst.nums...), "\x00")
+}
+
+func (inst *regionEdit) changed() bool { return inst.text() != inst.seed }
 
 // numberNames are the fields of a kind's numbers, in the order ShapeArgs
 // takes them.
@@ -682,9 +688,10 @@ func (inst *App) renderRegionEditor(e regionEntry) {
 			inst.edit.nums = append(inst.edit.nums, formatNumber(v))
 		}
 		inst.edit.poly = polygonText(a.Vertices)
+		inst.edit.seed = inst.edit.text()
 	}
 	for range c.IdScope(inst.ids.PrepareStr("region-edit")) {
-		metric(fmt.Sprintf("Selected: %s · %s · %s frame · %s · made by %s", r.Label, r.Shape.Kind(), r.Frame, anchorText(r.Anchor), r.Origin), tipRegionOrigin)
+		metric(fmt.Sprintf("%s · made by %s", sentenceCase(r.Shape.Kind().String()), r.Origin), tipRegionOrigin)
 		if d := placeRegion(r, inst.pic, inst.stackShown()); !d.Drawn {
 			badge.New(inst.ids.PrepareStr("not-drawn"), "not drawn: "+d.Reason).Tone(badge.ToneWarning).Variant(badge.VariantSoft).Send()
 		}
@@ -704,18 +711,26 @@ func (inst *App) renderRegionEditor(e regionEntry) {
 		if r.Shape.Kind() == regions.ShapeKindPolygon {
 			c.TextEdit(inst.ids.PrepareStr("poly"), inst.edit.poly, true).AccessibleName("Region vertices").HintText("x y; x y; x y").DesiredWidth(300).SendRespVal(&inst.edit.poly)
 		}
-		for range c.Horizontal().KeepIter() {
-			if c.Button(inst.ids.PrepareStr("apply"), c.Atoms().Text("Apply").Keep()).SendResp().HasPrimaryClicked() {
-				inst.applyEdit(e)
+		for range c.HorizontalWrapped().KeepIter() {
+			tip := "Set the region to these fields. The figures it has turn stale."
+			changed := inst.edit.changed()
+			if !changed {
+				tip = "The fields are the region's."
 			}
-			if c.Button(inst.ids.PrepareStr("remove"), c.Atoms().Text("Remove").Keep()).Kind(c.ButtonKindDanger).SendResp().HasPrimaryClicked() {
-				gestureOr(inst, opRemoveRegion, RegionIdArgs{Id: r.Id}, func() { inst.regionNote = refusalText(inst.removeRegion(r.Id)) })
+			for range c.EnabledUi(changed).KeepIter() {
+				if c.Button(inst.ids.PrepareStr("apply"), c.Atoms().Text("Apply").Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && changed {
+					inst.applyEdit(e)
+				}
 			}
 			if inst.button("measure", "Measure", tipRegionFigures, false) && !inst.regionJob.Running() {
 				inst.measureGesture(r.Id)
 			}
 			if r.Shape.Kind() == regions.ShapeKindLine && inst.button("profile", "Profile", tipProfile, false) && !inst.profileJob.Running() {
 				inst.profileGesture(r.Id)
+			}
+			if c.Button(inst.ids.PrepareStr("remove"), c.Atoms().Text("Remove").Keep()).Kind(c.ButtonKindDangerGhost).ReserveFrame().HoverText(tipRemoveRegion).
+				SendResp().HasPrimaryClicked() {
+				inst.removeGesture(r.Id)
 			}
 		}
 		inst.renderFrameAnchorRow(r)
@@ -752,33 +767,59 @@ const (
 	tipAnchorHere = "The region belongs to the stack position shown only: it is drawn, measured and listed as applying there and nowhere else."
 )
 
-// renderFrameAnchorRow is the frame and the anchor of the region selected,
-// each set by a button.
+// renderFrameAnchorRow is the frame and the anchor of the region selected.
 func (inst *App) renderFrameAnchorRow(r regions.Region) {
-	for range c.Horizontal().KeepIter() {
-		c.Label("Frame").Selectable(false).Send()
-		if inst.button("frame-pixel", "Pixel", tipFramePixel, r.Frame.Kind == regions.FrameKindPixel) && r.Frame.Kind != regions.FrameKindPixel {
-			inst.frameGesture(r, FrameArgs{Kind: "pixel"})
-		}
-		if inst.pic != nil {
-			if f, ok := regions.FrameOf(inst.pic.Placement()); ok {
-				if inst.button("frame-image", "Image: "+f.String(), tipFrameImage, r.Frame == f) && r.Frame != f {
-					inst.frameGesture(r, FrameArgs{Kind: frameImage})
-				}
+	const pixel, all, here = "pixel", "all", "here"
+	var image regions.Frame
+	frames := []choice{{pixel, "Pixel", tipFramePixel}}
+	current := ""
+	if r.Frame.Kind == regions.FrameKindPixel {
+		current = pixel
+	}
+	if inst.pic != nil {
+		if f, ok := regions.FrameOf(inst.pic.Placement()); ok {
+			image = f
+			label := f.Code
+			if label == "" {
+				label = sentenceCase(f.String())
+			}
+			frames = append(frames, choice{frameImage, label, tipFrameImage})
+			if r.Frame == f {
+				current = frameImage
 			}
 		}
-		if inst.stackShown() != nil || !r.Anchor.IsEmpty() {
-			c.Label("Anchor").Selectable(false).Send()
-			if inst.button("anchor-all", "Every position", tipAnchorAll, r.Anchor.IsEmpty()) && !r.Anchor.IsEmpty() {
-				spec := specOf(r)
-				spec.Anchor = nil
-				inst.updateGesture(r.Id, spec)
+	}
+	if len(frames) > 1 || current != pixel {
+		for range c.HorizontalWrapped().KeepIter() {
+			c.UiSetMinHeight(switchRowHeight)
+			caption("Frame")
+			if kind, ok := inst.choose("frame", current, frames); ok && (kind == pixel || r.Frame != image) {
+				inst.frameGesture(r, FrameArgs{Kind: kind})
 			}
-			if inst.stackShown() != nil && inst.button("anchor-here", "Position shown", tipAnchorHere, false) {
-				spec := specOf(r)
-				spec.Anchor, spec.AnchorShown = nil, true
-				inst.updateGesture(r.Id, spec)
-			}
+		}
+	}
+	stk := inst.stackShown()
+	if stk == nil && r.Anchor.IsEmpty() {
+		return
+	}
+	anchors := []choice{{all, "Every position", tipAnchorAll}}
+	current = ""
+	if r.Anchor.IsEmpty() {
+		current = all
+	}
+	if stk != nil {
+		anchors = append(anchors, choice{here, "Position shown", tipAnchorHere})
+		if applies, err := r.Anchor.AppliesAt(stk.axes, stk.shown.at); err == nil && applies && current == "" {
+			current = here
+		}
+	}
+	for range c.HorizontalWrapped().KeepIter() {
+		c.UiSetMinHeight(switchRowHeight)
+		caption("Anchor")
+		if to, ok := inst.choose("anchor", current, anchors); ok {
+			spec := specOf(r)
+			spec.Anchor, spec.AnchorShown = nil, to == here
+			inst.updateGesture(r.Id, spec)
 		}
 	}
 }
@@ -985,6 +1026,9 @@ func (inst *App) renderProfile() {
 		line = "stale — " + line
 	}
 	metric(line, tipProfile)
+	if i := regionIndex(inst.regs, rp.regionId); i >= 0 && inst.bus != nil && inst.button("profile-play", "Send profile to play", tipProfileHandover, false) {
+		inst.sendProfileGesture(rp.regionId)
+	}
 	w := float32(340)
 	for p := range implot.Scoped(inst.ids, "##region-profile", w, profileChartHeight) {
 		p.SetupAxes("distance along the line, px", "value", implot.AxisFlagsNone, implot.AxisFlagsNone)

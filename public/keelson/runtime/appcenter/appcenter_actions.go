@@ -7,8 +7,8 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
 )
 
-// The Running tab's actions on the windows the filter shows: Close all
-// (ADR-0348 §SD4), which closes them, this one among them when shown, and
+// The Running tab's actions on windows, the selected one or every one the
+// filter shows: Close (ADR-0348 §SD4), which may close this one too, and
 // Pause and Resume (ADR-0354 §SD4), which leave this one out. They come from
 // the host the process boots, not from a bus subject: no manifest can ask to
 // close or pause windows. They are the person's controls only, never
@@ -35,7 +35,7 @@ var (
 )
 
 // SetHost hands the Running tab the host it closes windows through. Host
-// boot calls it; without it the tab shows no Close all.
+// boot calls it; without it the tab closes and pauses nothing.
 func SetHost(h HostI) {
 	hostMu.Lock()
 	host = h
@@ -73,6 +73,7 @@ func (inst *App) closable(v *runningView, shown []int64) (keys []uint64) {
 // holds the keys and the filter they were shown under, so neither a re-read
 // that adds a window nor typing in the filter widens what it closes.
 func (inst *App) armCloseAll(keys []uint64) {
+	inst.disarmStop()
 	inst.closeArmed = slices.Clone(keys)
 	inst.closeArmedFilter = inst.runFilter
 }

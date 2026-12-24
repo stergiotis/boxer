@@ -169,15 +169,14 @@ func (inst *identityDetail) render(app *PlayApp, rec arrow.RecordBatch, row int6
 	return true
 }
 
-// valueRow draws one label · hex · copy row; hover is the value's provenance.
+// valueRow draws one label · copy · hex row; hover is the value's provenance.
+// The value comes last and is cut where the pane ends, with the whole of it in
+// its own hover: after it, Copy lay outside a narrow pane.
 func (inst *identityDetail) valueRow(app *PlayApp, label string, value string, hover string, copyID string) {
 	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel(label) {
-			rt.Weak().Monospace()
-		}
 		for range c.HoverText(hover).KeepIter() {
-			for rt := range c.RichTextLabel(value) {
-				rt.Monospace()
+			for rt := range c.RichTextLabel(label) {
+				rt.Weak().Monospace()
 			}
 		}
 		if app.CanCopy() {
@@ -185,6 +184,7 @@ func (inst *identityDetail) valueRow(app *PlayApp, label string, value string, h
 				app.copyToClipboard(label, value)
 			}
 		}
+		c.LabelAtoms(c.Atoms().BeginRichText(value).Monospace().End().Keep()).Truncate().Send()
 	}
 }
 
