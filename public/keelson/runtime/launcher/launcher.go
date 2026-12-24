@@ -345,7 +345,7 @@ func (inst *Inst) renderSearchBox(ids *c.WidgetIdStack) (fieldId uint64) {
 			inst.queryH = widgethandle.Make(fieldId)
 			edit.SendRespVal(&inst.searchText)
 			if inst.searchText != "" {
-				if c.Button(ids.PrepareStr("launcher-search-clear"), c.Atoms().Text(icons.PhX).Keep()).
+				if c.Button(ids.PrepareStr("launcher-search-clear"), c.Atoms().Text(icons.PhX).Keep()).AccessibleName("Clear the search").HoverText("Clear the search").
 					SendResp().HasPrimaryClicked() {
 					f := inst.filterState()
 					f.query = ""

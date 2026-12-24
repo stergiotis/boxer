@@ -124,7 +124,7 @@ func (in Input) renderBreadcrumb(st *State, density styletokens.DensityE) (navig
 		root = "/"
 	}
 	for range c.Horizontal().KeepIter() {
-		up := c.Button(in.Ids.PrepareStr("up"), c.Atoms().Text(icons.PhArrowUp).Keep()).
+		up := c.Button(in.Ids.PrepareStr("up"), c.Atoms().Text(icons.PhArrowUp).Keep()).AccessibleName("Parent directory").HoverText("Parent directory").
 			Frame(false).Small()
 		if up.SendResp().HasPrimaryClicked() && st.Up() {
 			navigated = true
@@ -180,7 +180,7 @@ func (in Input) renderFilter(st *State, density styletokens.DensityE) {
 			DesiredWidth(in.filterFieldWidth(st)).
 			SendRespVal(&st.filter)
 		if st.filter != "" {
-			if c.Button(in.Ids.PrepareStr("filter-clear"), c.Atoms().Text(icons.PhX).Keep()).
+			if c.Button(in.Ids.PrepareStr("filter-clear"), c.Atoms().Text(icons.PhX).Keep()).AccessibleName("Clear the filter").HoverText("Clear the filter").
 				Frame(false).Small().SendResp().HasPrimaryClicked() {
 				st.filter = ""
 				c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&st.filter)

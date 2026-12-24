@@ -129,7 +129,9 @@ waits for a slow query, not to the run.
 - **Static text has no name.** egui puts a label's text in the value, so anchor
   it with `value` / `valueContains` plus `"role":"label"`. Buttons and check
   boxes carry a name; a text input carries one when the app sets
-  `AccessibleName` on it.
+  `AccessibleName` on it. A button that shows only an icon is named by its
+  `AccessibleName` where the app sets one, else by the icon's private-use
+  codepoint.
 - **Ids are stable.** A node id is a function of the widget's path, the same
   across runs and window sizes. Prefer it once you have it, and whenever two
   windows hold the same button (`Close window` is one per window).

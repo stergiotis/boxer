@@ -273,7 +273,9 @@ confirmed, and say so in the label.
 **C6 — Captions lead, units follow, everything pointable has a name.** A
 field's caption stands before or above its control, the unit after the
 value. An icon-only control carries a tooltip and an accessible name
-(keelson-app A5, A6); a slider or an unlabelled check box does too.
+(`ButtonFluid.HoverText`, `ButtonFluid.AccessibleName`; keelson-app A5, A6);
+a slider or an unlabelled check box does too. The name is the act ("Next
+match"), without the explanation the tooltip gives.
 
 - Don't: `[auto ▼] value`.
 
@@ -529,10 +531,9 @@ app. Each is the toolkit's or the host's, and its own ADR when taken up.
   switch views that C1 allows; dock tabs that cannot be dragged; a stroke
   on a button without borrowing a kind; a scene step that asserts
   something is absent; a scene that launches a widget demo; a tooltip
-  without a wrapping scope on widgets other than the button; an
-  accessible name on a button apart from its text, for icon-only
-  controls; a check box's checked state in the tree sidecar, without
-  which C1's check boxes are hard to assert in a scene; an accessibility
+  without a wrapping scope on widgets other than the button; a check box's
+  checked state in the tree sidecar, without which C1's check boxes are hard
+  to assert in a scene; an accessibility
   click that closes a menu as a pointer press does; an operation's display
   title reaching the window that reports a call to it.
 - One word for the rendered view of a document: *Read* in the editor,

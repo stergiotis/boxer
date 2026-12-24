@@ -180,7 +180,7 @@ func (inst *App) renderFlow(w float32) {
 			selector.Segmented(inst.ids, "flow-scope", &fv.all).Option(false, "Since your last message").Option(true, "All").Send()
 		}
 		for range c.HoverText(tipFlowRefresh).KeepIter() {
-			refresh = c.Button(inst.ids.PrepareStr("flow-refresh"), atomsSurfaceRefresh).SendResp().HasPrimaryClicked()
+			refresh = c.Button(inst.ids.PrepareStr("flow-refresh"), atomsSurfaceRefresh).AccessibleName("Refresh the flow").SendResp().HasPrimaryClicked()
 		}
 		if fv.job.Running() && fv.model == nil {
 			c.Spinner().Send()

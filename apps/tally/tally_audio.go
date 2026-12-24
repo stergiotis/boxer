@@ -421,12 +421,12 @@ func (inst *App) renderAudioPreview(s *audioSession) {
 		}
 		// Icon-only, so each carries its tooltip (A5).
 		for range c.HoverText(tipAudioZoomIn).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("audio-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus).Keep()).SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("audio-zoom-in"), c.Atoms().Text(icons.PhMagnifyingGlassPlus).Keep()).AccessibleName("Zoom in").SendResp().HasPrimaryClicked() {
 				p.ZoomBy(4)
 			}
 		}
 		for range c.HoverText(tipAudioZoomOut).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("audio-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus).Keep()).SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("audio-zoom-out"), c.Atoms().Text(icons.PhMagnifyingGlassMinus).Keep()).AccessibleName("Zoom out").SendResp().HasPrimaryClicked() {
 				p.ZoomBy(0.25)
 			}
 		}

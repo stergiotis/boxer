@@ -368,7 +368,7 @@ func (inst *SeriesDriver) renderFixtureLab() {
 			}
 		}
 		c.Label(fmt.Sprintf("seed %d", inst.fixture.seed)).Send()
-		if c.Button(inst.ids.PrepareStr("fixture-seed"), c.Atoms().Text(icons.PhArrowClockwise).Keep()).
+		if c.Button(inst.ids.PrepareStr("fixture-seed"), c.Atoms().Text(icons.PhArrowClockwise).Keep()).AccessibleName("Next seed").HoverText("Next seed").
 			Small().SendResp().HasPrimaryClicked() {
 			// A counter, not a random draw: a fixture must be reproducible
 			// from what the affordance shows, and "seed 7" is something two

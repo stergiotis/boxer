@@ -450,7 +450,7 @@ func (inst *View) renderRow(m *Model, r *FieldRow) (remove bool) {
 					// Icon-only remove (× via IconClose), tooltip-described for
 					// discoverability — matches the inspector's icon-affordance style.
 					for range c.HoverText("remove field").KeepIter() {
-						if c.Button(ids.PrepareStr("rm"), c.Atoms().Text(icons.IconClose).Keep()).Small().SendResp().HasPrimaryClicked() {
+						if c.Button(ids.PrepareStr("rm"), c.Atoms().Text(icons.IconClose).Keep()).AccessibleName("Remove field").Small().SendResp().HasPrimaryClicked() {
 							remove = true
 						}
 					}
@@ -592,7 +592,7 @@ func renderTupleElem(ids *c.WidgetIdStack, m *Model, e *TupleElemRow) (remove bo
 						m.dirty = true
 					}
 					for range c.HoverText("remove element").KeepIter() {
-						if c.Button(ids.PrepareStr("erm"), c.Atoms().Text(icons.IconClose).Keep()).Small().SendResp().HasPrimaryClicked() {
+						if c.Button(ids.PrepareStr("erm"), c.Atoms().Text(icons.IconClose).Keep()).AccessibleName("Remove element").Small().SendResp().HasPrimaryClicked() {
 							remove = true
 						}
 					}

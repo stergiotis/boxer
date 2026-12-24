@@ -173,7 +173,7 @@ func (in Input) renderToolbar(st *State, nBytes int) (copied bool) {
 		c.AddSpace(styletokens.GapInline(density))
 		if in.Copy != nil {
 			for range c.HoverText("copy the diagnostic notation").KeepIter() {
-				if c.Button(ids.PrepareStr("copy"), copyAtoms).Small().SendResp().HasPrimaryClicked() {
+				if c.Button(ids.PrepareStr("copy"), copyAtoms).AccessibleName("Copy the notation").Small().SendResp().HasPrimaryClicked() {
 					in.Copy(st.text)
 					copied = true
 				}

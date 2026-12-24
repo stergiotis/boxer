@@ -313,11 +313,11 @@ func (v *View) renderControls(in Input) {
 	for range c.Horizontal().KeepIter() {
 		expand, collapse := false, false
 		for range c.HoverText(tipExpandAll).KeepIter() {
-			expand = c.Button(in.Ids.PrepareStr("expand"), atomsExpand).
+			expand = c.Button(in.Ids.PrepareStr("expand"), atomsExpand).AccessibleName("Expand all").
 				Small().SendResp().HasPrimaryClicked()
 		}
 		for range c.HoverText(tipCollapseAll).KeepIter() {
-			collapse = c.Button(in.Ids.PrepareStr("collapse"), atomsCollapse).
+			collapse = c.Button(in.Ids.PrepareStr("collapse"), atomsCollapse).AccessibleName("Collapse all").
 				Small().SendResp().HasPrimaryClicked()
 		}
 		switch {

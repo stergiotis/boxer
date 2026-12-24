@@ -166,7 +166,7 @@ func (inst *App) renderSurface(w float32) {
 			selector.Segmented(inst.ids, "surface-view", &sv.graph).Option(false, "As list").Option(true, "As graph").Send()
 		}
 		for range c.HoverText(tipSurfaceRefresh).KeepIter() {
-			refresh = c.Button(inst.ids.PrepareStr("surface-refresh"), atomsSurfaceRefresh).SendResp().HasPrimaryClicked()
+			refresh = c.Button(inst.ids.PrepareStr("surface-refresh"), atomsSurfaceRefresh).AccessibleName("Refresh the surface").SendResp().HasPrimaryClicked()
 		}
 		if sv.job.Running() {
 			c.Spinner().Send()

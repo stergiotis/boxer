@@ -478,20 +478,20 @@ func renderControls(ids *c.WidgetIdStack, card Card, atFirst, atLast bool, densi
 	c.AddSpace(styletokens.PaddingHair(density))
 	for range c.Horizontal().KeepIter() {
 		if !atFirst {
-			if c.Button(ids.PrepareStr("mL"), c.Atoms().Text(icons.PhCaretLeft).Keep()).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(ids.PrepareStr("mL"), c.Atoms().Text(icons.PhCaretLeft).Keep()).AccessibleName("Move left").HoverText("Move left").Small().SendResp().HasPrimaryClicked() {
 				actCard, act = card.ID, mvLeft
 			}
 		}
 		if !atLast {
-			if c.Button(ids.PrepareStr("mR"), c.Atoms().Text(icons.PhCaretRight).Keep()).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(ids.PrepareStr("mR"), c.Atoms().Text(icons.PhCaretRight).Keep()).AccessibleName("Move right").HoverText("Move right").Small().SendResp().HasPrimaryClicked() {
 				actCard, act = card.ID, mvRight
 			}
 		}
 		c.AddSpace(styletokens.GapInline(density))
-		if c.Button(ids.PrepareStr("mU"), c.Atoms().Text(icons.PhCaretUp).Keep()).Small().SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("mU"), c.Atoms().Text(icons.PhCaretUp).Keep()).AccessibleName("Move up").HoverText("Move up").Small().SendResp().HasPrimaryClicked() {
 			actCard, act = card.ID, mvUp
 		}
-		if c.Button(ids.PrepareStr("mD"), c.Atoms().Text(icons.PhCaretDown).Keep()).Small().SendResp().HasPrimaryClicked() {
+		if c.Button(ids.PrepareStr("mD"), c.Atoms().Text(icons.PhCaretDown).Keep()).AccessibleName("Move down").HoverText("Move down").Small().SendResp().HasPrimaryClicked() {
 			actCard, act = card.ID, mvDown
 		}
 	}

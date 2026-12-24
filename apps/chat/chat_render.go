@@ -188,7 +188,7 @@ func (inst *App) renderBarNotice() {
 			// it means for the person, and the hover says why.
 			badge.New(inst.ids.PrepareStr("not-kept"), "not kept: the host stores no messages to read in play").
 				Tone(badge.ToneWarning).Variant(badge.VariantSoft).Size(badge.SizeSm).Tooltip("Not kept: " + conv.notKept + "\n\n" + tipKeep).Send()
-			if c.Button(inst.ids.PrepareStr("not-kept-ok"), atomsGotIt).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("not-kept-ok"), atomsGotIt).AccessibleName("Close the note").Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 				conv.notKeptNoted = true
 			}
 		}
@@ -199,7 +199,7 @@ func (inst *App) renderBarNotice() {
 					rt.Small().Weak()
 				}
 			}
-			if c.Button(inst.ids.PrepareStr("past-ok"), atomsGotIt).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("past-ok"), atomsGotIt).AccessibleName("Close the note").Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 				inst.pastNoted = true
 			}
 		}
@@ -218,12 +218,12 @@ func (inst *App) renderConvId(scope string) {
 			}
 		}
 		for range c.HoverText(tipCopyConvId).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).AccessibleName("Copy the id").Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 				inst.copyText("the conversation's id", id)
 			}
 		}
 		for range c.HoverText(tipOpenTrail).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("trail"), atomsOpenTrail).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+			if c.Button(inst.ids.PrepareStr("trail"), atomsOpenTrail).AccessibleName("Open the trail in play").Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 				inst.openTrailInPlay(id)
 			}
 		}
@@ -292,10 +292,10 @@ func (inst *App) renderRename() {
 		DesiredWidth(320).HintText("a title — empty goes back to the first line").CaptureKeys(uint64(renameKeyMask))
 	inst.renameId = te.Id()
 	te.SendRespVal(&inst.renameDraft)
-	if c.Button(inst.ids.PrepareStr("rename-ok"), atomsRenameOk).Small().SendResp().HasPrimaryClicked() {
+	if c.Button(inst.ids.PrepareStr("rename-ok"), atomsRenameOk).AccessibleName("Save the title").Small().SendResp().HasPrimaryClicked() {
 		commit = true
 	}
-	if c.Button(inst.ids.PrepareStr("rename-cancel"), atomsGotIt).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+	if c.Button(inst.ids.PrepareStr("rename-cancel"), atomsGotIt).AccessibleName("Keep the old title").Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 		cancel = true
 	}
 	switch {
@@ -808,8 +808,10 @@ func (inst *App) renderActions(i int, e *entry) {
 			}
 			return
 		}
-		if action("copy", atomsCopy, tipCopy) {
-			inst.copyCited("the message", e.text, e.shown())
+		for range c.HoverText(tipCopy).KeepIter() {
+			if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).AccessibleName("Copy the message").Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+				inst.copyCited("the message", e.text, e.shown())
+			}
 		}
 		switch {
 		case e.speaker == speakerUser && i == last && e.failed && !e.woken:

@@ -347,7 +347,7 @@ func (inst *App) factCopy(key string, text string, what string) {
 		for range c.HorizontalWrapped().KeepIter() {
 			c.Label(text).Selectable(true).Send()
 			for range c.HoverText("Copy " + what).KeepIter() {
-				if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
+				if c.Button(inst.ids.PrepareStr("copy"), atomsCopy).AccessibleName("Copy " + what).Kind(c.ButtonKindGhost).Small().SendResp().HasPrimaryClicked() {
 					inst.copyText(what, text)
 				}
 			}

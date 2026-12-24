@@ -61,11 +61,11 @@ func (inst *App) renderNumberingControls() {
 	}
 	renumber, strip := false, false
 	for range c.HoverText(tipOutlineRenumber).KeepIter() {
-		renumber = c.Button(inst.ids.PrepareStr("ol-renumber"), atomsOutlineRenumber).
+		renumber = c.Button(inst.ids.PrepareStr("ol-renumber"), atomsOutlineRenumber).AccessibleName("Renumber headings").
 			Small().SendResp().HasPrimaryClicked()
 	}
 	for range c.HoverText(tipOutlineStripNumbers).KeepIter() {
-		strip = c.Button(inst.ids.PrepareStr("ol-numbers-clear"), atomsOutlineStripNumbers).
+		strip = c.Button(inst.ids.PrepareStr("ol-numbers-clear"), atomsOutlineStripNumbers).AccessibleName("Clear heading numbers").
 			Small().SendResp().HasPrimaryClicked()
 	}
 	switch {

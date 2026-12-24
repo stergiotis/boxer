@@ -358,7 +358,7 @@ func renderChipStrip(ids *c.WidgetIdStack, sm *SignatureModel, st *SignatureStat
 			if leftDisabled {
 				c.UiDisable()
 			}
-			if c.Button(ids.PrepareStr("move-left"), c.Atoms().Text(icons.PhCaretLeft).Keep()).
+			if c.Button(ids.PrepareStr("move-left"), c.Atoms().Text(icons.PhCaretLeft).Keep()).AccessibleName("Move left").HoverText("Move left").
 				SendResp().HasPrimaryClicked() && !leftDisabled {
 				sm.moveSelected(st, -1)
 				structureChanged = true
@@ -369,7 +369,7 @@ func renderChipStrip(ids *c.WidgetIdStack, sm *SignatureModel, st *SignatureStat
 			if rightDisabled {
 				c.UiDisable()
 			}
-			if c.Button(ids.PrepareStr("move-right"), c.Atoms().Text(icons.PhCaretRight).Keep()).
+			if c.Button(ids.PrepareStr("move-right"), c.Atoms().Text(icons.PhCaretRight).Keep()).AccessibleName("Move right").HoverText("Move right").
 				SendResp().HasPrimaryClicked() && !rightDisabled {
 				sm.moveSelected(st, 1)
 				structureChanged = true

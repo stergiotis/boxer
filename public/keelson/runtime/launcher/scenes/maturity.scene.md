@@ -39,7 +39,7 @@ badge, and clears the selection again.
 {"do":"read","contains":"Filters","on":"name","pattern":"^Filters · only (?P<grade>Incubating)$"}
 {"do":"wait","value":"incubating","role":"label","nth":0}
 {"do":"capture","text":"launcher-maturity-incubating","sidecars":["svg","tree"]}
-{"do":"click","contains":"Clear","role":"button","nth":0}
+{"do":"click","contains":" Clear","role":"button","nth":0,"comment":"with the space: the filters' button, not the search field's"}
 {"do":"read","valueContains":" apps","role":"label","pattern":"^\\d+ of (?P<back>\\d+) apps$"}
 {"do":"expect","of":"back","minus":"all","eq":0}
 {"do":"read","contains":"Filters","on":"name","pattern":"^(?P<plain>Filters)$"}
