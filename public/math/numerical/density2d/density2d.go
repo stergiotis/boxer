@@ -10,7 +10,6 @@ package density2d
 import (
 	"math"
 	"slices"
-	"sort"
 )
 
 // ReduceE selects how samples falling into the same pixel are aggregated.
@@ -49,24 +48,16 @@ const (
 
 // Options configures 2D pixel aggregation and rasterization.
 type Options struct {
+	// FwdX and FwdY optionally map data coordinates into transformed axis
+	// space (e.g. log10 or symlog). Non-finite results count as InvalidPoints.
+	FwdX func(float64) float64
+	FwdY func(float64) float64
 	// Width and Height are the output raster dimensions in pixels.
 	Width  int
 	Height int
 	// XMin, XMax, YMin, YMax delimit the visible viewport in data space.
 	XMin, XMax float64
 	YMin, YMax float64
-	// FwdX and FwdY optionally map data coordinates into transformed axis
-	// space (e.g. log10 or symlog). Non-finite results count as InvalidPoints.
-	FwdX func(float64) float64
-	FwdY func(float64) float64
-	// InvertX reverses horizontal pixel mapping (XMin on the right).
-	InvertX bool
-	// InvertY reverses vertical pixel mapping (YMin at the top).
-	InvertY bool
-	// Reduce selects the per-pixel aggregation operator (default ReduceCount).
-	Reduce ReduceE
-	// Transfer selects the occupied-value normalization (default TransferEqHist).
-	Transfer TransferE
 	// SpreadRadius dilates occupied pixels by a circular disk of this radius:
 	//   < 0 : automatic dynamic spreading based on isolated-pixel fraction
 	//     0 : no spreading (exact 1x1 pixels)
@@ -81,6 +72,14 @@ type Options struct {
 	// single-point counts visibly distinct from a dark plot background on
 	// dark-origin ramps such as Inferno or Batlow.
 	MinPaletteT float64
+	// InvertX reverses horizontal pixel mapping (XMin on the right).
+	InvertX bool
+	// InvertY reverses vertical pixel mapping (YMin at the top).
+	InvertY bool
+	// Reduce selects the per-pixel aggregation operator (default ReduceCount).
+	Reduce ReduceE
+	// Transfer selects the occupied-value normalization (default TransferEqHist).
+	Transfer TransferE
 }
 
 // Stats reports exact accounting for one aggregation / rasterization pass.
@@ -98,16 +97,25 @@ type Stats struct {
 // Grid holds the aggregated 2D pixel grid (row-major, row 0 = screen top).
 // Empty pixels have Counts[i] == 0 and math.IsNaN(Values[i]).
 type Grid struct {
-	Width  int
-	Height int
 	Counts []uint32
 	Values []float64
-	Stats  Stats
 
-	// Reusable scratch buffers for zero-steady-state-alloc rasterization.
+	// Reusable scratch buffers for zero-steady-state-alloc scalar and
+	// categorical rasterization.
 	normScratch   []float64
 	spreadScratch []float64
 	occScratch    []float64
+	catR          []float64
+	catG          []float64
+	catB          []float64
+	catSR         []float64
+	catSG         []float64
+	catSB         []float64
+	catSN         []float64
+
+	Stats  Stats
+	Width  int
+	Height int
 }
 
 func isFinite(v float64) bool {
@@ -360,13 +368,7 @@ func normalizeGrid(g *Grid, transfer TransferE) []float64 {
 
 	minV, maxV := g.Stats.MinValue, g.Stats.MaxValue
 	if minV == maxV {
-		for i := range cells {
-			if g.Counts[i] > 0 && isFinite(g.Values[i]) {
-				norm[i] = 0.5
-			} else {
-				norm[i] = nan
-			}
-		}
+		fillConstantNorm(g, norm, 0.5)
 		return norm
 	}
 
@@ -386,16 +388,10 @@ func normalizeGrid(g *Grid, transfer TransferE) []float64 {
 		slices.Sort(occ)
 		g.occScratch = occ
 		nOcc := len(occ)
-		hiMin := sort.Search(nOcc, func(k int) bool { return occ[k] > minV })
+		hiMin := upperBoundFloat64(occ, minV)
 		denom := float64(nOcc - hiMin)
 		if !(denom > 0) {
-			for i := range cells {
-				if g.Counts[i] > 0 && isFinite(g.Values[i]) {
-					norm[i] = 0.5
-				} else {
-					norm[i] = nan
-				}
-			}
+			fillConstantNorm(g, norm, 0.5)
 			return norm
 		}
 		invDenom := 1.0 / denom
@@ -409,7 +405,7 @@ func normalizeGrid(g *Grid, transfer TransferE) []float64 {
 				norm[i] = 0
 				continue
 			}
-			hi := sort.Search(nOcc, func(k int) bool { return occ[k] > v })
+			hi := upperBoundFloat64(occ, v)
 			t := float64(hi-hiMin) * invDenom
 			if t < 0 {
 				t = 0
@@ -619,6 +615,37 @@ func spreadMaxDisk(norm []float64, w, h, r int, g *Grid) []float64 {
 	return out
 }
 
+// upperBoundFloat64 returns the smallest index k in [0, len(sorted)] such that
+// sorted[k] > v (inline replacement for sort.Search without closure overhead).
+func upperBoundFloat64(sorted []float64, v float64) int {
+	lo, hi := 0, len(sorted)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if sorted[mid] <= v {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+func ensureFloat64(buf []float64, n int) []float64 {
+	if cap(buf) < n {
+		return make([]float64, n)
+	}
+	return buf[:n]
+}
+
+func ensureFloat64Zero(buf []float64, n int) []float64 {
+	if cap(buf) < n {
+		return make([]float64, n)
+	}
+	buf = buf[:n]
+	clear(buf)
+	return buf
+}
+
 // AggregateCategorical bins (xs, ys) with per-point category IDs cats into a
 // pixel grid, blending category colors proportionally to each pixel's category
 // counts in linear-RGB space and modulating alpha by the pixel's total density
@@ -626,11 +653,27 @@ func spreadMaxDisk(norm []float64, w, h, r int, g *Grid) []float64 {
 // drawn hides all earlier categories underneath).
 //
 // palette holds 0xRRGGBBAA colors indexed by cats[i] % len(palette).
+// To avoid per-frame scratch allocations across interactive pan/zoom, retain a
+// [Grid] and call [Grid.AggregateCategorical] instead.
 func AggregateCategorical(xs []float64, ys []float64, cats []uint8, palette []uint32, opts Options, dst []uint32) (pix []uint32, stats Stats) {
+	var g Grid
+	return g.AggregateCategorical(xs, ys, cats, palette, opts, dst)
+}
+
+// AggregateCategorical performs [AggregateCategorical] reusing g's internal
+// scratch buffers (zero heap allocations in steady state once buffers are warm).
+func (g *Grid) AggregateCategorical(xs []float64, ys []float64, cats []uint8, palette []uint32, opts Options, dst []uint32) (pix []uint32, stats Stats) {
+	if g == nil {
+		g = &Grid{}
+	}
 	n := min(len(xs), len(ys), len(cats))
 	stats.TotalPoints = n
 	tx0, tx1, ty0, ty1, ok := resolveTransformBounds(opts)
 	if !ok {
+		g.Width, g.Height = 0, 0
+		g.Counts = g.Counts[:0]
+		g.Values = g.Values[:0]
+		g.Stats = stats
 		return dst[:0], stats
 	}
 
@@ -643,26 +686,42 @@ func AggregateCategorical(xs []float64, ys []float64, cats []uint8, palette []ui
 		clear(pix)
 	}
 	if n == 0 || len(palette) == 0 {
+		g.Width, g.Height = w, h
+		g.Stats = stats
 		return pix, stats
 	}
 
-	// Precompute linear-RGB per category for physically unbiased additive color
-	// mixing (blending in gamma-encoded sRGB darkens midtones).
+	// Precompute linear-RGB per category on the stack (up to 256 categories)
+	// for physically unbiased additive color mixing (blending in gamma-encoded
+	// sRGB darkens midtones).
 	nPal := len(palette)
-	linR := make([]float64, nPal)
-	linG := make([]float64, nPal)
-	linB := make([]float64, nPal)
+	var linRBuf, linGBuf, linBBuf [256]float64
+	var linR, linG, linB []float64
+	if nPal <= len(linRBuf) {
+		linR, linG, linB = linRBuf[:nPal], linGBuf[:nPal], linBBuf[:nPal]
+	} else {
+		linR = make([]float64, nPal)
+		linG = make([]float64, nPal)
+		linB = make([]float64, nPal)
+	}
 	for i, c := range palette {
 		linR[i] = srgbToLinear(float64((c>>24)&0xff) / 255.0)
 		linG[i] = srgbToLinear(float64((c>>16)&0xff) / 255.0)
 		linB[i] = srgbToLinear(float64((c>>8)&0xff) / 255.0)
 	}
 
-	sumR := make([]float64, cells)
-	sumG := make([]float64, cells)
-	sumB := make([]float64, cells)
-	counts := make([]uint32, cells)
-	vals := make([]float64, cells)
+	g.catR = ensureFloat64Zero(g.catR, cells)
+	g.catG = ensureFloat64Zero(g.catG, cells)
+	g.catB = ensureFloat64Zero(g.catB, cells)
+	if cap(g.Counts) < cells {
+		g.Counts = make([]uint32, cells)
+	} else {
+		g.Counts = g.Counts[:cells]
+		clear(g.Counts)
+	}
+	g.Values = ensureFloat64(g.Values, cells)
+	sumR, sumG, sumB := g.catR, g.catG, g.catB
+	counts, vals := g.Counts, g.Values
 	nan := math.NaN()
 	for i := range cells {
 		vals[i] = nan
@@ -713,60 +772,67 @@ func AggregateCategorical(xs []float64, ys []float64, cats []uint8, palette []ui
 		}
 	}
 	stats.OccupiedPixels = occupied
+	g.Width, g.Height = w, h
 	if occupied == 0 {
+		g.Stats = stats
 		return pix, stats
 	}
 	stats.MinValue = minV
 	stats.MaxValue = maxV
+	g.Stats = stats
 
-	grid := &Grid{Width: w, Height: h, Counts: counts, Values: vals, Stats: stats}
-	norm := normalizeGrid(grid, opts.Transfer)
-	spread := resolveSpreadRadius(grid, opts.SpreadRadius, opts.DynamicSpreadThreshold)
+	norm := normalizeGrid(g, opts.Transfer)
+	spread := resolveSpreadRadius(g, opts.SpreadRadius, opts.DynamicSpreadThreshold)
 	stats.EffectiveSpread = spread
+	g.Stats.EffectiveSpread = spread
 
 	// If spreading is active, dilate count-weighted linear-RGB sums over the
 	// disk so dense clusters preserve true sample proportions against sparse
 	// adjacent outliers while equal-count neighbors still blend 50/50.
 	if spread > 0 {
-		sR := make([]float64, cells)
-		sG := make([]float64, cells)
-		sB := make([]float64, cells)
-		sN := make([]float64, cells)
-		sNorm := make([]float64, cells)
+		g.catSR = ensureFloat64Zero(g.catSR, cells)
+		g.catSG = ensureFloat64Zero(g.catSG, cells)
+		g.catSB = ensureFloat64Zero(g.catSB, cells)
+		g.catSN = ensureFloat64Zero(g.catSN, cells)
+		g.spreadScratch = ensureFloat64(g.spreadScratch, cells)
+		sR, sG, sB, sN, sNorm := g.catSR, g.catSG, g.catSB, g.catSN, g.spreadScratch
 		for i := range cells {
 			sNorm[i] = nan
 		}
 		r2 := spread*spread + spread/2
+		type off2 struct{ dx, dy int }
+		var offs [81]off2
+		nOff := 0
+		for dy := -spread; dy <= spread; dy++ {
+			for dx := -spread; dx <= spread; dx++ {
+				if dx*dx+dy*dy <= r2 {
+					offs[nOff] = off2{dx, dy}
+					nOff++
+				}
+			}
+		}
 		for y := range h {
+			rowOff := y * w
 			for x := range w {
-				srcIdx := y*w + x
+				srcIdx := rowOff + x
 				if counts[srcIdx] == 0 {
 					continue
 				}
 				c := float64(counts[srcIdx])
 				rSum, gSum, bSum := sumR[srcIdx], sumG[srcIdx], sumB[srcIdx]
 				nv := norm[srcIdx]
-				for dy := -spread; dy <= spread; dy++ {
-					ny := y + dy
-					if ny < 0 || ny >= h {
+				for k := range nOff {
+					nx, ny := x+offs[k].dx, y+offs[k].dy
+					if nx < 0 || nx >= w || ny < 0 || ny >= h {
 						continue
 					}
-					for dx := -spread; dx <= spread; dx++ {
-						if dx*dx+dy*dy > r2 {
-							continue
-						}
-						nx := x + dx
-						if nx < 0 || nx >= w {
-							continue
-						}
-						dstIdx := ny*w + nx
-						sR[dstIdx] += rSum
-						sG[dstIdx] += gSum
-						sB[dstIdx] += bSum
-						sN[dstIdx] += c
-						if !isFinite(sNorm[dstIdx]) || nv > sNorm[dstIdx] {
-							sNorm[dstIdx] = nv
-						}
+					dstIdx := ny*w + nx
+					sR[dstIdx] += rSum
+					sG[dstIdx] += gSum
+					sB[dstIdx] += bSum
+					sN[dstIdx] += c
+					if !isFinite(sNorm[dstIdx]) || nv > sNorm[dstIdx] {
+						sNorm[dstIdx] = nv
 					}
 				}
 			}
@@ -777,9 +843,9 @@ func AggregateCategorical(xs []float64, ys []float64, cats []uint8, palette []ui
 				continue
 			}
 			inv := 1.0 / sN[i]
-			r := clampByte(linearToSrgb(sR[i]*inv) * 255.0)
-			gr := clampByte(linearToSrgb(sG[i]*inv) * 255.0)
-			b := clampByte(linearToSrgb(sB[i]*inv) * 255.0)
+			r := linearToSrgbByte(sR[i] * inv)
+			gr := linearToSrgbByte(sG[i] * inv)
+			b := linearToSrgbByte(sB[i] * inv)
 			a := clampByte((minAlpha + (1.0-minAlpha)*sNorm[i]) * 255.0)
 			pix[i] = (r << 24) | (gr << 16) | (b << 8) | a
 		}
@@ -792,9 +858,9 @@ func AggregateCategorical(xs []float64, ys []float64, cats []uint8, palette []ui
 			continue
 		}
 		inv := 1.0 / float64(counts[i])
-		r := clampByte(linearToSrgb(sumR[i]*inv) * 255.0)
-		gr := clampByte(linearToSrgb(sumG[i]*inv) * 255.0)
-		b := clampByte(linearToSrgb(sumB[i]*inv) * 255.0)
+		r := linearToSrgbByte(sumR[i] * inv)
+		gr := linearToSrgbByte(sumG[i] * inv)
+		b := linearToSrgbByte(sumB[i] * inv)
 		a := clampByte((minAlpha + (1.0-minAlpha)*norm[i]) * 255.0)
 		pix[i] = (r << 24) | (gr << 16) | (b << 8) | a
 	}
@@ -809,12 +875,39 @@ func srgbToLinear(c float64) float64 {
 	return math.Pow((c+0.055)/1.055, 2.4)
 }
 
-// linearToSrgb is the inverse of srgbToLinear (IEC 61966-2-1).
-func linearToSrgb(l float64) float64 {
-	if l <= 0.0031308 {
-		return 12.92 * l
+// srgbSqrtLUT tabulates (1.055 * (u^2)^(1/2.4) - 0.055) * 255 over u = sqrt(l)
+// in [0, 1]. Indexing in sqrt-space keeps the slope bounded everywhere above
+// the linear toe so linear interpolation matches math.Pow to < 1e-3 of an
+// 8-bit channel while avoiding 3× math.Pow per occupied pixel.
+var srgbSqrtLUT [1025]float64
+
+func init() {
+	for i := range srgbSqrtLUT {
+		u := float64(i) / 1024.0
+		srgbSqrtLUT[i] = (1.055*math.Pow(u*u, 1.0/2.4) - 0.055) * 255.0
 	}
-	return 1.055*math.Pow(l, 1.0/2.4) - 0.055
+}
+
+// linearToSrgbByte applies the inverse IEC 61966-2-1 sRGB transfer function
+// and quantizes directly to [0, 255].
+func linearToSrgbByte(l float64) uint32 {
+	if !(l > 0) {
+		return 0
+	}
+	if l <= 0.0031308 {
+		return uint32(12.92*255.0*l + 0.5)
+	}
+	if l >= 1.0 {
+		return 255
+	}
+	pos := math.Sqrt(l) * 1024.0
+	idx := int(pos)
+	if idx >= 1024 {
+		return 255
+	}
+	frac := pos - float64(idx)
+	v := srgbSqrtLUT[idx] + frac*(srgbSqrtLUT[idx+1]-srgbSqrtLUT[idx])
+	return uint32(v + 0.5)
 }
 
 func clampByte(v float64) uint32 {

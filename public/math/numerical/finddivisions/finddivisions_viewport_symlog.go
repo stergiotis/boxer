@@ -12,7 +12,21 @@ func SymLogForward(v float64, linthresh float64) float64 {
 	if !(linthresh > 0) || math.IsInf(linthresh, 0) || math.IsNaN(linthresh) {
 		linthresh = 1
 	}
-	return linthresh * math.Asinh(v/linthresh)
+	if v == 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return v
+	}
+	q := v / linthresh
+	if math.IsInf(q, 0) {
+		// |v| / linthresh overflowed float64: use the exact asymptotic form
+		// linthresh * (ln(2) + ln(|v|) - ln(linthresh)), which is finite for
+		// all finite v and linthresh > 0.
+		return math.Copysign(linthresh*(math.Ln2+math.Log(math.Abs(v))-math.Log(linthresh)), v)
+	}
+	if q == 0 {
+		// |v| / linthresh underflowed while v != 0: asinh(q) == q to full precision.
+		return v
+	}
+	return linthresh * math.Asinh(q)
 }
 
 // SymLogInverse is the exact inverse of [SymLogForward].
@@ -28,8 +42,8 @@ func SymLogInverse(t float64, linthresh float64) float64 {
 // (signed powers of ten ±10^k with optional ±2 and ±5 when Within is set).
 type SymLogStep struct {
 	Decades int
-	Within  bool
 	Linear  float64
+	Within  bool
 }
 
 // SymLogViewportOptions configures [ViewportSymLog].
@@ -45,6 +59,11 @@ type SymLogAxisLayout struct {
 	LinThresh  float64
 	SymLogStep SymLogStep
 }
+
+var (
+	symLogMarksOne    = []int{1}
+	symLogMarksWithin = []int{1, 2, 5}
+)
 
 // ViewportSymLog lays out ticks for a symmetric-log axis with linear threshold
 // linthresh > 0 (default 1 when <= 0).
@@ -98,9 +117,9 @@ func ViewportSymLog(viewMin, viewMax, linthresh float64, opts SymLogViewportOpti
 	coreLimit := 2.0 * linthresh * narrow
 	if math.Abs(viewMin) <= coreLimit && math.Abs(viewMax) <= coreLimit {
 		useLinear = true
-	} else if viewMin >= linthresh && math.Log10(viewMax/viewMin) < narrow {
+	} else if viewMin >= linthresh && math.Log10(viewMax)-math.Log10(viewMin) < narrow {
 		useLinear = true
-	} else if viewMax <= -linthresh && math.Log10((-viewMin)/(-viewMax)) < narrow {
+	} else if viewMax <= -linthresh && math.Log10(-viewMin)-math.Log10(-viewMax) < narrow {
 		useLinear = true
 	}
 
@@ -141,9 +160,6 @@ func ViewportSymLog(viewMin, viewMax, linthresh float64, opts SymLogViewportOpti
 		kMax = kMin
 	}
 
-	step := symLogSearch(viewMin, viewMax, linthresh, kMin, kMax, pxPerT, decadePx, spacing, opts)
-	layout.SymLogStep = step
-
 	// Minimum pixel clearance around zero so ±10^kmin never overlaps "0".
 	hasZero := viewMin <= 0 && viewMax >= 0
 	zeroClearPx := 0.0
@@ -151,6 +167,10 @@ func ViewportSymLog(viewMin, viewMax, linthresh float64, opts SymLogViewportOpti
 		zeroW := symLogLabelExtent(opts, "0")
 		zeroClearPx = max(zeroW+opts.LabelGapPx, spacing*0.45)
 	}
+
+	loBound, hiBound := symLogBounds(viewMin, viewMax)
+	step := symLogSearch(viewMin, viewMax, loBound, hiBound, linthresh, kMin, kMax, pxPerT, decadePx, spacing, hasZero, zeroClearPx, opts)
+	layout.SymLogStep = step
 
 	// Build candidate major ticks in ascending value order:
 	// negative tail (descending magnitude) → 0 → positive tail (ascending magnitude).
@@ -164,7 +184,7 @@ func ViewportSymLog(viewMin, viewMax, linthresh float64, opts SymLogViewportOpti
 		for k := kTop; k >= startK; k -= step.Decades {
 			for mi := len(marks) - 1; mi >= 0; mi-- {
 				v := -scale10(float64(marks[mi]), k)
-				if v < viewMin-symLogEps(viewMin) || v > viewMax+symLogEps(viewMax) {
+				if math.IsInf(v, 0) || math.IsNaN(v) || v < loBound || v > hiBound {
 					continue
 				}
 				if hasZero && math.Abs(SymLogForward(v, linthresh))*pxPerT < zeroClearPx {
@@ -186,7 +206,7 @@ func ViewportSymLog(viewMin, viewMax, linthresh float64, opts SymLogViewportOpti
 		for k := startK; k <= kEnd; k += step.Decades {
 			for _, m := range marks {
 				v := scale10(float64(m), k)
-				if v < viewMin-symLogEps(viewMin) || v > viewMax+symLogEps(viewMax) {
+				if math.IsInf(v, 0) || math.IsNaN(v) || v < loBound || v > hiBound {
 					continue
 				}
 				if hasZero && math.Abs(SymLogForward(v, linthresh))*pxPerT < zeroClearPx {
@@ -218,8 +238,16 @@ func ViewportSymLog(viewMin, viewMax, linthresh float64, opts SymLogViewportOpti
 	return
 }
 
-func symLogEps(bound float64) float64 {
-	return math.Abs(bound) * 1e-9
+func symLogBounds(viewMin, viewMax float64) (loBound, hiBound float64) {
+	loBound = viewMin - math.Abs(viewMin)*1e-9
+	if math.IsInf(loBound, 0) {
+		loBound = viewMin
+	}
+	hiBound = viewMax + math.Abs(viewMax)*1e-9
+	if math.IsInf(hiBound, 0) {
+		hiBound = viewMax
+	}
+	return loBound, hiBound
 }
 
 func symLogAlignK(kMin int, decades int) int {
@@ -241,9 +269,9 @@ func symLogAlignKDown(kMax int, decades int) int {
 
 func symLogMarks(step SymLogStep) []int {
 	if step.Within {
-		return []int{1, 2, 5}
+		return symLogMarksWithin
 	}
-	return []int{1}
+	return symLogMarksOne
 }
 
 func symLogText(notator NotatorI, v float64, k int) string {
@@ -272,7 +300,7 @@ func symLogLabelExtent(opts SymLogViewportOptions, text string) float64 {
 func symLogMinPitchShare(viewMin, viewMax, linthresh float64) float64 {
 	tSpan := SymLogForward(viewMax, linthresh) - SymLogForward(viewMin, linthresh)
 	vSpan := viewMax - viewMin
-	if !(tSpan > 0) || !(vSpan > 0) {
+	if !(tSpan > 0) || !(vSpan > 0) || math.IsInf(tSpan, 0) || math.IsInf(vSpan, 0) {
 		return 1
 	}
 	avgSlope := tSpan / vSpan
@@ -287,7 +315,53 @@ func symLogMinPitchShare(viewMin, viewMax, linthresh float64) float64 {
 	return share
 }
 
-func symLogSearch(viewMin, viewMax, linthresh float64, kMin, kMax int, pxPerT, decadePx, spacing float64, opts SymLogViewportOptions) (best SymLogStep) {
+func symLogCountAligned(viewMin, viewMax, loBound, hiBound, linthresh float64, kMin int, pxPerT float64, hasZero bool, zeroClearPx float64, step SymLogStep) (count int) {
+	if hasZero {
+		count = 1
+	}
+	marks := symLogMarks(step)
+	startK := symLogAlignK(kMin, step.Decades)
+	if viewMin < -linthresh*(1-logEps) {
+		kEnd := int(math.Floor(math.Log10(-viewMin) + logEps))
+		kTop := symLogAlignKDown(kEnd, step.Decades)
+		for k := kTop; k >= startK; k -= step.Decades {
+			for mi := len(marks) - 1; mi >= 0; mi-- {
+				v := -scale10(float64(marks[mi]), k)
+				if math.IsInf(v, 0) || math.IsNaN(v) || v < loBound || v > hiBound {
+					continue
+				}
+				if hasZero && math.Abs(SymLogForward(v, linthresh))*pxPerT < zeroClearPx {
+					continue
+				}
+				count++
+				if count >= 2 {
+					return count
+				}
+			}
+		}
+	}
+	if viewMax > linthresh*(1-logEps) {
+		kEnd := int(math.Floor(math.Log10(viewMax) + logEps))
+		for k := startK; k <= kEnd; k += step.Decades {
+			for _, m := range marks {
+				v := scale10(float64(m), k)
+				if math.IsInf(v, 0) || math.IsNaN(v) || v < loBound || v > hiBound {
+					continue
+				}
+				if hasZero && math.Abs(SymLogForward(v, linthresh))*pxPerT < zeroClearPx {
+					continue
+				}
+				count++
+				if count >= 2 {
+					return count
+				}
+			}
+		}
+	}
+	return count
+}
+
+func symLogSearch(viewMin, viewMax, loBound, hiBound, linthresh float64, kMin, kMax int, pxPerT, decadePx, spacing float64, hasZero bool, zeroClearPx float64, opts SymLogViewportOptions) (best SymLogStep) {
 	relax := func(step SymLogStep) float64 {
 		if step == opts.Prev {
 			return 1 - logKeep
@@ -310,7 +384,7 @@ func symLogSearch(viewMin, viewMax, linthresh float64, kMin, kMax int, pxPerT, d
 			for k := startK; k <= kMax; k += step.Decades {
 				for _, m := range marks {
 					v := sign * scale10(float64(m), k)
-					if v < viewMin || v > viewMax {
+					if math.IsInf(v, 0) || math.IsNaN(v) || v < loBound || v > hiBound {
 						continue
 					}
 					ext = max(ext, symLogLabelExtent(opts, symLogText(opts.Notator, v, k)))
@@ -323,18 +397,17 @@ func symLogSearch(viewMin, viewMax, linthresh float64, kMin, kMax int, pxPerT, d
 	// Try Decades=1 with 1, 2, 5 sub-decade labels if there is plenty of room.
 	within := SymLogStep{Decades: 1, Within: true}
 	closestWithin := math.Log10(2) * decadePx
-	if closestWithin >= spacing*relax(within) && closestWithin-maxExtent(within) >= opts.LabelGapPx {
+	if closestWithin >= spacing*relax(within) &&
+		closestWithin-maxExtent(within) >= opts.LabelGapPx &&
+		symLogCountAligned(viewMin, viewMax, loBound, hiBound, linthresh, kMin, pxPerT, hasZero, zeroClearPx, within) >= 2 {
 		return within
 	}
-
-	tSpan := SymLogForward(viewMax, linthresh) - SymLogForward(viewMin, linthresh)
-	totalDecades := tSpan / (linthresh * math.Ln10)
 
 	bestTier := -1
 	for _, d := range logDecadeSteps {
 		cand := SymLogStep{Decades: d}
 		pitch := float64(d) * decadePx
-		have := totalDecades / float64(d)
+		have := symLogCountAligned(viewMin, viewMax, loBound, hiBound, linthresh, kMin, pxPerT, hasZero, zeroClearPx, cand)
 		free := pitch - maxExtent(cand)
 		fits := pitch >= spacing/2*relax(cand) && free >= opts.LabelGapPx
 		tier := 0
@@ -344,7 +417,7 @@ func symLogSearch(viewMin, viewMax, linthresh float64, kMin, kMax int, pxPerT, d
 			tier = 4
 		case have >= 2 && free >= opts.LabelGapPx/2:
 			tier = 3
-		case have < 2 && fits:
+		case have == 1 && fits:
 			tier = 2
 		default:
 			tier = 1
@@ -370,7 +443,7 @@ func (inst SymLogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx 
 	tLo := SymLogForward(inst.ViewMin, linthresh)
 	tHi := SymLogForward(inst.ViewMax, linthresh)
 	tSpan := tHi - tLo
-	if !(tSpan > 0) {
+	if !(tSpan > 0) || math.IsInf(tSpan, 0) {
 		return
 	}
 	pxPerT := axisPx / tSpan
@@ -382,7 +455,11 @@ func (inst SymLogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx 
 		if len(inst.TickValues) == 0 {
 			return
 		}
-		stepPx := axisPx * step.Linear / (inst.ViewMax - inst.ViewMin) * symLogMinPitchShare(inst.ViewMin, inst.ViewMax, linthresh)
+		viewSpan := inst.ViewMax - inst.ViewMin
+		if !(viewSpan > 0) || math.IsInf(viewSpan, 0) {
+			return
+		}
+		stepPx := axisPx * step.Linear / viewSpan * symLogMinPitchShare(inst.ViewMin, inst.ViewMax, linthresh)
 		n := inst.MinorParts(stepPx, minPx)
 		for i := -1; i < len(inst.TickValues); i++ {
 			from := inst.TickValues[0] - step.Linear
@@ -391,7 +468,7 @@ func (inst SymLogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx 
 			}
 			for j := 1; j < n; j++ {
 				v := from + float64(j)*step.Linear/float64(n)
-				if v >= inst.ViewMin && v <= inst.ViewMax {
+				if !math.IsInf(v, 0) && !math.IsNaN(v) && v >= inst.ViewMin && v <= inst.ViewMax {
 					minors = append(minors, v)
 				}
 			}
@@ -413,7 +490,7 @@ func (inst SymLogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx 
 						continue
 					}
 					v := sign * scale10(float64(m), k)
-					if v >= inst.ViewMin && v <= inst.ViewMax {
+					if !math.IsInf(v, 0) && v >= inst.ViewMin && v <= inst.ViewMax {
 						minors = append(minors, v)
 					}
 				}
@@ -446,7 +523,7 @@ func (inst SymLogAxisLayout) MinorTicks(axisPx float64, minPx float64, minLogPx 
 						continue
 					}
 					v := sign * scale10(1, k)
-					if v >= inst.ViewMin && v <= inst.ViewMax {
+					if !math.IsInf(v, 0) && v >= inst.ViewMin && v <= inst.ViewMax {
 						minors = append(minors, v)
 					}
 				}

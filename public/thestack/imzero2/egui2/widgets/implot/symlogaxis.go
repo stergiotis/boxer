@@ -12,12 +12,12 @@ const defaultSymLogLinThresh = 2.0
 // axisSymLog retains the symmetric-log locator's layout between frames,
 // mirroring axisLog.
 type axisSymLog struct {
-	layout    finddivisions.SymLogAxisLayout
+	by        finddivisions.NotatorI
 	minors    []float64
+	layout    finddivisions.SymLogAxisLayout
 	rng       Range
 	linthresh float64
 	opts      tickOpts
-	by        finddivisions.NotatorI
 }
 
 // locateTicks locates major and minor ticks for a ScaleSymLog axis via

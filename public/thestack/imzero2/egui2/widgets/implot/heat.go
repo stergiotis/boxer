@@ -284,13 +284,21 @@ func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 		rh := (h.y1 - h.y0) / float64(h.rows)
 		for r := range h.rows {
 			cellTop := h.y1 - float64(r)*rh
+			cellBot := cellTop - rh
+			if !tr.validY(cellTop) || !tr.validY(cellBot) {
+				continue
+			}
 			for cix := range h.cols {
 				cellL := h.x0 + float64(cix)*cw
-				x0, x1 := tr.pxX(cellL), tr.pxX(cellL+cw)
+				cellR := cellL + cw
+				if !tr.validX(cellL) || !tr.validX(cellR) {
+					continue
+				}
+				x0, x1 := tr.pxX(cellL), tr.pxX(cellR)
 				if x1 < x0 {
 					x0, x1 = x1, x0
 				}
-				y0, y1 := tr.pxY(cellTop), tr.pxY(cellTop-rh)
+				y0, y1 := tr.pxY(cellTop), tr.pxY(cellBot)
 				if y1 < y0 {
 					y0, y1 = y1, y0
 				}
@@ -301,7 +309,12 @@ func (p *Plot) emitHeatmap(s *seriesFrame, tr transform) {
 				cols = append(cols, h.cm.At(h.values[r*h.cols+cix]))
 			}
 		}
-		c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()
+		if len(minXs) > 0 {
+			c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()
+		}
+		return
+	}
+	if !tr.validPoint(h.x0, h.y0) || !tr.validPoint(h.x1, h.y1) {
 		return
 	}
 

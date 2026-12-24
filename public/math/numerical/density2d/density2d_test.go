@@ -286,3 +286,106 @@ func TestRasterizeExtremeFloatSpansDoNotProduceNaN(t *testing.T) {
 		require.Equal(t, uint32(0xffffffff), pix[1], "transfer %v high pixel", tr)
 	}
 }
+
+func TestAggregateWithAxisTransformsAndDegenerateBounds(t *testing.T) {
+	logFwd := func(v float64) float64 {
+		if !(v > 0) {
+			return math.NaN()
+		}
+		return math.Log10(v)
+	}
+	// 10 sits halfway between 1 and 100 in log10 space.
+	opts := density2d.Options{
+		Width: 10, Height: 4,
+		XMin: 100, XMax: 1, // reversed bounds normalize cleanly
+		YMin: 0, YMax: 4,
+		FwdX: logFwd,
+	}
+	xs := []float64{1, 10, 100, -5, 0}
+	ys := []float64{2, 2, 2, 2, 2}
+	g := density2d.Aggregate(xs, ys, nil, opts, nil)
+	require.Equal(t, 5, g.Stats.TotalPoints)
+	require.Equal(t, 3, g.Stats.VisiblePoints)
+	require.Equal(t, 2, g.Stats.InvalidPoints, "non-positive log10 values must count as invalid")
+	// Equal single counts across all occupied pixels exercise fillConstantNorm.
+	pal := []uint32{0x000000ff, 0xffffffff}
+	pix, _ := density2d.Rasterize(g, pal, opts, nil)
+	require.Len(t, pix, 40)
+
+	// Degenerate bounds (log10 on non-positive XMin) yield empty grid without panicking.
+	bad := density2d.Aggregate(xs, ys, nil, density2d.Options{
+		Width: 8, Height: 8, XMin: -1, XMax: 10, YMin: 0, YMax: 1, FwdX: logFwd,
+	}, g)
+	require.Equal(t, 0, bad.Width)
+	require.Equal(t, 0, bad.Height)
+}
+
+func TestGridAggregateCategoricalMatchesAndZeroAllocsSteadyState(t *testing.T) {
+	xs := []float64{-2, -1, 0, 1, 2, 0.1, -0.2, 0.3}
+	ys := []float64{-1, 0, 1, 0.5, -0.5, 0.2, -0.3, 0.4}
+	cats := []uint8{0, 1, 2, 0, 1, 2, 0, 1}
+	pal := []uint32{0xe69f00ff, 0x56b4e9ff, 0x009e73ff}
+
+	for _, spread := range []int{0, 2, -1} {
+		opts := density2d.Options{
+			Width: 64, Height: 48,
+			XMin: -3, XMax: 3, YMin: -2, YMax: 2,
+			Transfer:     density2d.TransferEqHist,
+			SpreadRadius: spread,
+		}
+		wantPix, wantSt := density2d.AggregateCategorical(xs, ys, cats, pal, opts, nil)
+		var g density2d.Grid
+		var pix []uint32
+		gotPix, gotSt := g.AggregateCategorical(xs, ys, cats, pal, opts, pix)
+		require.Equal(t, wantSt, gotSt)
+		require.Equal(t, wantPix, gotPix)
+
+		// Steady-state reuse must allocate 0 bytes/op.
+		allocs := testing.AllocsPerRun(50, func() {
+			pix, _ = g.AggregateCategorical(xs, ys, cats, pal, opts, pix)
+		})
+		require.Equal(t, 0.0, allocs, "spread=%d steady-state Grid.AggregateCategorical must zero-alloc", spread)
+	}
+
+	// Scalar Aggregate + Rasterize steady-state must also zero-alloc.
+	var g density2d.Grid
+	var pix []uint32
+	sOpts := density2d.Options{
+		Width: 64, Height: 48,
+		XMin: -3, XMax: 3, YMin: -2, YMax: 2,
+		Transfer: density2d.TransferEqHist, SpreadRadius: -1,
+	}
+	density2d.Aggregate(xs, ys, nil, sOpts, &g)
+	pix, _ = density2d.Rasterize(&g, pal, sOpts, pix)
+	allocs := testing.AllocsPerRun(50, func() {
+		density2d.Aggregate(xs, ys, nil, sOpts, &g)
+		pix, _ = density2d.Rasterize(&g, pal, sOpts, pix)
+	})
+	require.Equal(t, 0.0, allocs, "steady-state Aggregate+Rasterize must zero-alloc")
+}
+
+func TestCategoricalLinearRGBExactRoundTripAll256Levels(t *testing.T) {
+	pal := make([]uint32, 256)
+	xs := make([]float64, 256)
+	ys := make([]float64, 256)
+	cats := make([]uint8, 256)
+	for i := range 256 {
+		v := uint32(i)
+		pal[i] = (v << 24) | (v << 16) | (v << 8) | 0xff
+		xs[i] = float64(i) + 0.5
+		ys[i] = 0.5
+		cats[i] = uint8(i)
+	}
+	opts := density2d.Options{
+		Width: 256, Height: 1,
+		XMin: 0, XMax: 256, YMin: 0, YMax: 1,
+		SpreadRadius: 0,
+	}
+	var g density2d.Grid
+	pix, st := g.AggregateCategorical(xs, ys, cats, pal, opts, nil)
+	require.Equal(t, 256, st.OccupiedPixels)
+	for i := range 256 {
+		got := (pix[i] >> 24) & 0xff
+		require.Equal(t, uint32(i), got, "sRGB level %d failed exact round-trip through sqrt LUT", i)
+	}
+}

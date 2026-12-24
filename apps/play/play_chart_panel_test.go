@@ -816,4 +816,18 @@ func TestChartDensityMarkAvailableForNumericX(t *testing.T) {
 	v1 := d.densVer
 	d.drawDensity(implot.NewDetached())
 	require.Equal(t, v1, d.densVer, "unchanged fold and visibility must reuse flattened density buffer")
+
+	// Temporal X axes also offer chartMarkDensity for dense time-value clouds.
+	tSchema := arrow.NewSchema([]arrow.Field{
+		{Name: chartColX, Type: &arrow.TimestampType{Unit: arrow.Millisecond}},
+		{Name: chartColY, Type: arrow.PrimitiveTypes.Float64},
+	}, nil)
+	tRec := chartRecord(t, tSchema, func(b *array.RecordBuilder) {
+		b.Field(0).(*array.TimestampBuilder).AppendValues([]arrow.Timestamp{1000, 2000, 3000}, nil)
+		b.Field(1).(*array.Float64Builder).AppendValues([]float64{1, 2, 3}, nil)
+	})
+	defer tRec.Release()
+	td, _ := chartFold(t, tSchema, tRec)
+	require.Equal(t, chartAxisTemporal, td.xAxis)
+	require.Contains(t, td.availableMarks(), chartMarkDensity)
 }

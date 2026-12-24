@@ -574,16 +574,34 @@ func envelopeDecimate(t []float64, v []float64, xMin float64, xMax float64, widt
 	// trendsmooth Settled/Edge seam stay exact without pulling off-screen
 	// spikes across the viewport boundary (M4 already emitted the exact
 	// single entering/exiting neighbor next to [xMin, xMax]).
-	prependStart := !math.IsNaN(t[0]) && !math.IsInf(t[0], 0) && !math.IsNaN(v[0]) && !math.IsInf(v[0], 0) &&
-		(len(resT) == 0 || (!math.IsNaN(resT[0]) && resT[0] > t[0]))
-	appendEnd := !math.IsNaN(t[n-1]) && !math.IsInf(t[n-1], 0) && !math.IsNaN(v[n-1]) && !math.IsInf(v[n-1], 0) &&
+	//
+	// When M4 did NOT emit an entering sample (< xMin) — because a NaN gap
+	// preceded the visible run or the entire visible window was empty — insert
+	// a (NaN, NaN) sentinel so prepending t[0] never draws a fake chord across
+	// the gap; likewise on the right edge when M4 emitted no exiting sample
+	// (> xMax).
+	startFinite := !math.IsNaN(t[0]) && !math.IsInf(t[0], 0) && !math.IsNaN(v[0]) && !math.IsInf(v[0], 0)
+	endFinite := !math.IsNaN(t[n-1]) && !math.IsInf(t[n-1], 0) && !math.IsNaN(v[n-1]) && !math.IsInf(v[n-1], 0)
+	prependStart := startFinite && (len(resT) == 0 || (!math.IsNaN(resT[0]) && resT[0] > t[0]))
+	appendEnd := endFinite &&
 		(len(resT) == 0 || (!math.IsNaN(resT[len(resT)-1]) && resT[len(resT)-1] < t[n-1])) &&
 		(!prependStart || len(resT) > 0 || t[n-1] > t[0])
 	if !prependStart && !appendEnd {
 		return resT, resV
 	}
+	// Break between t[0] and resT[0] if M4 left no entering point < xMin.
+	breakAfterStart := prependStart && ((len(resT) > 0 && resT[0] >= xMin) || (len(resT) == 0 && appendEnd))
+	// Break between resT[last] and t[n-1] if M4 left no exiting point > xMax.
+	breakBeforeEnd := appendEnd && len(resT) > 0 && resT[len(resT)-1] <= xMax
+
 	extra := 0
 	if prependStart {
+		extra++
+	}
+	if breakAfterStart {
+		extra++
+	}
+	if breakBeforeEnd {
 		extra++
 	}
 	if appendEnd {
@@ -594,10 +612,18 @@ func envelopeDecimate(t []float64, v []float64, xMin float64, xMax float64, widt
 	if prependStart {
 		outT = append(outT, t[0])
 		outV = append(outV, v[0])
+		if breakAfterStart {
+			outT = append(outT, math.NaN())
+			outV = append(outV, math.NaN())
+		}
 	}
 	outT = append(outT, resT...)
 	outV = append(outV, resV...)
 	if appendEnd {
+		if breakBeforeEnd {
+			outT = append(outT, math.NaN())
+			outV = append(outV, math.NaN())
+		}
 		outT = append(outT, t[n-1])
 		outV = append(outV, v[n-1])
 	}

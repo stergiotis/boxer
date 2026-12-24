@@ -613,7 +613,9 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 	case kindHeatmap:
 		p.emitHeatmap(s, tr)
 	case kindDensity:
-		p.emitDensity(s, tr, areaX, areaY, areaW, areaH)
+		seq := p.densSeq
+		p.densSeq++
+		p.emitDensity(s, seq, tr, areaX, areaY, areaW, areaH)
 	case kindLine:
 		p.emitLineWeighted(s, tr, colHex, weight)
 	case kindScatter:
@@ -909,10 +911,24 @@ func barRects(s *seriesFrame, tr transform, colHex uint32) (minXs, minYs, maxXs,
 		}
 		var x0, x1, y0, y1 float32
 		if horizontal {
+			loY, hiY := s.ys[i]-half, s.ys[i]+half
+			if tr.logY && loY <= 0 {
+				loY = tr.yMin
+			}
+			if !tr.validY(loY) || !tr.validY(hiY) {
+				continue
+			}
 			x0, x1 = tr.pxX(ref), tr.pxX(s.xs[i])
-			y0, y1 = tr.pxY(s.ys[i]-half), tr.pxY(s.ys[i]+half)
+			y0, y1 = tr.pxY(loY), tr.pxY(hiY)
 		} else {
-			x0, x1 = tr.pxX(s.xs[i]-half), tr.pxX(s.xs[i]+half)
+			loX, hiX := s.xs[i]-half, s.xs[i]+half
+			if tr.logX && loX <= 0 {
+				loX = tr.xMin
+			}
+			if !tr.validX(loX) || !tr.validX(hiX) {
+				continue
+			}
+			x0, x1 = tr.pxX(loX), tr.pxX(hiX)
 			y0, y1 = tr.pxY(ref), tr.pxY(s.ys[i])
 		}
 		if x1 < x0 {

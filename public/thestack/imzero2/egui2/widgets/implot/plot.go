@@ -326,6 +326,7 @@ type Plot struct {
 	// silently never render — the series loop is already underway).
 	emitting  bool
 	customSeq uint64 // ordinal of the next Custom item emitted; scopes its hit-region ids
+	densSeq   int    // ordinal of the next DensityScatter emitted; disambiguates colliding labels
 	clickOk   bool
 	clickPos  [2]float32
 	// gesture is what RangeGesture reports: the gestures that settled last

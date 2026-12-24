@@ -2,6 +2,7 @@ package implot
 
 import (
 	"math"
+	"strconv"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/math/numerical/density2d"
@@ -17,12 +18,6 @@ type DensityOptions struct {
 	// Palette holds 0xRRGGBBAA color stops (length >= 2). Nil defaults to
 	// colormap.FromSequential(styletokens.SequentialBatlow).
 	Palette []uint32
-	// Transfer selects density-to-palette normalization: EqHist (default),
-	// Log, Cbrt, or Linear.
-	Transfer density2d.TransferE
-	// Reduce selects the per-pixel aggregator: Count (default), Sum, Mean,
-	// Min, or Max. Non-Count modes read Values.
-	Reduce density2d.ReduceE
 	// Values supplies per-point payloads when Reduce != ReduceCount.
 	Values []float64
 	// Categories supplies optional per-point category indices for unbiased
@@ -32,23 +27,29 @@ type DensityOptions struct {
 	// CategoryColors supplies 0xRRGGBBAA colors indexed by Categories. When
 	// empty, defaults to the design-system Okabe-Ito qualitative cycle.
 	CategoryColors []uint32
-	// SpreadRadius sets a fixed circular dilation radius in pixels when > 0.
-	// Zero enables automatic viewport-adaptive dynamic spreading when the
-	// raster is sparse; set NoSpread to disable spreading altogether.
-	SpreadRadius int
-	NoSpread     bool
 	// MinPaletteT lifts the lowest occupied pixel into the palette (default
 	// 0.14 when 0; pass a negative value to start at 0.0) so single isolated
 	// points remain visible against dark and light plot backgrounds.
 	MinPaletteT float64
-	// Oversample scales the raster relative to logical plot-area pixels
-	// (default 1, clamped to [1, 2]).
-	Oversample int
 	// DataVersion is an optional caller-maintained revision number. When
 	// non-zero, texture caching keys on (DataVersion, len) instead of hashing
 	// every coordinate each frame, yielding O(1) steady-state cache hits on
 	// large static point clouds.
 	DataVersion uint64
+	// SpreadRadius sets a fixed circular dilation radius in pixels when > 0.
+	// Zero enables automatic viewport-adaptive dynamic spreading when the
+	// raster is sparse; set NoSpread to disable spreading altogether.
+	SpreadRadius int
+	// Oversample scales the raster relative to logical plot-area pixels
+	// (default 1, clamped to [1, 2]).
+	Oversample int
+	// Transfer selects density-to-palette normalization: EqHist (default),
+	// Log, Cbrt, or Linear.
+	Transfer density2d.TransferE
+	// Reduce selects the per-pixel aggregator: Count (default), Sum, Mean,
+	// Min, or Max. Non-Count modes read Values.
+	Reduce   density2d.ReduceE
+	NoSpread bool
 }
 
 type densityFrame struct {
@@ -57,8 +58,8 @@ type densityFrame struct {
 }
 
 type densityTex struct {
-	grid        density2d.Grid
 	pix         []uint32
+	grid        density2d.Grid
 	stats       density2d.Stats
 	hash        uint64
 	version     uint64
@@ -72,11 +73,19 @@ const (
 	maxDensityRasterSidePx = 2048
 )
 
-func (st *plotState) densityTexFor(label string) (dt *densityTex) {
+func (st *plotState) densityTexFor(label string, seq int) (dt *densityTex, key string) {
 	if st.densityCache == nil {
 		st.densityCache = make(map[string]*densityTex, 2)
 	}
-	dt = st.densityCache[label]
+	key = label
+	dt = st.densityCache[key]
+	if dt != nil && dt.drawnAt == st.begins {
+		// Same label (commonly anonymous "") emitted more than once in the
+		// same frame: disambiguate so the two textures do not clobber each
+		// other's cache slot or texture ID.
+		key = label + "\x00#" + strconv.Itoa(seq)
+		dt = st.densityCache[key]
+	}
 	if dt == nil {
 		if len(st.densityCache) >= maxDensityTextures {
 			for l, old := range st.densityCache {
@@ -86,10 +95,10 @@ func (st *plotState) densityTexFor(label string) (dt *densityTex) {
 			}
 		}
 		dt = &densityTex{}
-		st.densityCache[label] = dt
+		st.densityCache[key] = dt
 	}
 	dt.drawnAt = st.begins
-	return
+	return dt, key
 }
 
 // DensityScatter declares a viewport-adaptive 2D density-shaded scatter plot
@@ -159,18 +168,20 @@ func (p *Plot) DensityStats(label string) (stats density2d.Stats, ok bool) {
 	return dt.stats, true
 }
 
-func densityDefaultCategoryColors() []uint32 {
-	out := make([]uint32, styletokens.QualitativeCycleLen)
-	for i := range out {
-		out[i] = styletokens.QualitativeCycle(i).AsHex()
+func fillDefaultCategoryColors(buf *[styletokens.QualitativeCycleLen]uint32) []uint32 {
+	for i := range buf {
+		buf[i] = styletokens.QualitativeCycle(i).AsHex()
 	}
-	return out
+	return buf[:]
 }
 
-func (p *Plot) emitDensity(s *seriesFrame, tr transform, areaX, areaY, areaW, areaH float32) {
+// prepareDensity computes or retrieves the cached density RGBA raster for s
+// without touching the paint stream, keeping cache/raster behavior directly
+// unit-testable.
+func (p *Plot) prepareDensity(s *seriesFrame, seq int, tr transform, areaW, areaH float32) (dt *densityTex, key string, w, h int, ok bool) {
 	d := s.dens
 	if d == nil || !tr.valid() {
-		return
+		return nil, "", 0, 0, false
 	}
 	oversample := d.opts.Oversample
 	if oversample < 1 {
@@ -178,19 +189,20 @@ func (p *Plot) emitDensity(s *seriesFrame, tr transform, areaX, areaY, areaW, ar
 	} else if oversample > 2 {
 		oversample = 2
 	}
-	w := min(max(int(math.Round(float64(areaW)))*oversample, 1), maxDensityRasterSidePx)
-	h := min(max(int(math.Round(float64(areaH)))*oversample, 1), maxDensityRasterSidePx)
+	w = min(max(int(math.Round(float64(areaW)))*oversample, 1), maxDensityRasterSidePx)
+	h = min(max(int(math.Round(float64(areaH)))*oversample, 1), maxDensityRasterSidePx)
 
 	pal := d.opts.Palette
 	if len(pal) < 2 {
 		pal = colormap.FromSequential(styletokens.SequentialBatlow)
 	}
 	catMode := len(d.opts.Categories) > 0
+	var defaultCatBuf [styletokens.QualitativeCycleLen]uint32
 	var catColors []uint32
 	if catMode {
 		catColors = d.opts.CategoryColors
 		if len(catColors) == 0 {
-			catColors = densityDefaultCategoryColors()
+			catColors = fillDefaultCategoryColors(&defaultCatBuf)
 		}
 	}
 
@@ -212,9 +224,7 @@ func (p *Plot) emitDensity(s *seriesFrame, tr transform, areaX, areaY, areaW, ar
 	rx := sanitizeScaled(st.x.rng, st.x.scale)
 	ry := sanitizeScaled(st.y.rng, st.y.scale)
 	sig := d.signature(st, rx, ry, tr, w, h, pal, catMode, catColors, minPalT, spread)
-	dt := st.densityTexFor(s.label)
-	texId := p.ids.PrepareStr("dens-" + s.label).Derive()
-	sm := c.CurrentApplicationState.StateManager
+	dt, key = st.densityTexFor(s.label, seq)
 
 	if sig != dt.hash || len(dt.pix) != w*h {
 		var fwdX, fwdY func(float64) float64
@@ -245,7 +255,7 @@ func (p *Plot) emitDensity(s *seriesFrame, tr transform, areaX, areaY, areaW, ar
 			MinPaletteT:  minPalT,
 		}
 		if catMode {
-			dt.pix, dt.stats = density2d.AggregateCategorical(
+			dt.pix, dt.stats = dt.grid.AggregateCategorical(
 				d.xs, d.ys, d.opts.Categories, catColors, dopts, dt.pix,
 			)
 		} else {
@@ -256,10 +266,19 @@ func (p *Plot) emitDensity(s *seriesFrame, tr transform, areaX, areaY, areaW, ar
 		dt.hash = sig
 		dt.version++
 	}
-
 	if len(dt.pix) != w*h {
+		return dt, key, w, h, false
+	}
+	return dt, key, w, h, true
+}
+
+func (p *Plot) emitDensity(s *seriesFrame, seq int, tr transform, areaX, areaY, areaW, areaH float32) {
+	dt, key, w, h, ok := p.prepareDensity(s, seq, tr, areaW, areaH)
+	if !ok {
 		return
 	}
+	texId := p.ids.PrepareStr("dens-" + key).Derive()
+	sm := c.CurrentApplicationState.StateManager
 	send := dt.pix
 	if dt.version == dt.sentVersion && !sm.TextureStarved(texId) {
 		send = emptyPixels
