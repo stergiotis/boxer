@@ -21,17 +21,15 @@ const tipPSI = "Linux PSI (Pressure Stall Information): the share of wall time t
 // stalled (a strong saturation signal). CPU has no meaningful "full" line, so
 // only its "some" row is shown.
 func (inst *App) renderPressurePanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Pressure (PSI)")
-
 	ps := snap.LatestPSI
 	if ps == nil || !ps.Available {
-		c.Label("PSI unavailable — kernel built without CONFIG_PSI or booted with psi=0.").Send()
+		c.Label("This kernel does not report pressure: it was built without CONFIG_PSI or started with psi=0.").Send()
 		return
 	}
 
 	for range c.Horizontal().KeepIter() {
 		for range c.HoverText(tipPSI).KeepIter() {
-			c.Label("Share of time stalled · some = any task, full = all non-idle tasks").Send()
+			c.Label("Share of the time tasks had to wait: some = at least one of them, full = all that had work").Send()
 		}
 	}
 	c.AddSpace(inst.spaceInner())
@@ -43,8 +41,8 @@ func (inst *App) renderPressurePanel(snap *PublishedSnapshot) {
 		{"CPU · some", ps.CPU.Some},
 		{"Memory · some", ps.Memory.Some},
 		{"Memory · full", ps.Memory.Full},
-		{"IO · some", ps.IO.Some},
-		{"IO · full", ps.IO.Full},
+		{"Disk · some", ps.IO.Some},
+		{"Disk · full", ps.IO.Full},
 	}
 
 	// Register-drain table: columns → headers → row-major cells → Table().
@@ -53,10 +51,10 @@ func (inst *App) renderPressurePanel(snap *PublishedSnapshot) {
 	c.TableColumn().Initial(80.0).Resizable(true).Send()
 	c.TableColumn().Remainder().Send()
 
-	c.TableHeaderText("pressure").Send()
-	c.TableHeaderText("avg 10s").Send()
-	c.TableHeaderText("avg 60s").Send()
-	c.TableHeaderText("avg 300s").Send()
+	c.TableHeaderText("Waiting for").Send()
+	c.TableHeaderText("Last 10 s").Send()
+	c.TableHeaderText("Last 60 s").Send()
+	c.TableHeaderText("Last 300 s").Send()
 
 	for _, r := range rows {
 		c.TableCellText(r.label).Send()

@@ -1,6 +1,7 @@
 package imztop
 
 import (
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
@@ -22,16 +23,12 @@ func (inst *App) capturePane(role string) (w, h float32, ok bool) {
 	return c.CapturePaneSize(inst.paneProbeSeq(role))
 }
 
-// sectionHeader draws a panel-internal heading row: bold title with a
-// modest size bump, a thin horizontal rule, and a small bottom margin.
-// Per-panel CollapsingHeader was dropped because egui's panel/scroll
-// surfaces already give each section a clear region; the toggle only
-// added noise.
-func (inst *App) sectionHeader(title string) {
-	for rt := range c.RichTextLabel(title) {
-		rt.Strong().Size(15)
+// noFigures stands where a panel's figures would, and says which of the two
+// happened: the collector failed, or it sent nothing.
+func (inst *App) noFigures(snap *PublishedSnapshot, domain sysmsnap.Domain, what string) {
+	if err := snap.Errors[domain]; err != nil {
+		c.Label("The " + what + " figures could not be read: " + err.Error()).Wrap().Send()
+		return
 	}
-	c.AddSpace(inst.spaceHair())
-	c.Separator().Horizontal().Send()
-	c.AddSpace(inst.spaceTight())
+	c.Label("There are no " + what + " figures for this machine.").Send()
 }

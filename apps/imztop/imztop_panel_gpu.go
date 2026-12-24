@@ -2,58 +2,44 @@ package imztop
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
 func (inst *App) renderGPUPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("GPU")
 	if snap.LatestGPU == nil {
-		c.Label("GPU collector unavailable").Send()
+		inst.noFigures(snap, sysmsnap.DomainGPU, "GPU")
 		return
 	}
 	if len(snap.LatestGPU.Devices) == 0 {
-		c.Label("No GPU devices detected").Send()
+		c.Label("No GPU was found.").Send()
 		return
 	}
 	for i, d := range snap.LatestGPU.Devices {
 		for range c.IdScope(inst.ids.PrepareSeq(uint64(0x500 + i))) {
-			for range c.Horizontal().KeepIter() {
-				for rt := range c.RichTextLabelColored(markerColor(i), colorBgClear, fmt.Sprintf("● [%d]", d.Index)) {
-					rt.Strong()
-				}
-				c.AddSpace(inst.spaceInline())
-				c.Label(fmt.Sprintf("%s %s", d.Vendor, trimTo(d.Name, 28))).Send()
+			facts := []string{fmt.Sprintf("%d%% busy", d.BusyPercent)}
+			if d.MemoryTotalBytes > 0 {
+				facts = append(facts, fmt.Sprintf("%s of %s memory in use", humanBytes(d.MemoryUsedBytes), humanBytes(d.MemoryTotalBytes)))
 			}
-			for range c.Horizontal().KeepIter() {
-				c.Label(fmt.Sprintf("busy %d%%", d.BusyPercent)).Send()
-				if d.MemoryTotalBytes > 0 {
-					c.AddSpace(inst.spaceOuter())
-					c.Label(fmt.Sprintf("vram %s / %s", humanBytes(d.MemoryUsedBytes), humanBytes(d.MemoryTotalBytes))).Send()
-				}
-				if d.PowerWatts > 0 {
-					c.AddSpace(inst.spaceOuter())
-					c.Label(fmt.Sprintf("%.1f W", d.PowerWatts)).Send()
-				}
-				if d.TempC > 0 {
-					c.AddSpace(inst.spaceOuter())
-					c.Label(fmt.Sprintf("%.0f °C", d.TempC)).Send()
-				}
-				if d.FreqMHz > 0 {
-					c.AddSpace(inst.spaceOuter())
-					c.Label(fmt.Sprintf("%d MHz", d.FreqMHz)).Send()
-				}
+			if d.PowerWatts > 0 {
+				facts = append(facts, fmt.Sprintf("%.1f W", d.PowerWatts))
 			}
+			if d.TempC > 0 {
+				facts = append(facts, fmt.Sprintf("%.0f °C", d.TempC))
+			}
+			if d.FreqMHz > 0 {
+				facts = append(facts, fmt.Sprintf("%d MHz", d.FreqMHz))
+			}
+			c.LabelAtoms(deviceAtoms(i, gpuName(int(d.Index)), d.Vendor+" "+d.Name)).Send()
+			c.Label(strings.Join(facts, " · ")).Send()
 			c.AddSpace(inst.spaceInner())
 		}
 	}
 
-	// Cross-device busy% distsummary — mirrors the CPU panel's
-	// "cores" line for GPU devices. Cheap and useful even with a
-	// single GPU (n=1 collapses min/Q1/median/Q3/max to the same
-	// value, which still answers the "is this device busy?" read
-	// at a glance).
+	// Whether one device is hot while the others idle.
 	busies := make([]float64, 0, len(snap.LatestGPU.Devices))
 	for _, d := range snap.LatestGPU.Devices {
 		busies = append(busies, float64(d.BusyPercent))
@@ -61,7 +47,7 @@ func (inst *App) renderGPUPanel(snap *PublishedSnapshot) {
 	c.AddSpace(inst.spaceInner())
 	inst.renderPerDeviceDistsummary(
 		inst.gpuDistsumDigest, busies,
-		"devices", "gpu-distsum", "app.imztop.event.gpu.busy.per_device.pct",
+		"Busy, across devices", "gpu-distsum", "app.imztop.event.gpu.busy.per_device.pct",
 		time.UnixMilli(snap.SampledAtUnixMs), formatPercent,
 	)
 
@@ -85,9 +71,12 @@ func (inst *App) renderGPUPanel(snap *PublishedSnapshot) {
 		if len(dev) != len(times) {
 			continue
 		}
-		inst.smooth.Line(p, fmt.Sprintf("gpu%d %%", i), times, dev, markerColor(i), 1.8)
+		inst.smooth.Line(p, gpuName(i), times, dev, markerColor(i), 1.8)
 	}
 	p.SetNextColor(colorGridLine.Literal()).SetNextWeight(0.5)
 	p.InfLinesH("100%", []float64{100})
 	p.End()
 }
+
+// gpuName is one device's name in the list and in the plot.
+func gpuName(index int) string { return fmt.Sprintf("GPU %d", index) }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
@@ -26,9 +27,8 @@ var (
 )
 
 func (inst *App) renderMemPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Memory")
 	if snap.LatestMem == nil {
-		c.Label("Memory collector unavailable").Send()
+		inst.noFigures(snap, sysmsnap.DomainMem, "memory")
 		return
 	}
 	memSnap := snap.LatestMem
@@ -42,27 +42,17 @@ func (inst *App) renderMemPanel(snap *PublishedSnapshot) {
 		swapFrac = float32(memSnap.SwapUsedBytes) / float32(memSnap.SwapTotalBytes)
 	}
 
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("RAM %s / %s", humanBytes(memSnap.UsedBytes), humanBytes(memSnap.TotalBytes))).Send()
-		c.AddSpace(inst.spaceOuter())
-		c.Label(fmt.Sprintf("free %s", humanBytes(memSnap.FreeBytes))).Send()
-	}
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("buf %s", humanBytes(memSnap.BuffersBytes))).Send()
-		c.AddSpace(inst.spaceOuter())
-		c.Label(fmt.Sprintf("cache %s", humanBytes(memSnap.CachedBytes))).Send()
-	}
-	c.AddSpace(inst.spaceInner())
+	c.Label(fmt.Sprintf("%s of %s in use · %s free · %s file cache · %s buffers",
+		humanBytes(memSnap.UsedBytes), humanBytes(memSnap.TotalBytes), humanBytes(memSnap.FreeBytes),
+		humanBytes(memSnap.CachedBytes), humanBytes(memSnap.BuffersBytes))).Send()
 	c.ProgressBar(usedFrac).
-		Text(fmt.Sprintf("RAM %.1f%%", usedFrac*100)).
+		Text(fmt.Sprintf("Memory %.1f%%", usedFrac*100)).
 		Fill(colorMemFill).
 		Send()
 
 	if memSnap.SwapTotalBytes > 0 {
 		c.AddSpace(inst.spaceInner())
-		for range c.Horizontal().KeepIter() {
-			c.Label(fmt.Sprintf("Swap %s / %s", humanBytes(memSnap.SwapUsedBytes), humanBytes(memSnap.SwapTotalBytes))).Send()
-		}
+		c.Label(fmt.Sprintf("%s of %s swap in use", humanBytes(memSnap.SwapUsedBytes), humanBytes(memSnap.SwapTotalBytes))).Send()
 		c.ProgressBar(swapFrac).
 			Text(fmt.Sprintf("Swap %.1f%%", swapFrac*100)).
 			Fill(colorSwapFill).
@@ -72,7 +62,7 @@ func (inst *App) renderMemPanel(snap *PublishedSnapshot) {
 	if len(snap.HistoryTimeUnixSec) >= 2 && len(snap.HistoryMemUsed) == len(snap.HistoryTimeUnixSec) {
 		c.AddSpace(inst.spaceTight())
 		p := inst.beginTimePlot("##mem-history", 168, "%", nil, 0, 100)
-		inst.smooth.Line(p, "RAM %", snap.HistoryTimeUnixSec, snap.HistoryMemUsed, colorMetricPrimary, 2.0)
+		inst.smooth.Line(p, "Memory", snap.HistoryTimeUnixSec, snap.HistoryMemUsed, colorMetricPrimary, 2.0)
 		p.SetNextColor(colorGridLine.Literal()).SetNextWeight(0.5)
 		p.InfLinesH("100%", []float64{100})
 		p.End()

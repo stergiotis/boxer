@@ -98,8 +98,6 @@ func (inst *App) procMapCellLabel(n *layout.Node) string {
 // sample clock. A hidden tab is skipped entirely by its lazypane gate
 // (imztop.go); on re-show the stale sample clock triggers one catch-up rebuild.
 func (inst *App) renderProcMapPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Process Map")
-
 	if inst.procTreemap == nil {
 		inst.initProcMap()
 	}
@@ -126,32 +124,31 @@ func (inst *App) renderProcMapPanel(snap *PublishedSnapshot) {
 	}
 
 	if len(inst.procRoot.Children) == 0 {
-		c.Label("Process map: waiting for the first sample…").Send()
+		c.Label("No process is in view. Clear the filter over the process table to see them all.").Send()
 		return
 	}
 
 	// Area-metric switch (RSS / CPU% / I/O) as a ComboBox — the topology panel's
 	// dim-switch idiom, so the two treemap panels read the same.
-	for range c.ComboBox(
-		inst.ids.PrepareStr("procmap-metric-cb"),
-		c.WidgetText().Text("area").Keep(),
-		c.WidgetText().Text(procMetricLabel(inst.procMetric)).Keep(),
-	).KeepIter() {
-		for i, m := range procMetrics {
-			sel := m == inst.procMetric
-			if c.Button(inst.ids.PrepareSeq(uint64(0x320+i)), c.Atoms().Text(procMetricLabel(m)).Keep()).
-				Selected(sel).
-				FrameWhenInactive(!sel).
-				Frame(true).
-				SendResp().HasPrimaryClicked() {
-				gestureOr(inst, opSetProcMapMetric, SetProcMapMetricArgs{Metric: procMetricNames[m]}, func() { inst.procMetric = m })
+	for range c.Horizontal().KeepIter() {
+		c.Label("Box size").Send()
+		for range c.ComboBox(
+			inst.ids.PrepareStr("procmap-metric-cb"),
+			c.WidgetText().Text("").Keep(),
+			c.WidgetText().Text(procMetricLabel(inst.procMetric)).Keep(),
+		).KeepIter() {
+			for i, m := range procMetrics {
+				sel := m == inst.procMetric
+				if c.Button(inst.ids.PrepareSeq(uint64(0x320+i)), c.Atoms().Text(procMetricLabel(m)).Keep()).
+					Selected(sel).
+					FrameWhenInactive(!sel).
+					Frame(true).
+					SendResp().HasPrimaryClicked() {
+					gestureOr(inst, opSetProcMapMetric, SetProcMapMetricArgs{Metric: procMetricNames[m]}, func() { inst.procMetric = m })
+				}
 			}
 		}
-	}
-
-	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("%d procs · nest parent → child · area = %s · colour = CPU load · drag a box to drill in · hover for details",
-			len(snap.Procs), procMetricLabel(inst.procBuiltMetric))).Send()
+		c.Label(fmt.Sprintf("%s under their parents; %s. Drag a box to look inside it.", procCountText(len(procs), len(snap.Procs)), busierLooks())).Send()
 	}
 	c.AddSpace(inst.spaceInner())
 
@@ -183,7 +180,9 @@ func (inst *App) renderProcMapPanel(snap *PublishedSnapshot) {
 func (inst *App) renderProcMapHoverDetail() {
 	n := inst.procEvents.Hovered
 	if n == nil {
-		c.Label("Hover a box for details.").Send()
+		for rt := range c.RichTextLabel("Point at a box to read what it is") {
+			rt.Small().Weak()
+		}
 		return
 	}
 	pc := inst.procNodeObj[n]
@@ -197,9 +196,9 @@ func (inst *App) renderProcMapHoverDetail() {
 	if p.User != "" {
 		fmt.Fprintf(&b, " · %s", p.User)
 	}
-	fmt.Fprintf(&b, " · %.0f%% CPU · %s RSS", pc.cpu, humanBytes(p.RSSBytes))
+	fmt.Fprintf(&b, " · %.0f%% CPU · %s memory", pc.cpu, humanBytes(p.RSSBytes))
 	if p.IOKnown {
-		fmt.Fprintf(&b, " · R %s/s W %s/s", humanBytes(p.IOReadBytesPerSec), humanBytes(p.IOWriteBytesPerSec))
+		fmt.Fprintf(&b, " · %s/s read, %s/s written", humanBytes(p.IOReadBytesPerSec), humanBytes(p.IOWriteBytesPerSec))
 	}
 	if p.Cmd != "" {
 		fmt.Fprintf(&b, " · %s", p.Cmd)

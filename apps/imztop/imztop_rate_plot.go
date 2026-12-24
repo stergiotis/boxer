@@ -23,16 +23,12 @@ type ratePlotSpec struct {
 	primarySumLabel, secondarySumLabel string // full legend label, e.g. "Σ read"/"Σ rx"
 }
 
-// renderRateHistoryPlot draws spec as one line plot. A separator and
-// outer-padding gap precede it so the Y-axis labels (which start at the plot
-// rect's top edge) don't read as attached to the list above. Each device
+// renderRateHistoryPlot draws spec as one line plot. Each device
 // contributes one thin line per series set (the secondary set drawn without
 // highlight); the two aggregate Σ series are thick lines, and the Y-ticks
 // are scaled to the sums. Callers gate on len(times) >= 2.
 func (inst *App) renderRateHistoryPlot(times []float64, spec ratePlotSpec) {
 	c.AddSpace(inst.spaceInner())
-	c.Separator().Horizontal().Send()
-	c.AddSpace(inst.spaceOuter())
 	p := inst.beginTimePlot("##"+spec.plotID, 168, "", rateNotation,
 		0, rateUpperBound(spec.primarySum, spec.secondarySum))
 	for i, s := range spec.primaryByDev {
@@ -47,10 +43,12 @@ func (inst *App) renderRateHistoryPlot(times []float64, spec ratePlotSpec) {
 		}
 		inst.smooth.Line(p, fmt.Sprintf("%s %s", s.Name, spec.secondaryDevLabel), times, s.Y, rateDeviceColor(i, len(spec.primaryByDev), true), 1.2)
 	}
-	if len(spec.primarySum) == len(times) {
+	// The line of a single device is the sum.
+	single := len(spec.primaryByDev) == 1 && len(spec.secondaryByDev) == 1
+	if len(spec.primarySum) == len(times) && !single {
 		inst.smooth.Line(p, spec.primarySumLabel, times, spec.primarySum, rateSumColor(false), 2.4)
 	}
-	if len(spec.secondarySum) == len(times) {
+	if len(spec.secondarySum) == len(times) && !single {
 		inst.smooth.Line(p, spec.secondarySumLabel, times, spec.secondarySum, rateSumColor(true), 2.4)
 	}
 	p.End()

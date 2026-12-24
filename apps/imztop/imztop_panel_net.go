@@ -3,7 +3,9 @@ package imztop
 import (
 	"fmt"
 
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 // Aggregate Σ-rx / Σ-tx series colors come from the IDS qualitative
@@ -15,15 +17,14 @@ import (
 // state (inst.netSelectedIfaceIdx) is per-window: clicking an entry
 // in window 1's ComboBox must not flip window 2's selection.
 func (inst *App) renderNetPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Network")
 	if snap.LatestNet == nil {
-		c.Label("Net collector unavailable").Send()
+		inst.noFigures(snap, sysmsnap.DomainNet, "network")
 		return
 	}
 	netSnap := snap.LatestNet
 
 	if len(netSnap.Interfaces) == 0 {
-		c.Label("No interfaces detected").Send()
+		c.Label("No network interface was found.").Send()
 		return
 	}
 
@@ -32,73 +33,64 @@ func (inst *App) renderNetPanel(snap *PublishedSnapshot) {
 	}
 	current := netSnap.Interfaces[inst.netSelectedIfaceIdx]
 
-	for range c.ComboBox(
-		inst.ids.PrepareStr("net-iface-cb"),
-		c.WidgetText().Text("interface").Keep(),
-		c.WidgetText().Text(current.Name).Keep(),
-	).KeepIter() {
-		for i, ifc := range netSnap.Interfaces {
-			selected := i == inst.netSelectedIfaceIdx
-			if c.Button(inst.ids.PrepareSeq(uint64(0x200+i)), c.Atoms().Text(ifc.Name).Keep()).
-				Selected(selected).
-				FrameWhenInactive(!selected).
-				Frame(true).
-				SendResp().HasPrimaryClicked() {
-				gestureOr(inst, opSelectInterface, SelectInterfaceArgs{Name: ifc.Name}, func() { inst.netSelectedIfaceIdx = i })
-			}
-		}
-	}
-
 	state := "down"
 	switch {
 	case current.Up && current.Running:
 		state = "up"
 	case current.Up:
-		state = "up (no carrier)"
+		state = "up, no carrier"
 	}
 	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel(current.Name) {
-			rt.Strong()
+		c.Label("Interface").Send()
+		for range c.ComboBox(
+			inst.ids.PrepareStr("net-iface-cb"),
+			c.WidgetText().Text("").Keep(),
+			c.WidgetText().Text(current.Name).Keep(),
+		).KeepIter() {
+			for i, ifc := range netSnap.Interfaces {
+				selected := i == inst.netSelectedIfaceIdx
+				if c.Button(inst.ids.PrepareSeq(uint64(0x200+i)), c.Atoms().Text(ifc.Name).Keep()).
+					Selected(selected).
+					FrameWhenInactive(!selected).
+					Frame(true).
+					SendResp().HasPrimaryClicked() {
+					gestureOr(inst, opSelectInterface, SelectInterfaceArgs{Name: ifc.Name}, func() { inst.netSelectedIfaceIdx = i })
+				}
+			}
 		}
-		c.AddSpace(inst.spaceInline())
-		c.Label(fmt.Sprintf("[%s]", state)).Send()
-		c.AddSpace(inst.spaceOuter())
-		c.Label(fmt.Sprintf("RX %s/s", humanBytes(current.RxBytesPerSec))).Send()
-		c.AddSpace(inst.spaceOuter())
-		c.Label(fmt.Sprintf("TX %s/s", humanBytes(current.TxBytesPerSec))).Send()
-	}
-	if current.HardwareAddr != "" {
-		c.Label(fmt.Sprintf("MAC %s", current.HardwareAddr)).Send()
-	}
-	if len(current.IPv4) > 0 {
-		c.Label(fmt.Sprintf("IPv4: %s", joinShort(current.IPv4))).Send()
-	}
-	if len(current.IPv6) > 0 {
-		c.Label(fmt.Sprintf("IPv6: %s", joinShort(current.IPv6))).Send()
+		c.Label(fmt.Sprintf("%s · %s/s received · %s/s sent", state,
+			humanBytes(current.RxBytesPerSec), humanBytes(current.TxBytesPerSec))).Send()
 	}
 
-	// No per-interface distsummary here — utilization (the
-	// commensurable cross-device metric Disk/GPU use) needs link
-	// capacity to be meaningful, and sysmsnap.NetInterface doesn't yet
-	// expose link speed. A throughput-based summary would mix
-	// heterogeneous interfaces (lo vs ethX vs wlanX vs virtual)
-	// and degenerate under typical "one busy + many idle" patterns,
-	// so the row was dropped rather than ship a misleading summary.
-	// Re-add once the net collector exposes /sys/class/net/<iface>/speed.
-
-	times := snap.HistoryTimeUnixSec
-	if len(times) >= 2 {
+	if times := snap.HistoryTimeUnixSec; len(times) >= 2 {
 		inst.renderRateHistoryPlot(times, ratePlotSpec{
 			plotID:            "net-io-plot",
 			primaryByDev:      snap.HistoryNetRxByIface,
 			secondaryByDev:    snap.HistoryNetTxByIface,
-			primaryDevLabel:   "rx",
-			secondaryDevLabel: "tx",
+			primaryDevLabel:   "received",
+			secondaryDevLabel: "sent",
 			primarySum:        snap.HistoryNetRx,
 			secondarySum:      snap.HistoryNetTx,
-			primarySumLabel:   "Σ rx",
-			secondarySumLabel: "Σ tx",
+			primarySumLabel:   "All received",
+			secondarySumLabel: "All sent",
 		})
+	}
+
+	// No summary across interfaces: a share of capacity needs the link speed,
+	// which sysmsnap.NetInterface does not carry, and one of throughputs would
+	// mix a loopback with a cable.
+	sectionhead.New("Addresses of " + current.Name).Send()
+	addresses := 0
+	for _, row := range []struct{ name, value string }{
+		{"IPv4", joinShort(current.IPv4)}, {"IPv6", joinShort(current.IPv6)}, {"MAC", current.HardwareAddr},
+	} {
+		if row.value != "" {
+			c.Label(row.name + " " + row.value).Send()
+			addresses++
+		}
+	}
+	if addresses == 0 {
+		c.Label("It has none.").Send()
 	}
 }
 

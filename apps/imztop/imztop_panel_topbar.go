@@ -2,129 +2,201 @@ package imztop
 
 import (
 	"fmt"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
+// The verbs of the top row and the Time menu, and their hovers.
+const (
+	labelFreeze    = "Freeze"
+	labelGoLive    = "Go live"
+	labelReplay    = "Replay"
+	tipFreeze      = "Hold the last sample on screen, in every window of this monitor"
+	tipGoLive      = "Show new samples again, in every window of this monitor"
+	tipReplay      = "Show the last ten minutes of stored history in place of live data; other times are picked from there"
+	tipLeaveReplay = "End the replay and show live data again"
+	tipCadence     = "How often samples arrive. The program that reads the machine sets it, not this window."
+)
+
+// renderTopBar draws the two commands over time, what is not live, and the
+// vital figures, which hold on every tab. snap is nil before the first sample
+// of any source and for the whole of a replay with nothing stored; the row
+// draws all the same.
 func (inst *App) renderTopBar(snap *PublishedSnapshot, s SamplerI) {
-	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel("imztop") {
-			rt.Strong()
+	for range c.HorizontalWrapped().KeepIter() {
+		// During a replay the transport row below pauses and leaves.
+		if inst.frameReplay.State != ReplayOn {
+			inst.renderFreezeButton(s)
 		}
-		c.Separator().Vertical().Send()
-
-		// snap is nil before the first frame of any source, and for the whole
-		// of a replay with nothing stored — the bar still draws, so every
-		// field below has to tolerate it.
-		//
-		// In replay the container kind was never stored (ADR-0197 §SD8), so a
-		// nil badge means "not recorded", not "bare metal".
-		host := "—"
-		if snap != nil {
-			host = containerBadge(snap.LatestContainer)
-			if inst.frameReplay.State == ReplayOn && snap.LatestContainer == nil {
-				host = "not recorded"
-			}
-		}
-		c.Label(fmt.Sprintf("host: %s", host)).Send()
-		c.Separator().Vertical().Send()
-
-		// Global freeze / disable-live. Sampler.Pause drops incoming frames so
-		// every panel renders the frozen snapshot; the sampler is a process
-		// singleton, so one click freezes live data across all imztop panels
-		// (and windows) at once.
-		frozen := s.IsPaused()
-		freezeLabel := "Freeze"
-		if frozen {
-			freezeLabel = "Go live"
-		}
-		// The top bar's one action (L2).
-		if c.Button(inst.ids.PrepareStr("topbar-freeze"), c.Atoms().Text(freezeLabel).Keep()).
-			Kind(c.ButtonKindPrimary).
-			Selected(frozen).
-			SendResp().HasPrimaryClicked() {
-			// Freeze acts on the sampler on screen: the live one, or the
-			// replay session's transport while replay is on.
-			if inst.frameReplay.State == ReplayOn {
-				gestureOrShared(inst, opSetReplayPaused, SetReplayPausedArgs{Paused: !frozen}, func() { s.Pause(!frozen) })
-			} else {
-				gestureOrShared(inst, opSetFrozen, SetFrozenArgs{Frozen: !frozen}, func() { s.Pause(!frozen) })
-			}
-		}
-		c.Separator().Vertical().Send()
-
-		// Observed sample cadence (the scraper's rate). imztop is a pure
-		// consumer and cannot change it (ADR-0090 SD5), so there is no control.
-		c.Label(fmt.Sprintf("cadence: %s", s.Interval().String())).Send()
-		c.Separator().Vertical().Send()
-
-		// Trend smoothing (ADR-0152); acts on the history plots only.
-		trendsmooth.Render(trendsmooth.Input{Ids: inst.ids, ScopeKey: "trendsmooth", State: inst.smooth})
-		c.Separator().Vertical().Send()
-
-		// The replay phase as a chip (keelson-app T2): off, opening, on or
-		// failed, with the graph and the history behind it.
-		for range c.IdScope(inst.ids.PrepareStr("topbar-replaychip")) {
-			inst.renderReplayChip(inst.frameReplay)
-		}
-		c.Separator().Vertical().Send()
-
-		// Replay entry (ADR-0197). While a session is off this is the whole
-		// control; the transport appears as its own row below. Rendered
-		// unconditionally so the live layout never reflows around it.
 		if inst.frameReplay.State == ReplayOff {
 			inst.renderReplayEntry()
-			c.Separator().Vertical().Send()
 		}
-
-		ts := "—"
-		if snap != nil {
-			ts = time.UnixMilli(snap.SampledAtUnixMs).Format("15:04:05")
+		// A stale view must not pass for a live one (ADR-0020, ADR-0197 §SD8).
+		if s.IsPaused() && inst.frameReplay.State != ReplayOn {
+			badge.New(inst.ids.PrepareStr("topbar-frozen"), frozenText(snap)).Tone(badge.ToneWarning).Send()
 		}
-		c.Label(fmt.Sprintf("last: %s", ts)).Send()
-
-		// While frozen the "last:" timestamp stops advancing; call it out
-		// explicitly so a stale-but-plausible view is never mistaken for live.
-		if frozen {
-			c.Separator().Vertical().Send()
-			for range c.IdScope(inst.ids.PrepareStr("topbar-frozen")) {
-				for rt := range c.RichTextLabelColored(colorWarn, colorBgClear, "FROZEN — live updates paused") {
-					rt.Strong()
-				}
+		if text, tone := replayBanner(inst.frameReplay); text != "" {
+			badge.New(inst.ids.PrepareStr("topbar-replaybanner"), text).Tone(tone).Send()
+		}
+		for _, v := range vitals(snap) {
+			for range c.HoverText(v.hover).KeepIter() {
+				c.LabelAtoms(c.Atoms().BeginRichText(v.name + " ").Weak().End().
+					BeginRichText(v.value).Strong().End().Keep()).Send()
 			}
-		}
-
-		// The same affordance for the third mode (ADR-0197 §SD8).
-		if inst.frameReplay.State != ReplayOff {
-			c.Separator().Vertical().Send()
-			for range c.IdScope(inst.ids.PrepareStr("topbar-replaybanner")) {
-				inst.replayBanner(inst.frameReplay)
-			}
-		}
-
-		// What is wrong (ADR-0413): the board's chip, drawn only while it
-		// holds a record — failed collectors, a replay that did not open, a
-		// query behind the strip.
-		if !inst.problems.Snapshot().Empty() {
-			c.Separator().Vertical().Send()
-			inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
-				Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
 		}
 	}
 }
 
-func containerBadge(info *sysmsnap.ContainerInfo) (out string) {
-	if info == nil || info.Engine == sysmsnap.EngineNone {
-		out = "bare metal"
+// renderFreezeButton stops and restarts live data. Restarting is the one
+// thing a frozen window is for, so it is the primary then.
+func (inst *App) renderFreezeButton(s SamplerI) {
+	frozen := s.IsPaused()
+	label, tip, kind := labelFreeze, tipFreeze, c.ButtonKindSecondary
+	if frozen {
+		label, tip, kind = labelGoLive, tipGoLive, c.ButtonKindPrimary
+	}
+	if c.Button(inst.ids.PrepareStr("topbar-freeze"), c.Atoms().Text(label).Keep()).
+		Kind(kind).HoverText(tip).
+		SendResp().HasPrimaryClicked() {
+		inst.freezeGesture(s, !frozen)
+	}
+}
+
+// freezeGesture stops or restarts live data as the person's act.
+func (inst *App) freezeGesture(s SamplerI, frozen bool) {
+	gestureOrShared(inst, opSetFrozen, SetFrozenArgs{Frozen: frozen}, func() { s.Pause(frozen) })
+}
+
+func frozenText(snap *PublishedSnapshot) string {
+	if snap == nil {
+		return "Frozen"
+	}
+	return "Frozen at " + sampleClock(snap)
+}
+
+func sampleClock(snap *PublishedSnapshot) string {
+	return time.UnixMilli(snap.SampledAtUnixMs).Format("15:04:05")
+}
+
+// vital is one figure of the top row: what it is, its value now, and what
+// the value is made of.
+type vital struct {
+	name, value, hover string
+}
+
+// vitals reads the figures that say which resource is busy off one sample. A
+// resource whose collector gave nothing is left out.
+func vitals(snap *PublishedSnapshot) (vs []vital) {
+	if snap == nil {
 		return
 	}
-	out = info.Engine.String()
-	if info.Detail != "" {
-		out = fmt.Sprintf("%s (%s)", out, trimTo(info.Detail, 24))
+	if p := snap.LatestCPU; p != nil {
+		vs = append(vs, vital{"CPU", fmt.Sprintf("%d%%", p.TotalPercent),
+			fmt.Sprintf("All %d logical CPUs together. Load average %.2f, %.2f and %.2f over 1, 5 and 15 minutes.",
+				p.LogicalCores, p.LoadAvg1, p.LoadAvg5, p.LoadAvg15)})
+	}
+	if m := snap.LatestMem; m != nil && m.TotalBytes > 0 {
+		vs = append(vs, vital{"Memory", percentOf(m.UsedBytes, m.TotalBytes),
+			humanBytes(m.UsedBytes) + " of " + humanBytes(m.TotalBytes) + " in use"})
+		if m.SwapUsedBytes > 0 && m.SwapTotalBytes > 0 {
+			vs = append(vs, vital{"Swap", percentOf(m.SwapUsedBytes, m.SwapTotalBytes),
+				humanBytes(m.SwapUsedBytes) + " of " + humanBytes(m.SwapTotalBytes) + " in use"})
+		}
+	}
+	if g := snap.LatestGPU; g != nil && len(g.Devices) > 0 {
+		busiest := g.Devices[0]
+		for _, d := range g.Devices[1:] {
+			if d.BusyPercent > busiest.BusyPercent {
+				busiest = d
+			}
+		}
+		hover := busiest.Name
+		if n := len(g.Devices); n > 1 {
+			hover = fmt.Sprintf("The busiest of %d: %s", n, busiest.Name)
+		}
+		vs = append(vs, vital{"GPU", fmt.Sprintf("%d%%", busiest.BusyPercent), hover})
+	}
+	if d := snap.LatestDisk; d != nil {
+		rf, wf := sumDiskIO(d)
+		r, w := uint64(rf), uint64(wf)
+		vs = append(vs, vital{"Disk", humanBytes(r+w) + "/s",
+			"The devices of the mounted file systems together: " + humanBytes(r) + "/s read, " + humanBytes(w) + "/s written"})
+	}
+	if n := snap.LatestNet; n != nil {
+		var in, out uint64
+		for _, i := range n.Interfaces {
+			in += i.RxBytesPerSec
+			out += i.TxBytesPerSec
+		}
+		vs = append(vs, vital{"Network", humanBytes(in+out) + "/s",
+			"All interfaces together: " + humanBytes(in) + "/s received, " + humanBytes(out) + "/s sent"})
 	}
 	return
 }
+
+func percentOf(part, whole uint64) string {
+	return fmt.Sprintf("%.0f%%", 100*float64(part)/float64(whole))
+}
+
+// renderStatusRow is the foot of the window: what is wrong, the replay phase,
+// and where and how often the samples come from.
+func (inst *App) renderStatusRow(snap *PublishedSnapshot, s SamplerI) {
+	for range c.HorizontalWrapped().KeepIter() {
+		// What is wrong (ADR-0413): the board's chip, drawn only while it
+		// holds a record.
+		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
+			Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
+		// The replay phase as a chip (keelson-app T2), with the graph and the
+		// history behind it.
+		for rt := range c.RichTextLabel("Replay") {
+			rt.Small().Weak()
+		}
+		for range c.IdScope(inst.ids.PrepareStr("topbar-replaychip")) {
+			inst.renderReplayChip(inst.frameReplay)
+		}
+		for range c.HoverText(tipCadence).KeepIter() {
+			for rt := range c.RichTextLabel(inst.statusText(snap, s)) {
+				rt.Small().Weak()
+			}
+		}
+	}
+}
+
+// statusText is when the shown sample was taken, how often they come, and
+// what kind of host they are from.
+func (inst *App) statusText(snap *PublishedSnapshot, s SamplerI) (text string) {
+	if snap == nil {
+		return "no sample yet"
+	}
+	text = "sampled " + sampleClock(snap) + " · every " + s.Interval().Round(100*time.Millisecond).String()
+	switch {
+	case snap.LatestContainer != nil:
+		text += " · " + containerText(snap.LatestContainer)
+	case inst.frameReplay.State == ReplayOn:
+		// Never stored (ADR-0197 §SD8), which is not "no container".
+		text += " · container not recorded"
+	default:
+		text += " · not in a container"
+	}
+	return
+}
+
+// containerText says what kind of container the samples were read in.
+func containerText(info *sysmsnap.ContainerInfo) (out string) {
+	if info.Engine == sysmsnap.EngineNone {
+		return "not in a container"
+	}
+	out = "in a container: " + info.Engine.String()
+	if info.Detail != "" {
+		out += " (" + trimTo(info.Detail, 24) + ")"
+	}
+	return
+}
+
+// labelReplayIcon is the Replay button's text with its icon.
+const labelReplayIcon = icons.PhClockCounterClockwise + " " + labelReplay

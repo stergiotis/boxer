@@ -3,6 +3,7 @@ package imztop
 import (
 	"context"
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -511,9 +512,16 @@ func memUsedPercent(snap *sysmsnap.MemSnapshot) (pct float64) {
 	return
 }
 
+// sumDiskIO adds up the devices the mounted file systems are on, which is what
+// a sample lists. A loop device is left out unless there is nothing else: its
+// file is on one of the others, so its traffic is already in theirs.
 func sumDiskIO(snap *sysmsnap.DiskSnapshot) (readRate, writeRate float64) {
 	var read, write uint64
+	loopsOnly := !slices.ContainsFunc(snap.BlockDevices, func(d sysmsnap.BlockDevice) bool { return !loopDevice(d.Name) })
 	for _, d := range snap.BlockDevices {
+		if loopDevice(d.Name) && !loopsOnly {
+			continue
+		}
 		read += d.ReadBytesPerSec
 		write += d.WriteBytesPerSec
 	}

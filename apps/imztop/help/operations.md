@@ -20,8 +20,8 @@ offered to agents.
 - `proc_view` — the process table's sort key, direction, filter and tree
   toggle. A command to it while the person is typing in the filter box is
   a conflict.
-- `procmap_metric` — what a Proc Map box's area encodes.
-- `topology_dim` — what the Topology tint encodes.
+- `procmap_metric` — what the area of a Process map box encodes.
+- `topology_dim` — what the colour in Topology encodes.
 - `interface` — the network interface the Network panel shows.
 - `panel` — the panel `show_panel` last brought to the front. The person's
   own tab clicks are not tracked, because the dock layout is not state the
@@ -30,7 +30,7 @@ offered to agents.
 - `replay` — the replay session, its window, pause and speed, but not the
   playback position, which moves on its own. Process-wide.
 
-- `replay_state` — the replay session's phase as the chip in the top bar
+- `replay_state` — the replay session's phase as the chip in the status row
   draws it: `off`, `opening`, `on` or `failed`. This window's mirror of
   the process-wide session; the **Replay** page says what moves it.
 
@@ -115,11 +115,11 @@ control named beside it.
 
 - `set_proc_view` — sort key, order, filter and tree, with the same
   vocabulary as `list_processes`. The column headers, the filter box and
-  the tree button.
-- `set_procmap_metric` — `rss`, `cpu` or `io`. The Proc Map area combo.
-- `set_topology_dim` — `load` or `freq`. The Topology tint combo.
+  the check box beside it.
+- `set_procmap_metric` — `rss`, `cpu` or `io`. *Box size* in the Process map tab.
+- `set_topology_dim` — `load` or `freq`. *Colour* in the Topology tab.
 - `select_interface` — an interface name from the latest sample; refused
-  when it is not there. The Network interface combo.
+  when it is not there. *Interface* in the Network tab.
 - `show_panel` — one of `cpu`, `topology`, `proc_map`, `pressure`,
   `memory`, `battery`, `sensors`, `disk`, `network`, `gpu`, `processes`.
   Clicking a dock tab.
@@ -131,7 +131,8 @@ beside it.
 
 - `set_frozen` — freeze live data on the last sample or let it flow; every
   imztop window follows. Unavailable while replay is on: *replay is on;
-  use set_replay_paused*. The Freeze / Go live button.
+  use set_replay_paused*. The Freeze / Go live button, or
+  *Freeze* in the Time menu.
 - `enter_replay` — open a replay over a window given as `FromUnixMs` and
   `ToUnixMs`; both zero opens the last ten minutes. The command is
   asynchronous (ADR-0358): the open dials ClickHouse on its own goroutine,

@@ -34,7 +34,7 @@ const (
 // checkSampler states whether the sampler started.
 func (inst *App) checkSampler(err error) {
 	inst.problems.Check(sourceSampler, err, problems.Problem{Code: "sampler_failed",
-		Message: "The metrics sampler did not start, so there is nothing to show. Reopen imztop once the cause is fixed."})
+		Message: "The metrics sampler did not start, so there is nothing to show. Reopen the window once the cause is fixed."})
 }
 
 // publishProblems re-states the board from this frame's state: a replay

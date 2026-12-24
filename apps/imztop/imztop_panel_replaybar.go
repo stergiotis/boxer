@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmreplay"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
@@ -48,15 +49,19 @@ func defaultReplayWindow() (w sysmreplay.Window) {
 // It stays a single button so the live layout is unchanged for anyone who never
 // replays.
 func (inst *App) renderReplayEntry() {
-	clicked := c.Button(inst.ids.PrepareStr("topbar-replay"),
-		c.Atoms().Text(icons.PhClockCounterClockwise+" Replay").Keep()).
-		SendResp().HasPrimaryClicked()
-	if clicked {
-		// Zero window: enter_replay opens on defaultReplayWindow.
-		gestureOrShared(inst, opEnterReplay, ReplayWindowArgs{}, func() {
-			StartReplay(inst.spawn, defaultReplayWindow(), StoreSourceOptions{})
-		})
+	if c.Button(inst.ids.PrepareStr("topbar-replay"), c.Atoms().Text(labelReplayIcon).Keep()).
+		HoverText(tipReplay).
+		SendResp().HasPrimaryClicked() {
+		inst.enterReplayGesture()
 	}
+}
+
+// enterReplayGesture opens a replay as the person's act. The zero window:
+// enter_replay opens on defaultReplayWindow.
+func (inst *App) enterReplayGesture() {
+	gestureOrShared(inst, opEnterReplay, ReplayWindowArgs{}, func() {
+		StartReplay(inst.spawn, defaultReplayWindow(), StoreSourceOptions{})
+	})
 }
 
 // renderReplayBar draws the transport. It is a second row under the top bar,
@@ -68,7 +73,7 @@ func (inst *App) renderReplayEntry() {
 // either an unconditional per-frame push or a change-detector that does not
 // work — neither worth it for a control with six useful settings.
 func (inst *App) renderReplayBar(st ReplayStatus) {
-	for range c.HorizontalTop().KeepIter() {
+	for range c.Horizontal().KeepIter() {
 		switch st.State {
 		case ReplayOpening:
 			c.Spinner().Send()
@@ -81,11 +86,11 @@ func (inst *App) renderReplayBar(st ReplayStatus) {
 				gestureOrShared(inst, opLeaveReplay, appops.None{}, func() { _ = LeaveReplay() })
 			}
 		case ReplayFailed:
-			for rt := range c.RichTextLabelColored(colorHot, colorBgClear, icons.PhWarning+" replay unavailable") {
+			for rt := range c.RichTextLabelColored(colorHot, colorBgClear, icons.PhWarning+" Replay unavailable") {
 				rt.Strong()
 			}
-			// Why is the board's record: its badge here, the chip in the top
-			// bar, the cause in the list either opens.
+			// Why is the board's record: its badge here, the chip in the
+			// status row, the cause in the list either opens.
 			c.AddSpace(inst.spaceItems())
 			inst.renderReplayBadge()
 			c.Separator().Vertical().Send()
@@ -152,10 +157,10 @@ func (inst *App) renderReplayTransport(st ReplayStatus) {
 	}
 	c.Separator().Vertical().Send()
 
-	// Speed.
+	c.Label("Speed").Send()
 	for range c.ComboBox(
 		inst.ids.PrepareStr("replay-speed-cb"),
-		c.WidgetText().Text("speed").Keep(),
+		c.WidgetText().Text("").Keep(),
 		c.WidgetText().Text(replaySpeedLabel(replaySpeeds[replaySpeedIdx])).Keep(),
 	).KeepIter() {
 		for i, x := range replaySpeeds {
@@ -232,34 +237,23 @@ func (inst *App) jogReplay(session *ReplaySampler, dir int) {
 		func() { session.SeekWindow(from, to) })
 }
 
-// replayBanner is the mode indicator, the ADR-0020 "FROZEN" affordance extended
-// to a third state (ADR-0197 §SD8): a replayed view is stale-but-plausible in
-// exactly the way a frozen one is, and must not be mistaken for live.
-func (inst *App) replayBanner(st ReplayStatus) {
+// replayBanner is what the top row says of a session that is not off: a
+// replayed view is stale but plausible in the way a frozen one is, and must
+// not be mistaken for live (ADR-0197 §SD8). Empty while replay is off.
+func replayBanner(st ReplayStatus) (text string, tone badge.ToneE) {
 	switch st.State {
 	case ReplayOpening:
-		for rt := range c.RichTextLabelColored(colorWarn, colorBgClear, "OPENING REPLAY") {
-			rt.Strong()
-		}
+		return "Opening the replay…", badge.TonePrimary
 	case ReplayOn:
 		if st.Empty {
-			// Not an error: a host the tee never ran for simply has no
-			// history, and saying so is the whole point of tracking Empty.
-			for rt := range c.RichTextLabelColored(colorWarn, colorBgClear,
-				fmt.Sprintf("REPLAY — nothing recorded for %s", st.Host)) {
-				rt.Strong()
-			}
-			return
+			// Not an error: a host the tee never ran for has no history.
+			return "Replay: nothing recorded for " + st.Host, badge.ToneWarning
 		}
-		for rt := range c.RichTextLabelColored(colorWarn, colorBgClear,
-			fmt.Sprintf("REPLAY — stored history for %s, not live", st.Host)) {
-			rt.Strong()
-		}
+		return "Replay of " + st.Host + ", not live", badge.ToneWarning
 	case ReplayFailed:
-		for rt := range c.RichTextLabelColored(colorHot, colorBgClear, "REPLAY UNAVAILABLE — showing live") {
-			rt.Strong()
-		}
+		return "Replay unavailable, showing live data", badge.ToneError
 	}
+	return "", badge.ToneNeutral
 }
 
 // notRecordedNote states that a panel is empty because the tee never stored its
@@ -268,7 +262,7 @@ func (inst *App) replayBanner(st ReplayStatus) {
 // about the machine.
 func (inst *App) notRecordedNote(what string) {
 	for rt := range c.RichTextLabelColored(colorWarn, colorBgClear,
-		fmt.Sprintf("%s not recorded — replay shows only what the tee stored", what)) {
+		fmt.Sprintf("%s not recorded, so a replay cannot show them", what)) {
 		rt.Weak()
 	}
 }
@@ -294,6 +288,6 @@ func (inst *App) renderNoDataPanel() {
 		}
 		c.Label("Replaying — waiting for the first stored sample…").Send()
 	default:
-		c.Label("Imztop: waiting for first sample…").Send()
+		c.Label("Waiting for the first sample. It comes from the program that reads the machine; if none arrives, that program is not running.").Send()
 	}
 }

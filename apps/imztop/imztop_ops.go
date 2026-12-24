@@ -1106,7 +1106,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetProcView, Version: 1,
 		Summary: "set the process table's sort key, direction, filter and tree mode",
 		Effect:  app.OperationEffectView, Writes: []string{resProcView}, Agents: true,
-		Gesture: "a column header, the filter box, the tree button", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "a column header, the filter box, the check box beside it", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetProcViewArgs) (out appops.None, err error) {
 			by, ok := parseProcSort(in.SortBy)
 			if !ok {
@@ -1125,7 +1125,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetProcMapMetric, Version: 1,
 		Summary: "set what a Proc Map box's area encodes",
 		Effect:  app.OperationEffectView, Writes: []string{resProcMapMetric}, Agents: true,
-		Gesture: "the Proc Map area combo", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Box size choice of the Process map tab", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetProcMapMetricArgs) (out appops.None, err error) {
 			for m, name := range procMetricNames {
 				if name == in.Metric {
@@ -1140,7 +1140,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetTopologyDim, Version: 1,
 		Summary: "set what the Topology tint encodes",
 		Effect:  app.OperationEffectView, Writes: []string{resTopologyDim}, Agents: true,
-		Gesture: "the Topology tint combo", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Colour choice of the Topology tab", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetTopologyDimArgs) (out appops.None, err error) {
 			for d, name := range topoDimNames {
 				if name == in.Dim {
@@ -1155,7 +1155,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSelectInterface, Version: 1,
 		Summary: "select the network interface the Network panel shows",
 		Effect:  app.OperationEffectView, Writes: []string{resInterface}, Agents: true,
-		Gesture: "the Network interface combo", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Interface choice of the Network tab", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SelectInterfaceArgs) (out appops.None, err error) {
 			pub := inst.opsSnapshot().pub
 			if pub != nil && pub.LatestNet != nil {
@@ -1209,7 +1209,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opSetFrozen, Version: 1,
 		Summary: "freeze live data on the last sample, or let it flow again; every imztop window follows",
 		Effect:  app.OperationEffectView, Writes: []string{resLive}, Agents: true,
-		Gesture: "the Freeze / Go live button", Rebuild: app.OperationRebuildVolatile},
+		Gesture: "the Freeze / Go live button, or Freeze in the Time menu", Rebuild: app.OperationRebuildVolatile},
 		func(inst *App, _ app.OperationCall, in SetFrozenArgs) (out appops.None, err error) {
 			if err = refuseUnlessController(inst); err != nil {
 				return
@@ -1224,7 +1224,7 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 	appops.Command(s, app.OperationSpec{Name: opEnterReplay, Version: 1,
 		Summary: "open a replay of recorded history over a window; every imztop window follows",
 		Effect:  app.OperationEffectView, Writes: []string{resReplay}, Agents: true, Async: true,
-		Gesture: "the Replay button", Rebuild: app.OperationRebuildVolatile,
+		Gesture: "the Replay button, or Replay the last ten minutes in the Time menu", Rebuild: app.OperationRebuildVolatile,
 		Follows: []string{"the call stays running while the session dials the server, and settles with the host and window it opened, or fails with the reason (ADR-0358)",
 			"replay_state reports the phase meanwhile: opening, then on or failed",
 			"an agent's call needs the ClickHouse server holding boxer.facts in its grant"}},

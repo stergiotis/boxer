@@ -137,7 +137,7 @@ func synthBundle(n int64) (snap sysmsnap.BundleSnapshot) {
 		SampledAtUnixMs: now,
 		BlockDevices: []sysmsnap.BlockDevice{
 			{Name: "nvme0n1", ReadBytesPerSec: uint64(osc(8<<20, 90<<20, n, 6, 0)), WriteBytesPerSec: uint64(osc(4<<20, 50<<20, n, 9, 1)), BusyPercent: uint8(clampPct(osc(10, 70, n, 6, 0)))},
-			{Name: "nvme0n1p2", ReadBytesPerSec: uint64(osc(1<<20, 12<<20, n, 7, 2)), WriteBytesPerSec: uint64(osc(2<<20, 20<<20, n, 8, 0)), BusyPercent: uint8(clampPct(osc(5, 35, n, 7, 2)))},
+			{Name: "nvme1n1", ReadBytesPerSec: uint64(osc(1<<20, 12<<20, n, 7, 2)), WriteBytesPerSec: uint64(osc(2<<20, 20<<20, n, 8, 0)), BusyPercent: uint8(clampPct(osc(5, 35, n, 7, 2)))},
 		},
 	}
 

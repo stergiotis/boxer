@@ -3,6 +3,7 @@ package imztop
 import (
 	"embed"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
@@ -22,16 +23,20 @@ var helpFS embed.FS
 var manifest = app.Manifest{
 	Id:      "github.com/stergiotis/boxer/apps/imztop",
 	Version: "0.1.0",
-	Display: "imztop",
-	Title:   "imztop",
-	Summary: "Watch live processes with CPU and memory usage",
+	Display: "System monitor",
+	Title:   "System monitor",
+	Summary: "Find out what keeps this machine busy, and which process does it",
 	// Phosphor gauge — the system-monitor metaphor; rendered from the
 	// Phosphor icon font registered at carousel startup (ADR-0044).
 	Icon:     icons.PhGauge,
 	Topics:   []app.TopicT{app.TopicObservability},
-	Keywords: []string{"top", "htop", "process", "processes", "cpu", "memory"},
+	Keywords: []string{"imztop", "top", "htop", "process", "processes", "cpu", "memory", "disk", "network", "gpu"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturitySupported,
+	SurfaceHints: app.SurfaceHints{
+		PreferredWidth:  styletokens.SurfaceWorkspace.W,
+		PreferredHeight: styletokens.SurfaceWorkspace.H,
+	},
 	// The operations catalog (ADR-0329), in imztop_ops.go.
 	Operations: ops.Catalog(),
 	Help:       help.MustSub(helpFS, "help"),

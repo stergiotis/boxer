@@ -423,6 +423,9 @@ const (
 	dockTabProcMap  uint64 = 11
 )
 
+// resourcesShare is the part of the dock's height the resources take.
+const resourcesShare = 0.45
+
 // lazyBody gates a heavy dock-tab body through its persistent lazypane,
 // created on first use (widgets/lazypane). Call it as the first thing
 // inside the tab's for-range and return early on true: while the tab is
@@ -442,13 +445,10 @@ func (inst *App) lazyBody(dockID uint64, title string) (skip bool) {
 // (ADR-0026 Amendment 2026-05-12: the host wraps Frame in c.Window
 // using Manifest.WindowTitle/Icon).
 //
-// Layout — top bar pinned via PanelTopInside; everything else lives in
-// a single DockArea pre-split (via the new InitRoot/Split layout
-// descriptor) to mirror the historical static geometry: left column
-// stacks CPU/MEM/BATTERY/SENSORS, right column stacks DISK/NET/GPU,
-// PROC spans the bottom. Once the user drags a pane, the persistent
-// dock_state on the Rust side wins and the initial layout is no
-// longer consulted (ADR-0020 follow-on: DockArea pre-split bindings).
+// Layout: the vital figures on top, the status row at the foot, and one
+// DockArea between them with two strips over the full width: the resources
+// above, the processes below. Once the person drags a pane, the dock state
+// kept on the Rust side wins and the layout declared here is not consulted.
 func (inst *App) renderApp(snap *PublishedSnapshot, s SamplerI) {
 	// Record which sampler this frame is drawing, so a panel reached without
 	// the value threaded to it (the CPU heatmap's cursor) reads the active one
@@ -477,6 +477,9 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s SamplerI) {
 			}
 		}
 	}
+	for range c.PanelBottomInside(inst.ids.PrepareStr("imztop-status")).Resizable(false).KeepIter() {
+		inst.renderStatusRow(snap, s)
+	}
 	for range c.PanelCentralInside().KeepIter() {
 		// The availability strip is the range control (ADR-0197 §SD9), so it
 		// only exists while a session does. It lives here rather than in the
@@ -503,14 +506,12 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s SamplerI) {
 			continue
 		}
 		for dock := range c.DockArea(inst.ids.PrepareStr("imztop-dock")) {
-			// Left column groups CPU + slower-changing stats as a single
-			// 4-tab leaf with CPU active (first). Right column groups Net
-			// + I/O panels as a 3-tab leaf with Net active. PROC spans
-			// the bottom on its own leaf. Fewer leaves = more room per
-			// panel at the 1280×694 compositor-clamped viewport size.
-			cpuLeaf := dock.InitRoot(dockTabCPU, dockTabTopo, dockTabProcMap, dockTabPressure, dockTabMem, dockTabBattery, dockTabSensors)
-			_ = dock.Split(cpuLeaf, c.DockBelow, 0.55, dockTabProc) // PROC at bottom (~45%)
-			_ = dock.Split(cpuLeaf, c.DockRight, 0.27, dockTabNet, dockTabDisk, dockTabGPU)
+			// Two leaves over the full width, so neither the strip of nine
+			// resources nor the table of processes is cut at the smallest
+			// window. The processes get the larger part: a list needs rows.
+			resources := dock.InitRoot(dockTabCPU, dockTabMem, dockTabDisk, dockTabNet, dockTabGPU,
+				dockTabPressure, dockTabSensors, dockTabBattery, dockTabTopo)
+			_ = dock.Split(resources, c.DockBelow, resourcesShare, dockTabProc, dockTabProcMap)
 
 			// Tour-only: force a specific tab active so a capture can target an
 			// otherwise-hidden one. Zero in production — tab focus stays the
@@ -544,8 +545,8 @@ func (inst *App) renderApp(snap *PublishedSnapshot, s SamplerI) {
 					inst.renderTopologyPanel(snap)
 				}
 			}
-			for range dock.Tab(dockTabProcMap, "Proc Map") {
-				if inst.lazyBody(dockTabProcMap, "Proc Map") {
+			for range dock.Tab(dockTabProcMap, "Process map") {
+				if inst.lazyBody(dockTabProcMap, "Process map") {
 					continue
 				}
 				for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {

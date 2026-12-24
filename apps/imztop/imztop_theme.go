@@ -101,12 +101,11 @@ func markerColor(idx int) (cl color.Color) {
 // previous spacingRowGap / spacingSectionGap / spacingPanelGap named
 // consts were retired in favour of the named-token routes below so
 // `IMZERO2_DENSITY=tight` / `=roomy` retunes the whole app uniformly.
-func (inst *App) spaceHair() (px float32)   { px = styletokens.PaddingHair(inst.density); return }
-func (inst *App) spaceInner() (px float32)  { px = styletokens.PaddingInner(inst.density); return }
-func (inst *App) spaceTight() (px float32)  { px = styletokens.PaddingTight(inst.density); return }
-func (inst *App) spaceInline() (px float32) { px = styletokens.GapInline(inst.density); return }
-func (inst *App) spaceItems() (px float32)  { px = styletokens.GapItems(inst.density); return }
-func (inst *App) spaceOuter() (px float32)  { px = styletokens.PaddingOuter(inst.density); return }
+func (inst *App) spaceHair() (px float32)  { px = styletokens.PaddingHair(inst.density); return }
+func (inst *App) spaceInner() (px float32) { px = styletokens.PaddingInner(inst.density); return }
+func (inst *App) spaceTight() (px float32) { px = styletokens.PaddingTight(inst.density); return }
+func (inst *App) spaceItems() (px float32) { px = styletokens.GapItems(inst.density); return }
+func (inst *App) spaceOuter() (px float32) { px = styletokens.PaddingOuter(inst.density); return }
 
 // thresholdColor maps a 0..100 percentage to a named colour: good
 // below 60, warn 60..80, hot above 80. Returned colour is suitable

@@ -35,11 +35,11 @@ var procMetrics = []procMetricE{procMetricRSS, procMetricCPU, procMetricIO}
 func procMetricLabel(m procMetricE) string {
 	switch m {
 	case procMetricCPU:
-		return "CPU%"
+		return "CPU"
 	case procMetricIO:
-		return "I/O"
+		return "Disk I/O"
 	}
-	return "RSS"
+	return "Memory"
 }
 
 // procIORate is a process's combined read+write storage rate, zero when

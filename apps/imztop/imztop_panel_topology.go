@@ -65,15 +65,17 @@ func topoDimLabel(d topoDimE) string {
 // to mean magnitude (the load/frequency tint), so colour never competes with
 // hierarchy. grayC runs white→black over t∈[0,1]; we walk a mid-dark sub-range
 // so outer containers stay subdued on the dark theme and grow lighter as the
-// hierarchy nests inward toward the coloured PU cells.
+// hierarchy nests inward toward the coloured PU cells; under the light theme
+// it walks the light end, from the ground inward.
 func topoDepthPalette() (p []uint32) {
-	const (
-		n             = 8
-		tDark, tLight = 0.85, 0.32 // grayC t at the outer (dark) / inner (light) ends
-	)
+	const n = 8
+	outer, inner := 0.85, 0.32 // grayC t at the outer / inner ends
+	if styletokens.ActiveTheme() == styletokens.ThemeFresh {
+		outer, inner = 0.08, 0.45
+	}
 	p = make([]uint32, n)
 	for i := range n {
-		t := tDark + (tLight-tDark)*float64(i)/float64(n-1)
+		t := outer + (inner-outer)*float64(i)/float64(n-1)
 		rgba := styletokens.Sequential(styletokens.SequentialGrayC, float32(t))
 		p[i] = uint32(rgba.R)<<24 | uint32(rgba.G)<<16 | uint32(rgba.B)<<8 | uint32(rgba.A)
 	}
@@ -135,8 +137,6 @@ func (inst *App) initTopology(topo *sysmsnap.Topology) {
 // depth, the selected live dimension as a sequential gradient, a colorscale
 // legend, and a hover-detail readout. See ADR-0020 (Update).
 func (inst *App) renderTopologyPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("CPU Topology")
-
 	// Build the treemap once, from the first snapshot that carries the static
 	// topology (it rides the metric plane now — ADR-0090 SD6). Until one
 	// arrives, or if the scraper could not read it, show a waiting message.
@@ -144,7 +144,7 @@ func (inst *App) renderTopologyPanel(snap *PublishedSnapshot) {
 		inst.initTopology(snap.Topology)
 	}
 	if inst.topoTreemap == nil {
-		c.Label("CPU topology unavailable (none on the metric plane yet).").Send()
+		c.Label("The layout of the CPU has not arrived. It is sent once, by the program that reads the machine.").Send()
 		return
 	}
 
@@ -163,25 +163,25 @@ func (inst *App) renderTopologyPanel(snap *PublishedSnapshot) {
 	inst.topoScaleMax = inst.scaleMaxFor(inst.topoDim)
 
 	// Tint-dimension switch (% ↔ frequency).
-	for range c.ComboBox(
-		inst.ids.PrepareStr("topo-dim-cb"),
-		c.WidgetText().Text("tint").Keep(),
-		c.WidgetText().Text(topoDimLabel(inst.topoDim)).Keep(),
-	).KeepIter() {
-		for i, d := range topoDims {
-			sel := d == inst.topoDim
-			if c.Button(inst.ids.PrepareSeq(uint64(0x300+i)), c.Atoms().Text(topoDimLabel(d)).Keep()).
-				Selected(sel).
-				FrameWhenInactive(!sel).
-				Frame(true).
-				SendResp().HasPrimaryClicked() {
-				gestureOr(inst, opSetTopologyDim, SetTopologyDimArgs{Dim: topoDimNames[d]}, func() { inst.topoDim = d })
+	for range c.Horizontal().KeepIter() {
+		c.Label("Colour").Send()
+		for range c.ComboBox(
+			inst.ids.PrepareStr("topo-dim-cb"),
+			c.WidgetText().Text("").Keep(),
+			c.WidgetText().Text(topoDimLabel(inst.topoDim)).Keep(),
+		).KeepIter() {
+			for i, d := range topoDims {
+				sel := d == inst.topoDim
+				if c.Button(inst.ids.PrepareSeq(uint64(0x300+i)), c.Atoms().Text(topoDimLabel(d)).Keep()).
+					Selected(sel).
+					FrameWhenInactive(!sel).
+					Frame(true).
+					SendResp().HasPrimaryClicked() {
+					gestureOr(inst, opSetTopologyDim, SetTopologyDimArgs{Dim: topoDimNames[d]}, func() { inst.topoDim = d })
+				}
 			}
 		}
-	}
-
-	for range c.Horizontal().KeepIter() {
-		c.Label("Boxes nest package → cache → core → thread · drag a box to drill in · hover for details").Send()
+		c.Label("Boxes nest package, cache, core and thread. Drag a box to look inside it.").Send()
 	}
 	c.AddSpace(inst.spaceInner())
 
@@ -291,7 +291,9 @@ func (inst *App) ensureTopoScale() {
 func (inst *App) renderTopoHoverDetail(snap *PublishedSnapshot) {
 	n := inst.topoEvents.Hovered
 	if n == nil {
-		c.Label("Hover a box for details.").Send()
+		for rt := range c.RichTextLabel("Point at a box to read what it is") {
+			rt.Small().Weak()
+		}
 		return
 	}
 	obj := inst.topoNodeObj[n]
