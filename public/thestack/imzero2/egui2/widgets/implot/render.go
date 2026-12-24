@@ -5,6 +5,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/resample"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/legend"
@@ -131,7 +132,26 @@ func (p *Plot) End() {
 		// would stack where it had turned.
 		areaX, areaY, areaW, areaH = p.layoutFrame(st.xBand.lanes, min(st.xBand.lanes, p.maxBandLanes()))
 	}
-	tr := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
+	// Equal physical aspect ratio (SetupEqualAspect): converge on 1:1 data
+	// units per pixel against the resolved plot-area dimensions, re-locating
+	// ticks when ranges adjust so grid lines and tick labels stay exact.
+	if p.equalAspect && st.x.scale == ScaleLinear && st.y.scale == ScaleLinear {
+		adjusted := false
+		for range 3 {
+			if !p.applyEqualAspect(areaW, areaH) {
+				break
+			}
+			adjusted = true
+			areaX, areaY, areaW, areaH = p.layoutFrame(1, p.maxBandLanes())
+			if st.xBand.lanes > 1 {
+				areaX, areaY, areaW, areaH = p.layoutFrame(st.xBand.lanes, min(st.xBand.lanes, p.maxBandLanes()))
+			}
+		}
+		if adjusted {
+			st.writeLinks()
+		}
+	}
+	tr := newAxisTransform(&st.x, &st.y, areaX, areaY, areaW, areaH)
 	p.placeLegendInside(tr, areaX, areaY, areaW, areaH)
 
 	// --- Chrome: area fill, grid, tick marks + labels, axis labels, title.
@@ -320,6 +340,50 @@ func (p *Plot) End() {
 	p.emitContextMenu()
 }
 
+// applyEqualAspect widens the axis with the larger pixels-per-unit scale
+// symmetrically about its center (respecting AxisFlagsNoZoom) so both linear
+// axes share an identical physical data-unit-per-pixel ratio.
+func (p *Plot) applyEqualAspect(areaW, areaH float32) (changed bool) {
+	if !(areaW > 0) || !(areaH > 0) {
+		return false
+	}
+	st := p.st
+	dx, dy := st.x.rng.Size(), st.y.rng.Size()
+	if !(dx > 0) || !(dy > 0) {
+		return false
+	}
+	sx := float64(areaW) / dx
+	sy := float64(areaH) / dy
+	if math.Abs(sx-sy) <= 1e-6*max(sx, sy) {
+		return false
+	}
+	locks := locksOf(&st.x, &st.y)
+	if locks.noZoomX && locks.noZoomY {
+		return false
+	}
+	widenX := func(targetScale float64) {
+		newDx := float64(areaW) / targetScale
+		cx := (st.x.rng.Min + st.x.rng.Max) / 2
+		st.x.rng = Range{cx - newDx/2, cx + newDx/2}.sanitize()
+	}
+	widenY := func(targetScale float64) {
+		newDy := float64(areaH) / targetScale
+		cy := (st.y.rng.Min + st.y.rng.Max) / 2
+		st.y.rng = Range{cy - newDy/2, cy + newDy/2}.sanitize()
+	}
+	switch {
+	case locks.noZoomX:
+		widenY(sx)
+	case locks.noZoomY:
+		widenX(sy)
+	case sx > sy:
+		widenX(sy)
+	default:
+		widenY(sx)
+	}
+	return true
+}
+
 // layoutFrame resolves the plot area, this frame's ticks and both label
 // bands. lanes is the x band depth to reserve in the bottom gutter; maxLanes
 // the depth the band may use.
@@ -353,7 +417,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	}
 
 	if len(p.yCustomTicks) > 0 {
-		st.y.ticks, st.y.time, st.y.log = axisTicks{}, axisTime{}, axisLog{}
+		st.y.ticks, st.y.time, st.y.log, st.y.symlog = axisTicks{}, axisTime{}, axisLog{}, axisSymLog{}
 		st.ticksY = filterTicksInRange(st.y.rng, p.yCustomTicks, st.ticksY)
 	} else {
 		st.ticksY = st.y.locateTicksScaled(tickOpts{sizePx: areaH, pxPerMajor: tickPxPerMajorY}, st.ticksY)
@@ -373,7 +437,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 		// label centred on the first or last tick sits inside it: an axis
 		// whose labels already fit must come out of this pass untouched.
 		slack := float32(tickLabelLaneH) / 2
-		trY := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, 0, areaY, 1, areaH)
+		trY := newAxisTransform(&st.x, &st.y, 0, areaY, 1, areaH)
 		cand := st.yBand.begin(countMajor(st.ticksY))
 		for i, m := 0, 0; i < len(st.ticksY); i++ {
 			if !st.ticksY[i].major {
@@ -407,7 +471,7 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 
 	switch {
 	case len(p.xCustomTicks) > 0:
-		st.x.ticks, st.x.time, st.x.log = axisTicks{}, axisTime{}, axisLog{}
+		st.x.ticks, st.x.time, st.x.log, st.x.symlog = axisTicks{}, axisTime{}, axisLog{}, axisSymLog{}
 		st.ticksX = filterTicksInRange(st.x.rng, p.xCustomTicks, st.ticksX)
 	case st.x.flags&AxisFlagsNoTickLabels != 0:
 		st.ticksX = st.x.locateTicksScaled(tickOpts{sizePx: areaW, pxPerMajor: tickPxPerMajorX}, st.ticksX)
@@ -421,13 +485,13 @@ func (p *Plot) layoutFrame(lanes, maxLanes int) (areaX, areaY, areaW, areaH floa
 	}
 	st.xContext = st.xContext[:0]
 	if contextRow {
-		trX := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
+		trX := newAxisTransform(&st.x, &st.y, areaX, areaY, areaW, areaH)
 		st.xContext = st.x.time.placeContext(st.ticksX, trX.pxX, 1, p.w-1, st.xContext)
 	}
 	if st.x.flags&AxisFlagsNoTickLabels != 0 {
 		st.xBand.begin(0)
 	} else {
-		trX := newTransform(st.x.rng, st.y.rng, st.x.scale, st.y.scale, areaX, areaY, areaW, areaH)
+		trX := newAxisTransform(&st.x, &st.y, areaX, areaY, areaW, areaH)
 		cand := st.xBand.begin(countMajor(st.ticksX))
 		for i, m := 0, 0; i < len(st.ticksX); i++ {
 			if !st.ticksX[i].major {
@@ -548,6 +612,8 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 	switch s.kind {
 	case kindHeatmap:
 		p.emitHeatmap(s, tr)
+	case kindDensity:
+		p.emitDensity(s, tr, areaX, areaY, areaW, areaH)
 	case kindLine:
 		p.emitLineWeighted(s, tr, colHex, weight)
 	case kindScatter:
@@ -555,7 +621,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		st.scratchX = st.scratchX[:0]
 		st.scratchY = st.scratchY[:0]
 		for i := range n {
-			if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+			if !tr.validPoint(s.xs[i], s.ys[i]) {
 				continue
 			}
 			st.scratchX = append(st.scratchX, tr.pxX(s.xs[i]))
@@ -576,20 +642,26 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		// alternatives).
 		n := min(len(s.xs), len(s.ys))
 		fill := (colHex &^ 0xff) | 0x55
-		yr := tr.pxY(s.yref)
-		for i := 1; i < n; i++ {
-			if math.IsNaN(s.xs[i-1]) || math.IsNaN(s.ys[i-1]) || math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
-				continue
-			}
-			qx := []float32{tr.pxX(s.xs[i-1]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i-1])}
-			qy := []float32{tr.pxY(s.ys[i-1]), tr.pxY(s.ys[i]), yr, yr}
-			if quadHasArea(qx, qy) {
-				c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
+		yref := s.yref
+		if tr.logY && yref <= 0 {
+			yref = tr.yMin
+		}
+		if tr.validY(yref) {
+			yr := tr.pxY(yref)
+			for i := 1; i < n; i++ {
+				if !tr.validPoint(s.xs[i-1], s.ys[i-1]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+					continue
+				}
+				qx := []float32{tr.pxX(s.xs[i-1]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i-1])}
+				qy := []float32{tr.pxY(s.ys[i-1]), tr.pxY(s.ys[i]), yr, yr}
+				if quadHasArea(qx, qy) {
+					c.PaintPolygonFilled(qx, qy, color.Hex(fill)).Send()
+				}
 			}
 		}
 		p.emitLineWeighted(s, tr, colHex, weight)
 	case kindStairs:
-		// Step-after: 2n-1 vertices per NaN-free run, one polyline each.
+		// Step-after: 2n-1 vertices per valid run, one polyline each.
 		n := min(len(s.xs), len(s.ys))
 		st.scratchX = st.scratchX[:0]
 		st.scratchY = st.scratchY[:0]
@@ -601,7 +673,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 			st.scratchY = st.scratchY[:0]
 		}
 		for i := range n {
-			if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+			if !tr.validPoint(s.xs[i], s.ys[i]) {
 				flush()
 				continue
 			}
@@ -616,11 +688,18 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		flush()
 	case kindStems:
 		n := min(len(s.xs), len(s.ys))
-		yr := tr.pxY(s.yref)
+		yref := s.yref
+		if tr.logY && yref <= 0 {
+			yref = tr.yMin
+		}
+		if !tr.validY(yref) {
+			return
+		}
+		yr := tr.pxY(yref)
 		st.scratchX = st.scratchX[:0]
 		st.scratchY = st.scratchY[:0]
 		for i := range n {
-			if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+			if !tr.validPoint(s.xs[i], s.ys[i]) {
 				continue
 			}
 			px, py := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
@@ -631,7 +710,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		c.PaintMarkers(st.scratchX, st.scratchY, uint8(MarkerCircle), 3.0, color.Hex(colHex), weight).Send()
 	case kindInfV:
 		for _, x := range s.xs {
-			if math.IsNaN(x) {
+			if !tr.validX(x) {
 				continue
 			}
 			px := tr.pxX(x)
@@ -639,7 +718,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		}
 	case kindInfH:
 		for _, y := range s.ys {
-			if math.IsNaN(y) {
+			if !tr.validY(y) {
 				continue
 			}
 			py := tr.pxY(y)
@@ -655,12 +734,20 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		}
 		n := min(len(s.xs), len(s.ys), len(s.neg), len(s.pos))
 		for i := range n {
-			if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) {
+			if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+				continue
+			}
+			lo := s.ys[i] - s.neg[i]
+			hi := s.ys[i] + s.pos[i]
+			if tr.logY && lo <= 0 {
+				lo = tr.yMin
+			}
+			if !tr.validY(lo) || !tr.validY(hi) {
 				continue
 			}
 			px := tr.pxX(s.xs[i])
-			py0 := tr.pxY(s.ys[i] - s.neg[i])
-			py1 := tr.pxY(s.ys[i] + s.pos[i])
+			py0 := tr.pxY(lo)
+			py1 := tr.pxY(hi)
 			c.PaintLine(px, py0, px, py1, color.Hex(ec), weight).Send()
 			c.PaintLine(px-errCapPx, py0, px+errCapPx, py0, color.Hex(ec), weight).Send()
 			c.PaintLine(px-errCapPx, py1, px+errCapPx, py1, color.Hex(ec), weight).Send()
@@ -672,12 +759,20 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		}
 		n := min(len(s.xs), len(s.ys), len(s.neg), len(s.pos))
 		for i := range n {
-			if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) {
+			if whiskerMissing(s.xs[i], s.ys[i], s.neg[i], s.pos[i]) || !tr.validPoint(s.xs[i], s.ys[i]) {
+				continue
+			}
+			lo := s.xs[i] - s.neg[i]
+			hi := s.xs[i] + s.pos[i]
+			if tr.logX && lo <= 0 {
+				lo = tr.xMin
+			}
+			if !tr.validX(lo) || !tr.validX(hi) {
 				continue
 			}
 			py := tr.pxY(s.ys[i])
-			px0 := tr.pxX(s.xs[i] - s.neg[i])
-			px1 := tr.pxX(s.xs[i] + s.pos[i])
+			px0 := tr.pxX(lo)
+			px1 := tr.pxX(hi)
 			c.PaintLine(px0, py, px1, py, color.Hex(ec), weight).Send()
 			c.PaintLine(px0, py-errCapPx, px0, py+errCapPx, color.Hex(ec), weight).Send()
 			c.PaintLine(px1, py-errCapPx, px1, py+errCapPx, color.Hex(ec), weight).Send()
@@ -693,8 +788,8 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		}
 		n := min(len(s.xs), len(s.ys), len(s.ys2))
 		for i := 1; i < n; i++ {
-			if math.IsNaN(s.xs[i-1]) || math.IsNaN(s.ys[i-1]) || math.IsNaN(s.ys2[i-1]) ||
-				math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) || math.IsNaN(s.ys2[i]) {
+			if !tr.validPoint(s.xs[i-1], s.ys[i-1]) || !tr.validY(s.ys2[i-1]) ||
+				!tr.validPoint(s.xs[i], s.ys[i]) || !tr.validY(s.ys2[i]) {
 				continue
 			}
 			qx := []float32{tr.pxX(s.xs[i-1]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i]), tr.pxX(s.xs[i-1])}
@@ -710,12 +805,19 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		base := areaY + areaH - 1 - p.digitalOffset
 		chanMax := float32(digitalBitH)
 		digitalRuns(s.xs, s.ys, func(x0, x1, v float64) {
+			if !tr.validX(x0) || !tr.validX(x1) {
+				return
+			}
 			h := float32(1.5)
 			if v > 0 {
 				h = digitalBitH * float32(v)
 			}
 			chanMax = max(chanMax, h)
-			c.PaintRectFilled(tr.pxX(x0), base-h, tr.pxX(x1), base, 0, color.Hex(colHex)).Send()
+			px0, px1 := tr.pxX(x0), tr.pxX(x1)
+			if px1 < px0 {
+				px0, px1 = px1, px0
+			}
+			c.PaintRectFilled(px0, base-h, px1, base, 0, color.Hex(colHex)).Send()
 		})
 		p.digitalOffset += chanMax + digitalBitGap
 	case kindPieSlice:
@@ -766,7 +868,7 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 // rectangles, one per drawable bar: the bar spans its position ± width/2 on
 // the position axis and the reference value (yref) to its value on the
 // value axis — x and y for vertical bars, y and x for horizontal ones. A
-// NaN position or value drops the bar. A series with refs takes bar i's
+// non-finite position or value drops the bar. A series with refs takes bar i's
 // base from refs[i] instead (a stacked layer). Each rectangle is ordered min/max in
 // pixels, so a bar whose value lies on the far side of the reference draws
 // toward lower values.
@@ -780,15 +882,30 @@ func barRects(s *seriesFrame, tr transform, colHex uint32) (minXs, minYs, maxXs,
 	half := s.width / 2
 	horizontal := s.kind == kindBarsH
 	for i := range n {
-		if math.IsNaN(s.xs[i]) || math.IsNaN(s.ys[i]) {
+		if !tr.validPoint(s.xs[i], s.ys[i]) {
 			continue
 		}
 		ref := s.yref
 		if s.refs != nil {
-			if i >= len(s.refs) || math.IsNaN(s.refs[i]) {
+			if i >= len(s.refs) || !isFinite(s.refs[i]) {
 				continue
 			}
 			ref = s.refs[i]
+		}
+		if horizontal {
+			if tr.logX && ref <= 0 {
+				ref = tr.xMin
+			}
+			if !tr.validX(ref) {
+				continue
+			}
+		} else {
+			if tr.logY && ref <= 0 {
+				ref = tr.yMin
+			}
+			if !tr.validY(ref) {
+				continue
+			}
 		}
 		var x0, x1, y0, y1 float32
 		if horizontal {
@@ -915,11 +1032,50 @@ func (p *Plot) emitLegend(leg []int, lx, ly float32, interactive bool) {
 	}
 }
 
+// resampledLine returns the (xs, ys) pair to project for s, applying
+// peak-preserving M4 resampling into plotState's scratch buffers when enabled
+// and above the 4*widthPx threshold. Scratch buffers are updated only when
+// M4 actually resampled, so a pass-through return (e.g. non-monotonic
+// parametric curve) can never alias a caller's input slice into retained scratch.
+func (p *Plot) resampledLine(s *seriesFrame, tr transform, rx Range) (xs []float64, ys []float64) {
+	st := p.st
+	xs, ys = s.xs, s.ys
+	n := min(len(xs), len(ys))
+	xs, ys = xs[:n], ys[:n]
+	widthPx := int(math.Ceil(tr.plotW))
+	if p.resampleMode == ResampleModeOff || widthPx < 1 || n <= 4*widthPx {
+		return xs, ys
+	}
+	var fwdX func(float64) float64
+	if tr.logX {
+		fwdX = log10Strict
+	} else if tr.fwdX != nil {
+		fwdX = tr.fwdX
+	}
+	outX, outY, stats := resample.M4(xs, ys, resample.M4Options{
+		ViewMin:   rx.Min,
+		ViewMax:   rx.Max,
+		WidthPx:   widthPx,
+		FwdX:      fwdX,
+		MinPoints: 4 * widthPx,
+	}, st.resampleX, st.resampleY)
+	if stats.Resampled {
+		st.resampleX, st.resampleY = outX, outY
+	}
+	return outX, outY
+}
+
 // emitLineWeighted projects one series through the transform and emits one
-// polyline per NaN-free run at the given stroke weight.
+// polyline per valid (finite and log-domain) run at the given stroke weight.
+// When SetupLineResampling is ResampleModeAuto (default) or ResampleModeM4 and a
+// monotonic series exceeds 4 samples per plot pixel, peak-preserving M4
+// resampling reduces vertex count to <= 4 per pixel without dropping any
+// local extreme or interior gap.
 func (p *Plot) emitLineWeighted(s *seriesFrame, tr transform, colHex uint32, weight float32) {
 	st := p.st
-	n := min(len(s.xs), len(s.ys))
+	rx := sanitizeScaled(st.x.rng, st.x.scale)
+	xs, ys := p.resampledLine(s, tr, rx)
+	n := min(len(xs), len(ys))
 	st.scratchX = st.scratchX[:0]
 	st.scratchY = st.scratchY[:0]
 	flush := func() {
@@ -933,8 +1089,8 @@ func (p *Plot) emitLineWeighted(s *seriesFrame, tr transform, colHex uint32, wei
 		st.scratchY = st.scratchY[:0]
 	}
 	for i := range n {
-		x, y := s.xs[i], s.ys[i]
-		if math.IsNaN(x) || math.IsNaN(y) {
+		x, y := xs[i], ys[i]
+		if !tr.validPoint(x, y) {
 			flush()
 			continue
 		}

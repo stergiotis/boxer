@@ -88,8 +88,12 @@ func (ax *axisState) valueForm(ticks []tick, sig int) finddivisions.Notation {
 	if ax.scale == ScaleLog10 && ax.log.layout.LogStep.Linear > 0 {
 		return ax.log.layout.Notation
 	}
+	if ax.scale == ScaleSymLog && ax.symlog.layout.SymLogStep.Linear > 0 {
+		return ax.symlog.layout.Notation
+	}
 	if ax.scale != ScaleLinear {
-		return ax.standalone(ax.rng.sanitize().Max, sig)
+		rng := ax.rng.sanitize()
+		return ax.standalone(max(math.Abs(rng.Min), math.Abs(rng.Max)), sig)
 	}
 	if len(ax.ticks.layout.TickValues) > 0 {
 		return ax.ticks.layout.Notation
@@ -120,7 +124,7 @@ func (ax *axisState) valueForm(ticks []tick, sig int) finddivisions.Notation {
 // takes the unit of its own magnitude.
 func (ax *axisState) valueText(ticks []tick, v float64, sig int) string {
 	form := ax.valueForm(ticks, sig)
-	if form.Kind == finddivisions.NotationKindFunc && ax.scale == ScaleLog10 {
+	if form.Kind == finddivisions.NotationKindFunc && (ax.scale == ScaleLog10 || ax.scale == ScaleSymLog) {
 		// A function pads its decimals, so it is asked for fewer digits.
 		return ax.standalone(v, min(sig, 4)).Text(v)
 	}

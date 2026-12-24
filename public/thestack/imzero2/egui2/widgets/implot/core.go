@@ -82,6 +82,24 @@ const (
 	// no gesture changes it — upstream's ImPlotAxisFlags_Lock, which locks
 	// both ends together.
 	AxisFlagsLock = AxisFlagsNoPan | AxisFlagsNoZoom
+	// AxisFlagsInvert reverses the axis direction: larger values run left on X
+	// or downward on Y (standard depth, oceanography, and image coordinates).
+	AxisFlagsInvert AxisFlags = 1 << 6
+)
+
+// ResampleModeE controls render-time peak-preserving line resampling in
+// [Plot.Line] via [Plot.SetupLineResampling].
+type ResampleModeE uint8
+
+const (
+	// ResampleModeAuto applies peak-preserving M4 resampling automatically when a
+	// monotonic line series exceeds 4 samples per horizontal plot pixel.
+	// Non-monotonic parametric curves pass through untouched.
+	ResampleModeAuto ResampleModeE = iota
+	// ResampleModeOff disables render-time resampling and emits every vertex.
+	ResampleModeOff
+	// ResampleModeM4 enables M4 resampling (identical to ResampleModeAuto when dense).
+	ResampleModeM4
 )
 
 // Cond controls when SetupAxisLimits applies, mirroring ImPlot's ImPlotCond.
@@ -113,15 +131,17 @@ const (
 	// default) unless SetupAxisTimeZone names another zone.
 	ScaleTime
 	ScaleLog10
-	// ScaleSymLog is ImPlot's asinh-based symmetric log: linear near
-	// zero, logarithmic in both tails.
+	// ScaleSymLog is smooth asinh-based symmetric log: linear near zero
+	// (configured by SetupAxisSymLog, default linthresh = 2), logarithmic in
+	// both tails.
 	ScaleSymLog
 )
 
 // scaleFwd / scaleInv are the plot-value ↔ transformed-space maps; nil
 // means identity (linear and time). Log10 guards non-positive input the
-// way ImPlot's TransformForward_Log10 does.
-func scaleFwd(s ScaleE) func(float64) float64 {
+// way ImPlot's TransformForward_Log10 does for direct pxX/pxY calls; item
+// renderers additionally break/skip non-positive coordinates via validX/validY.
+func scaleFwd(s ScaleE, linthresh float64) func(float64) float64 {
 	switch s {
 	case ScaleLog10:
 		return func(v float64) float64 {
@@ -131,17 +151,25 @@ func scaleFwd(s ScaleE) func(float64) float64 {
 			return math.Log10(v)
 		}
 	case ScaleSymLog:
-		return func(v float64) float64 { return 2 * math.Asinh(v/2) }
+		c := linthresh
+		if !(c > 0) || math.IsInf(c, 0) || math.IsNaN(c) {
+			c = defaultSymLogLinThresh
+		}
+		return func(v float64) float64 { return finddivisions.SymLogForward(v, c) }
 	}
 	return nil
 }
 
-func scaleInv(s ScaleE) func(float64) float64 {
+func scaleInv(s ScaleE, linthresh float64) func(float64) float64 {
 	switch s {
 	case ScaleLog10:
 		return func(t float64) float64 { return math.Pow(10, t) }
 	case ScaleSymLog:
-		return func(t float64) float64 { return 2 * math.Sinh(t/2) }
+		c := linthresh
+		if !(c > 0) || math.IsInf(c, 0) || math.IsNaN(c) {
+			c = defaultSymLogLinThresh
+		}
+		return func(t float64) float64 { return finddivisions.SymLogInverse(t, c) }
 	}
 	return nil
 }
@@ -280,14 +308,15 @@ func filterTicksInRange(rng Range, src []tick, dst []tick) []tick {
 	return dst
 }
 
-// locateTicksScaled locates the axis's ticks on its scale. SymLog uses the
-// linear locator on raw values — an approximation recorded in the package
-// doc; Time has the calendar ladder of package timeticks (timeaxis.go), and
-// Log10 the decades of package finddivisions (logaxis.go).
+// locateTicksScaled locates the axis's ticks on its scale: linear ticks for
+// ScaleLinear, calendar boundaries for ScaleTime, decade ticks for ScaleLog10,
+// and symmetric-log ticks for ScaleSymLog.
 func (inst *axisState) locateTicksScaled(opts tickOpts, dst []tick) []tick {
 	switch inst.scale {
 	case ScaleLog10:
 		return inst.log.locateTicks(inst.rng, opts, inst.notator, dst)
+	case ScaleSymLog:
+		return inst.symlog.locateTicks(inst.rng, inst.effectiveSymLogLinThresh(), opts, inst.notator, dst)
 	case ScaleTime:
 		return inst.time.locateTicks(inst.rng, opts, inst.loc, dst)
 	}
@@ -296,25 +325,45 @@ func (inst *axisState) locateTicksScaled(opts tickOpts, dst []tick) []tick {
 
 // transform maps plot space to canvas-relative pixels through the axis
 // scales: value → transformed space (fwd) → affine → pixels. Built once
-// per frame; float64 until the final cast (SD4). y is inverted:
-// plot-space up is pixel-space down. Nil fwd/inv means identity.
+// per frame; float64 until the final cast (SD4). y is inverted by default
+// (plot-space up is pixel-space down) unless invertY is set; x increases
+// right by default unless invertX is set. Nil fwd/inv means identity.
 type transform struct {
-	fwdX, invX   func(float64) float64
-	fwdY, invY   func(float64) float64
-	txmin, tymin float64 // transformed-space minimums
-	sx, sy       float64 // px per transformed unit
-	px0, py0     float64 // plot-area origin (canvas px)
-	plotW, plotH float64 // plot-area size (canvas px)
+	fwdX, invX       func(float64) float64
+	fwdY, invY       func(float64) float64
+	txmin, tymin     float64 // transformed-space minimums
+	xMin, yMin       float64 // plot-space sanitized minimums
+	sx, sy           float64 // px per transformed unit
+	px0, py0         float64 // plot-area origin (canvas px)
+	plotW, plotH     float64 // plot-area size (canvas px)
+	invertX, invertY bool
+	logX, logY       bool
 }
 
 func newTransform(xr, yr Range, xs, ys ScaleE, areaX, areaY, areaW, areaH float32) transform {
-	xr = sanitizeScaled(xr, xs)
-	yr = sanitizeScaled(yr, ys)
+	x := axisState{rng: xr, scale: xs, symLogLinThresh: defaultSymLogLinThresh}
+	y := axisState{rng: yr, scale: ys, symLogLinThresh: defaultSymLogLinThresh}
+	return newAxisTransform(&x, &y, areaX, areaY, areaW, areaH)
+}
+
+func newAxisTransform(x, y *axisState, areaX, areaY, areaW, areaH float32) transform {
+	xr := sanitizeScaled(x.rng, x.scale)
+	yr := sanitizeScaled(y.rng, y.scale)
 	t := transform{
-		fwdX: scaleFwd(xs), invX: scaleInv(xs),
-		fwdY: scaleFwd(ys), invY: scaleInv(ys),
-		px0: float64(areaX), py0: float64(areaY),
-		plotW: float64(areaW), plotH: float64(areaH),
+		fwdX:    scaleFwd(x.scale, x.effectiveSymLogLinThresh()),
+		invX:    scaleInv(x.scale, x.effectiveSymLogLinThresh()),
+		fwdY:    scaleFwd(y.scale, y.effectiveSymLogLinThresh()),
+		invY:    scaleInv(y.scale, y.effectiveSymLogLinThresh()),
+		xMin:    xr.Min,
+		yMin:    yr.Min,
+		px0:     float64(areaX),
+		py0:     float64(areaY),
+		plotW:   float64(areaW),
+		plotH:   float64(areaH),
+		invertX: x.flags&AxisFlagsInvert != 0,
+		invertY: y.flags&AxisFlagsInvert != 0,
+		logX:    x.scale == ScaleLog10,
+		logY:    y.scale == ScaleLog10,
 	}
 	tx0, tx1 := apply(t.fwdX, xr.Min), apply(t.fwdX, xr.Max)
 	ty0, ty1 := apply(t.fwdY, yr.Min), apply(t.fwdY, yr.Max)
@@ -332,23 +381,49 @@ func apply(f func(float64) float64, v float64) float64 {
 }
 
 func (t transform) pxX(v float64) float32 {
-	return float32(t.px0 + (apply(t.fwdX, v)-t.txmin)*t.sx)
+	off := (apply(t.fwdX, v) - t.txmin) * t.sx
+	if t.invertX {
+		return float32(t.px0 + t.plotW - off)
+	}
+	return float32(t.px0 + off)
 }
 
 func (t transform) pxY(v float64) float32 {
-	return float32(t.py0 + t.plotH - (apply(t.fwdY, v)-t.tymin)*t.sy)
+	off := (apply(t.fwdY, v) - t.tymin) * t.sy
+	if t.invertY {
+		return float32(t.py0 + off)
+	}
+	return float32(t.py0 + t.plotH - off)
 }
 
 // plotX / plotY invert the transform (canvas px → plot space), used by
 // interactions: pan deltas, zoom anchors, box-zoom corners, hover
 // readout. Because they run through the scale's inverse, pixel-space
-// gesture math stays correct on any monotone scale.
+// gesture math stays correct on any monotone scale, normal or inverted.
 func (t transform) plotX(px float32) float64 {
+	if t.invertX {
+		return apply(t.invX, t.txmin+(t.px0+t.plotW-float64(px))/t.sx)
+	}
 	return apply(t.invX, t.txmin+(float64(px)-t.px0)/t.sx)
 }
 
 func (t transform) plotY(px float32) float64 {
+	if t.invertY {
+		return apply(t.invY, t.tymin+(float64(px)-t.py0)/t.sy)
+	}
 	return apply(t.invY, t.tymin+(t.py0+t.plotH-float64(px))/t.sy)
+}
+
+func (t transform) validX(v float64) bool {
+	return isFinite(v) && (!t.logX || v > 0)
+}
+
+func (t transform) validY(v float64) bool {
+	return isFinite(v) && (!t.logY || v > 0)
+}
+
+func (t transform) validPoint(x, y float64) bool {
+	return t.validX(x) && t.validY(y)
 }
 
 func (t transform) valid() bool {

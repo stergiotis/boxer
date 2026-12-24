@@ -143,7 +143,7 @@ func nearestSample(xs []float64, ys []float64, x float64, stepAfter bool) int {
 	n := min(len(xs), len(ys))
 	for i := range n {
 		xi := xs[i]
-		if math.IsNaN(xi) || math.IsNaN(ys[i]) {
+		if !isFinite(xi) || !isFinite(ys[i]) {
 			continue
 		}
 		var d float64

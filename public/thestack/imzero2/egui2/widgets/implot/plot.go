@@ -39,14 +39,18 @@ type axisState struct {
 	scale    ScaleE
 	// loc is a ScaleTime axis's zone (SetupAxisTimeZone); nil is UTC.
 	loc *time.Location
+	// symLogLinThresh is a ScaleSymLog axis's linear-core half-width
+	// (SetupAxisSymLog); non-positive defaults to defaultSymLogLinThresh (2).
+	symLogLinThresh float64
 	// notator writes the axis's numbers (SetupAxisNotation); nil is
 	// UnitsCount.
 	notator finddivisions.NotatorI
 	// ticks is the linear locator's memory of the axis.
 	ticks axisTicks
-	// time is the same for the time locator, log for the log one.
-	time axisTime
-	log  axisLog
+	// time, log, and symlog retain the non-linear locators' memory.
+	time   axisTime
+	log    axisLog
+	symlog axisSymLog
 	// touched: a gesture moved this axis; AxisFlagsFollow stops
 	// refitting until the next explicit fit clears it.
 	touched bool
@@ -61,6 +65,13 @@ type axisState struct {
 	// range is clamped inside [consMin, consMax] after gestures and fits.
 	consMin, consMax float64
 	consOk           bool
+}
+
+func (ax *axisState) effectiveSymLogLinThresh() float64 {
+	if !(ax.symLogLinThresh > 0) || math.IsInf(ax.symLogLinThresh, 0) || math.IsNaN(ax.symLogLinThresh) {
+		return defaultSymLogLinThresh
+	}
+	return ax.symLogLinThresh
 }
 
 // plotState is the retained state of one plot id across frames — the
@@ -104,11 +115,13 @@ type plotState struct {
 	legendSort     int
 	legendSortDesc bool
 	heatCache      map[string]*heatTex
+	densityCache   map[string]*densityTex
 	imgSent        map[string]uint64
+	imgFlip        map[string]*imgFlipCache
 
 	// lastSeen is the frame (metrics.Current.FrameCounter) of the last
 	// Begin, which sweepPools ages the state by; begins counts the Begins,
-	// which the heatmap texture cache ages its entries by.
+	// which the heatmap/density texture caches age their entries by.
 	lastSeen uint64
 	begins   uint64
 
@@ -129,10 +142,12 @@ type plotState struct {
 	ctxSeq    uint64
 
 	// scratch buffers reused across frames to keep steady-state allocation flat.
-	scratchX []float32
-	scratchY []float32
-	ticksX   []tick
-	ticksY   []tick
+	scratchX  []float32
+	scratchY  []float32
+	resampleX []float64
+	resampleY []float64
+	ticksX    []tick
+	ticksY    []tick
 	// Tick-label placement, one band per axis (ticklabels.go). Retained
 	// with the rest of the frame scratch, not to carry state between
 	// frames — each frame's layout refills them from scratch.
@@ -165,6 +180,7 @@ type plotState struct {
 	calloutText    []string
 	calloutSig     uint64
 	calloutView    [10]float64
+	calloutInvert  uint8
 	calloutValid   bool
 	calloutSettled bool
 	// movedByHand: this frame's applyInteractions moved a range by a drag
@@ -231,6 +247,7 @@ type seriesFrame struct {
 	colOk  bool
 	weight float32
 	heat   *heatFrame
+	dens   *densityFrame
 	pie    *pieFrame
 	img    *imageFrame
 	boxes  *boxFrame
@@ -272,6 +289,8 @@ type Plot struct {
 	nextWeight     float32
 	noInputs       bool
 	noLegend       bool
+	equalAspect    bool
+	resampleMode   ResampleModeE
 	// wheelScrollsPane leaves the plain wheel to the surrounding pane.
 	wheelScrollsPane bool
 	// dragSelects makes a plain drag select instead of pan (gesture.go).
@@ -359,6 +378,7 @@ func Begin(ids *c.WidgetIdStack, title string, w float32, h float32) *Plot {
 // ones.
 func (st *plotState) beginFrame() {
 	st.x.scale, st.y.scale = ScaleLinear, ScaleLinear
+	st.x.symLogLinThresh, st.y.symLogLinThresh = defaultSymLogLinThresh, defaultSymLogLinThresh
 	st.x.loc, st.y.loc = nil, nil
 	st.x.notator, st.y.notator = nil, nil
 }
@@ -672,11 +692,13 @@ func (p *Plot) applyInteractions() {
 	// through the transform on every frame the other axis is dragged.
 	st.movedByHand = movedX || movedY
 	if movedX {
-		st.x.rng = Range{pr.plotX(w.x0), pr.plotX(w.x1)}
+		a, b := pr.plotX(w.x0), pr.plotX(w.x1)
+		st.x.rng = Range{math.Min(a, b), math.Max(a, b)}
 		st.x.touched = true
 	}
 	if movedY {
-		st.y.rng = Range{pr.plotY(w.y1), pr.plotY(w.y0)}
+		a, b := pr.plotY(w.y0), pr.plotY(w.y1)
+		st.y.rng = Range{math.Min(a, b), math.Max(a, b)}
 		st.y.touched = true
 	}
 	if wheelX || wheelY {
@@ -744,6 +766,50 @@ func (p *Plot) SetupAxisScale(axis AxisE, scale ScaleE) *Plot {
 	} else {
 		p.st.x.scale = scale
 	}
+	return p
+}
+
+// SetupAxisSymLog configures axis as ScaleSymLog with linear-core half-width
+// linthresh > 0 (non-positive or non-finite defaults to 2). Per-frame Setup
+// state; must precede the first item.
+func (p *Plot) SetupAxisSymLog(axis AxisE, linthresh float64) *Plot {
+	if p.warnIfLocked("SetupAxisSymLog") {
+		return p
+	}
+	ax := &p.st.x
+	if axis == AxisY1 {
+		ax = &p.st.y
+	}
+	ax.scale = ScaleSymLog
+	if !(linthresh > 0) || math.IsInf(linthresh, 0) || math.IsNaN(linthresh) {
+		linthresh = defaultSymLogLinThresh
+	}
+	ax.symLogLinThresh = linthresh
+	return p
+}
+
+// SetupEqualAspect enforces a 1:1 data-unit-per-pixel ratio between the x and
+// y axes when both axes use ScaleLinear. The axis with more pixels per unit is
+// widened symmetrically about its center (respecting AxisFlagsNoZoom) so
+// geometric shapes such as circles and vectors are not stretched. Per-frame
+// Setup state; must precede the first item.
+func (p *Plot) SetupEqualAspect() *Plot {
+	if p.warnIfLocked("SetupEqualAspect") {
+		return p
+	}
+	p.equalAspect = true
+	return p
+}
+
+// SetupLineResampling configures render-time peak-preserving M4 resampling for
+// [Plot.Line] this frame (default ResampleModeAuto). Raw input slices remain
+// untouched for auto-fit, hover readouts, and series labels. Per-frame Setup
+// state; must precede the first item.
+func (p *Plot) SetupLineResampling(mode ResampleModeE) *Plot {
+	if p.warnIfLocked("SetupLineResampling") {
+		return p
+	}
+	p.resampleMode = mode
 	return p
 }
 
