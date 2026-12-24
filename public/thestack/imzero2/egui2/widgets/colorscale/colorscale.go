@@ -189,7 +189,8 @@ type ColorScale struct {
 	cachedMin, cachedMax, cachedWidth float64
 	cachedTicks                       int
 	cachedTicker                      TickerE
-	cachedLog                         bool
+	cachedScale                       colormap.ScaleE
+	cachedLinThresh                   float64
 	cachedExact                       bool // whether the host's font widths were known
 	cachedAxis                        finddivisions.AxisLayout
 	cachedValid                       bool
@@ -404,14 +405,7 @@ func (inst *ColorScale) renderHorizontal() {
 	if !math.IsNaN(float64(hx)) && hx >= 0 && hx <= inst.width {
 		t := float64(hx) / float64(inst.width)
 		hover.PxX = hx
-		hover.Value = min + t*(max-min)
-		if cm.IsLog() {
-			// Invert Normalize: for log colormaps the gradient's x is a
-			// linear position in 0..1, but the underlying value is log-mapped.
-			// Re-compute the value from the normalized fraction.
-			lMin, lMax := math.Log10(min), math.Log10(max)
-			hover.Value = math.Pow(10, lMin+t*(lMax-lMin))
-		}
+		hover.Value = axisValueAtNormalized(cm, t)
 		hover.Ok = true
 	}
 	inst.lastHover = hover
@@ -493,24 +487,23 @@ func (inst *ColorScale) renderVertical() {
 	if !math.IsNaN(float64(hy)) && hy >= 0 && hy <= inst.height {
 		t := float64(hy) / float64(inst.height) // 0 at the top
 		hover.PxY = hy
-		hover.Value = max - t*(max-min) // top=max
-		if cm.IsLog() {
-			lMin, lMax := math.Log10(min), math.Log10(max)
-			hover.Value = math.Pow(10, lMax-t*(lMax-lMin))
-		}
+		hover.Value = axisValueAtNormalized(cm, 1-t) // top=max
 		hover.Ok = true
 	}
 	inst.lastHover = hover
 }
 
 // ensureAxis returns the cached tick layout, recomputing it only when an input that
-// affects tick selection changes: range (min,max) and its scale, the axis length in
-// pixels (width for horizontal, height for vertical), desiredTicks, the ticker, or the
-// arrival of the host's own font widths.
+// affects tick selection changes: range (min,max) and its scale/linthresh, the axis
+// length in pixels (width for horizontal, height for vertical), desiredTicks, the
+// ticker, or the arrival of the host's own font widths.
 func (inst *ColorScale) ensureAxis(min, max, axisLen float64) finddivisions.AxisLayout {
-	isLog, exact := inst.cmap.IsLog(), textmetrics.HasMeasurer()
+	scale := inst.cmap.Scale
+	lt := inst.cmap.EffectiveLinThresh()
+	exact := textmetrics.HasMeasurer()
 	if !inst.cachedValid ||
-		inst.cachedLog != isLog ||
+		inst.cachedScale != scale ||
+		(scale == colormap.ScaleSymLogE && inst.cachedLinThresh != lt) ||
 		inst.cachedExact != exact ||
 		inst.cachedMin != min ||
 		inst.cachedMax != max ||
@@ -518,7 +511,7 @@ func (inst *ColorScale) ensureAxis(min, max, axisLen float64) finddivisions.Axis
 		inst.cachedTicks != inst.desiredTicks ||
 		inst.cachedTicker != inst.ticker {
 		inst.cachedAxis = inst.labelled(inst.computeAxis(min, max, axisLen), min, max)
-		inst.cachedLog, inst.cachedExact = isLog, exact
+		inst.cachedScale, inst.cachedLinThresh, inst.cachedExact = scale, lt, exact
 		inst.cachedMin = min
 		inst.cachedMax = max
 		inst.cachedWidth = axisLen
@@ -538,23 +531,36 @@ const logSignificant = 3
 // writes the labels of the others.
 func (inst *ColorScale) labelled(axis finddivisions.AxisLayout, min, max float64) finddivisions.AxisLayout {
 	kept := make([]float64, 0, len(axis.TickValues))
+	var keptLabels []string
+	preserveLabels := inst.Opts.LabelFormat == nil &&
+		inst.cmap.Scale == colormap.ScaleSymLogE &&
+		len(axis.TickLabels) == len(axis.TickValues)
+	if preserveLabels {
+		keptLabels = make([]string, 0, len(axis.TickLabels))
+	}
 	slack := (max - min) * 1e-9
 	if inst.cmap.IsLog() {
 		slack = min * 1e-9
 	}
-	for _, v := range axis.TickValues {
+	for i, v := range axis.TickValues {
 		if v >= min-slack && v <= max+slack {
 			kept = append(kept, v)
+			if preserveLabels {
+				keptLabels = append(keptLabels, axis.TickLabels[i])
+			}
 		}
 	}
 	if len(kept) == 0 {
 		kept = append(kept, min, max)
+		preserveLabels = false
 	}
 	axis.TickValues = kept
 	switch {
 	case inst.Opts.LabelFormat != nil:
 		axis.TickLabels = labelsOf(kept, inst.Opts.LabelFormat)
-	case inst.cmap.IsLog():
+	case preserveLabels:
+		axis.TickLabels = keptLabels
+	case inst.cmap.IsLog() || inst.cmap.Scale == colormap.ScaleSymLogE:
 		axis.Notation = finddivisions.UnitsCount.Each(logSignificant)
 		axis.TickLabels = labelsOf(kept, axis.Notation.Text)
 	default:
@@ -604,6 +610,12 @@ func (inst *ColorScale) computeAxis(min, max, axisLen float64) finddivisions.Axi
 		// endpoints-only axis is the honest, always-terminating result.
 		return endpointsAxis(min, max)
 	}
+	switch inst.cmap.Scale {
+	case colormap.ScaleSymLogE:
+		return inst.computeAxisSymLog(min, max, axisLen)
+	case colormap.ScaleSqrtE:
+		return inst.computeAxisSqrt(min, max)
+	}
 	switch inst.ticker {
 	case TickerHeckbert:
 		return inst.computeAxisHeckbert(min, max)
@@ -612,6 +624,57 @@ func (inst *ColorScale) computeAxis(min, max, axisLen float64) finddivisions.Axi
 	default:
 		return inst.computeAxisTalbot(min, max, axisLen)
 	}
+}
+
+func (inst *ColorScale) computeAxisSymLog(min, maxVal, axisLen float64) finddivisions.AxisLayout {
+	spacing := axisLen / float64(max(inst.desiredTicks-1, 1))
+	opts := finddivisions.SymLogViewportOptions{
+		ViewportOptions: finddivisions.ViewportOptions{
+			AxisLengthPx: axisLen,
+			SpacingPx:    spacing,
+			Weights:      finddivisions.ViewportDensityOnly,
+			Notator:      inst.notator(),
+			Measurer:     tickMeasurer{},
+			FontSizePt:   float64(inst.fontSize),
+			Dpi:          72,
+			LabelGapPx:   4,
+		},
+	}
+	if inst.orientation == OrientationVertical {
+		opts.LabelExtentPx = float64(inst.fontSize) * 1.2
+		opts.LabelGapPx = 2
+	}
+	res := finddivisions.ViewportSymLog(min, maxVal, inst.cmap.EffectiveLinThresh(), opts, finddivisions.SymLogAxisLayout{})
+	if len(res.TickValues) == 0 {
+		return endpointsAxis(min, maxVal)
+	}
+	return res.AxisLayout
+}
+
+func (inst *ColorScale) computeAxisSqrt(min, maxVal float64) finddivisions.AxisLayout {
+	if !(min >= 0 && maxVal > min) {
+		return endpointsAxis(min, maxVal)
+	}
+	sMin, sMax := math.Sqrt(min), math.Sqrt(maxVal)
+	ax, err := finddivisions.Heckbert(sMin, sMax, inst.desiredTicks)
+	if err != nil {
+		return endpointsAxis(min, maxVal)
+	}
+	slack := (sMax - sMin) * 1e-9
+	vals := make([]float64, 0, len(ax.TickValues))
+	for _, sv := range ax.TickValues {
+		if sv < sMin-slack || sv > sMax+slack || sv < 0 {
+			continue
+		}
+		vals = append(vals, sv*sv)
+	}
+	if len(vals) == 0 {
+		return endpointsAxis(min, maxVal)
+	}
+	ax.TickValues = vals
+	ax.DataMin, ax.DataMax = min, maxVal
+	ax.ViewMin, ax.ViewMax = min, maxVal
+	return ax
 }
 
 // axisRangeResolvable reports whether [min,max] has a finite, positive span wide
@@ -774,23 +837,47 @@ func endpointsAxis(min, max float64) finddivisions.AxisLayout {
 
 // sampleAtNormalized returns the sample value whose palette position under
 // cm is t, inverting Normalize per scale. The gradient is walked in palette
-// space, as the ticks and the hover readout are, so on a log or dB scale
-// the colour at an x matches the tick drawn there; stepping linearly in
-// value instead painted a 1..1e6 log bar almost wholly in its top decade.
+// space, as the ticks and the hover readout are, so on a log, sqrt, symlog, or
+// dB scale the colour at an x matches the tick drawn there; stepping linearly
+// in value instead painted a 1..1e6 log bar almost wholly in its top decade.
 // A range the scale cannot invert (a non-positive log bound) falls back to
 // the linear step, which Normalize maps to the palette start either way.
 func sampleAtNormalized(cm *colormap.Config, t float64) (v float64) {
-	min, max := cm.Range()
-	v = min + t*(max-min)
+	lo, hi := cm.Range()
+	v = lo + t*(hi-lo)
 	switch cm.Scale {
 	case colormap.ScaleLogE:
-		if min > 0 && max > 0 {
-			lMin, lMax := math.Log10(min), math.Log10(max)
+		if lo > 0 && hi > 0 {
+			lMin, lMax := math.Log10(lo), math.Log10(hi)
 			v = math.Pow(10, lMin+t*(lMax-lMin))
 		}
 	case colormap.ScaleDbE:
 		// DataMin/DataMax are dB; the sample is the power with that dB.
 		v = math.Pow(10, v/10)
+	case colormap.ScaleSqrtE:
+		if lo >= 0 && hi > lo {
+			sMin, sMax := math.Sqrt(lo), math.Sqrt(hi)
+			s := sMin + t*(sMax-sMin)
+			v = s * s
+		}
+	case colormap.ScaleSymLogE:
+		if hi > lo {
+			lt := cm.EffectiveLinThresh()
+			tMin := finddivisions.SymLogForward(lo, lt)
+			tMax := finddivisions.SymLogForward(hi, lt)
+			v = finddivisions.SymLogInverse(tMin+t*(tMax-tMin), lt)
+		}
 	}
 	return
+}
+
+// axisValueAtNormalized returns the axis-space value corresponding to palette
+// fraction t, used for pointer hover readout. Matches sampleAtNormalized on all
+// scales except ScaleDbE, whose axis values are dB rather than linear power.
+func axisValueAtNormalized(cm *colormap.Config, t float64) float64 {
+	if cm.Scale == colormap.ScaleDbE {
+		lo, hi := cm.Range()
+		return lo + t*(hi-lo)
+	}
+	return sampleAtNormalized(cm, t)
 }
