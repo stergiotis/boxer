@@ -806,7 +806,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 
 ### apps
 
-- `apps/appstate` — Package appstate is the app-state manager window (ADR-0185 §SD6): what each app keeps across restarts — persisted values, saved workingsets, column-width overrides — read from keelson('app_state'), with a delete per entry and a forget per app through the runtime.appstate seam.
+- `apps/appstate` — Package appstate is the app-state manager window (ADR-0185 §SD6): what each app keeps across restarts — persisted values, saved workingsets, column-width overrides — read from keelson('app_state'), with a clear of one entry and a forget of an app through the runtime.appstate seam.
 - `apps/notebook` — Package notebook is the window a notebook is written, run and read in (ADR-0433): one document, which a person edits cell by cell where it stands and an agent changes through the window's operations, each change marked on its cell until the person has settled it.
 - `apps/notebook/nbdraft` — Package nbdraft is what a window that writes a notebook knows without the window: the revisions that led to a text, what is wrong with it as a notebook, the edits an agent's write makes, and how its cells, records and figures are listed.
 - `apps/notebooklet` — Package notebooklet mints a committed notebook as a launcher entry (ADR-0380 §SD6): one notebook, one app of kind notebooklet, whose window is the notebook read live and nothing else — no Records face, no collection, no store.

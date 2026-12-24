@@ -1,7 +1,7 @@
 // Package appstate is the app-state manager window (ADR-0185 §SD6): what
 // each app keeps across restarts — persisted values, saved workingsets,
-// column-width overrides — read from keelson('app_state'), with a delete
-// per entry and a forget per app through the runtime.appstate seam. Nothing
+// column-width overrides — read from keelson('app_state'), with a clear of
+// one entry and a forget of an app through the runtime.appstate seam. Nothing
 // here waits on a store or the bus from the frame goroutine: a poller reads
 // the table on a tick and after every verb, and each verb runs as one piece
 // of work on the instance's lifetime scope (W5) and lands its outcome for
@@ -10,8 +10,6 @@ package appstate
 
 import (
 	"context"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
@@ -40,56 +39,15 @@ const (
 	ownDrain = 2 * time.Second
 )
 
-// appSummary is one app's line in the left list.
-type appSummary struct {
-	appId   string
+// armedClear is a clearing waiting for its confirmation (ADR-0185 M3): one
+// entry, or every entry of an app. It holds how many entries the app had when
+// it was armed, so the question names what the person agreed to.
+type armedClear struct {
+	appId string
+	// entry is the one entry to clear, nil for all of them.
+	entry   *entryRow
 	entries int
-	bytes   int64
-}
-
-// summarize groups entries by app, in app order.
-func summarize(cols *entryCols) (apps []appSummary) {
-	idx := make(map[string]int, 8)
-	for j, appId := range cols.AppId {
-		i, ok := idx[appId]
-		if !ok {
-			i = len(apps)
-			idx[appId] = i
-			apps = append(apps, appSummary{appId: appId})
-		}
-		apps[i].entries++
-		apps[i].bytes += cols.PayloadBytes[j]
-	}
-	sort.Slice(apps, func(i, j int) bool { return apps[i].appId < apps[j].appId })
-	return
-}
-
-// entriesOf is the indices of one app's entries.
-func entriesOf(cols *entryCols, appId string) (idx []int) {
-	for i, a := range cols.AppId {
-		if a == appId {
-			idx = append(idx, i)
-		}
-	}
-	return
-}
-
-// shortApp is the last segment of an app id — its import path's leaf, or
-// an applet's slug. The full id is on hover.
-func shortApp(appId string) (s string) {
-	s = appId
-	if i := strings.LastIndexByte(s, '/'); i >= 0 && i < len(s)-1 {
-		s = s[i+1:]
-	}
-	return
-}
-
-// armedForget is a forget waiting for its confirmation (ADR-0185 M3): the
-// app, and how many entries it had when armed, so the confirmation names
-// what the user agreed to.
-type armedForget struct {
-	appId   string
-	entries int
+	kinds   [numKinds]int
 }
 
 // snapshot is what one frame renders from.
@@ -110,6 +68,8 @@ type snapshot struct {
 	// reads says the window has a reader; false only where the host minted
 	// no bus for it.
 	reads bool
+	// asked says a read was tried, so that reads false is an answer.
+	asked bool
 }
 
 // App is the per-window instance.
@@ -140,7 +100,18 @@ type App struct {
 
 	// The frame's own state.
 	selected string
-	armed    *armedForget
+	// opened says the window has chosen the app it opens on.
+	opened bool
+	// picked is the store id of the selected app's selected entry, "" for none.
+	picked string
+	armed  *armedClear
+	list   listing
+	// clock stands in for the time of day; nil outside the tour.
+	clock       func() time.Time
+	appsGrid    grid
+	entriesGrid grid
+	widths      *colwidth.Resolver
+	widthsInit  bool
 	// frameCtx is the current frame's context, through which the app list
 	// and Refresh route as the person's gestures (appstate_ops.go,
 	// ADR-0345).
@@ -199,6 +170,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 // retired it before this and drains it after (ADR-0322); where the app
 // owns the scope it drains it here, bounded.
 func (inst *App) Unmount(ctx app.MountContextI) (err error) {
+	inst.list.release()
 	if inst.ownScope {
 		dctx, cancel := context.WithTimeout(context.Background(), ownDrain)
 		defer cancel()
@@ -212,6 +184,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.density = styletokens.ActiveDensity()
 	inst.frameCtx = ctx
+	inst.initWidths(ctx)
 	if inst.landed.Swap(false) {
 		// A snapshot landed since the last frame: one repaint, so the
 		// window shows it before the next input (W7).
@@ -268,18 +241,18 @@ func (inst *App) refresh(ctx context.Context) {
 	began := time.Now()
 	if inst.reader == nil {
 		inst.problems.Set(sourceRead, problems.Problem{Code: "no_bus",
-			Message: "This window has no bus to read keelson('app_state') through, so there is nothing to list."})
+			Message: "This window has no bus to read the stored state through, so there is nothing to list."})
 		inst.mu.Lock()
-		inst.snap.reads = false
+		inst.snap.reads, inst.snap.asked = false, true
 		inst.mu.Unlock()
 		inst.landed.Store(true)
 		return
 	}
 	rows, err := inst.reader.entries(ctx)
 	inst.problems.Check(sourceRead, err, problems.Problem{Code: "read_failed",
-		Message: "The window could not read keelson('app_state'); it keeps the rows it had and tries again on the next tick."})
+		Message: "What the apps keep could not be read. The window shows what it read before and tries again every few seconds."})
 	inst.mu.Lock()
-	inst.snap.reads = true
+	inst.snap.reads, inst.snap.asked = true, true
 	if err == nil {
 		inst.snap.rows = rows
 		inst.snap.refreshed = time.Now()
@@ -292,67 +265,88 @@ func (inst *App) refresh(ctx context.Context) {
 // sourceRead is the board source of the poller's read.
 const sourceRead = "read"
 
-// deleteEntry clears one row, named as the table names it.
-func (inst *App) deleteEntry(r entryRow) {
-	inst.verb("delete", func() (note string, err error) {
-		res, err := inst.client.Delete(inst.ioCtx, app.AppIdT(r.AppId), r.Kind, r.Key, r.EntityId)
-		if err != nil {
-			return "", err
-		}
-		if !res.Ok {
-			return describe(res, ""), nil
-		}
-		return "cleared " + r.Kind + " " + r.Key + " of " + shortApp(r.AppId), nil
+// The verbs, and the board sources of their failures.
+const (
+	verbClear  = "clear"
+	verbForget = "forget"
+)
+
+// clearEntry clears one entry, named as the table names it.
+func (inst *App) clearEntry(r entryRow) {
+	inst.verb(verbClear, func() (res as.Result, note string, err error) {
+		res, err = inst.client.Delete(inst.ioCtx, app.AppIdT(r.AppId), r.Kind, r.Key, r.EntityId)
+		return res, "Cleared the " + kindWords[kindOf(r.Kind)].one + " " + entryName(r) + " of " + appName(r.AppId), err
 	})
 }
 
-// armForget arms the confirmation; nothing is cleared yet.
-func (inst *App) armForget(s appSummary) {
-	inst.armed = &armedForget{appId: s.appId, entries: s.entries}
+// armClear asks about one entry; nothing is cleared yet.
+func (inst *App) armClear(r entryRow) {
+	inst.picked = r.EntityId
+	inst.armed = &armedClear{appId: r.AppId, entry: &r, entries: 1}
 }
 
-// cancelForget drops the armed confirmation.
-func (inst *App) cancelForget() {
+// armForget asks about everything an app keeps; nothing is cleared yet.
+func (inst *App) armForget(s appSummary) {
+	inst.armed = &armedClear{appId: s.appId, entries: s.entries, kinds: s.kinds}
+}
+
+// cancelArmed drops the question.
+func (inst *App) cancelArmed() {
 	inst.armed = nil
 }
 
-// confirmForget sends the forget the user confirmed, and disarms.
-func (inst *App) confirmForget() {
+// confirm sends what the person confirmed, and disarms.
+func (inst *App) confirm() {
 	armed := inst.armed
 	inst.armed = nil
-	if armed == nil {
-		return
+	switch {
+	case armed == nil:
+	case armed.entry != nil:
+		inst.clearEntry(*armed.entry)
+	default:
+		inst.verb(verbForget, func() (res as.Result, note string, err error) {
+			res, err = inst.client.Forget(inst.ioCtx, app.AppIdT(armed.appId))
+			return res, forgotText(res, appName(armed.appId)), err
+		})
 	}
-	inst.verb("forget", func() (note string, err error) {
-		res, err := inst.client.Forget(inst.ioCtx, app.AppIdT(armed.appId))
-		if err != nil {
-			return "", err
-		}
-		return describe(res, "forgot "+shortApp(armed.appId)), nil
-	})
 }
 
-// describe is a result's one-line note. A refusal or a partial clear
-// starts with refusedPrefix and lands on the board as an event: the reason
-// is what the user must read.
-func describe(res as.Result, done string) (note string) {
-	if !res.Ok {
-		return refusedPrefix + res.Reason
-	}
-	parts := make([]string, 0, len(res.Outcomes))
+// forgotText says what a forget cleared, kind by kind.
+func forgotText(res as.Result, name string) string {
+	var kinds [numKinds]int
 	for _, o := range res.Outcomes {
-		parts = append(parts, o.Kind+" ×"+strconv.FormatUint(o.Cleared, 10))
+		kinds[kindOf(o.Kind)] += int(o.Cleared)
 	}
-	if len(parts) == 0 {
-		return done + " (nothing was stored)"
+	if kinds == [numKinds]int{} {
+		return "Forgot " + name + "; nothing was stored"
 	}
-	return done + ": " + strings.Join(parts, ", ")
+	return "Forgot " + name + ": " + kindsText(kinds)
+}
+
+// verbProblem is a request that did not do what it was asked, as a record of
+// the problem board: it did not arrive, or the service refused it or cleared
+// a part. ok is true when there is none.
+func verbProblem(name string, res as.Result, err error) (p problems.Problem, ok bool) {
+	switch {
+	case err != nil:
+		return problems.Problem{Code: name + "_failed",
+			Message: "The state service did not answer, so it is not known whether anything was cleared. The list shows what is stored.", Cause: err}, false
+	case !res.Ok:
+		reason := strings.TrimSuffix(res.Reason, ".")
+		what := "The entry was not cleared: "
+		if name == verbForget {
+			what = "Not everything was cleared: "
+		}
+		return problems.Problem{Code: "not_cleared", Message: what + reason + ".",
+			Values: []problems.Value{{Key: "reason", Value: reason}}}, false
+	}
+	return p, true
 }
 
 // verb runs one request on the lifetime scope and lands its outcome, then
 // asks the poller to re-read so the list shows what the store now holds. A
 // scope that retired starts nothing.
-func (inst *App) verb(name string, fn func() (note string, err error)) {
+func (inst *App) verb(name string, fn func() (res as.Result, note string, err error)) {
 	if inst.client == nil || inst.scope == nil || inst.scope.IsRetired() {
 		return
 	}
@@ -360,23 +354,18 @@ func (inst *App) verb(name string, fn func() (note string, err error)) {
 	inst.snap.inflight++
 	inst.mu.Unlock()
 	if !inst.scope.Go(func(context.Context) {
-		note, err := fn()
-		switch {
-		case err != nil:
-			inst.problems.Report(name, problems.Problem{Code: name + "_failed",
-				Message: "The " + name + " did not reach the state service; nothing was cleared. Try again.", Cause: err})
-		case strings.HasPrefix(note, refusedPrefix):
-			reason := strings.TrimSuffix(strings.TrimPrefix(note, refusedPrefix), ".")
-			inst.problems.Report(name, problems.Problem{Code: "not_cleared",
-				Message: "The " + name + " was refused: " + reason + ".",
-				Values:  []problems.Value{{Key: "reason", Value: reason}}})
+		res, note, err := fn()
+		p, ok := verbProblem(name, res, err)
+		if !ok {
+			inst.problems.Report(name, p)
 		}
 		inst.mu.Lock()
 		inst.snap.inflight--
-		if err == nil && !strings.HasPrefix(note, refusedPrefix) {
+		if ok {
 			inst.snap.lastNote, inst.snap.lastNoteAt = note, time.Now()
 		}
 		inst.mu.Unlock()
+		inst.landed.Store(true)
 		inst.markDirty()
 	}) {
 		inst.mu.Lock()
@@ -392,6 +381,3 @@ func (inst *App) snapshot() (s snapshot) {
 	s.problemText = inst.problems.Snapshot().WorstLine(problems.SeverityInfo)
 	return
 }
-
-// refusedPrefix starts describe's note of a refusal or a partial clear.
-const refusedPrefix = "not cleared: "

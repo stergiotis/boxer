@@ -530,6 +530,14 @@ Choices for review: batching is an optional interface beside `StoreI`
 rather than a new `StoreI` method, so the seam stays source-compatible;
 when the second read fails too, every entry counts as not cleared.
 
+### 2026-12-24 — every clearing asks first, and entries are named for a reader
+
+The window's delete per row is gone. An entry is selected in the table and cleared from the page of its app, and one entry is asked about as an app's forget is: both questions are drawn by the decision widget ([ADR-0404](./0404-what-a-person-reads-in-a-window-a-stated-reader-one-way-to-draw-a-decision-and-the-chat-window-as-the-first-case.md) §SD3), name what is cleared and say what follows, SD5's "not an erasure" included. The seam, its verbs and its grants are as they were.
+
+The kinds are shown as value, saved window and column width. A width's key ends in a digest of the column, which names nothing to a reader, so the window says where the width applies and keeps the key for the hover. Naming the column would need the store to keep its name beside the digest; that is deferred until someone has to pick one width out of many.
+
+A host without a state table keeps app state in memory, and `keelson('app_state')` is then empty (SD1). The window cannot tell the two apart, so its empty page names both.
+
 ## References
 
 - [ADR-0026: App runtime and capability subjects](0026-app-runtime-and-capability-subjects.md) — §SD3 the subject taxonomy this family joins, §SD6 the facts table, §SD7 the broker that prompts.

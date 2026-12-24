@@ -295,6 +295,10 @@ The log viewer's window is a table of lines, oldest first, over a pane for the s
 - **Following is the person's to lose.** Scrolling away from the newest line, or selecting a line, stops the table from moving; the first turns Follow off through `set_follow`, the second only holds it.
 - **A window without a stored log** says so in place of the table, as in the entry of 2026-10-30. What goes wrong while it runs (a failed read, lines the sink dropped) is on the problem board of [ADR-0413](./0413-app-problems-a-window-publishes-its-current-problems-as-records-the-runtime-lists-and-one-widget-draws.md).
 
+### 2026-12-24 — the app-state window selects an app by itself, and asks before each clearing
+
+The window shows the apps beside the page of the selected one. The first read that lists an app selects the first by name, a write of the app and not of the person; `select_app` with an empty id still clears the selection. Clearing one entry now asks as forgetting an app did, and both stay off the catalog (SD4). The entry a person selects to clear is not a resource: only a clearing reads it. An agent that selects another app takes back an open question about the first.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — the operations contract.

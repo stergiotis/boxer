@@ -138,7 +138,7 @@ func TestViewReflectsTheReadAndItsErrors(t *testing.T) {
 	inst.refresh(context.Background())
 	v, err = query[struct{}, View](t, inst, opGetView, struct{}{})
 	require.NoError(t, err)
-	assert.Contains(t, v.ReadError, "could not read")
+	assert.Contains(t, v.ReadError, "could not be read")
 	assert.Contains(t, v.ReadError, "boom", "the cause travels with the sentence")
 	assert.Equal(t, 4, v.Entries, "a failed read keeps the rows the window had")
 
@@ -278,13 +278,13 @@ func TestProblemsBoard(t *testing.T) {
 
 	inst.client = as.NewClient(nil)
 	inst.scope = lifetime.New(nil)
-	inst.verb("delete", func() (note string, err error) { return describe(as.Result{Reason: "no live entry"}, ""), nil })
+	inst.verb(verbClear, func() (as.Result, string, error) { return as.Result{Reason: "no live entry"}, "cleared", nil })
 	require.NoError(t, inst.scope.Drain(t.Context()))
 	e, ok = inst.problems.Snapshot().Worst()
 	require.True(t, ok)
 	assert.Equal(t, "not_cleared", e.Code)
 	assert.Equal(t, problems.LifeEvent, e.Life)
-	assert.Equal(t, "The delete was refused: no live entry.", e.Message)
+	assert.Equal(t, "The entry was not cleared: no live entry.", e.Message)
 	assert.Empty(t, inst.snapshot().lastNote, "a refusal is not the outcome note")
 
 	inst.refresh(context.Background())
