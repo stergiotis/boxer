@@ -33,6 +33,7 @@ import (
 	"context"
 	"fmt"
 	"runtime/pprof"
+	"strconv"
 	"sync"
 	"time"
 
@@ -71,8 +72,10 @@ type profileCapture struct {
 // profileKindSpec declares one capturable kind: its alias/hint key, button
 // label, the raw-bytes capture step, and how the kind's value reads.
 type profileKindSpec struct {
-	key     string
-	label   string
+	key   string
+	label string
+	// about is what the profile answers, shown beside its buttons.
+	about   string
 	capture func(ctx context.Context, report bgjob.Reporter) ([]byte, error)
 
 	// unit labels the explore window's value axis and divisor converts the
@@ -97,15 +100,15 @@ type profileKindSpec struct {
 // the reason WithKindHint exists — this kind is not that case, and
 // TestInstantCapturesConvert pins it.
 var profileKinds = []profileKindSpec{
-	{key: "cpu", label: "CPU (10 s)", capture: captureCPU(cpuCaptureDuration),
+	{key: "cpu", label: "CPU (10 s)", about: "Where the program spends its time", capture: captureCPU(cpuCaptureDuration),
 		unit: "ms", divisor: 1e6},
-	{key: "heap", label: "Heap", capture: captureLookup("heap"),
+	{key: "heap", label: "heap", about: "What holds memory now", capture: captureLookup("heap"),
 		unit: "MiB", divisor: 1 << 20},
-	{key: "allocs", label: "Allocs", capture: captureLookup("allocs"),
+	{key: "allocs", label: "allocations", about: "What asked for memory since the start", capture: captureLookup("allocs"),
 		unit: "MiB", divisor: 1 << 20},
-	{key: "goroutine", label: "Goroutines", capture: captureLookup("goroutine"),
+	{key: "goroutine", label: "goroutines", about: "What every goroutine is doing", capture: captureLookup("goroutine"),
 		unit: "goroutines"},
-	{key: "goroutineleak", label: "Leaked goroutines", capture: captureLookup("goroutineleak"),
+	{key: "goroutineleak", label: "leaked goroutines", about: "Goroutines nothing can wake; forces a collection", capture: captureLookup("goroutineleak"),
 		unit: "goroutines"},
 }
 
@@ -334,7 +337,7 @@ func (h *profilesHub) syncEntry(e *profileEntry) {
 	}
 	if res, _, ok := e.open.TakeResult(); ok {
 		h.mu.Lock()
-		e.lastNote = fmt.Sprintf("opened in play — %d rows as %s, rev %d (window %d)", e.rows, res.alias, e.revision, res.windowKey)
+		e.lastNote = fmt.Sprintf("Opened in play: %d rows as %s, revision %d", e.rows, res.alias, e.revision)
 		h.mu.Unlock()
 	}
 }
@@ -347,7 +350,7 @@ const (
 	labelOpening = "Opening…"
 	// noteNoBus is the empty state of a host without a bus (L4): capture
 	// and the handover both need the app runtime, so neither button is drawn.
-	noteNoBus = "No bus on this host — capturing and opening in play need the app runtime"
+	noteNoBus = "Capturing and opening in play need the app runtime, and this host has none"
 )
 
 // anchorProfiles is the anchor of every profile record: the Profiles tab,
@@ -377,83 +380,94 @@ func profileProblems(spec profileKindSpec) (ps []problems.Problem) {
 	return
 }
 
-// renderProfilesPanel draws the Profiles tab body: one row per kind with
-// capture/explore affordances and the current dataset's coordinates.
+const (
+	// whyNoCapture is the hover of a greyed Open in play.
+	whyNoCapture = "Nothing is captured yet"
+	tipOpenPlay  = "Open a play window on the last capture; it follows later captures of the same kind"
+)
+
+// renderProfilesPanel draws the Profiles tab body: one row per kind with what
+// it answers, its two commands and what the last capture left.
 func (inst *App) renderProfilesPanel() {
-	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel("Profile capture") {
-			rt.Strong()
-		}
+	for range c.HorizontalWrapped().KeepIter() {
+		c.Label("Capture what this program is doing, then open it in play as a flame graph.").Send()
 		inst.applyProblemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: "problems-profiles",
 			Problems: inst.problems.Snapshot(), State: &inst.problemsBadge, Anchor: anchorProfiles, Title: "Profiles"}))
 	}
-	c.Separator().Send()
-	c.Label("Captures profile this process, publishes it as an ad-hoc dataset (alias pprof_<kind>, stable handle across re-captures), and Open in play opens a play window on it — focused on the flamegraph, with the other lenses a tab away.").Send()
 	if inst.bus == nil {
-		// L4: the buttons would fail after the click, so they are not drawn
-		// and the row says why.
 		c.Label(noteNoBus).Send()
 	}
 	c.AddSpace(styletokens.PaddingInner(styletokens.ActiveDensity()))
 
-	for _, spec := range profileKinds {
-		e := profiles.entry(spec.key)
-		profiles.syncEntry(e)
-		snap := e.job.Snapshot()
-		openSnap := e.open.Snapshot()
-
-		profiles.mu.Lock()
-		handle, revision, rows, lastNote := e.pub.Handle(), e.revision, e.rows, e.lastNote
-		profiles.mu.Unlock()
-
-		for range c.Horizontal().KeepIter() {
-			switch {
-			case snap.State == bgjob.StateRunning:
-				c.Label(spec.label + ": capturing…").Send()
-			case inst.bus == nil:
-				c.Label(spec.label).Send()
-			default:
-				// Capture is the row's one action (L2); the handover is the
-				// accent outline beside it.
-				if c.Button(inst.ids.PrepareStr("pprof-cap-"+spec.key), c.Atoms().Text("Capture "+spec.label).Keep()).
-					Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-					inst.captureGesture(spec)
-				}
-			}
-			if handle != "" {
-				switch {
-				case openSnap.State == bgjob.StateRunning:
-					c.Label(labelOpening).Send()
-				case inst.bus != nil:
-					if c.Button(inst.ids.PrepareStr("pprof-open-"+spec.key), c.Atoms().Text(labelOpenInPlay).Keep()).
-						Kind(c.ButtonKindTertiary).SendResp().HasPrimaryClicked() {
-						inst.openInPlayGesture(spec)
-					}
-				}
-				c.Label(fmt.Sprintf("keelson('%s') · rev %d · %d rows", handle, revision, rows)).Send()
-			}
+	for range c.Grid(inst.ids.PrepareStr("pprof-grid")).NumColumns(4).KeepIter() {
+		for _, spec := range profileKinds {
+			inst.renderProfileRow(spec)
+			c.EndRow()
 		}
-		if snap.State == bgjob.StateRunning {
-			if jobprogress.Render(jobprogress.Input{
-				Fraction: snap.Fraction,
-				EtaMs:    snap.EtaMs,
-				Note:     snap.Note,
-				Ids:      inst.ids,
-				ScopeKey: "pprof-" + spec.key,
-				Cancel:   true,
-			}).CancelClicked {
-				e.job.Cancel()
-			}
-		}
-		// A failed capture or handover is on the problem board, counted in
-		// the header's badge and the status row's chip; the note of the last
-		// successful handover stays unless the newest one failed.
-		if openSnap.State != bgjob.StateFailed && lastNote != "" {
-			c.Label(lastNote).Send()
-		}
-		c.AddSpace(styletokens.PaddingHair(styletokens.ActiveDensity()))
 	}
 
 	c.AddSpace(styletokens.PaddingInner(styletokens.ActiveDensity()))
-	c.Label("Block and mutex profiles are omitted: they stay empty unless their runtime rates are set, and imzrt does not mutate runtime tunables.").Send()
+	for rt := range c.RichTextLabel("Block and mutex profiles are left out: they are empty unless the program sets their rates, and this window changes no setting.") {
+		rt.Small().Weak()
+	}
+}
+
+// renderProfileRow draws one kind's four cells. A failed capture or handover
+// is on the problem board, counted in the badge above and the status row.
+func (inst *App) renderProfileRow(spec profileKindSpec) {
+	e := profiles.entry(spec.key)
+	profiles.syncEntry(e)
+	snap, openSnap := e.job.Snapshot(), e.open.Snapshot()
+	profiles.mu.Lock()
+	handle, revision, rows, lastNote := e.pub.Handle(), e.revision, e.rows, e.lastNote
+	profiles.mu.Unlock()
+	capturing, opening := snap.State == bgjob.StateRunning, openSnap.State == bgjob.StateRunning
+
+	for range c.EnabledUi(inst.bus != nil && !capturing).KeepIter() {
+		if c.Button(inst.ids.PrepareStr("pprof-cap-"+spec.key), c.Atoms().Text("Capture "+spec.label).Keep()).
+			SendResp().HasPrimaryClicked() && inst.bus != nil && !capturing {
+			inst.captureGesture(spec)
+		}
+	}
+	label, tip := labelOpenInPlay, tipOpenPlay
+	switch {
+	case opening:
+		label = labelOpening
+	case inst.bus == nil:
+		tip = noteNoBus
+	case handle == "":
+		tip = whyNoCapture
+	}
+	canOpen := inst.bus != nil && handle != "" && !opening
+	for range c.EnabledUi(canOpen).KeepIter() {
+		if c.Button(inst.ids.PrepareStr("pprof-open-"+spec.key), c.Atoms().Text(label).Keep()).
+			HoverText(tip).
+			SendResp().HasPrimaryClicked() && canOpen {
+			inst.openInPlayGesture(spec)
+		}
+	}
+	c.Label(spec.about).Send()
+	switch {
+	case capturing:
+		if jobprogress.Render(jobprogress.Input{
+			Fraction: snap.Fraction,
+			EtaMs:    snap.EtaMs,
+			Note:     snap.Note,
+			Ids:      inst.ids,
+			ScopeKey: "pprof-" + spec.key,
+			Cancel:   true,
+		}).CancelClicked {
+			e.job.Cancel()
+		}
+	case openSnap.State != bgjob.StateFailed && lastNote != "":
+		c.Label(lastNote).Send()
+	case handle != "":
+		for range c.HoverText("As keelson('" + handle + "'), revision " + strconv.FormatUint(revision, 10)).KeepIter() {
+			c.Label(fmt.Sprintf("Captured: %d rows as %s", rows, e.pub.Alias())).Send()
+		}
+	default:
+		for rt := range c.RichTextLabel("Not captured") {
+			rt.Weak()
+		}
+	}
 }

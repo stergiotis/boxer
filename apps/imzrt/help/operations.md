@@ -58,12 +58,11 @@ named beside it.
 
 - `set_interval` — the sampling interval in milliseconds, 100 to 60000.
   Out of range is refused naming the clamp: *interval_ms is between 100
-  and 60000; the − and + buttons move it by 500 ms within the same
-  clamp*. The − and + buttons.
+  and 60000*. The *Measure every …* items of the Time menu.
 - `set_smoothing` — the trend-smoothing overlay on or off, and its
   half-width in samples; 0 keeps the current one, and a half-width outside
-  the kernel's range is refused naming the range. The smooth check box and
-  its ± stepper.
+  the kernel's range is refused naming the range. *Smooth the plots*,
+  *Smooth more* and *Smooth less* in the View menu.
 - `set_frozen` — stop the sampler and hold the last sample, or let it run
   again; every imzrt window follows. The Freeze / Go live button.
 - `show_tab` — one of `heap`, `gc`, `scheduler`, `profiles`; anything

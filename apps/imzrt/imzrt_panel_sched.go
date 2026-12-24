@@ -13,6 +13,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colormap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/colorscale"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/heatmapscroll"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
 
 // spectroWidthSlots is the spectrogram ring width in time steps — 10 minutes of
@@ -68,44 +69,38 @@ type schedSpectroState struct {
 }
 
 func (inst *App) renderSchedPanel(snap *PublishedSnapshot) {
-	inst.sectionHeader("Scheduler")
-
 	for range c.Horizontal().KeepIter() {
-		c.Label(fmt.Sprintf("goroutines %s", humanCount(snap.Goroutines))).Send()
-		c.Label(fmt.Sprintf("· GOMAXPROCS %d/%d", runtime.GOMAXPROCS(0), runtime.NumCPU())).Send()
-		for rt := range c.RichTextLabelColored(latencyThresholdColor(snap.SchedP99Sec), colorBgClear, fmt.Sprintf("· sched p99 %s", humanDuration(snap.SchedP99Sec))) {
+		c.Label(fmt.Sprintf("%s goroutines on up to %d CPUs · 99 %% start running within", humanCount(snap.Goroutines), runtime.GOMAXPROCS(0))).Send()
+		for rt := range c.RichTextLabelColored(latencyThresholdColor(snap.SchedP99Sec), colorBgClear, humanDuration(snap.SchedP99Sec)) {
 			rt.Strong()
 		}
 	}
 	if snap.STWAvailable {
-		for range c.Horizontal().KeepIter() {
-			c.Label(fmt.Sprintf("STW this interval: gc %d", snap.STWGCCount)).Send()
-			c.Label(fmt.Sprintf("· other %d", snap.STWOtherCount)).Send()
-		}
+		c.Label(fmt.Sprintf("The whole program was stopped %d times in the last interval for collections, %d times for other reasons",
+			snap.STWGCCount, snap.STWOtherCount)).Send()
 	}
 
 	t := snap.HistTimeUnixSec
 
 	// Goroutine population over time.
 	if len(t) >= 2 && len(snap.HistGoroutines) == len(t) {
-		c.AddSpace(inst.spaceTight())
-		inst.sectionHeader("Goroutines")
-		p := inst.beginTimePlot("##sched-goroutines", 140, "count")
+		sectionhead.New("Goroutines").Send()
+		p := inst.beginTimePlot("##sched-goroutines", 140, "", snap.HistGoroutines)
+		p.NoLegend()
 		inst.smooth.Line(p, "goroutines", t, snap.HistGoroutines, colorMetricPrimary, 2.0)
 		p.End()
 	}
 
 	// Scheduling-latency spectrogram: each column is one interval's /sched/latencies
 	// distribution, colour = how many goroutines waited that long (log scale).
-	c.AddSpace(inst.spaceTight())
-	inst.sectionHeader("Scheduling-latency spectrogram")
+	sectionhead.New("How long goroutines wait to run").Tip("One column per interval: the higher, the longer the wait; " + moreLooks() + " goroutines waited that long").Send()
 	inst.renderSchedSpectrogram(snap)
 
 	// Rolling p99 scheduling latency — the spectrogram's hot band, as a line.
 	if len(t) >= 2 && len(snap.HistSchedP99Ms) == len(t) {
-		c.AddSpace(inst.spaceTight())
-		inst.sectionHeader("Scheduling latency p99")
-		p := inst.beginTimePlot("##sched-p99", 140, "ms")
+		sectionhead.New("The wait 99 % stay within").Send()
+		p := inst.beginTimePlot("##sched-p99", 140, "ms", snap.HistSchedP99Ms)
+		p.NoLegend()
 		inst.smooth.Line(p, "p99", t, snap.HistSchedP99Ms, colorWarn, 2.0)
 		p.End()
 	}

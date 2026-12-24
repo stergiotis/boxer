@@ -7,105 +7,106 @@ import (
 	"time"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
-// The texts of the top bar and the status row, as constants so a scene can read them (A5).
+// The texts of the top row and the status row, as constants so a scene can
+// read them (A5).
 const (
 	// labelFreeze and labelGoLive stop and restart the shared sampler for
-	// every imzrt window — imztop's verbs for the same act (L3); Pause is the
-	// host's act on one window (W6).
+	// every window of this app — imztop's verbs for the same act (L3); Pause
+	// is the host's act on one window (W6).
 	labelFreeze = "Freeze"
 	labelGoLive = "Go live"
-	// tipFreeze is the hover of that button.
-	tipFreeze = "Stop the sampler for every imzrt window; the plots hold their last sample. Go live restarts it."
-	// intervalStep is what one click on − or + moves the sampling interval by.
-	intervalStep = 500 * time.Millisecond
-	// tipIntervalDown and tipIntervalUp are the hovers of the icon-only
-	// interval buttons (A5). The sampler clamps to 100 ms and 60 s.
-	tipIntervalDown = "Sample 500 ms more often, down to every 100 ms. Sampling runs inside the process it measures, so a shorter interval costs more of what the plots show."
-	tipIntervalUp   = "Sample 500 ms less often, up to every 60 s. A longer interval smooths the plots and misses short spikes."
+	tipFreeze   = "Stop measuring; the plots hold their last sample, in every window of this monitor"
+	tipGoLive   = "Measure again, in every window of this monitor"
 	// tipSelfMeasured is the hover of the status row's caveat.
-	tipSelfMeasured = "imzrt runs inside the process it measures. Its own sampling and drawing are part of every figure here."
+	tipSelfMeasured = "This window runs inside the program it measures, so its own sampling and drawing are part of every figure here."
+	tipSettings     = "GOMAXPROCS: how many CPUs Go code may use, of those there are. GOGC: how much the heap may grow before the next collection. Limit: the memory limit, GOMEMLIMIT."
 )
 
-// renderTopBar draws what the person sets: the sampler and the smoothing. What
-// the window reads is in the status row (renderStatusRow).
-func (inst *App) renderTopBar(s *Sampler) {
-	for range c.Horizontal().KeepIter() {
-		// Freeze is the top bar's one action (L2).
+// renderTopBar draws the one command over time, whether the view is stale, and
+// the vital figures, which hold on every tab.
+func (inst *App) renderTopBar(snap *PublishedSnapshot, s *Sampler) {
+	for range c.HorizontalWrapped().KeepIter() {
 		frozen := s.IsPaused()
-		freezeLabel := labelFreeze
+		// Restarting is the one thing a frozen window is for, so it is the
+		// primary then.
+		label, tip, kind := labelFreeze, tipFreeze, c.ButtonKindSecondary
 		if frozen {
-			freezeLabel = labelGoLive
+			label, tip, kind = labelGoLive, tipGoLive, c.ButtonKindPrimary
 		}
-		for range c.HoverText(tipFreeze).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("topbar-freeze"), c.Atoms().Text(freezeLabel).Keep()).
-				Kind(c.ButtonKindPrimary).
-				Selected(frozen).
-				SendResp().HasPrimaryClicked() {
-				inst.freezeGesture(s, !frozen)
+		if c.Button(inst.ids.PrepareStr("topbar-freeze"), c.Atoms().Text(label).Keep()).
+			Kind(kind).HoverText(tip).
+			SendResp().HasPrimaryClicked() {
+			inst.freezeGesture(s, !frozen)
+		}
+		if frozen {
+			badge.New(inst.ids.PrepareStr("topbar-frozen"), "Frozen at "+sampleClock(snap)).Tone(badge.ToneWarning).Send()
+		}
+		for _, v := range vitals(snap) {
+			for range c.HoverText(v.hover).KeepIter() {
+				c.LabelAtoms(c.Atoms().BeginRichText(v.name + " ").Weak().End().
+					BeginRichText(v.value).Strong().End().Keep()).Send()
 			}
-		}
-		c.Label(fmt.Sprintf("every %s", s.IntervalLabel())).Send()
-		for range c.HoverText(tipIntervalDown).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("topbar-int-down"), c.Atoms().Text("−").Keep()).
-				SendResp().HasPrimaryClicked() {
-				inst.intervalGesture(s, -intervalStep)
-			}
-		}
-		for range c.HoverText(tipIntervalUp).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("topbar-int-up"), c.Atoms().Text("+").Keep()).
-				SendResp().HasPrimaryClicked() {
-				inst.intervalGesture(s, intervalStep)
-			}
-		}
-		c.Separator().Vertical().Send()
-
-		// Trend smoothing (ADR-0152); acts on the rate/latency plots only.
-		// The shared row applies its own change; the gesture records it as
-		// the person's (ADR-0269 §SD8).
-		if trendsmooth.Render(trendsmooth.Input{Ids: inst.ids, ScopeKey: "trendsmooth", State: inst.smooth}).Changed {
-			inst.smoothingGesture()
 		}
 	}
 }
 
-// renderStatusRow draws what is wrong, that the process measures itself, and
-// the runtime's figures that hold on every tab. It wraps in a narrow window.
-func (inst *App) renderStatusRow(snap *PublishedSnapshot) {
+func sampleClock(snap *PublishedSnapshot) string {
+	return time.UnixMilli(snap.SampledAtUnixMs).Format("15:04:05")
+}
+
+// vital is one figure of the top row: what it is, its value now, and how to
+// read it.
+type vital struct {
+	name, value, hover string
+}
+
+func vitals(snap *PublishedSnapshot) []vital {
+	return []vital{
+		{"Heap", humanBytes(snap.HeapObjectsBytes), "Memory in objects, collected or not. The next collection aims to start before it reaches " + humanBytes(snap.HeapGoalBytes) + "."},
+		{"Allocating", humanBytes(uint64(snap.AllocRateBytesPerSec)) + "/s", "New memory asked for per second, over the last interval"},
+		{"Collections", humanCount(snap.GCCyclesTotal), fmt.Sprintf("Garbage collections since the program started, %s of them asked for by the program", humanCount(snap.GCCyclesForced))},
+		{"Goroutines", humanCount(snap.Goroutines), "Goroutines alive now"},
+		{"Scheduling p99", humanDuration(snap.SchedP99Sec), "Of the goroutines made ready in the last interval, 99 % started running within this time"},
+	}
+}
+
+// renderStatusRow draws what is wrong, that the program measures itself, and
+// the settings the figures depend on. It wraps in a narrow window.
+func (inst *App) renderStatusRow(snap *PublishedSnapshot, s *Sampler) {
 	for range c.HorizontalWrapped().KeepIter() {
 		// What is wrong (ADR-0413): the board's chip, drawn only while it
 		// holds a record.
 		inst.applyProblemResult(problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
 			Problems: inst.problems.Snapshot(), State: &inst.problemsChip}))
 
-		// Observer-effect disclosure: imzrt runs inside the process it measures,
-		// so its own sampling/rendering perturbs these very numbers (ADR-0061 SD7).
+		// Observer-effect disclosure (ADR-0061 SD7).
 		for range c.HoverText(tipSelfMeasured).KeepIter() {
 			for rt := range c.RichTextLabelColored(colorWarn, colorBgClear, "⊙ self-measured") {
 				rt.Small()
 			}
 		}
-		for rt := range c.RichTextLabel(statusFigures(snap)) {
-			rt.Small().Weak()
+		for range c.HoverText(tipSettings).KeepIter() {
+			for rt := range c.RichTextLabel(statusFigures(snap, s.IntervalLabel())) {
+				rt.Small().Weak()
+			}
 		}
 	}
 }
 
-// statusFigures is the status row's text: the live figures, the settings that
-// explain them, the build, and when the sample was taken.
-func statusFigures(snap *PublishedSnapshot) string {
+// statusFigures is the status row's text: when the sample was taken and how
+// often one is, the settings that explain the figures, and the build.
+func statusFigures(snap *PublishedSnapshot, interval string) string {
 	parts := []string{
-		"goroutines " + humanCount(snap.Goroutines),
-		"live " + humanBytes(snap.HeapLiveBytes),
-		"GC " + humanCount(snap.GCCyclesTotal),
-		fmt.Sprintf("GOMAXPROCS %d/%d", runtime.GOMAXPROCS(0), runtime.NumCPU()),
+		"sampled " + sampleClock(snap),
+		"every " + interval,
+		fmt.Sprintf("GOMAXPROCS %d of %d", runtime.GOMAXPROCS(0), runtime.NumCPU()),
 		"GOGC " + gogcLabel(snap.GOGCPercent),
 		"limit " + memLimitLabel(snap),
 		fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH),
-		"sampled " + time.UnixMilli(snap.SampledAtUnixMs).Format("15:04:05"),
 	}
 	switch n := snap.MissingMetrics; {
 	case n == 1:

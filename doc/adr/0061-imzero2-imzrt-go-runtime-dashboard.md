@@ -471,6 +471,10 @@ expected.
 
 The two shared helpers lifted on 2026-05-31 moved to their domain homes: `Window[T]` to [`public/containers/slidingwindow`](../../public/containers/slidingwindow) and `Bytes` to [`public/hmi/humanfmt`](../../public/hmi/humanfmt). The per-app `SlidingWindow` alias wrappers in `imzrt` and `imztop` were deleted so samplers import `slidingwindow` directly. Links in SD13 and the 2026-05-31 entry were updated in place; `status` and `reviewed-date` are not re-stamped.
 
+### 2026-12-24 — Figures on top, settings in menus, one row per profile
+
+The window is called *Go runtime monitor*; the id and the launch name stay `imzrt`. The launcher's summary and keywords described frame rates, which the window has never shown, and now describe the heap, the collector, the scheduler and the profiles. The top row holds Freeze and five figures that hold on every tab. The interval and the smoothing moved into *Time* and *View* menus; the menu offers seven intervals, and `set_interval` still takes any inside the clamp. The Profiles tab gives each kind a row with its capture, *Open in play*, what it answers and what was captured. Under the light theme the spectrogram's colours run the other way, so that a high count stands off the ground.
+
 ## References
 
 - [ADR-0020](./0020-imzero2-imztop-resource-monitor.md) — `imztop`; the structural template this ADR mirrors.

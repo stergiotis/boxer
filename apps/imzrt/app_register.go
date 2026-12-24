@@ -3,6 +3,7 @@ package imzrt
 import (
 	"embed"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/adhocdata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
@@ -24,16 +25,20 @@ var helpFS embed.FS
 var manifest = app.Manifest{
 	Id:      "github.com/stergiotis/boxer/apps/imzrt",
 	Version: "0.1.0",
-	Display: "imzrt",
-	Title:   "imzrt",
-	Summary: "Watch frame timings, latency and render telemetry live",
+	Display: "Go runtime monitor",
+	Title:   "Go runtime monitor",
+	Summary: "Watch this program's memory, garbage collection and goroutines, and capture profiles",
 	// Phosphor pulse — the runtime-heartbeat metaphor; distinct from imztop's
 	// PhGauge (the system-monitor metaphor) so the two siblings read apart.
 	Icon:     icons.PhPulse,
 	Topics:   []app.TopicT{app.TopicObservability},
-	Keywords: []string{"render", "telemetry", "fps", "frames", "latency"},
+	Keywords: []string{"imzrt", "go", "runtime", "heap", "memory", "gc", "goroutines", "scheduler", "pprof", "profile"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturitySupported,
+	SurfaceHints: app.SurfaceHints{
+		PreferredWidth:  styletokens.SurfaceApp.W,
+		PreferredHeight: styletokens.SurfaceApp.H,
+	},
 	// The catalog (imzrt_ops.go): the latest sample and the view for an
 	// agent to read, the interval, freeze, smoothing and tab to set, and the
 	// two profile commands, which are consequential and asynchronous.

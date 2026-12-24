@@ -35,7 +35,7 @@ var imzrtScenes = []struct {
 	title string
 	desc  string
 }{
-	{"imzrt-heap", "heap", icons.PhPulse + " imzrt — heap",
+	{"imzrt-heap", "heap", icons.PhPulse + " imzrt — memory",
 		"imzrt's heap panel — live Go runtime heap metrics rendered as sliding-window line plots."},
 	{"imzrt-gc", "gc", icons.PhPulse + " imzrt — GC",
 		"imzrt's GC panel — live garbage-collector metrics over a sliding window."},
@@ -103,7 +103,7 @@ func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	}
 	snap := s.Latest()
 	if snap == nil {
-		c.Label("Imzrt: waiting for first sample…").Send()
+		c.Label("Waiting for the first sample.").Send()
 		return
 	}
 	st.app.renderTourScene(snap, s, st.scene)
@@ -114,10 +114,10 @@ func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 func (inst *App) renderTourScene(snap *PublishedSnapshot, s *Sampler, scene string) {
 	inst.smooth.BeginFrame()
 	for range c.PanelTopInside(inst.ids.PrepareStr("imzrt-topbar")).Resizable(false).KeepIter() {
-		inst.renderTopBar(s)
+		inst.renderTopBar(snap, s)
 	}
 	for range c.PanelBottomInside(inst.ids.PrepareStr("imzrt-status")).Resizable(false).KeepIter() {
-		inst.renderStatusRow(snap)
+		inst.renderStatusRow(snap, s)
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
