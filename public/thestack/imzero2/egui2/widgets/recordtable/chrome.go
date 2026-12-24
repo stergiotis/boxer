@@ -75,7 +75,8 @@ type Chrome struct {
 }
 
 // Cell is one body cell's content and look for [Chrome.SelectableCell]. The
-// zero value is an empty, unselected, centred, truncated cell.
+// zero value is an empty, unselected, centred, truncated cell; [RenderGrid]
+// moves a centred cell of a numeric column to the right edge.
 type Cell struct {
 	Text string
 	// Weak dims the text (a placeholder, a gutter).
@@ -91,6 +92,9 @@ type Cell struct {
 	// it, for free-text columns so their values line up under the
 	// left-aligned header.
 	LeftAlign bool
+	// RightAlign moves the text to the cell's right edge, for numbers, whose
+	// digits then stand under each other. LeftAlign wins over it.
+	RightAlign bool
 	// Tone colours the text when Toned is set (a ✓ in success, a ✗ in error).
 	Tone  color.Color
 	Toned bool
@@ -170,6 +174,21 @@ func (inst *Chrome) HeaderCell(id uint64, padX float32, body func()) {
 	inst.Inset(id^HeaderFrameSalt, padX, color.Transparent, false, body)
 }
 
+// headerCellAt is HeaderCell with the content at the right edge when right is
+// set: over numbers, the caption stands where they do, and what follows it
+// (a type tag) to its left.
+func (inst *Chrome) headerCellAt(id uint64, padX float32, right bool, body func()) {
+	if !right {
+		inst.HeaderCell(id, padX, body)
+		return
+	}
+	inst.HeaderCell(id, padX, func() {
+		for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
+			body()
+		}
+	})
+}
+
 // SelectableCell renders one grid cell as a full-width, cross-justified
 // selectable button so a primary click anywhere in the cell — not only on the
 // painted glyphs — selects the row. egui sizes a frameless button to its
@@ -190,8 +209,8 @@ func (inst *Chrome) HeaderCell(id uint64, padX float32, body func()) {
 // paints the frame's outer rect, and the text does not shift versus an
 // unselected cell because every cell wears the same Frame either way.
 //
-// [Cell.LeftAlign] only swaps the cross-axis alignment of the justifying
-// wrapper (Center → Min); everything else — the full-width justify that grows
+// [Cell.LeftAlign] and [Cell.RightAlign] only swap the cross-axis alignment
+// of the justifying wrapper (Center → Min, Max); everything else — the full-width justify that grows
 // the hit area, the button id, the height flooring, the selection band — is
 // unchanged, since VerticalCenteredJustified is exactly this same top-down
 // cross-justified layout with Center rather than Min cross-alignment.
@@ -243,19 +262,26 @@ func (inst *Chrome) SelectableCell(id uint64, padX float32, cell Cell) (clicked 
 		fill, filled = SelectionFill, true
 	}
 	inst.Inset(id^CellFrameSalt, padX, fill, filled, func() {
-		if cell.LeftAlign {
-			for range c.UiWithLayout().
-				MainDirTopDown().
-				CrossAlignMin().
-				CrossJustify(true).
-				KeepIter() {
-				emitButton()
-			}
-		} else {
-			for range c.VerticalCenteredJustified().KeepIter() {
-				emitButton()
-			}
-		}
+		cell.justify(emitButton)
 	})
 	return
+}
+
+// justify runs body in the layout that stretches it across the cell with its
+// text at the edge the cell asks for.
+func (cell *Cell) justify(body func()) {
+	switch {
+	case cell.LeftAlign:
+		for range c.UiWithLayout().MainDirTopDown().CrossAlignMin().CrossJustify(true).KeepIter() {
+			body()
+		}
+	case cell.RightAlign:
+		for range c.UiWithLayout().MainDirTopDown().CrossAlignMax().CrossJustify(true).KeepIter() {
+			body()
+		}
+	default:
+		for range c.VerticalCenteredJustified().KeepIter() {
+			body()
+		}
+	}
 }

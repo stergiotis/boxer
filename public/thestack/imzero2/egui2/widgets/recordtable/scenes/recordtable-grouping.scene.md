@@ -50,13 +50,12 @@ Run it with `scripts/dev/scene.sh` and this file's path (ADR-0248).
 {"do":"wait","value":"lines: 37","role":"label"}
 {"do":"click","name":"/holds/0/mass","nth":0,"comment":"the first of three readings of that path, Aurora's"}
 {"do":"wait","value":"selected: Aurora cargo /holds/0/mass","role":"label"}
-{"do":"click","name":"Aggregate: mean","comment":"to the sum; the demo refits on the change, now that the grid is on screen — the first fit saw only the rows the gallery's scroll had uncovered"}
-{"do":"wait","name":"Aggregate: sum","role":"button"}
-{"do":"wait","value":"last action: aggregate toggled","role":"label"}
+{"do":"click","name":"Sum","role":"button","comment":"to the sum; the demo refits on the change, now that the grid is on screen — the first fit saw only the rows the gallery's scroll had uncovered"}
+{"do":"wait","value":"last action: aggregate changed","role":"label"}
 {"do":"capture","text":"recordtable-grouping-section","comment":"the bands at three depths beside the sum under the value column, a selected leaf, stripes on the leaves only"}
 
 {"do":"note","text":"--- a level whose key is a record row: the band selects, the chevron still folds ---"}
-{"do":"click","name":"vessel › path"}
+{"do":"click","name":"Vessel › path"}
 {"do":"wait","value":"lines: 45","role":"label","comment":"three vessels, every path open under each: the expansion is keyed by path, so the earlier expand-all carries over"}
 {"do":"click","name":"Collapse all"}
 {"do":"wait","value":"lines: 3","role":"label","comment":"the three vessel bands, all on screen"}

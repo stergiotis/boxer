@@ -210,6 +210,15 @@ type State struct {
 	// content. The others draw their text cut on that frame too: egui_table
 	// widens any column to what its cells take.
 	fits []bool
+	// right says of each of Input.Columns whether its cells stand at the
+	// right edge, as last drawn: the header follows its values.
+	right []bool
+	// fitLeaves is how many record rows the last fit measured, drawnLeaves
+	// how many the last frame drew: a fit made over group lines alone, or
+	// over the row or two that were in view, is made again once more show.
+	fitLeaves, drawnLeaves int64
+	// keyFrame is the id of the frame that captures the arrow keys (keys.go).
+	keyFrame uint64
 	// widthsSeen is set after the first width report: that report is the
 	// crate's first-show fit, not a drag.
 	widthsSeen bool
@@ -229,8 +238,9 @@ type State struct {
 // Result is what one frame of the grid produced. Its readbacks — the clicks
 // and the widths — describe the previous frame's response, one frame late.
 type Result struct {
-	// Clicked is the record row whose cell was primary-clicked, -1 for none.
-	// The grid does not select it; the host does, through Selected.
+	// Clicked is the record row whose cell was primary-clicked, or the one the
+	// arrow keys moved to from the selected row, -1 for none. The grid does
+	// not select it; the host does, through Selected.
 	Clicked int64
 	// SortClicked is the Arrow column whose header was clicked, -1 for none.
 	// The host applies it — Sort.Apply(res) — or routes it first (play sends
@@ -266,7 +276,10 @@ type Result struct {
 // and inset, full-cell click targets ([Chrome]). Widths come from the user's
 // stored overrides, else egui_table's fit to the content on the first frame
 // with rows, on any frame the column set changes, and on any frame the host
-// asks (Input.Refit); a drag is captured back to the resolver.
+// asks (Input.Refit); a drag is captured back to the resolver. After a click
+// in it the grid has the keyboard, and the arrow keys, Home, End and the page
+// keys move the selection (Result.Clicked). A cell cut at its column's edge
+// shows its whole text on hover.
 func RenderGrid(in Input) (res Result) {
 	res.Clicked, res.SortClicked = -1, -1
 	res.GroupToggled, res.GroupClicked, res.GroupOrderClicked = -1, -1, -1
@@ -289,7 +302,15 @@ func RenderGrid(in Input) (res Result) {
 			}
 			return
 		}
-		in.render(&res, scopeKey)
+		kf := c.Frame(in.Ids.PrepareStr("keys")).CaptureKeys(uint64(gridKeyMask))
+		in.State.keyFrame = kf.Id()
+		for range kf.KeepIter() {
+			in.render(&res, scopeKey)
+		}
+		// The frame senses no click, so a click on a cell asks for the focus.
+		if res.Clicked >= 0 {
+			c.RequestFocus(in.State.keyFrame)
+		}
 	}
 	return
 }
@@ -384,6 +405,44 @@ func cellRows(n int64, rb, re uint64, ok, refit bool, screenful uint64, anchor i
 		lo, hi = 0, n
 	}
 	hi = min(hi, lo+fitMaxRows)
+	return
+}
+
+// fitEnoughLeaves is how many record rows make a fit worth keeping.
+const fitEnoughLeaves = 8
+
+// thinFit reports whether the columns were fitted to so few record rows that
+// the ones now drawn should be measured too: grouped lines folded when the fit
+// was made, or a grid that had only its first line in view. It settles, since
+// each further fit measures at least twice as many.
+func thinFit(fitted, drawn, total int64) (thin bool) {
+	return fitted < min(fitEnoughLeaves, total) && drawn >= max(2*fitted, 1)
+}
+
+// leavesIn counts the record rows among the display positions [lo, hi).
+func (in *Input) leavesIn(lay *Layout, lo, hi int64) (n int64) {
+	if lay == nil {
+		return max(hi-lo, 0)
+	}
+	for _, ln := range lay.Lines[lo:max(hi, lo)] {
+		if !ln.IsGroup() {
+			n++
+		}
+	}
+	return
+}
+
+// cellRoom is the width between the insets of each column, as egui_table last
+// reported the columns, else as resolved.
+func (in *Input) cellRoom(et c.EndETableFluid, resolved []float64, pad float32) (avail []float32) {
+	avail = make([]float32, len(resolved))
+	fetched, ok := et.ColumnWidths()
+	for i, w := range resolved {
+		avail[i] = float32(w) - 2*pad
+		if ok && i < len(fetched) {
+			avail[i] = fetched[i] - 2*pad
+		}
+	}
 	return
 }
 
@@ -533,6 +592,9 @@ func (in *Input) render(res *Result, scopeKey string) {
 	// continuously would move the columns while the user reads.
 	refit := in.Refit || st.again
 	st.again = false
+	if !refit && thinFit(st.fitLeaves, st.drawnLeaves, in.sourceRows()) {
+		refit = true
+	}
 	if sig := widthSignature(cols); sig != st.sig && n > 0 {
 		st.sig, refit = sig, true
 	}
@@ -622,14 +684,32 @@ func (in *Input) render(res *Result, scopeKey string) {
 		}
 	}
 
+	if n := len(in.Columns); len(st.right) != n {
+		st.right = make([]bool, n)
+	}
 	in.renderHeaders(res, et, cols, tag, pad)
 
 	// Only the rows egui_table will draw (cellRows).
 	rb, re, _, _, _, ok := et.VisibleRange()
+	if to, moved := in.keyMove(lay, start, n, int64(re)-int64(rb)); moved {
+		res.Clicked = in.leafAt(lay, start+to)
+		et = et.ScrollToRow(uint64(to), scrollAlignNone)
+	}
 	if ok {
 		res.VisibleFrom, res.VisibleTo = start+min(int64(rb), n), start+min(int64(re), n)
 	}
 	rowLo, rowHi := cellRows(n, rb, re, ok, refit, c.EtScreenfulRows(in.MaxHeight, rowHeight), scrollTo)
+	// What egui_table drew, not what is emitted: it measures no other row.
+	st.drawnLeaves = 0
+	if ok {
+		st.drawnLeaves = in.leavesIn(lay, start+min(int64(rb), n), start+min(int64(re), n))
+	}
+	if refit {
+		st.fitLeaves = st.drawnLeaves
+	} else if thinFit(st.fitLeaves, st.drawnLeaves, in.sourceRows()) {
+		c.RequestRepaint()
+	}
+	avail := in.cellRoom(et, resolved, pad)
 
 	// Nothing on a page changes between most frames, so with a CellsKey the
 	// cells are captured once and replayed until one of their inputs moves
@@ -641,6 +721,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 	var raw []byte
 	if in.CellsKey != nil && !wrap {
 		key := in.cellsKey(cols, et, lay, start, n, rowLo, rowHi, refit, pad)
+		key.widths = foldWidths(avail)
 		raw = st.cells.retained(key, c.CurrentApplicationState.StateManager)
 		if raw == nil {
 			st.cells.beginCapture(key)
@@ -658,7 +739,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 		in.captureWidths(res, et, cols, tag)
 		return
 	}
-	in.renderCells(res, et, &chrome, lay, pad, start, rowLo, rowHi, refit, wrap, rowHeight)
+	in.renderCells(res, et, &chrome, lay, pad, avail, start, rowLo, rowHi, refit, wrap, rowHeight)
 	if in.CellsKey != nil && !wrap {
 		st.cells.endCapture(et.CellsBytes())
 	}
@@ -704,7 +785,7 @@ func (in *Input) cellsKey(cols []colwidth.Column, et c.EndETableFluid, lay *Layo
 // renderCells emits the cells of display rows [rowLo, rowHi) of the window.
 // Each cell is scoped by its record row and keyed by its column position, so
 // a cell keeps its id across a sort and a page turn.
-func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, start, rowLo, rowHi int64, refit, wrap bool, rowHeight float32) {
+func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, avail []float32, start, rowLo, rowHi int64, refit, wrap bool, rowHeight float32) {
 	ids := in.Ids
 	lead := in.lead()
 	sel, hasSel := in.selection()
@@ -731,7 +812,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			if vis, _ := et.ColVisible(0); vis {
 				for range et.Cells(uint64(local), 0) {
 					for range c.IdScope(ids.PrepareSeq(uint64(row))) {
-						if chrome.SelectableCell(0, pad, Cell{Text: strconv.FormatInt(row+1, 10), Selected: selected, Untruncated: refit}) {
+						if chrome.SelectableCell(0, pad, Cell{Text: strconv.FormatInt(row+1, 10), RightAlign: true, Selected: selected, Untruncated: refit}) {
 							res.Clicked = row
 						}
 					}
@@ -744,6 +825,10 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 				continue
 			}
 			cell := in.cell(&in.Columns[i], row)
+			if f, ok := in.field(&in.Columns[i]); ok && !cell.LeftAlign && numberLike(f.Type) {
+				cell.RightAlign = true
+			}
+			in.State.right[i] = cell.RightAlign && !cell.LeftAlign
 			cell.Selected, cell.Untruncated = selected, in.State.fits[i]
 			if cell.Untruncated {
 				cell.Text = FitRunes(cell.Text, FitMaxRunes)
@@ -752,6 +837,9 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			cell.Wrap = wrapped
 			if wrapped && cell.Hover == "" && in.State.rowCut[row] {
 				cell.Hover = cell.Text
+			}
+			if !wrapped && !cell.Untruncated && cell.Hover == "" && isCut(cell.Text, avail[lead+i]) {
+				cell.Hover = FitRunes(cell.Text, hoverMaxRunes)
 			}
 			for range et.Cells(uint64(local), pos) {
 				for range c.IdScope(ids.PrepareSeq(uint64(row))) {
@@ -831,8 +919,10 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 			if vis, _ := et.ColVisible(0); vis {
 				for range et.Headers(0, 0) {
 					chrome.HeaderCell(0, pad, func() {
-						for rt := range c.RichTextLabel("#") {
-							rt.Weak().Monospace()
+						for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
+							for rt := range c.RichTextLabel("#") {
+								rt.Weak().Monospace()
+							}
 						}
 					})
 				}
@@ -862,7 +952,7 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 			}
 			sortable := hasField && !col.NoSort && (in.Sort != nil || level >= 0)
 			header := func() {
-				chrome.HeaderCell(uint64(pos), pad, func() {
+				chrome.headerCellAt(uint64(pos), pad, in.State.right[i], func() {
 					if sortable {
 						glyph, hint := "", " — click to sort"
 						if level >= 0 {
@@ -874,12 +964,18 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 						// header does not change width when a sort starts,
 						// and a one-letter name is not a target the width of
 						// one letter (ADR-0363 (proposed) M1).
+						// Over numbers the room is before the name, which
+						// then ends where they do.
+						text := name + glyph
 						if glyph == "" {
-							glyph = "\u00a0\u00a0"
+							text = name + "\u00a0\u00a0"
+							if in.State.right[i] {
+								text = "\u00a0\u00a0" + name
+							}
 						}
 						for range c.HoverText(hover + hint).KeepIter() {
 							btn := c.Button(ids.PrepareSeq(uint64(pos)),
-								c.Atoms().BeginRichText(name+glyph).Strong().Monospace().End().Keep()).
+								c.Atoms().BeginRichText(text).Strong().Monospace().End().Keep()).
 								Frame(false)
 							if !in.State.fits[i] {
 								btn = btn.Truncate()

@@ -38,6 +38,9 @@ type cellsKey struct {
 	// columns folds the column identities, their Arrow indices and the
 	// host's per-position visibility.
 	columns uint64
+	// widths folds the reported column widths, which decide the cells that
+	// are cut and so carry their text on hover.
+	widths uint64
 }
 
 // cellsCache keeps the last capture of a grid's cells and the wire ids of the
@@ -152,4 +155,12 @@ func foldColumns(cols []colwidth.Column, arrowIdx func(pos int) int, visible fun
 		_, _ = h.Write([]byte{1})
 	}
 	return h.Sum64()
+}
+
+// foldWidths hashes the column widths, rounded to a point.
+func foldWidths(widths []float32) (h uint64) {
+	for _, w := range widths {
+		h = h*1099511628211 + uint64(w+0.5) + 1
+	}
+	return
 }

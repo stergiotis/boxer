@@ -26,6 +26,9 @@ import (
 // it, the same value widgets/tree uses.
 const scrollAlignCenter uint8 = 2
 
+// scrollAlignNone scrolls no further than it takes to show the row.
+const scrollAlignNone uint8 = 0
+
 // GroupIndent is the band's inset per depth.
 const GroupIndent float32 = 14
 
@@ -240,15 +243,7 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 						}
 						lb.Send()
 					}
-					if cell.LeftAlign {
-						for range c.UiWithLayout().MainDirTopDown().CrossAlignMin().CrossJustify(true).KeepIter() {
-							emit()
-						}
-					} else {
-						for range c.VerticalCenteredJustified().KeepIter() {
-							emit()
-						}
-					}
+					cell.justify(emit)
 				})
 			}
 		}
@@ -256,7 +251,7 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 	if lead > 0 && in.Groups.Levels()[g.Level].KeyIsRow {
 		if vis, _ := et.ColVisible(0); vis {
 			if row, ok := g.KeyRow(); ok {
-				cellLabel(0, Cell{Text: strconv.FormatInt(row+1, 10), Weak: true})
+				cellLabel(0, Cell{Text: strconv.FormatInt(row+1, 10), Weak: true, RightAlign: true})
 			}
 		}
 	}
@@ -275,6 +270,7 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		} else if v, ok := lay.Aggregate(group, i); ok {
 			cell = Cell{Text: FormatAgg(col.Agg, v)}
 		}
+		cell.RightAlign = in.State.right[i]
 		cell.Untruncated = in.State.fits[i]
 		if cell.Untruncated {
 			cell.Text = FitRunes(cell.Text, FitMaxRunes)

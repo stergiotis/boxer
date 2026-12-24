@@ -72,14 +72,19 @@ them, to its default width.
 
 A `Column` names an Arrow column and how to show it. The defaults cover a
 plain value: the field name as the caption, `name — type` on hover, the
-un-glossed value as the text, left-aligned for strings.
+un-glossed value as the text, left-aligned for strings and at the right edge
+for numbers.
 
 - **A caption that is not the field name** goes in `Header`; small lines
   under it (a type tag, a unit) in `Sub`. Stored widths stay keyed on the
   field name, so renaming a caption does not lose them.
 - **A cell that needs formatting, a colour or a link** gets a `Cell`
   function. It receives the record row and returns the text and the look;
-  the grid sets selection and truncation itself.
+  the grid sets selection and truncation itself. It also moves a cell of a
+  numeric column to the right edge unless the function sets `LeftAlign`, and
+  shows a cell's whole text on hover where the column cuts it and the function
+  set no `Hover`. A computed column has no type to go by: set `RightAlign` on
+  its numbers.
 - **A computed column** has `Arrow: -1`, a `Header` and a `Cell`. It is
   never sortable.
 - **A column rendered two ways in two grids** needs `WidthView` (one per
@@ -146,10 +151,18 @@ nothing rather than row 0. `Order` can be a
 filter's rows instead of the sort's; `PageStart` and `PageEnd` window it for
 a pager.
 
+After a click in it the grid has the keyboard: the arrow keys, Home, End,
+Page Up and Page Down move from the selected row, stepping over group lines,
+and arrive as `Clicked`. A host needs no code for them, but its handling of
+`Clicked` runs once per key press, so it should be as cheap as a selection.
+The keys stop at the ends of the page, and do nothing while there is no
+selection.
+
 ## Two choices the grid cannot make for you
 
 **`Refit` — when the columns should fit their content again.** The grid fits
-once per column set, on the first frame with rows. Set `Refit` on a frame
+once per column set, on the first frame with rows, and again while that fit
+had only a few rows in view to measure. Set `Refit` on a frame
 whose content is a new answer — play sets it on every new query result, so
 the widths belong to the result on screen. Leave it off for a table that is
 polled or appended to: there the content changes under the reader, and a

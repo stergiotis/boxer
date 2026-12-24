@@ -22,6 +22,11 @@
 // key and leaf count — with the aggregates under their columns, and reports
 // its clicks for the host's [GroupState.Apply].
 //
+// Numbers stand at the right edge of their column, under a header that does
+// too, and a cell the column cuts shows its whole text on hover. A click
+// gives the grid the keyboard: the arrow keys, Home, End, Page Up and Page
+// Down then move the selection over the leaves and arrive as Result.Clicked.
+//
 // A host that can name everything its cells read passes it as
 // Input.CellsKey, and the grid replays the previous frame's cells instead of
 // rebuilding them while nothing moves and no cell is touched.
