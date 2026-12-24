@@ -449,3 +449,4 @@ withdrawn, deferred — is described in the
 | [0435](./0435-system-menu-and-warnings.md) | The desktop keeps warnings in sight and puts the runtime's readings in a System menu | accepted | 2026-12-23 |  |
 | [0436](./0436-panes-declare-the-format-they-draw.md) | play's panes declare the format they draw, and every surface teaches from it | accepted | 2026-12-22 |  |
 | [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | proposed | 2026-12-23 |  |
+| [0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) | Capability system unification — algebraic bus filters, monotonic authority lattice, and dual-lattice exits | proposed | 2026-12-24 |  |
