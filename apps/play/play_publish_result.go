@@ -51,6 +51,7 @@ type PublishResultOutcome struct {
 	Rows      int64  `desc:"the rows published: the whole main result"`
 	Columns   int32  `desc:"its columns"`
 	Revision  uint64 `json:",omitzero" desc:"the bundle's revision once it is live"`
+	Warning   string `json:",omitzero" desc:"what the bundle's provenance will not show, such as rows that came from values written into the statement rather than from a table or dataset"`
 	Following string `desc:"what the call's answer means: it comes once the bundle is live, and another app then reads the dataset whole by its alias"`
 }
 
@@ -100,7 +101,8 @@ func addPublishResultOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 		Follows: []string{"only a whole main result is published: one the row cap cut short is refused, as is one still loading or failed",
 			"the call answers once the bundle is live, with its revision; list_bundles reports this window's last publish too",
 			"the bundle lives as long as this window, and publishing again under its alias replaces it",
-			"another window opens it with open_bundle; another app reads the dataset <bundle>__result whole by that alias, and the task that published it needs no grant entry to read it"}},
+			"another window opens it with open_bundle; another app reads the dataset <bundle>__result whole by that alias, and the task that published it needs no grant entry to read it",
+			"publish rows from the app that computed them: a result whose statement only spells out values reads no source, so the bundle names no input, and the answer's warning says so"}},
 		func(inst *PlayLauncher, call app.OperationCall, in PublishResultArgs) (out PublishResultOutcome, err error) {
 			return inst.publishResult(call, in)
 		})
@@ -203,6 +205,9 @@ func (inst *PlayLauncher) publishResult(call app.OperationCall, in PublishResult
 	seq := inst.publish.started
 	out = PublishResultOutcome{Bundle: in.Bundle, Dataset: adhocdata.DatasetAlias(in.Bundle, local), Rows: rec.NumRows(),
 		Columns: int32(rec.NumCols()), Following: "list_bundles"}
+	if len(inputs) == 0 && readsNoSource(source) {
+		out.Warning = noSourceWarning
+	}
 	if call.Writer != opwire.WriterPerson {
 		if inst.publish.calls == nil {
 			inst.publish.calls = make(map[string]publishCall, 1)

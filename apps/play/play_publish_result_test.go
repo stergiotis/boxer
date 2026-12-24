@@ -20,12 +20,18 @@ import (
 
 func mainIntResult(t *testing.T, l *PlayLauncher, term runstream.Terminal, vals ...int64) {
 	t.Helper()
+	mainIntResultOf(t, l, "SELECT n FROM counts", term, vals...)
+}
+
+// mainIntResultOf finishes the main lane with vals as the result of sql.
+func mainIntResultOf(t *testing.T, l *PlayLauncher, sql string, term runstream.Terminal, vals ...int64) {
+	t.Helper()
 	schema := arrow.NewSchema([]arrow.Field{{Name: "n", Type: arrow.PrimitiveTypes.Int64}}, nil)
 	rb := array.NewRecordBuilder(memory.DefaultAllocator, schema)
 	defer rb.Release()
 	rb.Field(0).(*array.Int64Builder).AppendValues(vals, nil)
 	rec := rb.NewRecordBatch()
-	l.inner.graph.mainLane.finish("SELECT number AS n FROM numbers(3)", nil, time.Now(), rec, rec.Schema(), rec.NumRows(), Summary{}, nil, term)
+	l.inner.graph.mainLane.finish(sql, nil, time.Now(), rec, rec.Schema(), rec.NumRows(), Summary{}, nil, term)
 }
 
 func publishResultOp(t *testing.T, h app.OperationsHandlerI, in PublishResultArgs) (out PublishResultOutcome, err error) {
@@ -70,7 +76,7 @@ func TestPublishResultPublishesTheMainResultAsABundle(t *testing.T) {
 	assert.Contains(t, doc, "datasets: [result]")
 	assert.Contains(t, doc, "tabs: [chart]")
 	assert.Contains(t, doc, "SELECT n FROM keelson('result') ORDER BY n")
-	assert.Contains(t, doc, "SELECT number AS n FROM numbers(3)", "the query that produced the rows rides along")
+	assert.Contains(t, doc, "SELECT n FROM counts", "the query that produced the rows rides along")
 
 	read, err := adhocdata.ReadAll(t.Context(), reader, "counts__result", nil)
 	require.NoError(t, err)
@@ -82,6 +88,25 @@ func TestPublishResultPublishesTheMainResultAsABundle(t *testing.T) {
 		vals = append(vals, rdr.RecordBatch().Column(0).(*array.Int64).Int64Values()...)
 	}
 	assert.Equal(t, []int64{0, 1, 2}, vals)
+}
+
+// A result whose statement reads nothing is published with a warning: its
+// bundle names no input, and the answer says so where a table-made one
+// carries none.
+func TestPublishResultWarnsOfAResultThatReadsNoSource(t *testing.T) {
+	fakeAppletDocs(t)
+	l, h, _ := bundleLauncher(t)
+	mainIntResultOf(t, l, "SELECT arrayJoin([51, 66, 70]) AS n", runstream.Terminal{}, 51, 66, 70)
+	out, err := publishResultOp(t, h, PublishResultArgs{Bundle: "typed"})
+	require.NoError(t, err)
+	assert.Equal(t, noSourceWarning, out.Warning)
+	require.Empty(t, waitPublished(t, l).Error, "warned, not refused")
+
+	mainIntResult(t, l, runstream.Terminal{}, 0, 1, 2)
+	out, err = publishResultOp(t, h, PublishResultArgs{Bundle: "counts"})
+	require.NoError(t, err)
+	assert.Empty(t, out.Warning)
+	waitPublished(t, l)
 }
 
 // A prefix is refused: a dataset made of it would miss rows with nothing
