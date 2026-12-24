@@ -209,3 +209,159 @@ func BenchmarkColormapMapSymLog(b *testing.B) {
 		cfg.Map(src, dst)
 	}
 }
+
+func TestDiscreteBinsQuantizationAllScales(t *testing.T) {
+	pal := FromDiverging(styletokens.DivergingVik)
+
+	// Odd Bins on symmetric diverging Vik puts 0 in the exact neutral center band.
+	cfg := NewConfig(pal, -100, 100)
+	cfg.Bins = 5
+	require.True(t, cfg.IsDiscrete())
+	require.Equal(t, 5, cfg.BandCount())
+	require.Equal(t, paletteLerp(pal, 0.5), cfg.At(0))
+	require.Equal(t, pal[0], cfg.At(-100))
+	require.Equal(t, pal[len(pal)-1], cfg.At(100))
+	require.Equal(t, cfg.BandColor(0), cfg.At(-99.9))
+	require.Equal(t, cfg.BandColor(0), cfg.At(-60.01))
+	require.Equal(t, cfg.BandColor(1), cfg.At(-59.99))
+	require.Equal(t, cfg.BandColor(4), cfg.At(100))
+	// Out-of-range BandColor clamps safely.
+	require.Equal(t, cfg.BandColor(0), cfg.BandColor(-3))
+	require.Equal(t, cfg.BandColor(4), cfg.BandColor(99))
+
+	// Verify Map == At across all 5 scales, plus Bins > 256 fallback path.
+	for _, tc := range []struct {
+		name  string
+		scale ScaleE
+		lo    float64
+		hi    float64
+		bins  uint16
+		vals  []float32
+	}{
+		{"linear5", ScaleLinearE, 0, 10, 5, []float32{0, 1.9, 2.0, 5.0, 9.9, 10.0}},
+		{"log4", ScaleLogE, 1, 1e4, 4, []float32{1, 5, 10, 50, 100, 999, 1e4}},
+		{"db4", ScaleDbE, -40, 0, 4, []float32{1.1e-4, 1e-3, 1e-2, 1e-1, 1.0}},
+		{"sqrt5", ScaleSqrtE, 0, 100, 5, []float32{0, 3.9, 4.1, 25, 64, 100}},
+		{"symlog7", ScaleSymLogE, -1000, 1000, 7, []float32{-1000, -50, 0, 50, 1000}},
+		{"bins300", ScaleLinearE, 0, 300, 300, []float32{0, 1.5, 150, 299.9, 300}},
+	} {
+		c := NewConfig(pal, tc.lo, tc.hi)
+		c.Scale = tc.scale
+		c.Bins = tc.bins
+		dst := make([]uint32, len(tc.vals))
+		stats := c.Map(tc.vals, dst)
+		require.Equal(t, ColumnStats{}, stats, tc.name)
+		for i, v := range tc.vals {
+			require.Equal(t, c.At(float64(v)), dst[i], "%s[%d]=%v", tc.name, i, v)
+		}
+	}
+
+	// Map with Bins must allocate zero heap memory.
+	src := make([]float32, 128)
+	for i := range src {
+		src[i] = float32(-100 + float64(i)*200/127)
+	}
+	dst := make([]uint32, len(src))
+	allocs := testing.AllocsPerRun(50, func() {
+		cfg.Map(src, dst)
+	})
+	require.Zero(t, allocs, "quantized Map must not allocate")
+}
+
+func TestDiscreteBoundariesAndFallback(t *testing.T) {
+	pal := FromSequential(styletokens.SequentialBatlow)
+	cfg := NewConfig(pal, 0, 1)
+	cfg.Boundaries = []float64{0.001, 0.01, 0.05, 0.1, 1.0}
+	cfg.UnderflowColor = color.NRGBA{R: 0x11, A: 0xff}
+	cfg.OverflowColor = color.NRGBA{B: 0x99, A: 0xff}
+	cfg.BadColor = color.NRGBA{G: 0x77, A: 0xff}
+
+	require.True(t, cfg.IsDiscrete())
+	require.True(t, cfg.HasValidBoundaries())
+	require.Equal(t, 4, cfg.BandCount())
+	lo, hi := cfg.Range()
+	require.Equal(t, 0.001, lo)
+	require.Equal(t, 1.0, hi)
+
+	// Left-closed intervals [b_j, b_{j+1}), top endpoint b_k inclusive.
+	require.Equal(t, cfg.BandColor(0), cfg.At(0.001))
+	require.Equal(t, cfg.BandColor(0), cfg.At(0.0099))
+	require.Equal(t, cfg.BandColor(1), cfg.At(0.01))
+	require.Equal(t, cfg.BandColor(2), cfg.At(0.05))
+	require.Equal(t, cfg.BandColor(3), cfg.At(0.1))
+	require.Equal(t, cfg.BandColor(3), cfg.At(1.0))
+	// At clamps outside boundaries to endpoint bands; NaN maps to BadColor.
+	require.Equal(t, cfg.BandColor(0), cfg.At(-5))
+	require.Equal(t, cfg.BandColor(3), cfg.At(99))
+	require.Equal(t, nrgbaToRGBAu32(cfg.BadColor), cfg.At(math.NaN()))
+
+	src := []float32{0.0005, 0.001, 0.02, 0.08, 1.0, 2.0, float32(math.NaN())}
+	dst := make([]uint32, len(src))
+	stats := cfg.Map(src, dst)
+	require.Equal(t, uint32(1), stats.Underflow)
+	require.Equal(t, uint32(1), stats.Overflow)
+	require.Equal(t, uint32(1), stats.BadSamples)
+	require.Equal(t, nrgbaToRGBAu32(cfg.UnderflowColor), dst[0])
+	require.Equal(t, cfg.BandColor(0), dst[1])
+	require.Equal(t, cfg.BandColor(1), dst[2])
+	require.Equal(t, cfg.BandColor(2), dst[3])
+	require.Equal(t, cfg.BandColor(3), dst[4])
+	require.Equal(t, nrgbaToRGBAu32(cfg.OverflowColor), dst[5])
+	require.Equal(t, nrgbaToRGBAu32(cfg.BadColor), dst[6])
+
+	allocs := testing.AllocsPerRun(50, func() {
+		cfg.Map(src, dst)
+	})
+	require.Zero(t, allocs, "boundary Map must not allocate")
+
+	// ScaleDbE with dB boundaries compares 10*log10(power) against dB thresholds.
+	dbCfg := NewConfig(pal, -60, 0)
+	dbCfg.Scale = ScaleDbE
+	dbCfg.Boundaries = []float64{-60, -30, -10, 0}
+	require.Equal(t, dbCfg.BandColor(0), dbCfg.At(1e-5)) // -50 dB
+	require.Equal(t, dbCfg.BandColor(1), dbCfg.At(1e-2)) // -20 dB
+	require.Equal(t, dbCfg.BandColor(2), dbCfg.At(0.5))  // -3 dB
+	require.Equal(t, dbCfg.BandColor(0), dbCfg.At(0))    // non-positive clamps
+	dbSrc := []float32{0, 1e-5, 1e-2, 0.5, 10}
+	dbDst := make([]uint32, len(dbSrc))
+	dbStats := dbCfg.Map(dbSrc, dbDst)
+	require.Equal(t, uint32(1), dbStats.Underflow)
+	require.Equal(t, uint32(1), dbStats.Overflow)
+	require.Equal(t, dbCfg.BandColor(0), dbDst[1])
+	require.Equal(t, dbCfg.BandColor(1), dbDst[2])
+	require.Equal(t, dbCfg.BandColor(2), dbDst[3])
+
+	// ScaleLogE and ScaleSqrtE with Boundaries clamp domain-invalid inputs in At
+	// and classify them as Underflow in Map.
+	logCfg := NewConfig(pal, 1, 100)
+	logCfg.Scale = ScaleLogE
+	logCfg.Boundaries = []float64{-10, -1, 1, 10}
+	logCfg.UnderflowColor = color.NRGBA{R: 0x22, A: 0xff}
+	require.Equal(t, logCfg.BandColor(0), logCfg.At(-2))
+	require.Equal(t, logCfg.BandColor(0), logCfg.At(0))
+	logDst := make([]uint32, 2)
+	logStats := logCfg.Map([]float32{-2, 5}, logDst)
+	require.Equal(t, uint32(1), logStats.Underflow)
+	require.Equal(t, nrgbaToRGBAu32(logCfg.UnderflowColor), logDst[0])
+	require.Equal(t, logCfg.BandColor(2), logDst[1])
+
+	sqrtCfg := NewConfig(pal, 0, 100)
+	sqrtCfg.Scale = ScaleSqrtE
+	sqrtCfg.Boundaries = []float64{-10, -2, 0, 16}
+	sqrtCfg.UnderflowColor = color.NRGBA{R: 0x33, A: 0xff}
+	require.Equal(t, sqrtCfg.BandColor(0), sqrtCfg.At(-5))
+	sqrtDst := make([]uint32, 2)
+	sqrtStats := sqrtCfg.Map([]float32{-5, 4}, sqrtDst)
+	require.Equal(t, uint32(1), sqrtStats.Underflow)
+	require.Equal(t, nrgbaToRGBAu32(sqrtCfg.UnderflowColor), sqrtDst[0])
+	require.Equal(t, sqrtCfg.BandColor(2), sqrtDst[1])
+
+	// Malformed boundaries (descending, duplicate, NaN, len<2) fall back cleanly.
+	for _, bad := range [][]float64{{1}, {5, 2}, {1, 1, 2}, {0, math.NaN(), 2}, {0, math.Inf(1)}} {
+		bcfg := NewConfig(pal, 0, 10)
+		bcfg.Boundaries = bad
+		require.False(t, bcfg.HasValidBoundaries(), "bad=%v", bad)
+		require.False(t, bcfg.IsDiscrete(), "bad=%v", bad)
+		require.Equal(t, pal[0], bcfg.At(0))
+	}
+}
