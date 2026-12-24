@@ -873,12 +873,15 @@ func (inst *Repo) patchInfo(ctx context.Context, h t.PatchHash) (info PatchInfo,
 
 // ViewI is a consistent read transaction. Values obtained through it
 // (the graph, node ids, slices) must not be retained or used after the
-// View callback returns.
+// View callback returns. A view serves one goroutine.
 type ViewI interface {
 	Graph() t.GraphReaderI
 	Visualizable() t.VisualizableI
 	Applied() []t.PatchHash
-	PatchInfo(h t.PatchHash) (PatchInfo, bool)
+	// PatchInfo returns the logical envelope for h; ok is false for a
+	// patch the repo does not hold. ok is also false when h could not be
+	// read, and View then returns that error once its callback is done.
+	PatchInfo(h t.PatchHash) (info PatchInfo, ok bool)
 	LinearOrder() []t.NodeID
 	Conflicts() []algo.ConflictInfo
 }
@@ -886,6 +889,9 @@ type ViewI interface {
 // View runs fn under a shared lock against a resolved-at-rest pushoutgraph.
 // Reads never mutate: every verb leaves the pushoutgraph resolved, which
 // View asserts instead of defensively re-resolving.
+//
+// View fails when a PatchInfo of the callback could not read its patch, also
+// if fn returned nil: what fn computed then lacks that patch.
 func (inst *Repo) View(ctx context.Context, fn func(v ViewI) error) (err error) {
 	inst.mu.RLock()
 	defer inst.mu.RUnlock()
@@ -896,13 +902,19 @@ func (inst *Repo) View(ctx context.Context, fn func(v ViewI) error) (err error) 
 		err = eb.Build().Int("components", n).Errorf("pushoutgraph at rest has dirty pseudo-edge components — engine bug")
 		return
 	}
-	err = fn(&view{r: inst, ctx: ctx})
+	v := &view{r: inst, ctx: ctx}
+	err = fn(v)
+	if v.err != nil && !errors.Is(err, v.err) {
+		err = errors.Join(err, v.err)
+	}
 	return
 }
 
 type view struct {
 	r   *Repo
 	ctx context.Context
+	// err is the first failed read of a patch the repo should hold.
+	err error
 }
 
 func (inst *view) Graph() t.GraphReaderI         { return inst.r.g }
@@ -914,7 +926,19 @@ func (inst *view) Applied() []t.PatchHash {
 
 func (inst *view) PatchInfo(h t.PatchHash) (info PatchInfo, ok bool) {
 	info, err := inst.r.patchInfo(inst.ctx, h)
-	ok = err == nil
+	if err == nil {
+		ok = true
+		return
+	}
+	if errors.Is(err, ErrEnvelopeNotFound) {
+		if !slices.Contains(inst.r.applied, h) {
+			return
+		}
+		err = errors.Join(ErrCorruptStore, err)
+	}
+	if inst.err == nil {
+		inst.err = eb.Build().Stringer("patchHash", h).Errorf("read a patch of the view: %w", err)
+	}
 	return
 }
 
