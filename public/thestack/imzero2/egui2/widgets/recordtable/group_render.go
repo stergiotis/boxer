@@ -107,6 +107,7 @@ func (in *Input) renderRowBlocks(res *Result, et c.EndETableFluid, chrome *Chrom
 		ln := lay.Lines[start+local]
 		switch {
 		case ln.IsGroup():
+			et = et.BareRow(uint64(local)) // no column line through its label
 			for range et.Rows(uint64(local)) {
 				in.renderBand(res, chrome, lay, ln.Group, pad, rowHeight, leadW, labelW)
 			}

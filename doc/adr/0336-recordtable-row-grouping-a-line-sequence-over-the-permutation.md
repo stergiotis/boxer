@@ -659,6 +659,14 @@ The column lines still run through a band's label. `egui_table` paints them
 over the row block, so leaving them out on a group line is a change to the
 vendored table, which was not made here.
 
+### 2026-12-24 — no column lines on a group line
+
+The change to the vendored table is made. `egui_table`'s delegate now says
+per row whether the column lines run through it, and the etable binding has
+`bareRow` for it; the grid names its group lines. A line is still whole while
+it is pointed at or dragged, so a column can be resized from a group line as
+before. The delta is recorded in the vendored copy's `VENDORING.md`.
+
 ## References
 
 - [data-grid-grouping-design-space-survey](../adr-background-work/data-grid-grouping-design-space-survey.md) — the clean-room survey this decision rests on.

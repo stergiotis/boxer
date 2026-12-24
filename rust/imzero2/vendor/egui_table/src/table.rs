@@ -221,6 +221,12 @@ pub trait TableDelegate {
         row_nr as f32 * self.default_row_height()
     }
 
+    /// boxer delta: whether the column lines run through the given row. A row
+    /// whose content spans several columns, such as a group's heading, says no.
+    fn row_has_column_lines(&self, _row_nr: u64) -> bool {
+        true
+    }
+
     /// Default row height.
     ///
     /// This is used by the default implementation of [`Self::row_top_offset`].
@@ -494,6 +500,7 @@ impl Table {
                         visible_column_lines: Default::default(),
                         do_full_sizing_pass,
                         has_prefetched: false,
+                        bare_rows: Vec::new(),
                         egui_ctx: ui.clone(),
                     },
                 );
@@ -544,6 +551,10 @@ struct TableSplitScrollDelegate<'a> {
     do_full_sizing_pass: bool,
 
     has_prefetched: bool,
+
+    /// boxer delta: where on screen the visible rows without column lines
+    /// lie, top to bottom.
+    bare_rows: Vec<Rangef>,
 
     egui_ctx: Context,
 }
@@ -736,6 +747,11 @@ impl TableSplitScrollDelegate<'_> {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             row_ui.set_min_size(row_rect.size());
+
+            // boxer delta: both regions walk the same rows; one of them notes.
+            if do_prefetch && !self.table_delegate.row_has_column_lines(row_nr) {
+                self.bare_rows.push(row_rect.y_range());
+            }
 
             self.table_delegate.row_ui(&mut row_ui, row_nr);
 
@@ -930,7 +946,25 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
                 ui.visuals().widgets.noninteractive.bg_stroke
             };
 
-            ui.painter().vline(x, yrange, stroke);
+            // boxer delta: the line leaves out the bare rows, and is whole
+            // while it is pointed at or dragged.
+            let mut from = yrange.min;
+            if !resize_hover && !resize_response.dragged() {
+                for row in &self.bare_rows {
+                    // A row scrolled up under the header does not cut the
+                    // header's part of the line.
+                    let row_top = row.min.max(*self.header_row_y.last());
+                    if row_top < row.max && row_top < yrange.max {
+                        if from < row_top {
+                            ui.painter().vline(x, Rangef::new(from, row_top), stroke);
+                        }
+                        from = from.max(row.max);
+                    }
+                }
+            }
+            if from < yrange.max {
+                ui.painter().vline(x, Rangef::new(from, yrange.max), stroke);
+            }
         }
     }
 }

@@ -46,9 +46,12 @@ Each site is marked `// boxer delta:` in the source.
 | `TableSplitScrollDelegate::scroll_origin` (`src/table.rs`): where the scrolled region starts, right of the sticky columns and below the header rows | the reference the offsets are taken from |
 | `right_bottom_ui`, `right_top_ui` and `left_bottom_ui` take their offsets from `scroll_origin` instead of from the clip rect | the fix to the offset |
 | `Table::show` (`src/table.rs`) puts the table's `id_salt` on the `Ui` around its scroll area | the scroll offset is kept per table; without it, tables whose parent `Ui`s are nested alike share one offset, and one that fits its width keeps the others from scrolling sideways |
+| `TableDelegate::row_has_column_lines` and the `bare_rows` that `finish` leaves out of the column lines (`src/table.rs`) | the lines are painted over the rows, so they ran through the text of a row that spans columns, such as a group's band |
 | `Cargo.toml.orig`, `Cargo.lock` and `.cargo_vcs_info.json` not copied | not needed by a path dependency |
 
-The fixes are held by
+The column lines are held by
+`imzero2::etable_scroll::tests::column_lines_leave_out_the_bare_rows`; egui_table
+0.12 was not checked for a counterpart. The fixes are held by
 `imzero2::etable_scroll::tests::rows_stay_put_when_the_page_cuts_the_table`
 and `imzero2::etable_scroll::tests::tables_in_one_page_scroll_apart`, which
 fail against the upstream lines.

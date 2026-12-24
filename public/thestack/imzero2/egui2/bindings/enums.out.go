@@ -208,7 +208,7 @@ const (
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; the Rust client's generated enums carry the same
 // value from the same generation (ADR-0278 SD6).
-const IdlFingerprint uint64 = 0x64e214f17432b104
+const IdlFingerprint uint64 = 0xe65be99f782d58d0
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -420,9 +420,10 @@ const (
 	EndETableMethodIdAutoSizeMode    EndETableMethodIdE = 5
 	EndETableMethodIdStriped         EndETableMethodIdE = 6
 	EndETableMethodIdSelectedRow     EndETableMethodIdE = 7
-	EndETableMethodIdMaxHeight       EndETableMethodIdE = 8
-	EndETableMethodIdFillPane        EndETableMethodIdE = 9
-	EndETableMethodIdApplyWidths     EndETableMethodIdE = 10
+	EndETableMethodIdBareRow         EndETableMethodIdE = 8
+	EndETableMethodIdMaxHeight       EndETableMethodIdE = 9
+	EndETableMethodIdFillPane        EndETableMethodIdE = 10
+	EndETableMethodIdApplyWidths     EndETableMethodIdE = 11
 )
 
 const (

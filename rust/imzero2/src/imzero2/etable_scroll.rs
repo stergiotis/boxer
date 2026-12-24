@@ -294,6 +294,57 @@ mod tests {
         }
     }
 
+    struct BareRows;
+    impl egui_table::TableDelegate for BareRows {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+        fn cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::CellInfo) {}
+        fn row_has_column_lines(&self, row_nr: u64) -> bool {
+            row_nr != 1 && row_nr != 2
+        }
+    }
+
+    /// A column's line is there in the header and in the plain rows, and not
+    /// in the rows the delegate names.
+    #[test]
+    fn column_lines_leave_out_the_bare_rows() {
+        let ctx = egui::Context::default();
+        let mut lines: Vec<egui::Rangef> = Vec::new();
+        let mut top = 0.0;
+        for _ in 0..2 {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                top = ui.cursor().top();
+                egui_table::Table::new()
+                    .id_salt("t")
+                    .num_rows(5)
+                    .columns(vec![egui_table::Column::new(100.0)])
+                    .headers(vec![egui_table::HeaderRow::new(20.0)])
+                    .show(ui, &mut BareRows);
+            });
+            out.textures_delta.clear();
+            lines = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::LineSegment { points: [a, b], .. } if a.x == b.x => {
+                        Some(egui::Rangef::new(a.y - top, b.y - top))
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        let drawn = |y: f32| lines.iter().any(|r| r.contains(y));
+        // The header, then rows of 20 pt.
+        let want = [true, true, false, false, true, true];
+        for (i, want) in want.into_iter().enumerate() {
+            let y = 20.0 * i as f32 + 10.0;
+            assert_eq!(drawn(y), want, "at {y}, lines {lines:?}");
+        }
+    }
+
     struct CellLefts(f32);
     impl egui_table::TableDelegate for CellLefts {
         fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}

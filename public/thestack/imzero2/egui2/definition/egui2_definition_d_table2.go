@@ -102,6 +102,13 @@ func definitionsEtBlock() []*ir.BuilderFactoryNode {
 			CodeClientRust(rustClientCode("striped_flag = val;\n")).EndMethod().
 			BeginMethod("selectedRow").Arg("row", ctabb.U64).
 			CodeClientRust(rustClientCode("selected_row_opt = Some(row);\n")).EndMethod().
+			// bareRow leaves the column lines out of one row, for a row whose
+			// block spans columns (a group's band): the lines are painted
+			// over the row blocks and would run through its text. Called once
+			// per such row; only the visible ones matter. A line is whole
+			// while it is pointed at or dragged.
+			BeginMethod("bareRow").Arg("row", ctabb.U64).
+			CodeClientRust(rustClientCode("bare_rows.insert(row);\n")).EndMethod().
 			// maxHeight is a CEILING on the table's height, not the height
 			// itself: the table takes what its rows need and stops here. A
 			// table shorter than the ceiling renders at its own size, so a
@@ -177,6 +184,7 @@ let mut scroll_to_col_range: Option<(std::ops::RangeInclusive<usize>, Option<egu
 let mut auto_size_mode = egui_table::AutoSizeMode::Never;
 let mut striped_flag = false;
 let mut selected_row_opt: Option<u64> = None;
+let mut bare_rows: std::collections::HashSet<u64> = std::collections::HashSet::new();
 let mut max_height_override: Option<f32> = None;
 let mut fill_pane = false;
 let mut apply_widths_epoch: Option<u32> = None;
@@ -287,6 +295,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		// the set needs no explicit reset.
 		rows: &'sd std::collections::HashMap<u64, Vec<u8>>,
 		replayed_rows: std::collections::HashSet<u64>,
+		bare_rows: std::collections::HashSet<u64>,
 	}
 	impl<'sa, 'sb, 'sc, 'sd, SR: std::io::BufRead, SW: std::io::Write> egui_table::TableDelegate
 		for EtStripedDelegate<'sa, 'sb, 'sc, 'sd, SR, SW>
@@ -377,6 +386,9 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			}
 			self.inner.cell_ui(ui, cell);
 		}
+		fn row_has_column_lines(&self, row_nr: u64) -> bool {
+			!self.bare_rows.contains(&row_nr)
+		}
 		fn default_row_height(&self) -> f32 {
 			self.inner.default_row_height()
 		}
@@ -400,6 +412,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		selected_row: selected_row_opt,
 		rows: &row_blocks,
 		replayed_rows: std::collections::HashSet::new(),
+		bare_rows,
 	};
 
 	// Bound table.show() inside a child ui so egui_table's SplitScroll

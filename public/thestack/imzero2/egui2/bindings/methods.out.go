@@ -1393,6 +1393,14 @@ func (inst EndETableFluid) SelectedRow(row uint64) EndETableFluid {
 	return inst
 }
 
+func (inst EndETableFluid) BareRow(row uint64) EndETableFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(EndETableMethodIdBareRow))
+	r.WriteUint64(row)
+
+	return inst
+}
+
 func (inst EndETableFluid) MaxHeight(height float32) EndETableFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(EndETableMethodIdMaxHeight))

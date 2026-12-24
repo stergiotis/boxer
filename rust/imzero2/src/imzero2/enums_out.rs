@@ -209,7 +209,7 @@ pub enum FuncProcId {
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation
 /// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0x64e214f17432b104;
+pub const IDL_FINGERPRINT: u64 = 0xe65be99f782d58d0;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AccessibleListBuilderMethodId {
@@ -484,9 +484,10 @@ pub enum EndETableBuilderMethodId {
     AutoSizeMode = 5,
     Striped = 6,
     SelectedRow = 7,
-    MaxHeight = 8,
-    FillPane = 9,
-    ApplyWidths = 10,
+    BareRow = 8,
+    MaxHeight = 9,
+    FillPane = 10,
+    ApplyWidths = 11,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

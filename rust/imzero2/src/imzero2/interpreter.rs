@@ -4186,6 +4186,8 @@ self.apply_widget(w,u,f,Some(i));
                 let mut auto_size_mode = egui_table::AutoSizeMode::Never;
                 let mut striped_flag = false;
                 let mut selected_row_opt: Option<u64> = None;
+                let mut bare_rows: std::collections::HashSet<u64> =
+                    std::collections::HashSet::new();
                 let mut max_height_override: Option<f32> = None;
                 let mut fill_pane = false;
                 let mut apply_widths_epoch: Option<u32> = None;
@@ -4264,6 +4266,12 @@ self.apply_widget(w,u,f,Some(i));
                             let mut row = self.io.read_plain_u64()?;
                             selected_row_opt = Some(row);
                         }
+                        EndETableBuilderMethodId::BareRow => {
+                            #[cfg(feature = "puffin")]
+                            puffin::profile_scope!("match EndETableBuilderMethodId::BareRow");
+                            let mut row = self.io.read_plain_u64()?;
+                            bare_rows.insert(row);
+                        }
                         EndETableBuilderMethodId::MaxHeight => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match EndETableBuilderMethodId::MaxHeight");
@@ -4285,7 +4293,7 @@ self.apply_widget(w,u,f,Some(i));
                     }
                 }
                 // apply
-                // generating location: egui2_definition_d_table2.go:187 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEtBlock(...)
+                // generating location: egui2_definition_d_table2.go:195 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEtBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -4397,6 +4405,7 @@ self.apply_widget(w,u,f,Some(i));
                         // the set needs no explicit reset.
                         rows: &'sd std::collections::HashMap<u64, Vec<u8>>,
                         replayed_rows: std::collections::HashSet<u64>,
+                        bare_rows: std::collections::HashSet<u64>,
                     }
                     impl<'sa, 'sb, 'sc, 'sd, SR: std::io::BufRead, SW: std::io::Write>
                         egui_table::TableDelegate
@@ -4495,6 +4504,9 @@ self.apply_widget(w,u,f,Some(i));
                             }
                             self.inner.cell_ui(ui, cell);
                         }
+                        fn row_has_column_lines(&self, row_nr: u64) -> bool {
+                            !self.bare_rows.contains(&row_nr)
+                        }
                         fn default_row_height(&self) -> f32 {
                             self.inner.default_row_height()
                         }
@@ -4523,6 +4535,7 @@ self.apply_widget(w,u,f,Some(i));
                         selected_row: selected_row_opt,
                         rows: &row_blocks,
                         replayed_rows: std::collections::HashSet::new(),
+                        bare_rows,
                     };
 
                     // Bound table.show() inside a child ui so egui_table's SplitScroll
