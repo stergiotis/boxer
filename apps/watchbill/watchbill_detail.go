@@ -103,7 +103,11 @@ func (inst *App) renderJob(snap snapshot, job watchbillstore.Job, found bool) {
 		if inst.button("cancel", "Cancel job", tipCancel, c.ButtonKindDangerGhost, whyCancel) {
 			inst.askCancel(job.ID)
 		}
-		c.Label(line).Selectable(false).Send()
+	}
+	// Under the buttons: beside them it wrapped back below the first one in
+	// a narrow pane.
+	if line != "" {
+		c.Label(line).Selectable(false).Wrap().Send()
 	}
 	if job.LastError != "" {
 		sectionhead.New("Last error").Send()

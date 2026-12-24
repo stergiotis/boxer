@@ -142,7 +142,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 		SendRespVal(&inst.note)
 	inst.levelH = widgethandle.Make(inst.ids.PrepareStr("level").Derive())
 	c.SliderF64(inst.ids.PrepareStr("level"), inst.level, 0, 100).Text("level").SendRespVal(&inst.level)
-	for range c.HorizontalTop().KeepIter() {
+	for range c.Horizontal().KeepIter() {
 		if c.Button(inst.ids.PrepareStr("clear"), c.Atoms().Text("Clear").Keep()).SendResp().HasPrimaryClicked() {
 			// One path (ADR-0269 §SD8): the button and an agent call the
 			// same handler. Where no host serves the catalog, clear here.
