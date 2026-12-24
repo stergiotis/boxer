@@ -3,6 +3,7 @@ package watchbill
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -30,7 +31,7 @@ type jobColumn struct {
 	numeric bool
 	text    func(j watchbillstore.Job) string
 	// timed is text for a cell that is read against the clock.
-	timed  func(j watchbillstore.Job, now time.Time) string
+	timed  func(j watchbillstore.Job, now time.Time, brief bool) string
 	strKey func(j watchbillstore.Job) string
 	numKey func(j watchbillstore.Job) int64
 	tone   func(j watchbillstore.Job) (color.Color, bool)
@@ -39,18 +40,33 @@ type jobColumn struct {
 	full func(j watchbillstore.Job) string
 }
 
+// The list's columns by index.
+const (
+	jobState = iota
+	jobKind
+	jobSubject
+	jobWhen
+	jobAttempt
+	jobError
+	jobQueue
+	jobId
+	jobRun
+	jobColumnCount
+)
+
 // The columns run from what a person scans for, the state and what the job
-// is, to the ids they rarely need; a narrow list cuts the latter.
-var jobColumns = []jobColumn{
-	{header: "state", width: 96, text: func(j watchbillstore.Job) string { return j.State }, strKey: func(j watchbillstore.Job) string { return j.State }, tone: stateTone, hover: "where the job is; the chips above say what each state means"},
-	{header: "kind", width: 150, text: func(j watchbillstore.Job) string { return j.Kind }, strKey: func(j watchbillstore.Job) string { return j.Kind }, hover: "what sort of work it is; a worker runs the kinds it has a handler for"},
-	{header: "subject", width: 170, text: func(j watchbillstore.Job) string { return j.Subject }, strKey: func(j watchbillstore.Job) string { return j.Subject }, hover: "what the job works on, as its requester named it"},
-	{header: "when", width: 130, timed: momentText, numKey: func(j watchbillstore.Job) int64 { return moment(j).UnixNano() }, full: func(j watchbillstore.Job) string { return exactly(moment(j)) }, hover: "when a finished job finished, or when a waiting one is due"},
-	{header: "attempt", width: 72, numeric: true, text: func(j watchbillstore.Job) string { return fmt.Sprintf("%d/%d", j.Attempt, j.MaxAttempts) }, numKey: func(j watchbillstore.Job) int64 { return int64(j.Attempt) }, hover: "attempts made of attempts allowed"},
-	{header: "last error", width: 300, text: func(j watchbillstore.Job) string { return firstLine(j.LastError) }, strKey: func(j watchbillstore.Job) string { return j.LastError }, full: func(j watchbillstore.Job) string { return j.LastError }, hover: "the last attempt's error, first line"},
-	{header: "queue", width: 80, text: func(j watchbillstore.Job) string { return j.Queue }, strKey: func(j watchbillstore.Job) string { return j.Queue }, hover: "the queue a worker drains"},
-	{header: "id", width: 120, text: func(j watchbillstore.Job) string { return j.ID }, strKey: func(j watchbillstore.Job) string { return j.ID }, hover: "the job's id, which is also its run's task id"},
-	{header: "worker run", width: 130, text: func(j watchbillstore.Job) string { return j.WorkerRun }, strKey: func(j watchbillstore.Job) string { return j.WorkerRun }, hover: "the run that holds or last changed the job"},
+// is, to the ids they rarely need; a narrow list leaves out the latter
+// (jobWidths), and the job pane has them all.
+var jobColumns = [jobColumnCount]jobColumn{
+	jobState:   {header: "state", width: 85, text: func(j watchbillstore.Job) string { return j.State }, strKey: func(j watchbillstore.Job) string { return j.State }, tone: stateTone, hover: "where the job is; the chips above say what each state means"},
+	jobKind:    {header: "kind", width: 150, text: func(j watchbillstore.Job) string { return j.Kind }, strKey: func(j watchbillstore.Job) string { return j.Kind }, hover: "what sort of work it is; a worker runs the kinds it has a handler for", full: func(j watchbillstore.Job) string { return j.Kind }},
+	jobSubject: {header: "subject", width: 170, text: func(j watchbillstore.Job) string { return j.Subject }, strKey: func(j watchbillstore.Job) string { return j.Subject }, hover: "what the job works on, as its requester named it", full: func(j watchbillstore.Job) string { return j.Subject }},
+	jobWhen:    {header: "when", width: 136, timed: momentText, numKey: func(j watchbillstore.Job) int64 { return moment(j).UnixNano() }, full: func(j watchbillstore.Job) string { return exactly(moment(j)) }, hover: "when a finished job finished, or when a waiting one is due"},
+	jobAttempt: {header: "attempt", width: 88, numeric: true, text: func(j watchbillstore.Job) string { return fmt.Sprintf("%d/%d", j.Attempt, j.MaxAttempts) }, numKey: func(j watchbillstore.Job) int64 { return int64(j.Attempt) }, hover: "attempts made of attempts allowed"},
+	jobError:   {header: "last error", width: 300, text: func(j watchbillstore.Job) string { return firstLine(j.LastError) }, strKey: func(j watchbillstore.Job) string { return j.LastError }, full: func(j watchbillstore.Job) string { return j.LastError }, hover: "the last attempt's error, first line"},
+	jobQueue:   {header: "queue", width: 80, text: func(j watchbillstore.Job) string { return j.Queue }, strKey: func(j watchbillstore.Job) string { return j.Queue }, hover: "the queue a worker drains"},
+	jobId:      {header: "id", width: 120, text: func(j watchbillstore.Job) string { return j.ID }, strKey: func(j watchbillstore.Job) string { return j.ID }, hover: "the job's id, which is also its run's task id", full: func(j watchbillstore.Job) string { return j.ID }},
+	jobRun:     {header: "worker run", width: 130, text: func(j watchbillstore.Job) string { return j.WorkerRun }, strKey: func(j watchbillstore.Job) string { return j.WorkerRun }, hover: "the run that holds or last changed the job", full: func(j watchbillstore.Job) string { return j.WorkerRun }},
 }
 
 // stateTone colours the state cell the way its chip is toned.
@@ -137,23 +153,101 @@ func (inst *App) listRecord(key jobsRecKey, jobs []watchbillstore.Job) (rec arro
 	return inst.listRec
 }
 
-// jobGridColumns lays the job columns out for the grid. The width identity
+const (
+	// glyphWidth is one character of the grids' monospace text in points, and
+	// cellInset what a cell adds around it.
+	glyphWidth = 7.85
+	cellInset  = 14
+	// gridMargin is what a grid takes beside its columns.
+	gridMargin = 4
+	// nameMax bounds the room a long kind, subject or host may claim, and
+	// nameMin is what a narrow list leaves one.
+	nameMax = 320
+	nameMin = 100
+	// whenBrief is the time column holding one unit ("22 h ago").
+	whenBrief = 94
+	// errorMin is the narrowest error worth a column, and errorRoomy what it
+	// keeps before the queue and the ids get theirs.
+	errorMin   = 140
+	errorRoomy = 300
+)
+
+// textWidth is the column width that holds s whole, up to nameMax.
+func textWidth(s string) float32 {
+	return min(nameMax, float32(utf8.RuneCountInString(s))*glyphWidth+cellInset)
+}
+
+// jobWidths lays the list's columns out in a pane of the given width, 0 for a
+// column it has no room for; kind and subject are the widths their texts
+// need. State, kind, subject and time are always there: first the time gives
+// up its second unit (brief), then the kind its end, which tells less than a
+// subject's, then the subject.
+func jobWidths(pane, kind, subject float32) (w [jobColumnCount]float32, brief bool) {
+	w[jobState], w[jobWhen] = jobColumns[jobState].width, jobColumns[jobWhen].width
+	rest := pane - gridMargin - w[jobState] - w[jobWhen]
+	if rest < kind+subject {
+		brief = true
+		rest += w[jobWhen] - whenBrief
+		w[jobWhen] = whenBrief
+	}
+	if rest < kind+subject {
+		kind = min(kind, max(nameMin, rest-subject))
+		subject = min(subject, max(nameMin, rest-kind))
+	}
+	w[jobKind], w[jobSubject] = kind, subject
+	rest -= kind + subject
+	if a := jobColumns[jobAttempt].width; rest >= a {
+		w[jobAttempt] = a
+		rest -= a
+	}
+	if rest < errorMin {
+		return
+	}
+	for _, i := range []int{jobQueue, jobId, jobRun} {
+		if rest-jobColumns[i].width < errorRoomy {
+			break
+		}
+		w[i] = jobColumns[i].width
+		rest -= w[i]
+	}
+	w[jobError] = rest
+	return
+}
+
+// paneWidth keeps in last the width the Ui has for the grid tag names. The
+// first frame of a tab brought to the front has no answer and keeps the last
+// one.
+func paneWidth(tag string, last *float32) {
+	pane, _, ok := c.CapturePaneSize(c.ProbeSeq(string(manifest.Id), tag+"-pane"))
+	if !ok {
+		c.RequestRepaint()
+		return
+	}
+	if pane-*last > 1 || *last-pane > 1 {
+		*last = pane
+	}
+}
+
+// jobGridColumns lays out the job columns that have a width. The width identity
 // each yields — the header, and "text" or "number" — is the one the list
 // stored widths under before it was a grid, so dragged widths carry over.
-func jobGridColumns(jobs []watchbillstore.Job, now time.Time) (cols []recordtable.Column) {
+func jobGridColumns(jobs []watchbillstore.Job, now time.Time, widths [jobColumnCount]float32, brief bool) (cols []recordtable.Column) {
 	cols = make([]recordtable.Column, 0, len(jobColumns))
 	for i, col := range jobColumns {
+		if widths[i] == 0 {
+			continue
+		}
 		typ := "text"
 		if col.numeric {
 			typ = "number"
 		}
 		cols = append(cols, recordtable.Column{
-			Arrow: i, Header: col.header, Hover: col.hover, Width: col.width, WidthType: typ,
+			Arrow: i, Header: col.header, Hover: col.hover, Width: widths[i], NoFit: true, WidthType: typ,
 			Cell: func(row int64) (cell recordtable.Cell) {
 				j := jobs[row]
 				cell = recordtable.Cell{LeftAlign: !col.numeric}
 				if col.timed != nil {
-					cell.Text = col.timed(j, now)
+					cell.Text = col.timed(j, now, brief)
 				} else {
 					cell.Text = col.text(j)
 				}
@@ -179,7 +273,20 @@ func (inst *App) renderList(snap snapshot, jobs []watchbillstore.Job) {
 		inst.renderNoJobs(snap)
 		return
 	}
-	rec := inst.listRecord(jobsRecKey{refreshed: snap.refreshed, kind: inst.filters.kind, n: len(jobs)}, jobs)
+	paneWidth(jobsTableTag, &inst.listPane)
+	key := jobsRecKey{refreshed: snap.refreshed, kind: inst.filters.kind, n: len(jobs)}
+	if key != inst.listRecKey {
+		// Wider only: the columns stay where they are when a refresh brings
+		// shorter names.
+		for _, j := range jobs {
+			inst.kindNeeds = max(inst.kindNeeds, textWidth(j.Kind))
+			inst.subjectNeeds = max(inst.subjectNeeds, textWidth(j.Subject))
+		}
+	}
+	rec := inst.listRecord(key, jobs)
+	widths, brief := jobWidths(inst.listPane, inst.kindNeeds, inst.subjectNeeds)
+	refit := widths != inst.listWidths
+	inst.listWidths = widths
 	selected := int64(-1)
 	for i, j := range jobs {
 		if j.ID == inst.selectedID {
@@ -188,7 +295,7 @@ func (inst *App) renderList(snap snapshot, jobs []watchbillstore.Job) {
 		}
 	}
 	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: jobsTableTag, Record: rec, Columns: jobGridColumns(jobs, inst.now()), NoRowNumbers: true,
+		Ids: inst.ids, ScopeKey: jobsTableTag, Record: rec, Columns: jobGridColumns(jobs, inst.now(), widths, brief), NoRowNumbers: true, Refit: refit,
 		Widths: inst.widths, TableTag: jobsTableTag,
 		Sort: &inst.sort, Order: inst.sort.OrderFor(rec, rec.NumRows()),
 		Selected: selected, HasSelection: selected >= 0, State: &inst.list,
@@ -250,9 +357,10 @@ const (
 	trailAttempt
 	trailNote
 	trailRun
+	trailColumnCount
 )
 
-var trailColumns = []trailColumn{
+var trailColumns = [trailColumnCount]trailColumn{
 	trailAt:      {header: "at", hover: "when the change was recorded, UTC", width: 164, text: func(e eventRow) string { return trailTime(e.At) }, full: func(e eventRow) string { return e.At }},
 	trailState:   {header: "state", hover: "the state the job entered", width: 88, text: func(e eventRow) string { return e.State }},
 	trailAttempt: {header: "attempt", hover: "the attempt the change belongs to", width: 88, numeric: true, text: func(e eventRow) string { return fmt.Sprint(e.Attempt) }},
@@ -277,8 +385,6 @@ func trailSaidWhole(e eventRow) string {
 }
 
 const (
-	// trailMargin is what the grid takes beside its columns.
-	trailMargin = 14
 	// trailNoteMin is the narrowest note worth a column, and trailNoteRoomy
 	// what the note keeps before the worker run gets one.
 	trailNoteMin   = 140
@@ -288,9 +394,9 @@ const (
 // trailWidths lays the columns out in a pane of the given width, 0 for a
 // column the pane has no room for. The first three are always there; the note
 // takes what they leave.
-func trailWidths(pane float32) (w [5]float32) {
+func trailWidths(pane float32) (w [trailColumnCount]float32) {
 	w[trailAt], w[trailState], w[trailAttempt] = trailColumns[trailAt].width, trailColumns[trailState].width, trailColumns[trailAttempt].width
-	rest := pane - trailMargin - w[trailAt] - w[trailState] - w[trailAttempt]
+	rest := pane - gridMargin - w[trailAt] - w[trailState] - w[trailAttempt]
 	if rest < trailNoteMin {
 		return
 	}
@@ -370,7 +476,7 @@ func (inst *App) trailRecordFor(key trailRecKey, events *eventCols) (rec arrow.R
 
 // trailGridColumns lays out the trail columns that have a width, the state
 // cell toned as its badge is.
-func trailGridColumns(events *eventCols, widths [5]float32) (cols []recordtable.Column) {
+func trailGridColumns(events *eventCols, widths [trailColumnCount]float32) (cols []recordtable.Column) {
 	cols = make([]recordtable.Column, 0, len(trailColumns))
 	for i, col := range trailColumns {
 		if widths[i] == 0 {
@@ -405,17 +511,12 @@ const trailTableTag = "trail"
 // clicked row says.
 func (inst *App) renderTrailGrid(snap snapshot) {
 	events := &snap.events
-	// Before the foot takes its share. The first frame of a tab brought to the
-	// front has no answer and keeps the last one.
-	refit := false
-	if pane, _, ok := c.CapturePaneSize(c.ProbeSeq(string(manifest.Id), trailTableTag)); !ok {
-		c.RequestRepaint()
-	} else if refit = pane-inst.trailPane > 1 || inst.trailPane-pane > 1; refit {
-		inst.trailPane = pane
-	}
+	paneWidth(trailTableTag, &inst.trailPane)
 	widths := trailWidths(inst.trailPane)
+	refit := widths != inst.trailWidths
+	inst.trailWidths = widths
 	if inst.shownEvent >= 0 && inst.shownEvent < events.Len() {
-		inst.renderTrailFoot(events.Row(inst.shownEvent))
+		inst.renderFoot("trail-foot", func() { renderTrailFoot(events.Row(inst.shownEvent)) })
 	} else if widths[trailNote] == 0 {
 		c.Label(trailHint).Wrap().Send()
 	}
@@ -443,25 +544,30 @@ func (inst *App) renderTrailGrid(snap snapshot) {
 // trailHint stands over a trail whose pane has no room for the notes.
 const trailHint = "Click a line to read what it says."
 
-// trailFootHeight is the pane a clicked row opens in; a longer text scrolls,
-// and the person can drag it taller.
-const trailFootHeight = 90
+// footHeight is the pane a clicked row opens in; a longer text scrolls, and
+// the person can drag it taller.
+const footHeight = 90
 
-func (inst *App) renderTrailFoot(e eventRow) {
-	for range c.PanelBottomInside(inst.ids.PrepareStr("trail-foot")).Resizable(true).DefaultSize(trailFootHeight).KeepIter() {
+// renderFoot draws what a clicked row says at the foot of its tab.
+func (inst *App) renderFoot(key string, body func()) {
+	for range c.PanelBottomInside(inst.ids.PrepareStr(key)).Resizable(true).DefaultSize(footHeight).KeepIter() {
 		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-			if e.Error != "" {
-				c.LabelAtoms(c.Atoms().BeginRichText(e.Error).Monospace().End().Keep()).Wrap().Selectable(true).Send()
-			}
-			if e.Note != "" {
-				c.Label(e.Note).Wrap().Selectable(true).Send()
-			}
-			if e.Error == "" && e.Note == "" {
-				c.Label("Nothing was said with this change.").Wrap().Send()
-			}
-			if e.WorkerRun != "" {
-				c.Label("Recorded by run " + e.WorkerRun).Wrap().Selectable(true).Send()
-			}
+			body()
 		}
+	}
+}
+
+func renderTrailFoot(e eventRow) {
+	if e.Error != "" {
+		c.LabelAtoms(c.Atoms().BeginRichText(e.Error).Monospace().End().Keep()).Wrap().Selectable(true).Send()
+	}
+	if e.Note != "" {
+		c.Label(e.Note).Wrap().Selectable(true).Send()
+	}
+	if e.Error == "" && e.Note == "" {
+		c.Label("Nothing was said with this change.").Wrap().Send()
+	}
+	if e.WorkerRun != "" {
+		c.Label("Recorded by run " + e.WorkerRun).Wrap().Selectable(true).Send()
 	}
 }

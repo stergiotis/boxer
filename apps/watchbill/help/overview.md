@@ -47,10 +47,11 @@ spaces, upper and lower case the same, all of which must match the kind. A
 pattern that is not a valid regular expression matches literally, and a line
 under the filters says so. **Clear filters** drops both.
 
-The **list** shows each job's state, kind, subject, when, attempts made of
-attempts allowed, last error, queue, id and worker run. *When* is the time a
-finished job finished or a waiting one is due; pointing at it gives the exact
-time in UTC. A header click sorts, a third click returns to the listed order,
+The **list** shows each job's state, kind, subject and when and, as far as it
+is wide enough, attempts made of attempts allowed, last error, queue, id and
+worker run; the job pane has all of them. *When* is the time a finished job
+finished or a waiting one is due, in a narrow list to the hour or the day;
+pointing at it gives the exact time in UTC. A header click sorts, a third click returns to the listed order,
 newest request first. Dragged column widths and the width of the list are
 kept.
 

@@ -164,12 +164,18 @@ type App struct {
 	trailList   recordtable.State
 	trailRec    arrow.RecordBatch
 	trailRecKey trailRecKey
-	// trailPane is the width the trail is laid out in.
-	trailPane float32
+	// listPane, trailPane and workersPane are the widths the grids are laid
+	// out in, and the widths beside them what that gave the columns: a change
+	// there lays the grid out again. kindNeeds and subjectNeeds are what the
+	// longest kind and subject listed so far need.
+	listPane, trailPane, workersPane float32
+	kindNeeds, subjectNeeds          float32
+	listWidths                       [jobColumnCount]float32
+	trailWidths                      [trailColumnCount]float32
+	workersWidths                    [workerColumnCount]float32
 	// workersRec is the workers grid's record over workerRows, rebuilt when
 	// a refresh lands; workersAt is the refresh it was built from.
 	workersRec  arrow.RecordBatch
-	workerRows  [][]string
 	workersAt   time.Time
 	workersList recordtable.State
 	// widths persists the columns the user dragged (ADR-0151), acquired on
@@ -194,6 +200,8 @@ type App struct {
 	frameCtx   app.FrameContextI
 	selectedID string
 	shownEvent int
+	// shownWorker is the run of the worker opened at the foot of its tab.
+	shownWorker string
 	// autoDraft is the Auto-refresh check box's value, the render
 	// goroutine's alone: the box writes it back at the next sync, so it
 	// must outlive the frame. autoRefresh, under mu, is what the poller

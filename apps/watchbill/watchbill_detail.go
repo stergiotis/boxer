@@ -190,11 +190,22 @@ func (inst *App) renderTrail(snap snapshot, job watchbillstore.Job, found bool) 
 // workersTableTag scopes the workers' stored widths and the grid.
 const workersTableTag = "workers"
 
-var workerHeaders = []string{"host", "kinds", "queues", "per kind", "doing", "run"}
+// The workers' columns by index: who, and what it is doing, then what it takes.
+const (
+	workerHost = iota
+	workerDoing
+	workerKinds
+	workerQueues
+	workerPerKind
+	workerRun
+	workerColumnCount
+)
 
-// workerCells is one worker as text: a row says what it takes, how many jobs
-// of a kind it runs at a time, and for this process's own what it is doing,
-// which no other process can be asked.
+var workerHeaders = [workerColumnCount]string{"host", "doing", "kinds", "queues", "per kind", "run"}
+
+// workerCells is one worker as text: a row says for this process's own worker
+// what it is doing, which no other process can be asked, what a worker takes
+// and how many jobs of a kind it runs at a time.
 func workerCells(w workerRow) (cells []string) {
 	queues, doing := "all", "another process"
 	if len(w.Queues) > 0 {
@@ -211,7 +222,56 @@ func workerCells(w workerRow) (cells []string) {
 		}
 		doing = "this process: " + doing
 	}
-	return []string{w.Host, strings.Join(w.Kinds, ", "), queues, strconv.FormatInt(w.MaxWorkers, 10), doing, w.RunId}
+	return []string{w.Host, doing, strings.Join(w.Kinds, ", "), queues, strconv.FormatInt(w.MaxWorkers, 10), w.RunId}
+}
+
+// workerSays is what the foot says of a worker: what the columns a narrow pane
+// leaves out hold, whole.
+func workerSays(w workerRow) (lines []string) {
+	takes := "Takes no kind of job"
+	if len(w.Kinds) > 0 {
+		takes = "Takes " + strings.Join(w.Kinds, ", ")
+	}
+	if len(w.Queues) > 0 {
+		takes += " from " + strings.Join(w.Queues, ", ")
+	} else {
+		takes += " from every queue"
+	}
+	return []string{takes + ", at most " + strconv.FormatInt(w.MaxWorkers, 10) + " of a kind at once.", "Run " + w.RunId + ", started " + trailTime(w.StartedAt) + " UTC"}
+}
+
+const (
+	// workersHint stands over a table whose pane has no room for the kinds.
+	workersHint = "Click a worker to read which jobs it takes."
+	// kindsMin is the narrowest list of kinds worth a column, and kindsRoomy
+	// what it keeps before the columns after it get theirs.
+	kindsMin   = 140
+	kindsRoomy = 200
+)
+
+// workerWidths lays the workers' columns out in a pane of the given width, 0
+// for a column it has no room for; host and doing are the widths their texts
+// need.
+func workerWidths(pane, host, doing float32) (w [workerColumnCount]float32) {
+	w[workerHost] = host
+	rest := pane - gridMargin - host
+	w[workerDoing] = max(nameMin, min(doing, rest))
+	rest -= w[workerDoing]
+	if rest < kindsMin {
+		return
+	}
+	for _, o := range []struct {
+		col   int
+		width float32
+	}{{workerQueues, 90}, {workerPerKind, 84}, {workerRun, 150}} {
+		if rest-o.width < kindsRoomy {
+			break
+		}
+		w[o.col] = o.width
+		rest -= o.width
+	}
+	w[workerKinds] = rest
+	return
 }
 
 // renderWorkers is the cell's live workers (ADR-0237 §SD4), this process's
@@ -233,33 +293,57 @@ func (inst *App) renderWorkers(snap snapshot) {
 			c.Label("This process cannot tell which workers have died, so it does not take over the jobs they held.").Wrap().Send()
 		}
 	}
+	paneWidth(workersTableTag, &inst.workersPane)
+	rows := make([][]string, 0, snap.workers.Len())
+	host, doing := textWidth(workerHeaders[workerHost]), textWidth(workerHeaders[workerDoing])
+	shown := -1
+	for i, w := range snap.workers.All() {
+		cells := workerCells(w)
+		host, doing = max(host, textWidth(cells[workerHost])), max(doing, textWidth(cells[workerDoing]))
+		if w.RunId == inst.shownWorker {
+			shown = i
+		}
+		rows = append(rows, cells)
+	}
 	if inst.workersRec == nil || !inst.workersAt.Equal(snap.refreshed) {
-		if inst.workersRec != nil {
-			inst.workersRec.Release()
-		}
-		rows := make([][]string, 0, snap.workers.Len())
-		for _, w := range snap.workers.All() {
-			rows = append(rows, workerCells(w))
-		}
-		inst.workersRec, inst.workersAt, inst.workerRows = recordtable.StringRecord(workerHeaders, rows), snap.refreshed, rows
+		releaseRecord(&inst.workersRec)
+		inst.workersRec, inst.workersAt = recordtable.StringRecord(workerHeaders[:], rows), snap.refreshed
 	}
-	rows := inst.workerRows
-	text := func(i int) func(int64) recordtable.Cell {
-		return func(row int64) recordtable.Cell {
-			return recordtable.Cell{Text: rows[row][i], LeftAlign: true, Hover: rows[row][i]}
-		}
+	widths := workerWidths(inst.workersPane, host, doing)
+	refit := widths != inst.workersWidths
+	inst.workersWidths = widths
+	if shown >= 0 {
+		inst.renderFoot("worker-foot", func() {
+			for _, line := range workerSays(snap.workers.Row(shown)) {
+				c.Label(line).Wrap().Selectable(true).Send()
+			}
+		})
+	} else if widths[workerKinds] == 0 {
+		c.Label(workersHint).Wrap().Send()
 	}
-	widths := []float32{100, 150, 70, 76, 216, 180}
-	cols := make([]recordtable.Column, len(workerHeaders))
+	cols := make([]recordtable.Column, 0, len(workerHeaders))
 	for i, h := range workerHeaders {
-		cols[i] = recordtable.Column{Arrow: i, Header: h, Width: widths[i], NoSort: true, Cell: text(i)}
+		if widths[i] == 0 {
+			continue
+		}
+		cols = append(cols, recordtable.Column{Arrow: i, Header: h, Width: widths[i], NoFit: true, NoSort: true, Cell: func(row int64) recordtable.Cell {
+			return recordtable.Cell{Text: rows[row][i], LeftAlign: true, Hover: rows[row][i]}
+		}})
 	}
 	res := recordtable.RenderGrid(recordtable.Input{
-		Ids: inst.ids, ScopeKey: workersTableTag, Record: inst.workersRec, Columns: cols, NoRowNumbers: true,
+		Ids: inst.ids, ScopeKey: workersTableTag, Record: inst.workersRec, Columns: cols, NoRowNumbers: true, Refit: refit,
 		Widths: inst.widths, TableTag: workersTableTag, State: &inst.workersList,
+		Selected: int64(shown), HasSelection: shown >= 0,
 	})
 	if res.Err != nil {
 		inst.logger.Warn().Err(res.Err).Msg("watchbill app: workers refused their input")
+	}
+	if res.Clicked >= 0 && res.Clicked < int64(snap.workers.Len()) {
+		if run := snap.workers.RunId[res.Clicked]; run == inst.shownWorker {
+			inst.shownWorker = ""
+		} else {
+			inst.shownWorker = run
+		}
 	}
 }
 

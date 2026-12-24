@@ -67,9 +67,10 @@ trail…" that the reading has not arrived.
 ## The workers
 
 The **Workers** tab is `keelson('watchbill_worker')`: one row per live worker
-run with its host, the kinds and queues it takes, how many jobs of a kind it
-runs at once, what it is doing where it is this process's own, and its run id.
-Under *doing*, "takes no jobs" is a worker that does not serve. A line over the
+run with its host, what it is doing where it is this process's own, the kinds
+and queues it takes, how many jobs of a kind it runs at once, and its run id. A
+narrow pane shows the first two; a click on a worker opens the rest at the foot
+of the tab. Under *doing*, "takes no jobs" is a worker that does not serve. A line over the
 table says when this process cannot tell which workers have died, and so does
 not take over the jobs they held.
 

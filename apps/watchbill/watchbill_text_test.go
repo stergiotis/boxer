@@ -85,9 +85,13 @@ func TestTimesReadAsWords(t *testing.T) {
 	assert.Equal(t, "soon", trailTime("soon"), "text that is no time is shown as it came")
 
 	due := watchbillstore.Job{State: watchbillstore.StateQueued, RunAfter: now.Add(5 * time.Minute)}
-	assert.Equal(t, "in 5 min", momentText(due, now))
+	assert.Equal(t, "in 5 min", momentText(due, now, false))
 	done := watchbillstore.Job{State: watchbillstore.StateSucceeded, RunAfter: now.Add(-time.Hour), FinishedAt: now.Add(-time.Minute)}
-	assert.Equal(t, "1 min ago", momentText(done, now))
+	assert.Equal(t, "1 min ago", momentText(done, now, false))
+	done.FinishedAt = now.Add(-22*time.Hour - 32*time.Minute)
+	assert.Equal(t, "22 h ago", momentText(done, now, true))
+	done.FinishedAt = now.Add(-49 * time.Hour)
+	assert.Equal(t, "2 d ago", momentText(done, now, true))
 }
 
 // The count says when the read stopped at its bound (W9).
@@ -115,6 +119,8 @@ func TestTheWindowDrawsInEveryState(t *testing.T) {
 	draw("seeded")
 	inst.shownEvent = 1
 	draw("a trail row unfolded")
+	inst.shownWorker = tourWorkers.RunId[0]
+	draw("a worker unfolded")
 	for _, j := range slices.Clone(tourJobs) {
 		inst.selectedID = j.ID
 		draw(j.State)

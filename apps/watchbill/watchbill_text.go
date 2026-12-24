@@ -148,14 +148,24 @@ func moment(j watchbillstore.Job) (t time.Time) {
 	return j.RunAfter
 }
 
-// momentText is moment as the column shows it.
-func momentText(j watchbillstore.Job, now time.Time) (s string) {
+// momentText is moment as the column shows it; brief leaves the time its
+// larger unit alone.
+func momentText(j watchbillstore.Job, now time.Time, brief bool) (s string) {
 	t := moment(j)
 	switch {
 	case j.State == watchbillstore.StateRunning || j.State == watchbillstore.StateCancel:
 		return "now"
 	case t.IsZero():
 		return ""
+	}
+	if brief {
+		d := t.Sub(now)
+		for _, unit := range []time.Duration{24 * time.Hour, time.Hour} {
+			if d.Abs() >= unit {
+				t = now.Add(d.Truncate(unit))
+				break
+			}
+		}
 	}
 	return humanfmt.Away(t, now)
 }
