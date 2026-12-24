@@ -20,7 +20,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::style::WidgetVisuals;
-use egui::{Button, Color32, Response, Ui, Widget};
+use egui::{Button, Color32, Response, Ui, Visuals, Widget};
 
 use super::tokens::palette_fresh_generated as f;
 use super::tokens::palette_generated as p;
@@ -58,9 +58,12 @@ pub(super) fn set_tour_neutral() {
 /// changes.
 ///
 /// The fourth field is the button's own `selected`, which egui does not let
-/// a wrapper read: a selected button is framed at rest whatever its kind and
-/// `frame_when_inactive`, since the frame's fill is all that shows a selection.
-pub struct IdsButton<'a>(pub Button<'a>, pub u8, pub bool, pub bool);
+/// a wrapper read; `None` for a button that is not one of several choices. A
+/// selected button is framed at rest whatever its kind and
+/// `frame_when_inactive`, since the frame's fill is all that shows a
+/// selection. For the same reason a choice that is not selected never hovers
+/// in the selection's fill ([`hover_unlike_selection`]).
+pub struct IdsButton<'a>(pub Button<'a>, pub u8, pub bool, pub Option<bool>);
 
 /// Whether a button of `kind` with `frame_when_inactive` draws no frame at
 /// rest: the ghost kinds never do.
@@ -70,20 +73,29 @@ pub fn rests_unframed(kind: u8, frame_when_inactive: bool) -> bool {
 
 impl Widget for IdsButton<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let IdsButton(button, kind, reserve, selected) = self;
+        let IdsButton(button, kind, reserve, choice) = self;
+        let selected = choice == Some(true);
         let button = if selected {
             button.frame_when_inactive(true)
         } else {
             button
         };
         let Some(states) = states(tokens::theme::active(), kind) else {
-            if !reserve {
+            if !reserve && choice != Some(false) {
                 return ui.add(button);
             }
-            let saved = ui.visuals().widgets.inactive;
-            reserve_rest_frame(&mut ui.visuals_mut().widgets.inactive);
+            let visuals = ui.visuals_mut();
+            let saved = (visuals.widgets.inactive, visuals.widgets.hovered);
+            if reserve {
+                reserve_rest_frame(&mut visuals.widgets.inactive);
+            }
+            if choice == Some(false) {
+                hover_unlike_selection(visuals);
+            }
             let response = ui.add(button);
-            ui.visuals_mut().widgets.inactive = saved;
+            let visuals = ui.visuals_mut();
+            visuals.widgets.inactive = saved.0;
+            visuals.widgets.hovered = saved.1;
             return response;
         };
         let button = if matches!(kind, KIND_GHOST | KIND_DANGER_GHOST) && !selected {
@@ -107,6 +119,9 @@ impl Widget for IdsButton<'_> {
         if reserve {
             reserve_rest_frame(&mut visuals.widgets.inactive);
         }
+        if choice == Some(false) {
+            hover_unlike_selection(visuals);
+        }
         if TOUR_NEUTRAL.load(Ordering::Relaxed) {
             let rest = visuals.widgets.inactive.bg_stroke;
             visuals.widgets.hovered.bg_stroke = rest;
@@ -125,6 +140,17 @@ impl Widget for IdsButton<'_> {
 /// The rest state of a button that reserves its frame ([`IdsButton`]).
 fn reserve_rest_frame(v: &mut WidgetVisuals) {
     v.expansion = v.bg_stroke.width;
+}
+
+/// Keeps the hover fill of a choice that is not selected apart from the
+/// selection's. On `fresh` both are the accent tint, so in a list the line
+/// under the pointer read as a second selected one; it takes the faint
+/// neutral instead, and the theme's ring still says it is under the pointer.
+/// A hover fill that already differs stays as it is.
+fn hover_unlike_selection(v: &mut Visuals) {
+    if v.widgets.hovered.weak_bg_fill == v.selection.bg_fill {
+        v.widgets.hovered.weak_bg_fill = v.faint_bg_color;
+    }
 }
 
 /// One state's colours. `None` leaves that slot as the theme has it.
@@ -414,6 +440,35 @@ mod tests {
         }
     }
 
+    /// In a list the line under the pointer must not pass for the selected
+    /// one, whatever the kind; and its label still reads.
+    #[test]
+    fn a_choice_not_taken_hovers_unlike_the_selection() {
+        for theme in [Theme::Dark, Theme::Fresh] {
+            let mut style = egui::Style::default();
+            match theme {
+                Theme::Dark => tokens::apply_visuals(&mut style.visuals),
+                Theme::Fresh => {
+                    super::super::fresh::apply(&mut style, tokens::density::Density::Standard);
+                }
+            }
+            for kind in std::iter::once(KIND_SECONDARY).chain(KINDS) {
+                let mut v = style.visuals.clone();
+                if let Some(states) = states(theme, kind) {
+                    paint(&mut v.widgets.hovered, states[1]);
+                }
+                hover_unlike_selection(&mut v);
+                let hovered = v.widgets.hovered;
+                assert_ne!(
+                    hovered.weak_bg_fill, v.selection.bg_fill,
+                    "{theme:?} kind {kind}"
+                );
+                let r = contrast(hovered.fg_stroke.color, hovered.weak_bg_fill);
+                assert!(r >= 4.5, "{theme:?} kind {kind}: {r:.2}:1");
+            }
+        }
+    }
+
     #[test]
     fn unframed_at_rest() {
         assert!(rests_unframed(KIND_GHOST, true));
@@ -431,7 +486,7 @@ mod tests {
             super::super::apply_style_only(&ctx, tokens::density::Density::Standard);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let button = Button::new("x").selected(selected).frame_when_inactive(false);
-                ui.add(IdsButton(button, kind, true, selected));
+                ui.add(IdsButton(button, kind, true, Some(selected)));
             });
             out.textures_delta.clear();
             out.shapes
@@ -453,9 +508,19 @@ mod tests {
         super::super::apply_style_only(&ctx, tokens::density::Density::Standard);
         ctx.run_ui(egui::RawInput::default(), |ui| {
             let before = ui.visuals().clone();
-            ui.add(IdsButton(Button::new("x"), KIND_PRIMARY, false, false));
-            ui.add(IdsButton(Button::new("y"), KIND_DANGER_GHOST, true, false));
-            ui.add(IdsButton(Button::new("z"), KIND_SECONDARY, true, false));
+            ui.add(IdsButton(Button::new("x"), KIND_PRIMARY, false, None));
+            ui.add(IdsButton(
+                Button::new("y"),
+                KIND_DANGER_GHOST,
+                true,
+                Some(false),
+            ));
+            ui.add(IdsButton(
+                Button::new("z"),
+                KIND_SECONDARY,
+                true,
+                Some(false),
+            ));
             assert_eq!(before, *ui.visuals());
         })
         .textures_delta

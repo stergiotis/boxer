@@ -167,6 +167,10 @@ identical pass and skip sets.
 
 ## Updates
 
+### 2026-12-24 — A choice that is not taken hovers in the neutral tint
+
+The hover tint and the selection were the same colour, `accent.subtle`, so in a list, a segmented bar or a menu of choices the entry under the pointer read as a second selected one. A button that is one of several choices (`Selected` was called on it, with false) now hovers in the faint neutral, with the accent ring as before. Every other button keeps the accent tint. The rule is `hover_unlike_selection` in [`style/button.rs`](../../rust/imzero2/imzero2_egui/src/style/button.rs); it compares the two fills, so the dark theme, where they already differ, is unchanged.
+
 ### 2026-11-30 — The CSS target gets the fresh theme
 
 The consequence "No light CSS target" no longer holds: a light HTML page —
