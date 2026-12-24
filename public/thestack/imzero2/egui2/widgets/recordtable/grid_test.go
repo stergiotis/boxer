@@ -295,4 +295,58 @@ func TestRenderGridLeavesANoFitColumnAlone(t *testing.T) {
 	fit, after := columns(), columns()
 	assert.NotEqual(t, after[0], fit[0], "the first is fitted once")
 	assert.Equal(t, after[1], fit[1], "the second is not")
+	assert.Equal(t, []bool{false, false}, st.fits)
+	in.Refit = true
+	columns()
+	assert.Equal(t, []bool{true, false}, st.fits, "so its cells stay cut, or they would widen it")
+	in.Refit = false
+
+	// egui_table sizes every column when it is first shown, which the first
+	// width report tells of; the widths then go out once more.
+	id := c.MakeAbsoluteIdSeq(7)
+	c.CurrentApplicationState.StateManager.ScriptEtColWidths(widgethandle.Make(id.Derive()), []float32{40, 400})
+	var res Result
+	for range 2 {
+		in.captureWidths(&res, c.EndETable(id, 0, 18, 1, 0), in.WidthColumns(), "t")
+	}
+	gen := st.applyGen
+	assert.Equal(t, fit, columns())
+	assert.Equal(t, gen+1, st.applyGen)
+	assert.Equal(t, after, columns(), "and then they are the person's")
+	assert.Equal(t, gen+1, st.applyGen)
+}
+
+// A host's scroll target is a record row, found where the order draws it, and
+// goes out only on the frames that ask and for a row the page has.
+func TestRenderGridScrollsToARecordRow(t *testing.T) {
+	take, reset := egui2test.InstallRecording()
+	t.Cleanup(reset)
+	rec := sortRec(t, []string{"a", "b", "c"}, []bool{false, false, false}, []int64{1, 2, 3})
+	defer rec.Release()
+	var st State
+	in := Input{Ids: c.NewWidgetIdStack(), Record: rec, Columns: gridColumns()[:2], State: &st, NoRowNumbers: true, Order: []int64{2, 0, 1}}
+	table := func(scrollTo int64, has bool) string {
+		in.ScrollTo, in.HasScrollTo = scrollTo, has
+		res := frame(in)
+		assert.Zero(t, res.VisibleFrom)
+		assert.Zero(t, res.VisibleTo, "nothing is reported before the table drew")
+		recording := take()
+		msgs, err := egui2test.FindOpcode(recording, c.FuncProcIdEndETable)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		return string(msgs[0].Payload(recording))
+	}
+	table(0, false)
+	still := table(0, false)
+	assert.NotEqual(t, still, table(2, true))
+	assert.NotEqual(t, table(2, true), table(1, true), "each row is another place")
+	assert.Equal(t, still, table(7, true), "a row the record does not have")
+	in.PageStart, in.PageEnd = 1, 3
+	page := table(0, false)
+	assert.Equal(t, page, table(2, true), "a row on another page")
+	assert.NotEqual(t, page, table(1, true))
+
+	local, ok := in.localOf(1, 1, 2)
+	assert.True(t, ok)
+	assert.EqualValues(t, 1, local, "record row 1 is drawn third, the second of the page")
 }

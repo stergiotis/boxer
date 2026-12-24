@@ -3,6 +3,7 @@ package recordtable
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -137,6 +138,14 @@ type Input struct {
 	// Selected is none too.
 	Selected     int64
 	HasSelection bool
+	// ScrollTo is a record row to bring into view this frame, read only while
+	// HasScrollTo is set. It is applied on every frame that asks, over the
+	// person's own scrolling, so a host asks for the few frames it needs — a
+	// tail that grew, a row an agent selected — and not all the time. The
+	// last row lands at the lower edge, any other in the middle. A grouped
+	// grid reveals through GroupState and does not read it.
+	ScrollTo    int64
+	HasScrollTo bool
 	// Groups, when set and active, draws the rows grouped (ADR-0336): the
 	// state's layout is the line sequence in place of the permutation, a
 	// group line is a full-width band with the aggregates its columns
@@ -193,6 +202,14 @@ type State struct {
 	// sig is the column identity the widths were last fitted to; a change
 	// asks egui_table to fit again, once.
 	sig string
+	// again asks for the first fit a second time: egui_table sizes every
+	// column to its content when it is first shown, whatever width it is
+	// given, so a NoFit column can have its own only after the first report.
+	again bool
+	// fits says of each of Input.Columns whether this frame fits it to its
+	// content. The others draw their text cut on that frame too: egui_table
+	// widens any column to what its cells take.
+	fits []bool
 	// widthsSeen is set after the first width report: that report is the
 	// crate's first-show fit, not a drag.
 	widthsSeen bool
@@ -231,6 +248,11 @@ type Result struct {
 	// GroupOrderClicked is the level whose grouped column's header was
 	// clicked, -1 for none: the gesture that reverses that level's order.
 	GroupOrderClicked int
+	// VisibleFrom and VisibleTo are the display positions [from, to) the
+	// table drew last frame, both zero before its first report: what a host
+	// that follows a tail reads to see that the person scrolled away from it.
+	VisibleFrom int64
+	VisibleTo   int64
 	// Err is set when the input is unusable; the grid then draws a short
 	// message in its place.
 	Err error
@@ -365,6 +387,21 @@ func cellRows(n int64, rb, re uint64, ok, refit bool, screenful uint64, anchor i
 	return
 }
 
+// localOf is where in the window of n positions from start a record row is
+// drawn, ok false when it is not in it.
+func (in *Input) localOf(row, start, n int64) (local int64, ok bool) {
+	if in.Order == nil {
+		local = row - start
+		return local, local >= 0 && local < n
+	}
+	for local = range n {
+		if in.recordRow(start+local) == row {
+			return local, true
+		}
+	}
+	return -1, false
+}
+
 // recordRow maps a display position to the record row drawn there, -1 when
 // Order names a row the record does not have.
 func (in *Input) recordRow(pos int64) (row int64) {
@@ -494,7 +531,8 @@ func (in *Input) render(res *Result, scopeKey string) {
 	// for rows unless the host asks: fitted on an empty grid, a column would
 	// be as wide as its header and no more. It is one frame: fitting
 	// continuously would move the columns while the user reads.
-	refit := in.Refit
+	refit := in.Refit || st.again
+	st.again = false
 	if sig := widthSignature(cols); sig != st.sig && n > 0 {
 		st.sig, refit = sig, true
 	}
@@ -514,13 +552,16 @@ func (in *Input) render(res *Result, scopeKey string) {
 	if lead > 0 {
 		c.EtColumn(float32(resolved[0])).Resizable(false).Send()
 	}
+	st.fits = st.fits[:0]
 	for i := range in.Columns {
 		col := c.EtColumn(float32(resolved[lead+i])).
 			Resizable(true).
 			RangeMinMax(floor, MaxColumnWidth)
 		// A column carrying an override sits the fit out, or every stored
 		// drag would be measured away.
-		if refit && !in.Columns[i].NoFit && resolved[lead+i] == seeds[lead+i] {
+		fit := refit && !in.Columns[i].NoFit && resolved[lead+i] == seeds[lead+i]
+		st.fits = append(st.fits, fit)
+		if fit {
 			col = col.AutoSizeThisFrame(true)
 		}
 		col.Send()
@@ -561,11 +602,8 @@ func (in *Input) render(res *Result, scopeKey string) {
 				et = et.SelectedRow(uint64(pos - start))
 			}
 		} else {
-			for local := range n {
-				if in.recordRow(start+local) == sel {
-					et = et.SelectedRow(uint64(local))
-					break
-				}
+			if local, ok := in.localOf(sel, start, n); ok {
+				et = et.SelectedRow(uint64(local))
 			}
 		}
 	}
@@ -577,11 +615,20 @@ func (in *Input) render(res *Result, scopeKey string) {
 		et = et.ScrollToRow(uint64(lay.Revealed-start), scrollAlignCenter)
 		scrollTo = lay.Revealed - start
 	}
+	if lay == nil && in.HasScrollTo {
+		if local, ok := in.localOf(in.ScrollTo, start, n); ok {
+			et = et.ScrollToRow(uint64(local), scrollAlignCenter)
+			scrollTo = local
+		}
+	}
 
-	in.renderHeaders(res, et, cols, tag, pad, refit)
+	in.renderHeaders(res, et, cols, tag, pad)
 
 	// Only the rows egui_table will draw (cellRows).
 	rb, re, _, _, _, ok := et.VisibleRange()
+	if ok {
+		res.VisibleFrom, res.VisibleTo = start+min(int64(rb), n), start+min(int64(re), n)
+	}
 	rowLo, rowHi := cellRows(n, rb, re, ok, refit, c.EtScreenfulRows(in.MaxHeight, rowHeight), scrollTo)
 
 	// Nothing on a page changes between most frames, so with a CellsKey the
@@ -668,7 +715,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 		if lay != nil {
 			ln := lay.Lines[start+local]
 			if ln.IsGroup() {
-				in.renderGroupCells(et, chrome, lay, ln.Group, local, pad, refit)
+				in.renderGroupCells(et, chrome, lay, ln.Group, local, pad)
 				continue
 			}
 			row = ln.Row
@@ -697,8 +744,8 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 				continue
 			}
 			cell := in.cell(&in.Columns[i], row)
-			cell.Selected, cell.Untruncated = selected, refit
-			if refit {
+			cell.Selected, cell.Untruncated = selected, in.State.fits[i]
+			if cell.Untruncated {
 				cell.Text = FitRunes(cell.Text, FitMaxRunes)
 			}
 			wrapped := wrap && cell.LeftAlign && cell.Link == ""
@@ -775,7 +822,7 @@ func (in *Input) cell(col *Column, row int64) (cell Cell) {
 // hides the name it stands for. With a resolver, a column's header carries
 // the reset gesture (ADR-0151): a context menu that returns this column, or
 // every column, to its default width.
-func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth.Column, tag string, pad float32, refit bool) {
+func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth.Column, tag string, pad float32) {
 	ids := in.Ids
 	lead := in.lead()
 	chrome := Chrome{Ids: ids}
@@ -834,7 +881,7 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 							btn := c.Button(ids.PrepareSeq(uint64(pos)),
 								c.Atoms().BeginRichText(name+glyph).Strong().Monospace().End().Keep()).
 								Frame(false)
-							if !refit {
+							if !in.State.fits[i] {
 								btn = btn.Truncate()
 							}
 							if btn.SendResp().HasPrimaryClicked() {
@@ -894,17 +941,24 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 // first-show fit, not the user's choice; passing firstShow on it stops the
 // seed being frozen as an override.
 func (in *Input) captureWidths(res *Result, et c.EndETableFluid, cols []colwidth.Column, tag string) {
+	fetched, reported := et.ColumnWidths()
+	firstShow := reported && !in.State.widthsSeen
+	if firstShow {
+		in.State.widthsSeen = true
+		if slices.ContainsFunc(in.Columns, func(col Column) bool { return col.NoFit }) {
+			in.State.again = true
+			c.RequestRepaint()
+		}
+	}
 	if in.Widths == nil {
 		return
 	}
 	now := time.Now()
-	if fetched, ok := et.ColumnWidths(); ok {
+	if reported {
 		widths := make([]float64, len(fetched))
 		for i, w := range fetched {
 			widths[i] = float64(w)
 		}
-		firstShow := !in.State.widthsSeen
-		in.State.widthsSeen = true
 		in.Widths.Observe(tag, cols, widths, 0, firstShow, now)
 	}
 	_, res.WidthsErr = in.Widths.Flush(now)
