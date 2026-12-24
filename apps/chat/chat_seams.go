@@ -653,7 +653,8 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 	parent := req.ParentCallId
 	limit := coord.roundLimit()
 	_, mode := seams.toolMode.Get()
-	// cuts counts the calls cut at their ceiling in a row.
+	// cuts counts the calls in a row that gave the turn nothing to keep: cut
+	// at their ceiling, or empty.
 	cuts := 0
 	// forced says the last round is being asked a second time, with the
 	// tool choice named; it adds the one round that takes.
@@ -730,7 +731,7 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 			// where the profile has retries for it (chat_cut.go). Like the
 			// notes of the turn's time it sits beside the seams.
 			if tokens, cut := cutOff(err); cut {
-				again, cerr := coord.retryCut(jctx, w, req.Turn, tokens, false, cuts, round == limit-1)
+				again, cerr := coord.retryCut(jctx, w, req.Turn, cutNote(tokens, false), cuts, round == limit-1)
 				if cerr != nil {
 					err = cerr
 					return
@@ -749,13 +750,28 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		// not kept, where it would have stood as the turn's answer.
 		if tokens, cut := cutShort(res); cut {
 			var again bool
-			if again, err = coord.retryCut(jctx, w, req.Turn, tokens, true, cuts, round == limit-1); err != nil {
+			if again, err = coord.retryCut(jctx, w, req.Turn, cutNote(tokens, true), cuts, round == limit-1); err != nil {
 				return
 			}
 			if again {
 				cuts++
 				continue
 			}
+		}
+		// One that ended of itself with neither text nor a tool call is no
+		// answer either: it is asked again, and past the limit it stops the
+		// turn.
+		if emptyReply(res) {
+			var again bool
+			if again, err = coord.retryCut(jctx, w, req.Turn, emptyNote(strings.TrimSpace(res.Reasoning) != ""), cuts, round == limit-1); err != nil {
+				return
+			}
+			if !again {
+				out.stopped = emptyStopped
+				return
+			}
+			cuts++
+			continue
 		}
 		// A last round that calls tools was told none can be called, in
 		// words alone. Its reply is not kept, as a cut one is not, and the

@@ -607,7 +607,7 @@
       "name": "BOXER_CHAT_CUT_RETRIES",
       "type": "int64",
       "default": "0",
-      "description": "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer",
+      "description": "how many times in a row a chat turn asks the model again after the provider ended a call at the output ceiling (finish_reason length) without a tool call, whether it had only reasoned by then or was writing an answer: each time what the call wrote is not kept, a note tells the model that the call was cut and to reason briefly, and the next round asks again; a cut call uses a round of the turn, the turn's last round is not asked again, and 0 stops the turn at the first such call that holds no text and takes the cut text of one that does as the answer; a call that ended of itself with neither text nor a tool call counts as one that holds no text",
       "category": "boxer-chat",
       "sensitive": false,
       "origin": {
