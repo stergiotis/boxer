@@ -19,14 +19,12 @@ func (p *Plot) SetupAxisLinks(axis AxisE, vmin *float64, vmax *float64) *Plot {
 	if p.warnIfLocked("SetupAxisLinks") {
 		return p
 	}
-	ax := &p.st.x
-	if axis == AxisY1 {
-		ax = &p.st.y
-	}
+	ax := p.st.axis(axis)
 	if vmin == nil || vmax == nil {
 		ax.linkMin, ax.linkMax = nil, nil
 		return p
 	}
+	p.activateAxis(axis)
 	if *vmin != ax.lastLinkMin || *vmax != ax.lastLinkMax {
 		ax.rng = sanitizeScaled(Range{*vmin, *vmax}, ax.scale)
 	}
@@ -37,8 +35,11 @@ func (p *Plot) SetupAxisLinks(axis AxisE, vmin *float64, vmax *float64) *Plot {
 // writeLinks pushes the settled ranges back through any link pointers;
 // runs at End after fits and sanitization.
 func (st *plotState) writeLinks() {
-	for _, ax := range [2]*axisState{&st.x, &st.y} {
+	for i, ax := range st.allAxes() {
 		if ax.linkMin == nil {
+			continue
+		}
+		if (AxisE(i) == AxisX2 && !st.x2Active) || (AxisE(i) == AxisY2 && !st.y2Active) {
 			continue
 		}
 		*ax.linkMin = ax.rng.Min

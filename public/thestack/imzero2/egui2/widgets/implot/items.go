@@ -26,6 +26,9 @@ const (
 	kindCustom
 	kindBarsH
 	kindDensity
+	kindScatterStyled
+	kindErrXY
+	kindEllipses
 )
 
 // MarkerE selects a scatter glyph; the numbering is the paintMarkers wire
@@ -278,7 +281,9 @@ func (p *Plot) addSeries(s seriesFrame, fitXs bool, fitYs bool) {
 	}
 	p.setupLocked = true
 	s.slot = p.assignSlot(s.label)
-	s.colHex, s.colOk, s.weight = p.takeNextStyle()
+	s.colHex, s.colOk, s.weight, s.lineStyle = p.takeNextStyle()
+	s.xAxis = p.activeXAxis()
+	s.yAxis = p.activeYAxis()
 	if !p.st.hidden[s.label] {
 		n := max(len(s.xs), len(s.ys))
 		if fitXs && fitYs {
@@ -302,10 +307,17 @@ func (p *Plot) addSeries(s seriesFrame, fitXs bool, fitYs bool) {
 	p.series = append(p.series, s)
 }
 
-// fitX widens the x auto-fit to v. Non-finite values (and non-positive values
-// when the x axis is ScaleLog10) have no position on the axis and are ignored.
+// fitX widens the active x axis auto-fit to v. Non-finite values (and
+// non-positive values when the active x axis is ScaleLog10) are ignored.
 func (p *Plot) fitX(v float64) {
-	if !isFinite(v) || (p.st != nil && p.st.x.scale == ScaleLog10 && v <= 0) {
+	axis := p.activeXAxis()
+	if !isFinite(v) || (p.st != nil && p.st.axis(axis).scale == ScaleLog10 && v <= 0) {
+		return
+	}
+	if axis == AxisX2 {
+		p.dataX2Min = math.Min(p.dataX2Min, v)
+		p.dataX2Max = math.Max(p.dataX2Max, v)
+		p.dataX2Ok = true
 		return
 	}
 	p.dataXMin = math.Min(p.dataXMin, v)
@@ -313,9 +325,16 @@ func (p *Plot) fitX(v float64) {
 	p.dataXOk = true
 }
 
-// fitY is fitX for the y axis.
+// fitY widens the active y axis auto-fit to v.
 func (p *Plot) fitY(v float64) {
-	if !isFinite(v) || (p.st != nil && p.st.y.scale == ScaleLog10 && v <= 0) {
+	axis := p.activeYAxis()
+	if !isFinite(v) || (p.st != nil && p.st.axis(axis).scale == ScaleLog10 && v <= 0) {
+		return
+	}
+	if axis == AxisY2 {
+		p.dataY2Min = math.Min(p.dataY2Min, v)
+		p.dataY2Max = math.Max(p.dataY2Max, v)
+		p.dataY2Ok = true
 		return
 	}
 	p.dataYMin = math.Min(p.dataYMin, v)

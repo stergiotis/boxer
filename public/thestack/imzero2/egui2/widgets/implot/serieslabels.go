@@ -99,6 +99,7 @@ type seriesLabel struct {
 	label  string
 	text   string
 	rank   uint8
+	yAxis  AxisE
 	width  float32
 	colHex uint32
 	// ax, ay: where the line is last seen in the plot area, and end how.
@@ -223,14 +224,16 @@ func (p *Plot) collectSeriesLabels() {
 		}
 		at := slices.IndexFunc(st.seriesLabels, func(l seriesLabel) bool { return l.label == s.label })
 		if at < 0 {
-			st.seriesLabels = append(st.seriesLabels, seriesLabel{label: s.label, rank: rank, colHex: colHex})
+			st.seriesLabels = append(st.seriesLabels, seriesLabel{
+				label: s.label, rank: rank, yAxis: s.effectiveYAxis(), colHex: colHex,
+			})
 			continue
 		}
 		// The colour is that of the line the name is at — not of a band
 		// under it — and, of a line drawn in several strokes, the most
 		// opaque one's.
 		if l := &st.seriesLabels[at]; rank > l.rank || (rank == l.rank && colHex&0xff > l.colHex&0xff) {
-			l.rank, l.colHex = rank, colHex
+			l.rank, l.yAxis, l.colHex = rank, s.effectiveYAxis(), colHex
 		}
 	}
 	if len(st.seriesLabels) == 0 {
@@ -269,7 +272,7 @@ func (p *Plot) collectSeriesLabels() {
 // The layout may leave fewer — an x band that stacks, a legend below.
 func (p *Plot) seriesLabelRowsMost() int {
 	st := p.st
-	areaH := p.h - topGutterFor(p.titleShown != "") -
+	areaH := p.h - topGutterFor(p.titleShown != "") - p.x2TopReserve() -
 		bottomGutterFor(st.x.label != "", st.x.flags&AxisFlagsNoTickLabels == 0, 1)
 	return seriesLabelRows(max(areaH, minPlotAreaH))
 }
@@ -310,6 +313,28 @@ func (p *Plot) seriesLabelReserve() float32 {
 	return w
 }
 
+func sizeAxisValueCol(ax *axisState, ticks []tick) (form finddivisions.Notation, w float32) {
+	if ax.scale == ScaleTime {
+		return finddivisions.Notation{}, 0
+	}
+	rng := ax.rng
+	form = ax.valueForm(ticks, 4)
+	lo, hi := formatSeriesValue(form, rng.Min), formatSeriesValue(form, rng.Max)
+	if form.Kind == finddivisions.NotationKindEach {
+		// Each value has a unit of its own, so the ends do not bound the
+		// width: four digits, a point, and a letter or an exponent do.
+		lo, hi = "9.999e-99", "9.999e-99"
+		if units, ok := ax.notation().(finddivisions.Units); ok && units.Symbol != "" {
+			lo += units.Sep + units.Symbol
+			hi = lo
+		}
+		if rng.Min < 0 {
+			lo = "-" + lo
+		}
+	}
+	return form, max(monoTextWidth(lo, PointLabelFontSize), monoTextWidth(hi, PointLabelFontSize))
+}
+
 // sizeSeriesLabelValues sets the width of the gutter's value column and the
 // precision the values are printed at. It runs in the layout once the y
 // ticks are located, since the precision follows theirs, and before the
@@ -322,39 +347,54 @@ func (p *Plot) seriesLabelReserve() float32 {
 func (p *Plot) sizeSeriesLabelValues() {
 	st := p.st
 	p.seriesValueW = 0
-	if !p.seriesLabelOpts.Values || len(st.seriesLabels) == 0 || st.y.scale == ScaleTime {
+	if !p.seriesLabelOpts.Values || len(st.seriesLabels) == 0 {
 		return
 	}
-	if !slices.ContainsFunc(st.seriesLabels, func(l seriesLabel) bool { return l.rank == 2 }) {
-		return
-	}
-	rng := st.y.rng
-	p.seriesValueForm = st.y.valueForm(st.ticksY, 4)
-	lo, hi := p.seriesValueText(rng.Min), p.seriesValueText(rng.Max)
-	if p.seriesValueForm.Kind == finddivisions.NotationKindEach {
-		// Each value has a unit of its own, so the ends do not bound the
-		// width: four digits, a point, and a letter or an exponent do.
-		lo, hi = "9.999e-99", "9.999e-99"
-		if units, ok := st.y.notation().(finddivisions.Units); ok && units.Symbol != "" {
-			lo += units.Sep + units.Symbol
-			hi = lo
+	hasY1, hasY2 := false, false
+	for i := range st.seriesLabels {
+		l := &st.seriesLabels[i]
+		if l.rank != 2 {
+			continue
 		}
-		if rng.Min < 0 {
-			lo = "-" + lo
+		if l.yAxis == AxisY2 && st.y2Active {
+			hasY2 = true
+		} else {
+			hasY1 = true
 		}
 	}
-	p.seriesValueW = max(monoTextWidth(lo, PointLabelFontSize), monoTextWidth(hi, PointLabelFontSize))
+	if hasY1 {
+		var w1 float32
+		p.seriesValueForm, w1 = sizeAxisValueCol(&st.y, st.ticksY)
+		p.seriesValueW = max(p.seriesValueW, w1)
+	}
+	if hasY2 {
+		var w2 float32
+		p.seriesValueFormY2, w2 = sizeAxisValueCol(&st.y2, st.ticksY2)
+		p.seriesValueW = max(p.seriesValueW, w2)
+	}
 }
 
-// seriesValueText prints a line's value for its name: as the axis's ticks are
-// written, with one decimal more — a value between two ticks is told from its
-// neighbours — or with four significant digits on an axis whose values run
-// over magnitudes.
-func (p *Plot) seriesValueText(v float64) (text string) {
-	if p.seriesValueForm.Kind == finddivisions.NotationKindEach {
-		return p.seriesValueForm.Value(v, 0, 4)
+func formatSeriesValue(form finddivisions.Notation, v float64) string {
+	if form.Kind == finddivisions.NotationKindEach {
+		return form.Value(v, 0, 4)
 	}
-	return p.seriesValueForm.TextMore(v, 1)
+	return form.TextMore(v, 1)
+}
+
+// seriesValueText prints a primary-axis line's value for its name.
+func (p *Plot) seriesValueText(v float64) string {
+	return p.seriesValueTextFor(AxisY1, v)
+}
+
+// seriesValueTextFor prints a line's value for its name on axis: as the axis's
+// ticks are written, with one decimal more — a value between two ticks is told
+// from its neighbours — or with four significant digits on an axis whose
+// values run over magnitudes.
+func (p *Plot) seriesValueTextFor(axis AxisE, v float64) string {
+	if axis == AxisY2 && p.st.y2Active {
+		return formatSeriesValue(p.seriesValueFormY2, v)
+	}
+	return formatSeriesValue(p.seriesValueForm, v)
 }
 
 // layoutSeriesLabels finds where each named line is last seen and gives
@@ -373,17 +413,23 @@ func (p *Plot) layoutSeriesLabels(tr transform, areaX, areaY, areaW, areaH float
 		// with something in the view has the end.
 		l.inView, l.beside, l.end = false, false, lineEndNone
 		l.value, l.valueW = "", 0
+		var endTr transform
 		for si := len(p.series) - 1; si >= 0 && !l.inView; si-- {
 			if s := &p.series[si]; s.label == l.label && seriesLabelRank(s.kind) == l.rank {
-				l.ax, l.ay, l.end = lineEnd(s, tr, areaX, areaY, x1, y1)
-				l.inView = l.end != lineEndNone
+				sTr := p.seriesTransform(s, tr, areaX, areaY, areaW, areaH)
+				l.ax, l.ay, l.end = lineEnd(s, sTr, areaX, areaY, x1, y1)
+				if l.end != lineEndNone {
+					l.inView = true
+					l.yAxis = s.effectiveYAxis()
+					endTr = sTr
+				}
 			}
 		}
 		if !l.inView {
 			continue
 		}
-		if p.seriesValueW > 0 && l.rank == 2 && l.end != lineEndOut && !st.hidden[l.label] {
-			l.value = p.seriesValueText(tr.plotY(l.ay))
+		if p.seriesValueW > 0 && l.rank == 2 && l.end != lineEndOut && !st.hidden[l.label] && st.axis(l.yAxis).scale != ScaleTime {
+			l.value = p.seriesValueTextFor(l.yAxis, endTr.plotY(l.ay))
 			l.valueW = monoTextWidth(l.value, PointLabelFontSize)
 		}
 	}
@@ -399,7 +445,7 @@ func (p *Plot) layoutSeriesLabels(tr transform, areaX, areaY, areaW, areaH float
 	}
 	for i := range st.seriesLabels {
 		if l := &st.seriesLabels[i]; l.inView && l.ax < reach-seriesLabelRun {
-			l.beside = p.placeSeriesLabelBeside(i, tr, areaY, x1, y1)
+			l.beside = p.placeSeriesLabelBeside(i, tr, areaX, areaY, areaW, areaH)
 		}
 	}
 	// A line that stops inside the area and is named in the gutter gets a
@@ -502,12 +548,13 @@ func (l *seriesLabel) besideWidth() float32 {
 // What is asked of the other series is whether a line runs through the box.
 // Marks and fills do not send a name to the gutter: a name over a band
 // reads, a name through which a line runs does not.
-func (p *Plot) placeSeriesLabelBeside(i int, tr transform, areaY, x1, y1 float32) bool {
+func (p *Plot) placeSeriesLabelBeside(i int, tr transform, areaX, areaY, areaW, areaH float32) bool {
 	st := p.st
 	l := &st.seriesLabels[i]
 	if l.end != lineEndPoint {
 		return false
 	}
+	x1, y1 := areaX+areaW, areaY+areaH
 	w := l.besideWidth()
 	const pad = 2
 	tx := l.ax + seriesLabelBeside
@@ -531,7 +578,8 @@ func (p *Plot) placeSeriesLabelBeside(i int, tr transform, areaY, x1, y1 float32
 		if s.label == l.label || st.hidden[s.label] || (s.kind != kindLine && s.kind != kindStairs) {
 			continue
 		}
-		if lineCrossesRect(s, tr, bx0, by0, bx1, by1) {
+		sTr := p.seriesTransform(s, tr, areaX, areaY, areaW, areaH)
+		if lineCrossesRect(s, sTr, bx0, by0, bx1, by1) {
 			return false
 		}
 	}
@@ -597,7 +645,8 @@ func (p *Plot) emitSeriesLabels(areaX, areaY, areaW, areaH float32) {
 		return
 	}
 	x1, y1 := areaX+areaW, areaY+areaH
-	textX := x1 + seriesLabelGap + seriesLabelRun + seriesLabelGap
+	gutterX := x1 + p.y2LegendOffset()
+	textX := gutterX + seriesLabelGap + seriesLabelRun + seriesLabelGap
 	for i := range st.seriesLabels {
 		l := &st.seriesLabels[i]
 		if !l.shown {
@@ -621,14 +670,14 @@ func (p *Plot) emitSeriesLabels(areaX, areaY, areaW, areaH float32) {
 		ay := clamp32(l.ay, areaY, y1)
 		if l.ax < x1-2 && !hidden {
 			// The line ends short of the edge: a dotted run carries the
-			// eye from its end to the gutter.
+			// eye from its end to the edge.
 			c.PaintDashedLine(l.ax+3, ay, x1, ay, 1.5, 2.5, color.Hex(l.colHex), 1).Send()
 		}
 		weight := float32(1.5)
 		if l.label == st.legendHover {
 			weight *= 2
 		}
-		c.PaintLine(x1+seriesLabelGap, ay, x1+seriesLabelGap+seriesLabelRun, l.cy, color.Hex(stroke), weight).Send()
+		c.PaintLine(gutterX+seriesLabelGap, ay, gutterX+seriesLabelGap+seriesLabelRun, l.cy, color.Hex(stroke), weight).Send()
 		c.PaintText(textX, l.cy, 0, 1, l.text, PointLabelFontSize, color.Hex(ink)).Send()
 		if l.value != "" {
 			// The values stand in a column of their own, flush right, so
@@ -648,7 +697,7 @@ func (p *Plot) emitSeriesLabels(areaX, areaY, areaW, areaH float32) {
 // rows do the same; legend.EmitSense has the reasoning).
 func (p *Plot) emitSeriesLabelSense(areaX, areaW float32) {
 	st := p.st
-	x0 := areaX + areaW + seriesLabelGap
+	x0 := areaX + areaW + p.y2LegendOffset() + seriesLabelGap
 	for i := range st.seriesLabels {
 		l := &st.seriesLabels[i]
 		if !l.shown {

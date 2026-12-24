@@ -100,7 +100,8 @@ func (p *Plot) placeLegendInside(tr transform, areaX, areaY, areaW, areaH float3
 		if st.hidden[s.label] {
 			continue
 		}
-		legendCover(s, tr, &boxes, &cover)
+		sTr := p.seriesTransform(s, tr, areaX, areaY, areaW, areaH)
+		legendCover(s, sTr, &boxes, &cover)
 	}
 	best := legendCornerTopLeft
 	for k := range legendCornerCount {
@@ -117,9 +118,9 @@ func (p *Plot) placeLegendInside(tr transform, areaX, areaY, areaW, areaH float3
 }
 
 // legendCover adds, per box, how much of the series s the box covers: the
-// points of a scatter, stem, error-bar or text series inside it, the pieces
-// of a line or step line that run through it, the bars that reach into it,
-// and one for an infinite line that crosses it. Fills, images and heat maps
+// points of a scatter, stem, error-bar, ellipse or text series inside it, the
+// pieces of a line or step line that run through it, the bars that reach into
+// it, and one for an infinite line that crosses it. Fills, images and heat maps
 // are not counted — they are under a legend wherever it stands.
 func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]float32, cover *[legendCornerCount]int) {
 	n := min(len(s.xs), len(s.ys))
@@ -173,7 +174,7 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 				hit(px, py, px, py)
 			}
 		}
-	case kindScatter, kindStems, kindErrV, kindErrH, kindText:
+	case kindScatter, kindScatterStyled, kindStems, kindErrV, kindErrH, kindErrXY, kindText:
 		for i := range n {
 			if !tr.validPoint(s.xs[i], s.ys[i]) {
 				continue
@@ -181,6 +182,21 @@ func legendCover(s *seriesFrame, tr transform, boxes *[legendCornerCount][4]floa
 			px, py := tr.pxX(s.xs[i]), tr.pxY(s.ys[i])
 			if isFinite32(px) && isFinite32(py) {
 				hit(px, py, px, py)
+			}
+		}
+	case kindEllipses:
+		var bufX [17]float64
+		var bufY [17]float64
+		for _, sp := range s.ellipses {
+			ex, ey := EllipsePoints(sp, 16, bufX[:0], bufY[:0])
+			for i := range len(ex) - 1 {
+				if !tr.validPoint(ex[i], ey[i]) {
+					continue
+				}
+				px, py := tr.pxX(ex[i]), tr.pxY(ey[i])
+				if isFinite32(px) && isFinite32(py) {
+					hit(px, py, px, py)
+				}
 			}
 		}
 	case kindBars, kindBarsH:

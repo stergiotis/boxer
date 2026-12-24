@@ -53,7 +53,8 @@ func (p *Plot) Boxes(label string, args []float64, q1s []float64, medians []floa
 			}
 		}
 	}
-	p.series = append(p.series, seriesFrame{kind: kindBoxes, label: label, slot: slot,
+	p.series = append(p.series, seriesFrame{kind: kindBoxes, label: label,
+		xAxis: p.activeXAxis(), yAxis: p.activeYAxis(), slot: slot,
 		boxes: &boxFrame{args: args[:n], q1s: q1s[:n], medians: medians[:n], q3s: q3s[:n],
 			wmins: wmins[:n], wmaxs: wmaxs[:n], widths: widths[:n], fills: fills[:n],
 			strokeHex: strokeHex, strokeW: strokeW}})
@@ -71,6 +72,7 @@ func (p *Plot) Text(x float64, y float64, colHex uint32, text string) *Plot {
 		p.fitY(y)
 	}
 	p.series = append(p.series, seriesFrame{kind: kindText,
+		xAxis: p.activeXAxis(), yAxis: p.activeYAxis(),
 		txt: &textFrame{x: x, y: y, colHex: colHex, text: text}})
 	return p
 }

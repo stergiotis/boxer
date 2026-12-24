@@ -176,13 +176,16 @@ func (p *Plot) PlotAreaPrev() (x float32, y float32, w float32, h float32, ok bo
 // exactly as real as a pinned one — and those are the axes this readback is
 // for. Gating on the flag answered !ok forever for all three.
 func (p *Plot) AxisRangePrev(axis AxisE) (vmin float64, vmax float64, ok bool) {
-	if p == nil || p.st == nil || !p.st.prevOk {
+	if p == nil || p.st == nil || !p.st.prevOk || axis >= axisCount {
 		return 0, 0, false
 	}
-	ax := &p.st.x
-	if axis == AxisY1 {
-		ax = &p.st.y
+	if axis == AxisX2 && !p.st.prevX2Ok {
+		return 0, 0, false
 	}
+	if axis == AxisY2 && !p.st.prevY2Ok {
+		return 0, 0, false
+	}
+	ax := p.st.axis(axis)
 	if !(ax.rng.Max > ax.rng.Min) {
 		return 0, 0, false
 	}

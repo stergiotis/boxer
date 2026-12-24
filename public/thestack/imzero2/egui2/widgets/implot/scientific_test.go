@@ -182,14 +182,14 @@ func TestDensityScatterDeclarationAutoFitAndSignature(t *testing.T) {
 	ry := sanitizeScaled(p.st.y.rng, p.st.y.scale)
 	tr := newAxisTransform(&p.st.x, &p.st.y, 0, 0, 400, 300)
 	d := p.series[0].dens
-	sig1 := d.signature(p.st, rx, ry, tr, 400, 300, []uint32{0x000000ff, 0xffffffff}, false, nil, 0.14, -1)
+	sig1 := d.signature(&p.st.x, &p.st.y, rx, ry, tr, 400, 300, []uint32{0x000000ff, 0xffffffff}, false, nil, 0.14, -1)
 	d.opts.DataVersion = 8
-	sig2 := d.signature(p.st, rx, ry, tr, 400, 300, []uint32{0x000000ff, 0xffffffff}, false, nil, 0.14, -1)
+	sig2 := d.signature(&p.st.x, &p.st.y, rx, ry, tr, 400, 300, []uint32{0x000000ff, 0xffffffff}, false, nil, 0.14, -1)
 	require.NotEqual(t, sig1, sig2)
 
 	d.opts.DataVersion = 7
 	d.opts.Transfer = density2d.TransferLog
-	sig3 := d.signature(p.st, rx, ry, tr, 400, 300, []uint32{0x000000ff, 0xffffffff}, false, nil, 0.14, -1)
+	sig3 := d.signature(&p.st.x, &p.st.y, rx, ry, tr, 400, 300, []uint32{0x000000ff, 0xffffffff}, false, nil, 0.14, -1)
 	require.NotEqual(t, sig1, sig3)
 }
 

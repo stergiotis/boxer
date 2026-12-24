@@ -42,12 +42,12 @@ func (p *Plot) toolHandle(key string) widgethandle.WidgetHandle {
 	return widgethandle.Make(p.ids.PrepareStr("tool-" + key).Derive())
 }
 
-// DragLineX declares a draggable vertical line at *x. While the user drags
-// its grab strip the value updates through the pointer (one-frame lag,
-// like every gesture); the return reports that a drag moved it this frame.
-// The pointer must be stable across frames (the usual heap-pointer rule).
-// The tool's sense region sits above the plot-area region, so dragging a
-// line never pans the plot.
+// DragLineX declares a draggable vertical line at *x on the primary x axis
+// (AxisX1). While the user drags its grab strip the value updates through the
+// pointer (one-frame lag, like every gesture); the return reports that a drag
+// moved it this frame. The pointer must be stable across frames (the usual
+// heap-pointer rule). The tool's sense region sits above the plot-area region,
+// so dragging a line never pans the plot.
 func (p *Plot) DragLineX(key string, x *float64, colHex uint32) (dragged bool) {
 	p.setupLocked = true
 	fl := c.CurrentApplicationState.StateManager.GetResponse(p.toolHandle(key))
@@ -60,7 +60,8 @@ func (p *Plot) DragLineX(key string, x *float64, colHex uint32) (dragged bool) {
 	return
 }
 
-// DragLineY declares a draggable horizontal line at *y.
+// DragLineY declares a draggable horizontal line at *y on the primary y axis
+// (AxisY1).
 func (p *Plot) DragLineY(key string, y *float64, colHex uint32) (dragged bool) {
 	p.setupLocked = true
 	fl := c.CurrentApplicationState.StateManager.GetResponse(p.toolHandle(key))
@@ -73,7 +74,8 @@ func (p *Plot) DragLineY(key string, y *float64, colHex uint32) (dragged bool) {
 	return
 }
 
-// DragPoint declares a draggable point at (*x, *y).
+// DragPoint declares a draggable point at (*x, *y) in primary (AxisX1, AxisY1)
+// coordinates.
 func (p *Plot) DragPoint(key string, x *float64, y *float64, colHex uint32) (dragged bool) {
 	p.setupLocked = true
 	fl := c.CurrentApplicationState.StateManager.GetResponse(p.toolHandle(key))
@@ -87,9 +89,9 @@ func (p *Plot) DragPoint(key string, x *float64, y *float64, colHex uint32) (dra
 	return
 }
 
-// Annotation declares a text callout at the plot point, offset by pixels;
-// with clamp the box stays inside the plot area even when the point pans
-// out (ImPlot's annotation contract).
+// Annotation declares a text callout at the primary-axis (AxisX1, AxisY1) plot
+// point, offset by pixels; with clamp the box stays inside the plot area even
+// when the point pans out (ImPlot's annotation contract).
 func (p *Plot) Annotation(x float64, y float64, dxPx float32, dyPx float32, colHex uint32, clamp bool, text string) *Plot {
 	p.setupLocked = true
 	p.tools = append(p.tools, toolFrame{kind: toolAnnotation, x: x, y: y,
@@ -97,7 +99,8 @@ func (p *Plot) Annotation(x float64, y float64, dxPx float32, dyPx float32, colH
 	return p
 }
 
-// TagX declares a colored value tag on the x axis at x; TagY on the y axis.
+// TagX declares a colored value tag on the primary x axis (AxisX1) at x; TagY
+// on the primary y axis (AxisY1).
 func (p *Plot) TagX(x float64, colHex uint32) *Plot {
 	p.setupLocked = true
 	p.tools = append(p.tools, toolFrame{kind: toolTagX, x: x, colHex: colHex})
@@ -221,6 +224,7 @@ func (p *Plot) emitContextMenu() {
 	// not offered, rather than offered and silently ignored. "Fit both" is
 	// still offered while one axis is free, and fits that one.
 	locks := locksOf(&st.x, &st.y)
+	locks2 := locksOf(&st.x2, &st.y2)
 	// Relative ids from the plot's scope (still pushed here), salted by the
 	// open-counter so each opening is a fresh window that re-anchors at the
 	// pointer via DefaultPos.
@@ -229,21 +233,28 @@ func (p *Plot) emitContextMenu() {
 		Resizable(false).
 		DefaultPos(st.ctxScreen[0], st.ctxScreen[1]).
 		KeepIter() {
-		if !locks.noZoomX {
+		if !locks.noZoomX || (st.x2Active && !locks2.noZoomX) {
 			if c.Button(p.ids.PrepareStr("ctx-fit-x"), c.Atoms().Text("Fit X axis").Keep()).SendResp().HasPrimaryClicked() {
 				locks.requestFit(&st.x, &st.y, true, false)
+				if st.x2Active {
+					locks2.requestFit(&st.x2, &st.y2, true, false)
+				}
 				st.ctxOpen = false
 			}
 		}
-		if !locks.noZoomY {
+		if !locks.noZoomY || (st.y2Active && !locks2.noZoomY) {
 			if c.Button(p.ids.PrepareStr("ctx-fit-y"), c.Atoms().Text("Fit Y axis").Keep()).SendResp().HasPrimaryClicked() {
 				locks.requestFit(&st.x, &st.y, false, true)
+				if st.y2Active {
+					locks2.requestFit(&st.x2, &st.y2, false, true)
+				}
 				st.ctxOpen = false
 			}
 		}
-		if !locks.noZoomX || !locks.noZoomY {
+		if !locks.noZoomX || !locks.noZoomY || (st.x2Active && !locks2.noZoomX) || (st.y2Active && !locks2.noZoomY) {
 			if c.Button(p.ids.PrepareStr("ctx-fit-both"), c.Atoms().Text("Fit both").Keep()).SendResp().HasPrimaryClicked() {
 				locks.requestFit(&st.x, &st.y, true, true)
+				locks2.requestFit(&st.x2, &st.y2, st.x2Active, st.y2Active)
 				st.ctxOpen = false
 			}
 		}
