@@ -152,13 +152,18 @@ func watched(name string) bool {
 
 var checkOnce sync.Once
 
-// CheckProcessEnvironOnce is CheckEnviron over this process's environment
-// the first time it is called and nil after, for a start-up hook that may
-// run more than once. It reads the environment here, the one package
-// allowed to enumerate it (codelint CS011).
+// CheckProcessEnviron is CheckEnviron over this process's environment. It
+// reads the environment here, the one package allowed to enumerate it
+// (codelint CS011).
+func CheckProcessEnviron() (findings []EnvFinding) {
+	return CheckEnviron(os.Environ())
+}
+
+// CheckProcessEnvironOnce is CheckProcessEnviron the first time it is called
+// and nil after, for a start-up hook that may run more than once.
 func CheckProcessEnvironOnce() (findings []EnvFinding) {
 	checkOnce.Do(func() {
-		findings = CheckEnviron(os.Environ())
+		findings = CheckProcessEnviron()
 	})
 	return
 }
