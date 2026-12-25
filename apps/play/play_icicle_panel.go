@@ -179,7 +179,7 @@ type IcicleDriver struct {
 	layoutKey icicleLayoutKey
 	layoutErr error
 	// resetView is raised for exactly one frame whenever the layout is
-	// recomputed. implot retains a plot's ranges per plot id and applies the
+	// recomputed, and by the "Whole tree" button. implot retains a plot's ranges per plot id and applies the
 	// initial limits CondOnce, so a new tree — or the same tree pruned, or
 	// flipped — would otherwise be viewed through the previous one's value
 	// window (ADR-0160 §SD3).
@@ -301,9 +301,9 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// the room left for the next widget, so anything drawn underneath would be
 	// pushed past the fold and hold a scrollbar open — which narrows the pane,
 	// which resizes the plot.
-	renderReadoutWithHint(inst.pointerLine(inst.hover), "hover a frame, click to zoom the value axis to it and pin it; "+
-		"double-click fits the whole tree, drag scrolls the depth — over the plot the wheel is the plot's, "+
-		"elsewhere it scrolls the pane")
+	renderAreaReadout(inst.pointerLine(inst.hover), "Hover a frame for its value and shares. Click it to fit it to the width and pin it, "+
+		"click it again to see the whole tree. Drag scrolls the depth. Over the plot the wheel zooms, "+
+		"elsewhere it scrolls the pane.")
 
 	// Fill the pane. The height used to be a fixed 0.31 of the width, measured
 	// off a tour capture of one leaf, because the pane's own height was
@@ -326,12 +326,13 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// Probe returned before drawing, so anything passed here is dead. The
 	// driver's copy exists for the readout line above, which is drawn before
 	// this call and so reads last frame's.
-	hover, click, clicked := inst.renderer.Show(inst.ids, "frames##playicicle", w, h, inst.layout, icicleview.Opts{
-		Color:      inst.colorBy,
-		Selected:   inst.selected,
-		HideLabels: inst.hideLabels,
-		XLabel:     inst.stats.unit,
-		ResetView:  reset,
+	hover, click, clicked := inst.renderer.Show(inst.ids, "##playicicle", w, h, inst.layout, icicleview.Opts{
+		Color:       inst.colorBy,
+		Selected:    inst.selected,
+		HideLabels:  inst.hideLabels,
+		XLabel:      inst.stats.unit,
+		ResetView:   reset,
+		FormatValue: func(v float64) string { return icicleQty(v, inst.stats.unit) },
 	})
 	inst.hover = hover
 	// Any click updates the pin, including one that landed on no frame — that is
@@ -461,6 +462,10 @@ func (inst *IcicleDriver) nodeAt(h icicleview.Hit) *icicle.Node {
 	return &inst.layout.Nodes[i]
 }
 
+// icicleControlsOneRowPx is about the pane width at which the whole control
+// row fits at the default density. The row wraps on its own past it.
+const icicleControlsOneRowPx = 1060
+
 // renderControls draws the orientation, order, colour and prune switches.
 // Changing one of the first three re-keys the layout cache, so the next frame
 // re-lays-out; the colour and label switches are draw-time only and do not.
@@ -484,7 +489,8 @@ func (inst *IcicleDriver) nodeAt(h icicleview.Hit) *icicle.Node {
 // Sankey panels were then found to have it too.
 func (inst *IcicleDriver) renderControls() {
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
-	for range c.HorizontalTop().KeepIter() {
+	narrow := inst.paneW > 0 && inst.paneW < icicleControlsOneRowPx
+	for range c.HorizontalWrapped().KeepIter() {
 		selector.Segmented(inst.ids, "icicle-orient", &inst.orient).
 			Inline().
 			Style(selector.StyleSelectable).
@@ -509,18 +515,41 @@ func (inst *IcicleDriver) renderControls() {
 			Option(icicleview.ColorByLabel, "label").
 			Option(icicleview.ColorByDepth, "depth").
 			SendResp()
-		c.AddSpace(gap)
-		c.Label("prune").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
-		selector.Segmented(inst.ids, "icicle-prune", &inst.prune).
-			Inline().
-			Style(selector.StyleSelectable).
-			Option(iciclePruneOff, "off").
-			Option(iciclePruneTenth, "0.1%").
-			Option(iciclePrunePercent, "1%").
-			SendResp()
-		c.AddSpace(gap)
-		c.Checkbox(inst.ids.PrepareStr("icicle-hidelabels"), inst.hideLabels, "hide labels").
-			SendRespVal(&inst.hideLabels)
+		if !narrow {
+			c.AddSpace(gap)
+			inst.renderViewControls(gap)
+		}
+	}
+	// A row of its own when one is not enough: left to the wrapping, the break
+	// falls between a caption and its options.
+	if narrow {
+		for range c.HorizontalWrapped().KeepIter() {
+			inst.renderViewControls(gap)
+		}
+	}
+}
+
+// renderViewControls draws the second half of the control row: what is left
+// out of the picture, and the way back to the whole of it.
+func (inst *IcicleDriver) renderViewControls(gap float32) {
+	c.Label("prune").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
+	selector.Segmented(inst.ids, "icicle-prune", &inst.prune).
+		Inline().
+		Style(selector.StyleSelectable).
+		Option(iciclePruneOff, "off").
+		Option(iciclePruneTenth, "0.1%").
+		Option(iciclePrunePercent, "1%").
+		SendResp()
+	c.AddSpace(gap)
+	c.Checkbox(inst.ids.PrepareStr("icicle-hidelabels"), inst.hideLabels, "hide labels").
+		SendRespVal(&inst.hideLabels)
+	c.AddSpace(gap)
+	for range c.EnabledUi(inst.renderer.Zoomed()).KeepIter() {
+		if c.Button(inst.ids.PrepareStr("icicle-whole"), c.Atoms().Text("Whole tree").Keep()).
+			HoverText("Zoom back out to the whole tree").
+			SendResp().HasPrimaryClicked() {
+			inst.resetView = true
+		}
 	}
 }
 

@@ -7,7 +7,10 @@
 // the ones the form wants: the pointer-anchored wheel zoom is a flamegraph's
 // zoom, and a double-click fit is "back to the whole profile". Clicking a
 // frame is an assignment to that axis rather than a re-root, which keeps the
-// clicked frame's ancestors visible above it.
+// clicked frame's ancestors visible above it; clicking an ancestor widens the
+// view to it, and clicking the frame that already fills the axis goes back to
+// the whole tree. Labels stay inside the visible part of their frame, so an
+// ancestor that runs off both edges is still named.
 //
 // The depth axis is different in kind, and is configured to behave that way:
 // it is declared AxisFlagsNoZoom so a gesture may scroll it but not scale it,
@@ -112,6 +115,15 @@ type Opts struct {
 	FontSize float32
 	// XLabel names the value axis; empty falls back to the layout's unit.
 	XLabel string
+	// FormatValue writes a value for the tooltip, unit included; nil writes
+	// the number and the layout's unit.
+	FormatValue func(float64) string
+	// NoTooltip suppresses the tooltip of the frame under the pointer, and
+	// with it the regions that give the frames their accessible names.
+	NoTooltip bool
+	// clickZooms is set by Show, whose clicks move the value axis; the
+	// tooltip then says what a click does.
+	clickZooms bool
 	// Legend labels the drawing so implot renders a legend row, whose
 	// visibility toggle hides the icicle. One row, not two: the frames and
 	// their labels are one picture, and a label without its frame under it is
@@ -175,8 +187,11 @@ const (
 // same plot, should drive implot itself and call Probe, Setup and Draw.
 //
 // A click on a frame zooms the value axis to that frame — the conventional
-// flamegraph gesture. A double-click anywhere fits back to the whole tree,
-// which is implot's own reset and needs nothing here.
+// flamegraph gesture — and a click on the frame that already fills the axis
+// zooms back to the whole tree. A double-click anywhere fits the whole tree
+// too, which is implot's own reset and needs nothing here. Renderer.Zoomed
+// says whether there is anything to go back from, for a host's own button;
+// Opts.ResetView is what the button sets.
 //
 // clicked distinguishes a click that landed on no frame (click.None(),
 // clicked true) from no click at all (clicked false) — the difference a host
@@ -202,6 +217,8 @@ func (r *Renderer) Show(ids *c.WidgetIdStack, title string, w float32, h float32
 	}
 	for p := range implot.Scoped(ids, title, w, h) {
 		hover, click, clicked = Probe(p, lay)
+		vMin, vMax, known := p.AxisLimits(implot.AxisX1)
+		r.zoomed = known && !fills(vMin, vMax, 0, lay.Report.Total)
 		Setup(p, lay, opts)
 		if click.Ok && !opts.ResetView {
 			// CondAlways, but only on the frame the click arrived, so the
@@ -211,12 +228,26 @@ func (r *Renderer) Show(ids *c.WidgetIdStack, title string, w float32, h float32
 			// second, so on the frame a layout is replaced it would otherwise
 			// win — zooming to a node resolved against the outgoing layout's
 			// transform, and undoing the reset that was the point of the swap.
-			ZoomTo(p, lay, int(click.Node))
+			if n := &lay.Nodes[click.Node]; known && fills(vMin, vMax, n.X0, n.X1) {
+				p.SetupAxisLimits(implot.AxisX1, 0, lay.Report.Total, implot.CondAlways)
+			} else {
+				ZoomTo(p, lay, int(click.Node))
+			}
 		}
-		opts.Hover = hover
+		opts.Hover, opts.clickZooms = hover, true
 		r.Draw(p, lay, opts)
 	}
 	return hover, click, clicked
+}
+
+// Zoomed reports whether the last Show drew less than the whole value axis.
+func (r *Renderer) Zoomed() bool { return r.zoomed }
+
+// fills reports whether the value window is the span x0..x1, to within what a
+// pixel could show.
+func fills(vMin float64, vMax float64, x0 float64, x1 float64) bool {
+	eps := (x1 - x0) * 1e-4
+	return x1 > x0 && math.Abs(vMin-x0) <= eps && math.Abs(vMax-x1) <= eps
 }
 
 // Setup applies the axis configuration an icicle needs: a value axis in the
@@ -258,6 +289,8 @@ func Setup(p *implot.Plot, lay *icicle.Layout, opts Opts) {
 	if !opts.Legend {
 		p.NoLegend()
 	}
+	// The corner readout would give the pointer's row as a negative fraction.
+	p.NoMouseText()
 }
 
 // depthSpan is the depth axis's span in rows: however many rows of rowPx fit
@@ -454,6 +487,9 @@ func (r *Renderer) Draw(p *implot.Plot, lay *icicle.Layout, opts Opts) {
 	if !st.opts.HideLabels {
 		p.Custom(label, st.drawLabels)
 	}
+	if !st.opts.NoTooltip {
+		p.Custom("", st.declareFrames)
+	}
 }
 
 // withDefaults resolves the zero values, and folds an out-of-range hit onto
@@ -483,7 +519,8 @@ func (o Opts) withDefaults(lay *icicle.Layout) Opts {
 // by the Custom closures during End, so two icicles sharing a Renderer in one
 // frame would see the second overwrite the first's geometry.
 type Renderer struct {
-	s state
+	s      state
+	zoomed bool
 }
 
 // state carries the per-draw scratch buffers.
@@ -827,18 +864,50 @@ func (s *state) drawFrames(dc implot.DrawCtx) {
 	}
 	c.PaintRectsFilled(s.rMinX, s.rMinY, s.rMaxX, s.rMaxY, color.ColorsFromU32(s.rCols)).Send()
 
-	// Emphasis is an outline in the accent role rather than a colour change,
-	// so it does not collide with the fill scheme.
-	ring := color.Hex(styletokens.AccentStrong.AsHex())
-	for _, h := range [2]Hit{s.opts.Hover, s.opts.Selected} {
-		if !h.Ok {
-			continue
-		}
-		n := &s.lay.Nodes[h.Node]
-		if x0, y0, x1, y1, ok := rectOf(f, n); ok {
-			c.PaintRectStroke(x0, y0, x1, y1, styletokens.RoundingNone, ring, styletokens.StrokeRegular).Send()
-		}
+	// Emphasis is an outline rather than a colour change, so it does not
+	// collide with the fill scheme: the accent for the selected frame, the
+	// strongest neutral for the hovered one.
+	if s.opts.Hover != s.opts.Selected {
+		s.drawRing(f, s.opts.Hover, styletokens.NeutralTextExtreme)
 	}
+	s.drawRing(f, s.opts.Selected, styletokens.AccentStrong)
+}
+
+// ringPx and ringHaloPx are the emphasis outline's width and that of the
+// background-coloured line under it, which keeps the outline visible on a
+// fill close to its own colour.
+const (
+	ringPx     = 2.0
+	ringHaloPx = 4.0
+)
+
+// drawRing outlines a frame, on the inside of its visible part so that a
+// frame running past the plot's edges is still closed there.
+func (s *state) drawRing(f frame, h Hit, ink styletokens.RGBA8) {
+	if !h.Ok {
+		return
+	}
+	x0, y0, x1, y1, ok := rectOf(f, &s.lay.Nodes[h.Node])
+	if !ok {
+		return
+	}
+	x0, x1 = visibleX(f, x0, x1)
+	if x1 <= x0 {
+		return
+	}
+	in := float32(ringHaloPx / 2)
+	if x1-x0 <= 2*ringHaloPx {
+		in = 0 // too narrow to hold it: around the edge instead
+	}
+	c.PaintRectStroke(x0+in, y0+in, x1-in, y1-in, styletokens.RoundingNone,
+		color.Hex(styletokens.NeutralBgExtreme.AsHex()), ringHaloPx).Send()
+	c.PaintRectStroke(x0+in, y0+in, x1-in, y1-in, styletokens.RoundingNone,
+		color.Hex(ink.AsHex()), ringPx).Send()
+}
+
+// visibleX cuts a frame's pixel span to the plot area.
+func visibleX(f frame, x0 float32, x1 float32) (vx0 float32, vx1 float32) {
+	return max(x0, f.areaX), min(x1, f.areaX+f.areaW)
 }
 
 // labelFor decides what text a frame gets and where it goes, or reports
@@ -849,6 +918,7 @@ func (s *state) labelFor(f frame, n *icicle.Node) (text string, x float32, y flo
 	if !vis {
 		return "", 0, 0, false
 	}
+	x0, x1 = visibleX(f, x0, x1)
 	return s.labelIn(x0, y0, x1, y1, n.Label)
 }
 
@@ -872,12 +942,16 @@ func (s *state) drawLabels(dc implot.DrawCtx) {
 	// first, and the two items share a legend label so they are hidden
 	// together. Collecting here as well keeps that an optimisation rather
 	// than a requirement.
+	f := frameOf(dc)
 	if !s.collected {
-		s.collectFrames(frameOf(dc))
+		s.collectFrames(f)
 	}
 	size := s.opts.FontSize
 	for i := range s.rNode {
-		text, x, y, ok := s.labelIn(s.rMinX[i], s.rMinY[i], s.rMaxX[i], s.rMaxY[i],
+		// Within the visible part: after a zoom the ancestors run off both
+		// edges, and a label at their true left edge would be off screen.
+		x0, x1 := visibleX(f, s.rMinX[i], s.rMaxX[i])
+		text, x, y, ok := s.labelIn(x0, s.rMinY[i], x1, s.rMaxY[i],
 			s.lay.Nodes[s.rNode[i]].Label)
 		if !ok {
 			continue

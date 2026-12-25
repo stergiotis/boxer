@@ -152,11 +152,11 @@ func init() {
 }
 
 func demoSankey(ids *c.WidgetIdStack, st *sankeyDemoState) {
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("Diagram:").Send()
 		c.AddSpace(padInner())
 		for range c.ComboBox(ids.PrepareStr("sk-diagram-cb"),
-			c.WidgetText().Text("diagram").Keep(),
+			c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(st.diagrams[st.diagramIdx].name).Keep()).KeepIter() {
 			for i := range st.diagrams {
 				selected := i == st.diagramIdx
@@ -176,7 +176,7 @@ func demoSankey(ids *c.WidgetIdStack, st *sankeyDemoState) {
 		c.Label("Fill:").Send()
 		c.AddSpace(padInner())
 		for range c.ComboBox(ids.PrepareStr("sk-fill-cb"),
-			c.WidgetText().Text("fill").Keep(),
+			c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(sankeyFillModes[st.fillIdx].label).Keep()).KeepIter() {
 			for i := range sankeyFillModes {
 				selected := i == st.fillIdx
@@ -213,12 +213,15 @@ func demoSankey(ids *c.WidgetIdStack, st *sankeyDemoState) {
 		return
 	}
 
-	hover, click, clicked := st.renderer.Show(ids, "flow##sankeydemo", 820, 360, cur.layout, sankeyview.Opts{
+	hover, click, clicked := st.renderer.Show(ids, "##sankeydemo", 820, 360, cur.layout, sankeyview.Opts{
 		Fill:       sankeyFillModes[st.fillIdx].mode,
 		Gradient:   st.gradient,
 		Layers:     st.layers,
 		HideLabels: st.hideLabels,
 		Selected:   st.selected,
+		FormatValue: func(v float64) string {
+			return fmt.Sprintf("%.0f %s", v, cur.layout.Report.Unit)
+		},
 	})
 	// Any click updates the pin, including one that landed on empty area —
 	// that is what clears it.

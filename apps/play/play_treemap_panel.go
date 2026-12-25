@@ -351,8 +351,8 @@ func (inst *treemapDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, c
 	// reports the room left for the next widget, so anything drawn underneath
 	// would be pushed past the fold and hold a scrollbar open — which narrows
 	// the pane, which resizes the picture.
-	renderReadoutWithHint(inst.pointerLine(), "hover a cell for its share; click a container to drill in, "+
-		"the breadcrumb to drill back out, a leaf to pin it")
+	renderAreaReadout(inst.pointerLine(), "Hover a cell for its size and share. Click a container to look inside, "+
+		"a name in the path above the picture to go back, a leaf to pin it and once more to unpin it.")
 	inst.renderLegend()
 	c.Separator().Horizontal().Send()
 
@@ -508,6 +508,17 @@ func (inst *treemapDriver) leafByKey(key string) (label string, ok bool) {
 	return
 }
 
+// isPinned reports whether n is a leaf the pin names. The pin is a key, and in
+// a folded result several leaves can carry it; all of them are what a query
+// reading selection_key is given, so all of them are marked.
+func (inst *treemapDriver) isPinned(n *layout.Node) bool {
+	if inst.selected == "" || len(n.Children) > 0 {
+		return false
+	}
+	i, ok := inst.idxOf[n]
+	return ok && inst.tree.KeyOf(i) == inst.selected
+}
+
 // ensureWidget constructs the widget on first use. It is built here rather than
 // in the constructor because the coloring it takes depends on the first tree —
 // the numeric range and the category assignment both do.
@@ -520,10 +531,12 @@ func (inst *treemapDriver) ensureWidget() {
 		LeafClickSensing: true,
 		CellLabel:        inst.cellLabel,
 		SelfCellLabel:    inst.selfCellLabel,
+		Selected:         inst.isPinned,
+		FormatValue:      func(v float64) string { return treemapQty(v, inst.stats.unit) },
 		// This pane draws its own readout above the picture — pointerLine, which
 		// reads a cell in the result's OWN unit and against the whole. The
-		// widget's line under the container would say the same thing again in
-		// bytes, and would be a row of the pane's height to reserve for it.
+		// widget's line under the container would say the same thing again, and
+		// would be a row of the pane's height to reserve for it.
 		HideStatusLine: true,
 		// A drill lays out the drilled container alone, filling the pane. With
 		// the siblings kept, hatched, the container stayed in its own share of
@@ -799,6 +812,17 @@ func (inst *treemapDriver) renderLegend() {
 		inst.renderQuantileReadout()
 	case hierColorCategorical:
 		inst.renderCategoryKey()
+	}
+}
+
+// renderAreaReadout draws the readout line of a pane whose picture fills the
+// room under it — treemap, icicle, sankey — with the gesture hint on its hover.
+// The line keeps to one row: wrapped, it would push the picture down as the
+// pointer reached a long name, and take the name out from under the pointer.
+// What the row cuts off is on the hover too.
+func renderAreaReadout(line string, hint string) {
+	for range c.HoverText(line + "\n\n" + hint).KeepIter() {
+		c.Label(line).Truncate().Send()
 	}
 }
 
@@ -1126,7 +1150,7 @@ func (inst *treemapDriver) describeNode(n *layout.Node) string {
 		}
 	}
 	if len(n.Children) > 0 {
-		fmt.Fprintf(&b, " · %s child(ren)", humanize.Comma(int64(len(n.Children))))
+		fmt.Fprintf(&b, " · %s child%s", humanize.Comma(int64(len(n.Children))), plural(len(n.Children), "", "ren"))
 		if n.Size > 0 {
 			fmt.Fprintf(&b, " · own %s", treemapQty(n.Size, inst.stats.unit))
 		}
@@ -1164,7 +1188,7 @@ func (inst *treemapDriver) describeNode(n *layout.Node) string {
 // pane's whole height.
 func (inst *treemapDriver) renderControls() {
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("colour").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
 		if inst.color.kind == hierColorNone {
 			// Nothing to switch to: with no `color` column the depth ramp is the
@@ -1238,6 +1262,9 @@ func (inst *treemapDriver) statusLine() string {
 			fmt.Fprintf(&b, " (%d share a colour past the palette's %d)",
 				inst.color.wrapped, styletokens.QualitativeCycleLen)
 		}
+	}
+	if inst.events.TooSmall > 0 {
+		fmt.Fprintf(&b, " · %s too small to draw here", humanize.Comma(int64(inst.events.TooSmall)))
 	}
 	if inst.inherited > 0 {
 		fmt.Fprintf(&b, " · %s coloured from below", humanize.Comma(int64(inst.inherited)))

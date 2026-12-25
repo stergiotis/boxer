@@ -660,6 +660,13 @@ func TestTreemapNewTreeKeepsAPinItStillHas(t *testing.T) {
 	inst.syncTree(rec, rec.Schema(), cl, probe)
 	assert.Empty(t, probe.ids, "a re-run that still has the leaf keeps the pin")
 	assert.Equal(t, "db", inst.selected)
+	var ringed []string
+	for n := range inst.idxOf {
+		if inst.isPinned(n) {
+			ringed = append(ringed, n.Name)
+		}
+	}
+	assert.Equal(t, []string{"db"}, ringed, "the pin's cell in the new tree is marked")
 
 	gone := icicleTestRec(t,
 		icicleTestCol{name: "stack", paths: [][]string{{"disk", "other"}}},

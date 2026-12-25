@@ -130,6 +130,10 @@ func (inst *App) initTopology(topo *sysmsnap.Topology) {
 	inst.topoTreemap = treemap.New(inst.ids, "imztop-topology", root, treemap.Options{
 		MaxNestingDepth: treemap.NestingAll,
 		Coloring:        coloring,
+		// The areas only make room for the boxes inside them; there is no
+		// quantity to read, and the line under the map says what a box is.
+		NoTooltip:      true,
+		HideStatusLine: true,
 	})
 }
 
@@ -181,7 +185,7 @@ func (inst *App) renderTopologyPanel(snap *PublishedSnapshot) {
 				}
 			}
 		}
-		c.Label("Boxes nest package, cache, core and thread. Drag a box to look inside it.").Send()
+		c.Label("Boxes nest package, cache, core and thread. Click a box to look inside it.").Send()
 	}
 	c.AddSpace(inst.spaceInner())
 

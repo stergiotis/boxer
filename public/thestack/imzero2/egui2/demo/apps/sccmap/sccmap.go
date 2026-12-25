@@ -487,6 +487,11 @@ func (inst *App) rebuildTreemap() {
 		treemap.ContinuousColoringFromMap(cm, valueFn),
 		valueFn,
 	)
+	sizeM := sccMetrics[inst.sizeMetricIdx]
+	sizeText := func(v float64) string { return sizeM.Humanize(v) + " " + strings.ToLower(sizeM.Name) }
+	if sizeM.Name == "Bytes" {
+		sizeText = sizeM.Humanize // has the unit
+	}
 	inst.tm = treemap.New(inst.ids, "scc-treemap", root, treemap.Options{
 		Coloring: treemap.CompositeColoring(
 			treemap.DepthColoring(treemap.DefaultDepthColors),
@@ -496,6 +501,9 @@ func (inst *App) rebuildTreemap() {
 		// inst.showValues so toggling needs no rebuild. Captures this build's
 		// valueFn so it tracks the current color metric.
 		CellLabel: inst.makeCellLabelFn(valueFn),
+		// The tooltip and the status line name the metric, which is lines or
+		// a count more often than bytes.
+		FormatValue: sizeText,
 	})
 	// ColorScale layout: gradient = 55% of height, then a 5 px tick row +
 	// 2 px gap + fontSize-10 labels = ~17 px of axis chrome. h=32 placed

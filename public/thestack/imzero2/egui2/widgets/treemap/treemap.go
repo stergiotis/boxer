@@ -22,6 +22,11 @@
 // the drill position. SetRoot replaces the tree; what the user did comes back
 // in [Events].
 //
+// The cell under the pointer has a tooltip with its whole name, its path, its
+// size and its shares. Options.FormatValue gives sizes their unit; a host that
+// counts anything but bytes should set it, since the status line assumes bytes
+// without it.
+//
 // Multiple instances can coexist safely: Render wraps its body in c.IdScope
 // keyed by scopeKey, so the imzero2 id stack automatically combines the
 // instance scope into every internal id.
@@ -164,7 +169,8 @@ type StyleI interface {
 
 // DefaultStyle returns the built-in style: drillable cells get a thick
 // border and hover affordance; drill-up cells get a thinner accent-color
-// border on a dim fill; truly inert cells get a 45° black hatch overlay
+// border on a dim fill; a leaf of the level in view gets its full colour and a
+// thin border; cells beside the active path get a 45° black hatch overlay
 // unless they render visible children inside.
 func DefaultStyle() StyleI { return defaultStyle{} }
 
@@ -194,6 +200,15 @@ func (defaultStyle) Visuals(info CellInfo) CellVisuals {
 		// Preview cells inside drillable parents: dim fill, no hatch
 		// (hatching would make the drillable parent visually read as disabled).
 		return CellVisuals{BorderWidth: 0.4, CornerRadius: 2.0, UseDimFill: true}
+	case info.State.Has(CellStateFrontier | CellStateLeaf):
+		// The data itself, with nothing left to open: its own full colour,
+		// the one a legend shows. A hatch here would strike through the
+		// cells a reader drilled in to see.
+		v := CellVisuals{BorderWidth: 0.4, CornerRadius: 3.0}
+		if info.State.Has(CellStateHovered) {
+			v.BorderWidth = 1.2
+		}
+		return v
 	default:
 		// Truly inert: dim fill + hatch unless the cell renders children inside
 		// (e.g., the focused container shows its children, no hatch needed).
@@ -215,7 +230,10 @@ type CellColorFn func(node *layout.Node) int
 // cellDesc captures the per-frame state needed for the post-render
 // interaction pass. At most one of drillable (down) or drillUpTo>0 (up).
 type cellDesc struct {
-	node      *layout.Node
+	node *layout.Node
+	// opens is the node a click on the cell drills into: the cell's own, or
+	// the cell around it for a preview that senses no clicks. nil for none.
+	opens     *layout.Node
 	handle    widgethandle.WidgetHandle
 	drillable bool
 	drillUpTo int
@@ -292,6 +310,19 @@ type Treemap struct {
 	// Per-frame transient; reset at the start of every Render.
 	cells []cellDesc
 
+	// tooSmall counts the focused node's children that got no cell this frame
+	// for being under the smallest size; reported in Events.
+	tooSmall int
+	// animating is set while a zoom transition runs, when cells pass through
+	// sizes that say nothing about the finished picture.
+	animating bool
+	// tipCell and tipRunes are the cell whose tooltip is up and the longest
+	// line it has had (tipKey).
+	tipCell  string
+	tipRunes int
+	// frontier is the cell whose preview is being drawn, nil outside one.
+	frontier *layout.Node
+
 	// leafClicked is the frontier or preview leaf clicked this frame (with
 	// leafClickSensing); reported in Events.
 	leafClicked *layout.Node
@@ -339,9 +370,20 @@ type Options struct {
 	// LeafClickSensing makes frontier and preview leaf cells report clicks in
 	// [Events.ClickedLeaf]. Drill-in and drill-up are unaffected.
 	LeafClickSensing bool
+	// FormatValue writes a size in the host's unit, "1,204 lines". The status
+	// line and the tooltip use it. nil makes the status line write bytes and
+	// the tooltip fall back to CellLabel, then to shares alone.
+	FormatValue func(float64) string
+	// Selected says which nodes the host holds selected; their cells get an
+	// accent ring. Asked once per drawn cell and frame; nil is none.
+	Selected func(*layout.Node) bool
+	// NoTooltip suppresses the tooltip of the cell under the pointer, which
+	// gives its whole name, path, size, shares, and what a click does. The
+	// cells then have no accessible regions of their own either, only the
+	// text drawn in them.
+	NoTooltip bool
 	// HideStatusLine suppresses the summary/hover line under the container,
-	// for a host that draws its own readout: the line speaks the widget's
-	// byte vocabulary, which is wrong for a host counting something else.
+	// for a host that draws its own readout.
 	HideStatusLine bool
 	// FilterSiblings lays out only the active child at each drilled level;
 	// siblings are excluded rather than drawn hatched and inert. The
@@ -365,6 +407,9 @@ type Events struct {
 	// Hovered is the node whose cell is under the pointer this frame,
 	// innermost first, or nil. Carries the usual one-frame hover lag.
 	Hovered *layout.Node
+	// TooSmall is how many children of the focused node have no cell because
+	// it would be too small to see. 0 while a zoom transition runs.
+	TooSmall int
 }
 
 // New constructs a Treemap widget rooted at root. scopeKey must be unique
@@ -746,6 +791,9 @@ func (inst *Treemap) renderZoom(node *layout.Node, bounds layout.Rect, depth, bc
 	for _, child := range children {
 		r := lay.RectOf(child)
 		if r.W < 6 || r.H < 6 {
+			if atFrontier && !inst.animating {
+				inst.tooSmall++
+			}
 			continue
 		}
 
@@ -759,6 +807,10 @@ func (inst *Treemap) renderZoom(node *layout.Node, bounds layout.Rect, depth, bc
 		hasChildren := len(child.Children) > 0
 
 		drillable := atFrontier && hasChildren
+		var opens *layout.Node
+		if drillable {
+			opens = child
+		}
 		drillUpTo := 0
 		if isActive && bcLevel+2 < len(inst.breadcrumb) {
 			drillUpTo = bcLevel + 2
@@ -772,7 +824,7 @@ func (inst *Treemap) renderZoom(node *layout.Node, bounds layout.Rect, depth, bc
 		fill, strokeColor, textColor := inst.resolveColors(colors, visuals, state)
 
 		inst.cells = append(inst.cells, cellDesc{
-			node: child, handle: cellHandle,
+			node: child, handle: cellHandle, opens: opens,
 			drillable: drillable, drillUpTo: drillUpTo, rect: r,
 			state: state, depth: depth,
 		})
@@ -856,7 +908,9 @@ func (inst *Treemap) renderZoom(node *layout.Node, bounds layout.Rect, depth, bc
 		} else if atFrontier && len(child.Children) > 0 {
 			inner := innerRect(r)
 			if inner.W > 8 && inner.H > 8 {
+				inst.frontier = child
 				inst.renderLeafChildren(child, inner, depth+1, inst.previewDepth(), cellSeq)
+				inst.frontier = nil
 			}
 		}
 	}
@@ -901,7 +955,7 @@ func (inst *Treemap) paintSelfCell(node *layout.Node, lay *layout.Layout, bounds
 	fill, strokeColor, textColor := inst.resolveColors(colors, visuals, state)
 
 	inst.cells = append(inst.cells, cellDesc{
-		node: node, handle: cellHandle, rect: r, state: state, depth: depth,
+		node: node, handle: cellHandle, opens: inst.frontier, rect: r, state: state, depth: depth,
 	})
 
 	cellW := float32(r.W)
@@ -978,8 +1032,18 @@ func (inst *Treemap) renderLeafChildren(node *layout.Node, bounds layout.Rect, d
 		colors, _ := inst.coloring.Colors(info)
 		fill, strokeColor, textColor := inst.resolveColors(colors, visuals, state)
 
+		// A preview that senses no clicks passes them to the frontier cell
+		// around it; with leaf clicks on, a container opens itself and a leaf
+		// is the host's.
+		opens := inst.frontier
+		if inst.leafClickSensing {
+			opens = nil
+			if len(child.Children) > 0 {
+				opens = child
+			}
+		}
 		inst.cells = append(inst.cells, cellDesc{
-			node: child, handle: cellHandle, rect: r,
+			node: child, handle: cellHandle, opens: opens, rect: r,
 			state: state, depth: depth, drillable: len(child.Children) > 0,
 		})
 
@@ -1060,6 +1124,7 @@ func (inst *Treemap) Render(w, h float32) (ev Events) {
 		inst.renderBody()
 		ev.Hovered = inst.hovered()
 	}
+	ev.TooSmall = inst.tooSmall
 	ev.ClickedLeaf = inst.leafClicked
 	ev.Nav, inst.pendingNav = inst.pendingNav, nil
 	return
@@ -1085,74 +1150,38 @@ const fillChromeH float32 = 64
 // hovered returns the node whose cell is under the pointer this frame,
 // innermost first (matching the status-label readout).
 func (inst *Treemap) hovered() (node *layout.Node) {
-	sm := c.CurrentApplicationState.StateManager
-	for i := len(inst.cells) - 1; i >= 0; i-- {
-		if sm.GetResponse(inst.cells[i].handle).HasHovered() {
-			return inst.cells[i].node
-		}
+	if i := inst.hoveredCell(); i >= 0 {
+		return inst.cells[i].node
 	}
 	return nil
 }
 
 func (inst *Treemap) renderBody() {
-	cur := inst.Focused()
-
 	// Keep the measured label gates current across Sync's databind reset;
 	// the real row heights land one frame after the first call (metrics.go).
 	inst.metrics.bindIds(inst.ids)
 	inst.metrics.renewBindings()
 
-	// --- Breadcrumb bar ---
-	// Per-segment pills: ancestors are framed buttons; the tail is a
-	// distinct non-interactive chip (white-bordered). Chevrons ( › ) between
-	// segments signal hierarchy direction. No enclosing frame — segments
-	// sit directly on the window background so their shapes read as
-	// individual clickable units rather than text inside a single bar.
-	for range c.Horizontal().KeepIter() {
-		for level, node := range inst.breadcrumb {
-			if level > 0 {
-				c.LabelAtoms(c.Atoms().
-					BeginRichTextColored(inst.colorBreadcrumbSep, inst.colorTransparentBg, " › ").
-					End().Keep()).Send()
-			}
-			if level < len(inst.breadcrumb)-1 {
-				if c.Button(inst.ids.PrepareSeq(uint64(level)),
-					c.Atoms().BeginRichTextColored(inst.colorBreadcrumbFg, inst.colorTransparentBg, node.Name).End().Keep()).
-					Frame(true).
-					SendResp().HasPrimaryClicked() {
-					newPath := append([]*layout.Node(nil), inst.breadcrumb[:level+1]...)
-					inst.applyNavigation(newPath, NavTriggerBreadcrumbClick)
-					return
-				}
-			} else {
-				// Tail chip: non-interactive, white-bordered so "you are here" reads at a glance.
-				for range c.Frame(inst.ids.PrepareStr("bc-tail")).
-					Fill(inst.colorBreadcrumbBg).
-					CornerRadius(styletokens.RoundingSm).
-					Stroke(styletokens.StrokeRegular, inst.colorBreadcrumbFg).
-					InnerMarginSides(8, 8, 3, 3).
-					KeepIter() {
-					c.LabelAtoms(c.Atoms().
-						BeginRichTextColored(inst.colorLeafText, inst.colorTransparentBg, node.Name).
-						Strong().End().Keep()).Send()
-				}
-			}
-		}
-	}
+	inst.renderBreadcrumb()
+	// After the bar: a click in it has moved the focus, taking the zoom's
+	// start from last frame's cells.
+	cur := inst.Focused()
+	inst.cells = inst.cells[:0]
+	inst.tooSmall = 0
 
 	c.AddSpace(styletokens.PaddingInner(inst.density))
 
 	// --- Treemap area ---
 	if len(cur.Children) > 0 || len(inst.breadcrumb) > 1 {
-		inst.cells = inst.cells[:0]
-
 		// Animated render bounds: during a transition the treemap content
 		// is painted inside a rect that expands from anim.FromRect() to
 		// the full container. animMachine.Tick returns the effective
 		// progress (always 0→1) and transitions itself to AnimStateIdle when
 		// done — the renderer just consumes the value.
 		renderBounds := inst.containerRect()
-		if effT, running := inst.anim.Tick(); running {
+		effT, running := inst.anim.Tick()
+		inst.animating = running
+		if running {
 			renderBounds = lerpRect(inst.anim.FromRect(), renderBounds, effT)
 		}
 
@@ -1174,6 +1203,7 @@ func (inst *Treemap) renderBody() {
 
 			var cellSeq uint64
 			inst.renderZoom(inst.root, renderBounds, 0, 0, &cellSeq)
+			inst.paintMarks()
 		}
 
 		// Drive the tween every frame to keep egui's AnimationManager primed.
@@ -1182,16 +1212,12 @@ func (inst *Treemap) renderBody() {
 
 		// --- Interaction pass ---
 		sm := c.CurrentApplicationState.StateManager
-		hoverInfo := ""
 		var drillTarget *layout.Node
 		drillUpToLen := 0
 		var drillUpTarget *layout.Node
 
 		for i := len(inst.cells) - 1; i >= 0; i-- {
 			resp := sm.GetResponse(inst.cells[i].handle)
-			if resp.HasHovered() && hoverInfo == "" {
-				hoverInfo = fmt.Sprintf("%s  |  size: %s", inst.cells[i].node.Name, formatBytes(inst.cells[i].node.TotalSize()))
-			}
 			if resp.HasPrimaryClicked() && drillTarget == nil && drillUpTarget == nil {
 				switch {
 				case inst.cells[i].drillable:
@@ -1208,12 +1234,7 @@ func (inst *Treemap) renderBody() {
 		}
 
 		if !inst.statusLineHidden {
-			if hoverInfo != "" {
-				c.Label(hoverInfo).Send()
-			} else {
-				c.Label(fmt.Sprintf("%d items  |  total size: %s  |  hover for info, click to drill",
-					len(cur.Children), formatBytes(cur.TotalSize()))).Send()
-			}
+			c.Label(inst.statusText()).Send()
 		}
 
 		switch {
@@ -1233,14 +1254,12 @@ func (inst *Treemap) renderBody() {
 			inst.applyNavigation(newPath, NavTriggerDrillUpCellClick)
 		}
 	} else {
-		c.Label(fmt.Sprintf("leaf: %s  |  size: %s", cur.Name, formatBytes(cur.TotalSize()))).Send()
 		for range c.Frame(inst.ids.PrepareStr("leaf")).
 			Fill(inst.colorLeafBg).
 			InnerMargin(styletokens.PaddingLoose(inst.density)).
 			CornerRadius(styletokens.RoundingLg).
 			KeepIter() {
-			c.Label(fmt.Sprintf("File: %s", cur.Name)).Send()
-			c.Label(fmt.Sprintf("Size: %s", formatBytes(cur.TotalSize()))).Send()
+			c.Label(cur.Name + " — " + inst.formatSize(cur.TotalSize())).Send()
 		}
 	}
 }

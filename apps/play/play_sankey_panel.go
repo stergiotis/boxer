@@ -468,7 +468,9 @@ type SankeyDriver struct {
 
 	// renderer holds the ribbon-sampling scratch across frames — one per pane,
 	// per ADR-0159; the free functions allocate a throwaway per call.
-	renderer   sankeyview.Renderer
+	renderer sankeyview.Renderer
+	// resetView is raised for one frame by the "Whole diagram" button.
+	resetView  bool
 	fill       sankeyview.FillMode
 	gradient   bool
 	hideLabels bool
@@ -702,8 +704,9 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 	// the room left for the next widget, so anything drawn underneath would be
 	// pushed past the fold and hold a scrollbar open — which narrows the pane,
 	// which resizes the plot.
-	renderReadoutWithHint(inst.pointerLine(inst.hover), "hover a bar or a ribbon, click to pin it; drag pans and "+
-		"the wheel zooms — over the diagram the wheel is the plot's, elsewhere it scrolls the pane")
+	renderAreaReadout(inst.pointerLine(inst.hover), "Hover a bar or a ribbon for its value and shares, click to pin it. "+
+		"Drag pans, the wheel zooms, a double-click shows the whole diagram. Away from the diagram the wheel "+
+		"scrolls the pane.")
 
 	// Fill the pane: a full-width separator, then a seq-keyed probe of the free
 	// rect that reads back next frame (a per-seq r21 slot, so it contends with
@@ -722,11 +725,15 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 	}
 	w, h := sankeyPaneFill.box(inst.paneW, inst.paneH)
 
-	hover, click, clicked := inst.renderer.Show(inst.ids, "flow##playsankey", w, h, inst.layout, sankeyview.Opts{
-		Fill:       inst.fill,
-		Gradient:   inst.gradient,
-		HideLabels: inst.hideLabels,
-		Selected:   inst.selected,
+	reset := inst.resetView
+	inst.resetView = false
+	hover, click, clicked := inst.renderer.Show(inst.ids, "##playsankey", w, h, inst.layout, sankeyview.Opts{
+		Fill:        inst.fill,
+		Gradient:    inst.gradient,
+		HideLabels:  inst.hideLabels,
+		Selected:    inst.selected,
+		FormatValue: sankeyQty,
+		ResetView:   reset,
 	})
 	inst.hover = hover
 	// Any click updates the pin, including one that landed on empty area — that
@@ -767,7 +774,7 @@ func (inst *SankeyDriver) selectedNodeID() string {
 // trap the Table pane's options bar hit first.
 func (inst *SankeyDriver) renderControls(stagesGiven bool) {
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("mode").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
 		selector.Segmented(inst.ids, "sankey-mode", &inst.choice).
 			Inline().
@@ -794,6 +801,14 @@ func (inst *SankeyDriver) renderControls(stagesGiven bool) {
 		c.AddSpace(gap)
 		c.Checkbox(inst.ids.PrepareStr("sankey-hidelabels"), inst.hideLabels, "hide labels").
 			SendRespVal(&inst.hideLabels)
+		c.AddSpace(gap)
+		for range c.EnabledUi(inst.renderer.Zoomed()).KeepIter() {
+			if c.Button(inst.ids.PrepareStr("sankey-whole"), c.Atoms().Text("Whole diagram").Keep()).
+				HoverText("Zoom back out to the whole diagram").
+				SendResp().HasPrimaryClicked() {
+				inst.resetView = true
+			}
+		}
 	}
 	if inst.choice == sankeyChoiceAlluvial && !stagesGiven {
 		for rt := range c.RichTextLabel("alluvial needs a `stage` for every node — add one to the `nodes` CTE, " +

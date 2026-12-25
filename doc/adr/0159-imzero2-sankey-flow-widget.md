@@ -523,6 +523,21 @@ The useful division: a schematic whose wires carry a weight is that overlay;
 "where did the quantity go" is this widget. A shared lineage of ideas, not
 shared code.
 
+### 2026-12-25 — labels carry values, one label one hue, a tooltip
+
+A bar's label now carries the node's value when the host sets
+`Opts.FormatValue` and both fit. Before, no quantity was on the picture. A name
+that does not fit is cut with an ellipsis instead of dropped, a label that would
+run into a larger node's is left out, and each label lies on a translucent
+ground so that it reads on any ribbon hue. The palette slot is taken per label
+rather than per bar: a category that appears at several stages of an alluvial
+keeps one colour. `PaletteRepeats` counts accordingly.
+
+The bar or ribbon under the pointer has a tooltip, and bars and the first ribbons
+have accessible names. The unit-box ticks and the corner coordinate readout,
+which named no quantity, are gone. `Renderer.Zoomed` and `Opts.ResetView` let a
+host offer a way back; the `play` pane has a "Whole diagram" button.
+
 ## References
 
 ### Method sources (clean room — papers and public documentation only)

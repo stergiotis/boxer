@@ -1189,8 +1189,10 @@ it is a Sankey laid out from the flows, and a cycle cannot be laid out. The
 **mode** control forces one or the other, and an alluvial without stages says
 which node lacks one. **fill** chooses polygons or columns (with an optional
 gradient), and **hide labels** clears the bars. The caps are 300 nodes and 1500
-flows. Hover reads a bar's in and out or a ribbon's share of the total, and a
-click pins it. A pinned bar writes its node id to `selection_key`, and a pinned
+flows. A bar's label carries its value where there is room. Hovering gives the
+whole name and value, and for a ribbon its share of what leaves its source and
+enters its target; a click pins. The wheel zooms and a drag pans, and **Whole
+diagram** goes back. Bars with the same label share a colour. A pinned bar writes its node id to `selection_key`, and a pinned
 ribbon or no pin writes the empty string. The **Snippets** library has three
 diagrams ("Flow diagram", "Where the disk went", "Query outcomes").
 
@@ -1247,8 +1249,11 @@ two contracts, by exact name:
 number ≥ 0, and a numeric string works too. An optional `unit` labels it. The
 toolbar sets orientation (icicle or flame), sibling order (value, name,
 input), colour (branch, label, depth), a prune threshold, and labels. The caps
-are 20,000 frames and depth 256. Clicking a frame pins it and writes its label
-to `selection_key`. The **Snippets** library has "Where the bytes went in a
+are 20,000 frames and depth 256. Hovering a frame gives its whole name, its
+value, its share of the frame above and of the whole, and how much is its own.
+Clicking a frame fits it to the width, pins it and writes its label to
+`selection_key`. Clicking it again, or **Whole tree**, goes back to all of it,
+and clicking a frame above it goes back that far. The **Snippets** library has "Where the bytes went in a
 leeway table", "The same disk, as an icicle" and "One row per node".
 
 ### Treemap
@@ -1260,8 +1265,13 @@ parents take their children's value-weighted mean. A string `color` is a
 category; parents take it only when all their children agree, and categories
 past seven reuse hues. A forest is gathered under a root named `all`. The
 toolbar sets the colour reading (value or category, or depth) and how deep to
-show (drill, three, four, all). Drilling is a place in the view and is not
-published. Clicking a **leaf** pins it and writes its name to `selection_key`.
+show (drill, three, four, all). Hovering a cell gives its whole name, its value
+and its share of its container and of the whole. Clicking a container looks
+inside it, and the path above the picture goes back out. Drilling is a place in
+the view and is not published. Clicking a **leaf** pins it, rings it, and
+writes its name to `selection_key`; in a folded result every leaf of that name
+is ringed, since all of them match. Cells too small to draw are counted in the
+line above the picture.
 The **Snippets** library has "The same hierarchy as area, and a second measure"
 and "Rolling the tail up into its parent".
 

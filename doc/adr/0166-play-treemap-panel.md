@@ -411,6 +411,20 @@ the drilled container is laid out alone and fills the pane; the breadcrumb bar
 remains the way back to the context. Pinning is unaffected — a frontier leaf
 of a drilled container still pins.
 
+### 2026-12-25 — leaves in their own colour, a tooltip, and a ring on the pin
+
+The widget's default style hatched the leaves of the level in view as inert, so
+a drill struck through the cells the reader had asked for and dimmed them away
+from the legend's colours. They are now drawn in their full colour; siblings
+beside the active path keep the hatch.
+
+The cell under the pointer has a tooltip with its whole name, path, value and
+shares. `Options.FormatValue` supplies the unit, and without one the tooltip
+gives shares alone unless the host sets `CellLabel`. The pinned leaf has a ring
+(`Options.Selected`). The pin is a key, so in a folded result every leaf of that
+name is ringed. Children too small to draw are counted (`Events.TooSmall`), and a
+path wider than the picture folds its middle levels behind "…".
+
 ## References
 
 ### Method sources (clean room — papers and public documentation only)

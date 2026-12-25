@@ -210,7 +210,7 @@ func init() {
 		Title:       icons.PhFlame + " icicle / flamegraph",
 		Stage:       [2]float32{900, 600},
 		Kind:        registry.DemoKindMixed,
-		Description: "Stack hierarchies on the implot custom-item lane (ADR-0160): one row per depth, a frame's width is its value, and the part no child covers is its own self time. The value axis carries the tree's units, so implot supplies the gestures — the wheel zooms anchored at the pointer, clicking a frame assigns the axis to that frame's span (ancestors stay above it, full width), a double-click fits back. The depth axis is declared NoZoom, the per-axis lock this ADR added to implot, so a drag scrolls depth without scaling rows; the recursive-descent dataset is deeper than the pane and shows it. Colour follows the branch by default, so a subtree reads as one family in the flamegraph's warm band; hashing the frame name instead keeps a function's colour everywhere, and a ramp reads depth.",
+		Description: "Stack hierarchies on the implot custom-item lane (ADR-0160): one row per depth, a frame's width is its value, and the part no child covers is its own self time. The value axis carries the tree's units, so implot supplies the gestures — the wheel zooms anchored at the pointer, clicking a frame assigns the axis to that frame's span (ancestors stay above it, full width), clicking it again or a double-click fits back. The depth axis is declared NoZoom, the per-axis lock this ADR added to implot, so a drag scrolls depth without scaling rows; the recursive-descent dataset is deeper than the pane and shows it. Colour follows the branch by default, so a subtree reads as one family in the flamegraph's warm band; hashing the frame name instead keeps a function's colour everywhere, and a ramp reads depth.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			st := &icicleDemoState{
 				datasets: []icicleDemoDataset{
@@ -272,7 +272,7 @@ func demoIcicle(ids *c.WidgetIdStack, st *icicleDemoState) {
 		}
 	}
 
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		combo("ic-dataset-cb", 0x1C0000, "Dataset:", len(st.datasets),
 			func(i int) string { return st.datasets[i].name }, st.datasetIdx,
 			func(i int) {
@@ -296,7 +296,7 @@ func demoIcicle(ids *c.WidgetIdStack, st *icicleDemoState) {
 				st.recompute()
 			})
 	}
-	for range c.HorizontalTop().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		combo("ic-color-cb", 0x1C3000, "Colour:", len(icicleColorModes),
 			func(i int) string { return icicleColorModes[i].label }, st.colorIdx,
 			func(i int) { st.colorIdx = i })
@@ -315,7 +315,7 @@ func demoIcicle(ids *c.WidgetIdStack, st *icicleDemoState) {
 		return
 	}
 
-	hover, click, clicked := st.renderer.Show(ids, "stacks##icicledemo", 860, 300, st.layout, icicleview.Opts{
+	hover, click, clicked := st.renderer.Show(ids, "##icicledemo", 860, 300, st.layout, icicleview.Opts{
 		Color:      icicleColorModes[st.colorIdx].mode,
 		Legend:     st.legend,
 		HideLabels: st.hideLabels,

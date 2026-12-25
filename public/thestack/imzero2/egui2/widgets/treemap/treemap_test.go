@@ -565,14 +565,14 @@ func TestDefaultStyle_Visuals(t *testing.T) {
 			},
 		},
 		{
-			name:  "frontier leaf → hatched",
+			name:  "frontier leaf → its full colour, no hatch",
 			state: CellStateFrontier | CellStateLeaf,
 			check: func(t *testing.T, v CellVisuals) {
-				if !v.UseDimFill {
-					t.Error("frontier leaf should use dim fill")
+				if v.UseDimFill {
+					t.Error("frontier leaf should use the full fill, the one a legend shows")
 				}
-				if v.Hatch.IsZero() {
-					t.Error("frontier leaf should have hatch")
+				if !v.Hatch.IsZero() {
+					t.Error("frontier leaf should not have hatch")
 				}
 			},
 		},

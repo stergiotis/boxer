@@ -64,6 +64,7 @@ func (inst *App) initProcMap() {
 		MaxNestingDepth: treemap.NestingAll,
 		Coloring:        coloring,
 		CellLabel:       inst.procMapCellLabel,
+		FormatValue:     inst.procMapValue,
 	})
 }
 
@@ -86,6 +87,19 @@ func (inst *App) procMapCellLabel(n *layout.Node) string {
 		return humanBytes(procIORate(&pc.info)) + "/s"
 	}
 	return humanBytes(pc.info.RSSBytes)
+}
+
+// procMapValue writes what a box's area stands for: the metric summed over the
+// process and everything it started, where procMapCellLabel has the process
+// alone.
+func (inst *App) procMapValue(v float64) string {
+	switch inst.procBuiltMetric {
+	case procMetricCPU:
+		return fmt.Sprintf("%.0f%% CPU", v)
+	case procMetricIO:
+		return humanBytes(uint64(v)) + "/s"
+	}
+	return humanBytes(uint64(v)) + " memory"
 }
 
 // renderProcMapPanel draws the process tree as a treemap: processes nested by
@@ -148,7 +162,7 @@ func (inst *App) renderProcMapPanel(snap *PublishedSnapshot) {
 				}
 			}
 		}
-		c.Label(fmt.Sprintf("%s under their parents; %s. Drag a box to look inside it.", procCountText(len(procs), len(snap.Procs)), busierLooks())).Send()
+		c.Label(fmt.Sprintf("%s under their parents; %s. Click a box to look inside it.", procCountText(len(procs), len(snap.Procs)), busierLooks())).Send()
 	}
 	c.AddSpace(inst.spaceInner())
 
