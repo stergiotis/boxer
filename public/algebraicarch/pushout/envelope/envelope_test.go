@@ -272,4 +272,63 @@ func TestEnvelope_FrameAndRegistryRejections(tt *testing.T) {
 	if _, err := Frame(strings.Repeat("x", 64), nil); !errors.Is(err, ErrCodecName) {
 		tt.Fatal("overlong codec name must be rejected")
 	}
+	// Bad codec name inside an otherwise well-sized frame must match ErrBadFrame.
+	nulCodecFrame := append([]byte("PXE1"), 4, 'b', 0, 'a', 'd')
+	if _, _, err := Unframe(nulCodecFrame); !errors.Is(err, ErrBadFrame) {
+		tt.Fatalf("NUL codec name in frame: got %v, want ErrBadFrame", err)
+	}
+	if _, err := NewRegistry(nil); err == nil {
+		tt.Fatal("NewRegistry(nil) must return an error")
+	}
+}
+
+func TestEnvelope_RejectsInvalidDependencies(tt *testing.T) {
+	reg := testRegistry(tt)
+	base := patch.NewPatch("alice", "base", nil, []patch.Change{{
+		Kind:      patch.ChangeKindNewNode,
+		NodeID:    t.NodeID{Patch: t.PlaceholderHash, Index: 0},
+		Content:   []byte("base\n"),
+		UpContext: []t.NodeID{t.RootNodeID},
+	}})
+
+	makeEnv := func(deps []t.PatchHash) EnvelopeV1 {
+		p := &patch.Patch{
+			Author:       "alice",
+			Description:  "dep test",
+			Dependencies: deps,
+			Changes: []patch.Change{{
+				Kind:      patch.ChangeKindNewNode,
+				NodeID:    t.NodeID{Patch: t.PlaceholderHash, Index: 0},
+				Content:   []byte("line\n"),
+				UpContext: []t.NodeID{t.RootNodeID},
+			}},
+		}
+		p.Hash = p.ComputeHash()
+		p.Changes[0].NodeID.Patch = p.Hash
+		return EnvelopeV1{Patch: p, Producer: "alice", Timestamp: time.Unix(0, 0).UTC()}
+	}
+
+	cases := map[string]EnvelopeV1{
+		"zero hash":        makeEnv([]t.PatchHash{{}}),
+		"placeholder hash": makeEnv([]t.PatchHash{t.PlaceholderHash}),
+		"duplicate dep":    makeEnv([]t.PatchHash{base.Hash, base.Hash}),
+	}
+	for name, env := range cases {
+		tt.Run(name, func(tt *testing.T) {
+			if _, err := reg.Encode(CBORV1Name, env); !errors.Is(err, ErrInvalidDependency) {
+				tt.Fatalf("encode %s: got %v, want ErrInvalidDependency", name, err)
+			}
+			payload, err := CBORV1{}.Encode(env)
+			if err != nil {
+				tt.Fatal(err)
+			}
+			framed, err := Frame(CBORV1Name, payload)
+			if err != nil {
+				tt.Fatal(err)
+			}
+			if _, _, err := reg.Decode(framed); !errors.Is(err, ErrInvalidDependency) {
+				tt.Fatalf("decode %s: got %v, want ErrInvalidDependency", name, err)
+			}
+		})
+	}
 }

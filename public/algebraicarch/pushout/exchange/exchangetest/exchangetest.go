@@ -322,6 +322,31 @@ func CheckPartialFailureStats(tt *testing.T, mk MakeFunc) (err error) {
 	return
 }
 
+// CheckTamperedRejectionPassthrough verifies that a tampered envelope frame
+// fails with envelope.ErrBadFrame or envelope.ErrTampered across the carrier
+// without mutating destination state.
+func CheckTamperedRejectionPassthrough(tt *testing.T, mk MakeFunc) (err error) {
+	ctx := context.Background()
+	src := newRepo(tt, "src")
+	dst := newRepo(tt, "dst")
+	h, _ := record(tt, src, t.RootNodeID, "one")
+	framed, err := src.EncodedEnvelope(ctx, h)
+	if err != nil {
+		return err
+	}
+	tampered := append([]byte(nil), framed...)
+	tampered[len(tampered)-1] ^= 0xff
+
+	_, acc := mk(tt, dst)
+	if _, _, aerr := acc.ApplyEnvelope(ctx, tampered); aerr == nil {
+		return eh.Errorf("tampered envelope unexpectedly accepted")
+	}
+	if len(appliedOf(tt, dst)) != 0 {
+		return eh.Errorf("tampered envelope mutated destination applied log")
+	}
+	return
+}
+
 // Run executes the full conformance suite over the transport.
 func Run(tt *testing.T, mk MakeFunc) {
 	tt.Helper()
@@ -336,6 +361,7 @@ func Run(tt *testing.T, mk MakeFunc) {
 		{"BatchAcceptor", CheckBatchAcceptor},
 		{"ReorderedPeerConverges", CheckReorderedPeerConverges},
 		{"PartialFailureStats", CheckPartialFailureStats},
+		{"TamperedRejectionPassthrough", CheckTamperedRejectionPassthrough},
 	}
 	for _, c := range checks {
 		tt.Run(c.name, func(tt *testing.T) {

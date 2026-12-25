@@ -73,7 +73,7 @@ func (CBORV1) Name() (n string) {
 
 func (CBORV1) Encode(env EnvelopeV1) (payload []byte, err error) {
 	if env.Patch == nil {
-		err = eh.Errorf("cannot encode an envelope with a nil patch")
+		err = eh.Errorf("cannot encode an envelope with a nil patch: %w", ErrMissingPatch)
 		return
 	}
 	env.Timestamp = env.Timestamp.UTC() // env is a copy; the caller's value is untouched
@@ -90,7 +90,7 @@ func (CBORV1) Decode(payload []byte) (env EnvelopeV1, err error) {
 		return
 	}
 	if env.Patch == nil {
-		err = eh.Errorf("missing patch")
+		err = eh.Errorf("missing patch: %w", ErrMissingPatch)
 		return
 	}
 	return

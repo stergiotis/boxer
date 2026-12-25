@@ -2,8 +2,6 @@
 package qc
 
 import (
-	"slices"
-
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 
@@ -233,22 +231,53 @@ func canReachThroughDeleted(g t.InspectableI, src, dest t.NodeID) bool {
 
 // Invariant 9: Every pair of live boundary nodes connected through a deleted
 // component has a pseudo-edge (unless a live edge already connects them).
+// Computed independently via direct graph traversal over raw edges rather than
+// calling PushoutGraph's own boundary helpers.
 func checkPseudoEdgeCompleteness(g t.InspectableI) []error {
 	var errs []error
 
 	for rep := range g.DeletedPartitionRepresentatives() {
-		members := slices.Collect(g.DeletedPartitionMembers(rep))
-		if len(members) == 0 {
+		compSet := make(map[t.NodeID]struct{})
+		for m := range g.DeletedPartitionMembers(rep) {
+			compSet[m] = struct{}{}
+		}
+		if len(compSet) == 0 {
 			continue
 		}
-		sources, dests := g.ExportFindBoundaryNodes(members)
-		for _, src := range sources {
-			reachable := g.ExportFindReachableBoundary(src, members, dests)
-			for _, dest := range reachable {
-				if src == dest {
+		sources := make(map[t.NodeID]struct{})
+		for del := range compSet {
+			for be := range g.BackwardEdges(del) {
+				if g.IsLive(be.Dest) {
+					sources[be.Dest] = struct{}{}
+				}
+			}
+		}
+		for src := range sources {
+			var stack []t.NodeID
+			for e := range g.ForwardEdges(src) {
+				if _, inComp := compSet[e.Dest]; inComp {
+					stack = append(stack, e.Dest)
+				}
+			}
+			visited := make(map[t.NodeID]struct{}, len(compSet))
+			reached := make(map[t.NodeID]struct{})
+			for len(stack) > 0 {
+				n := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				if _, seen := visited[n]; seen {
 					continue
 				}
-				if g.HasLiveEdgeTo(src, dest) {
+				visited[n] = struct{}{}
+				for e := range g.ForwardEdges(n) {
+					if g.IsLive(e.Dest) {
+						reached[e.Dest] = struct{}{}
+					} else if _, inComp := compSet[e.Dest]; inComp {
+						stack = append(stack, e.Dest)
+					}
+				}
+			}
+			for dest := range reached {
+				if src == dest || g.HasLiveEdgeTo(src, dest) {
 					continue
 				}
 				hasPseudo := false
@@ -278,7 +307,8 @@ func checkPseudoEdgeIdempotence(g t.InspectableI) []error {
 	if !ok {
 		return nil
 	}
-	clone, ok := cloner.CloneStore().(t.InspectableI)
+	cloneStore := cloner.CloneStore()
+	clone, ok := cloneStore.(t.InspectableI)
 	if !ok {
 		return nil
 	}
@@ -293,7 +323,7 @@ func checkPseudoEdgeIdempotence(g t.InspectableI) []error {
 		}
 	}
 
-	clone.ResolvePseudoEdges()
+	cloneStore.ResolvePseudoEdges()
 
 	after := make(map[pe]struct{})
 	for src := range clone.ForwardEdgeSources() {

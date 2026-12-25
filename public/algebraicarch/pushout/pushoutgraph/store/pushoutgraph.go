@@ -300,11 +300,9 @@ func (inst *PushoutGraph) UndeleteNode(id t.NodeID, undeleter t.PatchHash) error
 	delete(inst.tombstoneAt, id)
 	inst.retagEdgesForUndeletion(id)
 
-	// Remove every former peer from the partition so stale parent pointers
-	// can't survive the rebuild. Then re-add the survivors as singletons.
-	for _, m := range peers {
-		inst.deletedPartition.Remove(m)
-	}
+	// Remove the entire former component in O(|C|) before re-adding the
+	// surviving deleted peers as singletons.
+	inst.deletedPartition.RemoveComponent(rep)
 	survivors := make([]t.NodeID, 0, len(peers))
 	for _, m := range peers {
 		if m == id {
@@ -643,9 +641,7 @@ func (inst *PushoutGraph) resolveComponent(rep t.NodeID) {
 	// below resolves under the same Find() result and the last one
 	// overwrites the others' reasonPseudoEdges entry.
 	if len(components) > 1 {
-		for _, m := range members {
-			inst.deletedPartition.Remove(m)
-		}
+		inst.deletedPartition.RemoveComponent(rep)
 		for _, m := range members {
 			inst.deletedPartition.Add(m)
 		}
@@ -663,13 +659,17 @@ func (inst *PushoutGraph) resolveComponent(rep t.NodeID) {
 
 		// Find boundary live nodes: live nodes adjacent to any deleted node in this component.
 		boundary := inst.findBoundaryNodes(component)
+		componentSet := make(map[t.NodeID]struct{}, len(component))
+		for _, m := range component {
+			componentSet[m] = struct{}{}
+		}
 
 		// For each pair of boundary nodes connected through the deleted component,
 		// add a pseudo-edge (unless a live edge already exists).
 		var newPseudos []pseudoEdge
 		for _, src := range boundary.sources {
 			// DFS through deleted nodes from src's neighbors to find reachable boundary dests.
-			reachable := inst.findReachableBoundary(src, component, boundary.isDest)
+			reachable := inst.findReachableBoundary(src, componentSet, boundary.isDest)
 			for _, dest := range reachable {
 				if src == dest {
 					continue
@@ -731,12 +731,7 @@ func (inst *PushoutGraph) findBoundaryNodes(component []t.NodeID) boundaryInfo {
 
 // findReachableBoundary does a DFS from src through deleted nodes to find
 // which boundary dest nodes are reachable.
-func (inst *PushoutGraph) findReachableBoundary(src t.NodeID, component []t.NodeID, destSet map[t.NodeID]struct{}) []t.NodeID {
-	componentSet := make(map[t.NodeID]struct{}, len(component))
-	for _, m := range component {
-		componentSet[m] = struct{}{}
-	}
-
+func (inst *PushoutGraph) findReachableBoundary(src t.NodeID, componentSet map[t.NodeID]struct{}, destSet map[t.NodeID]struct{}) []t.NodeID {
 	// Find deleted nodes directly reachable from src.
 	var startNodes []t.NodeID
 	for _, e := range inst.edges.Get(src) {
@@ -870,6 +865,31 @@ func (inst *PushoutGraph) AllLiveNodes() iter.Seq[t.NodeID] {
 // the deleter entry is cleared defensively so misuse surfaces through
 // the tombstone invariants rather than as stale bookkeeping.
 func (inst *PushoutGraph) RemoveNode(id t.NodeID) {
+	if inst.IsDeleted(id) {
+		rep := inst.deletedPartition.Find(id)
+		peers := inst.deletedPartition.Members(rep)
+		for _, m := range peers {
+			inst.dropReasonsForRep(m)
+		}
+		inst.deletedNodes.Remove(id)
+		inst.deletedPartition.RemoveComponent(rep)
+		survivors := make([]t.NodeID, 0, len(peers))
+		for _, m := range peers {
+			if m == id {
+				continue
+			}
+			inst.deletedPartition.Add(m)
+			survivors = append(survivors, m)
+		}
+		if len(survivors) > 0 {
+			for newRep, comp := range inst.recomputeDeletedComponents(survivors) {
+				for _, m := range comp {
+					inst.deletedPartition.Union(newRep, m)
+				}
+				inst.dirtyReps[inst.deletedPartition.Find(newRep)] = struct{}{}
+			}
+		}
+	}
 	inst.nodes.Remove(id)
 	delete(inst.contents, id)
 	delete(inst.tombstoneAt, id)
@@ -1077,9 +1097,10 @@ func (inst *PushoutGraph) DeletedPartitionContains(id t.NodeID) bool {
 	return inst.deletedPartition.Contains(id)
 }
 
-// DeletedPartitionFind returns the representative of id's component.
+// DeletedPartitionFind returns the representative of id's component without
+// mutating internal union-find state.
 func (inst *PushoutGraph) DeletedPartitionFind(id t.NodeID) t.NodeID {
-	return inst.deletedPartition.Find(id)
+	return inst.deletedPartition.FindReadOnly(id)
 }
 
 // DeletedPartitionRepresentatives yields one representative per deleted component.
@@ -1135,24 +1156,6 @@ func (inst *PushoutGraph) AllTrackedPseudoEdges() iter.Seq[[2]t.NodeID] {
 			}
 		}
 	}
-}
-
-// ExportFindBoundaryNodes returns live boundary nodes adjacent to a deleted component.
-// sources: live nodes with edges into the component.
-// dests: live nodes with edges from the component.
-func (inst *PushoutGraph) ExportFindBoundaryNodes(component []t.NodeID) (sources, dests []t.NodeID) {
-	info := inst.findBoundaryNodes(component)
-	return info.sources, info.dests
-}
-
-// ExportFindReachableBoundary returns boundary dest nodes reachable from src through
-// the deleted component.
-func (inst *PushoutGraph) ExportFindReachableBoundary(src t.NodeID, component, dests []t.NodeID) []t.NodeID {
-	destSet := make(map[t.NodeID]struct{}, len(dests))
-	for _, d := range dests {
-		destSet[d] = struct{}{}
-	}
-	return inst.findReachableBoundary(src, component, destSet)
 }
 
 // CloneStore creates a deep copy that satisfies GraphStoreI.
