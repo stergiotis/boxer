@@ -1,10 +1,10 @@
 package play
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -13,11 +13,13 @@ import (
 	"github.com/stergiotis/boxer/public/analytics/stats/distsql"
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/boxenplot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/ecdf"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 // play_dist_panel.go is the ADR-0161 Distribution dock tab: a result set
@@ -45,7 +47,9 @@ const (
 	// distBandAlpha is the simultaneous band level (1-α = 95%).
 	distBandAlpha = 0.05
 	// distMaxBandsAll: bands paint on every series up to this many series;
-	// beyond, only the selected series carries its band (ADR-0161 §SD5).
+	// beyond, only the selected series carries its band (ADR-0161 §SD5). On
+	// Shift, where the selected series is the baseline, it counts comparisons,
+	// and beyond it the one whose chip is hovered carries its band.
 	distMaxBandsAll = 3
 	// distOpenBandAlpha is the fill alpha implot gives a shaded band, for the
 	// segments of one that the pane paints itself.
@@ -64,9 +68,20 @@ const (
 	// pointer is over the plot (ADR-0140), so the reader has to move off the
 	// chart before the labels can be scrolled to.
 	distPlotHeight = 420
-	distPlotMinW   = 480
+	distPlotMinW   = 320
+	// distTitledPlotH is the height under which a plot goes without the titles
+	// of its axes, which would take the room from the marks.
+	distTitledPlotH = 130
 	// distPaneSlack keeps the box off the pane's edge.
 	distPaneSlack = 8
+	// distReadoutH is the room under the plot for the line that reads it.
+	distReadoutH = 26
+	// distChipChrome is what a series chip takes beside its name, and
+	// distChipMinText the least room the name keeps.
+	distChipChrome  = 44
+	distChipMinText = 60
+	// distPickPx is how near a curve a click has to be to select its series.
+	distPickPx = 12
 )
 
 // distPlotMinH floors the box at the height below which implot clips its own x
@@ -103,6 +118,7 @@ type distClaim struct {
 // distSeries is one folded row of the contract.
 type distSeries struct {
 	label        string
+	short        string // label without what all of them share (distShortLabels)
 	n, nNull     int64
 	ps, qs       []float64
 	xMin, xMax   float64
@@ -136,6 +152,21 @@ type DistDriver struct {
 	forSchema       *arrow.Schema
 	pendingExecuted time.Time
 
+	// valueTitle is the value axis's title: the column the labels share.
+	valueTitle string
+	// fitted is what each view's axes were last fitted for, in distViewNames
+	// order (fitAxes); cut says that fit left the far tails out.
+	fitted [4]distFitKey
+	cut    [4]bool
+	// hot is the series whose chip the pointer is on, -1 for none; its curve
+	// is drawn heavier, which is how a curve is found among many.
+	hot int
+	// readout is the line under the plot: what is at the pointer, or the
+	// selected series in a sentence.
+	readout string
+	// readoutW is the width that line has.
+	readoutW float32
+
 	view     int // 0 ecdf, 1 shift, 2 boxen, 3 histogram
 	selected int // selected series index = the shift baseline
 	// onOptions routes the view buttons through set_dist_options; nil
@@ -150,7 +181,7 @@ type DistDriver struct {
 }
 
 func NewDistDriver(ids *c.WidgetIdStack) (inst *DistDriver) {
-	return &DistDriver{ids: ids}
+	return &DistDriver{ids: ids, hot: -1}
 }
 
 func (inst *DistDriver) noteExecuted(t time.Time) { inst.pendingExecuted = t }
@@ -326,7 +357,13 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	}
 
 	dens := styletokens.ActiveDensity()
-	c.Label(inst.statusLine()).Send()
+	for range c.HoverText(inst.statusHover()).KeepIter() {
+		status := inst.statusLine()
+		if inst.paneW > 0 && implot.Elide(status, inst.paneW, distStatusFont) != status {
+			status = inst.statusLineShort()
+		}
+		c.Label(status).Send()
+	}
 	c.AddSpace(styletokens.GapInline(dens))
 	inst.renderSelectors(emit, k)
 	c.AddSpace(styletokens.GapItems(dens))
@@ -349,15 +386,37 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	}
 	// One view is drawn at a time, so all four take the same box.
 	h := inst.plotHeight()
+	inst.readoutW = w
+	if inst.paneW > 0 {
+		inst.readoutW = min(w, inst.paneW)
+	}
+	inst.readout = inst.idleReadout()
+	picked := -1
 	switch inst.drawnView() {
 	case 1:
 		inst.renderShift(w, h)
 	case 2:
-		inst.renderBoxen(w, h)
+		picked = inst.renderBoxen(w, h)
 	case 3:
 		inst.renderHistogram(w, h)
 	default:
-		inst.renderEcdf(w, h)
+		picked = inst.renderEcdf(w, h)
+	}
+	// One line whatever it says, so that the plot above keeps its place.
+	c.LabelAtoms(c.Atoms().BeginRichText(inst.readout).Small().End().Keep()).Truncate().Send()
+	if picked >= 0 {
+		inst.selectSeries(picked, emit, k)
+	}
+}
+
+// selectSeries makes series i the selected one, through the shared selection.
+func (inst *DistDriver) selectSeries(i int, emit SignalEmitterI, k distClaim) {
+	inst.selected = i
+	// deferred: the pane writes the selection from inside the frame as the
+	// pane's writer, not through set_signal as the person's gesture
+	// (ADR-0270, update of 2026-10-05).
+	if int64(i) != k.selRow {
+		emit.Emit(signalSelection, int64(i))
 	}
 }
 
@@ -372,76 +431,257 @@ func (inst *DistDriver) drawnView() (view int) {
 }
 
 // plotHeight is the plot box's height: the preferred one, or the pane when the
-// pane is shorter. A box taller than its pane is clipped at the bottom, taking
+// pane is shorter, less the line that reads it. A box taller than its pane is clipped at the bottom, taking
 // the x tick labels with it (see distPlotHeight).
 func (inst *DistDriver) plotHeight() (h float32) {
 	h = distPlotHeight
-	if inst.paneH > 0 && inst.paneH-distPaneSlack < h {
-		h = inst.paneH - distPaneSlack
+	if inst.paneH > 0 {
+		h = min(h, inst.paneH-distPaneSlack-distReadoutH)
 	}
 	return max(h, distPlotMinH)
 }
 
-// renderSelectors draws the view chips and the series chips. A series chip
-// click publishes the row selection (baseline follows it).
+// renderSelectors draws the view buttons with how the view is read, and the
+// series chips, which are also the legend: a chip's dot is its curve's colour.
+// A click on one publishes the row selection (the baseline follows it).
 func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
-	shiftOK := len(inst.series) >= 2 && inst.sharedGrid
-	views := []struct {
-		name string
-		ok   bool
-	}{{"ECDF", true}, {"Shift", shiftOK}, {"Boxen", true}, {"Histogram", inst.haveHist}}
 	drawn := inst.drawnView()
-	for range c.HorizontalTop().KeepIter() {
-		for i, v := range views {
-			if !v.ok {
-				continue
-			}
-			sel := drawn == i
-			if c.Button(inst.ids.PrepareSeq(uint64(0xd150+i)), c.Atoms().Text(v.name).Keep()).
-				Selected(sel).FrameWhenInactive(false).Frame(true).SendResp().HasPrimaryClicked() {
-				// Through set_dist_options (ADR-0270 §SD6).
-				name := distViewNames[i]
-				inst.requestOptions(SetDistOptionsArgs{View: &name})
+	for range c.Horizontal().KeepIter() {
+		view := drawn
+		views := selector.Segmented(inst.ids, "view", &view)
+		for i, opt := range distViewAvailability(len(inst.series), inst.sharedGrid, inst.haveHist) {
+			if opt.Available {
+				views = views.OptionIcon(i, "", distViewLabels[i], distViewCaptions[i])
 			}
 		}
-		if !shiftOK && len(inst.series) >= 2 {
-			for rt := range c.RichTextLabel("(shift needs one shared ps grid)") {
-				rt.Small().Weak()
-			}
+		if views.SendResp() {
+			// Through set_dist_options (ADR-0270 §SD6).
+			inst.requestOptions(SetDistOptionsArgs{View: &distViewNames[view]})
 		}
+		c.LabelAtoms(c.Atoms().BeginRichText(inst.caption(drawn)).Small().Weak().End().Keep()).Truncate().Send()
 	}
 	// Wrapped: a row of many series would otherwise widen the pane, and the
 	// plot under it with it.
+	inst.hot = -1
+	chipW := float32(math.Inf(1))
+	if inst.paneW > 0 {
+		// Many long names would take the pane from the plot: past what two rows
+		// hold, a name is cut and the chip's hover has the whole of it.
+		chipW = max(2*inst.paneW/float32(len(inst.series))-distChipChrome, distChipMinText)
+	}
 	for range c.HorizontalWrapped().KeepIter() {
-		for i, s := range inst.series {
+		if drawn == 1 {
+			c.Label("Compare with").Send()
+		}
+		for i := range inst.series {
+			s := &inst.series[i]
 			for range c.IdScope(inst.ids.PrepareSeq(uint64(0xd200 + i))) {
-				sel := i == inst.selected
-				if c.Button(inst.ids.PrepareStr("chip"), c.Atoms().BeginRichText("● ").Size(10).End().Text(s.label).Keep()).
-					Selected(sel).FrameWhenInactive(false).Frame(true).SendResp().HasPrimaryClicked() {
-					inst.selected = i
-					// deferred: the chip writes the selection from inside the
-					// frame as the pane's writer, not through set_signal as the
-					// person's gesture (ADR-0270, update of 2026-10-05).
-					if int64(i) != k.selRow {
-						emit.Emit(signalSelection, int64(i))
-					}
+				resp := c.Button(inst.ids.PrepareStr("chip"), c.Atoms().
+					BeginRichTextColored(distSeriesColor(i), color.Transparent, "● ").Size(10).End().Text(implot.Elide(s.short, chipW, 13)).Keep()).
+					Selected(i == inst.selected).FrameWhenInactive(false).Frame(true).
+					HoverText(s.chipHover()).SendResp()
+				if resp.HasHovered() {
+					inst.hot = i
+				}
+				if resp.HasPrimaryClicked() {
+					inst.selectSeries(i, emit, k)
 				}
 			}
 		}
 	}
 }
 
-func (inst *DistDriver) renderEcdf(w float32, h float32) {
+// distViewLabels is the view buttons' text, in distViewNames order.
+var distViewLabels = []string{"ECDF", "Shift", "Boxen", "Histogram"}
+
+func (inst *distSeries) chipHover() string {
+	n := humanize.Comma(inst.n) + " values"
+	if inst.nNull > 0 {
+		n += " and " + humanize.Comma(inst.nNull) + " nulls"
+	}
+	return inst.label + ": " + n + ".\nClick to select it. Shift compares the others with the selected series."
+}
+
+// distFitKey is what a view's axes are fitted for. A new result or another
+// baseline is fitted anew; what the person zoomed to stays while neither
+// changes.
+type distFitKey struct {
+	gen  uint64
+	base int
+}
+
+// distWindow is the part of the value axis a view is fitted to, and all there
+// is on it. cut says that the part is short enough of the whole for the rest
+// to be left out.
+type distWindow struct {
+	lo, hi         float64
+	fullLo, fullHi float64
+	cut            bool
+}
+
+// fitAxes fits the axes of a view that shows something new. Where a few far
+// values would take most of the value axis, it fits that axis to the window
+// instead, and the caption says so until all is in view, which a double-click
+// on the plot does. value is the axis the values are on, and olo and ohi the
+// range of the other.
+func (inst *DistDriver) fitAxes(p *implot.Plot, view int, value implot.AxisE, win distWindow, olo, ohi float64) {
+	key := distFitKey{gen: inst.foldGen}
+	if view == 1 {
+		key.base = inst.selected
+	}
+	if inst.fitted[view] == key {
+		if a, b, ok := p.AxisLimits(value); ok && a <= win.fullLo && b >= win.fullHi {
+			inst.cut[view] = false
+		}
+		return
+	}
+	inst.fitted[view], inst.cut[view] = key, win.cut
+	if !win.cut {
+		p.FitNext()
+		return
+	}
+	other := implot.AxisX1
+	if value == implot.AxisX1 {
+		other = implot.AxisY1
+	}
+	p.SetupAxisLimits(value, win.lo, win.hi, implot.CondAlways)
+	p.SetupAxisLimits(other, olo, ohi, implot.CondAlways)
+}
+
+const (
+	// distBodyMinShare is the share of the value axis the middle half of a
+	// series has to take for its body to be readable.
+	distBodyMinShare = 1.0 / 15
+	// distCutMinGain is how much narrower the axis has to become for leaving
+	// the tails out to be worth it.
+	distCutMinGain = 2
+)
+
+// distTailLadder is what may be left out on each side of a long-tailed series,
+// tried in turn until its body is readable.
+var distTailLadder = []float64{0, 0.001, 0.01, 0.025, 0.05}
+
+// distValueWindow is the window in which the body of every series can be read.
+func distValueWindow(series []distSeries) (win distWindow) {
+	win = distWindow{lo: math.Inf(1), hi: math.Inf(-1), fullLo: math.Inf(1), fullHi: math.Inf(-1)}
+	for i := range series {
+		s := &series[i]
+		o, err := distsql.NewGridOracle(s.ps, s.qs, s.n)
+		if err != nil {
+			continue
+		}
+		body := o.Quantile(0.75) - o.Quantile(0.25)
+		a, b := s.qs[0], s.qs[len(s.qs)-1]
+		win.fullLo, win.fullHi = min(win.fullLo, a), max(win.fullHi, b)
+		for _, p := range distTailLadder {
+			a, b = o.Quantile(p), o.Quantile(1-p)
+			if body <= 0 || body >= distBodyMinShare*(b-a) {
+				break
+			}
+		}
+		win.lo, win.hi = min(win.lo, a), max(win.hi, b)
+	}
+	return win.settled(0.02)
+}
+
+// distShiftWindow is the window of the differences and their bands over the
+// middle 90% of the levels.
+func distShiftWindow(curves []distShiftCurve) (win distWindow) {
+	for k := range curves {
+		cv := &curves[k]
+		for j, p := range cv.ps {
+			for _, v := range [3]float64{cv.delta[j], cv.lo[j], cv.hi[j]} {
+				if math.IsNaN(v) {
+					continue
+				}
+				win.fullLo, win.fullHi = min(win.fullLo, v), max(win.fullHi, v)
+				if p >= 0.05 && p <= 0.95 {
+					win.lo, win.hi = min(win.lo, v), max(win.hi, v)
+				}
+			}
+		}
+	}
+	return win.settled(0.05)
+}
+
+// settled decides whether the window is worth cutting to, and gives it a margin.
+func (inst distWindow) settled(margin float64) distWindow {
+	inst.cut = inst.hi > inst.lo && inst.fullHi-inst.fullLo >= distCutMinGain*(inst.hi-inst.lo)
+	m := margin * (inst.hi - inst.lo)
+	inst.lo, inst.hi = inst.lo-m, inst.hi+m
+	return inst
+}
+
+// caption says how the drawn view is read, or that it does not show all.
+func (inst *DistDriver) caption(view int) string {
+	if inst.cut[view] {
+		return "The far tails are outside the view. Double-click the plot to see all values."
+	}
+	return distViewCaptions[view]
+}
+
+// valueAxisTitle is the title of the axis the values are on.
+func (inst *DistDriver) valueAxisTitle() string {
+	return cmp.Or(inst.valueTitle, "value")
+}
+
+// axisTitle is the title of an axis of a plot h high, if it has room for one.
+func axisTitle(title string, h float32) string {
+	if h < distTitledPlotH {
+		return ""
+	}
+	return title
+}
+
+// drawOrder is the series back to front: the selected one and the one whose
+// chip is hovered lie on top.
+func (inst *DistDriver) drawOrder() (order []int) {
+	order = make([]int, 0, len(inst.series))
+	for i := range inst.series {
+		if i != inst.selected && i != inst.hot {
+			order = append(order, i)
+		}
+	}
+	if inst.selected < len(inst.series) {
+		order = append(order, inst.selected)
+	}
+	if inst.hot >= 0 && inst.hot != inst.selected {
+		order = append(order, inst.hot)
+	}
+	return
+}
+
+// strokeWidth tells the selected and the hovered series from the others.
+func (inst *DistDriver) strokeWidth(i int) float32 {
+	if len(inst.series) > 1 && (i == inst.selected || i == inst.hot) {
+		return 2.6
+	}
+	return 1.4
+}
+
+func (inst *DistDriver) renderEcdf(w float32, h float32) (picked int) {
+	picked = -1
 	for p := range implot.Scoped(inst.ids, "##play-dist-ecdf", w, h) {
 		inst.wheel.apply(p)
-		p.SetupAxes("value", "F(x)", implot.AxisFlagsNone, implot.AxisFlagsNone)
-		for i := range inst.series {
+		inst.fitAxes(p, 0, implot.AxisX1, distValueWindow(inst.series), 0, 1)
+		p.SetupAxisNotation(implot.AxisY1, finddivisions.NotatorFunc(distPercentTick))
+		p.SetupAxes(axisTitle(inst.valueAxisTitle(), h), axisTitle("at or below", h), implot.AxisFlagsNone, implot.AxisFlagsNone)
+		p.NoLegend().NoMouseText()
+		p.IncludeY(0)
+		p.IncludeY(1)
+		for _, i := range inst.drawOrder() {
 			s := &inst.series[i]
+			if len(s.qs) == 0 {
+				continue
+			}
 			if s.degenerate() {
+				// All the values are one: the curve is a single step there.
+				p.SetNextColor(distSeriesColor(i).Literal()).SetNextWeight(inst.strokeWidth(i))
+				p.Line("", []float64{s.qs[0], s.qs[0]}, []float64{0, 1})
 				continue
 			}
 			in := ecdf.Input{
-				Style: ecdf.Style{SeriesName: s.label, EcdfStroke: distSeriesColor(i), EcdfStrokeWidth: 1.6, Alpha: distBandAlpha},
+				Style: ecdf.Style{SeriesName: s.label, EcdfStroke: distSeriesColor(i), EcdfStrokeWidth: inst.strokeWidth(i), Alpha: distBandAlpha},
 				Xs:    s.qs, FnAt: s.ps, N: int(s.n),
 				Band: ecdf.BandNone,
 			}
@@ -451,7 +691,69 @@ func (inst *DistDriver) renderEcdf(w float32, h float32) {
 			}
 			_ = ecdf.Paint(p, in)
 		}
+		if x, y, ok := p.HoverPlotPos(); ok {
+			inst.readout = inst.ecdfReadout(x, y)
+			marks := make([]distMark, 0, len(inst.series))
+			for i := range inst.series {
+				if !inst.series[i].degenerate() {
+					marks = append(marks, distMark{i, inst.series[i].shareAt(x)})
+				}
+			}
+			drawDistGuide(p, x, marks)
+		}
+		if x, y, ok := p.Clicked(); ok {
+			picked = inst.curveAt(p, x, y, w, h)
+		}
 	}
+	return
+}
+
+// curveAt is the series whose ECDF passes within distPickPx of (x, y), or -1.
+// The distance is taken along both axes, so that a steep stretch is as easy to
+// hit as a flat one.
+func (inst *DistDriver) curveAt(p *implot.Plot, x, y float64, w, h float32) (best int) {
+	best = -1
+	x0, x1, okX := p.AxisLimits(implot.AxisX1)
+	y0, y1, okY := p.AxisLimits(implot.AxisY1)
+	if !okX || !okY || x1 <= x0 || y1 <= y0 {
+		return
+	}
+	least := float64(distPickPx)
+	for i := range inst.series {
+		s := &inst.series[i]
+		o, err := distsql.NewGridOracle(s.ps, s.qs, s.n)
+		if err != nil {
+			continue
+		}
+		dy := math.Abs(o.CDF(x)-y) / (y1 - y0) * float64(h)
+		dx := math.Abs(o.Quantile(y)-x) / (x1 - x0) * float64(w)
+		if d := min(dx, dy); d < least {
+			best, least = i, d
+		}
+	}
+	return
+}
+
+// distMark is a point of a series at the guide.
+type distMark struct {
+	series int
+	y      float64
+}
+
+// drawDistGuide draws the vertical line the readout is taken at, with a dot
+// where it meets each curve.
+func drawDistGuide(p *implot.Plot, x float64, marks []distMark) {
+	p.Custom("", func(d implot.DrawCtx) {
+		px := d.T.PxX(x)
+		c.PaintLine(px, d.AreaY, px, d.AreaY+d.AreaH, color.Hex(styletokens.NeutralTextSecondary.AsHex()), styletokens.StrokeHair).Send()
+		for _, m := range marks {
+			if math.IsNaN(m.y) {
+				continue
+			}
+			c.PaintCircleFilled(px, d.T.PxY(m.y), 4.5, color.Hex(styletokens.NeutralBgSurface.AsHex())).Send()
+			c.PaintCircleFilled(px, d.T.PxY(m.y), 3.5, distSeriesColor(m.series)).Send()
+		}
+	})
 }
 
 // renderShift draws Δ(p) = Q_s(p) − Q_baseline(p) per non-baseline series,
@@ -460,59 +762,120 @@ func (inst *DistDriver) renderEcdf(w float32, h float32) {
 // has no bound the fill runs to the edge of the plot.
 func (inst *DistDriver) renderShift(w float32, h float32) {
 	base := &inst.series[inst.selected]
+	curves := inst.shiftCurves()
+	for p := range implot.Scoped(inst.ids, "##play-dist-shift", w, h) {
+		inst.wheel.apply(p)
+		inst.fitAxes(p, 1, implot.AxisY1, distShiftWindow(curves), 0, 1)
+		p.SetupAxisNotation(implot.AxisX1, finddivisions.NotatorFunc(distPercentTick))
+		p.SetupAxes(axisTitle("quantile", h), axisTitle(implot.Elide("difference to "+base.short, 0.7*h, 13), h), implot.AxisFlagsNone, implot.AxisFlagsNone)
+		p.NoLegend().NoMouseText()
+		p.IncludeX(0)
+		p.IncludeX(1)
+		for k := range curves {
+			cv := &curves[k]
+			if len(curves) > distMaxBandsAll && cv.series != inst.hot {
+				continue
+			}
+			col := distSeriesColor(cv.series).Literal()
+			label := inst.series[cv.series].label
+			// The missing bounds are NaN here, so the fill leaves their
+			// segments out and the axis fits the bounds there are.
+			p.SetNextColor(distBandFill(cv.series)).ShadedBetween(label, cv.ps, cv.lo, cv.hi)
+			p.SetNextColor(col).Custom(label, func(d implot.DrawCtx) { drawOpenBand(d, cv.ps, cv.lo, cv.hi) })
+		}
+		// The selected series is the line at zero that the others are read
+		// against, in its own colour and over the bands.
+		p.SetNextColor(distSeriesColor(inst.selected).Literal()).SetNextWeight(inst.strokeWidth(inst.selected))
+		p.InfLinesH(base.label, []float64{0})
+		for k := range curves {
+			cv := &curves[k]
+			weight := float32(1.8)
+			if cv.series == inst.hot {
+				weight = 2.8
+			}
+			p.SetNextColor(distSeriesColor(cv.series).Literal()).SetNextWeight(weight)
+			p.Line(inst.series[cv.series].label, cv.ps, cv.delta)
+		}
+		if x, y, ok := p.HoverPlotPos(); ok && len(curves) > 0 {
+			level := min(max(x, base.ps[0]), base.ps[len(base.ps)-1])
+			inst.readout = inst.shiftReadout(curves, level, y)
+			marks := make([]distMark, 0, len(curves))
+			for k := range curves {
+				marks = append(marks, distMark{curves[k].series, curves[k].at(level)})
+			}
+			drawDistGuide(p, level, marks)
+		}
+	}
+}
+
+// distShiftCurve is one series against the baseline over the shared grid.
+type distShiftCurve struct {
+	series            int
+	ps, delta, lo, hi []float64
+	s, base           *distsql.GridOracle
+	eps, epsBase      float64
+}
+
+// at is the difference at the level p, as the line is drawn there.
+func (inst *distShiftCurve) at(p float64) float64 { return inst.s.Quantile(p) - inst.base.Quantile(p) }
+
+// bandAt is the band at the level p; NaN where it is open.
+func (inst *distShiftCurve) bandAt(p float64) (lo, hi float64) {
+	return distShiftBound(p, inst.ps[0], inst.ps[len(inst.ps)-1], inst.s, inst.base, inst.eps, inst.epsBase)
+}
+
+// shiftCurves is every other series against the selected one. A constant
+// series has a difference like any other, and is drawn.
+func (inst *DistDriver) shiftCurves() (curves []distShiftCurve) {
+	base := &inst.series[inst.selected]
 	baseOracle, err := distsql.NewGridOracle(base.ps, base.qs, base.n)
 	if err != nil {
 		return
 	}
 	epsBase := distsql.DkwEpsilon(base.n, distBandAlpha/2)
-	for p := range implot.Scoped(inst.ids, "##play-dist-shift", w, h) {
-		inst.wheel.apply(p)
-		p.SetupAxes("p", "Δ value vs "+base.label, implot.AxisFlagsNone, implot.AxisFlagsNone)
-		for i := range inst.series {
-			s := &inst.series[i]
-			if i == inst.selected || s.degenerate() {
-				continue
-			}
-			o, oerr := distsql.NewGridOracle(s.ps, s.qs, s.n)
-			if oerr != nil {
-				continue
-			}
-			eps := distsql.DkwEpsilon(s.n, distBandAlpha/2)
-			ps := s.ps
-			delta := make([]float64, len(ps))
-			for j := range ps {
-				delta[j] = s.qs[j] - base.qs[j]
-			}
-			lo, hi := distShiftBand(ps, o, baseOracle, eps, epsBase)
-			label := fmt.Sprintf("%s (W1 %.4g)", s.label, distsql.Wasserstein1(ps, s.qs, base.qs))
-			// The missing bounds are NaN here, so the fill leaves their
-			// segments out and the axis fits the bounds there are.
-			p.ShadedBetween(label, ps, lo, hi)
-			p.Custom(label, func(d implot.DrawCtx) { drawOpenBand(d, ps, lo, hi) })
-			p.Line(label, ps, delta)
+	for i := range inst.series {
+		s := &inst.series[i]
+		if i == inst.selected {
+			continue
 		}
+		o, oerr := distsql.NewGridOracle(s.ps, s.qs, s.n)
+		if oerr != nil {
+			continue
+		}
+		cv := distShiftCurve{series: i, ps: s.ps, delta: make([]float64, len(s.ps)), s: o, base: baseOracle,
+			eps: distsql.DkwEpsilon(s.n, distBandAlpha/2), epsBase: epsBase}
+		for j := range s.ps {
+			cv.delta[j] = s.qs[j] - base.qs[j]
+		}
+		cv.lo, cv.hi = distShiftBand(s.ps, o, baseOracle, cv.eps, epsBase)
+		curves = append(curves, cv)
 	}
+	return
 }
 
-// distShiftBand is the band on Q_s(p) − Q_base(p) at each level of ps. A DKW
-// band holds the quantile at p between the sample's at p−eps and at p+eps. At
-// p−eps ≤ 0 or p+eps ≥ 1 the sample does not bound it at all, and past the ends
-// of the grid the bound is not known. Both are NaN here: the grid's end value
-// in their place would draw the band narrowest where it is open.
+// distShiftBand is the band on Q_s(p) − Q_base(p) at each level of ps.
 func distShiftBand(ps []float64, s, base *distsql.GridOracle, eps, epsBase float64) (lo, hi []float64) {
-	first, last := ps[0], ps[len(ps)-1]
+	lo, hi = make([]float64, len(ps)), make([]float64, len(ps))
+	for j, p := range ps {
+		lo[j], hi[j] = distShiftBound(p, ps[0], ps[len(ps)-1], s, base, eps, epsBase)
+	}
+	return
+}
+
+// distShiftBound is the band on Q_s(p) − Q_base(p) at one level. A DKW band
+// holds the quantile at p between the sample's at p−eps and at p+eps. At
+// p−eps ≤ 0 or p+eps ≥ 1 the sample does not bound it at all, and past the ends
+// of the grid, first and last, the bound is not known. Both are NaN here: the
+// grid's end value in their place would draw the band narrowest where it is
+// open.
+func distShiftBound(p, first, last float64, s, base *distsql.GridOracle, eps, epsBase float64) (lo, hi float64) {
 	at := func(o *distsql.GridOracle, q float64) float64 {
 		if q < first || q > last {
 			return math.NaN()
 		}
 		return o.Quantile(q)
 	}
-	lo, hi = make([]float64, len(ps)), make([]float64, len(ps))
-	for j, p := range ps {
-		lo[j] = at(s, p-eps) - at(base, p+epsBase)
-		hi[j] = at(s, p+eps) - at(base, p-epsBase)
-	}
-	return
+	return at(s, p-eps) - at(base, p+epsBase), at(s, p+eps) - at(base, p-epsBase)
 }
 
 // drawOpenBand fills the segments of a band that lack a bound at either end,
@@ -539,23 +902,44 @@ func drawOpenBand(d implot.DrawCtx, xs, lo, hi []float64) {
 	}
 }
 
-func (inst *DistDriver) renderBoxen(w float32, h float32) {
+func (inst *DistDriver) renderBoxen(w float32, h float32) (picked int) {
+	picked = -1
+	n := len(inst.series)
+	var ch boxenplot.Crosshair
 	for p := range implot.Scoped(inst.ids, "##play-dist-boxen", w, h) {
 		inst.wheel.apply(p)
 		// Setup before the first item, or the plot locks it out and drops both
 		// calls at log level — which leaves the categorical argument axis to the
 		// default numeric locator, labelling the gaps between the columns.
-		positions := make([]float64, 0, len(inst.series))
-		labels := make([]string, 0, len(inst.series))
+		positions := make([]float64, 0, n)
+		labels := make([]string, 0, n)
+		// Room for the first and the last column, and for one or two of them
+		// not to grow as wide as the pane.
+		half := 0.5*float64(max(n, 3)) + 0.1
+		center := 0.5 * float64(n-1)
+		column := 0.8 * w / float32(2*half)
 		for i := range inst.series {
 			positions = append(positions, float64(i))
-			labels = append(labels, inst.series[i].label)
+			labels = append(labels, implot.Elide(inst.series[i].short, column, 12))
 		}
+		if slices.Contains(labels, "") || hasDuplicate(labels) {
+			// Cut to where they no longer tell the columns apart. The chips
+			// have the columns' colours and order, and a hover names one.
+			clear(labels)
+		}
+		inst.fitAxes(p, 2, implot.AxisY1, distValueWindow(inst.series), center-half, center+half)
 		p.SetupAxisTicks(implot.AxisX1, positions, labels)
-		p.SetupAxes("", "value", implot.AxisFlagsNone, implot.AxisFlagsNone)
+		p.SetupAxes("", axisTitle(inst.valueAxisTitle(), h), implot.AxisFlagsNone, implot.AxisFlagsNone)
+		p.NoLegend().NoMouseText()
+		p.IncludeX(center - half)
+		p.IncludeX(center + half)
 		for i := range inst.series {
 			s := &inst.series[i]
+			if len(s.qs) == 0 {
+				continue
+			}
 			if s.degenerate() {
+				drawConstantColumn(p, float64(i), s.qs[0], distSeriesColor(i))
 				continue
 			}
 			o, err := distsql.NewGridOracle(s.ps, s.qs, s.n)
@@ -567,35 +951,82 @@ func (inst *DistDriver) renderBoxen(w float32, h float32) {
 			if s.haveExtremes {
 				extremes = []float64{s.xMin, s.xMax}
 			}
-			boxenplot.Paint(p, boxenplot.Input{
-				Style: boxenplot.Style{SeriesName: s.label}, Argument: float64(i), Levels: levels, Extremes: extremes,
+			in := boxenplot.Input{
+				Style: boxenplot.Style{SeriesName: s.label, Hue: distSeriesColor(i)}, Argument: float64(i), Levels: levels, Extremes: extremes,
 				TailCount: letterval.BudgetFor(levels).Each, TailCountKnown: true,
-			})
+				Name: s.short, N: s.n, Format: distNumber,
+			}
+			boxenplot.Paint(p, in)
+			if at := boxenplot.At(p, in); at.Valid {
+				ch = at
+			}
+		}
+		boxenplot.PaintCrosshair(p, boxenplot.Style{}, ch)
+		if x, _, ok := p.HoverPlotPos(); ok {
+			if i := int(math.Round(x)); ch.Valid {
+				inst.readout = ch.Sentence()
+			} else if i >= 0 && i < n {
+				inst.readout = inst.series[i].summaryText(inst.readoutW)
+			}
+		}
+		if x, _, ok := p.Clicked(); ok {
+			if i := int(math.Round(x)); i >= 0 && i < n {
+				picked = i
+			}
 		}
 	}
+	return
+}
+
+func hasDuplicate(labels []string) bool {
+	seen := make(map[string]struct{}, len(labels))
+	for _, l := range labels {
+		seen[l] = struct{}{}
+	}
+	return len(seen) < len(labels)
+}
+
+// drawConstantColumn stands for a series all of whose quantiles are one value:
+// a median with no boxes round it.
+func drawConstantColumn(p *implot.Plot, x, y float64, col color.Color) {
+	p.IncludeY(y)
+	p.Custom("", func(d implot.DrawCtx) {
+		c.PaintLine(d.T.PxX(x-0.3), d.T.PxY(y), d.T.PxX(x+0.3), d.T.PxY(y), col, 3).Send()
+	})
 }
 
 // renderHistogram draws the optional server-side histogram triplet as a
-// density step (height = weight / width — variable-width bins mislead
-// otherwise; ADR-0161 §SD5).
+// density step: the height is the bin's share of the weight over its width, so
+// that bins of unequal width and series of unequal size compare by area
+// (ADR-0161 §SD5).
 func (inst *DistDriver) renderHistogram(w float32, h float32) {
 	for p := range implot.Scoped(inst.ids, "##play-dist-hist", w, h) {
 		inst.wheel.apply(p)
-		p.SetupAxes("value", "density", implot.AxisFlagsNone, implot.AxisFlagsNone)
-		for i := range inst.series {
+		inst.fitAxes(p, 3, implot.AxisX1, distWindow{}, 0, 0)
+		p.SetupAxes(axisTitle(inst.valueAxisTitle(), h), axisTitle("density", h), implot.AxisFlagsNone, implot.AxisFlagsNone)
+		p.NoLegend().NoMouseText()
+		for _, i := range inst.drawOrder() {
 			s := &inst.series[i]
 			lo, hi, wt := s.hist[0], s.hist[1], s.hist[2]
-			if len(lo) == 0 {
+			total := distSum(wt)
+			if len(lo) == 0 || !(total > 0) {
 				continue
 			}
 			xs := make([]float64, 0, 2*len(lo))
 			ys := make([]float64, 0, 2*len(lo))
 			for b := range lo {
-				d := wt[b] / (hi[b] - lo[b])
+				d := wt[b] / total / (hi[b] - lo[b])
 				xs = append(xs, lo[b], hi[b])
 				ys = append(ys, d, d)
 			}
-			p.Shaded(s.label, xs, ys, 0)
+			p.IncludeY(1.05 * slices.Max(ys)) // the tallest bin's outline is not the frame
+			col := distSeriesColor(i).Literal()
+			p.SetNextColor(distBandFill(i)).Shaded(s.label, xs, ys, 0)
+			p.SetNextColor(col).SetNextWeight(inst.strokeWidth(i)).Line(s.label, xs, ys)
+		}
+		if x, _, ok := p.HoverPlotPos(); ok {
+			inst.readout = inst.histReadout(x)
+			drawDistGuide(p, x, nil)
 		}
 	}
 }
@@ -664,6 +1095,14 @@ func (inst *DistDriver) rebuild(rec arrow.RecordBatch, schema *arrow.Schema, k d
 		}
 		series = append(series, s)
 	}
+	labels := make([]string, len(series))
+	for i := range series {
+		labels[i] = series[i].label
+	}
+	inst.valueTitle, labels = distShortLabels(labels)
+	for i := range series {
+		series[i].short = labels[i]
+	}
 	inst.series = series
 	inst.sharedGrid = true
 	inst.haveHist = len(series) > 0
@@ -685,61 +1124,14 @@ func (inst *DistDriver) reject(row int64, label, why string) {
 		humanize.Comma(int64(row)), label, why)
 }
 
-func (inst *DistDriver) statusLine() string {
-	var b strings.Builder
-	var totalN, totalNull int64
-	estimators := make([]string, 0, 2)
-	for i := range inst.series {
-		s := &inst.series[i]
-		totalN += s.n
-		totalNull += s.nNull
-		e := s.estimator
-		if e == "" {
-			e = "unlabelled"
-		}
-		if !slices.Contains(estimators, e) {
-			estimators = append(estimators, e)
-		}
-	}
-	fmt.Fprintf(&b, "%d series · Σn %s", len(inst.series), humanize.Comma(int64(totalN)))
-	if totalNull > 0 {
-		fmt.Fprintf(&b, " (nulls %s)", humanize.Comma(int64(totalNull)))
-	}
-	fmt.Fprintf(&b, " · estimator: %s", strings.Join(estimators, ", "))
-	if band := inst.bandNote(); band != "" {
-		fmt.Fprintf(&b, " · band: %s", band)
-		if slices.ContainsFunc(estimators, func(e string) bool { return e != "exact-hf7" }) {
-			b.WriteString(" (excludes sketch error)")
-		}
-	}
-	if !inst.sharedGrid && len(inst.series) > 1 {
-		b.WriteString(" · grids differ across series")
-	}
-	if inst.truncated > 0 {
-		fmt.Fprintf(&b, " · %s more series not shown (cap %d — GROUP BY coarser)",
-			humanize.Comma(int64(inst.truncated)), distMaxSeries)
-	}
-	return b.String()
-}
-
-// bandNote says what the shading on the drawn view stands for; "" on a view
-// that has none.
-func (inst *DistDriver) bandNote() string {
-	level := (1 - distBandAlpha) * 100
-	switch inst.drawnView() {
-	case 0:
-		if len(inst.series) > distMaxBandsAll {
-			return fmt.Sprintf("DKW %.0f%% simultaneous, selected series only", level)
-		}
-		return fmt.Sprintf("DKW %.0f%% simultaneous, per series", level)
-	case 1:
-		return fmt.Sprintf("DKW %.0f%% simultaneous, per comparison, no bound where it runs to the edge", level)
-	}
-	return ""
-}
-
 func distSeriesColor(i int) color.Color {
 	return color.Hex(styletokens.QualitativeCycle(i).AsHex())
+}
+
+// distBandFill is the series colour as translucent as implot shades by itself,
+// which an override replaces.
+func distBandFill(i int) uint32 {
+	return distSeriesColor(i).Literal()&^0xff | distOpenBandAlpha
 }
 
 // distSeriesFill is the band fill: the series colour at low alpha.

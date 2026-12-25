@@ -3,11 +3,11 @@ package distsummary
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/dustin/go-humanize"
-	"github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 )
@@ -133,38 +133,76 @@ func tailClipBounds(d *tdigest.TDigest, lowerP, upperP, triggerIQR float64, enab
 // isFinite reports whether x is neither NaN nor ±Inf.
 func isFinite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
+// tailWindow is the ECDF tab's x-view: [tailClipBounds] at the resolved
+// cutoff, tightened along [tailLadder] while the body stays too narrow to
+// read and the cutoff is the default one.
+func (in Input) tailWindow() (lo, hi float64, clippedLo, clippedHi bool) {
+	d := in.Digest
+	lo, hi, clippedLo, clippedHi = tailClipBounds(d, in.TailLowerP, in.TailUpperP, in.TailTriggerIQR, !in.NoTailClip)
+	if !in.defaultTail || in.NoTailClip {
+		return
+	}
+	q := d.Quantiles([]float64{0.25, 0.75})
+	for _, p := range tailLadder[1:] {
+		if (!clippedLo && !clippedHi) || q[1]-q[0] >= tailBodyMinShare*(hi-lo) {
+			return
+		}
+		lo, hi, clippedLo, clippedHi = tailClipBounds(d, p, 1-p, in.TailTriggerIQR, true)
+	}
+	return
+}
+
+// buildEcdfGrid is the grid the ECDF tab evaluates the digest at: gridN
+// points uniform over [lo, hi], for a smooth curve, and as many of the
+// digest's own quantiles, where the curve rises. A uniform grid alone has one
+// or two points across the body of a distribution with a long tail, and draws
+// it as a ramp between them.
+func buildEcdfGrid(d *tdigest.TDigest, gridN int, lo, hi float64) (xs, fn []float64) {
+	gridN = max(gridN, 2)
+	ps := make([]float64, 0, gridN)
+	for i := 1; i < gridN; i++ {
+		ps = append(ps, float64(i)/float64(gridN))
+	}
+	xs = make([]float64, 0, 2*gridN)
+	for i := range gridN {
+		xs = append(xs, lo+(hi-lo)*float64(i)/float64(gridN-1))
+	}
+	for _, q := range d.Quantiles(ps) {
+		if q > lo && q < hi {
+			xs = append(xs, q)
+		}
+	}
+	slices.Sort(xs)
+	xs = slices.Compact(xs)
+	fn = make([]float64, len(xs))
+	for i, x := range xs {
+		fn[i] = d.CDF(x)
+		if i > 0 {
+			fn[i] = max(fn[i], fn[i-1]) // the sketch interpolates; F does not fall
+		}
+	}
+	return
+}
+
 // formatTailClipNote builds the always-visible annotation shown below a
-// clipped ECDF, naming the visible window and how much of which tail the
-// cutoff hid (so the trim is honest, never silent). Returns "" when
-// neither side was clipped. fn formats x values for display (the
-// renderer's value formatter). The hidden fraction is read from the
-// digest's CDF at the cutoff rather than assumed equal to 1−upperP, since
-// the digest's quantile and CDF are not exact inverses.
+// clipped ECDF, naming the visible window and what share of the values lies
+// outside it on which side (so the trim is honest, never silent). Returns ""
+// when neither side was clipped. fn formats x values for display (the
+// renderer's value formatter). The hidden share is read from the digest's CDF
+// at the cutoff rather than assumed equal to 1−upperP, since the digest's
+// quantile and CDF are not exact inverses.
 func formatTailClipNote(d *tdigest.TDigest, clipLo, clipHi float64, clippedLo, clippedHi bool, fn FormatFunc) string {
 	var parts []string
 	if clippedLo {
-		parts = append(parts, fmt.Sprintf("lower tail to min=%s hidden (%.2g%% of n)", fn(d.Min()), d.CDF(clipLo)*100))
+		parts = append(parts, fmt.Sprintf("%.2g%% of the values lie below, down to %s", d.CDF(clipLo)*100, fn(d.Min())))
 	}
 	if clippedHi {
-		parts = append(parts, fmt.Sprintf("upper tail to max=%s hidden (%.2g%% of n)", fn(d.Max()), (1-d.CDF(clipHi))*100))
+		parts = append(parts, fmt.Sprintf("%.2g%% of the values lie above, up to %s", (1-d.CDF(clipHi))*100, fn(d.Max())))
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	return "showing x ∈ [" + fn(clipLo) + ", " + fn(clipHi) + "] · " + strings.Join(parts, " · ")
-}
-
-// formatBandStateLine builds the always-visible band-state line shown
-// when the exact band is ready: the family and the sample size it was
-// calibrated at, flagged conservative when that size lags the true count
-// (a capped or bucketed solve, bandN < sampleN) — the staleness made
-// visible without needing a hover. Pure (no egui) so it is unit-testable.
-func formatBandStateLine(method ecdfbands.BandMethodE, bandN, sampleN int) string {
-	s := "exact band · " + method.String() + " · n=" + strconv.Itoa(bandN)
-	if bandN < sampleN {
-		s += "  (sample " + strconv.Itoa(sampleN) + ", conservative)"
-	}
-	return s
+	return "Showing " + fn(clipLo) + " to " + fn(clipHi) + ". " + strings.Join(parts, "; ") + "."
 }
 
 // humanizeValue renders one summary value for the compact level-1 label
@@ -251,11 +289,11 @@ func sigFig(x float64, sig int) string {
 
 // formatSummary builds the level-1 label string. Layout:
 //
-//	[icon NBSP] [n=N two-NBSPs] min " │ " Q1 " " Med " " Q3 " │ " max
+//	[icon NBSP] [n=N two-NBSPs] min … · p25 … · p50 … · p75 … · max … [unit]
 //
-// where the inner pipes are U+2502 BOX DRAWINGS LIGHT VERTICAL — they
-// hint at whisker / box / whisker without painting any geometry, and
-// the NBSP (U+00A0) keeps the icon glued to the first numeric token.
+// where the NBSP (U+00A0) keeps the icon glued to the first token. The ends
+// are called min and max: the digest keeps them exactly, and "p100" is a
+// reader's puzzle.
 //
 // On n==0 the label degenerates to "(no data)" (with the icon when
 // requested) so the affordance keeps a stable cell width across rows.
@@ -263,7 +301,7 @@ func formatSummary(s fiveNumberSummary, showN, showIcon bool, fn FormatFunc, uni
 	var b strings.Builder
 	if showIcon {
 		b.WriteString(icons.IconChartLine)
-		b.WriteString(" ")
+		b.WriteString("\u00a0")
 	}
 	if s.n == 0 {
 		b.WriteString("(no data)")
@@ -271,10 +309,10 @@ func formatSummary(s fiveNumberSummary, showN, showIcon bool, fn FormatFunc, uni
 	}
 	if showN {
 		b.WriteString("n=")
-		b.WriteString(strconv.FormatInt(s.n, 10))
-		b.WriteString("  ")
+		b.WriteString(humanize.Comma(s.n))
+		b.WriteString("  ")
 	}
-	b.WriteString("p0 ")
+	b.WriteString("min ")
 	b.WriteString(fn(s.min))
 	b.WriteString(" · p25 ")
 	b.WriteString(fn(s.q1))
@@ -282,11 +320,28 @@ func formatSummary(s fiveNumberSummary, showN, showIcon bool, fn FormatFunc, uni
 	b.WriteString(fn(s.median))
 	b.WriteString(" · p75 ")
 	b.WriteString(fn(s.q3))
-	b.WriteString(" · p100 ")
+	b.WriteString(" · max ")
 	b.WriteString(fn(s.max))
 	if unit != "" {
 		b.WriteString(" ")
 		b.WriteString(unit)
 	}
 	return b.String()
+}
+
+// summarySentence is the level-1 label in words, for its tooltip: what the
+// abbreviations stand for, on this distribution's own numbers.
+func summarySentence(s fiveNumberSummary, fn FormatFunc, unit string) string {
+	v := func(x float64) string {
+		if unit != "" {
+			return fn(x) + " " + unit
+		}
+		return fn(x)
+	}
+	if s.n == 1 {
+		return "One value: " + v(s.median) + "."
+	}
+	return fmt.Sprintf("%s values, from %s to %s. About half are at or below %s (p50, the median), "+
+		"and the middle half lies between %s (p25) and %s (p75).",
+		humanize.Comma(s.n), v(s.min), v(s.max), v(s.median), v(s.q1), v(s.q3))
 }

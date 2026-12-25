@@ -3,6 +3,7 @@ package distsummary
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,9 +63,9 @@ func TestFormatSummaryFullLayout(t *testing.T) {
 	s := fiveNumberSummary{n: 1024, min: 0.1, q1: 12.5, median: 18, q3: 24, max: 89.2}
 	label := formatSummary(s, true, true, humanizeValue, "fps")
 	assert.True(t, strings.HasPrefix(label, icons.IconChartLine), "icon prefix missing: %q", label)
-	assert.Contains(t, label, "n=1024")
+	assert.Contains(t, label, "n=1,024")
 	// Every quantile is labelled with its percentile rank.
-	for _, p := range []string{"p0", "p25", "p50", "p75", "p100"} {
+	for _, p := range []string{"min", "p25", "p50", "p75", "max"} {
 		assert.Contains(t, label, p)
 	}
 	// Four middle-dot separators between the five label-value pairs.
@@ -100,9 +101,9 @@ func TestFormatSummaryUnitOptional(t *testing.T) {
 	s := fiveNumberSummary{n: 10, min: 1, q1: 2, median: 3, q3: 4, max: 5}
 	intFmt := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
 	withUnit := formatSummary(s, false, false, intFmt, "fps")
-	assert.True(t, strings.HasSuffix(withUnit, "p100 5 fps"), "unit not appended after last value: %q", withUnit)
+	assert.True(t, strings.HasSuffix(withUnit, "max 5 fps"), "unit not appended after last value: %q", withUnit)
 	noUnit := formatSummary(s, false, false, intFmt, "")
-	assert.True(t, strings.HasSuffix(noUnit, "p100 5"), "empty unit should append nothing: %q", noUnit)
+	assert.True(t, strings.HasSuffix(noUnit, "max 5"), "empty unit should append nothing: %q", noUnit)
 	assert.NotContains(t, noUnit, "fps")
 }
 
@@ -295,19 +296,6 @@ func TestTailClipBoundsDisabled(t *testing.T) {
 	assert.Equal(t, d.Max(), hi)
 }
 
-// TestFormatBandStateLine names the family + calibration n, flagging
-// conservative only when that n lags the true sample size.
-func TestFormatBandStateLine(t *testing.T) {
-	fresh := formatBandStateLine(ecdfbands.BandMethodBerkJones, 1832, 1832)
-	assert.Contains(t, fresh, "Berk-Jones")
-	assert.Contains(t, fresh, "n=1832")
-	assert.NotContains(t, fresh, "conservative")
-	stale := formatBandStateLine(ecdfbands.BandMethodBerkJones, 413, 505)
-	assert.Contains(t, stale, "n=413")
-	assert.Contains(t, stale, "sample 505")
-	assert.Contains(t, stale, "conservative")
-}
-
 // TestFormatTailClipNote is empty when nothing was clipped and names the
 // visible window + hidden upper tail (with mass) when it was.
 func TestFormatTailClipNote(t *testing.T) {
@@ -318,10 +306,73 @@ func TestFormatTailClipNote(t *testing.T) {
 	d.Push(1e9)
 	assert.Equal(t, "", formatTailClipNote(d, d.Min(), d.Max(), false, false, humanizeValue))
 	note := formatTailClipNote(d, d.Min(), 99, false, true, humanizeValue)
-	assert.Contains(t, note, "showing x ∈")
-	assert.Contains(t, note, "upper tail")
-	assert.Contains(t, note, "hidden")
-	assert.Contains(t, note, "% of n")
+	assert.Contains(t, note, "Showing 0 to 99.")
+	assert.Contains(t, note, "% of the values lie above, up to 1G.")
+}
+
+// Where a few percent of the values are far out, the default cutoff is
+// tightened until the body can be read, and a cutoff the caller chose is not.
+func TestTailWindowTightensForAReadableBody(t *testing.T) {
+	d := tdigest.NewTDigest()
+	rnd := rand.New(rand.NewSource(33))
+	for i := range 10_000 {
+		v := 60 + 1.5*rnd.NormFloat64()
+		if i%40 == 0 {
+			v = 200 + 535*rnd.Float64()
+		}
+		d.Push(v)
+	}
+	share := func(in Input) float64 {
+		lo, hi, clippedLo, clippedHi := in.resolved().tailWindow()
+		assert.False(t, clippedLo, "the lower side is short")
+		assert.True(t, clippedHi)
+		return (d.Quantile(0.75) - d.Quantile(0.25)) / (hi - lo)
+	}
+	assert.Less(t, share(Input{Digest: d, TailLowerP: 0.001, TailUpperP: 0.999}), 0.01, "as asked for")
+	assert.GreaterOrEqual(t, share(Input{Digest: d}), tailBodyMinShare)
+
+	normal := tdigest.NewTDigest()
+	for range 10_000 {
+		normal.Push(rnd.NormFloat64())
+	}
+	lo, hi, clippedLo, clippedHi := Input{Digest: normal}.resolved().tailWindow()
+	assert.False(t, clippedLo || clippedHi, "nothing is hidden of a short tail")
+	assert.Equal(t, []float64{normal.Min(), normal.Max()}, []float64{lo, hi})
+}
+
+// The grid follows the curve where it rises: over the whole range of a
+// long-tailed sample a uniform grid has one or two points in the body and
+// draws it as a ramp.
+func TestEcdfGridFollowsTheBody(t *testing.T) {
+	d := tdigest.NewTDigest()
+	rnd := rand.New(rand.NewSource(7))
+	for range 10_000 {
+		d.Push(rnd.NormFloat64())
+	}
+	d.Push(1e4)
+	xs, fn := buildEcdfGrid(d, 128, d.Min(), d.Max())
+	require.Len(t, fn, len(xs))
+	assert.True(t, slices.IsSorted(xs) && slices.IsSorted(fn))
+	assert.Equal(t, len(xs), len(slices.Compact(slices.Clone(xs))), "no x twice")
+	assert.Equal(t, []float64{d.Min(), d.Max()}, []float64{xs[0], xs[len(xs)-1]})
+	inBody := 0
+	for i, x := range xs {
+		if x > -2 && x < 2 {
+			inBody++
+		}
+		if i > 0 && x < 2 {
+			assert.Less(t, fn[i]-fn[i-1], 0.05, "a step the eye sees, at %v", x)
+		}
+	}
+	assert.Greater(t, inBody, 50)
+}
+
+// The tooltip says the label's abbreviations in words.
+func TestSummarySentence(t *testing.T) {
+	s := fiveNumberSummary{n: 10000, min: 54, q1: 59, median: 60.1, q3: 61.1, max: 732}
+	assert.Equal(t, "10,000 values, from 54 ms to 732 ms. About half are at or below 60.1 ms (p50, the median), "+
+		"and the middle half lies between 59 ms (p25) and 61.1 ms (p75).", summarySentence(s, humanizeValue, "ms"))
+	assert.Equal(t, "One value: 5.", summarySentence(fiveNumberSummary{n: 1, median: 5}, humanizeValue, ""))
 }
 
 // TestProbeSlotsArePerScope guards the r21 pane probes and the band-job key

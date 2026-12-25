@@ -15,6 +15,7 @@ package ecdf
 import (
 	"fmt"
 
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
@@ -70,6 +71,10 @@ type Input struct {
 	// wider than the exact one and never blocking. The raw-sample path
 	// treats BandPreview as BandExact.
 	Band BandKindE
+	// Format renders a value of the x axis in the readout [WriteStatusLine]
+	// writes; nil prints about four significant digits with thousands
+	// separated.
+	Format func(float64) string
 }
 
 // Result is what one Paint reports.
@@ -314,6 +319,9 @@ type Crosshair struct {
 	// order statistic — the readout phrases it honestly instead of
 	// mislabelling a grid point as X_(i).
 	FromGrid bool
+
+	// Format is Input.Format, for the readout.
+	Format func(float64) string
 }
 
 // At returns the crosshair for in at the cursor position over the given
@@ -324,19 +332,34 @@ type Crosshair struct {
 // BandPreview; BandNone reads no edges.
 //
 // Crosshair.Valid is false when the plot is not hovered or the input is
-// empty. Cheap to call: the bands are cached by (n, α, method); the
+// empty. The band's provenance is filled in all the same, so that the
+// readout can say what the shading is before anything is hovered. Cheap to call: the bands are cached by (n, α, method); the
 // per-call cost is two O(log n) binary searches plus a slice copy out of
 // the band cache.
 func At(p *implot.Plot, in Input) (out Crosshair) {
 	st := in.Style.Resolved()
 	out.NearestIdx = -1
 	out.Alpha = st.Alpha
+	out.Format = in.Format
 	xsData, fromGrid := in.Sorted, false
 	if in.Sorted == nil {
 		xsData, fromGrid = in.Xs, true
 	}
 	if len(xsData) < 1 {
 		return
+	}
+	out.FromGrid = fromGrid
+	if fromGrid {
+		out.BandN, out.SampleN = in.N, in.N
+	} else {
+		out.BandN, out.SampleN = len(in.Sorted), len(in.Sorted)
+	}
+	switch {
+	case in.Band == BandNone:
+	case fromGrid && in.Band == BandPreview:
+		out.BandKind, out.Method = BandPreview, ecdfbands.BandMethodDKW
+	default:
+		out.BandKind, out.Method = BandExact, st.Method
 	}
 	x, y, ok := p.HoverPlotPos()
 	if !ok {
@@ -348,15 +371,12 @@ func At(p *implot.Plot, in Input) (out Crosshair) {
 	out.Y = y
 	out.NearestX = xsData[nIdx]
 	out.NearestIdx = nIdx
-	out.FromGrid = fromGrid
 	if fromGrid {
 		out.FnX = fnAtXGrid(in.Xs, in.FnAt, x)
-		out.BandN, out.SampleN = in.N, in.N
 	} else {
 		out.FnX = fnAtXSorted(in.Sorted, x)
-		out.BandN, out.SampleN = len(in.Sorted), len(in.Sorted)
 	}
-	if in.Band == BandNone {
+	if out.BandKind == BandNone {
 		return
 	}
 	var steps bandSteps
@@ -367,43 +387,58 @@ func At(p *implot.Plot, in Input) (out Crosshair) {
 		steps, err = st.sampleBandSteps(in.Sorted)
 	}
 	if err != nil {
+		out.BandKind = BandNone
 		return
 	}
 	out.LowerX, out.UpperX = steps.at(x)
-	if fromGrid && in.Band == BandPreview {
-		out.BandKind, out.Method = BandPreview, ecdfbands.BandMethodDKW
-	} else {
-		out.BandKind, out.Method = BandExact, st.Method
-	}
 	return
 }
 
-// PaintCrosshair declares a vertical reference line at ch.X using the
-// style's ECDF stroke colour at half alpha. No-op when ch.Valid is false.
-// Declare it after Paint inside the same plot so the line draws on top of
-// the band and curve.
+// PaintCrosshair marks what the readout says: a vertical line at ch.X in
+// the style's ECDF stroke colour at half alpha, a dot on the curve at the
+// share read there, and a bracket from the lower to the upper bound of the
+// band. No-op when ch.Valid is false. It adds nothing to the legend, which
+// would otherwise grow by a row whenever the pointer enters the plot.
+// Declare it after Paint inside the same plot so it draws on top of the band
+// and curve.
 func PaintCrosshair(p *implot.Plot, st Style, ch Crosshair) {
 	if !ch.Valid {
 		return
 	}
 	st = st.Resolved()
-	p.SetNextColor(withAlpha(st.EcdfStroke.Literal(), 0x80)).SetNextWeight(1.0)
-	p.InfLinesV(st.SeriesName+" cursor", []float64{ch.X})
+	stroke := st.EcdfStroke.Literal()
+	p.Custom("", func(d implot.DrawCtx) {
+		x, y := d.T.PxX(ch.X), d.T.PxY(ch.FnX)
+		c.PaintLine(x, d.AreaY, x, d.AreaY+d.AreaH, color.Hex(withAlpha(stroke, 0x80)), styletokens.StrokeHair).Send()
+		if ch.BandKind != BandNone {
+			lo, hi := d.T.PxY(ch.LowerX), d.T.PxY(ch.UpperX)
+			c.PaintLine(x, lo, x, hi, color.Hex(stroke), 2).Send()
+			for _, e := range [2]float32{lo, hi} {
+				c.PaintLine(x-crosshairCapPx, e, x+crosshairCapPx, e, color.Hex(stroke), 2).Send()
+			}
+		}
+		c.PaintCircleFilled(x, y, 5, color.Hex(styletokens.NeutralBgSurface.AsHex())).Send()
+		c.PaintCircleFilled(x, y, 3.5, color.Hex(stroke)).Send()
+	})
 }
+
+// crosshairCapPx is half the width of the caps on the crosshair's bracket.
+const crosshairCapPx = 4
 
 // ReadoutLineCount is the fixed number of text rows WriteStatusLine
 // emits, so the status area keeps a constant height whether or not the
 // cursor is over the curve. A height that jumped on hover would shift the
 // layout and, in the distsummary host, re-enter the plot-width grow
 // guard. Hosts budget vertical space for the readout from this.
-const ReadoutLineCount = 5
+const ReadoutLineCount = 4
 
-// WriteStatusLine emits the verbose, plain-language cursor readout
-// immediately below the c.Plot as a fixed-height stack of weak-styled
-// rows: the description when ch.Valid, a one-line hover hint otherwise,
-// padded with blank rows to [ReadoutLineCount] so hovering on / off never
-// reflows the host. The text is produced by the pure [formatReadout] so
-// the wording is unit-testable without egui.
+// WriteStatusLine emits the plain-language readout immediately below the
+// plot as a fixed-height stack of weak-styled rows. While ch.Valid it reads
+// the curve and the band at the cursor; otherwise it says how to read the
+// two marks. The last row names the band in both cases. Padded with blank
+// rows to [ReadoutLineCount] so hovering on / off never reflows the host. The
+// text is produced by the pure [formatReadout] so the wording is
+// unit-testable without egui.
 func WriteStatusLine(ch Crosshair) {
 	lines := formatReadout(ch)
 	for _, ln := range lines {
@@ -411,75 +446,72 @@ func WriteStatusLine(ch Crosshair) {
 	}
 	// Pad to a constant height (NBSP keeps an empty row at line height).
 	for i := len(lines); i < ReadoutLineCount; i++ {
-		c.LabelAtoms(c.Atoms().BeginRichText(" ").Small().Weak().End().Keep()).Send()
+		c.LabelAtoms(c.Atoms().BeginRichText("\u00a0").Small().Weak().End().Keep()).Send()
 	}
 }
 
-// formatReadout renders ch into the verbose readout's text rows (at most
-// [ReadoutLineCount]), describing the cursor's empirical-CDF reading and
-// its simultaneous confidence interval in plain language. Pure — no egui
-// calls — so the wording is unit-testable. Returns a single hover-hint
-// row when ch is not Valid.
+// formatReadout renders ch into the readout's text rows (at most
+// [ReadoutLineCount]). Pure — no egui calls — so the wording is
+// unit-testable.
 //
-// The "nearest" clause distinguishes an observed order statistic
-// (raw-sample path) from a grid evaluation point (streaming path, where
-// it is omitted) rather than mislabelling the latter as X_(i). The band
-// line is delegated to [formatBandLines].
+// The "nearest" row is for an observed order statistic (raw-sample path). On
+// the streaming path it is omitted, and the share is an estimate read off
+// the sketch's grid.
 func formatReadout(ch Crosshair) (lines []string) {
-	if !ch.Valid {
-		return []string{"Hover over the curve to read F(x) and its confidence interval."}
-	}
 	lines = make([]string, 0, ReadoutLineCount)
-	lines = append(lines, fmt.Sprintf("Cursor at value x = %.4g.", ch.X))
-	lines = append(lines, fmt.Sprintf(
-		"Empirical CDF F_n(x) = %.3f — an estimated %.1f%% of %d observations are ≤ %.4g.",
-		ch.FnX, ch.FnX*100, ch.SampleN, ch.X))
+	if !ch.Valid {
+		lines = append(lines, "Hover the plot to read a value. The curve is the share of the values at or below x.")
+		if ch.BandKind != BandNone {
+			lines = append(lines,
+				fmt.Sprintf("Shaded: the %.6g%% confidence band. With that confidence the whole true curve lies inside it.", ch.coverage()),
+				ch.bandProvenance())
+		}
+		return
+	}
+	about := ""
+	if ch.FromGrid {
+		about = "about "
+	}
+	lines = append(lines, fmt.Sprintf("At %s: %s%s of the %s values are at or below it (F = %.3f).",
+		ch.value(ch.X), about, formatShare(ch.FnX), humanize.Comma(int64(ch.SampleN)), ch.FnX))
 	if !ch.FromGrid {
-		// Raw-sample path: NearestX is a genuine order statistic.
-		lines = append(lines, fmt.Sprintf(
-			"Nearest observation X_(%d) = %.4g.", ch.NearestIdx+1, ch.NearestX))
+		lines = append(lines, fmt.Sprintf("Nearest value in the sample: %s, number %s in order.",
+			ch.value(ch.NearestX), humanize.Comma(int64(ch.NearestIdx+1))))
 	}
-	lines = append(lines, formatBandLines(ch)...)
-	if len(lines) > ReadoutLineCount {
-		lines = lines[:ReadoutLineCount]
+	if ch.BandKind == BandNone {
+		return
 	}
+	lines = append(lines, fmt.Sprintf(
+		"With %.6g%% confidence the true share is between %s and %s, here and at every other value at once.",
+		ch.coverage(), formatShare(ch.LowerX), formatShare(ch.UpperX)), ch.bandProvenance())
 	return
 }
 
-// formatBandLines renders the two-row confidence-band description for a
-// valid crosshair, naming the band's provenance honestly: the exact
-// family + the n it was calibrated at, or the conservative DKW preview.
-// When the calibration n lags the true sample size (a capped or bucketed
-// solve, BandN < SampleN) it flags the band as conservative — the
-// staleness made visible. Coverage is rounded for display (%.6g) so the
-// label reads "95%", not the float-error "94.99999999999999%".
-func formatBandLines(ch Crosshair) (lines []string) {
-	if ch.BandKind == BandNone {
-		return []string{"No confidence band available at this point."}
+// coverage is the band's confidence in percent. Print it with %.6g, or 95
+// reads "94.99999999999999".
+func (ch Crosshair) coverage() float64 { return (1 - ch.Alpha) * 100 }
+
+// value prints a value of the x axis.
+func (ch Crosshair) value(v float64) string {
+	if ch.Format != nil {
+		return ch.Format(v)
 	}
-	cov := (1 - ch.Alpha) * 100
-	var head string
-	switch ch.BandKind {
-	case BandPreview:
-		head = fmt.Sprintf(
-			"Simultaneous %.6g%% confidence band (conservative DKW preview, n=%d):",
-			cov, ch.BandN)
-	default: // BandExact
-		if ch.BandN < ch.SampleN {
-			head = fmt.Sprintf(
-				"Simultaneous %.6g%% band (exact, %s, n=%d; sample %d, conservative):",
-				cov, ch.Method.String(), ch.BandN, ch.SampleN)
-		} else {
-			head = fmt.Sprintf(
-				"Simultaneous %.6g%% confidence band (exact, %s, n=%d):",
-				cov, ch.Method.String(), ch.BandN)
-		}
+	return formatValue(v)
+}
+
+// bandProvenance names the band drawn: its family and the sample size it was
+// calibrated at. Where that size lags the sample's (a capped or bucketed
+// solve) the band is wider than it has to be, and the row says so.
+func (ch Crosshair) bandProvenance() string {
+	n := humanize.Comma(int64(ch.BandN))
+	switch {
+	case ch.BandKind == BandPreview:
+		return "Band: DKW for n = " + n + ", instant and wider than an exact one."
+	case ch.BandN < ch.SampleN:
+		return "Band: " + ch.Method.String() + ", exact for n = " + n + "; a little wide (conservative) for the " +
+			humanize.Comma(int64(ch.SampleN)) + " values."
 	}
-	lines = append(lines, head)
-	lines = append(lines, fmt.Sprintf(
-		"true CDF F(x) ∈ [%.3f, %.3f] with %.6g%% joint coverage.",
-		ch.LowerX, ch.UpperX, cov))
-	return
+	return "Band: " + ch.Method.String() + ", exact for n = " + n + "."
 }
 
 // WriteStatusLineTerse emits the compact one-line counterpart to

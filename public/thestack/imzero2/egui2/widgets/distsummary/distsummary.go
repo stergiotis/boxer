@@ -28,9 +28,10 @@
 // engaged only when a tail is long relative to the IQR — see
 // [tailClipBounds] / [Input.TailLowerP]) so a heavy-tailed distribution's
 // body fills the plot instead of being crushed into the left edge, and
-// annotates the hidden tail below the curve. A fixed-height verbose
+// annotates the hidden tail below the curve; a checkbox brings it back into
+// view. A fixed-height verbose
 // readout below the plot describes the cursor's F(x) reading and its
-// confidence interval, and an always-visible band-state line names the
+// confidence interval, or how to read the plot, and always names the
 // band (exact family + calibration n, or the conservative DKW preview),
 // flagging it conservative when the calibration n lags the true count —
 // which also lets a live or recomputed inspector's exact band settle
@@ -52,8 +53,7 @@
 package distsummary
 
 import (
-	"strconv"
-
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -61,8 +61,8 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/boxenplot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/ecdf"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/ecdfdigest"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/jobprogress"
@@ -120,14 +120,12 @@ const ecdfPlotChromeW float32 = 18
 // budget — matches sccmap's containerGrowGuardPx.
 const ecdfPlotGrowGuardPx float32 = 24
 
-// ecdfYTickVals / ecdfYTickLabels pin the F(x) axis to quarter-point ticks.
-// egui_plot's default logarithmic grid spacer only lands marks on powers of
-// ten, so over the CDF's [0,1] range at the inspector's height it labels
-// just 0 and 1; the explicit quartile marks keep the probability axis
-// readable independent of window height. Forwarded via [c.PlotFluid.YGridMarks].
+// ecdfYTickVals / ecdfYTickLabels pin the F(x) axis to quarter-point ticks:
+// the grid lines then cross the curve at the quartiles and the median, the
+// numbers the level-1 line gives.
 var (
 	ecdfYTickVals   = []float64{0, 0.25, 0.5, 0.75, 1}
-	ecdfYTickLabels = []string{"0", "0.25", "0.5", "0.75", "1"}
+	ecdfYTickLabels = []string{"0%", "25%", "50%", "75%", "100%"}
 )
 
 // bandWarmRepaintIntervalSecs keeps frames flowing while the confidence
@@ -172,6 +170,18 @@ const (
 // distribution renders full-range. Tunable via [Input.TailTriggerIQR].
 const defaultTailTriggerIQR = 3.0
 
+// tailLadder is the share the default cutoff may hide of a long side, tried
+// in turn until the body is readable: where more than 0.1% of the values are
+// far out (a latency with a few percent of slow calls) the first cutoff lies
+// among them, and the body is still a vertical line at the edge of the plot.
+// The note below the plot gives what is hidden, and Whole range brings it
+// back. A caller's own cutoff is kept as it is.
+var tailLadder = [...]float64{defaultTailLowerP, 0.01, 0.025, 0.05}
+
+// tailBodyMinShare is the share of the plot's width the middle half of the
+// values has to take for the body to count as readable.
+const tailBodyMinShare = 1.0 / 25
+
 // defaultExactBandBucketRatio is the geometric step [bucketExactN] rounds
 // the exact-band n down to so a drifting sample size reuses a cached
 // solve instead of restarting it every frame. 1.25 caps the resulting
@@ -181,12 +191,11 @@ const defaultTailTriggerIQR = 3.0
 const defaultExactBandBucketRatio = 1.25
 
 // ecdfStatusBudget is the vertical room (points) the ECDF tab's status
-// area needs below the plot in the first-open window envelope: the
-// Reset-zoom button, the optional hidden-tail note, the band-state /
-// controls row, and the fixed-height verbose cursor readout
+// area needs below the plot in the first-open window envelope: the row of
+// controls, the optional hidden-tail note, and the fixed-height readout
 // ([ecdf.ReadoutLineCount] rows). Sized generously so the readout is
 // visible without an immediate resize; the window stays resizable.
-const ecdfStatusBudget float32 = 140
+const ecdfStatusBudget float32 = 130
 
 // FormatFunc converts one of the summary's float values into a display
 // string for the level-1 label. The default ([humanizeValue]) prints
@@ -267,8 +276,10 @@ type Input struct {
 	ExactBandMaxN int
 	// NoTailClip disables the ECDF x-view's adaptive per-side tail cutoff
 	// (see [tailClipBounds]); by default a side is clipped to TailLowerP /
-	// TailUpperP when its tail is long relative to the IQR. TailLowerP and
-	// TailUpperP both zero → p0.1 / p99.9; TailTriggerIQR zero → 3×IQR,
+	// TailUpperP when its tail is long relative to the IQR, and the reader can
+	// ask for the whole range. TailLowerP and TailUpperP both zero → p0.1 /
+	// p99.9, tightened up to p5 / p95 while the body is too narrow to read
+	// ([tailLadder]); TailTriggerIQR zero → 3×IQR,
 	// negative clips whenever the cutoff quantile lies inside the support.
 	// The cutoff only bounds the view; the band's calibration always uses
 	// the true count.
@@ -281,6 +292,9 @@ type Input struct {
 	// instead of restarting it every frame. Zero → [defaultExactBandBucketRatio];
 	// 1 disables bucketing.
 	ExactBandBucketRatio float64
+	// defaultTail records in [Input.resolved] that the caller left the cutoff
+	// quantiles alone, so that [tailLadder] applies.
+	defaultTail bool
 	// Provenance, when non-zero, renders the standard [inspector.ProvenanceChip]
 	// in the inspector window so operators see which subject / source app
 	// produced the distribution.
@@ -313,6 +327,9 @@ type State struct {
 	// guard in renderEcdfBody (see [ecdfPlotGrowGuardPx]) can damp the host
 	// Window's auto-grow loop. 0 until the first ECDF frame; reset on close.
 	lastEcdfPlotW float32
+	// wholeRange turns the ECDF tab's tail cutoff off. The reader's choice,
+	// kept until they change it.
+	wholeRange bool
 	// ecdfResetReq is a one-frame latch set by the ECDF tab's "Reset zoom"
 	// button and consumed by the plot block (FitNext). Cleared on close.
 	ecdfResetReq bool
@@ -384,6 +401,7 @@ func (in Input) resolved() Input {
 	}
 	if in.TailLowerP == 0 && in.TailUpperP == 0 {
 		in.TailLowerP, in.TailUpperP = defaultTailLowerP, defaultTailUpperP
+		in.defaultTail = true
 	}
 	if in.TailUpperP < in.TailLowerP {
 		in.TailLowerP, in.TailUpperP = in.TailUpperP, in.TailLowerP
@@ -433,7 +451,9 @@ func (in Input) render() (res Result) {
 	// right edge in both modes: the toggle is the last item emitted, so the
 	// captured row's max-x is the toggle's right edge either way.
 	emitAnchor := func() {
-		c.LabelAtoms(labelAtoms).Send()
+		for range c.HoverText(summarySentence(summary, in.Format, in.Unit)).KeepIter() {
+			c.LabelAtoms(labelAtoms).Send()
+		}
 		inspector.AnchorToggle(in.Ids.PrepareStr("toggle"), &state.pinned)
 		tether.CaptureToggle()
 	}
@@ -532,7 +552,11 @@ func (in Input) renderBoxenplotBody() {
 	if pad > 0 {
 		c.AddSpace(pad)
 	}
-	bin := boxenplot.Input{Style: in.Boxen, Argument: 0.0, Levels: levels, Extremes: in.Extremes, Name: in.Title}
+	bin := boxenplot.Input{Style: in.Boxen, Argument: 0.0, Levels: levels, Extremes: in.Extremes, Name: in.Title,
+		N: in.Digest.Count(), Format: in.Format}
+	if bin.Hue == (color.Color{}) && bin.Palette == 0 {
+		bin.Hue = color.Hex(styletokens.AccentDefault.AsHex()) // the colour of the ECDF tab's band
+	}
 	var ch boxenplot.Crosshair
 	for range c.Horizontal().KeepIter() {
 		if lead > 0 {
@@ -542,8 +566,7 @@ func (in Input) renderBoxenplotBody() {
 		pl.SetupAxes("", "value",
 			implot.AxisFlagsNoGrid|implot.AxisFlagsNoTickLabels,
 			implot.AxisFlagsNone)
-		pl.NoInputs()
-		pl.NoLegend()
+		pl.NoInputs().NoMouseText().NoLegend()
 		pl.IncludeX(-0.6)
 		pl.IncludeX(0.6)
 		// The boxenplot's argument axis is hidden, so any single x
@@ -622,9 +645,12 @@ func (in Input) renderEcdfBody() (rendered bool) {
 	// resolution lands where it is visible — a full-range uniform grid wastes
 	// most of its points in a flat tail. The cutoff bounds only the view; the
 	// band's calibration still uses the true count n, not this window.
-	clipLo, clipHi, clippedLo, clippedHi := tailClipBounds(
-		digest, in.TailLowerP, in.TailUpperP, in.TailTriggerIQR, !in.NoTailClip)
-	xs, fn := ecdfdigest.BuildDigestGridRange(digest, in.GridN, clipLo, clipHi)
+	clipLo, clipHi, clippedLo, clippedHi := in.tailWindow()
+	clippable := clippedLo || clippedHi
+	if state.wholeRange {
+		clipLo, clipHi, clippedLo, clippedHi = xmin, xmax, false, false
+	}
+	xs, fn := buildEcdfGrid(digest, in.GridN, clipLo, clipHi)
 
 	// The exact band's critical value is computed at a capped n so the
 	// opt-in solve stays tractable + cancellable on large samples; the DKW
@@ -716,17 +742,17 @@ func (in Input) renderEcdfBody() (rendered bool) {
 		// label culling); the fixed 0/¼/½/¾/1 marks stay on y, and the
 		// viewport constraints replace ClampX/ClampY.
 		pl := implot.Begin(in.Ids, "##ecdf-plot", plotW, in.PopupHeight)
-		pl.SetupAxes("value", "F(x)", implot.AxisFlagsNone, implot.AxisFlagsNone)
+		pl.SetupAxes("value", "at or below", implot.AxisFlagsNone, implot.AxisFlagsNone)
 		pl.SetupAxisTicks(implot.AxisY1, ecdfYTickVals, ecdfYTickLabels)
 		pl.SetupAxisLimitsConstraints(implot.AxisX1, clipLo, clipHi)
 		pl.SetupAxisLimitsConstraints(implot.AxisY1, 0, 1)
 		pl.IncludeY(0)
 		pl.IncludeY(1)
-		pl.NoLegend()
+		pl.NoLegend().NoMouseText()
 		if resetZoom {
 			pl.FitNext()
 		}
-		ein := ecdf.Input{Style: in.Ecdf, Xs: xs, FnAt: fn}
+		ein := ecdf.Input{Style: in.Ecdf, Xs: xs, FnAt: fn, Format: in.Format}
 		switch {
 		case exactReady:
 			ein.N, ein.Band = nExact, ecdf.BandExact
@@ -748,15 +774,32 @@ func (in Input) renderEcdfBody() (rendered bool) {
 			c.AddSpace(pad)
 		}
 	}
-	// Reset-zoom affordance below the curve — re-fits after the reader zooms
-	// into tail detail. egui_plot's double-click reset also works but is
-	// undiscoverable; this latches ecdfResetReq, consumed on the next frame.
+	// Controls of the picture, in one row: the fit after a zoom into detail,
+	// the tail the view leaves out, and the narrower band.
 	for range c.Horizontal().KeepIter() {
 		if c.Button(in.Ids.PrepareStr("ecdf-reset"),
 			c.Atoms().Text("Reset zoom").Keep()).
-			Small().
+			Small().HoverText("Fit the view again. A double-click on the plot does the same.").
 			SendResp().HasPrimaryClicked() {
 			state.ecdfResetReq = true
+		}
+		if clippable {
+			c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
+			for range c.HoverText("Show the long tail the view leaves out. The middle of the values then takes a small part of the plot.").KeepIter() {
+				if c.Checkbox(in.Ids.PrepareStr("ecdf-whole"), state.wholeRange, "Whole range").
+					SendRespVal(&state.wholeRange).HasChanged() {
+					state.ecdfResetReq = true
+				}
+			}
+		}
+		if !exactReady && !warming {
+			c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
+			if c.Button(in.Ids.PrepareStr("band-compute"), c.Atoms().Text("Compute exact band").Keep()).
+				Small().HoverText("Replace the quick DKW band with a narrower one (" + in.Ecdf.Resolved().Method.String() +
+				"). It is computed in the background and can be cancelled.").
+				SendResp().HasPrimaryClicked() {
+				state.exactRequested = true
+			}
 		}
 	}
 	if pad > 0 {
@@ -764,20 +807,19 @@ func (in Input) renderEcdfBody() (rendered bool) {
 	}
 	// Hidden-tail annotation: always visible when a side was clipped, so the
 	// trim is honest about which tail (and how much mass) it dropped.
-	if note := formatTailClipNote(digest, clipLo, clipHi, clippedLo, clippedHi, in.Format); note != "" {
+	note := formatTailClipNote(digest, clipLo, clipHi, clippedLo, clippedHi, in.Format)
+	if clippable && state.wholeRange {
+		note = "Showing all values, " + in.Format(xmin) + " to " + in.Format(xmax) + "." // the row stays
+	}
+	if note != "" {
 		c.LabelAtoms(c.Atoms().BeginRichText(note).Small().Weak().End().Keep()).Send()
 	}
-	// Band-state row / controls: always visible per state, independent of
-	// hover, so staleness (calibration n vs sample n) is readable without
-	// pointing at the curve.
-	switch {
-	case exactReady:
-		c.LabelAtoms(c.Atoms().BeginRichText(
-			formatBandStateLine(in.Ecdf.Resolved().Method, nExact, n)).Small().Weak().End().Keep()).Send()
-	case warming:
+	// Which band is drawn is the readout's last row, hovered or not; here only
+	// what a solve on its way has to say.
+	if warming {
 		switch job.State {
 		case ecdf.BandJobError:
-			c.Label("exact band unavailable: " + job.Note).Send()
+			c.Label("The exact band is not available: " + job.Note).Send()
 		case ecdf.BandJobRunning:
 			// The inline progress widget renders a Cancel button; a click
 			// aborts the exact solve and drops back to the DKW preview band +
@@ -787,7 +829,7 @@ func (in Input) renderEcdfBody() (rendered bool) {
 			if jobprogress.Render(jobprogress.Input{
 				Ids:      in.Ids,
 				ScopeKey: "band",
-				Title:    "computing exact band (" + in.Ecdf.Resolved().Method.String() + ", n=" + strconv.Itoa(nExact) + ")",
+				Title:    "computing exact band (" + in.Ecdf.Resolved().Method.String() + ", n = " + humanize.Comma(int64(nExact)) + ")",
 				Fraction: job.Fraction,
 				EtaMs:    job.EtaMs,
 				Cancel:   true,
@@ -796,23 +838,10 @@ func (in Input) renderEcdfBody() (rendered bool) {
 				state.exactRequested = false
 			}
 		}
-	default: // DKW preview shown — offer to upgrade to the exact band
-		for range c.Horizontal().KeepIter() {
-			c.LabelAtoms(
-				c.Atoms().BeginRichText("conservative DKW preview band").Small().Weak().End().Keep(),
-			).Send()
-			c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
-			if c.Button(in.Ids.PrepareStr("band-compute"), c.Atoms().Text("Compute exact band").Keep()).
-				Small().
-				SendResp().
-				HasPrimaryClicked() {
-				state.exactRequested = true
-			}
-		}
 	}
-	// Verbose cursor readout: fixed-height stack below the controls,
-	// describing F(x) and the confidence interval at the hover (a hover hint
-	// when the cursor is off the curve). See [ecdf.WriteStatusLine].
+	// Fixed-height readout below the controls: the curve and the band at the
+	// hover, or how to read the two when nothing is hovered, and which band is
+	// drawn. See [ecdf.WriteStatusLine].
 	ecdf.WriteStatusLine(ch)
 	rendered = true
 	return

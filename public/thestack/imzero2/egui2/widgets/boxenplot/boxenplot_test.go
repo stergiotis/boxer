@@ -3,11 +3,14 @@ package boxenplot
 import (
 	"math"
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,7 +137,6 @@ func TestResolvedFillsZeroFields(t *testing.T) {
 	assert.Equal(t, uint8(0x40), other.FillAlpha)
 	assert.Equal(t, 0.25, other.SnapWindow)
 	assert.Equal(t, def.Palette, other.Palette, "an unset field still takes the default")
-	assert.Equal(t, "", Style{NoLegend: true}.Resolved().suffixedName("-out"))
 }
 
 // TestSnapWindowClampsNonPositive: a zero or negative snap window
@@ -283,53 +285,93 @@ func TestMonotonicNestingInRenderedSpread(t *testing.T) {
 }
 
 // TestFormatStatusLineTerse pins the compact single line: "" when
-// invalid, and the dense notation (name, anchor, quantile range) inside
-// a box when valid.
+// invalid, and the box's reading when valid.
 func TestFormatStatusLineTerse(t *testing.T) {
-	assert.Equal(t, "", formatStatusLine(Crosshair{Valid: false}))
-	s := formatStatusLine(Crosshair{
-		Valid: true, Name: "lat", Argument: 1, PlotY: 15, TotalN: 100, Median: 15,
-		Depth: 2, DepthLowerQ: 0.25, DepthUpperQ: 0.75,
-		DepthLow: 10, DepthHigh: 20, DepthTailCount: 5,
-	})
-	assert.Contains(t, s, "lat")
-	assert.Contains(t, s, "n=100, median=15")
-	assert.Contains(t, s, "quantiles [25%, 75%] = [10, 20]")
-	assert.NotContains(t, s, "\n") // one line
+	assert.Equal(t, "", Crosshair{Valid: false}.Sentence())
+	assert.Equal(t, "lat: the middle 50% of about 100 values lie between 10 and 20. About 25 lie beyond each end. Median 15.",
+		Crosshair{
+			Valid: true, Name: "lat", Argument: 1, PlotY: 15, TotalN: 100, Median: 15,
+			Depth: 2, DepthLowerQ: 0.25, DepthUpperQ: 0.75,
+			DepthLow: 10, DepthHigh: 20, DepthTailCount: 25,
+		}.Sentence())
 }
 
-// TestFormatVerboseInsideBox: the explaining readout names the hovered
-// box's quantile edges, value range, central fraction, and per-tail count.
+// The explaining readout reads the hovered box, with the caller's count
+// and value format where they are given.
 func TestFormatVerboseInsideBox(t *testing.T) {
-	joined := strings.Join(formatVerbose(Crosshair{
-		Valid: true, Name: "lat", PlotY: 15, TotalN: 100, Median: 15,
-		Depth: 2, DepthLowerQ: 0.25, DepthUpperQ: 0.75,
-		DepthLow: 10, DepthHigh: 20, DepthTailCount: 5,
-	}), "\n")
-	assert.Contains(t, joined, `Cursor at value y = 15 in "lat"`)
-	assert.Contains(t, joined, "n=100, median=15")
-	assert.Contains(t, joined, "[25%, 75%] quantiles")
-	assert.Contains(t, joined, "value range [10, 20]")
-	assert.Contains(t, joined, "central 50%")
-	assert.Contains(t, joined, "≈5 observations")
+	ch := Crosshair{
+		Valid: true, Name: "lat", PlotY: 15, TotalN: 12345, TotalNKnown: true, Median: 15,
+		Depth: 5, DepthLowerQ: 0.03125, DepthUpperQ: 0.96875,
+		DepthLow: 10, DepthHigh: 20000, DepthTailCount: 385,
+	}
+	assert.Equal(t, []string{
+		"lat: the middle 93.75% of the 12,345 values lie between 10 and 20,000.",
+		"About 385 lie beyond each end. Median 15.",
+	}, formatVerbose(ch))
+	ch.Format = func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) + " ms" }
+	assert.Contains(t, formatVerbose(ch)[0], "between 10 ms and 20000 ms")
 }
 
-// TestFormatVerboseOutsideBox: above the deepest ring, the readout names
-// the deepest percentile, the deepest box bounds, and the tail count.
+// Past the last box the readout names the tail and its share, on the side
+// the cursor is on.
 func TestFormatVerboseOutsideBox(t *testing.T) {
-	joined := strings.Join(formatVerbose(Crosshair{
+	ch := Crosshair{
 		Valid: true, Name: "lat", PlotY: 40, TotalN: 100, Median: 15,
-		Depth: 0, MaxDepth: 3, MaxDepthLow: 5, MaxDepthHigh: 30, MaxDepthTailCount: 2,
-	}), "\n")
-	assert.Contains(t, joined, "Above the 87.5th percentile")
-	assert.Contains(t, joined, "deepest drawn box [5, 30]")
-	assert.Contains(t, joined, "About 2 observations")
+		Depth: 0, MaxDepth: 3, MaxDepthLow: 5, MaxDepthHigh: 30, MaxDepthTailCount: 12,
+	}
+	assert.Equal(t, []string{
+		"lat at 40: above the last box, so among the largest 12.5% of about 100 values.",
+		"About 12 lie beyond each end of the last box (5 to 30). Median 15.",
+	}, formatVerbose(ch))
+	ch.PlotY = 1
+	assert.Contains(t, formatVerbose(ch)[0], "below the last box, so among the smallest 12.5%")
 }
 
-// TestFormatVerboseHoverHint: invalid crosshair yields a single hint row.
-func TestFormatVerboseHoverHint(t *testing.T) {
-	lines := formatVerbose(Crosshair{Valid: false})
-	require.Len(t, lines, 1)
-	assert.Contains(t, lines[0], "Hover a distribution")
-	assert.LessOrEqual(t, len(lines), VerboseReadoutLineCount)
+// Before anything is hovered the readout explains the marks, in as many rows
+// as it takes when something is.
+func TestFormatVerboseExplainsTheMarks(t *testing.T) {
+	joined := strings.Join(formatVerbose(Crosshair{Valid: false}), "\n")
+	assert.Contains(t, joined, "middle half")
+	assert.Contains(t, joined, "median")
+	assert.Contains(t, joined, "Hover a box")
+	assert.Len(t, formatVerbose(Crosshair{Valid: false}), VerboseReadoutLineCount)
+}
+
+// Each depth's share is told apart from the next one's and from everything.
+func TestFormatPercentTellsDepthsApart(t *testing.T) {
+	seen := map[string]bool{"100%": true}
+	for d := 2; d <= int(letterval.MaxDepth); d++ {
+		s := formatPercent(1 - 2*math.Ldexp(1, -d))
+		assert.False(t, seen[s], "depth %d prints %s again", d, s)
+		seen[s] = true
+	}
+	assert.Equal(t, "50%", formatPercent(0.5))
+	assert.Equal(t, "87.5%", formatPercent(0.875))
+}
+
+// A hue fades towards the ground with depth, so the middle half stands out
+// and the tails recede.
+func TestHueFadesWithDepth(t *testing.T) {
+	hue := styletokens.QualitativeCycle(1).AsHex()
+	st := Style{Hue: color.Hex(hue)}.Resolved()
+	bg := styletokens.NeutralBgSurface.AsHex()
+	dist := func(a, b uint32) (d float64) {
+		for shift := 8; shift <= 24; shift += 8 {
+			d += math.Abs(float64((a>>shift)&0xFF) - float64((b>>shift)&0xFF))
+		}
+		return
+	}
+	prev := dist(hue, bg)
+	for d := uint8(2); d <= 9; d++ {
+		cur := dist(st.fillForDepth(d, 9), bg)
+		assert.Less(t, cur, prev, "depth %d", d)
+		assert.Equal(t, uint32(0xFF), st.fillForDepth(d, 9)&0xFF, "a box covers the ones behind it")
+		prev = cur
+	}
+	assert.Positive(t, prev, "the outermost box is still told from the ground")
+}
+
+// A value inside the last box is not an outlier, and is not drawn as one.
+func TestValuesBeyond(t *testing.T) {
+	assert.Equal(t, []float64{1, 9}, valuesBeyond([]float64{1, 2, 5, 8, 9}, 2, 8))
 }

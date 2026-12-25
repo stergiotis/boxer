@@ -2,6 +2,7 @@ package ecdf
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -243,17 +244,33 @@ func TestAtReturnsInvalidWhenSortedEmpty(t *testing.T) {
 	assert.Equal(t, 0.05, ch.Alpha)
 }
 
-// TestFormatReadoutHoverHint: an invalid crosshair yields exactly one
-// hint row (so the host can rely on a stable, non-empty readout).
-func TestFormatReadoutHoverHint(t *testing.T) {
-	lines := formatReadout(Crosshair{Valid: false})
-	require.Len(t, lines, 1)
-	assert.Contains(t, lines[0], "Hover over the curve")
+// Before anything is hovered the readout says how to read the two marks,
+// and names the band without needing a hover.
+func TestFormatReadoutExplainsTheMarks(t *testing.T) {
+	assert.Equal(t, []string{"Hover the plot to read a value. The curve is the share of the values at or below x."},
+		formatReadout(Crosshair{}), "no band drawn, none explained")
+	lines := formatReadout(Crosshair{Alpha: 0.05, BandKind: BandExact,
+		Method: ecdfbands.BandMethodBerkJones, BandN: 80, SampleN: 80})
+	assert.Equal(t, []string{
+		"Hover the plot to read a value. The curve is the share of the values at or below x.",
+		"Shaded: the 95% confidence band. With that confidence the whole true curve lies inside it.",
+		"Band: Berk-Jones, exact for n = 80.",
+	}, lines)
 }
 
-// TestFormatReadoutExactRawSample exercises the raw-sample exact path:
-// the reading, a genuine order-statistic "nearest", and an exact band
-// line naming the family and calibration n with no staleness flag.
+// The band is named on an unhovered plot too, so At fills it in.
+func TestAtNamesTheBandUnhovered(t *testing.T) {
+	ch := At(implot.NewDetached(), Input{Sorted: []float64{1, 2, 3}, Band: BandExact})
+	assert.False(t, ch.Valid)
+	assert.Equal(t, BandExact, ch.BandKind)
+	assert.Equal(t, 3, ch.BandN)
+	ch = At(implot.NewDetached(), Input{Xs: []float64{1, 2}, FnAt: []float64{0, 1}, N: 9, Band: BandPreview})
+	assert.Equal(t, BandPreview, ch.BandKind)
+	assert.Equal(t, ecdfbands.BandMethodDKW, ch.Method)
+}
+
+// TestFormatReadoutExactRawSample exercises the raw-sample exact path: the
+// reading, the nearest value of the sample, and the band at the cursor.
 func TestFormatReadoutExactRawSample(t *testing.T) {
 	ch := Crosshair{
 		Valid: true, X: 1240, FnX: 0.973,
@@ -264,60 +281,50 @@ func TestFormatReadoutExactRawSample(t *testing.T) {
 		BandN: 1832, SampleN: 1832, FromGrid: false,
 	}
 	lines := formatReadout(ch)
-	joined := strings.Join(lines, "\n")
-	assert.Contains(t, joined, "Cursor at value x = 1240")
-	assert.Contains(t, joined, "Empirical CDF F_n(x) = 0.973")
-	assert.Contains(t, joined, "97.3%")
-	assert.Contains(t, joined, "1832 observations")
-	// Raw-sample path: the nearest is a true order statistic X_(rank).
-	assert.Contains(t, joined, "Nearest observation X_(1781) = 1210")
-	assert.Contains(t, joined, "exact, Berk-Jones, n=1832")
-	assert.Contains(t, joined, "F(x) ∈ [0.961, 0.982]")
-	// Coverage label must read cleanly, never the float-error form.
-	assert.Contains(t, joined, "95%")
-	assert.NotContains(t, joined, "94.99")
-	// No staleness flag when BandN == SampleN.
-	assert.NotContains(t, joined, "conservative")
+	assert.Equal(t, []string{
+		"At 1,240: 97.3% of the 1,832 values are at or below it (F = 0.973).",
+		"Nearest value in the sample: 1,210, number 1,781 in order.",
+		"With 95% confidence the true share is between 96.1% and 98.2%, here and at every other value at once.",
+		"Band: Berk-Jones, exact for n = 1,832.",
+	}, lines)
 	assert.LessOrEqual(t, len(lines), ReadoutLineCount)
+	ch.Format = func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) + " ms" }
+	assert.Contains(t, formatReadout(ch)[0], "At 1240 ms:")
 }
 
-// TestFormatReadoutGridPreview exercises the streaming preview path: no
-// order-statistic "nearest" line (a grid point is not an X_(i)), and the
-// band names the conservative DKW preview rather than an exact family.
+// On the streaming path the share is an estimate, a grid point is not a value
+// of the sample, and the preview band is named as one.
 func TestFormatReadoutGridPreview(t *testing.T) {
-	ch := Crosshair{
+	assert.Equal(t, []string{
+		"At 50: about 50.0% of the 2,000 values are at or below it (F = 0.500).",
+		"With 95% confidence the true share is between 42.0% and 58.0%, here and at every other value at once.",
+		"Band: DKW for n = 2,000, instant and wider than an exact one.",
+	}, formatReadout(Crosshair{
 		Valid: true, X: 50, FnX: 0.5,
 		LowerX: 0.42, UpperX: 0.58,
 		NearestX: 49, NearestIdx: 7,
 		Alpha:    0.05,
 		BandKind: BandPreview, Method: ecdfbands.BandMethodDKW,
 		BandN: 2000, SampleN: 2000, FromGrid: true,
-	}
-	joined := strings.Join(formatReadout(ch), "\n")
-	assert.NotContains(t, joined, "Nearest observation X_(")
-	assert.Contains(t, joined, "DKW preview")
-	assert.Contains(t, joined, "F(x) ∈ [0.420, 0.580]")
+	}))
 }
 
-// TestFormatReadoutStaleExact: when the calibration n lags the true
-// sample size (capped / bucketed solve) the band line flags it
-// conservative and reports both sizes — the staleness made visible.
+// When the calibration n lags the sample size (a capped or bucketed solve)
+// the band is conservative, and the readout gives both sizes.
 func TestFormatReadoutStaleExact(t *testing.T) {
-	ch := Crosshair{
+	joined := strings.Join(formatReadout(Crosshair{
 		Valid: true, X: 3, FnX: 0.8,
 		LowerX: 0.7, UpperX: 0.9,
 		Alpha:    0.05,
 		BandKind: BandExact, Method: ecdfbands.BandMethodBerkJones,
 		BandN: 413, SampleN: 505, FromGrid: true,
-	}
-	joined := strings.Join(formatReadout(ch), "\n")
-	assert.Contains(t, joined, "n=413")
-	assert.Contains(t, joined, "sample 505")
+	}), "\n")
+	assert.Contains(t, joined, "n = 413")
+	assert.Contains(t, joined, "505 values")
 	assert.Contains(t, joined, "conservative")
 }
 
-// TestFormatReadoutCoverageVariesWithAlpha pins the coverage label to the
-// renderer's alpha (90% / 99%) without float noise.
+// The coverage follows alpha, without float noise.
 func TestFormatReadoutCoverageVariesWithAlpha(t *testing.T) {
 	mk := func(alpha float64) string {
 		return strings.Join(formatReadout(Crosshair{
@@ -325,9 +332,28 @@ func TestFormatReadoutCoverageVariesWithAlpha(t *testing.T) {
 			BandKind: BandExact, Method: ecdfbands.BandMethodBerkJones, BandN: 100, SampleN: 100,
 		}), "\n")
 	}
-	assert.Contains(t, mk(0.10), "90%")
-	assert.Contains(t, mk(0.01), "99%")
-	assert.NotContains(t, mk(0.01), "99.0000")
+	assert.Contains(t, mk(0.10), "With 90% confidence")
+	assert.Contains(t, mk(0.05), "With 95% confidence")
+	assert.Contains(t, mk(0.01), "With 99% confidence")
+}
+
+// 0% and 100% are said of none and of all, never of nearly.
+func TestFormatShareKeepsTheEndsApart(t *testing.T) {
+	for p, want := range map[float64]string{
+		0: "0%", 1: "100%", 0.5: "50.0%", 0.9996: "99.960%", 0.0042: "0.42%",
+		1e-7: "under 0.001%", 1 - 1e-7: "over 99.999%", 0.99995: "99.995%",
+	} {
+		assert.Equal(t, want, formatShare(p), "%v", p)
+	}
+}
+
+func TestFormatValue(t *testing.T) {
+	for v, want := range map[float64]string{
+		0: "0", 12.3456: "12.35", 999.96: "1000", 1234.5: "1,235", -60123: "-60,123",
+		2e9: "2,000,000,000", 0.000123456: "0.0001235", 1.5e-7: "1.5e-07", 4: "4",
+	} {
+		assert.Equal(t, want, formatValue(v), "%v", v)
+	}
 }
 
 // TestFormatStatusLineTerse exercises the compact one-line variant:

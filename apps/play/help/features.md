@@ -1235,10 +1235,20 @@ there. By exact name:
 One row that breaks the grid rules rejects the whole result, naming the row.
 The views are **ECDF**, **Shift** (when two or more series share one `ps`
 grid), **Boxen**, and **Histogram** (when every series carries the histogram
-columns, which the macro does not emit). The pane draws 32 series and
-confidence bands on up to three, then only on the selected one. Clicking a
-series chip writes `selection`, whose row is the series, and the selection is
-the baseline the shift function compares against. A Table click selects it too.
+columns, which the macro does not emit). The line beside the view buttons says
+how the view is read, and the line under the plot reads it at the pointer.
+The pane draws 32 series and confidence bands on up to three, then only on the
+selected one (on Shift, on the one whose chip is hovered).
+
+The series chips are the legend. Hovering one brings its curve forward, and
+clicking it writes `selection`, whose row is the series; so does a click on a
+curve or a column. The selection is the baseline the shift function compares
+against. A Table click selects it too. When all labels start with the same
+column name, the chips leave it out and the value axis has it.
+
+Where a few far values would squeeze everything else to the edge, the view
+opens on the body of the distributions and says that the far tails are outside
+it. A double-click on the plot shows all values.
 
 A shaded band holds the whole true curve with 95 % probability, for one series
 on ECDF and for one comparison on Shift; it is not a joint statement over all

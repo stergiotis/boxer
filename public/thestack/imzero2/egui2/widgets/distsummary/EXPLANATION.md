@@ -96,8 +96,9 @@ that ADR's shared-source-of-truth rule (see
 - Level 1 (`computeFiveNumberSummary`) reads `Count` / `Min` / `Max`
   / `Quantiles([0.25, 0.5, 0.75])` once per frame.
 - ECDF tab (`renderEcdfBody`) calls
-  `ecdfdigest.BuildDigestGrid(digest, gridN)` — `gridN`=128 by
-  default — to build the `(xs, fnAt)` grid, then draws the band under
+  `buildEcdfGrid` to build the `(xs, fnAt)` grid — `gridN`=128 points
+  uniform over the view, and as many of the digest's own quantiles, so
+  that the curve is followed where it rises — then draws the band under
   a **progressive-quality** scheme, because the exact simultaneous
   band is an O(n²) Moscovich-Nadler inversion that runs into minutes
   past a few thousand points and so must never block the render
@@ -261,10 +262,11 @@ What the widget deliberately does **not** do:
   boxenplot read from the same caller-owned digest. `State` holds
   the open flag, the tab and the exact-band request — no statistical
   state.
-- **No re-styled boxenplot or ECDF.** Both renderers' defaults
-  (Batlow palette + Auto outlier mode for boxenplot; Berk-Jones +
-  α=0.05 + AccentDefault soft fill for ECDF) propagate unchanged.
-  Override via `Input.Boxen` / `Input.Ecdf`.
+- **No re-styled ECDF, one colour for the boxenplot.** The painters'
+  defaults (Auto outlier mode for boxenplot; Berk-Jones + α=0.05 +
+  AccentDefault soft fill for ECDF) propagate unchanged, except that a
+  boxenplot without a palette or hue of its own takes the accent as its
+  hue. Override via `Input.Boxen` / `Input.Ecdf`.
 - **No grid-resolution magic.** ECDF's grid resolution defaults to
   `defaultEcdfGridN` (128); override via `Input.GridN`. Values below
   2 are clamped back to the default so a typo at the call site
@@ -299,7 +301,7 @@ cost. Allocations inside `Render` are bounded by:
 - Level 1: one `Quantiles` call (single buffer flush), one label
   string build.
 - ECDF tab (when active): one `gridN`-sized `(xs, fnAt)` allocation
-  from `ecdfdigest.BuildDigestGrid`; subsequent `ecdfbands` work
+  from `buildEcdfGrid`; subsequent `ecdfbands` work
   is cached per `(n, α, method)`.
 - Boxenplot tab (when active): one LV ladder slice (~7 levels
   typical) from `letterval.RecommendedLevels`.

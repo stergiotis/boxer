@@ -42,8 +42,10 @@ GROUP BY arm
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":2500}
 {"do":"capture","text":"08_distribution","settleMs":600}
+{"do":"wait","role":"label","valueContains":"the middle half between","comment":"the line under the plot gives the selected series until the plot is hovered"}
 {"do":"click","contains":"A baseline","role":"button","comment":"pin the baseline by name, not by row order: the series chip, not the plot's hit regions of the same name"}
 {"do":"click","name":"Shift"}
+{"do":"wait","role":"label","valueContains":"Mean distance from A baseline's quantiles"}
 {"do":"capture","text":"08_distribution_shift","settleMs":600}
 {"do":"click","name":"Boxen"}
 {"do":"capture","text":"08_distribution_boxen","settleMs":600}

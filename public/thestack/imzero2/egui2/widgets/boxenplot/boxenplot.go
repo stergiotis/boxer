@@ -3,8 +3,8 @@
 //
 //   - boxer/public/analytics/stats/letterval — LV math + oracle
 //   - boxer/public/analytics/stats/tdigest   — streaming quantile source
-//   - the implot port's Boxes / Scatter / Text items — rendering
-//     (ADR-0149 SD7; formerly the egui_plot bridge's plotBoxes)
+//   - the implot port's Boxes / Scatter / Custom items — rendering
+//     (ADR-0149 SD7)
 //
 // The helper takes no widget ids and holds no state: [Paint] declares one
 // nested letter-value box series plus optional outlier scatter / text
@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -36,13 +37,13 @@ const (
 	OutlierModeAuto OutlierModeE = iota
 	// OutlierModeNone draws nothing beyond the deepest box.
 	OutlierModeNone
-	// OutlierModePoints draws each value in the extremes slice as a
-	// scatter point at (argument, value). Caller must supply the
-	// extremes (e.g. K-smallest and K-largest tracked alongside the
-	// digest).
+	// OutlierModePoints draws each value in the extremes slice that lies
+	// beyond the deepest box as a point at (argument, value). Caller must
+	// supply the extremes (e.g. K-smallest and K-largest tracked alongside
+	// the digest).
 	OutlierModePoints
-	// OutlierModeCount draws a "+N" annotation at the lower and upper
-	// edges of the deepest box, where N is the per-tail expected count.
+	// OutlierModeCount draws a "+N" annotation below and above the deepest
+	// box, where N is the per-tail expected count.
 	OutlierModeCount
 )
 
@@ -69,13 +70,23 @@ type Style struct {
 	// "deep=light, shallow=dark" reads consistently across presets.
 	PaletteTStart float32
 	PaletteTEnd   float32
-	// FillAlpha is the alpha applied to every per-depth fill. 0 → 0xC0, or
-	// 0xFF under AccessibilityHighContrast.
+	// Hue, when set, takes the place of the palette: every box is this one
+	// colour, faded towards the plot's ground with depth. The column then has
+	// one colour, which can be the one its distribution has elsewhere (a
+	// legend, a chip, another view), and the rare tails recede in every theme.
+	Hue color.Color
+	// FillAlpha is the alpha applied to every per-depth fill. 0 → 0xFF: a box
+	// covers the deeper ones behind it, and a translucent one mixes their
+	// colours into its own.
 	FillAlpha uint8
-	// Stroke and StrokeWidth are the box outline. Zero → NeutralBorderDefault
-	// at 1.0 px.
+	// Stroke and StrokeWidth are the box outline. Zero → the Hue where there
+	// is one, NeutralBorderDefault otherwise, at 1.0 px.
 	Stroke      color.Color
 	StrokeWidth float32
+	// MedianStroke and MedianStrokeWidth draw the median across the innermost
+	// box. Zero → NeutralTextExtreme at 2 px.
+	MedianStroke      color.Color
+	MedianStrokeWidth float32
 	// AnnotationColor colours the "+N" outlier-count labels and the outlier
 	// scatter points. Zero → NeutralTextSecondary.
 	AnnotationColor color.Color
@@ -118,18 +129,23 @@ type Input struct {
 	// Name is the distribution's display name in [Crosshair.Name]; "" takes
 	// the resolved SeriesName.
 	Name string
+	// N is the number of values the distribution summarises, for the readout.
+	// 0 recovers it from the levels, which is exact only up to rounding, and
+	// the readout then says "about".
+	N int64
+	// Format renders a value of the value axis in the readout; nil prints
+	// about four significant digits with thousands separated.
+	Format func(float64) string
 }
 
 // DefaultStyle is the style a zero [Style] resolves to, with the palette
-// range and fill alpha read from the styletokens accessibility preset
+// range read from the styletokens accessibility preset
 // (IDS_ACCESSIBILITY) so a typical caller never touches palette plumbing.
 func DefaultStyle() (st Style) {
 	access := styletokens.AccessibilityFromEnv()
 	tStart, tEnd := float32(0.20), float32(0.85)
-	fillAlpha := uint8(0xC0)
 	if access == styletokens.AccessibilityHighContrast {
 		tStart, tEnd = 0.10, 0.95
-		fillAlpha = 0xFF
 	}
 	st = Style{
 		OutlierMode:          OutlierModeAuto,
@@ -137,9 +153,11 @@ func DefaultStyle() (st Style) {
 		Palette:              styletokens.SequentialDefault(),
 		PaletteTStart:        tStart,
 		PaletteTEnd:          tEnd,
-		FillAlpha:            fillAlpha,
+		FillAlpha:            0xFF,
 		Stroke:               color.Hex(styletokens.NeutralBorderDefault.AsHex()),
 		StrokeWidth:          1.0,
+		MedianStroke:         color.Hex(styletokens.NeutralTextExtreme.AsHex()),
+		MedianStrokeWidth:    2,
 		AnnotationColor:      color.Hex(styletokens.NeutralTextSecondary.AsHex()),
 		BoxWidth:             0.6,
 		WidthShrink:          0.85,
@@ -166,11 +184,20 @@ func (st Style) Resolved() (out Style) {
 	if out.FillAlpha == 0 {
 		out.FillAlpha = def.FillAlpha
 	}
+	if out.Stroke == (color.Color{}) && out.Hue != (color.Color{}) {
+		out.Stroke = out.Hue // in a small plot the outlines are most of what shows
+	}
 	if out.Stroke == (color.Color{}) {
 		out.Stroke = def.Stroke
 	}
 	if out.StrokeWidth == 0 {
 		out.StrokeWidth = def.StrokeWidth
+	}
+	if out.MedianStroke == (color.Color{}) {
+		out.MedianStroke = def.MedianStroke
+	}
+	if out.MedianStrokeWidth == 0 {
+		out.MedianStrokeWidth = def.MedianStrokeWidth
 	}
 	if out.AnnotationColor == (color.Color{}) {
 		out.AnnotationColor = def.AnnotationColor
@@ -206,21 +233,13 @@ func (st Style) seriesName() string {
 	return st.SeriesName
 }
 
-// suffixedName decorates the series name with a fixed suffix, or stays ""
-// under NoLegend so every legend entry the helper emits is suppressed.
-func (st Style) suffixedName(suffix string) string {
-	if st.NoLegend {
-		return ""
-	}
-	return st.SeriesName + suffix
-}
-
 // Paint declares the boxenplot items for one distribution into the host's
-// open plot: the nested letter-value boxes as one Boxes series, then the
-// outliers as the resolved mode asks. Empty Levels paint nothing; a single
-// depth-1 level paints the median marker alone. There is no per-box hover
-// highlight on the port — [At], [PaintCrosshair] and the status lines are
-// the "this box is selected" affordance.
+// open plot: the letter-value boxes as one Boxes series, the median, then the
+// outliers as the resolved mode asks. The deepest box is painted first and
+// the innermost last, so the middle half of the values is a whole box and
+// each deeper one shows where it reaches past it. Everything has the one
+// legend entry. Empty Levels paint nothing; a single depth-1 level paints the
+// median marker alone. [PaintCrosshair] outlines the box [At] matched.
 func Paint(p *implot.Plot, in Input) {
 	inst := in.Style.Resolved()
 	levels, argument, extremes := in.Levels, in.Argument, in.Extremes
@@ -261,10 +280,11 @@ func Paint(p *implot.Plot, in Input) {
 	widths := make([]float64, n)
 	fills := make([]uint32, n)
 
-	for i, lv := range boxes {
+	for i := range boxes {
+		lv := boxes[n-1-i]
 		arguments[i] = argument
 		q1s[i] = lv.LowerValue
-		medians[i] = medianValue
+		medians[i] = math.NaN() // the median has a stroke of its own below
 		q3s[i] = lv.UpperValue
 		wmins[i] = lv.LowerValue
 		wmaxs[i] = lv.UpperValue
@@ -272,24 +292,44 @@ func Paint(p *implot.Plot, in Input) {
 		fills[i] = inst.fillForDepth(lv.Depth, maxDepth)
 	}
 
-	// The nested rings render as one Boxes series (whiskers coincide with
-	// the box edges here, so only the rects and the median line draw).
-	// There is no per-box hover highlight on the port — the crosshair +
-	// WriteStatusLine remain the "this box is selected" affordance.
+	// Whiskers coincide with the box edges here, so only the rects draw.
 	p.Boxes(inst.seriesName(), arguments, q1s, medians, q3s, wmins, wmaxs,
 		widths, fills, inst.Stroke.Literal(), inst.StrokeWidth)
+	inst.emitMedianLine(p, argument, medianValue, computeBoxWidth(inst.BoxWidth, inst.WidthShrink, boxes[0].Depth))
 
 	tailCount := deepest.TailCount
 	if in.TailCountKnown {
 		tailCount = in.TailCount
 	}
+	lo, hi := deepest.LowerValue, deepest.UpperValue
 	mode := resolveOutlierMode(inst.OutlierMode, tailCount, inst.OutlierAutoThreshold)
 	switch mode {
 	case OutlierModePoints:
-		inst.emitOutlierPoints(p, argument, extremes)
+		beyond := valuesBeyond(extremes, lo, hi)
+		for _, v := range beyond {
+			lo, hi = min(lo, v), max(hi, v)
+		}
+		inst.emitOutlierPoints(p, argument, beyond)
 	case OutlierModeCount:
 		inst.emitOutlierCount(p, argument, deepest, tailCount)
 	}
+	// Auto-fit ends at the outermost mark's centre, which cuts it in half.
+	margin := fitMargin * (hi - lo)
+	p.IncludeY(lo - margin)
+	p.IncludeY(hi + margin)
+}
+
+// fitMargin is the room the auto-fit leaves past a column's outermost mark,
+// as a share of the column's extent.
+const fitMargin = 0.05
+
+// emitMedianLine draws the median across the innermost box.
+func (inst Style) emitMedianLine(p *implot.Plot, argument, median, width float64) {
+	p.Custom(inst.seriesName(), func(d implot.DrawCtx) {
+		y := d.T.PxY(median)
+		c.PaintLine(d.T.PxX(argument-width/2), y, d.T.PxX(argument+width/2), y,
+			inst.MedianStroke, inst.MedianStrokeWidth).Send()
+	})
 }
 
 // emitMedianMarker draws a single scatter point when only depth-1 LV
@@ -311,17 +351,25 @@ func (inst Style) emitOutlierPoints(p *implot.Plot, argument float64, extremes [
 	ys := make([]float64, len(extremes))
 	copy(ys, extremes)
 	p.SetNextColor(inst.AnnotationColor.Literal())
-	p.Scatter(inst.suffixedName("-out"), xs, ys, implot.MarkerCircle, 2)
+	p.Scatter(inst.seriesName(), xs, ys, implot.MarkerCircle, 2.5)
 }
 
 func (inst Style) emitOutlierCount(p *implot.Plot, argument float64, deepest letterval.LVLevel, perTailCount int64) {
 	if perTailCount <= 0 {
 		return
 	}
-	label := fmt.Sprintf("+%d", perTailCount)
-	p.Text(argument, deepest.LowerValue, inst.AnnotationColor.Literal(), label)
-	p.Text(argument, deepest.UpperValue, inst.AnnotationColor.Literal(), label)
+	label := "+" + humanize.Comma(perTailCount)
+	p.Custom(inst.seriesName(), func(d implot.DrawCtx) {
+		x := d.T.PxX(argument)
+		c.PaintText(x, d.T.PxY(deepest.UpperValue)-countGapPx, 1, 2, label, countFontSize, inst.AnnotationColor).Send()
+		c.PaintText(x, d.T.PxY(deepest.LowerValue)+countGapPx, 1, 0, label, countFontSize, inst.AnnotationColor).Send()
+	})
 }
+
+const (
+	countGapPx    = 2
+	countFontSize = 11
+)
 
 // fillForDepth maps an LV depth to its RGBA-packed fill colour. The
 // innermost rendered depth (2) is sampled at paletteTStart (darker
@@ -334,7 +382,14 @@ func (inst Style) emitOutlierCount(p *implot.Plot, argument float64, deepest let
 // the Hofmann reading consistent across all palettes — toggling the
 // IDS_ACCESSIBILITY preset must not silently flip "deep=light" to
 // "deep=dark".
+//
+// With a Hue the boxes are that colour, mixed with the plot's ground from
+// hueInner for the innermost box to hueOuter for the outermost.
 func (inst Style) fillForDepth(depth, maxDepth uint8) uint32 {
+	if inst.Hue != (color.Color{}) {
+		k := paletteT(depth, maxDepth, hueInner, hueOuter)
+		return (mixRGB(styletokens.NeutralBgSurface.AsHex(), inst.Hue.Literal(), k) &^ 0xFF) | uint32(inst.FillAlpha)
+	}
 	tStart, tEnd := inst.PaletteTStart, inst.PaletteTEnd
 	if paletteIsWhiteToBlack(inst.Palette) {
 		tStart, tEnd = tEnd, tStart
@@ -389,6 +444,11 @@ type Crosshair struct {
 	Name     string
 	Median   float64
 	TotalN   int64
+	// TotalNKnown says TotalN is the caller's count (Input.N) and not the
+	// recovered one.
+	TotalNKnown bool
+	// Format is Input.Format, for the readout.
+	Format func(float64) string
 
 	// Innermost LV box containing PlotY. Depth==0 signals "outside every
 	// drawn box" — PlotY is in the tail beyond the deepest ring; the
@@ -426,6 +486,7 @@ func At(p *implot.Plot, in Input) (out Crosshair) {
 	if out.Name == "" {
 		out.Name = inst.SeriesName
 	}
+	out.Format = in.Format
 	hx, hy, ok := p.HoverPlotPos()
 	if !ok {
 		return
@@ -440,7 +501,11 @@ func At(p *implot.Plot, in Input) (out Crosshair) {
 	out.PlotX = hx
 	out.PlotY = hy
 	out.Median = medianFromLevels(levels)
-	out.TotalN = recoverN(levels)
+	if in.N > 0 {
+		out.TotalN, out.TotalNKnown = in.N, true
+	} else {
+		out.TotalN = recoverN(levels)
+	}
 	deepest := deepestLevel(levels)
 	if deepest != nil {
 		out.MaxDepth = deepest.Depth
@@ -464,102 +529,59 @@ func At(p *implot.Plot, in Input) (out Crosshair) {
 	return
 }
 
-// PaintCrosshair declares a vertical reference line at ch.Argument
-// (snapped to the matched distribution's centre, not the raw hover X)
-// using the style's annotation colour at half alpha. No-op when ch.Valid
-// is false. Declare it after Paint inside the same plot so the line draws
-// on top of every box.
-//
-// The vline anchors to the argument rather than HoverX because the
-// boxenplot's argument axis is categorical (one column per
-// distribution); a vline at the raw cursor X would slide between
-// columns and read as a "no-man's-land" cursor instead of a
-// "selected distribution" affordance.
+// PaintCrosshair outlines the box the readout describes, so that what the
+// text says and what is meant are the same mark. Where the cursor is past
+// every box it draws a vertical line through the matched column instead, at
+// ch.Argument: the argument axis is categorical, and a line at the raw
+// cursor would slide between the columns. No-op when ch.Valid is false. It
+// adds nothing to the legend. Declare it after Paint inside the same plot, so
+// that it draws on top of every box.
 func PaintCrosshair(p *implot.Plot, st Style, ch Crosshair) {
 	if !ch.Valid {
 		return
 	}
 	inst := st.Resolved()
-	p.SetNextColor(withAlpha(inst.AnnotationColor.Literal(), 0x80)).SetNextWeight(1.0)
-	p.InfLinesV(inst.suffixedName("-cursor"), []float64{ch.Argument})
+	p.Custom("", func(d implot.DrawCtx) {
+		if ch.Depth < 2 {
+			x := d.T.PxX(ch.Argument)
+			c.PaintLine(x, d.AreaY, x, d.AreaY+d.AreaH, color.Hex(withAlpha(inst.AnnotationColor.Literal(), 0x80)), styletokens.StrokeHair).Send()
+			return
+		}
+		hw := computeBoxWidth(inst.BoxWidth, inst.WidthShrink, ch.Depth) / 2
+		x0, x1 := d.T.PxX(ch.Argument-hw), d.T.PxX(ch.Argument+hw)
+		y0, y1 := d.T.PxY(ch.DepthHigh), d.T.PxY(ch.DepthLow)
+		c.PaintRectStroke(x0, y0, x1, y1, 0, inst.MedianStroke, styletokens.StrokeStrong).Send()
+	})
 }
 
-// WriteStatusLine emits a single weak-styled LabelAtoms row that
-// fully summarises the hovered letter-value box for the reader,
-// suitable for placement immediately below the plot block. The
-// content names the distribution, anchors the cursor on the value
-// axis, and describes the hovered ring by the quantiles its edges
-// represent (the directly-meaningful concept) rather than by the
-// Hofmann/Wickham/Kafadar "letter-value depth" (an academic index
-// for the same thing).
+// WriteStatusLine emits a single weak-styled row that says what the hovered
+// letter-value box holds, for an inline placement below the plot: the
+// distribution, the share of its values between the box's ends, how many lie
+// beyond, and the median. The quantiles at the ends are half of what is left
+// on each side, so they are not repeated. Past every box it says which tail
+// the cursor is in and how small a share that is.
 //
-//   - Inside a box (ch.Depth ≥ 2):
-//     `<name> │ x=…, y=…  │  n=…, median=…  │  quantiles [lo%, hi%] = [v_lo, v_hi]  │  ≈… obs/tail beyond`
-//   - Above the deepest box (ch.Depth == 0, ch.PlotY > ch.MaxDepthHigh):
-//     `<name> │ x=…, y=…  │  n=…, median=…  │  above hi-th percentile (deepest box [v_lo, v_hi])  │  ≈… obs in this tail`
-//   - Below the deepest box (ch.Depth == 0, ch.PlotY < ch.MaxDepthLow):
-//     `<name> │ x=…, y=…  │  n=…, median=…  │  below lo-th percentile (deepest box [v_lo, v_hi])  │  ≈… obs in this tail`
-//
-// Quantile percentages render via `%g` so a depth-3 box reads
-// `[12.5%, 87.5%]` and depth-2 reads `[25%, 75%]`. Coverage (the
-// fraction of the distribution inside the box) is derivable as
-// `hi% − lo%` and intentionally not duplicated on the line to keep
-// it scannable. The tail count is the analytical estimate from the
-// matched LV (inside-box) or the deepest LV (outside-box) — the
-// same number OutlierModeCount draws as `+N`.
-//
-// No-op when ch.Valid is false; callers that want a placeholder
-// message ("hover a distribution to inspect cursor values") should
-// emit it themselves on the !ch.Valid branch. For the explaining,
-// multi-line counterpart use [WriteStatusLineVerbose].
+// No-op when ch.Valid is false; callers that want a placeholder emit it
+// themselves. For the multi-line counterpart, which also explains the marks,
+// use [WriteStatusLineVerbose].
 func WriteStatusLine(ch Crosshair) {
-	s := formatStatusLine(ch)
+	s := ch.Sentence()
 	if s == "" {
 		return
 	}
 	c.LabelAtoms(c.Atoms().BeginRichText(s).Small().Weak().End().Keep()).Send()
 }
 
-// formatStatusLine renders the terse single line, or "" when ch is not
-// Valid. Pure (no egui) so the wording is unit-testable.
-func formatStatusLine(ch Crosshair) string {
+// Sentence is the text of [WriteStatusLine], for a host that puts it into a
+// line of its own; "" when ch is not Valid.
+func (ch Crosshair) Sentence() string {
 	if !ch.Valid {
 		return ""
 	}
-	var summary string
-	if ch.Depth == 0 {
-		// Cursor outside every drawn box. Identify which tail (above
-		// the deepest upper edge or below the deepest lower edge) and
-		// name the corresponding deepest-LV percentile.
-		lowerQ := math.Ldexp(1.0, -int(ch.MaxDepth))
-		upperQ := 1 - lowerQ
-		if ch.PlotY > ch.MaxDepthHigh {
-			summary = fmt.Sprintf(
-				"above %gth percentile (deepest box [%.4g, %.4g]) │ ≈%d obs in this tail",
-				upperQ*100,
-				ch.MaxDepthLow, ch.MaxDepthHigh,
-				ch.MaxDepthTailCount,
-			)
-		} else {
-			summary = fmt.Sprintf(
-				"below %gth percentile (deepest box [%.4g, %.4g]) │ ≈%d obs in this tail",
-				lowerQ*100,
-				ch.MaxDepthLow, ch.MaxDepthHigh,
-				ch.MaxDepthTailCount,
-			)
-		}
-	} else {
-		summary = fmt.Sprintf(
-			"quantiles [%g%%, %g%%] = [%.4g, %.4g] │ ≈%d obs/tail beyond",
-			ch.DepthLowerQ*100, ch.DepthUpperQ*100,
-			ch.DepthLow, ch.DepthHigh,
-			ch.DepthTailCount,
-		)
+	if ch.Depth < 2 {
+		return ch.boxSentence() + " Median " + ch.value(ch.Median) + "."
 	}
-	return fmt.Sprintf(
-		"%s │ x=%.4g, y=%.4g │ n=%d, median=%.4g │ %s",
-		ch.Name, ch.Argument, ch.PlotY, ch.TotalN, ch.Median, summary,
-	)
+	return ch.boxSentence() + " " + ch.beyondSentence()
 }
 
 // VerboseReadoutLineCount is the fixed number of rows
@@ -569,12 +591,10 @@ func formatStatusLine(ch Crosshair) string {
 const VerboseReadoutLineCount = 3
 
 // WriteStatusLineVerbose emits the explaining, multi-line counterpart to
-// [WriteStatusLine]: it describes the hovered letter-value box in plain
-// language — what quantiles its edges represent, the central fraction it
-// covers, and the tail beyond it — rather than packing the same facts
-// into one dense line. It always emits [VerboseReadoutLineCount] rows: the
-// description when ch.Valid, a one-line hover hint otherwise, padded with
-// blank rows so hovering on / off never reflows the host. Text via the
+// [WriteStatusLine]. While ch.Valid it says what the hovered box holds;
+// otherwise it says how to read the marks, since few readers have met a
+// letter-value plot. It always emits [VerboseReadoutLineCount] rows, padded
+// with blank ones, so hovering on / off never reflows the host. Text via the
 // pure [formatVerbose].
 func WriteStatusLineVerbose(ch Crosshair) {
 	lines := formatVerbose(ch)
@@ -582,50 +602,64 @@ func WriteStatusLineVerbose(ch Crosshair) {
 		c.LabelAtoms(c.Atoms().BeginRichText(ln).Small().Weak().End().Keep()).Send()
 	}
 	for i := len(lines); i < VerboseReadoutLineCount; i++ {
-		c.LabelAtoms(c.Atoms().BeginRichText(" ").Small().Weak().End().Keep()).Send()
+		c.LabelAtoms(c.Atoms().BeginRichText("\u00a0").Small().Weak().End().Keep()).Send()
 	}
 }
 
 // formatVerbose renders ch into the explaining readout's rows (at most
-// [VerboseReadoutLineCount]) — pure, so the wording is unit-testable. It
-// describes the hovered letter-value box by the quantiles its edges
-// represent (the directly-meaningful concept) and the central fraction it
-// covers, or, outside every box, which tail the cursor sits in beyond the
-// deepest ring. Returns a single hover hint when ch is not Valid.
+// [VerboseReadoutLineCount]) — pure, so the wording is unit-testable.
 func formatVerbose(ch Crosshair) (lines []string) {
 	if !ch.Valid {
-		return []string{"Hover a distribution to inspect its letter-value boxes."}
-	}
-	lines = make([]string, 0, VerboseReadoutLineCount)
-	lines = append(lines, fmt.Sprintf(
-		"Cursor at value y = %.4g in %q (n=%d, median=%.4g).",
-		ch.PlotY, ch.Name, ch.TotalN, ch.Median))
-	if ch.Depth == 0 {
-		// Outside every box — in a tail beyond the deepest drawn ring.
-		lowerQ := math.Ldexp(1.0, -int(ch.MaxDepth))
-		upperQ := 1 - lowerQ
-		if ch.PlotY > ch.MaxDepthHigh {
-			lines = append(lines, fmt.Sprintf(
-				"Above the %.6gth percentile — beyond the deepest drawn box [%.4g, %.4g].",
-				upperQ*100, ch.MaxDepthLow, ch.MaxDepthHigh))
-		} else {
-			lines = append(lines, fmt.Sprintf(
-				"Below the %.6gth percentile — beyond the deepest drawn box [%.4g, %.4g].",
-				lowerQ*100, ch.MaxDepthLow, ch.MaxDepthHigh))
+		return []string{
+			"The widest box holds the middle half of the values, and the line in it is the median.",
+			"Each narrower box adds half of what is left: the middle 75%, 87.5% and so on.",
+			"Dots, or a count with a plus, are values past the last box. Hover a box to read it.",
 		}
-		lines = append(lines, fmt.Sprintf(
-			"About %d observations lie in this tail.", ch.MaxDepthTailCount))
-		return
 	}
-	// Inside a box: name its quantile edges and the central fraction it spans.
-	coverage := (ch.DepthUpperQ - ch.DepthLowerQ) * 100
-	lines = append(lines, fmt.Sprintf(
-		"Hovered letter-value box spans the [%.6g%%, %.6g%%] quantiles — value range [%.4g, %.4g].",
-		ch.DepthLowerQ*100, ch.DepthUpperQ*100, ch.DepthLow, ch.DepthHigh))
-	lines = append(lines, fmt.Sprintf(
-		"It holds the central %.6g%% of the distribution; ≈%d observations lie in each tail beyond it.",
-		coverage, ch.DepthTailCount))
-	return
+	return []string{ch.boxSentence(), ch.beyondSentence()}
+}
+
+// boxSentence says what is between the ends of the hovered box, or which tail
+// the cursor is in.
+func (ch Crosshair) boxSentence() string {
+	if ch.Depth >= 2 {
+		return fmt.Sprintf("%s: the middle %s of %s values lie between %s and %s.", ch.Name,
+			formatPercent(ch.DepthUpperQ-ch.DepthLowerQ), ch.count(), ch.value(ch.DepthLow), ch.value(ch.DepthHigh))
+	}
+	side, which := "above", "largest"
+	if ch.PlotY < ch.MaxDepthLow {
+		side, which = "below", "smallest"
+	}
+	return fmt.Sprintf("%s at %s: %s the last box, so among the %s %s of %s values.", ch.Name,
+		ch.value(ch.PlotY), side, which, formatPercent(math.Ldexp(1, -int(ch.MaxDepth))), ch.count())
+}
+
+// beyondSentence says how many values lie past the ends of the hovered box
+// (of the last one in a tail), and the median. The count is the levels'
+// analytical estimate, the number OutlierModeCount draws.
+func (ch Crosshair) beyondSentence() string {
+	tail := ch.DepthTailCount
+	ends := ""
+	if ch.Depth < 2 {
+		tail = ch.MaxDepthTailCount
+		ends = fmt.Sprintf(" of the last box (%s to %s)", ch.value(ch.MaxDepthLow), ch.value(ch.MaxDepthHigh))
+	}
+	return fmt.Sprintf("About %s lie beyond each end%s. Median %s.", humanize.Comma(tail), ends, ch.value(ch.Median))
+}
+
+// count is the number of values, with "about" where it was recovered.
+func (ch Crosshair) count() string {
+	if ch.TotalNKnown {
+		return "the " + humanize.Comma(ch.TotalN)
+	}
+	return "about " + humanize.Comma(ch.TotalN)
+}
+
+func (ch Crosshair) value(v float64) string {
+	if ch.Format != nil {
+		return ch.Format(v)
+	}
+	return formatValue(v)
 }
 
 // withAlpha replaces the alpha byte (low 8 bits) of an RGBA-packed

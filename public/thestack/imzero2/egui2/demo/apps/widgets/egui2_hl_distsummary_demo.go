@@ -19,14 +19,11 @@ import (
 // =============================================================================
 // distsummary widget demo — two-level distribution summary
 //
-// Six synthetic distributions are pre-fed into TDigests at init,
-// deliberately spanning scales from microseconds to gigabytes so the
-// level-1 label's humanized formatting is visible: in-band values print
-// as plain decimals while large / small ones take SI metric prefixes
-// (400M, 2G, 50µ) instead of scientific notation. Each row renders a
-// labelled distsummary: level 1 is the in-flow 5-number-summary line;
-// hover any row to reveal the level-2 boxenplot rendered inside an egui
-// tooltip via c.HoverUi.
+// Six synthetic distributions are fed into TDigests at init, on scales from
+// microseconds to gigabytes, so that the level-1 line shows both plain
+// decimals and SI prefixes (400M, 2G, 50µ). Each row is a caption and a
+// distsummary: the line of five numbers in the flow, and the inspector its
+// toggle opens.
 // =============================================================================
 
 type distsumDemoRow struct {
@@ -56,19 +53,11 @@ func init() {
 		Title:    icons.IconChartLine + " distsummary",
 		Stage:    [2]float32{720, 500},
 		Kind:     registry.DemoKindUX,
-		Description: "Two-level summarisation of a statistical distribution. " +
-			"Level 1 is a compact monospace 5-number summary paired with the " +
-			"standard inspector.AnchorToggle (ADR-0046). Click the accent-" +
-			"coloured arrow-square-out glyph on any row to open its inspector " +
-			"window — a bezier connector tethers the toggle to the open " +
-			"window. The window body is a two-tab surface: ECDF + " +
-			"simultaneous confidence band — an instant DKW preview band with " +
-			"a Compute-exact-band affordance that warms the tighter Berk-Jones " +
-			"band on a cancellable background job (via ecdfbands) — " +
-			"as the default tab, plus the scientifically correct letter-value " +
-			"boxenplot in the second tab — both reading the same caller-owned " +
-			"tdigest per the ADR-0046 shared-sketch rule. Composes tdigest + " +
-			"letterval + boxenplot + ecdf + ecdfbands.",
+		Description: "One distribution in a line of text, and the pictures behind it. The line " +
+			"gives the count, the extremes, the quartiles and the median. The arrow opens a window " +
+			"with the cumulative curve and its confidence band, and the letter-value plot, both " +
+			"read from the caller's streaming digest. A narrower exact band is computed in the " +
+			"background on request.",
 		BusInit: func(_ context.Context, _ *c.WidgetIdStack, bus runtimeapp.BusI) (state any) {
 			// Build a task API from the host bus so the band warm-up is a
 			// keelson background job (ADR-0038). nil bus (tour) leaves
@@ -84,18 +73,13 @@ func init() {
 }
 
 func demoDistsummary(ids *c.WidgetIdStack) {
-	c.Label("Click any row's arrow-square-out glyph to open its inspector:").Send()
-	c.Separator().Horizontal().Send()
+	c.Label("Point at a line to have it in words. The arrow after it opens the curves.").Send()
 	c.AddSpace(padInner())
 
 	now := time.Now()
-	for i, row := range distsumDemoRows {
-		for range c.Horizontal().KeepIter() {
-			// Fixed-width label column keeps every distsummary cell at
-			// the same x — visually aligned across rows.
-			c.UiSetMinWidth(160)
+	for range c.Grid(ids.PrepareStr("rows")).NumColumns(2).KeepIter() {
+		for i, row := range distsumDemoRows {
 			c.Label(row.name).Send()
-			c.AddSpace(gapSections())
 			// Each row is its own id scope, so each owns its toggle, window
 			// and tether identities and can be pinned independently.
 			for range c.IdScope(ids.PrepareSeq(uint64(i))) {
@@ -113,19 +97,9 @@ func demoDistsummary(ids *c.WidgetIdStack) {
 					},
 				})
 			}
+			c.EndRow()
 		}
-		c.AddSpace(padInner())
 	}
-
-	c.Separator().Horizontal().Send()
-	c.AddSpace(padInner())
-	c.LabelAtoms(
-		c.Atoms().BeginRichText("Tip: every distsummary carries the inspector by " +
-			"default — there is no opt-in. The toggle's accent hue matches the " +
-			"bezier tether so the visual link between source row and floating " +
-			"inspector window reads at a glance.").
-			Small().Weak().End().Keep(),
-	).Send()
 }
 
 // buildDistsumDemoRows seeds six TDigests with synthetic samples

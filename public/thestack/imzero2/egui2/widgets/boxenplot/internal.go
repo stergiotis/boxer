@@ -2,7 +2,9 @@ package boxenplot
 
 import (
 	"math"
+	"strconv"
 
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 )
 
@@ -122,4 +124,60 @@ func recoverN(levels []letterval.LVLevel) int64 {
 		return 2 * levels[0].TailCount
 	}
 	return 0
+}
+
+// hueInner and hueOuter are how much of [Style.Hue] the innermost and the
+// outermost box have; the rest is the plot's ground.
+const (
+	hueInner = 0.80
+	hueOuter = 0.18
+)
+
+// mixRGB returns a + k·(b − a) per colour channel of two 0xRRGGBBAA colours,
+// opaque.
+func mixRGB(a, b uint32, k float32) (out uint32) {
+	for shift := 8; shift <= 24; shift += 8 {
+		ca, cb := float32((a>>shift)&0xFF), float32((b>>shift)&0xFF)
+		out |= uint32(ca+k*(cb-ca)+0.5) << shift
+	}
+	return out | 0xFF
+}
+
+// valuesBeyond returns the values outside [lo, hi].
+func valuesBeyond(vs []float64, lo, hi float64) (out []float64) {
+	for _, v := range vs {
+		if v < lo || v > hi {
+			out = append(out, v)
+		}
+	}
+	return
+}
+
+// formatPercent prints a share given as a power of two (or one minus one) in
+// full as long as that is short: 50%, 87.5%, 93.75%, then 99.9%, 0.0977%.
+func formatPercent(p float64) string {
+	digits := 3
+	if p > 0.5 {
+		// Enough digits to tell 99.98% from all of them.
+		digits = max(4, 1+int(math.Ceil(-math.Log10(1-p))))
+	}
+	return strconv.FormatFloat(p*100, 'g', digits, 64) + "%"
+}
+
+// formatValue prints v with about four significant digits, whole from 1000
+// up and with thousands separated; magnitudes a reader would count zeros of
+// are left to the exponent form. The ecdf package has the same.
+func formatValue(v float64) string {
+	a := math.Abs(v)
+	switch {
+	case a >= 1e3 && a < 1e12:
+		return humanize.Comma(int64(math.Round(v)))
+	case a >= 1e-4 && a < 1e3:
+		s := strconv.FormatFloat(v, 'f', 3-int(math.Floor(math.Log10(a))), 64)
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			s = strconv.FormatFloat(f, 'f', -1, 64)
+		}
+		return s
+	}
+	return strconv.FormatFloat(v, 'g', 4, 64)
 }

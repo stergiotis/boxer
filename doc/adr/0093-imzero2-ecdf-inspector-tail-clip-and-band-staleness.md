@@ -143,6 +143,24 @@ Accepted (2026-09-25). Implemented as described under Implementation, below.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-25 — marks and words for a first-time reader
+
+- **Tail cutoff.** The p0.1 / p99.9 cutoff left the body unreadable where a few
+  percent of the values are far out. Where the caller keeps the default, the
+  cutoff now tightens in steps up to p5 / p95 until the middle half takes 4 % of
+  the width (`tailLadder`), and a **Whole range** checkbox shows everything. The
+  note under the plot still gives the hidden share and the extreme.
+- **Grid.** The ECDF grid adds the digest's quantiles to the uniform points. A
+  uniform grid alone drew a long-tailed body as one ramp.
+- **Readouts.** Unhovered, both paragraphs say how to read the marks. The band's
+  name is the last row of the `ecdf` readout, hovered or not, which replaces the
+  separate band-state line (`formatBandStateLine` is gone).
+- **Boxenplot.** The deepest box is drawn first instead of last, the median has a
+  stroke of its own, `Style.Hue` gives a column one colour that fades with depth,
+  and the crosshair outlines the box the readout describes.
+
 ## Implementation
 
 First cut committed to main `520663c2` 2026-06-21: `ADR-0093` markers in
