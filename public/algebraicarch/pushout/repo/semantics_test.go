@@ -51,10 +51,10 @@ func TestNoLedgerStore_Conformance(tt *testing.T) {
 	})
 }
 
-// Over a ledger-less store Sweep's one durable write is the snapshot;
-// a fault there is crash-equivalent, and the purge is reported as not
-// durable because the snapshot is a carrier, not a guarantee.
-func TestRepo_SweepSnapshotCarrierFaultIsCrashEquivalent(tt *testing.T) {
+// Over a ledger-less store (even one with Snapshots == true), Sweep is
+// strictly in-memory and writes no snapshot: Guarantees.RetentionDurable,
+// SweepReport.Durable, and crash recovery strictly agree (ADR-0220).
+func TestRepo_SweepNoLedgerDoesNotPersistViaSnapshot(tt *testing.T) {
 	ctx := context.Background()
 	dir := tt.TempDir()
 	opts := testOptions(tt, dir)
@@ -68,14 +68,18 @@ func TestRepo_SweepSnapshotCarrierFaultIsCrashEquivalent(tt *testing.T) {
 		tt.Fatal("ledger-less store reported durable retention")
 	}
 	chainHistory(tt, r, 40)
-	want := fingerprint(tt, r)
+	// Even with snapshot writes armed to fail, Sweep succeeds because a
+	// ledger-less Sweep performs no snapshot write.
 	fault.failSnap = true
-	if _, serr := r.Sweep(ctx, time.Unix(2_000_000_000, 0), 0); !errors.Is(serr, errInjected) {
-		tt.Fatalf("sweep err = %v, want injected", serr)
+	report, err := r.Sweep(ctx, time.Unix(2_000_000_000, 0), 0)
+	if err != nil || len(report.Purged) == 0 || report.Durable {
+		tt.Fatalf("sweep = %+v, %v; want purges and Durable == false", report, err)
 	}
-	if fingerprint(tt, r) != want {
-		tt.Fatal("in-memory state changed across failed sweep")
+	if countPurged(tt, r) != len(report.Purged) {
+		tt.Fatalf("in-memory purged = %d, want %d", countPurged(tt, r), len(report.Purged))
 	}
+	// Crash (no Close) and reopen: the purge does not survive, matching
+	// Guarantees.RetentionDurable == false and report.Durable == false.
 	_ = fault.Close()
 	opts2 := testOptions(tt, dir)
 	opts2.Storage = noLedgerStore{opts2.Storage}
@@ -83,14 +87,8 @@ func TestRepo_SweepSnapshotCarrierFaultIsCrashEquivalent(tt *testing.T) {
 	if err != nil {
 		tt.Fatal(err)
 	}
-	if fingerprint(tt, r2) != want {
-		tt.Fatal("disk state diverged across failed sweep")
-	}
-	// Without the fault the snapshot carries the purge across a restart,
-	// but only a covered snapshot — Durable stays false.
-	report, err := r2.Sweep(ctx, time.Unix(2_000_000_000, 0), 0)
-	if err != nil || len(report.Purged) == 0 || report.Durable {
-		tt.Fatalf("sweep = %+v, %v; want purges and Durable == false", report, err)
+	if got := countPurged(tt, r2); got != 0 {
+		tt.Fatalf("purges after crash on ledger-less store = %d, want 0", got)
 	}
 }
 
