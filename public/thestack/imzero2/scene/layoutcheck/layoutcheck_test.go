@@ -150,6 +150,11 @@ func TestCheckElided(t *testing.T) {
 	assert.Equal(t, uint64(2), fs[0].Node.ID)
 	assert.Contains(t, fs[0].Detail, `"SELECT * FR…"`)
 
+	// A painted mark is named in full whatever it has room to draw.
+	nodes[1].Role = "unknown"
+	assert.Empty(t, CheckElided(nodes, runs))
+	nodes[1].Role = "label"
+
 	// The run must be over the node.
 	nodes[1].Y = 400
 	assert.Empty(t, CheckElided(nodes, runs))

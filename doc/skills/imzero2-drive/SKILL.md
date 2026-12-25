@@ -247,7 +247,7 @@ in a capture that did not ask, is counted beside the result:
 | `outside` | an interactive node (button, check box, text input, slider, combo box, link, tab, menu item…) reaches past the left or right edge of the viewport, or of the egui window it is in | yes |
 | `overlap` | two enabled interactive siblings (same parent in the sidecar) intersect by more than 1 point in both axes | no, advisory |
 | `hit-size` | an interactive node is narrower or shorter than 14 points, egui's `icon_width` | yes |
-| `clipped` | the host drew a node's text elided with `…` while the node's own text is longer; needs the `svg` sidecar too | yes |
+| `clipped` | the host drew a node's text elided with `…` while the node's own text is longer; needs the `svg` sidecar too; a painted mark's hit region (role `unknown`) is left out, its name being the whole of what the mark may have no room for | yes |
 | `cut` | a text node (`label`, `heading`, `paragraph`) reaches more than 1 point past the right edge of the egui window it is in, or of the viewport when it is in no window | no, advisory |
 | `row` | a control and its nearest neighbour to the right, or a label and a control, stand beside each other with their middles more than 2 points apart | no, advisory |
 | `main` | a central panel has under a fifth of the height or width of the window, or of the pane, it is in | no, advisory |
