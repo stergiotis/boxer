@@ -3,6 +3,8 @@ package fsbrowser
 import (
 	"errors"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
@@ -32,9 +34,17 @@ const (
 var (
 	selectionFill   = color.Hex(styletokens.AccentSubtle.AsHex())
 	selectionStroke = color.Hex(styletokens.AccentDefault.AsHex())
+	cursorStroke    = color.Hex(styletokens.NeutralBorderDefault.AsHex())
 	stripeFill      = color.Hex(styletokens.NeutralBgFaint.AsHex())
 	clearFill       = color.Transparent
 )
+
+// scrollAlignNone scrolls no further than it takes to show the row.
+const scrollAlignNone uint8 = 0
+
+// repeatClick is how soon a second activation of the same file is the same
+// gesture: a third click after a double click.
+const repeatClick = 600 * time.Millisecond
 
 // builtinColumns is how many columns precede the host's: name, size, time.
 const builtinColumns = 3
@@ -73,6 +83,7 @@ func Render(in Input) (res Result) {
 	if st.rekey(in.CacheKey) {
 		res.SelectionChanged = true
 	}
+	st.setFollowLinks(in.FollowLinks)
 	scopeKey := in.ScopeKey
 	if scopeKey == "" {
 		scopeKey = "fsbrowser"
@@ -96,7 +107,7 @@ func Render(in Input) (res Result) {
 			st.StopSearch()
 		}
 		if !in.HideFilter {
-			in.renderFilter(st, density)
+			in.renderFilter(st, density, &res)
 		}
 		if in.FS == nil {
 			c.Label("No file system").Send()
@@ -123,11 +134,14 @@ func (in Input) renderBreadcrumb(st *State, density styletokens.DensityE) (navig
 	if root == "" {
 		root = "/"
 	}
-	for range c.Horizontal().KeepIter() {
-		up := c.Button(in.Ids.PrepareStr("up"), c.Atoms().Text(icons.PhArrowUp).Keep()).AccessibleName("Parent directory").HoverText("Parent directory").
-			Frame(false).Small()
-		if up.SendResp().HasPrimaryClicked() && st.Up() {
-			navigated = true
+	// Top-aligned like the trail, or the arrow stands below its middle.
+	for range c.HorizontalTop().KeepIter() {
+		for range c.EnabledUi(st.Dir() != ".").KeepIter() {
+			up := c.Button(in.Ids.PrepareStr("up"), c.Atoms().Text(icons.PhArrowUp).Keep()).AccessibleName("Parent directory").HoverText("Parent directory (Backspace)").
+				Frame(false).Small()
+			if up.SendResp().HasPrimaryClicked() && st.Up() {
+				navigated = true
+			}
 		}
 		c.AddSpace(styletokens.GapInline(density))
 		// The trail: the root, then one item per path segment. The current
@@ -147,7 +161,7 @@ func (in Input) renderBreadcrumb(st *State, density styletokens.DensityE) (navig
 			if res.Clicked > 0 {
 				to = strings.Join(m.Labels[1:res.Clicked+1], "/")
 			}
-			st.SetDir(to)
+			st.climb(to)
 			navigated = true
 		}
 	}
@@ -171,20 +185,49 @@ func (in Input) filterFieldWidth(st *State) float32 {
 // compiles, and the literal fallback is said, not hidden (ADR-0015). The
 // search's standing — how many matches, whether the cap cut them — is last
 // frame's, since the search runs in the list below.
-func (in Input) renderFilter(st *State, density styletokens.DensityE) {
+func (in Input) renderFilter(st *State, density styletokens.DensityE, res *Result) {
+	wipe := false
+	switch applyFilterKeys(st.filterID) {
+	case filterKeyList:
+		st.enterList, st.enterFor = true, st.filter
+	case filterKeyEscape:
+		if st.filter != "" {
+			wipe = true
+		} else if in.CaptureEscape {
+			res.Escaped = true
+		}
+	}
 	// Wrapped, so in a narrow pane what stands after the field goes under it.
 	for range c.HorizontalWrapped().KeepIter() {
 		c.Label(icons.PhFunnelSimple).Selectable(false).Send()
-		st.filterHl.TextEdit(in.Ids.PrepareStr("filter"), st.filter, false, regexedit.ModeSingle).
-			HintText("filter paths (regex)").
-			DesiredWidth(in.filterFieldWidth(st)).
-			SendRespVal(&st.filter)
+		// Escape with nothing to clear and no host waiting for it stays
+		// egui's, which takes the focus away.
+		mask := filterKeyMask
+		if st.filter != "" || in.CaptureEscape {
+			mask |= escapeKeyMask
+		}
+		for range c.HoverText(filterHover).KeepIter() {
+			edit := st.filterHl.TextEdit(in.Ids.PrepareStr("filter"), st.filter, false, regexedit.ModeSingle).
+				HintText("filter paths (regex)").
+				AccessibleName("Filter paths").
+				DesiredWidth(in.filterFieldWidth(st)).
+				CaptureKeys(uint64(mask))
+			if st.focusFilter {
+				st.focusFilter = false
+				end := utf8.RuneCountInString(st.filter)
+				edit = edit.SetCursor(c.PackCursorRange(end, end), true)
+			}
+			st.filterID = edit.Id()
+			edit.SendRespVal(&st.filter)
+		}
 		if st.filter != "" {
 			if c.Button(in.Ids.PrepareStr("filter-clear"), c.Atoms().Text(icons.PhX).Keep()).AccessibleName("Clear the filter").HoverText("Clear the filter").
 				Frame(false).Small().SendResp().HasPrimaryClicked() {
-				st.filter = ""
-				c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&st.filter)
+				wipe = true
 			}
+		}
+		if wipe {
+			st.clearFilter()
 		}
 		if st.FilterLiteral() {
 			c.LabelAtoms(c.Atoms().BeginRichText("not a regex, matching literally").Small().Weak().End().Keep()).Extend().Send()
@@ -194,9 +237,29 @@ func (in Input) renderFilter(st *State, density styletokens.DensityE) {
 		} else if note := st.searchStatus(); note != "" {
 			c.LabelAtoms(c.Atoms().BeginRichText(note).Small().Weak().End().Keep()).Extend().Send()
 		}
-		c.AddSpace(styletokens.GapInline(density))
-		c.Label(st.filterSummary()).Selectable(false).Send()
+		if in.KeepLabel != "" {
+			c.LabelAtoms(c.Atoms().BeginRichText("only " + in.KeepLabel).Small().Weak().End().Keep()).Extend().Send()
+		}
+		if !in.SingleSelect {
+			// Under SingleSelect the count says nothing the one outlined
+			// row does not.
+			c.AddSpace(styletokens.GapInline(density))
+			c.Label(st.filterSummary()).Selectable(false).Send()
+		}
 	}
+}
+
+// filterHover says what the field's hint has no room for.
+const filterHover = "Lists every match in this folder and in the folders below it. " +
+	"The text is a regular expression over the path; text that is not one is matched as it stands. " +
+	"Enter goes on to the matches."
+
+// clearFilter empties the filter field. The field may have bound its text
+// earlier in the frame; the override keeps the frontend's copy from coming
+// back over the empty one.
+func (st *State) clearFilter() {
+	st.filter = ""
+	c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&st.filter)
 }
 
 // renderSearchProgress draws the running search as the standard job row —
@@ -232,6 +295,8 @@ func (st *State) searchStatus() string {
 		return "first " + itoa(n) + " — narrow the pattern"
 	case s.unread:
 		return itoa(n) + " found in the first " + itoa(walkMaxDirs) + " directories — search from further down"
+	case n == 0:
+		return "no match"
 	case n == 1:
 		return "1 match"
 	}
@@ -277,10 +342,22 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 		if ki.up && !res.Navigated && st.Up() {
 			res.Navigated, res.SelectionChanged = true, true
 		}
+		if ki.escape {
+			if st.filter != "" {
+				st.clearFilter()
+			} else {
+				res.Escaped = true
+			}
+		}
 	}
 
 	var rows []Entry
 	searching := st.matcher() != nil
+	// note and noteErr stand under the header in place of the rows that are
+	// not there. Under, not over: a line that comes and goes above the table
+	// moves it.
+	note, settled := "", true
+	var noteErr error
 	if searching {
 		var s *searchT
 		rows, s = st.search(in.FS, in.ShowHidden, in.Keep, in.Tasks, st.rows[:0])
@@ -296,29 +373,38 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 				}
 			}
 		}
-		if s.err != nil {
-			c.Label("Cannot search " + st.Dir() + ": " + s.err.Error()).Selectable(false).Send()
+		settled = s.done
+		switch {
+		case s.err != nil:
+			note, noteErr = "The search failed.", s.err
 			res.Err = s.err
+		case s.done && len(rows) == 0 && !s.cancelled && !s.unread:
+			note = in.emptyText(st, nil)
 		}
 	} else {
 		l := st.read(in.FS, st.Dir())
 		rows = st.view(l, in.ShowHidden, in.Keep, st.rows[:0])
-		if l.err != nil {
-			c.Label("Cannot read " + st.Dir() + ": " + l.err.Error()).Selectable(false).Send()
+		switch {
+		case l.err != nil:
+			note, noteErr = CannotRead("This folder", l.err), l.err
 			res.Err = l.err
+		case len(rows) == 0:
+			note = in.emptyText(st, l)
 		}
 	}
 	st.rows = rows
 	res.Rows = rows
-	name := nameCell
-	if searching {
-		dir := st.Dir()
-		name = func(e Entry) { nameCellAs(e, relTo(dir, e.Path)) }
+	if in.enterRows(st, rows, settled) {
+		res.SelectionChanged = true
 	}
 
 	clickedRow, activatedRow := -1, -1
 	mode := in.clickMode()
-	kf := c.Frame(in.Ids.PrepareStr("keys")).CaptureKeys(uint64(listKeyMask))
+	mask := listKeyMask
+	if in.CaptureEscape {
+		mask |= escapeKeyMask
+	}
+	kf := c.Frame(in.Ids.PrepareStr("keys")).CaptureKeys(uint64(mask))
 	st.keyFrameID = kf.Id()
 	for range kf.KeepIter() {
 		// Probed inside the key frame, where the table goes, and before the
@@ -331,29 +417,52 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 			et = et.MaxHeight(ceiling)
 		}
 		et = et.ApplyWidths(plan.epoch)
-		if plan.on || plan.fill != nil {
-			if fetched, ok := et.ColumnWidths(); ok {
+		nameW := float32(plan.widths[0])
+		if fetched, ok := et.ColumnWidths(); ok {
+			if len(fetched) > 0 {
+				nameW = fetched[0]
+			}
+			if plan.on || plan.fill != nil {
 				in.observeWidths(st, plan, fetched, widthViewList)
 			}
 		}
+		room := nameW - 2*cellInset(density) - nameChrome
+		dir := st.Dir()
+		name := func(e Entry) {
+			text := e.Name
+			if searching {
+				text = relTo(dir, e.Path)
+			}
+			nameCell(e, text, st.elide(text, room))
+		}
 		in.renderHeaders(et, st, density, plan)
-		lo, hi := et.VisibleRows(uint64(len(rows)), c.EtScreenfulRows(ceiling, rowH), -1)
+		anchor := int64(-1)
+		if row := st.reveal(rows); row >= 0 {
+			et = et.ScrollToRow(uint64(row), scrollAlignNone)
+			anchor = int64(row)
+		}
+		lo, hi := et.VisibleRows(uint64(len(rows)), c.EtScreenfulRows(ceiling, rowH), anchor)
 		rowBegin, rowEnd := int(lo), int(hi)
 		st.lastVisibleRows = rowEnd - rowBegin
 		for i := rowBegin; i < rowEnd; i++ {
 			e := rows[i]
-			flags := in.rowChrome(et, i, e, rowH, st.IsSelected(e.Path))
+			selected := st.IsSelected(e.Path)
+			flags := in.rowChrome(et, i, e, rowH, selected, e.Path == st.cursor)
 			if flags.HasPrimaryClicked() {
 				clickedRow = i
 			}
-			if flags.HasDoubleClicked() {
+			// A double click made within half a second of the last one, as on
+			// the way down through directories, is reported as a triple one.
+			// The row it opens is the one its first click selected, which the
+			// stray third click of a double click finds unselected.
+			if flags.HasDoubleClicked() || (flags.HasTripleClicked() && selected) {
 				activatedRow = i
 			}
 			et.BeginCells(uint64(i), 0)
 			in.paddedCell(e, 0, density, name)
 			et.EndCells()
 			et.BeginCells(uint64(i), 1)
-			in.paddedCell(e, 1, density, sizeCell)
+			in.paddedCell(e, 1, density, sizeCellRight)
 			et.EndCells()
 			et.BeginCells(uint64(i), 2)
 			in.paddedCell(e, 2, density, timeCell)
@@ -368,9 +477,13 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 			}
 		}
 		et.Send()
+		if note != "" {
+			renderNote(note, noteErr, density)
+		}
 	}
 	if clickedRow >= 0 {
 		applySelection(st, rows, clickedRow, mode)
+		st.revealed = st.cursor // the pointer is on it
 		res.Clicked = clickedRow
 		res.SelectionChanged = true
 		if st.keyFrameID != 0 {
@@ -412,12 +525,68 @@ func (in Input) probeTable(st *State) (ceiling float32) {
 func (in Input) activate(st *State, rows []Entry, row int, res *Result) (navigated bool) {
 	e := rows[row]
 	if e.IsDir {
+		if st.filter != "" {
+			// The directory was what the filter was to find; kept, it would
+			// list every path below it, since each contains the match.
+			st.clearFilter()
+		}
 		st.SetDir(e.Path)
+		c.RequestRepaint() // this frame has drawn the directory left
 		res.Navigated, res.SelectionChanged = true, true
 		return true
 	}
+	now := time.Now()
+	if e.Path == st.activated && now.Sub(st.activatedAt) < repeatClick {
+		return false
+	}
+	st.activated, st.activatedAt = e.Path, now
 	res.Activated = row
 	return false
+}
+
+// enterRows carries out the filter field's Enter and arrow down: the first
+// row is selected and the listing takes the keyboard. A search that has found
+// nothing yet is waited for; one still under way is not, because a walk over a
+// large tree goes on long after the match wanted is on the screen. The rows
+// are always of the text in the field, and the wait is dropped when it
+// changes. Reports whether the selection moved.
+func (in Input) enterRows(st *State, rows []Entry, settled bool) (moved bool) {
+	if !st.enterList {
+		return false
+	}
+	if st.enterFor != st.filter {
+		st.enterList = false
+		return false
+	}
+	if len(rows) == 0 && !settled {
+		return false
+	}
+	st.enterList = false
+	if len(rows) == 0 || st.keyFrameID == 0 {
+		return false
+	}
+	c.RequestFocus(st.keyFrameID)
+	// A frame takes keys once it has held the focus for one, and a host that
+	// draws only on input would lose the next key to that frame.
+	c.RequestRepaint()
+	if r := rowOfPath(rows, st.cursor); r >= 0 && st.IsSelected(st.cursor) {
+		return false
+	}
+	st.SelectOnly(rows[0].Path)
+	return true
+}
+
+// reveal is the row the table is to scroll to, -1 for none: the cursor's, once
+// after each move of it. A host's own move counts, and a scroll by the reader
+// stands until the cursor moves again.
+func (st *State) reveal(rows []Entry) (row int) {
+	if st.cursor == st.revealed {
+		return -1
+	}
+	if row = rowOfPath(rows, st.cursor); row >= 0 || st.cursor == "" {
+		st.revealed = st.cursor
+	}
+	return
 }
 
 // pushColumns emits the columns at the plan's widths, bounded by the drag
@@ -486,37 +655,48 @@ func (in Input) renderHeaders(et c.EndETableFluid, st *State, density styletoken
 			}
 		}
 	}
-	sortable := func(col uint32, text string, by SortByE) {
+	sortable := func(col uint32, text string, by SortByE, right bool) {
 		for range et.Headers(0, col) {
 			withWidthMenu(col, func() {
 				for range c.Frame(in.Ids.PrepareStr("frame")).
 					OuterMargin(0).
 					InnerMarginSides(pad, pad, 0, 0).
 					KeepIter() {
-					label := text
+					// The marker's room is kept, so a header stays where it is
+					// when the sort moves to it.
+					label := text + "\u00a0\u00a0"
+					if right {
+						label = "\u00a0\u00a0" + text
+					}
 					if st.sortBy == by {
 						if st.sortDesc {
-							label += " " + icons.PhCaretDown
+							label = text + " " + icons.PhCaretDown
 						} else {
-							label += " " + icons.PhCaretUp
+							label = text + " " + icons.PhCaretUp
 						}
 					}
-					if c.Button(in.Ids.PrepareStr("sort"),
-						c.Atoms().BeginRichText(label).Strong().End().Keep()).
-						Frame(false).Small().SendResp().HasPrimaryClicked() {
-						if st.sortBy == by {
-							st.sortDesc = !st.sortDesc
-						} else {
-							st.sortBy, st.sortDesc = by, false
+					button := func() {
+						if c.Button(in.Ids.PrepareStr("sort"),
+							c.Atoms().BeginRichText(label).Strong().End().Keep()).
+							Frame(false).Small().HoverText(st.sortHint(by)).
+							SendResp().HasPrimaryClicked() {
+							st.sortBy, st.sortDesc = st.nextSort(by)
 						}
+					}
+					if !right {
+						button()
+						continue
+					}
+					for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
+						button()
 					}
 				}
 			})
 		}
 	}
-	sortable(0, "name", SortByName)
-	sortable(1, "size", SortBySize)
-	sortable(2, "modified", SortByModTime)
+	sortable(0, "name", SortByName, false)
+	sortable(1, "size", SortBySize, true)
+	sortable(2, "modified", SortByModTime, false)
 	for i := range in.Columns {
 		col := uint32(builtinColumns + i)
 		text := in.Columns[i].Header
@@ -533,8 +713,41 @@ func (in Input) renderHeaders(et c.EndETableFluid, st *State, density styletoken
 	}
 }
 
+// nextSort is the order a click on a column's header asks for: the column's
+// own first direction, then the other one. Names begin at A; times begin with
+// the newest and sizes with the largest, which is what they are sorted for.
+func (st *State) nextSort(by SortByE) (SortByE, bool) {
+	if st.sortBy == by {
+		return by, !st.sortDesc
+	}
+	return by, by != SortByName
+}
+
+// sortHint says what a click on a column's header does.
+func (st *State) sortHint(by SortByE) string {
+	_, desc := st.nextSort(by)
+	switch by {
+	case SortBySize:
+		if desc {
+			return "Sort by size, largest first"
+		}
+		return "Sort by size, smallest first"
+	case SortByModTime:
+		if desc {
+			return "Sort by time, newest first"
+		}
+		return "Sort by time, oldest first"
+	}
+	if desc {
+		return "Sort by name, Z to A"
+	}
+	return "Sort by name, A to Z"
+}
+
 // rowChrome is the full-width row layer: fill, selection outline, click sense.
-func (in Input) rowChrome(et c.EndETableFluid, rowIdx int, e Entry, rowH float32, selected bool) c.ResponseFlagsE {
+// The cursor's row has an outline too, a grey one, while it is not selected:
+// the directory a reader has come back up from.
+func (in Input) rowChrome(et c.EndETableFluid, rowIdx int, e Entry, rowH float32, selected bool, cursor bool) c.ResponseFlagsE {
 	fill := clearFill
 	switch {
 	case selected:
@@ -543,8 +756,11 @@ func (in Input) rowChrome(et c.EndETableFluid, rowIdx int, e Entry, rowH float32
 		fill = stripeFill
 	}
 	strokeWidth, stroke := float32(0), clearFill
-	if selected {
+	switch {
+	case selected:
 		strokeWidth, stroke = 1.0, selectionStroke
+	case cursor:
+		strokeWidth, stroke = 1.0, cursorStroke
 	}
 	var fr c.FrameFluid
 	for range et.Rows(uint64(rowIdx)) {
@@ -582,7 +798,10 @@ func (in Input) paddedCell(e Entry, col int, density styletokens.DensityE, body 
 	}
 }
 
-// nameCell is the glyph and the name. Labels are non-selectable so the row's
+// nameCell is the glyph and the name, shown as cut: the caller's text with
+// its middle left out where the column is too narrow for it (ElidePath). The
+// whole text is then in the hover. Truncate stays, for a column narrower than
+// the last frame's. Labels are non-selectable so the row's
 // sense behind them keeps the click.
 //
 // No `c.Horizontal()` around the pair: both callers already put this inside a
@@ -593,24 +812,34 @@ func (in Input) paddedCell(e Entry, col int, density styletokens.DensityE, body 
 // the measurement; in outline mode the two nestings stacked and the name
 // column ran six points low, far enough that the cell clip took the descenders
 // off the directory names.
-func nameCell(e Entry) { nameCellAs(e, e.Name) }
-
-// nameCellAs is nameCell with the text chosen by the caller: a search row
-// shows its path under the directory searched rather than its base name.
-func nameCellAs(e Entry, text string) {
+func nameCell(e Entry, text, cut string) {
 	c.Label(glyphFor(e)).Selectable(false).Send()
-	c.Label(text).Selectable(false).Truncate().Send()
+	if cut == text {
+		c.Label(text).Selectable(false).Truncate().Send()
+		return
+	}
+	for range c.HoverText(text).KeepIter() {
+		c.Label(cut).Selectable(false).Truncate().Send()
+	}
 }
 
 func sizeCell(e Entry) {
-	if e.IsDir {
+	if e.IsDir || e.InfoErr != nil {
 		return
 	}
-	c.Label(humanBytes(e.Size)).Selectable(false).Truncate().Send()
+	c.Label(SizeText(e.Size)).Selectable(false).Truncate().Send()
+}
+
+// sizeCellRight is sizeCell at the column's right edge, where sizes of one
+// unit line up digit by digit.
+func sizeCellRight(e Entry) {
+	for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
+		sizeCell(e)
+	}
 }
 
 func timeCell(e Entry) {
-	c.Label(formatTime(e.ModTime)).Selectable(false).Truncate().Send()
+	c.Label(TimeText(e.ModTime)).Selectable(false).Truncate().Send()
 }
 
 // renderOutline is outline mode: the tree under the current directory.
@@ -618,6 +847,7 @@ func (in Input) renderOutline(st *State, density styletokens.DensityE, res *Resu
 	t, nodes := st.buildOutline(in.FS, in.ShowHidden, in.Keep)
 	res.Rows = nodes
 	if t.Len() == 0 {
+		renderNote(in.emptyText(st, st.read(in.FS, st.Dir())), nil, density)
 		return
 	}
 	// The outline's columns are the list's; the resolver keys them under the
@@ -651,6 +881,11 @@ func (in Input) renderOutline(st *State, density styletokens.DensityE, res *Resu
 				}
 			}})
 	}
+	nameW := st.outlineNameW
+	if nameW <= 0 {
+		nameW = widthAt(0, defaultNameWidth)
+	}
+	nameW -= 2*cellInset(density) + outlineChrome + nameChrome
 	treeIn := tree.Input{
 		Ids:      in.Ids,
 		ScopeKey: "outline",
@@ -660,10 +895,16 @@ func (in Input) renderOutline(st *State, density styletokens.DensityE, res *Resu
 			Cell: func(r tree.Row) {
 				e := nodes[r.Node]
 				if e.Ord < 0 {
+					if e.InfoErr != nil {
+						for range c.HoverText(e.InfoErr.Error()).KeepIter() {
+							c.Label(e.Name).Selectable(false).Truncate().Send()
+						}
+						return
+					}
 					c.Label(e.Name).Selectable(false).Truncate().Send()
 					return
 				}
-				nameCell(e)
+				nameCell(e, e.Name, st.elide(e.Name, nameW-float32(r.Depth)*outlineIndent))
 			}},
 		Columns:   cols,
 		RowHeight: in.RowHeight,
@@ -687,8 +928,12 @@ func (in Input) renderOutline(st *State, density styletokens.DensityE, res *Resu
 	}
 	tr := tree.Render(treeIn)
 	if tr.Err != nil {
+		renderNote("The outline cannot be drawn.", tr.Err, density)
 		res.Err = tr.Err
 		return
+	}
+	if len(tr.Widths) > 0 {
+		st.outlineNameW = tr.Widths[0]
 	}
 	if (plan.on || plan.fill != nil) && tr.Widths != nil {
 		in.observeWidths(st, plan, tr.Widths, widthViewOutline)
@@ -783,6 +1028,8 @@ func applySelection(st *State, rows []Entry, rowIdx int, mode selectModeE) {
 // glyph's size and baseline do not depend on the fallback chain.
 func glyphFor(e Entry) string {
 	switch {
+	case e.IsSymlink && e.InfoErr != nil:
+		return icons.PhLinkSimpleBreak
 	case e.IsSymlink:
 		return icons.PhLinkSimple
 	case e.IsDir:

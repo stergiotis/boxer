@@ -2,6 +2,7 @@ package pickerbridge
 
 import (
 	"testing"
+	"testing/fstest"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -65,6 +66,22 @@ func TestBridge_ToAbsolute_RootedElsewhere(t *testing.T) {
 func TestBridge_ToAbsolute_AlreadyAbsolute(t *testing.T) {
 	b := &Bridge{cfg: Config{FsRoot: "/"}}
 	assert.Equal(t, "/etc/passwd", b.toAbsolute("/etc/passwd"))
+}
+
+// The next dialog starts where the last pick was made, and where the host says
+// when that directory is gone.
+func TestStartDir_FollowsTheLastPick(t *testing.T) {
+	assert.Equal(t, "docs", pickedDir(filepicker.ActionOpen, "docs/a.md"))
+	assert.Equal(t, ".", pickedDir(filepicker.ActionSave, "a.md"))
+	assert.Equal(t, "docs", pickedDir(filepicker.ActionPickFolder, "docs"))
+	assert.Equal(t, ".", pickedDir(filepicker.ActionPickFolder, "."))
+
+	b := &Bridge{cfg: Config{FsRoot: "/srv", StartDir: "home"}, fsys: fstest.MapFS{"docs/a.md": {}}}
+	assert.Equal(t, "home", b.startDir())
+	b.lastDir = "docs"
+	assert.Equal(t, "docs", b.startDir())
+	b.lastDir = "gone"
+	assert.Equal(t, "home", b.startDir())
 }
 
 func TestDefaultStartDir_NoHome(t *testing.T) {

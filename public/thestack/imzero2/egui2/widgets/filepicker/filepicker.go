@@ -79,6 +79,7 @@ package filepicker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -86,15 +87,20 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dustin/go-humanize"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // AppId is the identity the dialog acts under: its column widths are stored
@@ -230,8 +236,9 @@ type Options struct {
 	// cached entry — Type and Info answer from the listing without another
 	// stat — carrying the name alone. Set, it outranks Globs and Extensions.
 	Filter func(fs.DirEntry) bool
-	// FilterDesc labels Filter in the footer as `filter: <desc>`; empty
-	// shows no label. Extensions and Globs label themselves.
+	// FilterDesc names Filter beside the quick filter, so that a file the
+	// listing leaves out is explained; empty shows no label. Extensions and
+	// Globs name themselves.
 	FilterDesc string
 	// ShowHidden seeds the runtime "show hidden" toggle for dot-prefixed
 	// names; the user flips it from the footer Checkbox. Read at New.
@@ -252,6 +259,12 @@ type Options struct {
 	// builds it once with [NewColumnWidths] and flushes it once per frame —
 	// every frame, not only while a dialog is open. nil persists nothing.
 	ColumnWidths *colwidth.Resolver
+	// FollowLinks enters a symbolic link to a directory as the directory, and
+	// shows a link's size and time as its target's. Without it such a link
+	// lists as a file that cannot be opened. It is on when FS is nil; over an
+	// FS the host gives it is off until asked for, because [os.DirFS] follows
+	// a link out of the directory it is rooted at.
+	FollowLinks bool
 	// Tasks publishes the quick filter's search as a keelson background
 	// task (ADR-0038), so the host's task monitor lists it and can cancel
 	// it; built under [AppId] with the task producer caps. nil keeps the
@@ -287,12 +300,29 @@ func (inst *Dialog) fsys() fs.FS {
 	return inst.defaultFS
 }
 
+// followLinks is Opts.FollowLinks with its default: on over the whole file
+// system, where no link leads out.
+func (inst *Dialog) followLinks() bool {
+	return inst.Opts.FollowLinks || inst.Opts.FS == nil
+}
+
 // statPaneWidth is the stat pane's default width, 240 when unset.
 func (inst *Dialog) statPaneWidth() float32 {
 	if inst.Opts.StatPaneWidth > 0 {
 		return inst.Opts.StatPaneWidth
 	}
 	return 240
+}
+
+// minBrowserWidth is the room the listing needs for a readable name beside
+// its size and time.
+const minBrowserWidth = 400
+
+// showsStatPane reports whether the stat pane is drawn: in open mode, where
+// the dialog has room for it beside the listing. In a narrow one the listing's
+// own size and time say more than a pane drawn over them.
+func (inst *Dialog) showsStatPane() bool {
+	return inst.mode() == ModeOpen && (inst.bodyW <= 0 || inst.bodyW >= inst.statPaneWidth()+minBrowserWidth)
 }
 
 // displayRoot is the prefix a commit prepends: Opts.DisplayRoot, or "/"
@@ -349,19 +379,38 @@ func (inst *Dialog) filterPred() func(fs.DirEntry) bool {
 	return nil
 }
 
-// filterDesc is the footer's `filter: <desc>` label for the predicate
-// filterPred picks, empty for none.
-func (inst *Dialog) filterDesc() string {
+// keepLabel says in words what the listing is held to, for the browser's
+// filter row and its empty listings: the folders of a folder pick, else what
+// the predicate filterPred picks lets through, empty for none.
+func (inst *Dialog) keepLabel() string {
+	if inst.mode() == ModePickFolder {
+		return "folders"
+	}
 	if inst.Opts.Filter != nil {
-		return inst.Opts.FilterDesc
+		if inst.Opts.FilterDesc == "" {
+			return ""
+		}
+		return "files that pass “" + inst.Opts.FilterDesc + "”"
 	}
 	if clean := cleanGlobs(inst.Opts.Globs); len(clean) > 0 {
-		return strings.Join(clean, " ")
+		return "files named " + orList(clean)
 	}
 	if norm := normalizeExtensions(inst.Opts.Extensions); len(norm) > 0 {
-		return strings.Join(norm, " ")
+		for i := range norm {
+			norm[i] = "." + norm[i]
+		}
+		return orList(norm) + " files"
 	}
 	return ""
+}
+
+// orList joins alternatives as a sentence does: "a", "a or b", "a, b or c".
+func orList(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	last := len(items) - 1
+	return strings.Join(items[:last], ", ") + " or " + items[last]
 }
 
 // cleanGlobs drops blank patterns.
@@ -428,11 +477,33 @@ type Dialog struct {
 	selectedStatErr  error
 	selectedStatPath string
 
-	// replaces says the save target named by replacesPath is a file that
-	// exists; asked once per target (saveReplaces) and forgotten when the
-	// dialog is shown again, since a save may have made the file.
-	replaces     bool
-	replacesPath string
+	// target is what the filesystem has at the save target; asked once per
+	// target (checkTarget) and forgotten when the dialog is shown again,
+	// since a save may have made the file.
+	target targetT
+	// armed is the save target Enter was pressed on while a file of that name
+	// exists: a second Enter replaces it, and any other name disarms it.
+	armed string
+
+	// focus asks the next frame to give the keyboard to where the work
+	// starts: the filter, or in save mode the file name with its stem
+	// selected. fnameID is the file name field's id, for its keys.
+	focus   bool
+	fnameID uint64
+	// bodyW is the dialog's inner width, a frame late: it decides whether
+	// there is room for the stat pane (showsStatPane).
+	bodyW float32
+	// statusW is the footer's room for its sentence, a frame late.
+	statusW float32
+}
+
+// targetT is what stands at one save target.
+type targetT struct {
+	path string
+	// info is the file or directory there, nil for none.
+	info fs.FileInfo
+	// noDir: the name goes into a subdirectory that is not there.
+	noDir bool
 }
 
 // Events is what one Render reports. Non-commit frames carry ActionNone and
@@ -484,7 +555,9 @@ func (inst *Dialog) Show() {
 		inst.st.SetDir(inst.startDir())
 	}
 	inst.st.Invalidate()
-	inst.replacesPath = ""
+	inst.target = targetT{}
+	inst.armed = ""
+	inst.focus = true
 }
 
 // Hide closes the dialog without emitting an action. The selection is
@@ -646,6 +719,18 @@ func (inst *Dialog) refreshStat() {
 	inst.selectedStatPath = inst.selected
 }
 
+// missing reports whether p, a listed file, is not there to be opened: a
+// link whose target is gone, or a file removed since the folder was read.
+// Other faults of the stat are left to whoever opens the file.
+func (inst *Dialog) missing(p string) bool {
+	if p == inst.selected {
+		inst.refreshStat()
+		return errors.Is(inst.selectedStatErr, fs.ErrNotExist)
+	}
+	_, err := fs.Stat(inst.fsys(), p)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // renderBody draws the dialog interior inside the Window+IdScope scope.
 //
 // Layout uses the panel pattern from regex_explorer:
@@ -667,11 +752,16 @@ func (inst *Dialog) renderBody(ids *c.WidgetIdStack) (action ActionE, paths []st
 	if inst.mode() == ModeSave {
 		for range c.PanelBottomInside(ids.PrepareStr("fname-panel")).
 			Resizable(false).KeepIter() {
-			inst.renderFilenameRow(ids)
+			if a, p := inst.renderFilenameRow(ids); action == ActionNone {
+				action, paths = a, p
+			}
 		}
 	}
 
-	if inst.mode() == ModeOpen {
+	if w, _, ok := c.CapturePaneSize(ids.ProbeSeq("body")); ok && w > 0 {
+		inst.bodyW = w
+	}
+	if inst.showsStatPane() {
 		// Right panel must be declared BEFORE the central panel so
 		// the central panel sees the right slice already removed
 		// from its available rect. Declared AFTER the bottom panels
@@ -713,7 +803,15 @@ func (inst *Dialog) renderBrowser(ids *c.WidgetIdStack) (action ActionE, paths [
 	if rootLabel == "" {
 		rootLabel = "/"
 	}
+	if inst.focus && inst.mode() != ModeSave {
+		inst.focus = false
+		inst.st.FocusFilter()
+	}
 	res := fsbrowser.Render(fsbrowser.Input{
+		KeepLabel:     inst.keepLabel(),
+		FollowLinks:   inst.followLinks(),
+		CaptureEscape: true,
+
 		Ids:          ids,
 		ScopeKey:     "browser",
 		FS:           inst.fsys(),
@@ -737,6 +835,9 @@ func (inst *Dialog) renderBrowser(ids *c.WidgetIdStack) (action ActionE, paths [
 	if res.Navigated || res.SelectionChanged {
 		inst.syncPicks(res.Rows)
 	}
+	if res.Escaped {
+		return ActionCancel, nil
+	}
 	if inst.mode() == ModeSave {
 		// Clicking an existing file offers its name, the usual way to
 		// save over it or to start from it.
@@ -746,11 +847,18 @@ func (inst *Dialog) renderBrowser(ids *c.WidgetIdStack) (action ActionE, paths [
 			// frame; without the override the frontend's buffer would
 			// write the old text back over the new.
 			c.CurrentApplicationState.StateManager.OverrideDatabindingSPtr(&inst.filename)
+			if res.Activated >= 0 {
+				// On to the name, where Enter saves.
+				inst.focus = true
+			}
 		}
 		return
 	}
 	if inst.mode() == ModeOpen && res.Activated >= 0 && res.Activated < len(res.Rows) {
 		p := res.Rows[res.Activated].Path
+		if inst.missing(p) {
+			return // the pane beside the listing says why
+		}
 		if !slices.Contains(inst.picked, p) {
 			if !inst.Opts.MultiSelect {
 				inst.picked = inst.picked[:0]
@@ -841,16 +949,26 @@ func reconcilePicks(prev []string, sel []string, dirs map[string]bool) (out []st
 //
 // States:
 //   - no selection           → "Select a file to see details"
-//   - stat error             → "stat failed: <err>"
-//   - info available         → name (bold) + size + mode + mtime
+//   - stat error             → name, why it cannot be read, the error
+//   - info available         → name (bold) + size + mtime + permissions
 func (inst *Dialog) renderStatPane() {
 	for range c.Vertical().KeepIter() {
+		// The panel is as wide as its content otherwise, and the listing
+		// beside it moved with every selection.
+		c.UiSetMinWidthAvailable()
 		switch {
 		case inst.selected == "":
 			c.Label("Select a file to see details").Send()
 			return
 		case inst.selectedStatErr != nil:
-			c.Label("stat failed: " + inst.selectedStatErr.Error()).Send()
+			for rt := range c.RichTextLabel(path.Base(inst.selected)) {
+				rt.Strong()
+			}
+			c.Separator().Horizontal().Send()
+			c.Label(inst.unreadable()).Wrap().Send()
+			for rt := range c.RichTextLabel(inst.selectedStatErr.Error()) {
+				rt.Small().Weak()
+			}
 			return
 		case inst.selectedInfo == nil:
 			// refreshStat ran without populating; treat as loading.
@@ -864,16 +982,30 @@ func (inst *Dialog) renderStatPane() {
 		}
 		c.Separator().Horizontal().Send()
 
-		// IEC units, as the listing's size column shows them.
+		// The size as the listing's column has it, and to the byte: two
+		// versions of a file are often of the same size in KiB.
 		size := max(info.Size(), 0)
-		c.Label("Size: " + humanize.IBytes(uint64(size))).Send()
-		c.Label("Mode: " + info.Mode().String()).Send()
-
-		c.Label("Modified:").Send()
-		mt := info.ModTime()
-		c.Label("  " + humanize.Time(mt)).Send()
-		c.Label("  " + mt.Format("2006-01-02 15:04:05")).Send()
+		text := fsbrowser.SizeText(size)
+		if size >= 1024 {
+			text += " (" + humanize.Comma(size) + " bytes)"
+		}
+		c.Label("Size: " + text).Wrap().Send()
+		if mt := info.ModTime(); !mt.IsZero() {
+			c.Label("Modified: " + humanize.Time(mt)).Wrap().Send()
+			c.Label(mt.Local().Format("2006-01-02 15:04:05")).Send()
+		}
+		c.Label("Permissions: " + info.Mode().String()).Wrap().Send()
 	}
+}
+
+// unreadable says why the selected file cannot be read.
+func (inst *Dialog) unreadable() string {
+	if errors.Is(inst.selectedStatErr, fs.ErrNotExist) && inst.st.IsSelected(inst.selected) {
+		// Listed, and not there: a link whose target is gone, or a file
+		// removed since the folder was read.
+		return "There is no file here any more, or this is a link that leads nowhere."
+	}
+	return fsbrowser.CannotRead("This file", inst.selectedStatErr)
 }
 
 // renderFilenameRow draws the save-mode filename input. The TextEdit's
@@ -882,55 +1014,124 @@ func (inst *Dialog) renderStatPane() {
 // frame as the last keystroke commits whatever's in inst.filename — the
 // most recently synced value. In practice users pause before clicking
 // Save, so the lag is invisible.
-func (inst *Dialog) renderFilenameRow(ids *c.WidgetIdStack) {
+//
+// Enter in the field saves, and Escape cancels. Where a file of that name
+// exists the first Enter only says so and the second replaces it: whoever
+// types a name and Enter in one go has not read the button that has turned
+// into Replace.
+func (inst *Dialog) renderFilenameRow(ids *c.WidgetIdStack) (action ActionE, paths []string) {
+	action, paths = inst.filenameKeys()
 	for range c.Horizontal().KeepIter() {
 		c.Label("File name:").Send()
-		c.TextEdit(ids.PrepareStr("fname"), inst.filename, false).
+		edit := c.TextEdit(ids.PrepareStr("fname"), inst.filename, false).
 			DesiredWidth(fullWidth).
 			HintText("filename.ext").
-			SendRespVal(&inst.filename)
+			AccessibleName("File name").
+			CaptureKeys(uint64(keycodes.MaskOf(keycodes.Enter, keycodes.Escape)))
+		if inst.focus {
+			inst.focus = false
+			edit = edit.SetCursor(c.PackCursorRange(0, stemRunes(inst.filename)), true)
+		}
+		inst.fnameID = edit.Id()
+		edit.SendRespVal(&inst.filename)
 	}
+	return
 }
 
-// renderFooter draws the bottom-row controls: a status label on the
-// left (filter summary or selection preview) and the Cancel + primary
-// (Open / Save / Pick This Folder) buttons right-aligned.
+// filenameKeys is what last frame's keys in the file name field did.
+func (inst *Dialog) filenameKeys() (action ActionE, paths []string) {
+	if inst.fnameID == 0 {
+		return
+	}
+	for _, k := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(inst.fnameID)) {
+		switch k.Code {
+		case keycodes.Escape:
+			return ActionCancel, nil
+		case keycodes.Enter:
+			if inst.enterSaves(k.Repeat()) {
+				return ActionSave, inst.commitPaths()
+			}
+		}
+	}
+	return
+}
+
+// enterSaves reports whether Enter in the file name field saves: at once
+// under a new name, the second time over a file that exists. A key held down
+// is one press.
+func (inst *Dialog) enterSaves(repeat bool) bool {
+	if repeat || !inst.canCommit() {
+		return false
+	}
+	if inst.saveReplaces() && inst.armed != inst.target.path {
+		inst.armed = inst.target.path
+		return false
+	}
+	return true
+}
+
+// stemRunes is how many characters of a file name come before its extension:
+// what a person changes when saving under another name. A dot-name has no
+// extension.
+func stemRunes(name string) int {
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	if stem == "" {
+		stem = name
+	}
+	return utf8.RuneCountInString(stem)
+}
+
+// renderFooter draws the bottom-row controls: the hidden-names toggle and
+// what the primary button will do on the left (footerStatus), and the Cancel
+// + primary (Open / Save / Pick this folder) buttons right-aligned.
 //
 // Right-alignment uses UiWithLayout.MainDirRightToLeft. In RTL main
 // direction the FIRST drawn child appears rightmost — so emit primary
 // before Cancel to get the conventional `Cancel` `Open` reading order.
 func (inst *Dialog) renderFooter(ids *c.WidgetIdStack) (action ActionE, paths []string) {
 	for range c.Horizontal().KeepIter() {
-		// "Hidden" toggle lives on the left edge so it groups visually
+		// The toggle lives on the left edge so it groups visually
 		// with the filter/status label rather than the commit buttons.
 		// SendRespVal is gated on .changed() (egui Checkbox semantics),
 		// so the value updates only on actual clicks — no per-frame
 		// thrash. One-frame lag, like every r9_* binding.
-		c.Checkbox(ids.PrepareStr("show-hidden"), inst.showHidden, "Hidden").
+		c.Checkbox(ids.PrepareStr("show-hidden"), inst.showHidden, "Show hidden").
 			SendRespVal(&inst.showHidden)
-		inst.renderFooterStatus()
 
 		for range c.UiWithLayout().MainDirRightToLeft().KeepIter() {
 			primaryLabel, primaryAction := primaryButtonFor(inst.mode())
+			kind := c.ButtonKindPrimary
 			if inst.saveReplaces() {
-				// The button says what a press does to the file there.
-				primaryLabel = replaceLabel
+				// The button says what a press does to the file there, and
+				// does not look like the Save it was.
+				primaryLabel, kind = replaceLabel, c.ButtonKindDanger
 			}
 
 			canCommit := inst.canCommit()
 			primaryAtoms := c.Atoms().Text(primaryLabel).Keep()
 			for range c.EnabledUi(canCommit).KeepIter() {
 				if c.Button(ids.PrepareStr("primary"), primaryAtoms).
-					Kind(c.ButtonKindPrimary).
+					Kind(kind).
 					SendResp().HasPrimaryClicked() {
-					action = primaryAction
-					paths = inst.commitPaths()
+					if inst.opensFolder() {
+						inst.st.SetDir(inst.pickedDir)
+						inst.st.FocusFilter()
+						inst.syncPicks(nil)
+					} else {
+						action = primaryAction
+						paths = inst.commitPaths()
+					}
 				}
 			}
 
 			if c.Button(ids.PrepareStr("cancel"), c.Atoms().Text("Cancel").Keep()).
 				SendResp().HasPrimaryClicked() {
 				action = ActionCancel
+			}
+			// What is left between the toggle and the buttons is the
+			// sentence's.
+			for range c.UiWithLayout().MainDirLeftToRight().CrossAlignCenter().KeepIter() {
+				inst.renderFooterStatus(ids)
 			}
 		}
 	}
@@ -945,50 +1146,135 @@ func primaryButtonFor(mode ModeE) (label string, action ActionE) {
 	case ModeSave:
 		label, action = "Save", ActionSave
 	case ModePickFolder:
-		label, action = "Pick This Folder", ActionPickFolder
+		label, action = "Pick this folder", ActionPickFolder
 	default:
 		label, action = "Open", ActionOpen
 	}
 	return
 }
 
-// renderFooterStatus draws the small status text at the left edge of
-// the footer row. Priority: filter summary > mode-specific selection
-// preview > placeholder. ModePickFolder shows the folder a commit
-// would return; multi-select Open shows the count; single-select Open
-// shows the selected basename.
-func (inst *Dialog) renderFooterStatus() {
-	switch {
-	case inst.saveReplaces():
-		c.Label("replaces the file " + path.Base(inst.replacesPath)).Send()
-	case inst.filterDesc() != "":
-		c.Label("filter: " + inst.filterDesc()).Send()
-	case inst.mode() == ModePickFolder:
-		c.Label("folder: " + inst.applyDisplayRoot(inst.folderToCommit())).Send()
-	case inst.mode() == ModeOpen && inst.Opts.MultiSelect && len(inst.picked) > 0:
-		c.Label(fmt.Sprintf("%d selected", len(inst.picked))).Send()
-	case inst.mode() == ModeOpen && inst.selected != "":
-		c.Label("selected: " + path.Base(inst.selected)).Send()
-	default:
-		c.Label(" ").Send()
+// renderFooterStatus draws the footer's sentence, cut in the middle to the
+// room there is; the whole of it is in the hover.
+func (inst *Dialog) renderFooterStatus(ids *c.WidgetIdStack) {
+	if w, _, ok := c.CapturePaneSize(ids.ProbeSeq("status")); ok && w > 0 {
+		inst.statusW = w
+	}
+	verb, object, caution := inst.footerStatus()
+	draw := func(text string) {
+		if caution {
+			c.LabelAtoms(c.Atoms().BeginRichTextColored(cautionFg, color.Transparent, text).End().Keep()).Truncate().Send()
+			return
+		}
+		c.Label(text).Truncate().Send()
+	}
+	text := verb + object
+	cut := text
+	if room := inst.statusW - statusWidth(verb); inst.statusW > 0 && room > 0 {
+		cut = verb + fsbrowser.ElidePath(object, room)
+	}
+	if cut == text {
+		draw(text)
+		return
+	}
+	for range c.HoverText(text).KeepIter() {
+		draw(cut)
 	}
 }
 
+// cautionFg is the colour of a sentence that says a file will be replaced or
+// that the name cannot be saved to.
+var cautionFg = color.Hex(styletokens.WarningDefault.AsHex())
+
+func statusWidth(s string) float32 {
+	return textmetrics.Width(s, textmetrics.Proportional(styletokens.BodyPt))
+}
+
+// footerStatus is what the primary button does if it is pressed now or, while
+// it is disabled, what it waits for. verb leads and is always whole; object
+// is a name or a path, cut in its middle when the footer is narrow.
+func (inst *Dialog) footerStatus() (verb, object string, caution bool) {
+	switch inst.mode() {
+	case ModeSave:
+		return inst.saveStatus()
+	case ModePickFolder:
+		return "Picks ", inst.applyDisplayRoot(inst.folderToCommit()), false
+	}
+	switch {
+	case inst.opensFolder():
+		return "Goes into ", path.Base(inst.pickedDir), false
+	case len(inst.picked) == 0 && inst.Opts.MultiSelect:
+		return "Select one or more files.", "", false
+	case len(inst.picked) == 0:
+		return "Select a file.", "", false
+	case len(inst.picked) > 1:
+		return fmt.Sprintf("Opens %d files", len(inst.picked)), "", false
+	case inst.pickedMissing():
+		return "No file there any more: ", path.Base(inst.picked[0]), true
+	}
+	return "Opens ", path.Base(inst.picked[0]), false
+}
+
+// saveStatus is footerStatus in save mode: where the file goes, what it
+// replaces, or why the name typed cannot be saved to.
+func (inst *Dialog) saveStatus() (verb, object string, caution bool) {
+	if strings.TrimSpace(inst.filename) == "" {
+		return "Type a file name.", "", false
+	}
+	p, ok := inst.saveTarget()
+	if !ok {
+		return "Not a file name here: ", strings.TrimSpace(inst.filename), true
+	}
+	inst.checkTarget(p)
+	switch t := &inst.target; {
+	case t.noDir:
+		return "There is no folder ", inst.applyDisplayRoot(path.Dir(p)), true
+	case t.info != nil && t.info.IsDir():
+		return "There is a folder of that name: ", path.Base(p), true
+	case t.info != nil && inst.armed == p:
+		return "Press Enter again to replace ", path.Base(p), true
+	case t.info != nil:
+		what := fsbrowser.SizeText(t.info.Size())
+		if at := fsbrowser.TimeText(t.info.ModTime()); at != "" {
+			what += " of " + at
+		}
+		return "Replaces the file (" + what + ") ", path.Base(p), true
+	}
+	return "Saves to ", inst.applyDisplayRoot(p), false
+}
+
 // canCommit reports whether the primary (Open/Save/Pick) button is
-// enabled. Open requires at least one picked file — a selected
-// directory is not one; Save requires a non-empty filename input;
+// enabled. Open requires a picked file, or one selected directory, which it
+// goes into; Save requires a name that a file can be written under;
 // PickFolder is always commitable (the user can always pick the current
 // folder, including the FS root).
 func (inst *Dialog) canCommit() (ok bool) {
 	switch inst.mode() {
 	case ModeOpen:
-		ok = len(inst.picked) > 0
+		ok = inst.opensFolder() || len(inst.picked) > 1 ||
+			(len(inst.picked) == 1 && !inst.pickedMissing())
 	case ModeSave:
-		_, ok = inst.saveTarget()
+		var p string
+		if p, ok = inst.saveTarget(); ok {
+			inst.checkTarget(p)
+			ok = !inst.target.noDir && (inst.target.info == nil || !inst.target.info.IsDir())
+		}
 	case ModePickFolder:
 		ok = true
 	}
 	return
+}
+
+// pickedMissing reports whether the one file picked is not there. It goes by
+// the stat pane's answer, so it costs nothing per frame.
+func (inst *Dialog) pickedMissing() bool {
+	return len(inst.picked) == 1 && inst.picked[0] == inst.selectedStatPath &&
+		errors.Is(inst.selectedStatErr, fs.ErrNotExist)
+}
+
+// opensFolder reports whether Open goes into a directory instead of
+// committing: open mode with one directory selected and nothing else.
+func (inst *Dialog) opensFolder() bool {
+	return inst.mode() == ModeOpen && inst.pickedDir != "" && len(inst.picked) == 0
 }
 
 // replaceLabel is the commit button's text in save mode when the name
@@ -996,10 +1282,9 @@ func (inst *Dialog) canCommit() (ok bool) {
 const replaceLabel = "Replace"
 
 // saveReplaces reports whether a save would write over a file: the mode is
-// save and the target names a file the filesystem has. The dialog asks
-// nothing further — the button reads Replace and the footer names the file
-// — so the person sees it before the press, and one press still saves. The
-// filesystem is asked once per target, as refreshStat does for a selection.
+// save and the target names a file the filesystem has. A press of the button
+// needs no second one — the button reads Replace and the footer says what
+// file it is — and Enter in the name field asks once more (enterSaves).
 func (inst *Dialog) saveReplaces() (yes bool) {
 	if inst.mode() != ModeSave {
 		return false
@@ -1008,12 +1293,25 @@ func (inst *Dialog) saveReplaces() (yes bool) {
 	if !ok {
 		return false
 	}
-	if p != inst.replacesPath || inst.replacesPath == "" {
-		info, err := fs.Stat(inst.fsys(), p)
-		inst.replaces = err == nil && !info.IsDir()
-		inst.replacesPath = p
+	inst.checkTarget(p)
+	return inst.target.info != nil && !inst.target.info.IsDir()
+}
+
+// checkTarget asks the filesystem what stands at the save target p, once per
+// target, as refreshStat does for a selection.
+func (inst *Dialog) checkTarget(p string) {
+	if p == inst.target.path {
+		return
 	}
-	return inst.replaces
+	inst.target = targetT{path: p}
+	if info, err := fs.Stat(inst.fsys(), p); err == nil {
+		inst.target.info = info
+		return
+	}
+	if dir := path.Dir(p); dir != inst.st.Dir() {
+		info, err := fs.Stat(inst.fsys(), dir)
+		inst.target.noDir = errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir())
+	}
 }
 
 // saveTarget is the io/fs path the typed filename names, relative to the

@@ -50,15 +50,17 @@ type Entry struct {
 	Path string
 	// IsDir and IsSymlink come off the entry's type bits — a symlink is
 	// reported as recorded, not resolved, which is the Lstat reading an
-	// [fs.ReadDirFS] gives.
+	// [fs.ReadDirFS] gives. Under [Input.FollowLinks] a link has both when it
+	// leads to a directory, and the size, time and mode of what it leads to.
 	IsDir     bool
 	IsSymlink bool
 	Size      int64
 	ModTime   time.Time
 	Mode      fs.FileMode
-	// InfoErr is the error [fs.DirEntry.Info] returned, when it did; the entry
-	// still lists, with zero size and time, because a name that cannot be
-	// stat'ed is still a name.
+	// InfoErr is the error [fs.DirEntry.Info] returned, when it did — or,
+	// under [Input.FollowLinks], what asking for a link's target returned; the
+	// entry still lists, with zero size and time, because a name that cannot
+	// be stat'ed is still a name.
 	InfoErr error
 	// Ord is the entry's ordinal in its directory's listing, stable for as
 	// long as the listing is cached. Widget ids key on it, so sorting and
@@ -108,6 +110,23 @@ type Input struct {
 	// predicate change its mind: a host whose Keep starts answering
 	// differently calls [State.Invalidate].
 	Keep func(e Entry) bool
+	// KeepLabel names what Keep lets through, as a plural noun phrase the
+	// reader would use (".go or .md files", "folders"). The filter row says
+	// that the listing holds only those, and a listing without rows says how
+	// much it left out. Empty says neither.
+	KeepLabel string
+	// FollowLinks reads a symbolic link as what it leads to: a link to a
+	// directory is entered as one, and a link's size and time are the
+	// target's. It costs one [fs.Stat] per link. A filter's walk still does
+	// not descend through a link, which might lead back above it. Off, a link
+	// is the link as recorded, which is what a snapshot has to show; and a
+	// host whose FS is a boundary leaves it off, since [os.DirFS] follows a
+	// link out of its root.
+	FollowLinks bool
+	// CaptureEscape reports Escape as [Result.Escaped] while the listing or
+	// an empty filter field has the focus, for a host the key closes. In a
+	// filter that holds text, Escape clears the text first.
+	CaptureEscape bool
 	// SingleSelect makes every click replace the selection: ctrl and shift
 	// are not read, and the selection never holds more than one path.
 	SingleSelect bool
@@ -164,7 +183,9 @@ type Result struct {
 	Navigated bool
 	// SelectionChanged is true when the selection or cursor moved.
 	SelectionChanged bool
-	Err              error
+	// Escaped is true when Escape was pressed under [Input.CaptureEscape].
+	Escaped bool
+	Err     error
 }
 
 // listing is one cached directory read.
@@ -219,6 +240,27 @@ type State struct {
 	keyFrameID      uint64
 	lastVisibleRows int
 	rows            []Entry
+	// revealed is the cursor the table was last scrolled to
+	revealed string
+	// the last file activated, so one gesture is reported once
+	activated   string
+	activatedAt time.Time
+
+	// the filter field: its id, whether it is to take the focus, and whether
+	// the reader asked to go on into the listing (Enter, arrow down), with
+	// the text that was asked for
+	filterID    uint64
+	focusFilter bool
+	enterList   bool
+	enterFor    string
+
+	// names cut to their column, and the outline's name column as the table
+	// last had it
+	elided       map[elideKey]string
+	outlineNameW float32
+
+	// what the listings in the cache were read under
+	followLinks bool
 
 	// outline mode
 	tree     tree.State
@@ -277,15 +319,33 @@ func (st *State) SetDir(dir string) {
 	st.clearSelection()
 }
 
-// Up moves to the parent directory; false at the root.
+// Up moves to the parent directory; false at the root. The cursor is left on
+// the directory just left, with nothing selected, so that a reader looking
+// through several directories finds the place again.
 func (st *State) Up() bool {
 	st.ensure()
 	if st.dir == "." {
 		return false
 	}
-	st.SetDir(path.Dir(st.dir))
+	st.climb(path.Dir(st.dir))
 	return true
 }
+
+// climb moves to dir, one of the current directory's ancestors, and leaves
+// the cursor on the directory in it that leads back down.
+func (st *State) climb(dir string) {
+	from := st.dir
+	st.SetDir(dir)
+	below := relTo(st.dir, from)
+	if i := strings.IndexByte(below, '/'); i >= 0 {
+		below = below[:i]
+	}
+	st.cursor = joinPath(st.dir, below)
+}
+
+// FocusFilter gives the filter field the keyboard on the next frame: for a
+// host that opens the browser to find something.
+func (st *State) FocusFilter() { st.focusFilter = true }
 
 // Filter is the quick filter text; SetFilter replaces it. The text is one
 // case-insensitive RE2 pattern matched anywhere in the io/fs path of every
@@ -435,14 +495,24 @@ func (st *State) read(fsys fs.FS, dir string) *listing {
 	if l, ok := st.cache[dir]; ok {
 		return l
 	}
-	l := readListing(fsys, dir)
+	l := readListing(fsys, dir, st.followLinks)
 	st.cache[dir] = l
 	return l
 }
 
+// setFollowLinks adopts the host's reading of links, dropping the listings
+// read under the other one.
+func (st *State) setFollowLinks(on bool) {
+	if st.followLinks != on {
+		st.followLinks = on
+		st.Invalidate()
+	}
+}
+
 // readListing reads one directory: every child with its info, in the order
 // fs.ReadDir returns them (by name, which is what Ord then indexes).
-func readListing(fsys fs.FS, dir string) (l *listing) {
+// follow resolves links ([Input.FollowLinks]).
+func readListing(fsys fs.FS, dir string, follow bool) (l *listing) {
 	l = &listing{}
 	if fsys == nil {
 		l.err = errors.New("fsbrowser: no file system")
@@ -470,9 +540,24 @@ func readListing(fsys fs.FS, dir string) (l *listing) {
 			e.ModTime = info.ModTime()
 			e.Mode = info.Mode()
 		}
+		if follow && e.IsSymlink {
+			e.resolve(fsys)
+		}
 		l.entries = append(l.entries, e)
 	}
 	return
+}
+
+// resolve gives a link's entry what the link leads to. One that leads nowhere
+// keeps no size and no time: those of the link itself read as a file's.
+func (inst *Entry) resolve(fsys fs.FS) {
+	info, err := fs.Stat(fsys, inst.Path)
+	if err != nil {
+		inst.InfoErr, inst.Size, inst.ModTime = err, 0, time.Time{}
+		return
+	}
+	inst.IsDir = info.IsDir()
+	inst.Size, inst.ModTime, inst.Mode, inst.InfoErr = info.Size(), info.ModTime(), info.Mode(), nil
 }
 
 func joinPath(dir, name string) string {
@@ -539,7 +624,9 @@ func relTo(dir, p string) string {
 
 // sortEntries orders a view: directories first, then the column, then the
 // name — or the whole path, which is what search rows from several
-// directories order by.
+// directories order by. The direction is the column's: entries equal in it,
+// and directories by size, which they do not have, are in name order either
+// way.
 func sortEntries(es []Entry, by SortByE, desc bool, byPath bool) {
 	slices.SortStableFunc(es, func(a, b Entry) int {
 		// Directories first, whatever the column and the direction.
@@ -552,9 +639,14 @@ func sortEntries(es []Entry, by SortByE, desc bool, byPath bool) {
 		var c int
 		switch by {
 		case SortBySize:
-			c = cmp.Compare(a.Size, b.Size)
+			if !a.IsDir {
+				c = cmp.Compare(a.Size, b.Size)
+			}
 		case SortByModTime:
 			c = a.ModTime.Compare(b.ModTime)
+		}
+		if c != 0 && desc {
+			return -c
 		}
 		if c == 0 {
 			an, bn := a.Name, b.Name
@@ -566,16 +658,16 @@ func sortEntries(es []Entry, by SortByE, desc bool, byPath bool) {
 				c = cmp.Compare(an, bn)
 			}
 		}
-		if desc {
+		if desc && by == SortByName {
 			c = -c
 		}
 		return c
 	})
 }
 
-// humanBytes renders a size the way a file manager does — IEC units, one
-// decimal above a kibibyte.
-func humanBytes(n int64) string {
+// SizeText is a size as the size column shows it, for a host that names one
+// beside the listing: IEC units, one decimal above a kibibyte.
+func SizeText(n int64) string {
 	const unit = 1024
 	if n < unit {
 		return fmt.Sprintf("%d B", n)
@@ -588,9 +680,9 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
-// formatTime renders a modification time for a column: local date and time
-// to the minute, empty for the zero time.
-func formatTime(t time.Time) string {
+// TimeText is a modification time as the time column shows it: local date and
+// time to the minute, empty for the zero time.
+func TimeText(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}

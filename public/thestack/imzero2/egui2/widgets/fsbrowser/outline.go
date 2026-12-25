@@ -36,7 +36,7 @@ func (st *State) buildOutline(fsys fs.FS, showHidden bool, keep func(Entry) bool
 			t.Labels = append(t.Labels, "Cannot read: "+l.err.Error())
 			t.Parents = append(t.Parents, parent)
 			t.Keys = append(t.Keys, dir+placeholderKeySuffix+"err")
-			nodes = append(nodes, Entry{Name: l.err.Error(), Ord: -1, InfoErr: l.err})
+			nodes = append(nodes, Entry{Name: CannotRead("This folder", l.err), Ord: -1, InfoErr: l.err})
 			return
 		}
 		scratch = st.view(l, showHidden, keep, scratch)

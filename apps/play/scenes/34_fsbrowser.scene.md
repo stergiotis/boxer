@@ -12,7 +12,7 @@ scene:
 
 # fsbrowser
 
-File browser widget (ADR-0200 §SD2) — the gallery demo over an in-memory io/fs tree: a row click selects, Enter enters the selected directory, Backspace goes up, and the outline mode renders the same tree. What this scene asserts is the demo's READOUT lines, not the picture — a wrong read-back would still look right — so the two captures are a by-product and the exit status is the assertion
+File browser widget (ADR-0200 §SD2) — the gallery demo over an in-memory io/fs tree: a row click selects, Enter enters the selected directory, Backspace goes up, the quick filter hands over to the listing by keys, and the outline mode renders the same tree. What this scene asserts is the demo's READOUT lines, not the picture — a wrong read-back would still look right — so the two captures are a by-product and the exit status is the assertion
 
 ```jsonl trace
 {"do":"wait","role":"text_input","comment":"the gallery has mounted"}
@@ -39,6 +39,19 @@ File browser widget (ADR-0200 §SD2) — the gallery demo over an in-memory io/f
 {"do":"wait","value":"selected: internal/store","role":"label"}
 {"do":"key","text":"Backspace"}
 {"do":"wait","value":"dir: .","role":"label","settleMs":300}
+{"do":"note","text":"--- from the filter to a file by keys alone: Enter goes on to the first match, Enter opens it ---"}
+{"do":"type","name":"Filter paths","role":"text_input","text":"zzz","comment":"a filter that finds nothing says so"}
+{"do":"wait","valueContains":"matches the filter","role":"label"}
+{"do":"key","text":"Escape","comment":"and Escape empties it"}
+{"do":"wait","value":"internal","role":"label"}
+{"do":"type","name":"Filter paths","role":"text_input","text":"internal/store"}
+{"do":"wait","value":"internal/store","role":"label","comment":"the match is listed by its path"}
+{"do":"key","text":"Enter"}
+{"do":"wait","value":"selected: internal/store","role":"label","comment":"the first match is selected and the listing has the keyboard"}
+{"do":"key","text":"Enter","comment":"the match is a directory: it is entered, and the filter that found it is done"}
+{"do":"wait","value":"dir: internal/store","role":"label"}
+{"do":"click","name":"Go to root","role":"button"}
+{"do":"wait","value":"dir: .","role":"label"}
 {"do":"note","text":"--- the outline mode renders the same tree as an outline ---"}
 {"do":"click","contains":"Outline","role":"button"}
 {"do":"wait","value":"last action: mode outline","role":"label","settleMs":400}

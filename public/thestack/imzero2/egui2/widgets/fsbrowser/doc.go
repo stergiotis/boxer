@@ -21,7 +21,11 @@
 // dot-names, and [Input.Keep] is the host's standing restriction, a predicate
 // over each entry: a dialog that opens only some extensions, or that lists
 // directories alone, is a browser with a Keep (the filepicker package is that
-// host). [Input.SingleSelect] holds the selection to one path.
+// host). [Input.KeepLabel] names that restriction in words, in the filter row
+// and in an empty listing. [Input.FollowLinks] shows a symbolic link as what it
+// leads to, so that a link to a directory can be entered; it is off by default
+// because a link may lead out of the directory a host has rooted its file
+// system at. [Input.SingleSelect] holds the selection to one path.
 // [Input.MaxHeight] bounds the whole widget, breadcrumb and filter included.
 // [Input.FillWidth] makes the columns span the pane, the name column taking
 // what the others leave; fill.go says why that has to be a splitter.
@@ -31,8 +35,13 @@
 // A click selects (ctrl toggles, shift extends from the cursor), a double
 // click or Enter *activates*: a directory is entered (list mode) or toggled
 // (outline mode), a file is reported in [Result.Activated] for the host to
-// preview or open. Backspace goes up a directory; the arrows, Home, End, Page
-// Up and Page Down move the cursor and the selection with it. Nothing here
+// preview or open. Backspace goes up a directory and leaves the cursor, not
+// the selection, on the one it came from; the arrows, Home, End, Page
+// Up and Page Down move the cursor and the selection with it, and the table
+// scrolls to a cursor that moved, by a key or by the host. In the filter field
+// Enter and arrow down go on to the first match and Escape empties the field;
+// with [Input.CaptureEscape] an Escape that has nothing to empty is the host's
+// ([Result.Escaped]), which is how a dialog closes. Nothing here
 // writes: the browser has no notion of copy, move, rename or delete, which is
 // what makes it safe over a read-only store and over a capability grant.
 //
@@ -58,6 +67,12 @@
 // things follow for a host: its file system is read from the job's goroutine
 // as well as the render thread, and so is its [Input.Keep]; and a host that
 // stops rendering a browser calls [State.StopSearch].
+//
+// A listing without rows says why under its header: an empty directory, one
+// whose names are all hidden or kept out, a filter without a match, or a
+// directory that cannot be read, with the error as it came below the sentence.
+// A name or path too long for its column loses its middle ([ElidePath]), so
+// two versions of a file stay apart; the hover has all of it.
 //
 // # Modes
 //

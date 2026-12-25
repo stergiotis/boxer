@@ -17,6 +17,39 @@ var listKeyMask = keycodes.MaskOf(
 	keycodes.Backspace,
 )
 
+// escapeKeyMask is added to a mask while Escape has something to do there.
+var escapeKeyMask = keycodes.MaskOf(keycodes.Escape)
+
+// filterKeyMask is what the filter field gives up of its own: the two keys
+// that go on from the text to the listing.
+var filterKeyMask = keycodes.MaskOf(keycodes.Enter, keycodes.ArrowDown)
+
+// filterKeyE is what last frame's keys in the filter field ask for.
+type filterKeyE uint8
+
+const (
+	filterKeyNone filterKeyE = iota
+	filterKeyList
+	filterKeyEscape
+)
+
+// applyFilterKeys reads the keys the filter field captured last frame. The
+// last one wins: Escape after Enter takes the Enter back.
+func applyFilterKeys(fieldID uint64) (k filterKeyE) {
+	if fieldID == 0 {
+		return
+	}
+	for _, ck := range c.CurrentApplicationState.StateManager.GetCapturedKeys(widgethandle.Make(fieldID)) {
+		switch ck.Code {
+		case keycodes.Enter, keycodes.ArrowDown:
+			k = filterKeyList
+		case keycodes.Escape:
+			k = filterKeyEscape
+		}
+	}
+	return
+}
+
 // keysPageRows is the page size before the table has reported a window.
 const keysPageRows = 10
 
@@ -27,6 +60,7 @@ type keyIntent struct {
 	activate bool
 	up       bool
 	moved    bool
+	escape   bool
 }
 
 // applyKeys turns the keys captured last frame into one intent over the
@@ -68,11 +102,15 @@ func applyKeys(st *State, rows []Entry, frameID uint64, visibleRows int) (in key
 			row = max(max(row, 0)-page, 0)
 			in.moved = true
 		case keycodes.Enter, keycodes.Space:
-			if row >= 0 {
+			// A key held down is one press: the Enter that opened a
+			// directory does not open what stands first in it.
+			if row >= 0 && !k.Repeat() {
 				in.activate = true
 			}
 		case keycodes.Backspace:
 			in.up = true
+		case keycodes.Escape:
+			in.escape = true
 		}
 	}
 	if in.moved && len(rows) > 0 {

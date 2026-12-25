@@ -18,6 +18,7 @@ package pickerbridge
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -67,6 +68,10 @@ type Bridge struct {
 
 	picker *filepicker.Dialog
 	curReq *fsbroker.PendingRequest
+	// lastDir is the directory of the last pick, where the next dialog
+	// starts: the person is often after its neighbour. It is the person's
+	// place and stays here; no app is told it.
+	lastDir string
 }
 
 // NewBridge constructs a Bridge with the given config. Idle until Render
@@ -128,6 +133,7 @@ func (inst *Bridge) Render(ids *c.WidgetIdStack) {
 			return
 		}
 		abs := inst.toAbsolute(picked[0])
+		inst.lastDir = pickedDir(action, picked[0])
 		_, err := inst.svc.Resolve(inst.curReq.Id, abs)
 		if err != nil {
 			inst.log.Err(err).Str("reqId", inst.curReq.Id).Msg("pickerbridge: resolve")
@@ -151,6 +157,27 @@ func (inst *Bridge) CurrentRequestId() (id string) {
 	return
 }
 
+// startDir is where the next dialog starts: the directory of the last pick
+// while it is there, the configured one otherwise.
+func (inst *Bridge) startDir() (dir string) {
+	if inst.lastDir != "" {
+		if info, err := fs.Stat(inst.fsys, inst.lastDir); err == nil && info.IsDir() {
+			return inst.lastDir
+		}
+	}
+	return inst.cfg.StartDir
+}
+
+// pickedDir is the directory a pick was made in, or the one picked, as an
+// io/fs path.
+func pickedDir(action filepicker.ActionE, picked string) (dir string) {
+	picked = strings.TrimPrefix(picked, "/")
+	if action == filepicker.ActionPickFolder && picked != "" {
+		return picked
+	}
+	return path.Dir(picked)
+}
+
 // startPicker raises the dialog for req under the frame's id stack. One
 // dialog is in flight at a time, so the scope is a constant: the window
 // keeps its place from one request to the next.
@@ -160,8 +187,11 @@ func (inst *Bridge) startPicker(ids *c.WidgetIdStack, req *fsbroker.PendingReque
 	inst.picker = filepicker.New(ids, "fs-picker", filepicker.Options{
 		Mode:     mode,
 		FS:       inst.fsys,
-		StartDir: inst.cfg.StartDir,
-		Title:    title,
+		StartDir: inst.startDir(),
+		// Over the whole file system a link leads nowhere else. A narrower
+		// root is a boundary, and following links would step out of it.
+		FollowLinks: inst.cfg.FsRoot == "/",
+		Title:       title,
 		// The pick grants the requesting app a handle: a modal, so no
 		// window can cover the dialog that asks for it.
 		Modal:        true,

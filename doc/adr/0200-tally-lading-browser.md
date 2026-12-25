@@ -813,6 +813,36 @@ through it, but the store at hand held no mounts, so none of its waits was
 reached; the row itself was seen in the widget's filter, through the same
 adapter.
 
+### 2026-12-25 — the browser and its dialog, by keys and in words
+
+A pass over both as a person meets them, most often as the dialog the window
+host raises. The keyboard starts in the filter, or in the file name of a save;
+Enter goes on to the first match and opens it, or saves; Escape cancels. The
+widget reports that Escape and leaves the closing to its host. The table
+scrolls to a cursor that moved, and going up leaves the cursor on the
+directory left.
+
+What had been blank or raw is said in words: an empty directory, a filter
+without a match, a directory without permission. The dialog's footer says
+what its button does, or why it is off. Open goes into a selected folder.
+Enter over an existing file asks once more; the button, which reads Replace
+and carries the size and date of what it replaces, does not.
+
+Long names lose their middle and not their end. Sizes are right-aligned, and
+a first click on size or time puts the largest or the newest first;
+directories, which have no size, then stay in name order.
+
+Symbolic links are followed only with `FollowLinks`. The picker turns it on
+over its own default, the whole file system. Over a file system the host
+gives it a link stays a link until the host asks otherwise, because following
+one could leave the root. The runtime's dialog (`pickerbridge`) asks for it
+where its root is `/`.
+
+The runtime's dialog starts in the directory of the last pick, whichever app
+asked for it, and in the configured one when that directory is gone. The
+place is kept in the host's memory, so it ends with the process, and no app
+is told it: an app still learns only of the file the person picked.
+
 ## References
 
 - [ADR-0198](./0198-fs-snapshot-store.md) and
