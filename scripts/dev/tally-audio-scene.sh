@@ -16,6 +16,7 @@
 # Usage:
 #   scripts/dev/tally-audio-scene.sh --fixture   # build the mount, then drive
 #   scripts/dev/tally-audio-scene.sh             # drive against an existing one
+#   scripts/dev/tally-audio-scene.sh --fixture-only   # build the mount, drive nothing
 #
 # The drive itself is apps/tally/scenes/tally-audio.scene.md, run by
 # scripts/dev/scene.sh (ADR-0248). What stays here is what a scene document
@@ -31,7 +32,7 @@ BIN="${TALLYAUDIO_BIN:-$OUT/bin}"
 MOUNT=tally-audio # the scene document anchors on this name
 MOUNT_ID="${TALLYAUDIO_MOUNT_ID:-0x3BFE363BCF148011}"
 FIXTURE=0
-[[ "${1:-}" == "--fixture" ]] && FIXTURE=1
+[[ "${1:-}" == "--fixture" || "${1:-}" == "--fixture-only" ]] && FIXTURE=1
 log() { printf '%s\n' "$*" >&2; }
 die() { log "tally-audio-scene: $*"; exit 1; }
 mkdir -p "$OUT/logs" "$BIN"
@@ -51,6 +52,7 @@ if ((FIXTURE)); then
 	( cd "$root" && go build -tags "$(tr -d '\n' <./tags)" -o "$BIN/boxer" ./public/app ) || die "go build failed"
 	"$BIN/boxer" --logFormat=console --logLevel=warn fs snapshot \
 		--mount "$MOUNT_ID" --name "$MOUNT" --ttl-days 7 "$tree" || die "snapshot failed"
+	[[ "$1" == "--fixture-only" ]] && exit 0
 fi
 
 # The staging directory is this script's, so it can say afterwards that it is

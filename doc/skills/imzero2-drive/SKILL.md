@@ -219,6 +219,17 @@ scripts/dev/scene.sh --only history apps/play/scenes
 scripts/dev/scene.sh --dryRun path/to/x.scene.md       # resolve anchors, capture nothing
 ```
 
+A scene whose data is missing is skipped, and a tour on an empty server skips
+many. `scripts/dev/scene-data.sh` makes what the scenes under `apps/` and
+`public/` ask for (flights, `anchor.facts`, `boxer.facts`, the lading mounts)
+on a throwaway server, and only there:
+
+```sh
+scripts/ci/clickhouse_server.sh start DIR 18123 19009
+export CLICKHOUSE_URL=http://127.0.0.1:18123/
+scripts/dev/scene-data.sh
+```
+
 The runner allocates ports, picks a client that can do what the scene needs,
 refuses one older than the generated interpreter, tears the host down on every
 exit path, and writes `index.md` with each scene's prose, captures and trace.
