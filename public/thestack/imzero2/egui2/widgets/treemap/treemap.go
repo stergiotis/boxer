@@ -52,8 +52,6 @@
 package treemap
 
 import (
-	"fmt"
-
 	"github.com/rs/zerolog/log"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
@@ -1258,17 +1256,4 @@ func (inst *Treemap) renderBody() {
 			c.Label(cur.Name + " — " + inst.formatSize(cur.TotalSize())).Send()
 		}
 	}
-}
-
-func formatBytes(bytes float64) string {
-	if bytes < 1024 {
-		return fmt.Sprintf("%.0f B", bytes)
-	}
-	var suffixes = []string{"KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"}
-	div, exp := 1024.0, 0
-	for n := bytes / 1024; n >= 1024 && exp < len(suffixes)-1; n /= 1024 {
-		div *= 1024
-		exp++
-	}
-	return fmt.Sprintf("%.2f %s", bytes/div, suffixes[exp])
 }

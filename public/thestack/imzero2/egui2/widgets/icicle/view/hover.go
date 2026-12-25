@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
@@ -68,17 +69,17 @@ func (s *state) frameTip(idx int, vMin float64, vMax float64) string {
 	var shares []string
 	if len(path) > 2 {
 		if up := &s.lay.Nodes[path[len(path)-2]]; up.Total > 0 {
-			shares = append(shares, percent(n.Total/up.Total)+" of "+up.Label)
+			shares = append(shares, humanfmt.Share(n.Total/up.Total)+" of "+up.Label)
 		}
 	}
 	if t := s.lay.Report.Total; t > 0 {
-		shares = append(shares, percent(n.Total/t)+" of the whole")
+		shares = append(shares, humanfmt.Share(n.Total/t)+" of the whole")
 	}
 	if len(shares) > 0 {
 		lines = append(lines, strings.Join(shares, " · "))
 	}
 	if n.Self > 0 && n.Self < n.Total {
-		lines = append(lines, fmt.Sprintf("%s of it its own (%s)", s.valueText(n.Self), percent(n.Self/n.Total)))
+		lines = append(lines, fmt.Sprintf("%s of it its own (%s)", s.valueText(n.Self), humanfmt.Share(n.Self/n.Total)))
 	}
 	if s.opts.clickZooms {
 		switch {
@@ -96,16 +97,4 @@ func (s *state) valueText(v float64) string {
 		return s.opts.FormatValue(v)
 	}
 	return strings.TrimSpace(strconv.FormatFloat(v, 'g', 6, 64) + " " + s.lay.Report.Unit)
-}
-
-// percent formats a share so that a small one does not read as none.
-func percent(share float64) string {
-	p := share * 100
-	switch {
-	case p > 0 && p < 0.1:
-		return "under 0.1%"
-	case p < 100 && p > 99.9:
-		return "over 99.9%"
-	}
-	return strings.TrimSuffix(strconv.FormatFloat(p, 'f', 1, 64), ".0") + "%"
 }

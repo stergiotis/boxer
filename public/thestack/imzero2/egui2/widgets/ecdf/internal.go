@@ -1,11 +1,8 @@
 package ecdf
 
 import (
-	"math"
 	"sort"
-	"strconv"
 
-	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
 )
 
@@ -166,43 +163,4 @@ func nearestIdx(sorted []float64, x float64) int {
 // curve.
 func withAlpha(packed uint32, alpha uint8) uint32 {
 	return (packed &^ 0xFF) | uint32(alpha)
-}
-
-// formatShare prints a share of the values as a percentage with enough
-// decimals to tell it from 0 and from 100: "100%" is every value.
-func formatShare(p float64) string {
-	switch d := min(p, 1-p); {
-	case p <= 0:
-		return "0%"
-	case p >= 1:
-		return "100%"
-	case d >= 1e-2:
-		return strconv.FormatFloat(p*100, 'f', 1, 64) + "%"
-	case d >= 1e-3:
-		return strconv.FormatFloat(p*100, 'f', 2, 64) + "%"
-	case d >= 1e-5:
-		return strconv.FormatFloat(p*100, 'f', 3, 64) + "%"
-	case p < 0.5:
-		return "under 0.001%"
-	}
-	return "over 99.999%"
-}
-
-// formatValue prints v with about four significant digits, whole from 1000
-// up and with thousands separated; magnitudes a reader would count zeros of
-// are left to the exponent form.
-func formatValue(v float64) string {
-	a := math.Abs(v)
-	switch {
-	case a >= 1e3 && a < 1e12:
-		return humanize.Comma(int64(math.Round(v)))
-	case a >= 1e-4 && a < 1e3:
-		decimals := 3 - int(math.Floor(math.Log10(a)))
-		s := strconv.FormatFloat(v, 'f', decimals, 64)
-		if f, err := strconv.ParseFloat(s, 64); err == nil {
-			s = strconv.FormatFloat(f, 'f', -1, 64)
-		}
-		return s
-	}
-	return strconv.FormatFloat(v, 'g', 4, 64)
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -473,7 +474,7 @@ func formatReadout(ch Crosshair) (lines []string) {
 		about = "about "
 	}
 	lines = append(lines, fmt.Sprintf("At %s: %s%s of the %s values are at or below it (F = %.3f).",
-		ch.value(ch.X), about, formatShare(ch.FnX), humanize.Comma(int64(ch.SampleN)), ch.FnX))
+		ch.value(ch.X), about, humanfmt.Share(ch.FnX), humanize.Comma(int64(ch.SampleN)), ch.FnX))
 	if !ch.FromGrid {
 		lines = append(lines, fmt.Sprintf("Nearest value in the sample: %s, number %s in order.",
 			ch.value(ch.NearestX), humanize.Comma(int64(ch.NearestIdx+1))))
@@ -483,7 +484,7 @@ func formatReadout(ch Crosshair) (lines []string) {
 	}
 	lines = append(lines, fmt.Sprintf(
 		"With %.6g%% confidence the true share is between %s and %s, here and at every other value at once.",
-		ch.coverage(), formatShare(ch.LowerX), formatShare(ch.UpperX)), ch.bandProvenance())
+		ch.coverage(), humanfmt.Share(ch.LowerX), humanfmt.Share(ch.UpperX)), ch.bandProvenance())
 	return
 }
 
@@ -496,7 +497,7 @@ func (ch Crosshair) value(v float64) string {
 	if ch.Format != nil {
 		return ch.Format(v)
 	}
-	return formatValue(v)
+	return humanfmt.Number(v)
 }
 
 // bandProvenance names the band drawn: its family and the sample size it was

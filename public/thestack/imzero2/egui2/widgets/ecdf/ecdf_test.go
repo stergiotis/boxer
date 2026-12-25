@@ -296,8 +296,8 @@ func TestFormatReadoutExactRawSample(t *testing.T) {
 // of the sample, and the preview band is named as one.
 func TestFormatReadoutGridPreview(t *testing.T) {
 	assert.Equal(t, []string{
-		"At 50: about 50.0% of the 2,000 values are at or below it (F = 0.500).",
-		"With 95% confidence the true share is between 42.0% and 58.0%, here and at every other value at once.",
+		"At 50: about 50% of the 2,000 values are at or below it (F = 0.500).",
+		"With 95% confidence the true share is between 42% and 58%, here and at every other value at once.",
 		"Band: DKW for n = 2,000, instant and wider than an exact one.",
 	}, formatReadout(Crosshair{
 		Valid: true, X: 50, FnX: 0.5,
@@ -335,25 +335,6 @@ func TestFormatReadoutCoverageVariesWithAlpha(t *testing.T) {
 	assert.Contains(t, mk(0.10), "With 90% confidence")
 	assert.Contains(t, mk(0.05), "With 95% confidence")
 	assert.Contains(t, mk(0.01), "With 99% confidence")
-}
-
-// 0% and 100% are said of none and of all, never of nearly.
-func TestFormatShareKeepsTheEndsApart(t *testing.T) {
-	for p, want := range map[float64]string{
-		0: "0%", 1: "100%", 0.5: "50.0%", 0.9996: "99.960%", 0.0042: "0.42%",
-		1e-7: "under 0.001%", 1 - 1e-7: "over 99.999%", 0.99995: "99.995%",
-	} {
-		assert.Equal(t, want, formatShare(p), "%v", p)
-	}
-}
-
-func TestFormatValue(t *testing.T) {
-	for v, want := range map[float64]string{
-		0: "0", 12.3456: "12.35", 999.96: "1000", 1234.5: "1,235", -60123: "-60,123",
-		2e9: "2,000,000,000", 0.000123456: "0.0001235", 1.5e-7: "1.5e-07", 4: "4",
-	} {
-		assert.Equal(t, want, formatValue(v), "%v", v)
-	}
 }
 
 // TestFormatStatusLineTerse exercises the compact one-line variant:

@@ -20,6 +20,7 @@ import (
 
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -624,14 +625,14 @@ func formatVerbose(ch Crosshair) (lines []string) {
 func (ch Crosshair) boxSentence() string {
 	if ch.Depth >= 2 {
 		return fmt.Sprintf("%s: the middle %s of %s values lie between %s and %s.", ch.Name,
-			formatPercent(ch.DepthUpperQ-ch.DepthLowerQ), ch.count(), ch.value(ch.DepthLow), ch.value(ch.DepthHigh))
+			humanfmt.Share(ch.DepthUpperQ-ch.DepthLowerQ), ch.count(), ch.value(ch.DepthLow), ch.value(ch.DepthHigh))
 	}
 	side, which := "above", "largest"
 	if ch.PlotY < ch.MaxDepthLow {
 		side, which = "below", "smallest"
 	}
 	return fmt.Sprintf("%s at %s: %s the last box, so among the %s %s of %s values.", ch.Name,
-		ch.value(ch.PlotY), side, which, formatPercent(math.Ldexp(1, -int(ch.MaxDepth))), ch.count())
+		ch.value(ch.PlotY), side, which, humanfmt.Share(math.Ldexp(1, -int(ch.MaxDepth))), ch.count())
 }
 
 // beyondSentence says how many values lie past the ends of the hovered box
@@ -659,7 +660,7 @@ func (ch Crosshair) value(v float64) string {
 	if ch.Format != nil {
 		return ch.Format(v)
 	}
-	return formatValue(v)
+	return humanfmt.Number(v)
 }
 
 // withAlpha replaces the alpha byte (low 8 bits) of an RGBA-packed

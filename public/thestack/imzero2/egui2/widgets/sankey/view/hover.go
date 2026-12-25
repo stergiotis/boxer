@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
@@ -69,7 +70,7 @@ func (s *state) nodeTip(i int) string {
 	n := &s.lay.Nodes[i]
 	lines := []string{n.Label, s.valueText(n.Value)}
 	if t := s.lay.Report.Total; t > 0 {
-		lines = append(lines, percent(n.Value/t)+" of the total")
+		lines = append(lines, humanfmt.Share(n.Value/t)+" of the total")
 	}
 	if d := n.In - n.Out; n.In > 0 && n.Out > 0 && (d > 1e-9*n.Value || -d > 1e-9*n.Value) {
 		lines = append(lines, s.valueText(n.In)+" in, "+s.valueText(n.Out)+" out")
@@ -84,13 +85,13 @@ func (s *state) linkTip(li int) string {
 	src, dst := &s.lay.Nodes[l.Source], &s.lay.Nodes[l.Target]
 	lines := []string{s.linkName(li), s.valueText(l.Value)}
 	if src.Out > 0 {
-		lines = append(lines, percent(l.Value/src.Out)+" of what leaves "+src.Label)
+		lines = append(lines, humanfmt.Share(l.Value/src.Out)+" of what leaves "+src.Label)
 	}
 	if dst.In > 0 {
-		lines = append(lines, percent(l.Value/dst.In)+" of what enters "+dst.Label)
+		lines = append(lines, humanfmt.Share(l.Value/dst.In)+" of what enters "+dst.Label)
 	}
 	if t := s.lay.Report.Total; t > 0 {
-		lines = append(lines, percent(l.Value/t)+" of the total")
+		lines = append(lines, humanfmt.Share(l.Value/t)+" of the total")
 	}
 	if l.Label != "" {
 		lines = append(lines, l.Label)
@@ -103,16 +104,4 @@ func (s *state) valueText(v float64) string {
 		return s.opts.FormatValue(v)
 	}
 	return strings.TrimSpace(strconv.FormatFloat(v, 'g', 6, 64) + " " + s.lay.Report.Unit)
-}
-
-// percent formats a share so that a small one does not read as none.
-func percent(share float64) string {
-	p := share * 100
-	switch {
-	case p > 0 && p < 0.1:
-		return "under 0.1%"
-	case p < 100 && p > 99.9:
-		return "over 99.9%"
-	}
-	return strings.TrimSuffix(strconv.FormatFloat(p, 'f', 1, 64), ".0") + "%"
 }

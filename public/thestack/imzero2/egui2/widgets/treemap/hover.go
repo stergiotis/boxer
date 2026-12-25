@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -178,7 +179,7 @@ func (inst *Treemap) formatSize(v float64) string {
 	if inst.Opts.FormatValue != nil {
 		return inst.Opts.FormatValue(v)
 	}
-	return formatBytes(v)
+	return humanfmt.Bytes(uint64(max(v, 0)))
 }
 
 // sharesText gives size as a share of the container it lies in and of the
@@ -195,24 +196,12 @@ func sharesText(path []*layout.Node, size float64) string {
 	}
 	var parts []string
 	if t := in.TotalSize(); in != root && t > 0 {
-		parts = append(parts, percent(size/t)+" of "+in.Name)
+		parts = append(parts, humanfmt.Share(size/t)+" of "+in.Name)
 	}
 	if t := root.TotalSize(); t > 0 {
-		parts = append(parts, percent(size/t)+" of "+root.Name)
+		parts = append(parts, humanfmt.Share(size/t)+" of "+root.Name)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// percent formats a share so that a small one does not read as none.
-func percent(share float64) string {
-	p := share * 100
-	switch {
-	case p > 0 && p < 0.1:
-		return "under 0.1%"
-	case p < 100 && p > 99.9:
-		return "over 99.9%"
-	}
-	return strings.TrimSuffix(fmt.Sprintf("%.1f", p), ".0") + "%"
 }
 
 // statusText is the line under the container: the hovered cell, else what is

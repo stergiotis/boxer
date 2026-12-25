@@ -9,6 +9,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
@@ -305,7 +306,7 @@ func TestFormatVerboseInsideBox(t *testing.T) {
 		DepthLow: 10, DepthHigh: 20000, DepthTailCount: 385,
 	}
 	assert.Equal(t, []string{
-		"lat: the middle 93.75% of the 12,345 values lie between 10 and 20,000.",
+		"lat: the middle 93.8% of the 12,345 values lie between 10 and 20,000.",
 		"About 385 lie beyond each end. Median 15.",
 	}, formatVerbose(ch))
 	ch.Format = func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) + " ms" }
@@ -338,15 +339,13 @@ func TestFormatVerboseExplainsTheMarks(t *testing.T) {
 }
 
 // Each depth's share is told apart from the next one's and from everything.
-func TestFormatPercentTellsDepthsApart(t *testing.T) {
+func TestDepthSharesReadApart(t *testing.T) {
 	seen := map[string]bool{"100%": true}
 	for d := 2; d <= int(letterval.MaxDepth); d++ {
-		s := formatPercent(1 - 2*math.Ldexp(1, -d))
+		s := humanfmt.Share(1 - 2*math.Ldexp(1, -d))
 		assert.False(t, seen[s], "depth %d prints %s again", d, s)
 		seen[s] = true
 	}
-	assert.Equal(t, "50%", formatPercent(0.5))
-	assert.Equal(t, "87.5%", formatPercent(0.875))
 }
 
 // A hue fades towards the ground with depth, so the middle half stands out

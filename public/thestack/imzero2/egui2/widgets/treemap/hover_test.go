@@ -90,16 +90,6 @@ func TestSharesTextOfASelfCell(t *testing.T) {
 	}
 }
 
-func TestPercentKeepsTheEndsApart(t *testing.T) {
-	for share, want := range map[float64]string{
-		0: "0%", 0.0001: "under 0.1%", 0.125: "12.5%", 0.5: "50%", 0.99999: "over 99.9%", 1: "100%",
-	} {
-		if got := percent(share); got != want {
-			t.Errorf("percent(%v) = %q, want %q", share, got, want)
-		}
-	}
-}
-
 func TestStatusText(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	sm := c.CurrentApplicationState.StateManager

@@ -56,6 +56,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/letterval"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -198,11 +199,10 @@ const defaultExactBandBucketRatio = 1.25
 const ecdfStatusBudget float32 = 130
 
 // FormatFunc converts one of the summary's float values into a display
-// string for the level-1 label. The default ([humanizeValue]) prints
-// plain ~3-significant-figure decimals in the comfortable [0.001, 1000)
-// band and switches to SI metric prefixes outside it (1.23k, 4.5M, 12µ)
-// so the inline summary stays compact and never falls back to
-// scientific notation. Override via [Input.Format] for unit suffixes
+// string for the level-1 label. The default ([humanfmt.Compact]) prints
+// three significant figures, with an SI prefix on the large and the small
+// (12.3k, 4.5M, 12µ), so the inline summary stays short and never falls
+// back to the exponent form. Override via [Input.Format] for unit suffixes
 // or domain-specific precision.
 type FormatFunc func(float64) string
 
@@ -253,7 +253,7 @@ type Input struct {
 	// px below its plain-widget siblings (the "Ragged Control Row" note in
 	// the imzero2 skill). The caller must then provide the horizontal.
 	Inline bool
-	// Format renders one summary value; nil takes [humanizeValue].
+	// Format renders one summary value; nil takes [humanfmt.Compact].
 	Format FormatFunc
 	// Unit, when non-empty, is written once after the last quantile value
 	// ("fps", "ms", "MB") so the level-1 summary reads as dimensioned. Not
@@ -391,7 +391,7 @@ func (in Input) resolved() Input {
 		in.PopupPad = 0
 	}
 	if in.Format == nil {
-		in.Format = humanizeValue
+		in.Format = humanfmt.Compact
 	}
 	if in.GridN < 2 {
 		in.GridN = defaultEcdfGridN

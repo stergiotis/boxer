@@ -10,6 +10,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
 	"github.com/stergiotis/boxer/public/analytics/stats/tdigest"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -61,7 +62,7 @@ func TestComputeFiveNumberSummaryUniform(t *testing.T) {
 
 func TestFormatSummaryFullLayout(t *testing.T) {
 	s := fiveNumberSummary{n: 1024, min: 0.1, q1: 12.5, median: 18, q3: 24, max: 89.2}
-	label := formatSummary(s, true, true, humanizeValue, "fps")
+	label := formatSummary(s, true, true, humanfmt.Compact, "fps")
 	assert.True(t, strings.HasPrefix(label, icons.IconChartLine), "icon prefix missing: %q", label)
 	assert.Contains(t, label, "n=1,024")
 	// Every quantile is labelled with its percentile rank.
@@ -78,7 +79,7 @@ func TestFormatSummaryFullLayout(t *testing.T) {
 
 func TestFormatSummaryNoData(t *testing.T) {
 	s := fiveNumberSummary{}
-	label := formatSummary(s, true, true, humanizeValue, "fps")
+	label := formatSummary(s, true, true, humanfmt.Compact, "fps")
 	assert.Contains(t, label, "(no data)")
 	// n=, the percentile labels, and the unit must not leak into the empty path.
 	assert.NotContains(t, label, "n=")
@@ -118,7 +119,7 @@ func TestResolvedDefaults(t *testing.T) {
 	assert.False(t, r.HideIcon)
 	require.NotNil(t, r.Format)
 	_ = r.Format(0.0)
-	assert.Equal(t, humanizeValue(0.5), r.Format(0.5))
+	assert.Equal(t, humanfmt.Compact(0.5), r.Format(0.5))
 	assert.Equal(t, defaultEcdfGridN, r.GridN)
 	assert.Equal(t, "", Input{}.Unit)
 	mod := Input{PopupWidth: 640, PopupHeight: 400, HideN: true, HideIcon: true, Unit: "ms"}.resolved()
@@ -167,8 +168,8 @@ func TestHumanizeValue(t *testing.T) {
 		{-8, "-8"},
 		{-2.5, "-2.5"},
 		// large magnitudes: SI up-prefixes instead of 1.2e+06
-		{1000, "1k"},
-		{1234, "1.23k"},
+		{1000, "1,000"},
+		{1234, "1,234"},
 		{12345, "12.3k"},
 		{123456, "123k"},
 		{999999, "1M"}, // rounds up across the k→M boundary
@@ -185,15 +186,15 @@ func TestHumanizeValue(t *testing.T) {
 		{-1.2e-5, "-12µ"},
 	}
 	for _, tc := range cases {
-		got := humanizeValue(tc.in)
-		assert.Equal(t, tc.want, got, "humanizeValue(%v)", tc.in)
+		got := humanfmt.Compact(tc.in)
+		assert.Equal(t, tc.want, got, "humanfmt.Compact(%v)", tc.in)
 		// The whole point: a summary token never carries an exponent marker.
 		assert.NotContains(t, got, "e", "scientific notation leaked for %v", tc.in)
 	}
 	// Non-finite inputs degrade to strconv's 'g' form rather than panicking.
-	assert.Equal(t, "NaN", humanizeValue(math.NaN()))
-	assert.Equal(t, "+Inf", humanizeValue(math.Inf(1)))
-	assert.Equal(t, "-Inf", humanizeValue(math.Inf(-1)))
+	assert.Equal(t, "NaN", humanfmt.Compact(math.NaN()))
+	assert.Equal(t, "+Inf", humanfmt.Compact(math.Inf(1)))
+	assert.Equal(t, "-Inf", humanfmt.Compact(math.Inf(-1)))
 }
 
 // TestStateDefaultsToEcdfTab pins the zero-value contract: a freshly
@@ -304,8 +305,8 @@ func TestFormatTailClipNote(t *testing.T) {
 		d.Push(float64(i % 100))
 	}
 	d.Push(1e9)
-	assert.Equal(t, "", formatTailClipNote(d, d.Min(), d.Max(), false, false, humanizeValue))
-	note := formatTailClipNote(d, d.Min(), 99, false, true, humanizeValue)
+	assert.Equal(t, "", formatTailClipNote(d, d.Min(), d.Max(), false, false, humanfmt.Compact))
+	note := formatTailClipNote(d, d.Min(), 99, false, true, humanfmt.Compact)
 	assert.Contains(t, note, "Showing 0 to 99.")
 	assert.Contains(t, note, "% of the values lie above, up to 1G.")
 }
@@ -371,8 +372,8 @@ func TestEcdfGridFollowsTheBody(t *testing.T) {
 func TestSummarySentence(t *testing.T) {
 	s := fiveNumberSummary{n: 10000, min: 54, q1: 59, median: 60.1, q3: 61.1, max: 732}
 	assert.Equal(t, "10,000 values, from 54 ms to 732 ms. About half are at or below 60.1 ms (p50, the median), "+
-		"and the middle half lies between 59 ms (p25) and 61.1 ms (p75).", summarySentence(s, humanizeValue, "ms"))
-	assert.Equal(t, "One value: 5.", summarySentence(fiveNumberSummary{n: 1, median: 5}, humanizeValue, ""))
+		"and the middle half lies between 59 ms (p25) and 61.1 ms (p75).", summarySentence(s, humanfmt.Compact, "ms"))
+	assert.Equal(t, "One value: 5.", summarySentence(fiveNumberSummary{n: 1, median: 5}, humanfmt.Compact, ""))
 }
 
 // TestProbeSlotsArePerScope guards the r21 pane probes and the band-job key
