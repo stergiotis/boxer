@@ -148,13 +148,13 @@ func (inst *Fetcher) readU64() uint64 {
 }
 func (inst *Fetcher) readU8() uint8 {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
-		return u.ReadUInt8()
+		return u.ReadUint8()
 	}
 	return 0
 }
 func (inst *Fetcher) readU32() uint32 {
 	for u := range typed.GetCurrentFffiVar().ReceiveMsg() {
-		return u.ReadUInt32()
+		return u.ReadUint32()
 	}
 	return 0
 }

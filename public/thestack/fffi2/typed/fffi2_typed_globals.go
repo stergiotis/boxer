@@ -45,6 +45,11 @@ func GetCurrentFffiVar() (fffi *runtime.Fffi2[*runtime.Unmarshaller]) {
 	return
 }
 
+// ResetCurrentFffiVar clears the installed channel. Intended for test teardown.
+func ResetCurrentFffiVar() {
+	currentFffiVar = nil
+}
+
 // SetCurrentFffiErrorHandler replaces the handler runtime errors go to. A nil
 // handler is a programming error and panics.
 func SetCurrentFffiErrorHandler(handler func(err error)) {

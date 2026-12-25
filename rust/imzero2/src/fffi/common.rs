@@ -20,5 +20,9 @@ pub enum FffiError {
     FieldTooLarge(u64, usize),
     #[error("widget id 0 is reserved (egui::Id::NULL)")]
     NullWidgetId,
+    /// A slice writer declared a length that disagreed with the number of
+    /// elements its iterator actually yielded.
+    #[error("slice writer declared {expected} elements, iterator yielded {actual}")]
+    SliceLengthMismatch { expected: usize, actual: usize },
 }
 pub type FffiResult<T> = Result<T, FffiError>;

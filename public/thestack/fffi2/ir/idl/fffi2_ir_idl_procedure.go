@@ -30,14 +30,10 @@ func NewProceduralNode(name naming.StylableName) *ProceduralNodeBuilder {
 					Types: nil,
 				},
 			},
-			Settings: ir.ProcedureFeaturesSpec{
-				BlockIterator: false,
-			},
 			ApplyCode: ir.CodeHolder{
 				CodeClientRust: ir.DefaultCode,
 				CodeServerGo:   ir.DefaultCode,
 			},
-			ReturnType: nil,
 		},
 	}
 }
@@ -64,14 +60,6 @@ func (inst *ProceduralNodeBuilder) WithEffect(v ir.EffectE) *ProceduralNodeBuild
 	inst.node.Effect = v
 	return inst
 }
-func (inst *ProceduralNodeBuilder) WithSettingBlockIterator(v bool) *ProceduralNodeBuilder {
-	inst.node.Settings.BlockIterator = v
-	return inst
-}
-func (inst *ProceduralNodeBuilder) WithReturnType(v ir.TypeI) *ProceduralNodeBuilder {
-	inst.node.ReturnType = v
-	return inst
-}
 func (inst *ProceduralNodeBuilder) WithApplyCodeClientRust(code ir.VerbatimCodeI) *ProceduralNodeBuilder {
 	inst.node.ApplyCode.CodeClientRust = code
 	return inst
@@ -82,13 +70,16 @@ func (inst *ProceduralNodeBuilder) WithApplyCodeServerGo(code ir.VerbatimCodeI) 
 }
 func (inst *ProceduralNodeBuilder) AddArguments(spec ir.ArgumentSpec) *ProceduralNodeBuilder {
 	checkNameClashesPedantic(inst.node.Arguments.PlainArguments.Names, spec.PlainArguments.Names)
+	checkNameClashesPedantic(inst.node.Arguments.EvaluatedArguments.Names, spec.PlainArguments.Names)
+	checkNameClashesPedantic(spec.PlainArguments.Names, spec.EvaluatedArguments.Names)
 	inst.node.Arguments.PlainArguments.Names = append(inst.node.Arguments.PlainArguments.Names, spec.PlainArguments.Names...)
 	inst.node.Arguments.PlainArguments.Types = append(inst.node.Arguments.PlainArguments.Types, spec.PlainArguments.Types...)
-	inst.node.Arguments.PlainArguments.ColorArgKinds = append(inst.node.Arguments.PlainArguments.ColorArgKinds, spec.PlainArguments.ColorArgKinds...)
+	inst.node.Arguments.PlainArguments.Annotations = append(inst.node.Arguments.PlainArguments.Annotations, spec.PlainArguments.Annotations...)
 	checkNameClashesPedantic(inst.node.Arguments.EvaluatedArguments.Names, spec.EvaluatedArguments.Names)
+	checkNameClashesPedantic(inst.node.Arguments.PlainArguments.Names, spec.EvaluatedArguments.Names)
 	inst.node.Arguments.EvaluatedArguments.Names = append(inst.node.Arguments.EvaluatedArguments.Names, spec.EvaluatedArguments.Names...)
 	inst.node.Arguments.EvaluatedArguments.AcceptedTypes = append(inst.node.Arguments.EvaluatedArguments.AcceptedTypes, spec.EvaluatedArguments.AcceptedTypes...)
-	inst.node.Arguments.EvaluatedArguments.ColorArgKinds = append(inst.node.Arguments.EvaluatedArguments.ColorArgKinds, spec.EvaluatedArguments.ColorArgKinds...)
+	inst.node.Arguments.EvaluatedArguments.Annotations = append(inst.node.Arguments.EvaluatedArguments.Annotations, spec.EvaluatedArguments.Annotations...)
 	return inst
 }
 func (inst *ProceduralNodeBuilder) Build() *ir.ProceduralNode {

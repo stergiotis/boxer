@@ -18,18 +18,75 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
 )
 
-var ReservedMethodNames = []naming.StylableName{
-	"Send",
-	"Keep",
-}
-
-type GeneratorStateE uint8
-
 const (
-	GenerateStateInitial GeneratorStateE = 1 << 0
-	GenerateStateChecked GeneratorStateE = 1 << 1
+	defaultBlockEndFunc         = "End"
+	defaultIdentityCreatorType  = "WidgetIdCreatorI"
+	defaultIdentityRefType      = "widgethandle.WidgetHandle"
+	defaultIdentityRefImport    = "github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	defaultFuncProcIdOffsetExpr = "FuncProcIdOffset"
 )
 
+// ArgAdapter customizes the Go parameter type and marshalling statement emitted
+// for arguments carrying a specific ir.ArgAnnotation.
+type ArgAdapter struct {
+	// GoType is the Go parameter type emitted in generated signatures.
+	GoType string
+	// Imports lists import paths required in generated files using this adapter.
+	Imports []string
+	// PutPlain formats the marshalling statement for a plain argument given the
+	// builder variable name (e.g. "r") and parameter name.
+	PutPlain func(builderVar, argVar string) string
+	// PutEval formats the marshalling statement for an evaluated argument given
+	// the builder variable name and parameter name.
+	PutEval func(builderVar, argVar string) string
+}
+
+// Config configures Go server binding generation. Zero-value fields fall back
+// to defaults matching the imzero2/egui2 conventions.
+type Config struct {
+	// BlockEndFunc is the function invoked at the end of a BlockIterator scope
+	// (default: "End").
+	BlockEndFunc string
+	// IdentityCreatorType is the Go parameter/field type for HasId (!IsReference)
+	// nodes (default: "WidgetIdCreatorI").
+	IdentityCreatorType string
+	// IdentityRefType is the Go parameter type for HasId && IsReference nodes
+	// (default: "widgethandle.WidgetHandle").
+	IdentityRefType string
+	// IdentityRefImport is the import path for IdentityRefType when used.
+	// Defaults to widgethandle when IdentityRefType is empty; leave empty when
+	// a custom IdentityRefType is declared in the generated package itself.
+	IdentityRefImport string
+	// FuncProcIdOffsetExpr is the Go expression added to FuncProcId enum values
+	// (default: "FuncProcIdOffset").
+	FuncProcIdOffsetExpr string
+	// ArgAdapters maps ir.ArgAnnotation values to custom Go types and
+	// marshalling helpers.
+	ArgAdapters map[ir.ArgAnnotation]ArgAdapter
+	// ValidateOptions are passed to ir.Validate before generating code.
+	ValidateOptions []ir.ValidateOption
+}
+
+func (inst Config) withDefaults() Config {
+	if inst.BlockEndFunc == "" {
+		inst.BlockEndFunc = defaultBlockEndFunc
+	}
+	if inst.IdentityCreatorType == "" {
+		inst.IdentityCreatorType = defaultIdentityCreatorType
+	}
+	if inst.IdentityRefType == "" {
+		inst.IdentityRefType = defaultIdentityRefType
+		if inst.IdentityRefImport == "" {
+			inst.IdentityRefImport = defaultIdentityRefImport
+		}
+	}
+	if inst.FuncProcIdOffsetExpr == "" {
+		inst.FuncProcIdOffsetExpr = defaultFuncProcIdOffsetExpr
+	}
+	return inst
+}
+
+// WriterHolder collects the output streams for the five generated Go files.
 type WriterHolder struct {
 	MethodWriter  io.Writer
 	FactoryWriter io.Writer
@@ -54,46 +111,58 @@ func composeTypeName(t ir.TypeI) string {
 	return "<invalid>"
 }
 
-// colorTypeCodeFor returns the Go type string to emit for a color-annotated
-// plain argument. Returns "" if the argument is not color-annotated, letting
-// the caller fall through to its default primitive-type emission.
-func colorTypeCodeFor(kind ir.ColorArgKindE) string {
-	switch kind {
-	case ir.ColorArgKindScalar:
-		return "color.Color"
-	case ir.ColorArgKindSlice:
-		return "color.Colors"
+func annotationAt(annotations []ir.ArgAnnotation, i int) ir.ArgAnnotation {
+	if i < len(annotations) {
+		return annotations[i]
 	}
-	return ""
+	return ir.ArgAnnotationNone
 }
 
-func generateArgumentsDeclPlain(first bool, w io.Writer, spec ir.PlainArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (firstOut bool) {
+func lookupAdapter(cfg Config, ann ir.ArgAnnotation, acc *compiletime.ErrAccumulator) (adapter ArgAdapter, ok bool) {
+	if ann == ir.ArgAnnotationNone {
+		return
+	}
+	adapter, ok = cfg.ArgAdapters[ann]
+	if !ok {
+		acc.Merge(eb.Build().Str("annotation", string(ann)).Errorf("no ArgAdapter configured for annotation"))
+	}
+	return
+}
+
+func generateArgumentsDeclPlain(first bool, w io.Writer, spec ir.PlainArgumentSpec, cfg Config, acc *compiletime.ErrAccumulator) (firstOut bool) {
 	var err error
 	for i, name := range spec.Names {
 		typ := spec.Types[i]
 		if !first {
 			_, err = fmt.Fprint(w, ", ")
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 		var typeCode string
-		if i < len(spec.ColorArgKinds) {
-			typeCode = colorTypeCodeFor(spec.ColorArgKinds[i])
+		if ann := annotationAt(spec.Annotations, i); ann != ir.ArgAnnotationNone {
+			if adapter, ok := lookupAdapter(cfg, ann, acc); ok {
+				if adapter.GoType == "" {
+					acc.Merge(eb.Build().Str("annotation", string(ann)).Errorf("ArgAdapter has empty GoType"))
+				} else {
+					typeCode = adapter.GoType
+				}
+			}
 		}
 		if typeCode == "" {
 			typeCode, _, _, err = codegen.GenerateGoCode(typ, encodingaspects.EmptyAspectSet)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 		_, err = fmt.Fprintf(w, "%s %s",
 			name.Convert(naming.LowerCamelCase),
 			typeCode,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 		first = false
 	}
 	firstOut = first
 	return
 }
-func generateArgumentsDeclPlainLastIterator(w io.Writer, it iter.Seq2[naming.StylableName, canonicaltypes.PrimitiveAstNodeI], tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateArgumentsDeclPlainLastIterator(w io.Writer, it iter.Seq2[naming.StylableName, canonicaltypes.PrimitiveAstNodeI], acc *compiletime.ErrAccumulator) {
 	var err error
 	names := make([]naming.StylableName, 0, 4)
 	typs := make([]canonicaltypes.PrimitiveAstNodeI, 0, 4)
@@ -110,26 +179,27 @@ func generateArgumentsDeclPlainLastIterator(w io.Writer, it iter.Seq2[naming.Sty
 		for name, typ := range ragged.Zip2(names[:l-1], typs[:l-1]) {
 			if !first {
 				_, err = fmt.Fprint(w, ", ")
-				tracker.MergeError(err)
+				acc.Merge(err)
 			}
 			var typeCode string
 			typeCode, _, _, err = codegen.GenerateGoCode(typ, encodingaspects.EmptyAspectSet)
-			tracker.MergeError(err)
+			acc.Merge(err)
 			_, err = fmt.Fprintf(w, "%s %s",
 				name.Convert(naming.LowerCamelCase),
 				typeCode,
 			)
+			acc.Merge(err)
 			first = false
 		}
 	}
 	if !first {
 		_, err = fmt.Fprint(w, ", ")
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	if typs[l-1].IsScalar() {
 		var typeCode string
 		typeCode, _, _, err = codegen.GenerateGoCode(typs[l-1], encodingaspects.EmptyAspectSet)
-		tracker.MergeError(err)
+		acc.Merge(err)
 		_, err = fmt.Fprintf(w, "%s %s",
 			names[l-1].Convert(naming.LowerCamelCase),
 			typeCode,
@@ -137,94 +207,83 @@ func generateArgumentsDeclPlainLastIterator(w io.Writer, it iter.Seq2[naming.Sty
 	} else {
 		var typeCode string
 		typeCode, _, _, err = codegen.GenerateGoCode(canonicaltypes.DemoteToScalarPrim(typs[l-1]), encodingaspects.EmptyAspectSet)
-		tracker.MergeError(err)
+		acc.Merge(err)
 		_, err = fmt.Fprintf(w, "%s iter.Seq[%s]",
 			names[l-1].Convert(naming.LowerCamelCase),
 			typeCode,
 		)
 	}
-	tracker.MergeError(err)
-	return
+	acc.Merge(err)
 }
-func generateArgumentsDeclEvaluated(first bool, w io.Writer, spec ir.EvaluatedArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (firstOut bool) {
+
+func generateArgumentsDeclEvaluated(first bool, w io.Writer, spec ir.EvaluatedArgumentSpec, cfg Config, acc *compiletime.ErrAccumulator) (firstOut bool) {
 	var err error
 	for i, name := range spec.Names {
 		typ := spec.AcceptedTypes[i]
 		if !first {
 			_, err = fmt.Fprint(w, ", ")
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
-		if i < len(spec.ColorArgKinds) && spec.ColorArgKinds[i] == ir.ColorArgKindScalar {
-			_, err = fmt.Fprintf(w, "%s color.Color",
-				name.Convert(naming.LowerCamelCase),
-			)
+		if ann := annotationAt(spec.Annotations, i); ann != ir.ArgAnnotationNone {
+			if adapter, ok := lookupAdapter(cfg, ann, acc); ok {
+				if adapter.GoType == "" {
+					acc.Merge(eb.Build().Str("annotation", string(ann)).Errorf("ArgAdapter has empty GoType"))
+				} else {
+					_, err = fmt.Fprintf(w, "%s %s",
+						name.Convert(naming.LowerCamelCase),
+						adapter.GoType,
+					)
+					acc.Merge(err)
+				}
+			}
 		} else {
 			_, err = fmt.Fprintf(w, "%s typed.RetainedFffiHolderTyped[%s]",
 				name.Convert(naming.LowerCamelCase),
 				composeTypeName(typ),
 			)
+			acc.Merge(err)
 		}
-		tracker.MergeError(err)
 		first = false
 	}
 	firstOut = first
 	return
 }
-func generateFactoryArgumentsHandlingPlain(first bool, w io.Writer, spec ir.PlainArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (firstOut bool) {
+
+func generateArgumentsHandlingPlain(w io.Writer, spec ir.PlainArgumentSpec, cfg Config, acc *compiletime.ErrAccumulator) {
 	var err error
-	firstOut = first
 	for i, name := range spec.Names {
 		typ := spec.Types[i]
+		argVar := name.Convert(naming.LowerCamelCase).String()
+		if ann := annotationAt(spec.Annotations, i); ann != ir.ArgAnnotationNone {
+			if adapter, ok := lookupAdapter(cfg, ann, acc); ok {
+				if adapter.PutPlain == nil {
+					acc.Merge(eb.Build().Str("annotation", string(ann)).Errorf("ArgAdapter has nil PutPlain"))
+				} else {
+					_, err = fmt.Fprintf(w, "\t%s\n", adapter.PutPlain("r", argVar))
+					acc.Merge(err)
+				}
+			}
+			continue
+		}
 		var typeCode string
-		if firstOut {
-			_, err = fmt.Fprintf(w, "\tr := typed.NewRetainedFffiBuilder()\n")
-			tracker.MergeError(err)
-		}
-		firstOut = false
-		var kind ir.ColorArgKindE
-		if i < len(spec.ColorArgKinds) {
-			kind = spec.ColorArgKinds[i]
-		}
-		switch kind {
-		case ir.ColorArgKindScalar:
-			_, err = fmt.Fprintf(w, "\tcolor.PutAsU32(r, %s)\n",
-				name.Convert(naming.LowerCamelCase),
-			)
-			tracker.MergeError(err)
-			continue
-		case ir.ColorArgKindSlice:
-			_, err = fmt.Fprintf(w, "\tcolor.PutColorsSlice(r, %s)\n",
-				name.Convert(naming.LowerCamelCase),
-			)
-			tracker.MergeError(err)
-			continue
-		}
 		if typ.IsScalar() {
 			typeCode, _, _, err = codegen.GenerateGoCode(typ, encodingaspects.EmptyAspectSet)
-			tracker.MergeError(err)
+			acc.Merge(err)
 			typeCode = naming.MustBeValidStylableName(typeCode).Convert(naming.UpperCamelCase).String()
-			_, err = fmt.Fprintf(w, "\tr.Write%s(%s)\n",
-				typeCode,
-				name.Convert(naming.LowerCamelCase),
-			)
-			tracker.MergeError(err)
+			_, err = fmt.Fprintf(w, "\tr.Write%s(%s)\n", typeCode, argVar)
+			acc.Merge(err)
 		} else {
-			// Non-scalar types (homogeneous arrays like F64h, U32h, Sh, etc.)
-			// Use runtime.Put<ScalarType>SliceArg which handles nil + length prefix + elements
 			scalar := canonicaltypes.DemoteToScalarPrim(typ)
 			typeCode, _, _, err = codegen.GenerateGoCode(scalar, encodingaspects.EmptyAspectSet)
-			tracker.MergeError(err)
+			acc.Merge(err)
 			typeCode = naming.MustBeValidStylableName(typeCode).Convert(naming.UpperCamelCase).String()
-			_, err = fmt.Fprintf(w, "\truntime.Put%sSliceArg(r, %s)\n",
-				typeCode,
-				name.Convert(naming.LowerCamelCase),
-			)
-			tracker.MergeError(err)
+			_, err = fmt.Fprintf(w, "\truntime.Put%sSliceArg(r, %s)\n", typeCode, argVar)
+			acc.Merge(err)
 		}
 	}
-	return
 }
-func generateFetcherReturnHandlingPlain(w io.Writer, it iter.Seq2[naming.StylableName, canonicaltypes.PrimitiveAstNodeI], tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateFetcherReturnHandlingPlain(w io.Writer, it iter.Seq2[naming.StylableName, canonicaltypes.PrimitiveAstNodeI], acc *compiletime.ErrAccumulator) {
 	names := make([]naming.StylableName, 0, 4)
 	typs := make([]canonicaltypes.PrimitiveAstNodeI, 0, 4)
 	for name, typ := range it {
@@ -242,7 +301,7 @@ func generateFetcherReturnHandlingPlain(w io.Writer, it iter.Seq2[naming.Stylabl
 				name.Convert(naming.LowerCamelCase),
 				typS,
 			)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 	}
 	if typs[l-1].IsScalar() {
@@ -251,191 +310,169 @@ func generateFetcherReturnHandlingPlain(w io.Writer, it iter.Seq2[naming.Stylabl
 			names[l-1].Convert(naming.LowerCamelCase),
 			typS,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	} else {
 		typS := naming.MustBeValidStylableName(canonicaltypes.DemoteToScalarPrim(typs[l-1]).String()).Convert(naming.UpperCamelCase).String()
 		_, err := fmt.Fprintf(w, "\t%s = inst.iterate%sh()\n",
 			names[l-1].Convert(naming.LowerCamelCase),
 			typS,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
-	return
 }
-func generateFactoryArgumentsHandlingEvaluated(w io.Writer, spec ir.EvaluatedArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (firstOut bool) {
+
+func generateArgumentsHandlingEvaluated(w io.Writer, spec ir.EvaluatedArgumentSpec, cfg Config, acc *compiletime.ErrAccumulator) {
 	var err error
 	for i, name := range spec.Names {
-		var kind ir.ColorArgKindE
-		if i < len(spec.ColorArgKinds) {
-			kind = spec.ColorArgKinds[i]
-		}
-		if kind == ir.ColorArgKindScalar {
-			// PutColorAsRetainedColor32 is defined in the components package
-			// itself (generated code lives there), not in the color package,
-			// to avoid a color→components import cycle.
-			_, err = fmt.Fprintf(w, "\tPutColorAsRetainedColor32(r, %s)\n",
-				name.Convert(naming.LowerCamelCase),
-			)
-			tracker.MergeError(err)
+		argVar := name.Convert(naming.LowerCamelCase).String()
+		if ann := annotationAt(spec.Annotations, i); ann != ir.ArgAnnotationNone {
+			if adapter, ok := lookupAdapter(cfg, ann, acc); ok {
+				if adapter.PutEval == nil {
+					acc.Merge(eb.Build().Str("annotation", string(ann)).Errorf("ArgAdapter has nil PutEval"))
+				} else {
+					_, err = fmt.Fprintf(w, "\t%s\n", adapter.PutEval("r", argVar))
+					acc.Merge(err)
+				}
+			}
 			continue
 		}
-		_, err = fmt.Fprintf(w, "\tr.SpliceRetained(%s.Untype())\n",
-			name.Convert(naming.LowerCamelCase),
-		)
-		tracker.MergeError(err)
+		_, err = fmt.Fprintf(w, "\tr.SpliceRetained(%s.Untype())\n", argVar)
+		acc.Merge(err)
+	}
+}
+
+type importSet map[string]struct{}
+
+func (s importSet) add(paths ...string) {
+	for _, p := range paths {
+		if p != "" {
+			s[p] = struct{}{}
+		}
+	}
+}
+
+func writeImportBlock(w io.Writer, imports importSet, acc *compiletime.ErrAccumulator) {
+	if w == nil || len(imports) == 0 {
+		return
+	}
+	paths := make([]string, 0, len(imports))
+	for p := range imports {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	_, err := fmt.Fprint(w, "\nimport (\n")
+	acc.Merge(err)
+	for _, p := range paths {
+		_, err = fmt.Fprintf(w, "\t%q\n", p)
+		acc.Merge(err)
+	}
+	_, err = fmt.Fprint(w, ")\n")
+	acc.Merge(err)
+}
+
+func collectPlainSpecImports(spec ir.PlainArgumentSpec, cfg Config, dst importSet) {
+	for i, typ := range spec.Types {
+		if ann := annotationAt(spec.Annotations, i); ann != ir.ArgAnnotationNone {
+			if adapter, ok := cfg.ArgAdapters[ann]; ok {
+				dst.add(adapter.Imports...)
+			}
+			continue
+		}
+		if typ != nil && !typ.IsScalar() {
+			dst.add("github.com/stergiotis/boxer/public/thestack/fffi2/runtime")
+		}
+	}
+}
+
+func collectEvalSpecImports(spec ir.EvaluatedArgumentSpec, cfg Config, dst importSet) (usesTyped bool) {
+	for i := range spec.Names {
+		if ann := annotationAt(spec.Annotations, i); ann != ir.ArgAnnotationNone {
+			if adapter, ok := cfg.ArgAdapters[ann]; ok {
+				dst.add(adapter.Imports...)
+			}
+			continue
+		}
+		usesTyped = true
 	}
 	return
 }
-func generateMethodArgumentsHandlingPlain(first bool, w io.Writer, spec ir.PlainArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (firstOut bool) {
-	return generateFactoryArgumentsHandlingPlain(first, w, spec, tracker)
-}
-func anyColorKind(kinds []ir.ColorArgKindE) bool {
-	for _, k := range kinds {
-		if k != ir.ColorArgKindNone {
-			return true
-		}
-	}
-	return false
-}
-func argSpecUsesColor(arguments ir.ArgumentSpec) bool {
-	return anyColorKind(arguments.PlainArguments.ColorArgKinds) ||
-		anyColorKind(arguments.EvaluatedArguments.ColorArgKinds)
-}
-func methodUsesColor(m ir.Method) bool {
-	return anyColorKind(m.Spec.PlainArguments.ColorArgKinds) ||
-		anyColorKind(m.Spec.EvaluatedArguments.ColorArgKinds)
-}
-func methodUsesNonScalarPlain(m ir.Method) bool {
-	for _, typ := range m.Spec.PlainArguments.Types {
-		if typ == nil {
-			continue
-		}
-		if !typ.IsScalar() {
-			return true
-		}
-	}
-	return false
-}
-func generateImports(wh WriterHolder, tls []ir.NodeI, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	rt2 := false
-	functional := false
-	hasDeferred := false
-	hasReference := false
-	hasColor := false
-	methodHasRuntime := false
+
+func generateImports(wh WriterHolder, tls []ir.NodeI, cfg Config, acc *compiletime.ErrAccumulator) {
+	const (
+		pkgTyped      = "github.com/stergiotis/boxer/public/thestack/fffi2/typed"
+		pkgRuntime    = "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+		pkgFunctional = "github.com/stergiotis/boxer/public/functional"
+	)
+	factoryImports := importSet{}
+	methodImports := importSet{}
+	typeImports := importSet{}
+	fetcherImports := importSet{}
+
 	for _, tl := range tls {
 		switch tlt := tl.(type) {
 		case *ir.BuilderFactoryNode:
-			functional = functional || tlt.Settings.BlockIterator
-			hasDeferred = hasDeferred || len(tlt.DeferredBlockMaps) > 0
-			hasReference = hasReference || tlt.IdentityArguments.IsReference
-			if !hasColor {
-				hasColor = argSpecUsesColor(tlt.Arguments)
-				if !hasColor {
-					if slices.ContainsFunc(tlt.BuilderMethods, methodUsesColor) {
-						hasColor = true
-					}
-				}
+			factoryImports.add(pkgTyped)
+			typeImports.add(pkgTyped)
+			if tlt.IdentityArguments.HasId && tlt.IdentityArguments.IsReference {
+				factoryImports.add(cfg.IdentityRefImport)
 			}
-			if !methodHasRuntime {
-				if slices.ContainsFunc(tlt.BuilderMethods, methodUsesNonScalarPlain) {
-					methodHasRuntime = true
+			collectPlainSpecImports(tlt.Arguments.PlainArguments, cfg, factoryImports)
+			collectEvalSpecImports(tlt.Arguments.EvaluatedArguments, cfg, factoryImports)
+			if len(tlt.DeferredBlockMaps) > 0 {
+				factoryImports.add("encoding/binary", pkgRuntime)
+				typeImports.add(pkgRuntime)
+			}
+			if tlt.Settings.Retained && len(tlt.DeferredBlockMaps) == 0 {
+				methodImports.add(pkgTyped)
+			}
+			if tlt.Settings.BlockIterator {
+				methodImports.add(pkgFunctional, "iter")
+			}
+			for _, m := range tlt.BuilderMethods {
+				collectPlainSpecImports(m.Spec.PlainArguments, cfg, methodImports)
+				if collectEvalSpecImports(m.Spec.EvaluatedArguments, cfg, methodImports) {
+					methodImports.add(pkgTyped)
 				}
 			}
 		case *ir.ProceduralNode:
-			functional = functional || tlt.Settings.BlockIterator
-			hasReference = hasReference || tlt.IdentityArguments.IsReference
-			hasColor = hasColor || argSpecUsesColor(tlt.Arguments)
-		}
-		rt2 = true
-	}
-	if rt2 {
-		for _, w := range []io.Writer{wh.MethodWriter, wh.TypeWriter, wh.FactoryWriter} {
-			_, err := fmt.Fprintf(w, `
-import "github.com/stergiotis/boxer/public/thestack/fffi2/typed"
-`)
-			tracker.MergeError(err)
-		}
-	}
-	if hasColor {
-		for _, w := range []io.Writer{wh.MethodWriter, wh.FactoryWriter} {
-			_, err := fmt.Fprintf(w, `
-import "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-`)
-			tracker.MergeError(err)
-		}
-	}
-	if hasReference {
-		for _, w := range []io.Writer{wh.FactoryWriter} {
-			_, err := fmt.Fprintf(w, `
-import "github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
-`)
-			tracker.MergeError(err)
-		}
-	}
-	if hasDeferred {
-		for _, w := range []io.Writer{wh.FactoryWriter} {
-			_, err := fmt.Fprintf(w, `
-import "encoding/binary"
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
-`)
-			tracker.MergeError(err)
-		}
-		for _, w := range []io.Writer{wh.TypeWriter} {
-			_, err := fmt.Fprintf(w, `
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
-`)
-			tracker.MergeError(err)
-		}
-	}
-	if methodHasRuntime {
-		_, err := fmt.Fprintf(wh.MethodWriter, `
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
-`)
-		tracker.MergeError(err)
-	}
-	if functional {
-		for _, w := range []io.Writer{wh.MethodWriter} {
-			_, err := fmt.Fprintf(w, `
-import (
-	"github.com/stergiotis/boxer/public/functional"
-	"iter"
-)
-`)
-			tracker.MergeError(err)
-		}
-	}
-	if wh.FetcherWriter != nil {
-		for _, w := range []io.Writer{wh.FetcherWriter} {
-			_, err := fmt.Fprintf(w, `
-import (
-"iter"
-)
-`)
-			tracker.MergeError(err)
-		}
-	}
-	return
-}
-func generateRootFunc(w io.Writer, name naming.StylableName, identitySpec ir.IdentityArgumentSpec, arguments ir.ArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	_, err := fmt.Fprintf(w, `func %s(`, name.Convert(naming.UpperCamelCase))
-	tracker.MergeError(err)
-	{
-		first := true
-		if identitySpec.HasId {
-			first = false
-			if identitySpec.IsReference {
-				_, err = fmt.Fprint(w, "h widgethandle.WidgetHandle")
-			} else {
-				_, err = fmt.Fprint(w, "i WidgetIdCreatorI")
+			factoryImports.add(pkgTyped)
+			if tlt.IdentityArguments.HasId && tlt.IdentityArguments.IsReference {
+				factoryImports.add(cfg.IdentityRefImport)
 			}
-			tracker.MergeError(err)
+			collectPlainSpecImports(tlt.Arguments.PlainArguments, cfg, factoryImports)
+			collectEvalSpecImports(tlt.Arguments.EvaluatedArguments, cfg, factoryImports)
+		case *ir.FetcherNode:
+			n := len(tlt.ReturnTypes.Types)
+			if n > 0 && !tlt.ReturnTypes.Types[n-1].IsScalar() {
+				fetcherImports.add("iter")
+			}
 		}
-		first = generateArgumentsDeclEvaluated(first, w, arguments.EvaluatedArguments, tracker)
-		generateArgumentsDeclPlain(first, w, arguments.PlainArguments, tracker)
 	}
+
+	writeImportBlock(wh.FactoryWriter, factoryImports, acc)
+	writeImportBlock(wh.MethodWriter, methodImports, acc)
+	writeImportBlock(wh.TypeWriter, typeImports, acc)
+	writeImportBlock(wh.FetcherWriter, fetcherImports, acc)
 }
-func generateIdentityHandling(w io.Writer, identitySpec ir.IdentityArgumentSpec, tracker *compiletime.StateAndErrTracker[GeneratorStateE], variant string) {
+
+func generateRootFunc(w io.Writer, name naming.StylableName, identitySpec ir.IdentityArgumentSpec, arguments ir.ArgumentSpec, cfg Config, acc *compiletime.ErrAccumulator) {
+	_, err := fmt.Fprintf(w, `func %s(`, name.Convert(naming.UpperCamelCase))
+	acc.Merge(err)
+	first := true
+	if identitySpec.HasId {
+		first = false
+		if identitySpec.IsReference {
+			_, err = fmt.Fprintf(w, "h %s", cfg.IdentityRefType)
+		} else {
+			_, err = fmt.Fprintf(w, "i %s", cfg.IdentityCreatorType)
+		}
+		acc.Merge(err)
+	}
+	first = generateArgumentsDeclEvaluated(first, w, arguments.EvaluatedArguments, cfg, acc)
+	generateArgumentsDeclPlain(first, w, arguments.PlainArguments, cfg, acc)
+}
+
+func generateIdentityHandling(w io.Writer, identitySpec ir.IdentityArgumentSpec, acc *compiletime.ErrAccumulator, variant string) {
 	var err error
 	if identitySpec.HasId {
 		if identitySpec.IsReference {
@@ -445,10 +482,11 @@ func generateIdentityHandling(w io.Writer, identitySpec ir.IdentityArgumentSpec,
 	r.WriteWidgetId(checkId(v))
 `, variant)
 		}
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 }
-func generateTypeCode(w io.Writer, tls []ir.NodeI, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateTypeCode(w io.Writer, tls []ir.NodeI, cfg Config, acc *compiletime.ErrAccumulator) {
 	concreteTypes := containers.NewBinarySearchGrowingKVOrdered[string, []string](128)
 	abstractTypes := containers.NewHashSet[string](128)
 	addT := func(t ir.TypeI) {
@@ -473,31 +511,31 @@ func generateTypeCode(w io.Writer, tls []ir.NodeI, tracker *compiletime.StateAnd
 			for _, t := range tlt.Arguments.EvaluatedArguments.AcceptedTypes {
 				addT(t)
 			}
+			for _, m := range tlt.BuilderMethods {
+				for _, t := range m.Spec.EvaluatedArguments.AcceptedTypes {
+					addT(t)
+				}
+			}
 			if tlt.ReturnType != nil {
 				addT(tlt.ReturnType)
 			}
-			generateTypeCodeFactory(w, tlt, tracker)
-			break
+			generateTypeCodeFactory(w, tlt, cfg, acc)
 		case *ir.ProceduralNode:
 			for _, t := range tlt.Arguments.EvaluatedArguments.AcceptedTypes {
 				addT(t)
 			}
-			if tlt.ReturnType != nil {
-				addT(tlt.ReturnType)
-			}
-			break
 		}
 	}
 	for concrete, abstracts := range concreteTypes.IteratePairs() {
 		_, err := fmt.Fprintf(w, "type %s struct {}\n\n", concrete)
-		tracker.MergeError(err)
+		acc.Merge(err)
 		for _, a := range abstracts {
 			_, err = fmt.Fprintf(w, `func (inst %s) DummyInterfaceImplementationMethod%s() {}
 var _ %s = %s{}
 
 `, concrete, a,
 				a, concrete)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 	}
 	{
@@ -509,126 +547,132 @@ var _ %s = %s{}
 }
 
 `, a, a)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 	}
 }
-func generateTypeCodeFactory(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	tracker.ErrorMessagePrefix = fmt.Sprintf("%s ", factory.Name)
+
+func generateTypeCodeFactory(w io.Writer, factory *ir.BuilderFactoryNode, cfg Config, acc *compiletime.ErrAccumulator) {
+	acc.Prefix = fmt.Sprintf("%s", factory.Name)
 	b := factory.Name.Convert(naming.UpperCamelCase).String()
 	_, err := fmt.Fprintf(w, `type %sFluid struct {
 	r *typed.RetainedFffiBuilder
 `, b)
+	acc.Merge(err)
 	if factory.IdentityArguments.HasId {
-		_, err = fmt.Fprint(w, "\tid uint64\n\tidGen WidgetIdCreatorI\n")
-		tracker.MergeError(err)
+		_, err = fmt.Fprintf(w, "\tid uint64\n\tidGen %s\n", cfg.IdentityCreatorType)
+		acc.Merge(err)
 	}
 	for _, dbm := range factory.DeferredBlockMaps {
 		dbmName := naming.MustBeValidStylableName(dbm.Name).Convert(naming.UpperCamelCase)
 		_, err = fmt.Fprintf(w, "\tdeferred%s *runtime.DeferredBlockScope\n", dbmName)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
-	tracker.MergeError(err)
-	_, err = fmt.Fprintf(w, `}
-type %sMethodIdE uint32
-
-`, b)
-	tracker.MergeError(err)
+	_, err = fmt.Fprint(w, "}\n")
+	acc.Merge(err)
+	if len(factory.BuilderMethods) > 0 {
+		_, err = fmt.Fprintf(w, "type %sMethodIdE uint32\n", b)
+		acc.Merge(err)
+	}
+	_, err = fmt.Fprint(w, "\n")
+	acc.Merge(err)
 }
-func generateProceduralCode(w io.Writer, procedure *ir.ProceduralNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	generateRootFunc(w, procedure.Name, procedure.IdentityArguments, procedure.Arguments, tracker)
-	tracker.ErrorMessagePrefix = fmt.Sprintf("proc %s ", procedure.Name)
+
+func generateProceduralCode(w io.Writer, procedure *ir.ProceduralNode, cfg Config, acc *compiletime.ErrAccumulator) {
+	acc.Prefix = fmt.Sprintf("proc %s", procedure.Name)
+	generateRootFunc(w, procedure.Name, procedure.IdentityArguments, procedure.Arguments, cfg, acc)
 	_, err := fmt.Fprint(w, `) {
 `)
-	tracker.MergeError(err)
+	acc.Merge(err)
 
 	_, err = fmt.Fprintf(w, `	r := typed.NewRetainedFffiBuilder()
 	r.WriteUint32(uint32(FuncProcId%s))
 `, procedure.Name.Convert(naming.UpperCamelCase))
-	tracker.MergeError(err)
+	acc.Merge(err)
 
-	generateIdentityHandling(w, procedure.IdentityArguments, tracker, "")
-	generateFactoryArgumentsHandlingPlain(false, w, procedure.Arguments.PlainArguments, tracker)
-	generateFactoryArgumentsHandlingEvaluated(w, procedure.Arguments.EvaluatedArguments, tracker)
+	generateIdentityHandling(w, procedure.IdentityArguments, acc, "")
+	generateArgumentsHandlingPlain(w, procedure.Arguments.PlainArguments, cfg, acc)
+	generateArgumentsHandlingEvaluated(w, procedure.Arguments.EvaluatedArguments, cfg, acc)
 
 	_, err = fmt.Fprint(w, `
 	r.SendIntermediate()
 }
 
 `)
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
 
-// generateFetcherCode emits three functions per fetcher: `Fetch<Name>`, the
-// round trip (write the opcode, read the reply), and its two halves
-// `Issue<Name>` (the opcode only) and `Collect<Name>` (the reply only). A
-// caller that needs several fetches issues them all and then collects in
-// the same order, so a batch costs one flush and one wait instead of one per
-// fetch (ADR-0077 SD3); the replies arrive in issue order because the peer
-// answers messages in the order it reads them.
-func generateFetcherCode(w io.Writer, fetcher *ir.FetcherNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	tracker.ErrorMessagePrefix = fmt.Sprintf("fetcher %s ", fetcher.Name)
+// generateFetcherCode emits three functions per fetcher: `<Name>`, the round
+// trip (write the opcode, read the reply), and its two halves `Issue<Name>`
+// (the opcode only) and `Collect<Name>` (the reply only). A caller that needs
+// several fetches issues them all and then collects in the same order, so a
+// batch costs one flush and one wait instead of one per fetch; the replies
+// arrive in issue order because the peer answers messages in the order it reads
+// them.
+func generateFetcherCode(w io.Writer, fetcher *ir.FetcherNode, acc *compiletime.ErrAccumulator) {
+	acc.Prefix = fmt.Sprintf("fetcher %s", fetcher.Name)
 	name := fetcher.Name.Convert(naming.UpperCamelCase)
 	var err error
 	writeReturnDecl := func() {
 		_, err = fmt.Fprint(w, `() (`)
-		tracker.MergeError(err)
-		generateArgumentsDeclPlainLastIterator(w, fetcher.ReturnTypes.Iterate(), tracker)
+		acc.Merge(err)
+		generateArgumentsDeclPlainLastIterator(w, fetcher.ReturnTypes.Iterate(), acc)
 		_, err = fmt.Fprint(w, `) {
 `)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	writeInvoke := func() {
 		_, err = fmt.Fprintf(w, `	inst.invoke(FuncProcId%s)
 `, name)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	writeReturn := func() {
 		_, err = fmt.Fprint(w, `	return
 }
 `)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 
 	_, err = fmt.Fprintf(w, `func (inst *Fetcher) %s`, name)
-	tracker.MergeError(err)
+	acc.Merge(err)
 	writeReturnDecl()
 	writeInvoke()
-	generateFetcherReturnHandlingPlain(w, fetcher.ReturnTypes.Iterate(), tracker)
+	generateFetcherReturnHandlingPlain(w, fetcher.ReturnTypes.Iterate(), acc)
 	writeReturn()
 
 	_, err = fmt.Fprintf(w, `func (inst *Fetcher) Issue%s() {
 `, name)
-	tracker.MergeError(err)
+	acc.Merge(err)
 	writeInvoke()
 	_, err = fmt.Fprint(w, `}
 `)
-	tracker.MergeError(err)
+	acc.Merge(err)
 
 	_, err = fmt.Fprintf(w, `func (inst *Fetcher) Collect%s`, name)
-	tracker.MergeError(err)
+	acc.Merge(err)
 	writeReturnDecl()
-	generateFetcherReturnHandlingPlain(w, fetcher.ReturnTypes.Iterate(), tracker)
+	generateFetcherReturnHandlingPlain(w, fetcher.ReturnTypes.Iterate(), acc)
 	writeReturn()
 }
-func generateFactoryCode(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	generateRootFunc(w, factory.Name, factory.IdentityArguments, factory.Arguments, tracker)
-	tracker.ErrorMessagePrefix = fmt.Sprintf("builder factory %s ", factory.Name)
+
+func generateFactoryCode(w io.Writer, factory *ir.BuilderFactoryNode, cfg Config, acc *compiletime.ErrAccumulator) {
+	acc.Prefix = fmt.Sprintf("builder factory %s", factory.Name)
+	generateRootFunc(w, factory.Name, factory.IdentityArguments, factory.Arguments, cfg, acc)
 	_, err := fmt.Fprintf(w, `) (inst %sFluid) {
 `, factory.Name.Convert(naming.UpperCamelCase))
-	tracker.MergeError(err)
+	acc.Merge(err)
 
 	_, err = fmt.Fprintf(w, `	r := typed.NewRetainedFffiBuilder()
 	r.WriteOpCode(uint32(FuncProcId%s))
 `, factory.Name.Convert(naming.UpperCamelCase))
-	tracker.MergeError(err)
+	acc.Merge(err)
 	// A block iterator's id is derived here but pushed only when KeepIter's
 	// body runs, and popped when it ends. Pushing here instead leaked the id
 	// onto the stack for the rest of the frame whenever the builder was
 	// finished with Send or Keep, or dropped, rather than ranged.
-	generateIdentityHandling(w, factory.IdentityArguments, tracker, "")
-	generateFactoryArgumentsHandlingPlain(false, w, factory.Arguments.PlainArguments, tracker)
-	generateFactoryArgumentsHandlingEvaluated(w, factory.Arguments.EvaluatedArguments, tracker)
+	generateIdentityHandling(w, factory.IdentityArguments, acc, "")
+	generateArgumentsHandlingPlain(w, factory.Arguments.PlainArguments, cfg, acc)
+	generateArgumentsHandlingEvaluated(w, factory.Arguments.EvaluatedArguments, cfg, acc)
 
 	_, err = fmt.Fprintf(w, `
 	inst = %sFluid{
@@ -636,34 +680,34 @@ func generateFactoryCode(w io.Writer, factory *ir.BuilderFactoryNode, tracker *c
 	}
 
 `, factory.Name.Convert(naming.UpperCamelCase))
-	tracker.MergeError(err)
+	acc.Merge(err)
 	if factory.IdentityArguments.HasId {
 		_, err = fmt.Fprint(w, `
 	inst.id = v
-    inst.idGen = i
+	inst.idGen = i
 `)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	for _, dbm := range factory.DeferredBlockMaps {
 		dbmName := naming.MustBeValidStylableName(dbm.Name).Convert(naming.UpperCamelCase)
-		// Per ADR-0049: hint the dataBuf initial capacity with the
-		// per-kind atomic registered at the runtime layer. The hint is
-		// folded back via ReleaseWithHint in the generated Send().
-		// RegisterScopeHint is idempotent — repeated calls with the
-		// same kind name return the same *atomic.Uint64.
+		// Hint the dataBuf initial capacity with the per-kind atomic registered
+		// at the runtime layer. The hint is folded back via ReleaseWithHint in
+		// the generated Send(). RegisterScopeHint is idempotent — repeated
+		// calls with the same kind name return the same *atomic.Uint64.
 		_, err = fmt.Fprintf(w,
 			"\tinst.deferred%s = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint(%q))\n",
 			dbmName, dbmName)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	_, err = fmt.Fprint(w, `
 	return
 }
 
 `)
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
-func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode, cfg Config, acc *compiletime.ErrAccumulator) {
 	b := factory.Name.Convert(naming.UpperCamelCase).String()
 	var buildMethodInvoke string
 	if len(factory.BuilderMethods) > 0 {
@@ -671,12 +715,10 @@ func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode,
 	}
 	if factory.Settings.Immediate {
 		if len(factory.DeferredBlockMaps) > 0 {
-			// Send() must splice deferred block maps before sending.
-			// Per ADR-0049: each scope's buffer high-water is folded back
-			// into the per-kind hint via ReleaseWithHint, AFTER Splice
-			// has copied the captured bytes out of the scope. Releasing
-			// before Splice would race the scope's buffers into GC while
-			// the Splice still aliases them.
+			// Send() must splice deferred block maps before sending. Each
+			// scope's buffer high-water is folded back into the per-kind hint
+			// via ReleaseWithHint AFTER Splice has copied the captured bytes
+			// out of the scope.
 			var spliceCalls strings.Builder
 			var releaseCalls strings.Builder
 			for _, dbm := range factory.DeferredBlockMaps {
@@ -690,7 +732,7 @@ func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode,
 %s%s	r.SendIntermediate()
 }
 `, b, buildMethodInvoke, spliceCalls.String(), releaseCalls.String())
-			tracker.MergeError(err)
+			acc.Merge(err)
 		} else {
 			_, err := fmt.Fprintf(w, `func (inst %sFluid) Send() {
 	r := inst.r
@@ -698,7 +740,7 @@ func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode,
 	r.SendIntermediate()
 }
 `, b, buildMethodInvoke)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 	}
 	if factory.Settings.Retained && len(factory.DeferredBlockMaps) == 0 {
@@ -714,10 +756,10 @@ func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode,
 			t,
 			buildMethodInvoke,
 			t)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	if factory.Settings.BlockIterator {
-		var idHandlingDefer = ""
+		var idHandlingDefer string
 		if factory.IdentityArguments.HasId {
 			idHandlingDefer = `inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
@@ -728,44 +770,37 @@ func generateMethodCodeBuildMethods(w io.Writer, factory *ir.BuilderFactoryNode,
 		}
 		_, err := fmt.Fprintf(w, `func (inst %sFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	%s
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		%s
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
-			End()
+			%s()
 		}()
+		yield(functional.NilIteratorValue)
+	}
+}
 `, b,
 			buildMethodInvoke,
 			idHandlingDefer,
+			cfg.BlockEndFunc,
 		)
-		tracker.MergeError(err)
-		// Per ADR-0012: block iterators always yield. The previous-frame
-		// BLOCK_SKIPPED gate caused click-to-open flicker and lag compounding
-		// through nested collapsibles. Rust drains the body when collapsed
-		// (every block's apply code now has an else-arm calling
-		// `interpret_outer(c, &mut None)?` so each block consumes its own
-		// `End` regardless of u). App-level skip on the (advisory)
-		// HasBlockSkipped signal remains available via
-		// StateManager.GetResponse(handle).
-		_, err = fmt.Fprint(w, `
-			yield(functional.NilIteratorValue)
-`)
-		tracker.MergeError(err)
-		_, err = fmt.Fprint(w, `
+		acc.Merge(err)
 	}
 }
-`)
-		tracker.MergeError(err)
-	}
-}
-func generateMethodCode(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateMethodCode(w io.Writer, factory *ir.BuilderFactoryNode, cfg Config, acc *compiletime.ErrAccumulator) {
 	b := factory.Name.Convert(naming.UpperCamelCase).String()
 	for _, method := range factory.BuilderMethods {
-		tracker.ErrorMessagePrefix = fmt.Sprintf("%s.%s ", factory.Name, method.Spec.Name)
+		acc.Prefix = fmt.Sprintf("%s.%s", factory.Name, method.Spec.Name)
 		// Unexported methods emit a lower-camel Go name (callable only from
-		// inside the bindings package); the opcode enum below stays UpperCamel
-		// so the wire format and the client dispatch are unchanged.
+		// inside the bindings package); the opcode enum stays UpperCamel so the
+		// wire format and the client dispatch are unchanged.
 		goMethodName := method.Spec.Name.Convert(naming.UpperCamelCase)
 		if method.Spec.UnexportedGoName {
 			goMethodName = method.Spec.Name.Convert(naming.LowerCamelCase)
@@ -774,9 +809,9 @@ func generateMethodCode(w io.Writer, factory *ir.BuilderFactoryNode, tracker *co
 			b,
 			goMethodName,
 		)
-		tracker.MergeError(err)
-		first := generateArgumentsDeclPlain(true, w, method.Spec.PlainArguments, tracker)
-		generateArgumentsDeclEvaluated(first, w, method.Spec.EvaluatedArguments, tracker)
+		acc.Merge(err)
+		first := generateArgumentsDeclPlain(true, w, method.Spec.PlainArguments, cfg, acc)
+		generateArgumentsDeclEvaluated(first, w, method.Spec.EvaluatedArguments, cfg, acc)
 		_, err = fmt.Fprintf(w, `) %sFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(%sMethodId%s))
@@ -784,22 +819,23 @@ func generateMethodCode(w io.Writer, factory *ir.BuilderFactoryNode, tracker *co
 			b,
 			method.Spec.Name.Convert(naming.UpperCamelCase),
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 
-		generateMethodArgumentsHandlingPlain(false, w, method.Spec.PlainArguments, tracker)
-		generateFactoryArgumentsHandlingEvaluated(w, method.Spec.EvaluatedArguments, tracker)
+		generateArgumentsHandlingPlain(w, method.Spec.PlainArguments, cfg, acc)
+		generateArgumentsHandlingEvaluated(w, method.Spec.EvaluatedArguments, cfg, acc)
 
 		_, err = fmt.Fprintf(w, `
 	return inst
 }
 
 `)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
-	generateMethodCodeBuildMethods(w, factory, tracker)
-	generateDeferredBlockMethods(w, factory, tracker)
+	generateMethodCodeBuildMethods(w, factory, cfg, acc)
+	generateDeferredBlockMethods(w, factory, acc)
 }
-func generateDeferredBlockMethods(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateDeferredBlockMethods(w io.Writer, factory *ir.BuilderFactoryNode, acc *compiletime.ErrAccumulator) {
 	if len(factory.DeferredBlockMaps) == 0 {
 		return
 	}
@@ -807,48 +843,46 @@ func generateDeferredBlockMethods(w io.Writer, factory *ir.BuilderFactoryNode, t
 	for _, dbm := range factory.DeferredBlockMaps {
 		dbmName := naming.MustBeValidStylableName(dbm.Name).Convert(naming.UpperCamelCase).String()
 
-		// Generate Begin method with typed key parameters
 		_, err := fmt.Fprintf(w, "func (inst %sFluid) Begin%s(", b, dbmName)
-		tracker.MergeError(err)
+		acc.Merge(err)
 		for i, kt := range dbm.KeyTypes {
 			if i > 0 {
 				_, err = fmt.Fprint(w, ", ")
-				tracker.MergeError(err)
+				acc.Merge(err)
 			}
 			var typeCode string
 			typeCode, _, _, err = codegen.GenerateGoCode(kt, encodingaspects.EmptyAspectSet)
-			tracker.MergeError(err)
+			acc.Merge(err)
 			_, err = fmt.Fprintf(w, "key%d %s", i, typeCode)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 		_, err = fmt.Fprintf(w, ") %sFluid {\n", b)
-		tracker.MergeError(err)
+		acc.Merge(err)
 
-		// Build the Begin call with typed key args
 		_, err = fmt.Fprintf(w, "\tinst.deferred%s.Begin(", dbmName)
-		tracker.MergeError(err)
+		acc.Merge(err)
 		for i := range dbm.KeyTypes {
 			if i > 0 {
 				_, err = fmt.Fprint(w, ", ")
-				tracker.MergeError(err)
+				acc.Merge(err)
 			}
 			_, err = fmt.Fprintf(w, "key%d", i)
-			tracker.MergeError(err)
+			acc.Merge(err)
 		}
 		_, err = fmt.Fprint(w, ")\n\treturn inst\n}\n\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 
-		// Generate End method
 		_, err = fmt.Fprintf(w, `func (inst %sFluid) End%s() %sFluid {
 	inst.deferred%s.End()
 	return inst
 }
 
 `, b, dbmName, b, dbmName)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 }
-func generateMethodEnum(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateMethodEnum(w io.Writer, factory *ir.BuilderFactoryNode, acc *compiletime.ErrAccumulator) {
 	if len(factory.BuilderMethods) == 0 {
 		return
 	}
@@ -857,7 +891,7 @@ func generateMethodEnum(w io.Writer, factory *ir.BuilderFactoryNode, tracker *co
 	%sMethodIdBuild %sMethodIdE = 0
 
 `, b, b)
-	tracker.MergeError(err)
+	acc.Merge(err)
 
 	for idx, method := range factory.BuilderMethods {
 		_, err = fmt.Fprintf(w, "\t%sMethodId%s %sMethodIdE = %d\n",
@@ -866,68 +900,67 @@ func generateMethodEnum(w io.Writer, factory *ir.BuilderFactoryNode, tracker *co
 			b,
 			idx+1,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	_, err = fmt.Fprint(w, ")\n\n")
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
-func generateFuncProcIdEnum(w io.Writer, tls []ir.NodeI, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateFuncProcIdEnum(w io.Writer, tls []ir.NodeI, cfg Config, acc *compiletime.ErrAccumulator) {
 	_, err := fmt.Fprint(w, `type FuncProcIdE uint32
 const (
 `)
-	tracker.MergeError(err)
+	acc.Merge(err)
 	for idx, tl := range tls {
 		b := tl.GetName().Convert(naming.UpperCamelCase).String()
-		_, err = fmt.Fprintf(w, `	FuncProcId%s FuncProcIdE = FuncProcIdOffset + %d
-`, b, idx)
-		tracker.MergeError(err)
+		_, err = fmt.Fprintf(w, `	FuncProcId%s FuncProcIdE = %s + %d
+`, b, cfg.FuncProcIdOffsetExpr, idx)
+		acc.Merge(err)
 	}
 	_, err = fmt.Fprintf(w, `
 )
 
 // IdlFingerprint is the IDL these bindings were generated from, as
-// ir.Fingerprint digests it; the Rust client's generated enums carry the same
-// value from the same generation (ADR-0278 SD6).
+// ir.Fingerprint digests it; generated clients carry the same value.
 const IdlFingerprint uint64 = 0x%016x
 `, ir.Fingerprint(tls))
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
 
-func GenerateCode(wh WriterHolder, tls []ir.NodeI, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (err error) {
-	generateImports(wh, tls, tracker)
-	generateTypeCode(wh.TypeWriter, tls, tracker)
-	generateFuncProcIdEnum(wh.EnumWriter, tls, tracker)
-	err = tracker.Check(GenerateStateChecked, GenerateStateInitial)
-	if err != nil {
-		err = eb.Build().Errorf("unable to create go code: %w", err)
-		return
+// GenerateCode validates tls and emits Go server bindings into wh according to cfg.
+func GenerateCode(wh WriterHolder, tls []ir.NodeI, cfg Config) (err error) {
+	cfg = cfg.withDefaults()
+	if err = ir.Validate(tls, cfg.ValidateOptions...); err != nil {
+		return eb.Build().Errorf("invalid IR: %w", err)
+	}
+
+	acc := compiletime.NewErrAccumulator("")
+	generateImports(wh, tls, cfg, acc)
+	generateTypeCode(wh.TypeWriter, tls, cfg, acc)
+	generateFuncProcIdEnum(wh.EnumWriter, tls, cfg, acc)
+	if err = acc.Err(); err != nil {
+		return eb.Build().Errorf("unable to create go code: %w", err)
 	}
 
 	for _, tl := range tls {
-		tracker.ResetStateAndError()
+		acc.Reset()
 
 		switch tlt := tl.(type) {
 		case *ir.BuilderFactoryNode:
-			generateFactoryCode(wh.FactoryWriter, tlt, tracker)
-			generateMethodCode(wh.MethodWriter, tlt, tracker)
-			generateMethodEnum(wh.EnumWriter, tlt, tracker)
-			break
+			generateFactoryCode(wh.FactoryWriter, tlt, cfg, acc)
+			generateMethodCode(wh.MethodWriter, tlt, cfg, acc)
+			generateMethodEnum(wh.EnumWriter, tlt, acc)
 		case *ir.ProceduralNode:
-			generateProceduralCode(wh.FactoryWriter, tlt, tracker)
-			break
+			generateProceduralCode(wh.FactoryWriter, tlt, cfg, acc)
 		case *ir.FetcherNode:
-			generateFetcherCode(wh.FetcherWriter, tlt, tracker)
-			break
+			generateFetcherCode(wh.FetcherWriter, tlt, acc)
 		default:
-			err = eb.Build().Type("type", tl).Errorf("unhandled top level type")
-			return
+			return eb.Build().Type("type", tl).Errorf("unhandled top level type")
 		}
 
-		err = tracker.Check(GenerateStateChecked, GenerateStateInitial)
-		if err != nil {
-			err = eb.Build().Stringer("name", tl.GetName()).Errorf("unable to create go code for top level node: %w", err)
-			return
+		if err = acc.Err(); err != nil {
+			return eb.Build().Stringer("name", tl.GetName()).Errorf("unable to create go code for top level node: %w", err)
 		}
 	}
-	return
+	return nil
 }

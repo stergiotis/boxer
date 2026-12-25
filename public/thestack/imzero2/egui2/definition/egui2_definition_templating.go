@@ -61,7 +61,22 @@ func toMap(in any) (out map[string]any) {
 	return out
 }
 
-var rustClientTemplateValues = toMap(rustclient.BuilderFactoryCodeGenExprs)
+var rustClientTemplateValues = func() map[string]any {
+	m := toMap(rustclient.DefaultCodeGenExprs)
+	m["EguiContext"] = "c"
+	m["EguiUiOptionalOuter"] = "u"
+	m["EguiUiOptionalInner"] = "u2"
+	m["AtomsRegister0Reference"] = "self.r0_atoms"
+	m["AtomsRegister0Transfer"] = "std::mem::take(&mut self.r0_atoms)\n"
+	m["WidgetTextRegister0Reference"] = "self.r1_widget_text"
+	m["WidgetTextRegister0Transfer"] = "std::mem::take(&mut self.r1_widget_text)\n"
+	m["Color32Register0Transfer"] = "self.r11_color32\n"
+	m["CodeViewJobRegister0Reference"] = "self.r12_code_view_job"
+	m["CodeViewJobRegister0Transfer"] = "std::mem::take(&mut self.r12_code_view_job)\n"
+	m["StyledSectionsRegister0Reference"] = "self.r24_styled_sections"
+	m["StyledSectionsRegister0Transfer"] = "std::mem::take(&mut self.r24_styled_sections)\n"
+	return m
+}()
 
 func rustClientCode(s string) *templatedRustClientCode {
 	c := ir.NewStackCapture(2, 1)

@@ -36,20 +36,6 @@ const (
 	// 2026-08-19 Update to ADR-0049.
 	deferredTempBufInitialCap = 4 * 1024
 
-	// deferredPooledBufferCeiling bounds what a scope may carry back
-	// into its pool. A scope whose dataBuf or tempBuf grew past it is
-	// dropped for the collector instead, so one pathological frame
-	// cannot pin an outsized allocation for the pool's lifetime
-	// (golang/go#23199).
-	//
-	// It sits far above the working set deliberately. The same pool in
-	// fffi2/typed shipped with a ceiling *below* its working set and
-	// therefore discarded every buffer that mattered — measured at 47.8 %
-	// of all bytes allocated before it was raised. A ceiling is insurance
-	// against an outlier, not a sizing mechanism; put it under the
-	// steady state and it becomes the bug it was meant to prevent.
-	deferredPooledBufferCeiling = 4 * 1024 * 1024
-
 	// deferredHintDecayShift drives the slow exponential decay of the
 	// hint when the observed high-water mark is below the current
 	// hint:  next = old - ((old - observed) >> deferredHintDecayShift).
@@ -302,15 +288,37 @@ func (inst *DeferredBlockScope) Begin(keyParts ...any) {
 	keyStart := uint32(inst.dataBuf.Len())
 	for _, part := range keyParts {
 		switch v := part.(type) {
-		case uint64:
-			inst.endianess.PutUint64(inst.keyScratch[:8], v)
-			inst.dataBuf.Write(inst.keyScratch[:8])
+		case uint8:
+			inst.dataBuf.WriteByte(v)
+		case uint16:
+			inst.endianess.PutUint16(inst.keyScratch[:2], v)
+			inst.dataBuf.Write(inst.keyScratch[:2])
 		case uint32:
 			inst.endianess.PutUint32(inst.keyScratch[:4], v)
 			inst.dataBuf.Write(inst.keyScratch[:4])
+		case uint64:
+			inst.endianess.PutUint64(inst.keyScratch[:8], v)
+			inst.dataBuf.Write(inst.keyScratch[:8])
+		case int8:
+			inst.dataBuf.WriteByte(uint8(v))
+		case int16:
+			inst.endianess.PutUint16(inst.keyScratch[:2], uint16(v))
+			inst.dataBuf.Write(inst.keyScratch[:2])
+		case int32:
+			inst.endianess.PutUint32(inst.keyScratch[:4], uint32(v))
+			inst.dataBuf.Write(inst.keyScratch[:4])
+		case int64:
+			inst.endianess.PutUint64(inst.keyScratch[:8], uint64(v))
+			inst.dataBuf.Write(inst.keyScratch[:8])
 		case int:
 			inst.endianess.PutUint64(inst.keyScratch[:8], uint64(v))
 			inst.dataBuf.Write(inst.keyScratch[:8])
+		case bool:
+			if v {
+				inst.dataBuf.WriteByte(1)
+			} else {
+				inst.dataBuf.WriteByte(0)
+			}
 		case string:
 			inst.endianess.PutUint32(inst.keyScratch[:4], uint32(len(v)))
 			inst.dataBuf.Write(inst.keyScratch[:4])
@@ -375,7 +383,8 @@ func (inst *DeferredBlockScope) BlockCount() uint32 {
 //	  [u8; block_byte_length]: framed opcode messages
 func (inst *DeferredBlockScope) WriteToFixedKey(w *bytes.Buffer) (err error) {
 	data := inst.dataBuf.Bytes()
-	err = binary.Write(w, inst.endianess, uint32(len(inst.entries)))
+	inst.endianess.PutUint32(inst.keyScratch[:4], uint32(len(inst.entries)))
+	_, err = w.Write(inst.keyScratch[:4])
 	if err != nil {
 		return
 	}
@@ -387,7 +396,8 @@ func (inst *DeferredBlockScope) WriteToFixedKey(w *bytes.Buffer) (err error) {
 			return
 		}
 		// Buffer length + bytes (from slab)
-		err = binary.Write(w, inst.endianess, e.bufLen)
+		inst.endianess.PutUint32(inst.keyScratch[:4], e.bufLen)
+		_, err = w.Write(inst.keyScratch[:4])
 		if err != nil {
 			return
 		}
@@ -401,10 +411,16 @@ func (inst *DeferredBlockScope) WriteToFixedKey(w *bytes.Buffer) (err error) {
 
 // Reset clears all blocks for reuse across frames.
 func (inst *DeferredBlockScope) Reset() {
+	if inst.released {
+		panic("DeferredBlockScope.Reset called after ReleaseWithHint — the scope has been returned to its pool and may already belong to another frame")
+	}
+	if inst.capturing {
+		inst.getFffi().EndCapture()
+		inst.capturing = false
+	}
 	inst.entries = inst.entries[:0]
 	inst.dataBuf.Reset()
 	inst.tempBuf.Reset()
-	inst.capturing = false
 }
 
 // ReleaseWithHint finalises the scope and folds its observed dataBuf
@@ -415,15 +431,19 @@ func (inst *DeferredBlockScope) Reset() {
 //	observed <  old : next = old - ((old - observed) >> N)     (decay)
 //
 // where N = deferredHintDecayShift (≈30-frame half-life at the
-// default shift of 5). The buffers are released to GC; the scope
-// must not be touched afterwards. Defensive: if [End] was forgotten
+// default shift of 5). The scope is recycled to its pool when within
+// the adaptive ceiling, or released to GC otherwise; it must not be
+// touched afterwards. Defensive: if [End] was forgotten
 // (capturing == true), EndCapture is invoked to restore Fffi2
 // routing so the next frame does not write into a buffer that has
 // been handed to GC.
 //
-// Idempotent in the sense that calling on a scope without a hint
-// (scope == nil) collapses to a no-op cleanup. See ADR-0049.
+// Idempotent: calling on an already-released scope or a scope without
+// a hint collapses to a no-op. See ADR-0049.
 func (inst *DeferredBlockScope) ReleaseWithHint() {
+	if inst.released {
+		return
+	}
 	if inst.capturing {
 		inst.getFffi().EndCapture()
 		inst.capturing = false
@@ -433,21 +453,23 @@ func (inst *DeferredBlockScope) ReleaseWithHint() {
 		FoldSizeHint(&sh.hint, uint64(inst.dataBuf.Len()))
 	}
 
-	// Recycle, unless an outlier frame grew a buffer past the ceiling.
+	// Recycle, unless an outlier frame grew a buffer past the adaptive ceiling.
 	// Emptying rather than dropping is what removes the per-frame
 	// allocation: both buffers and the entries slice keep their capacity
 	// for the next scope of this kind.
-	if sh != nil && inst.dataBuf != nil && inst.tempBuf != nil &&
-		inst.dataBuf.Cap() <= deferredPooledBufferCeiling &&
-		inst.tempBuf.Cap() <= deferredPooledBufferCeiling {
-		inst.entries = inst.entries[:0]
-		inst.dataBuf.Reset()
-		inst.tempBuf.Reset()
-		inst.getFffi = nil
-		inst.scope = nil
-		inst.released = true
-		sh.pool.Put(inst)
-		return
+	if sh != nil && inst.dataBuf != nil && inst.tempBuf != nil {
+		ceiling := PooledBufferCeiling(sh.hint.Load())
+		if uint64(inst.dataBuf.Cap()) <= ceiling &&
+			uint64(inst.tempBuf.Cap()) <= ceiling {
+			inst.entries = inst.entries[:0]
+			inst.dataBuf.Reset()
+			inst.tempBuf.Reset()
+			inst.getFffi = nil
+			inst.scope = nil
+			inst.released = true
+			sh.pool.Put(inst)
+			return
+		}
 	}
 
 	inst.entries = nil

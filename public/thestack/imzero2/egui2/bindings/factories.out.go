@@ -2,14 +2,13 @@
 
 package bindings
 
-import "github.com/stergiotis/boxer/public/thestack/fffi2/typed"
-
-import "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-
-import "github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
-
-import "encoding/binary"
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+import (
+	"encoding/binary"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+)
 
 func AccessibleList(name string, len uint32) (inst AccessibleListFluid) {
 	r := typed.NewRetainedFffiBuilder()

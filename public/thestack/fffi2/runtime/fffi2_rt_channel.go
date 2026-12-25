@@ -6,12 +6,9 @@ import (
 	"iter"
 
 	"github.com/rs/zerolog/log"
-	"github.com/stergiotis/boxer/public/ea"
 )
 
 type InlineIoChannel[U UnmarshallReaderI] struct {
-	readOffset     int64
-	sz             *ea.SizeMeasureWriter
 	in             *bufio.Reader
 	out            *bufio.Writer
 	marshall       *Marshaller
@@ -30,19 +27,7 @@ func (inst *InlineIoChannel[U]) ReceiveMsg() iter.Seq[U] {
 		if inst.deferFlush {
 			inst.flush()
 		}
-		//inst.readOffset += int64(inst.sz.Size)
-		//inst.sz.Reset()
 		yield(inst.unmarshall)
-		//delta := inst.sz.Size
-		//e := log.Info().Int64("offset", inst.readOffset).
-		//	Uint64("deltaBytes", delta)
-		//if delta%4 == 0 {
-		//	e.Uint64("delta32BitUnits", delta/4)
-		//}
-		//if delta%8 == 0 {
-		//	e.Uint64("delta64BitUnits", delta/8)
-		//}
-		//e.Msg("received message")
 	}
 }
 
@@ -60,8 +45,6 @@ func NewInlineIoChannel[U UnmarshallReaderI](unmarshaller U, in *bufio.Reader, o
 		errHandler = DefaultErrorHandler
 	}
 	inst = &InlineIoChannel[U]{
-		readOffset:     0,
-		sz:             &ea.SizeMeasureWriter{Size: 0},
 		in:             in,
 		out:            out,
 		marshall:       nil,
@@ -80,13 +63,14 @@ func (inst *InlineIoChannel[U]) SetInOut(in *bufio.Reader, out *bufio.Writer) {
 	inst.out = out
 	inst.marshall = NewMarshaller(out, inst.bin, inst.errHandler)
 	inst.unmarshall.SetInput(in)
+	inst.unmarshall.SetEndianness(inst.bin)
+	inst.unmarshall.SetAllocateBufferFunc(inst.allocateBuffer)
 	// Wire the unmarshaller's error chain to the channel's so read-side
 	// failures (EOF, ErrClosed during shutdown, decode errors) flow through
 	// the same handler as marshaller failures. Without this the unmarshaller
 	// keeps its construction-time default — typically a bare log.Error that
 	// floods stderr with a per-Read entry once the pipe breaks.
 	inst.unmarshall.SetErrorHandler(inst.errHandler)
-	//inst.unmarshall.SetInput(io.TeeReader(in, inst.sz))
 }
 
 // SetDeferFlush selects when buffered messages reach the peer. With defer
@@ -103,10 +87,8 @@ func (inst *InlineIoChannel[U]) SetDeferFlush(defer_ bool) {
 	inst.deferFlush = defer_
 }
 
+// FlushMessages flushes buffered outgoing messages to the underlying writer.
 func (inst *InlineIoChannel[U]) FlushMessages() {
-	if inst.deferFlush {
-		return
-	}
 	inst.flush()
 }
 
@@ -122,7 +104,9 @@ func (inst *InlineIoChannel[U]) SyncMultiUseMsg(id uint64, msg []byte) {
 func (inst *InlineIoChannel[U]) SendSingleUseMsg(msg []byte) {
 	inst.marshall.WriteUint32(uint32(len(msg)))
 	inst.marshall.WriteVerbatim(msg)
-	inst.FlushMessages()
+	if !inst.deferFlush {
+		inst.flush()
+	}
 }
 
 func (inst *InlineIoChannel[U]) Marshaller() *Marshaller {

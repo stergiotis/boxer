@@ -4293,7 +4293,7 @@ self.apply_widget(w,u,f,Some(i));
                     }
                 }
                 // apply
-                // generating location: egui2_definition_d_table2.go:195 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEtBlock(...)
+                // generating location: egui2_definition_d_table2.go:194 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsEtBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();
@@ -6799,7 +6799,7 @@ egui::Modal::new(i);
                     }
                 }
                 // apply
-                // generating location: egui2_definition_d_new_table.go:163 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsNewTableBlock(...)
+                // generating location: egui2_definition_d_new_table.go:162 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsNewTableBlock(...)
 
                 if u.is_some() {
                     let ui = u.as_mut().unwrap();

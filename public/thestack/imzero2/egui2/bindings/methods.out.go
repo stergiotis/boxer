@@ -2,14 +2,11 @@
 
 package bindings
 
-import "github.com/stergiotis/boxer/public/thestack/fffi2/typed"
-
-import "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
-
 import (
 	"github.com/stergiotis/boxer/public/functional"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"iter"
 )
 
@@ -20,16 +17,19 @@ func (inst AccessibleListFluid) Send() {
 }
 func (inst AccessibleListFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst AccessibleListItemFluid) Send() {
@@ -39,16 +39,19 @@ func (inst AccessibleListItemFluid) Send() {
 }
 func (inst AccessibleListItemFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst AccessibleRegionFluid) Send() {
@@ -58,16 +61,19 @@ func (inst AccessibleRegionFluid) Send() {
 }
 func (inst AccessibleRegionFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst AllocateUiAtRectFluid) Send() {
@@ -77,16 +83,19 @@ func (inst AllocateUiAtRectFluid) Send() {
 }
 func (inst AllocateUiAtRectFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst AtomsFluid) Text(val string) AtomsFluid {
@@ -477,18 +486,21 @@ func (inst CollapsingHeaderFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst CollapsingHeaderFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(CollapsingHeaderMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst ColorFluid) FromRgb(rv uint8, gv uint8, bv uint8) ColorFluid {
@@ -792,18 +804,21 @@ func (inst ComboBoxFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst ComboBoxFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(ComboBoxMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst ConsoleFluid) HistoryBytes(hb uint32) ConsoleFluid {
@@ -1319,16 +1334,19 @@ func (inst EnabledUiFluid) Send() {
 }
 func (inst EnabledUiFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst EndETableFluid) ScrollToRow(row uint64, align uint8) EndETableFluid {
@@ -1746,18 +1764,21 @@ func (inst FrameFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst FrameFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(FrameMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst GridFluid) NumColumns(val uint32) GridFluid {
@@ -1815,18 +1836,21 @@ func (inst GridFluid) Send() {
 }
 func (inst GridFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(GridMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst GroupFluid) Send() {
@@ -1836,16 +1860,19 @@ func (inst GroupFluid) Send() {
 }
 func (inst GroupFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HorizontalFluid) Send() {
@@ -1855,16 +1882,19 @@ func (inst HorizontalFluid) Send() {
 }
 func (inst HorizontalFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HorizontalCenteredFluid) Send() {
@@ -1874,16 +1904,19 @@ func (inst HorizontalCenteredFluid) Send() {
 }
 func (inst HorizontalCenteredFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HorizontalLeftToRightFluid) Send() {
@@ -1893,16 +1926,19 @@ func (inst HorizontalLeftToRightFluid) Send() {
 }
 func (inst HorizontalLeftToRightFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HorizontalTopFluid) Send() {
@@ -1912,16 +1948,19 @@ func (inst HorizontalTopFluid) Send() {
 }
 func (inst HorizontalTopFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HorizontalWrappedFluid) Send() {
@@ -1931,16 +1970,19 @@ func (inst HorizontalWrappedFluid) Send() {
 }
 func (inst HorizontalWrappedFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HoverTextFluid) Send() {
@@ -1950,16 +1992,19 @@ func (inst HoverTextFluid) Send() {
 }
 func (inst HoverTextFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst HoverUiFluid) Send() {
@@ -2044,18 +2089,21 @@ func (inst IndentFluid) Send() {
 }
 func (inst IndentFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst LabelFluid) Selectable(val bool) LabelFluid {
@@ -2193,30 +2241,36 @@ func (inst MenuBarFluid) Send() {
 }
 func (inst MenuBarFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst MenuButtonFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst ModalFluid) Send() {
@@ -2226,18 +2280,21 @@ func (inst ModalFluid) Send() {
 }
 func (inst ModalFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst NewTableFluid) Striped(val bool) NewTableFluid {
@@ -2817,18 +2874,21 @@ func (inst PanelBottomFluid) Send() {
 }
 func (inst PanelBottomFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelBottomMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelBottomInsideFluid) Resizable(val bool) PanelBottomInsideFluid {
@@ -2870,18 +2930,21 @@ func (inst PanelBottomInsideFluid) Send() {
 }
 func (inst PanelBottomInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelBottomInsideMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelCentralFluid) Send() {
@@ -2891,16 +2954,19 @@ func (inst PanelCentralFluid) Send() {
 }
 func (inst PanelCentralFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelCentralInsideFluid) Send() {
@@ -2910,16 +2976,19 @@ func (inst PanelCentralInsideFluid) Send() {
 }
 func (inst PanelCentralInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelLeftFluid) Resizable(val bool) PanelLeftFluid {
@@ -2961,18 +3030,21 @@ func (inst PanelLeftFluid) Send() {
 }
 func (inst PanelLeftFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelLeftMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelLeftInsideFluid) Resizable(val bool) PanelLeftInsideFluid {
@@ -3014,18 +3086,21 @@ func (inst PanelLeftInsideFluid) Send() {
 }
 func (inst PanelLeftInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelLeftInsideMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelRightFluid) Resizable(val bool) PanelRightFluid {
@@ -3067,18 +3142,21 @@ func (inst PanelRightFluid) Send() {
 }
 func (inst PanelRightFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelRightMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelRightInsideFluid) Resizable(val bool) PanelRightInsideFluid {
@@ -3120,18 +3198,21 @@ func (inst PanelRightInsideFluid) Send() {
 }
 func (inst PanelRightInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelRightInsideMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelTopFluid) Resizable(val bool) PanelTopFluid {
@@ -3173,18 +3254,21 @@ func (inst PanelTopFluid) Send() {
 }
 func (inst PanelTopFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelTopMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst PanelTopInsideFluid) Resizable(val bool) PanelTopInsideFluid {
@@ -3226,18 +3310,21 @@ func (inst PanelTopInsideFluid) Send() {
 }
 func (inst PanelTopInsideFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(PanelTopInsideMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst ProgressBarFluid) Text(text string) ProgressBarFluid {
@@ -3312,18 +3399,21 @@ func (inst PushIdFluid) Send() {
 }
 func (inst PushIdFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst RadioButtonFluid) Send() {
@@ -3338,16 +3428,19 @@ func (inst ScopeFluid) Send() {
 }
 func (inst ScopeFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst ScrollAreaFluid) Hscroll(val bool) ScrollAreaFluid {
@@ -3406,16 +3499,19 @@ func (inst ScrollAreaFluid) Send() {
 }
 func (inst ScrollAreaFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(ScrollAreaMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst ScrollingTextureFluid) CaptureZoom() ScrollingTextureFluid {
@@ -4463,18 +4559,21 @@ func (inst TintedScopeFluid) Keep() typed.RetainedFffiHolderTyped[BlockI] {
 }
 func (inst TintedScopeFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(TintedScopeMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst UiWithLayoutFluid) MainDirLeftToRight() UiWithLayoutFluid {
@@ -4552,16 +4651,19 @@ func (inst UiWithLayoutFluid) CrossJustify(justify bool) UiWithLayoutFluid {
 
 func (inst UiWithLayoutFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(UiWithLayoutMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst VerticalFluid) Send() {
@@ -4571,16 +4673,19 @@ func (inst VerticalFluid) Send() {
 }
 func (inst VerticalFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst VerticalCenteredFluid) Send() {
@@ -4590,16 +4695,19 @@ func (inst VerticalCenteredFluid) Send() {
 }
 func (inst VerticalCenteredFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst VerticalCenteredJustifiedFluid) Send() {
@@ -4609,16 +4717,19 @@ func (inst VerticalCenteredJustifiedFluid) Send() {
 }
 func (inst VerticalCenteredJustifiedFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }
 func (inst WidgetTextFluid) Text(val string) WidgetTextFluid {
@@ -4787,17 +4898,20 @@ func (inst WindowFluid) Send() {
 }
 func (inst WindowFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] {
 	inst.r.WriteOpCode(uint32(WindowMethodIdBuild))
-	raw := inst.r.BuildEphemeral()
+	r := inst.r
+	consumed := false
 	return func(yield func(functional.NilIteratorValueType) bool) {
+		if consumed {
+			panic("fffi2: KeepIter iterator ranged more than once")
+		}
+		consumed = true
 		inst.idGen.PushIdToStack(inst.id)
 		defer func() { inst.idGen.PopIdFromStackChecked(inst.id) }()
 
-		typed.SendEphemeral(raw)
+		r.SendIntermediate()
 		defer func() {
 			End()
 		}()
-
 		yield(functional.NilIteratorValue)
-
 	}
 }

@@ -28,21 +28,12 @@ func (inst *RetainedFffiHolder) Content() (ret []byte) {
 }
 func NewRetainedFffiHolderTyped[T any](r *RetainedFffiHolder) RetainedFffiHolderTyped[T] {
 	return RetainedFffiHolderTyped[T]{
-		interned:          r.interned,
-		content:           r.content,
-		retainedElementId: r.retainedElementId,
-		widgetIdOffset:    r.widgetIdOffset,
-		hasWidgetId:       r.hasWidgetId,
+		RetainedFffiHolder: *r,
 	}
 }
 func (inst RetainedFffiHolderTyped[T]) Untype() *RetainedFffiHolder {
-	return &RetainedFffiHolder{
-		interned:          inst.interned,
-		content:           inst.content,
-		retainedElementId: inst.retainedElementId,
-		widgetIdOffset:    inst.widgetIdOffset,
-		hasWidgetId:       inst.hasWidgetId,
-	}
+	h := inst.RetainedFffiHolder
+	return &h
 }
 
 // builderSizeHint is the smoothed high-water mark of the wire bytes a single
@@ -222,6 +213,9 @@ func (inst *RetainedFffiBuilder) initialize() (err error) {
 }
 
 func (inst *RetainedFffiBuilder) BuildRetained() *RetainedFffiHolder {
+	if inst.builder == nil {
+		panic("fffi2: RetainedFffiBuilder.BuildRetained called after builder was already consumed")
+	}
 	raw := inst.builder.buf.Bytes()
 	id := RetainedElementId(xxh3.Hash(raw))
 	handle := unique.Make(string(raw)) // interns content; copies into a deduplicated string
@@ -274,6 +268,9 @@ func (inst *RetainedFffiBuilder) SpliceRaw(raw []byte) {
 // the pool. Used by generated KeepIter block iterators where headers are
 // transient per-frame values rather than long-lived retained handles.
 func (inst *RetainedFffiBuilder) BuildEphemeral() []byte {
+	if inst.builder == nil {
+		panic("fffi2: RetainedFffiBuilder.BuildEphemeral called after builder was already consumed")
+	}
 	raw := inst.builder.buf.Bytes()
 	out := make([]byte, len(raw))
 	copy(out, raw)
@@ -287,6 +284,9 @@ func SendEphemeral(raw []byte) {
 }
 
 func (inst *RetainedFffiBuilder) SendIntermediate() {
+	if inst.builder == nil {
+		panic("fffi2: RetainedFffiBuilder.SendIntermediate called after builder was already consumed")
+	}
 	defer inst.putInPool()
 	currentFffiErrorHandler(currentFffiVar.SendIntermediate(inst.builder.buf.Bytes()))
 	return

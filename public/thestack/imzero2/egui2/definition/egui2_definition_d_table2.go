@@ -175,7 +175,6 @@ func definitionsEtBlock() []*ir.BuilderFactoryNode {
 		WithDeferredBlockMap("headers", ctabb.U32, ctabb.U32).
 		WithDeferredBlockMap("rows", ctabb.U64).
 		WithSettingImmediate(true).
-		WithSettingRetained(true).
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut scroll_to_row: Option<(u64, Option<egui::Align>)> = None;
 let mut scroll_to_column: Option<(usize, Option<egui::Align>)> = None;

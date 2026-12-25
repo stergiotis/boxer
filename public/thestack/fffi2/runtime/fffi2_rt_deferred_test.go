@@ -236,12 +236,48 @@ func TestReleaseWithHint_DropsOverCeiling(t *testing.T) {
 		binary.LittleEndian,
 		hint,
 	)
-	s.dataBuf.Grow(deferredPooledBufferCeiling + 1)
-	require.Greater(t, s.dataBuf.Cap(), deferredPooledBufferCeiling)
+	s.dataBuf.Grow(PooledCeilingMax + 1)
+	require.Greater(t, s.dataBuf.Cap(), PooledCeilingMax)
 	s.ReleaseWithHint()
 	assert.Nil(t, s.dataBuf, "a buffer past the ceiling must be dropped for the collector, not pooled")
 	assert.Nil(t, s.tempBuf)
 	assert.True(t, s.released)
+}
+
+func TestReleaseWithHint_DoubleReleaseIsIdempotent(t *testing.T) {
+	hint := freshHint()
+	s := NewDeferredBlockScopeHinted(
+		func() FffiCaptureI { return &fakeFffiCapture{} },
+		binary.LittleEndian,
+		hint,
+	)
+	s.dataBuf.Write(make([]byte, 512))
+	s.ReleaseWithHint()
+	require.NotNil(t, s.dataBuf, "first release should recycle within ceiling")
+
+	// Second release must be a no-op and must NOT nil out the pooled scope's buffers.
+	s.ReleaseWithHint()
+	assert.NotNil(t, s.dataBuf, "double release must not corrupt pooled buffers")
+	assert.NotNil(t, s.tempBuf)
+}
+
+func TestReset_AfterReleasePanicsAndRestoresCapture(t *testing.T) {
+	fake := &fakeFffiCapture{}
+	hint := freshHint()
+	s := NewDeferredBlockScopeHinted(
+		func() FffiCaptureI { return fake },
+		binary.LittleEndian,
+		hint,
+	)
+	s.Begin(uint8(7), int16(-3), bool(true))
+	require.True(t, fake.IsCapturing())
+	s.Reset()
+	assert.False(t, fake.IsCapturing(), "Reset while capturing must call EndCapture")
+	assert.Equal(t, 1, fake.endCalls)
+	assert.Zero(t, s.BlockCount())
+
+	s.ReleaseWithHint()
+	assert.Panics(t, func() { s.Reset() }, "Reset after release must panic")
 }
 
 func TestUseAfterRelease_Panics(t *testing.T) {

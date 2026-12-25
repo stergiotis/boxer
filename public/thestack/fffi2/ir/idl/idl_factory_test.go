@@ -95,20 +95,20 @@ func TestBuilderFactoryNode_AddArguments_AccumulatesAcrossCalls(t *testing.T) {
 
 	spec1 := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"a"},
-			Types:         nil, // unused for length-only check
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Names:       []naming.StylableName{"a"},
+			Types:       nil, // unused for length-only check
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 		EvaluatedArguments: ir.EvaluatedArgumentSpec{
 			Names:         []naming.StylableName{"x"},
 			AcceptedTypes: []ir.TypeI{typ},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Annotations:   []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	spec2 := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"b"},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Names:       []naming.StylableName{"b"},
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	node := NewBuilderFactoryNode(naming.StylableName("N")).
@@ -128,14 +128,14 @@ func TestBuilderFactoryNode_AddArguments_AccumulatesAcrossCalls(t *testing.T) {
 func TestBuilderFactoryNode_AddArguments_PlainNameClash_Panics(t *testing.T) {
 	spec1 := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"dup"},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Names:       []naming.StylableName{"dup"},
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	spec2 := ir.ArgumentSpec{
 		PlainArguments: ir.PlainArgumentSpec{
-			Names:         []naming.StylableName{"dup"},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Names:       []naming.StylableName{"dup"},
+			Annotations: []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	if expectPanic(func() {
@@ -153,14 +153,14 @@ func TestBuilderFactoryNode_AddArguments_EvaluatedNameClash_Panics(t *testing.T)
 		EvaluatedArguments: ir.EvaluatedArgumentSpec{
 			Names:         []naming.StylableName{"dup"},
 			AcceptedTypes: []ir.TypeI{typ},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Annotations:   []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	spec2 := ir.ArgumentSpec{
 		EvaluatedArguments: ir.EvaluatedArgumentSpec{
 			Names:         []naming.StylableName{"dup"},
 			AcceptedTypes: []ir.TypeI{typ},
-			ColorArgKinds: []ir.ColorArgKindE{ir.ColorArgKindNone},
+			Annotations:   []ir.ArgAnnotation{ir.ArgAnnotationNone},
 		},
 	}
 	if expectPanic(func() {

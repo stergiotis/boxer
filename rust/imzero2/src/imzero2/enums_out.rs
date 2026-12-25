@@ -207,33 +207,8 @@ pub enum FuncProcId {
 }
 
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
-/// Go server's generated enums carry the same value from the same generation
-/// (ADR-0278 SD6).
-pub const IDL_FINGERPRINT: u64 = 0xe65be99f782d58d0;
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AccessibleListBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AccessibleListItemBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AccessibleRegionBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum AllocateUiAtRectBuilderMethodId {
-    Build = 0,
-}
-
+/// Go server's generated enums carry the same value from the same generation.
+pub const IDL_FINGERPRINT: u64 = 0x4cafbaf957087d28;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AtomsBuilderMethodId {
@@ -377,18 +352,6 @@ pub enum ConsoleBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum ConsoleReleaseBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ContextMenuBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum DatePickerButtonBuilderMethodId {
     Build = 0,
     Format = 1,
@@ -411,12 +374,6 @@ pub enum DateTimePickerButtonBuilderMethodId {
     CalendarWeek = 5,
     StartEndYears = 6,
     Arrows = 7,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum DockAreaRawBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -469,12 +426,6 @@ pub enum DragValueU64BuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum EnabledUiBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum EndETableBuilderMethodId {
     Build = 0,
     ScrollToRow = 1,
@@ -497,18 +448,6 @@ pub enum EtColumnBuilderMethodId {
     Resizable = 1,
     RangeMinMax = 2,
     AutoSizeThisFrame = 3,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum EtHeaderTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum EtRowHeightBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -558,54 +497,6 @@ pub enum GridBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum GroupBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalCenteredBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalLeftToRightBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalTopBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HorizontalWrappedBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HoverTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum HoverUiBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum HyperlinkBuilderMethodId {
     Build = 0,
     OpenInNewTab = 1,
@@ -616,24 +507,6 @@ pub enum HyperlinkBuilderMethodId {
 pub enum HyperlinkToBuilderMethodId {
     Build = 0,
     OpenInNewTab = 1,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ImageBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ImageReleaseBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum IndentBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -668,30 +541,6 @@ pub enum LabelAtomsLinkedBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum LabelWidgetTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum MenuBarBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum MenuButtonBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ModalBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum NewTableBuilderMethodId {
     Build = 0,
     Striped = 1,
@@ -721,18 +570,6 @@ pub enum NewTableColumnBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum NewTableRowHeightBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintArrowBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum PaintCanvasBuilderMethodId {
     Build = 0,
     Background = 1,
@@ -740,54 +577,6 @@ pub enum PaintCanvasBuilderMethodId {
     Sense = 3,
     CaptureZoom = 4,
     CaptureScroll = 5,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintCircleFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintCircleStrokeBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintClipPopBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintClipPushBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintCubicBezierBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintDashedLineBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintEllipseFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintEllipseStrokeBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -827,12 +616,6 @@ pub enum PaintImageBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum PaintLineBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum PaintMarkersBuilderMethodId {
     Build = 0,
     Mesh = 1,
@@ -849,40 +632,10 @@ pub enum PaintPolygonFilledBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum PaintPolylineBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintRectFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintRectStrokeBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintRectsFilledBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum PaintSegmentsBuilderMethodId {
     Build = 0,
     Tessellated = 1,
     Feathered = 2,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PaintSenseRegionBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -918,18 +671,6 @@ pub enum PanelBottomInsideBuilderMethodId {
     DefaultSize = 2,
     MaxSize = 3,
     ExactSize = 4,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PanelCentralBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum PanelCentralInsideBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -1007,24 +748,6 @@ pub enum ProgressBarBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum PushIdBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum RadioButtonBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ScopeBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum ScrollAreaBuilderMethodId {
     Build = 0,
     Hscroll = 1,
@@ -1041,18 +764,6 @@ pub enum ScrollingTextureBuilderMethodId {
     Build = 0,
     CaptureZoom = 1,
     CaptureScroll = 2,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum ScrollingTextureReleaseBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum SelectableLabelBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -1170,18 +881,6 @@ pub enum TableBuilderMethodId {
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
-pub enum TableCellRichTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum TableCellTextBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
 pub enum TableColumnBuilderMethodId {
     Build = 0,
     Auto = 1,
@@ -1194,12 +893,6 @@ pub enum TableColumnBuilderMethodId {
     ClipContents = 8,
     AlignCenter = 9,
     AlignRight = 10,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum TableHeaderTextBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -1264,24 +957,6 @@ pub enum UiWithLayoutBuilderMethodId {
     CrossAlignCenter = 8,
     CrossAlignMax = 9,
     CrossJustify = 10,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VerticalBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VerticalCenteredBuilderMethodId {
-    Build = 0,
-}
-
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
-#[repr(u32)]
-pub enum VerticalCenteredJustifiedBuilderMethodId {
-    Build = 0,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

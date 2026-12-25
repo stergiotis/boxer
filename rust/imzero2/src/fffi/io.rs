@@ -19,7 +19,17 @@ impl DenseBlockMap {
     /// Look up block data for (row, col). Returns empty slice if not populated.
     #[inline(always)]
     pub fn get(&self, row: u64, col: u32) -> &[u8] {
-        let idx = row as usize * self.col_count + col as usize;
+        let col = col as usize;
+        if col >= self.col_count {
+            return &[];
+        }
+        let Some(idx) = usize::try_from(row)
+            .ok()
+            .and_then(|r| r.checked_mul(self.col_count))
+            .and_then(|base| base.checked_add(col))
+        else {
+            return &[];
+        };
         if idx < self.entries.len() {
             let (off, len) = self.entries[idx];
             if len > 0 {
@@ -291,6 +301,21 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffiIo<R, W> {
         self.write_all(&buffer)?;
         Ok(())
     }
+    pub fn write_plain_i8(&mut self, v: i8) -> Result<(), FffiError> {
+        let buffer = v.to_le_bytes();
+        self.write_all(&buffer)?;
+        Ok(())
+    }
+    pub fn write_plain_i16(&mut self, v: i16) -> Result<(), FffiError> {
+        let buffer = v.to_le_bytes();
+        self.write_all(&buffer)?;
+        Ok(())
+    }
+    pub fn write_plain_i32(&mut self, v: i32) -> Result<(), FffiError> {
+        let buffer = v.to_le_bytes();
+        self.write_all(&buffer)?;
+        Ok(())
+    }
     pub fn write_plain_i64(&mut self, v: i64) -> Result<(), FffiError> {
         let buffer = v.to_le_bytes();
         self.write_all(&buffer)?;
@@ -304,27 +329,54 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffiIo<R, W> {
         }
         Ok(())
     }
+    #[inline(always)]
+    fn write_plain_h<T>(
+        &mut self,
+        len: usize,
+        it: impl IntoIterator<Item = T>,
+        mut write_elem: impl FnMut(&mut Self, T) -> Result<(), FffiError>,
+    ) -> Result<(), FffiError> {
+        self.write_plain_u32(len as u32)?;
+        let mut actual = 0usize;
+        for e in it {
+            write_elem(self, e)?;
+            actual += 1;
+        }
+        if actual != len {
+            return Err(FffiError::SliceLengthMismatch {
+                expected: len,
+                actual,
+            });
+        }
+        Ok(())
+    }
+    pub fn write_plain_bh(
+        &mut self,
+        len: usize,
+        it: impl IntoIterator<Item = bool>,
+    ) -> Result<(), FffiError> {
+        self.write_plain_h(len, it, Self::write_plain_b)
+    }
+    pub fn write_plain_u16h(
+        &mut self,
+        len: usize,
+        it: impl IntoIterator<Item = u16>,
+    ) -> Result<(), FffiError> {
+        self.write_plain_h(len, it, Self::write_plain_u16)
+    }
     pub fn write_plain_u32h(
         &mut self,
         len: usize,
         it: impl IntoIterator<Item = u32>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_u32(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_u32)
     }
     pub fn write_plain_u64h(
         &mut self,
         len: usize,
         it: impl IntoIterator<Item = u64>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_u64(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_u64)
     }
     /// Writes a byte slice as `write_plain_u8h` does — a u32 length, then
     /// the bytes — in one write.
@@ -337,55 +389,56 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffiIo<R, W> {
         len: usize,
         it: impl IntoIterator<Item = u8>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_u8(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_u8)
+    }
+    pub fn write_plain_i8h(
+        &mut self,
+        len: usize,
+        it: impl IntoIterator<Item = i8>,
+    ) -> Result<(), FffiError> {
+        self.write_plain_h(len, it, Self::write_plain_i8)
+    }
+    pub fn write_plain_i16h(
+        &mut self,
+        len: usize,
+        it: impl IntoIterator<Item = i16>,
+    ) -> Result<(), FffiError> {
+        self.write_plain_h(len, it, Self::write_plain_i16)
+    }
+    pub fn write_plain_i32h(
+        &mut self,
+        len: usize,
+        it: impl IntoIterator<Item = i32>,
+    ) -> Result<(), FffiError> {
+        self.write_plain_h(len, it, Self::write_plain_i32)
     }
     pub fn write_plain_f32h(
         &mut self,
         len: usize,
         it: impl IntoIterator<Item = f32>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_f32(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_f32)
     }
     pub fn write_plain_f64h(
         &mut self,
         len: usize,
         it: impl IntoIterator<Item = f64>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_f64(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_f64)
     }
     pub fn write_plain_i64h(
         &mut self,
         len: usize,
         it: impl IntoIterator<Item = i64>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_i64(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_i64)
     }
     pub fn write_plain_sh(
         &mut self,
         len: usize,
         it: impl IntoIterator<Item = String>,
     ) -> Result<(), FffiError> {
-        self.write_plain_u32(len as u32)?;
-        for e in it {
-            self.write_plain_s(e)?;
-        }
-        Ok(())
+        self.write_plain_h(len, it, Self::write_plain_s)
     }
     pub fn write_plain_f32(&mut self, v: f32) -> Result<(), FffiError> {
         self.write_plain_u32(v.to_bits())
@@ -577,11 +630,28 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffiIo<R, W> {
     pub fn read_plain_u32h(&mut self) -> FffiResult<Vec<u32>> {
         self.read_plain_le_h(u32::from_le_bytes)
     }
+    pub fn read_plain_i32h(&mut self) -> FffiResult<Vec<i32>> {
+        self.read_plain_le_h(i32::from_le_bytes)
+    }
+    pub fn read_plain_u16h(&mut self) -> FffiResult<Vec<u16>> {
+        self.read_plain_le_h(u16::from_le_bytes)
+    }
+    pub fn read_plain_i16h(&mut self) -> FffiResult<Vec<i16>> {
+        self.read_plain_le_h(i16::from_le_bytes)
+    }
     pub fn read_plain_u8h(&mut self) -> FffiResult<Vec<u8>> {
         let len = check_field_len(self.read_slice_len()?, 1)?;
         let mut v = vec![0u8; len];
         self.read_exact_active(&mut v)?;
         Ok(v)
+    }
+    pub fn read_plain_i8h(&mut self) -> FffiResult<Vec<i8>> {
+        let raw = self.read_plain_u8h()?;
+        Ok(raw.into_iter().map(|b| b as i8).collect())
+    }
+    pub fn read_plain_bh(&mut self) -> FffiResult<Vec<bool>> {
+        let raw = self.read_plain_u8h()?;
+        Ok(raw.into_iter().map(|b| b != 0).collect())
     }
     pub fn read_plain_sh(&mut self) -> FffiResult<Vec<String>> {
         // Each element carries at least its own 4-byte length.
@@ -667,7 +737,11 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffiIo<R, W> {
     ) -> FffiResult<DenseBlockMap> {
         let count = self.read_plain_u32()? as usize;
         self.deferred_blocks_read += count as u64;
-        let total = num_rows as usize * col_count;
+        let total = usize::try_from(num_rows)
+            .ok()
+            .and_then(|r| r.checked_mul(col_count))
+            .ok_or(FffiError::FieldTooLarge(u64::MAX, MAX_FIELD_BYTES))?;
+        check_field_len(total, std::mem::size_of::<(u32, u32)>())?;
         let mut entries = vec![(0u32, 0u32); total];
         // Pre-size slab: average ~40 bytes per block is a reasonable estimate.
         // extend_from_slice will grow if needed, but this avoids most reallocations.
@@ -676,11 +750,24 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffiIo<R, W> {
             let row = self.read_plain_u64()?;
             let col = self.read_plain_u32()?;
             let buf_len = check_field_len(self.read_plain_u32()? as usize, 1)?;
+            let new_slab_len = slab
+                .len()
+                .checked_add(buf_len)
+                .ok_or(FffiError::SerializedSizeOverflow(usize::MAX))?;
+            if u32::try_from(new_slab_len).is_err() {
+                return Err(FffiError::SerializedSizeOverflow(new_slab_len));
+            }
             let offset = slab.len() as u32;
-            slab.resize(slab.len() + buf_len, 0u8);
-            self.read_exact_active(&mut slab[offset as usize..offset as usize + buf_len])?;
-            let idx = row as usize * col_count + col as usize;
-            if idx < total {
+            slab.resize(new_slab_len, 0u8);
+            self.read_exact_active(&mut slab[offset as usize..new_slab_len])?;
+            let col_usize = col as usize;
+            if col_usize < col_count
+                && let Some(idx) = usize::try_from(row)
+                    .ok()
+                    .and_then(|r| r.checked_mul(col_count))
+                    .and_then(|base| base.checked_add(col_usize))
+                && idx < total
+            {
                 entries[idx] = (offset, buf_len as u32);
             }
         }
@@ -981,5 +1068,64 @@ mod tests {
         let mut wire = 3u32.to_le_bytes().to_vec();
         wire.extend_from_slice(b"abc");
         assert_eq!(io_over(wire).read_plain_s().unwrap(), "abc");
+    }
+
+    #[test]
+    fn write_plain_h_rejects_mismatched_length() {
+        let mut io = io_over(Vec::new());
+        let err = io.write_plain_u32h(3, [1u32, 2]).unwrap_err();
+        assert!(matches!(
+            err,
+            crate::fffi::common::FffiError::SliceLengthMismatch {
+                expected: 3,
+                actual: 2
+            }
+        ));
+    }
+
+    #[test]
+    fn dense_block_map_rejects_out_of_range_col_without_aliasing() {
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&2u32.to_le_bytes()); // count = 2
+        // Entry 0: row 0, col 2 (out of bounds for col_count = 2 -> must NOT alias row 1, col 0)
+        wire.extend_from_slice(&0u64.to_le_bytes());
+        wire.extend_from_slice(&2u32.to_le_bytes());
+        wire.extend_from_slice(&2u32.to_le_bytes());
+        wire.extend_from_slice(&[0xAA, 0xBB]);
+        // Entry 1: row 1, col 1 (valid)
+        wire.extend_from_slice(&1u64.to_le_bytes());
+        wire.extend_from_slice(&1u32.to_le_bytes());
+        wire.extend_from_slice(&2u32.to_le_bytes());
+        wire.extend_from_slice(&[0xCC, 0xDD]);
+
+        let map = io_over(wire)
+            .read_deferred_block_map_dense_u64_u32(2, 2)
+            .unwrap();
+        assert!(map.get(1, 0).is_empty(), "row 0 col 2 must not alias row 1 col 0");
+        assert!(map.get(0, 2).is_empty(), "col >= col_count must return empty");
+        assert_eq!(map.get(1, 1), &[0xCC, 0xDD]);
+    }
+
+    #[test]
+    fn dense_block_map_overflow_is_an_error() {
+        let wire = 0u32.to_le_bytes().to_vec();
+        let r = io_over(wire).read_deferred_block_map_dense_u64_u32(u64::MAX, 2);
+        assert!(too_large(r));
+    }
+
+    #[test]
+    fn added_slice_codecs_round_trip() {
+        let mut wio = io_over(Vec::new());
+        wio.write_plain_bh(3, [true, false, true]).unwrap();
+        wio.write_plain_u16h(2, [10u16, 65000]).unwrap();
+        wio.write_plain_i8h(2, [-128i8, 127]).unwrap();
+        wio.write_plain_i16h(2, [-32000i16, 32000]).unwrap();
+        wio.write_plain_i32h(2, [-1_000_000i32, 1_000_000]).unwrap();
+        let mut rio = io_over(wio.w);
+        assert_eq!(rio.read_plain_bh().unwrap(), vec![true, false, true]);
+        assert_eq!(rio.read_plain_u16h().unwrap(), vec![10, 65000]);
+        assert_eq!(rio.read_plain_i8h().unwrap(), vec![-128, 127]);
+        assert_eq!(rio.read_plain_i16h().unwrap(), vec![-32000, 32000]);
+        assert_eq!(rio.read_plain_i32h().unwrap(), vec![-1_000_000, 1_000_000]);
     }
 }

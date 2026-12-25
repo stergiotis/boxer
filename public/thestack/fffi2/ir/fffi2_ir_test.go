@@ -166,82 +166,6 @@ func TestStackCapture_DepthPositive_CapturesFrames(t *testing.T) {
 	}
 }
 
-func TestCodeLocationBufferWriter_WriteAndString(t *testing.T) {
-	w := NewCodeLocationBufferWriter(nil)
-	n, err := w.Write([]byte("hello "))
-	if err != nil {
-		t.Fatalf("Write: %v", err)
-	}
-	if n != 6 {
-		t.Errorf("Write returned %d, want 6", n)
-	}
-	n, err = w.WriteString("world")
-	if err != nil {
-		t.Fatalf("WriteString: %v", err)
-	}
-	if n != 5 {
-		t.Errorf("WriteString returned %d, want 5", n)
-	}
-	if got := w.String(); got != "hello world" {
-		t.Errorf("String(): got %q want %q", got, "hello world")
-	}
-	if got := w.GetVerbatimCode(); got != "hello world" {
-		t.Errorf("GetVerbatimCode(): got %q want %q", got, "hello world")
-	}
-	if w.UseDefaultCode() {
-		t.Error("CodeLocationBufferWriter.UseDefaultCode(): got true want false")
-	}
-}
-
-func TestCodeLocationBufferWriter_StackCapturedOnFirstWrite(t *testing.T) {
-	w := NewCodeLocationBufferWriter(nil)
-	if w.GetStack() != nil {
-		t.Fatal("stack should be nil before any Write")
-	}
-	_, _ = w.Write([]byte("x"))
-	stackAfterFirst := w.GetStack()
-	if stackAfterFirst == nil {
-		t.Fatal("stack should be captured on first Write")
-	}
-	_, _ = w.Write([]byte("y"))
-	stackAfterSecond := w.GetStack()
-	if stackAfterFirst != stackAfterSecond {
-		t.Error("subsequent Writes should not re-capture the stack")
-	}
-}
-
-func TestCodeLocationBufferWriter_Reset_KeepsStack(t *testing.T) {
-	w := NewCodeLocationBufferWriter(nil)
-	_, _ = w.WriteString("payload")
-	stackBefore := w.GetStack()
-	w.Reset()
-	if got := w.String(); got != "" {
-		t.Errorf("Reset should clear buffer; got %q", got)
-	}
-	if w.GetStack() != stackBefore {
-		t.Error("Reset should not clear the captured stack")
-	}
-}
-
-func TestCodeLocationBufferWriter_OverrideCodeLocation(t *testing.T) {
-	w := NewCodeLocationBufferWriter(nil)
-	fake := NewStackCapture(0, 0)
-	w.OverrideCodeLocation(fake)
-	_, _ = w.Write([]byte("x"))
-	if w.GetStack() != fake {
-		t.Error("Write should not overwrite an explicit OverrideCodeLocation")
-	}
-}
-
-func TestCodeLocationBufferWriter_InitialBufferPreserved(t *testing.T) {
-	initial := []byte("preset ")
-	w := NewCodeLocationBufferWriter(initial)
-	_, _ = w.WriteString("append")
-	if got := w.String(); got != "preset append" {
-		t.Errorf("initial buf preserved: got %q want %q", got, "preset append")
-	}
-}
-
 func TestNewAbstractType_RoundTrip(t *testing.T) {
 	name := naming.StylableName("myType")
 	at := NewAbstractType(name)
@@ -425,16 +349,10 @@ func TestLangE_Constants(t *testing.T) {
 	}
 }
 
-func TestColorArgKindE_ZeroValueIsNone(t *testing.T) {
-	// ADR-0052: zero value preserves pre-ADR-0052 behavior.
-	var k ColorArgKindE
-	if k != ColorArgKindNone {
-		t.Errorf("zero value: got %d want ColorArgKindNone (0)", k)
-	}
-	if ColorArgKindScalar != 1 {
-		t.Errorf("ColorArgKindScalar: got %d want 1", ColorArgKindScalar)
-	}
-	if ColorArgKindSlice != 2 {
-		t.Errorf("ColorArgKindSlice: got %d want 2", ColorArgKindSlice)
+func TestArgAnnotation_ZeroValueIsNone(t *testing.T) {
+	var a ArgAnnotation
+	if a != ArgAnnotationNone {
+		t.Errorf("zero value: got %q want ArgAnnotationNone (%q)", a, ArgAnnotationNone)
 	}
 }
+
