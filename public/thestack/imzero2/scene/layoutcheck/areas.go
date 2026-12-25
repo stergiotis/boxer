@@ -74,10 +74,11 @@ func area(nodes []Node, parent []int, i int, opts Options, tol float32) (f Findi
 	return f, false
 }
 
-// container is the index of the window or the pane a central panel shares
-// with the panels around it, or -1. A central panel inside another one shares
-// what the outer one is in: a host that draws an app's body in its own
-// central panel is not what took the room.
+// container is the index of the nearest window or pane around node i, or -1.
+// For a central panel it is what the panel shares with the panels beside it: a
+// central panel inside another one shares what the outer one is in, since a
+// host that draws an app's body in its own central panel is not what took the
+// room.
 func container(nodes []Node, parent []int, i int) int {
 	for p := parent[i]; p >= 0; p = parent[p] {
 		if nodes[p].Role == "window" || nodes[p].Role == "pane" {

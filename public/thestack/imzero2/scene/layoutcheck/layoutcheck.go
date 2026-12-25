@@ -120,14 +120,14 @@ const (
 	// the node's own text is longer. Needs the capture's svg sidecar.
 	InvariantClipped InvariantE = "clipped"
 	// InvariantCut: a text node (a label, a heading, a paragraph) reaches
-	// past the right edge of the egui window it is in, or of the viewport
-	// when it is in none (ADR-0404 SD6). Advisory (Blocking is false). The
+	// past the right edge of the pane or the egui window it is in, or of the
+	// viewport when it is in none (ADR-0404 SD6). A pane is a side panel or
+	// the visible part of a dock tab. Advisory (Blocking is false). The
 	// sidecar keeps only nodes with a name or a value, and a scroll area has
 	// neither, so nothing in the tree says a label sits in a horizontally
-	// scrolling area: its unscrolled bounds run past the window and it is
-	// reported although the person can scroll to it. Nor does the tree hold
-	// a pane's edge inside a window, so text cut by an inner pane, a table
-	// column or a dock split is not seen.
+	// scrolling area: its unscrolled bounds run past the edge and it is
+	// reported although the person can scroll to it. Text cut by a table
+	// column or a panel the host gives no node is not seen.
 	InvariantCut InvariantE = "cut"
 	// InvariantRow: a control and its neighbour to the right, or a label and
 	// a control, stand in one row but not on one line. Advisory.
@@ -311,18 +311,25 @@ func Check(nodes []Node, opts Options) (findings []Finding) {
 }
 
 // cut reports InvariantCut for text node i: its right edge past the right
-// edge of its window, or of the viewport for text in no window. Only the
-// right edge, as ADR-0404 SD6 states it: text is laid out from its start,
-// so what does not fit runs out to the right.
+// edge of the nearest pane or window around it, or of the viewport for text in
+// neither. Only the right edge, as ADR-0404 SD6 states it: text is laid out
+// from its start, so what does not fit runs out to the right.
 func cut(nodes []Node, parent []int, i int, viewportW float32, tol float32) (f Finding, ok bool) {
 	n := nodes[i]
 	right := n.X + n.W
 	span := "x " + pt(n.X) + "…" + pt(right)
-	if w := enclosingWindow(nodes, parent, i); w >= 0 {
-		win := nodes[w]
-		if over := right - (win.X + win.W); over > tol {
+	for c := container(nodes, parent, i); c >= 0; c = container(nodes, parent, c) {
+		in := nodes[c]
+		if !in.hasBounds() {
+			continue
+		}
+		if over := right - (in.X + in.W); over > tol {
+			what := in.Role
+			if name := strings.TrimSpace(in.Name); name != "" {
+				what += " " + strconv.Quote(name)
+			}
 			return Finding{Invariant: InvariantCut, Node: n,
-				Detail: span + " past window " + strconv.Quote(strings.TrimSpace(win.Name)) + " at x " + pt(win.X) + "…" + pt(win.X+win.W) + " by " + pt(over)}, true
+				Detail: span + " past " + what + " at x " + pt(in.X) + "…" + pt(in.X+in.W) + " by " + pt(over)}, true
 		}
 		return f, false
 	}

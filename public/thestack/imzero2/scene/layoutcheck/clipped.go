@@ -135,12 +135,25 @@ func CheckElided(nodes []Node, runs []TextRun) (findings []Finding) {
 }
 
 // elidedFrom returns text when kept is part of it and text does not itself
-// carry the ellipsis after kept — the case where the host shortened it.
+// carry the ellipsis after kept — the case where the host shortened it. kept
+// has lost the space it may have ended in, so an app's own "follow …" is one
+// the app wrote as much as "follow…".
 func elidedFrom(kept string, text string) string {
-	if text == "" || !strings.Contains(text, kept) || strings.Contains(text, kept+"…") {
+	if text == "" || strings.TrimSpace(text) == kept {
 		return ""
 	}
-	if strings.TrimSpace(text) == kept {
+	found := false
+	for rest := text; ; found = true {
+		_, after, ok := strings.Cut(rest, kept)
+		if !ok {
+			break
+		}
+		if strings.HasPrefix(strings.TrimLeft(after, " \t\n"), "…") {
+			return ""
+		}
+		rest = after
+	}
+	if !found {
 		return ""
 	}
 	return text
