@@ -135,7 +135,11 @@ func tsScoreSeries(vals []float64, window int32, n int) (scores []float64, warm 
 		warm[i] = true
 	}
 	for _, v := range vals {
-		reading, ok := det.Push(v)
+		reading, ok, pErr := det.Push(v)
+		if pErr != nil {
+			err = eh.Errorf("tsAnomalyScores: %w", pErr)
+			return
+		}
 		if !ok {
 			continue
 		}

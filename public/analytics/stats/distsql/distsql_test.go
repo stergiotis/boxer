@@ -30,7 +30,7 @@ func TestGridLevelsPinnedShape(t *testing.T) {
 func TestGridLevelsMembership(t *testing.T) {
 	g := GridLevels()
 	has := func(p float64) bool { return slices.Contains(g, p) }
-	for k := 1; k <= gridDyadicMaxDepth; k++ {
+	for k := 1; k <= letterval.MaxDepth; k++ {
 		p := math.Ldexp(1, -k)
 		if !has(p) || !has(1-p) {
 			t.Fatalf("dyadic depth %d (%v / %v) missing", k, p, 1-p)
@@ -187,5 +187,37 @@ func TestWasserstein1(t *testing.T) {
 	}
 	if got := Wasserstein1(ps[:1], a[:1], b[:1]); !math.IsNaN(got) {
 		t.Fatalf("short input must be NaN, got %v", got)
+	}
+}
+
+func TestNaNAndHistValidationGuards(t *testing.T) {
+	ps := []float64{0.25, 0.5, 0.75}
+	if err := ValidateSeries(ps, []float64{1, math.NaN(), 3}); err == nil {
+		t.Fatal("ValidateSeries must reject NaN in qs")
+	}
+	if err := ValidateSeries(ps, []float64{1, 2, math.Inf(1)}); err == nil {
+		t.Fatal("ValidateSeries must reject Inf in qs")
+	}
+	if err := ValidateHist([]float64{0}, []float64{1}, []float64{-1}); err == nil {
+		t.Fatal("ValidateHist must reject negative weight")
+	}
+	if err := ValidateHist([]float64{0}, []float64{1}, []float64{math.NaN()}); err == nil {
+		t.Fatal("ValidateHist must reject NaN weight")
+	}
+	if err := ValidateHist([]float64{math.Inf(-1)}, []float64{1}, []float64{1}); err == nil {
+		t.Fatal("ValidateHist must reject infinite bin edge")
+	}
+	if !math.IsNaN(DkwEpsilon(0, math.NaN())) {
+		t.Fatal("DkwEpsilon(0, NaN) must be NaN")
+	}
+	o, err := NewGridOracle(ps, []float64{10, 20, 30}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !math.IsNaN(o.Quantile(math.NaN())) {
+		t.Fatal("GridOracle.Quantile(NaN) must return NaN without panicking")
+	}
+	if !math.IsNaN(o.CDF(math.NaN())) {
+		t.Fatal("GridOracle.CDF(NaN) must return NaN without panicking")
 	}
 }

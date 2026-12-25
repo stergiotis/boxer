@@ -14,79 +14,153 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
 )
 
-var ReservedFuncProcIds = []string{
-	"EndFrame",
-}
-
-type GeneratorStateE uint8
-
-const (
-	GenerateStateInitial GeneratorStateE = 1 << 0
-	GenerateStateChecked GeneratorStateE = 1 << 1
-)
-
+// WriterHolder collects the output streams for generated Rust client code.
 type WriterHolder struct {
-	MethodWriter   io.Writer
-	FactoryWriter  io.Writer
 	DispatchWriter io.Writer
 	EnumWriter     io.Writer
-	TypeWriter     io.Writer
 }
 
-var BuilderFactoryCodeGenExprs = ir.BuilderFactoryCodeGenExprs{
+// CodeGenExprs holds the generic Rust interpreter variable names and snippets
+// used by generated dispatch code.
+type CodeGenExprs struct {
+	InterpreterLifetime        string
+	Id                         string
+	Instance                   string
+	SendMessage                string
+	MarkReturn                 string
+	FuncProcIdOuter            string
+	FuncProcIdInner            string
+	MethodProcId               string
+	ContextArg                 string
+	UiArg                      string
+	UiArgInner                 string
+	InterpreterDepth           string
+	EndConsumeFrameIfNecessary string
+	HostEffectsSuppressed      string
+	InvokeInterpreterInner     string
+}
+
+// DefaultCodeGenExprs provides the standard Rust interpreter variable names
+// and expressions.
+var DefaultCodeGenExprs = CodeGenExprs{
 	InterpreterLifetime:        "'a",
 	Id:                         "i",
 	Instance:                   "w",
 	SendMessage:                "self.io.flush()?;\n",
 	MarkReturn:                 "r = true;\n",
 	FuncProcIdOuter:            "f",
+	FuncProcIdInner:            "f2",
 	MethodProcId:               "m",
-	EguiContext:                "c",
-	EguiUiOptionalOuter:        "u",
+	ContextArg:                 "c",
+	UiArg:                      "u",
+	UiArgInner:                 "u2",
 	InterpreterDepth:           "d",
 	EndConsumeFrameIfNecessary: "if d == 0 {\nself.end_consume_message()?;\n}\n",
 	HostEffectsSuppressed:      "self.capture_replay",
-
 	InvokeInterpreterInner: `if u2.is_some() {
 	self.interpret_inner(c,u2,&f2,d+1)?;
 } else {
 	self.interpret_inner(c,u,&f2,d+1)?;
 }
 `,
-	FuncProcIdInner:     "f2",
-	EguiUiOptionalInner: "u2",
-
-	AtomsRegister0Reference:       "self.r0_atoms",
-	AtomsRegister0Transfer:        "std::mem::take(&mut self.r0_atoms)\n",
-	WidgetTextRegister0Reference:  "self.r1_widget_text",
-	WidgetTextRegister0Transfer:   "std::mem::take(&mut self.r1_widget_text)\n",
-	Color32Register0Transfer:      "self.r11_color32\n",
-	CodeViewJobRegister0Reference: "self.r12_code_view_job",
-	CodeViewJobRegister0Transfer:  "std::mem::take(&mut self.r12_code_view_job)\n",
-
-	StyledSectionsRegister0Reference: "self.r24_styled_sections",
-	StyledSectionsRegister0Transfer:  "std::mem::take(&mut self.r24_styled_sections)\n",
 }
 
-func resolveTypeToTransferRegister(t ir.TypeI) (consumeCode string, err error) {
-	switch t.GetName().Convert(naming.LowerSnakeCase) {
-	case "atoms":
-		consumeCode = BuilderFactoryCodeGenExprs.AtomsRegister0Transfer
-	case "widget_text":
-		consumeCode = BuilderFactoryCodeGenExprs.WidgetTextRegister0Transfer
-	case "color32":
-		consumeCode = BuilderFactoryCodeGenExprs.Color32Register0Transfer
-	case "code_view_job":
-		consumeCode = BuilderFactoryCodeGenExprs.CodeViewJobRegister0Transfer
-	case "styled_sections":
-		consumeCode = BuilderFactoryCodeGenExprs.StyledSectionsRegister0Transfer
-	default:
-		err = eb.Build().Stringer("type", t.GetName()).Bool("isAbstract", t.IsAbstract()).Errorf("unabhe to resolve transfer register for given type")
+func (inst CodeGenExprs) withDefaults() CodeGenExprs {
+	d := DefaultCodeGenExprs
+	if inst.InterpreterLifetime == "" {
+		inst.InterpreterLifetime = d.InterpreterLifetime
+	}
+	if inst.Id == "" {
+		inst.Id = d.Id
+	}
+	if inst.Instance == "" {
+		inst.Instance = d.Instance
+	}
+	if inst.SendMessage == "" {
+		inst.SendMessage = d.SendMessage
+	}
+	if inst.MarkReturn == "" {
+		inst.MarkReturn = d.MarkReturn
+	}
+	if inst.FuncProcIdOuter == "" {
+		inst.FuncProcIdOuter = d.FuncProcIdOuter
+	}
+	if inst.FuncProcIdInner == "" {
+		inst.FuncProcIdInner = d.FuncProcIdInner
+	}
+	if inst.MethodProcId == "" {
+		inst.MethodProcId = d.MethodProcId
+	}
+	if inst.ContextArg == "" {
+		inst.ContextArg = d.ContextArg
+	}
+	if inst.UiArg == "" {
+		inst.UiArg = d.UiArg
+	}
+	if inst.UiArgInner == "" {
+		inst.UiArgInner = d.UiArgInner
+	}
+	if inst.InterpreterDepth == "" {
+		inst.InterpreterDepth = d.InterpreterDepth
+	}
+	if inst.EndConsumeFrameIfNecessary == "" {
+		inst.EndConsumeFrameIfNecessary = d.EndConsumeFrameIfNecessary
+	}
+	if inst.HostEffectsSuppressed == "" {
+		inst.HostEffectsSuppressed = d.HostEffectsSuppressed
+	}
+	if inst.InvokeInterpreterInner == "" {
+		inst.InvokeInterpreterInner = d.InvokeInterpreterInner
+	}
+	return inst
+}
+
+// Config configures Rust client code generation. Consumer-specific details
+// (such as transfer registers, enum imports, and profiling scopes) are passed
+// here rather than hardcoded in fffi2.
+type Config struct {
+	// EnumPrelude is written near the top of EnumWriter (e.g. module imports).
+	EnumPrelude string
+	// FuncProcIdOffsetExpr is the Rust constant expression added to FuncProcId
+	// discriminants (default: "0").
+	FuncProcIdOffsetExpr string
+	// TransferRegisters maps lower_snake_case IR type names to Rust expressions
+	// that consume an evaluated value from its transfer register.
+	TransferRegisters map[string]string
+	// InnerContextDecl is an optional Rust declaration emitted inside evaluated
+	// argument blocks before InvokeInterpreterInner.
+	InnerContextDecl string
+	// CodeGenExprs overrides default interpreter expressions; zero fields
+	// inherit DefaultCodeGenExprs.
+	CodeGenExprs CodeGenExprs
+	// EnablePuffinScopes emits `#[cfg(feature = "puffin")] puffin::profile_scope!(...)`
+	// in each generated match arm when true.
+	EnablePuffinScopes bool
+	// ReservedFuncProcIds lists UpperCamelCase names skipped from FuncProcId
+	// enum emission.
+	ReservedFuncProcIds []string
+	// ValidateOptions are passed to ir.Validate before generating code.
+	ValidateOptions []ir.ValidateOption
+}
+
+func (inst Config) withDefaults() Config {
+	inst.CodeGenExprs = inst.CodeGenExprs.withDefaults()
+	if inst.FuncProcIdOffsetExpr == "" {
+		inst.FuncProcIdOffsetExpr = "0"
+	}
+	return inst
+}
+
+func resolveTypeToTransferRegister(t ir.TypeI, cfg Config) (consumeCode string, err error) {
+	key := t.GetName().Convert(naming.LowerSnakeCase).String()
+	consumeCode, ok := cfg.TransferRegisters[key]
+	if !ok {
+		err = eb.Build().Stringer("type", t.GetName()).Str("key", key).Bool("isAbstract", t.IsAbstract()).Errorf("unable to resolve transfer register for given type")
 	}
 	return
 }
 
-func generateFactoryArgumentsHandlingPlain(w io.Writer, it iter.Seq2[naming.StylableName, canonicaltypes.PrimitiveAstNodeI], tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+func generateArgumentsHandlingPlain(w io.Writer, it iter.Seq2[naming.StylableName, canonicaltypes.PrimitiveAstNodeI], acc *compiletime.ErrAccumulator) {
 	for name, typ := range it {
 		// No per-`let` lint attribute: `unused_mut` is allowed once on the
 		// dispatch match that encloses every one of these reads.
@@ -95,339 +169,344 @@ func generateFactoryArgumentsHandlingPlain(w io.Writer, it iter.Seq2[naming.Styl
 			name.Convert(naming.LowerSnakeCase),
 			typ,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
-	return
 }
-func generateFactoryArgumentsHandlingEvaluated(w io.Writer, it iter.Seq2[naming.StylableName, ir.TypeI], tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (firstOut bool) {
+
+func generateArgumentsHandlingEvaluated(w io.Writer, it iter.Seq2[naming.StylableName, ir.TypeI], cfg Config, acc *compiletime.ErrAccumulator) {
+	exprs := cfg.CodeGenExprs
 	var err error
 	for name, t := range it {
 		var transferRegister string
-		transferRegister, err = resolveTypeToTransferRegister(t)
-		tracker.MergeError(err)
+		transferRegister, err = resolveTypeToTransferRegister(t, cfg)
+		acc.Merge(err)
+		innerDecl := ""
+		if cfg.InnerContextDecl != "" {
+			innerDecl = "\t" + cfg.InnerContextDecl + "\n"
+		}
 		_, err = fmt.Fprintf(w, `
 let %s = {
 	let (%s, _) = self.read_from_repr(FuncProcId::from_repr)?;
-	let %s : &mut Option<&mut egui::Ui> = &mut None;
-	%s
+%s	%s
 	%s
 };
 `,
 			name.Convert(naming.LowerSnakeCase),
-			BuilderFactoryCodeGenExprs.FuncProcIdInner,
-			BuilderFactoryCodeGenExprs.EguiUiOptionalInner,
-			BuilderFactoryCodeGenExprs.InvokeInterpreterInner,
+			exprs.FuncProcIdInner,
+			innerDecl,
+			exprs.InvokeInterpreterInner,
 			transferRegister,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
-	return
 }
-func generateMatchClause(w io.Writer, typ string, element naming.StylableName, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	_, err := fmt.Fprintf(w, `%s::%s => {
-    #[cfg(feature = "puffin")]
-	puffin::profile_scope!("match %s::%s");
-`, typ,
-		element.Convert(naming.UpperCamelCase),
-		typ,
-		element.Convert(naming.UpperCamelCase))
-	tracker.MergeError(err)
+
+func generateMatchClause(w io.Writer, typ string, element naming.StylableName, cfg Config, acc *compiletime.ErrAccumulator) {
+	elemName := element.Convert(naming.UpperCamelCase)
+	_, err := fmt.Fprintf(w, "%s::%s => {\n", typ, elemName)
+	acc.Merge(err)
+	if cfg.EnablePuffinScopes {
+		_, err = fmt.Fprintf(w, "    #[cfg(feature = \"puffin\")]\n\tpuffin::profile_scope!(\"match %s::%s\");\n", typ, elemName)
+		acc.Merge(err)
+	}
 }
-func generateFactoryInterpreterDispatchCode(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	tracker.ErrorMessagePrefix = fmt.Sprintf("%s ", factory.Name)
-	generateMatchClause(w, "FuncProcId", factory.Name, tracker)
+
+func generateFactoryInterpreterDispatchCode(w io.Writer, factory *ir.BuilderFactoryNode, cfg Config, acc *compiletime.ErrAccumulator) {
+	exprs := cfg.CodeGenExprs
+	acc.Prefix = string(factory.Name)
+	generateMatchClause(w, "FuncProcId", factory.Name, cfg, acc)
 	var err error
 
 	{ // arguments
 		_, err = fmt.Fprint(w, "// arguments\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		if factory.IdentityArguments.HasId {
-			_, err = fmt.Fprintf(w, `    let %s = self.read_id()?;
-`, BuilderFactoryCodeGenExprs.Id)
-			tracker.MergeError(err)
+			_, err = fmt.Fprintf(w, "    let %s = self.read_id()?;\n", exprs.Id)
+			acc.Merge(err)
 		}
 
-		generateFactoryArgumentsHandlingPlain(w, factory.Arguments.PlainArguments.Iterate(), tracker)
-		generateFactoryArgumentsHandlingEvaluated(w, factory.Arguments.EvaluatedArguments.Iterate(), tracker)
+		generateArgumentsHandlingPlain(w, factory.Arguments.PlainArguments.Iterate(), acc)
+		generateArgumentsHandlingEvaluated(w, factory.Arguments.EvaluatedArguments.Iterate(), cfg, acc)
 	}
 
 	{ // construct
 		_, err = fmt.Fprint(w, "// construct\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		c := factory.ConstructionCode.CodeClientRust
 		code := bytes.NewBuffer(make([]byte, 0, 256))
 		if c != nil && !c.UseDefaultCode() {
-			_, err = fmt.Fprintf(code, `
-let mut %s = `, BuilderFactoryCodeGenExprs.Instance)
-			tracker.MergeError(err)
+			_, err = fmt.Fprintf(code, "\nlet mut %s = ", exprs.Instance)
+			acc.Merge(err)
 			codeS := c.GetVerbatimCode()
 			_, err = fmt.Fprint(code, codeS)
-			tracker.MergeError(err)
+			acc.Merge(err)
 			if codeS == "" {
 				// no-op special case
 				code.Reset()
 			}
 		} else {
-			_, err = fmt.Fprintf(code, `    	let mut %s = self.construct_%s(%s,v,%s`,
-				BuilderFactoryCodeGenExprs.Instance,
+			_, err = fmt.Fprintf(code, "    \tlet mut %s = self.construct_%s(%s,%s,%s",
+				exprs.Instance,
 				factory.Name.Convert(naming.LowerSnakeCase),
-				BuilderFactoryCodeGenExprs.EguiContext,
-				BuilderFactoryCodeGenExprs.FuncProcIdOuter,
+				exprs.ContextArg,
+				exprs.UiArg,
+				exprs.FuncProcIdOuter,
 			)
-			tracker.MergeError(err)
+			acc.Merge(err)
 			if factory.IdentityArguments.HasId {
-				_, err = fmt.Fprintf(code, `,%s`, BuilderFactoryCodeGenExprs.Id)
-				tracker.MergeError(err)
+				_, err = fmt.Fprintf(code, ",%s", exprs.Id)
+				acc.Merge(err)
 			}
 			for _, arg := range factory.Arguments.PlainArguments.Names {
-				_, err = fmt.Fprintf(code, `,%s`, arg.Convert(naming.LowerSnakeCase))
-				tracker.MergeError(err)
+				_, err = fmt.Fprintf(code, ",%s", arg.Convert(naming.LowerSnakeCase))
+				acc.Merge(err)
 			}
-			_, err = fmt.Fprint(code, `);
-`)
-			tracker.MergeError(err)
+			for _, arg := range factory.Arguments.EvaluatedArguments.Names {
+				_, err = fmt.Fprintf(code, ",%s", arg.Convert(naming.LowerSnakeCase))
+				acc.Merge(err)
+			}
+			_, err = fmt.Fprint(code, ");\n")
+			acc.Merge(err)
 		}
 		_, err = code.WriteTo(w)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 
 	if len(factory.BuilderMethods) > 0 { // methods
 		_, err = fmt.Fprint(w, "// methods\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		b := factory.Name.Convert(naming.UpperCamelCase).String()
 		_, err = fmt.Fprintf(w, `loop {
     let (%s,_) = self.read_from_repr(%sBuilderMethodId::from_repr)?;
     match %s {
 `,
-			BuilderFactoryCodeGenExprs.MethodProcId,
+			exprs.MethodProcId,
 			b,
-			BuilderFactoryCodeGenExprs.MethodProcId,
+			exprs.MethodProcId,
 		)
-		tracker.MergeError(err)
-		if len(factory.BuilderMethods) > 0 {
-			_, err = fmt.Fprintf(w, `%sBuilderMethodId::Build => {
+		acc.Merge(err)
+		_, err = fmt.Fprintf(w, `%sBuilderMethodId::Build => {
     break;
 }
 `, b)
-			tracker.MergeError(err)
-			for _, mth := range factory.BuilderMethods {
-				generateMatchClause(w, b+"BuilderMethodId", mth.Spec.Name, tracker)
-				generateFactoryArgumentsHandlingPlain(w, mth.Spec.PlainArguments.Iterate(), tracker)
-				generateFactoryArgumentsHandlingEvaluated(w, mth.Spec.EvaluatedArguments.Iterate(), tracker)
-				c := mth.CodeHolder.CodeClientRust
-				if c != nil && !c.UseDefaultCode() {
-					_, err = fmt.Fprint(w, c.GetVerbatimCode())
-					tracker.MergeError(err)
-				} else {
-					_, err = fmt.Fprintf(w, `%s = %s.%s(`,
-						BuilderFactoryCodeGenExprs.Instance,
-						BuilderFactoryCodeGenExprs.Instance,
-						mth.Spec.Name.Convert(naming.LowerSnakeCase),
-					)
-					tracker.MergeError(err)
-					if len(mth.Spec.PlainArguments.Names) > 0 {
-						_, err = fmt.Fprint(w, mth.Spec.PlainArguments.Names[0].Convert(naming.LowerSnakeCase))
-						tracker.MergeError(err)
-						for _, pa := range mth.Spec.PlainArguments.Names[1:] {
-							_, err = fmt.Fprintf(w, ", %s", pa.Convert(naming.LowerSnakeCase))
-							tracker.MergeError(err)
-						}
+		acc.Merge(err)
+		for _, mth := range factory.BuilderMethods {
+			generateMatchClause(w, b+"BuilderMethodId", mth.Spec.Name, cfg, acc)
+			generateArgumentsHandlingPlain(w, mth.Spec.PlainArguments.Iterate(), acc)
+			generateArgumentsHandlingEvaluated(w, mth.Spec.EvaluatedArguments.Iterate(), cfg, acc)
+			c := mth.CodeHolder.CodeClientRust
+			if c != nil && !c.UseDefaultCode() {
+				_, err = fmt.Fprint(w, c.GetVerbatimCode())
+				acc.Merge(err)
+			} else {
+				_, err = fmt.Fprintf(w, "%s = %s.%s(",
+					exprs.Instance,
+					exprs.Instance,
+					mth.Spec.Name.Convert(naming.LowerSnakeCase),
+				)
+				acc.Merge(err)
+				first := true
+				for _, pa := range mth.Spec.PlainArguments.Names {
+					if !first {
+						_, err = fmt.Fprint(w, ", ")
+						acc.Merge(err)
 					}
-					_, err = fmt.Fprint(w, ");\n")
-					tracker.MergeError(err)
+					_, err = fmt.Fprint(w, pa.Convert(naming.LowerSnakeCase))
+					acc.Merge(err)
+					first = false
 				}
-				_, err = fmt.Fprint(w, `
-}
-`)
-				tracker.MergeError(err)
+				for _, ea := range mth.Spec.EvaluatedArguments.Names {
+					if !first {
+						_, err = fmt.Fprint(w, ", ")
+						acc.Merge(err)
+					}
+					_, err = fmt.Fprint(w, ea.Convert(naming.LowerSnakeCase))
+					acc.Merge(err)
+					first = false
+				}
+				_, err = fmt.Fprint(w, ");\n")
+				acc.Merge(err)
 			}
+			_, err = fmt.Fprint(w, "\n}\n")
+			acc.Merge(err)
 		}
-		_, err = fmt.Fprint(w, `}
-}
-`)
-		tracker.MergeError(err)
+		_, err = fmt.Fprint(w, "}\n}\n")
+		acc.Merge(err)
 	}
+
 	// For nodes with DeferredBlockMaps, the apply code reads the block map
 	// from the IPC stream — so end_consume_message must come AFTER the apply
 	// code, not before. Otherwise the frame validation skips the block data.
 	hasDeferred := len(factory.DeferredBlockMaps) > 0
 	if !hasDeferred {
-		_, err = fmt.Fprint(w, BuilderFactoryCodeGenExprs.EndConsumeFrameIfNecessary)
-		tracker.MergeError(err)
+		_, err = fmt.Fprint(w, exprs.EndConsumeFrameIfNecessary)
+		acc.Merge(err)
 	}
 
 	{ // apply
 		_, err = fmt.Fprint(w, "// apply\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		c := factory.ApplyCode.CodeClientRust
 		if c != nil && !c.UseDefaultCode() {
-			// A factory with deferred block maps reads them from the stream in
-			// its apply code, so that code cannot be skipped without desyncing
-			// the stream; such a factory cannot declare host effects.
 			if factory.Effect == ir.EffectHost && hasDeferred {
-				tracker.MergeError(eb.Build().Stringer("factory", factory.Name).Errorf("a factory with deferred block maps cannot declare host effects"))
+				acc.Merge(eb.Build().Stringer("factory", factory.Name).Errorf("a factory with deferred block maps cannot declare host effects"))
 			}
-			writeApplyCode(w, c.GetVerbatimCode(), factory.Effect == ir.EffectHost && !hasDeferred, tracker)
+			writeApplyCode(w, c.GetVerbatimCode(), factory.Effect == ir.EffectHost && !hasDeferred, exprs, acc)
 		}
 	}
 
 	if hasDeferred {
-		_, err = fmt.Fprint(w, BuilderFactoryCodeGenExprs.EndConsumeFrameIfNecessary)
-		tracker.MergeError(err)
+		_, err = fmt.Fprint(w, exprs.EndConsumeFrameIfNecessary)
+		acc.Merge(err)
 	}
 
-	_, err = fmt.Fprint(w, `
-}
-`)
-	tracker.MergeError(err)
+	_, err = fmt.Fprint(w, "\n}\n")
+	acc.Merge(err)
 }
 
 // writeApplyCode emits a node's client apply code; host-effect code is
-// guarded so a capture replay reads the node's arguments but does not run it
-// (ADR-0281 §SD5).
-func writeApplyCode(w io.Writer, code string, hostEffect bool, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+// guarded so a capture replay reads the node's arguments but does not run it.
+func writeApplyCode(w io.Writer, code string, hostEffect bool, exprs CodeGenExprs, acc *compiletime.ErrAccumulator) {
 	var err error
 	if hostEffect {
-		_, err = fmt.Fprintf(w, "if !%s {\n%s\n}\n", BuilderFactoryCodeGenExprs.HostEffectsSuppressed, code)
+		_, err = fmt.Fprintf(w, "if !%s {\n%s\n}\n", exprs.HostEffectsSuppressed, code)
 	} else {
 		_, err = fmt.Fprint(w, code)
 	}
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
-func generateProcedureInterpreterDispatchCode(w io.Writer, procedural *ir.ProceduralNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	tracker.ErrorMessagePrefix = fmt.Sprintf("%s ", procedural.Name)
-	generateMatchClause(w, "FuncProcId", procedural.Name, tracker)
+
+func generateProcedureInterpreterDispatchCode(w io.Writer, procedural *ir.ProceduralNode, cfg Config, acc *compiletime.ErrAccumulator) {
+	exprs := cfg.CodeGenExprs
+	acc.Prefix = string(procedural.Name)
+	generateMatchClause(w, "FuncProcId", procedural.Name, cfg, acc)
 
 	var err error
 	{ // arguments
 		_, err = fmt.Fprint(w, "// arguments\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		if procedural.IdentityArguments.HasId {
-			_, err = fmt.Fprintf(w, `    let %s = self.read_id()?;
-`, BuilderFactoryCodeGenExprs.Id)
-			tracker.MergeError(err)
+			_, err = fmt.Fprintf(w, "    let %s = self.read_id()?;\n", exprs.Id)
+			acc.Merge(err)
 		}
 
-		generateFactoryArgumentsHandlingPlain(w, procedural.Arguments.PlainArguments.Iterate(), tracker)
-		generateFactoryArgumentsHandlingEvaluated(w, procedural.Arguments.EvaluatedArguments.Iterate(), tracker)
+		generateArgumentsHandlingPlain(w, procedural.Arguments.PlainArguments.Iterate(), acc)
+		generateArgumentsHandlingEvaluated(w, procedural.Arguments.EvaluatedArguments.Iterate(), cfg, acc)
 	}
 
-	_, err = fmt.Fprint(w, BuilderFactoryCodeGenExprs.EndConsumeFrameIfNecessary)
-	tracker.MergeError(err)
+	_, err = fmt.Fprint(w, exprs.EndConsumeFrameIfNecessary)
+	acc.Merge(err)
 
 	{ // apply
 		_, err = fmt.Fprint(w, "// apply\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		c := procedural.ApplyCode.CodeClientRust
 		if c != nil && !c.UseDefaultCode() {
-			writeApplyCode(w, c.GetVerbatimCode(), procedural.Effect == ir.EffectHost, tracker)
+			writeApplyCode(w, c.GetVerbatimCode(), procedural.Effect == ir.EffectHost, exprs, acc)
 		}
 	}
 
-	_, err = fmt.Fprint(w, `
+	_, err = fmt.Fprint(w, "\n}\n")
+	acc.Merge(err)
 }
-`)
-	tracker.MergeError(err)
-}
-func generateFetcherInterpreterDispatchCode(w io.Writer, fetcher *ir.FetcherNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
-	tracker.ErrorMessagePrefix = fmt.Sprintf("%s ", fetcher.Name)
-	generateMatchClause(w, "FuncProcId", fetcher.Name, tracker)
 
-	_, err := fmt.Fprint(w, BuilderFactoryCodeGenExprs.EndConsumeFrameIfNecessary)
-	tracker.MergeError(err)
+func generateFetcherInterpreterDispatchCode(w io.Writer, fetcher *ir.FetcherNode, cfg Config, acc *compiletime.ErrAccumulator) {
+	exprs := cfg.CodeGenExprs
+	acc.Prefix = string(fetcher.Name)
+	generateMatchClause(w, "FuncProcId", fetcher.Name, cfg, acc)
+
+	_, err := fmt.Fprint(w, exprs.EndConsumeFrameIfNecessary)
+	acc.Merge(err)
 
 	{ // apply
 		_, err = fmt.Fprint(w, "// apply\n")
-		tracker.MergeError(err)
+		acc.Merge(err)
 		c := fetcher.ApplyCode.CodeClientRust
 		if c != nil && !c.UseDefaultCode() {
 			// A fetcher answers the server: host-effect by its kind.
-			writeApplyCode(w, c.GetVerbatimCode(), true, tracker)
+			writeApplyCode(w, c.GetVerbatimCode(), true, exprs, acc)
 		}
 	}
 
-	_, err = fmt.Fprint(w, `
+	_, err = fmt.Fprint(w, "\n}\n")
+	acc.Merge(err)
 }
-`)
-	tracker.MergeError(err)
-}
-func generateMethodEnum(w io.Writer, factory *ir.BuilderFactoryNode, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateMethodEnum(w io.Writer, factory *ir.BuilderFactoryNode, acc *compiletime.ErrAccumulator) {
+	if len(factory.BuilderMethods) == 0 {
+		return
+	}
 	b := factory.Name.Convert(naming.UpperCamelCase).String()
 	_, err := fmt.Fprintf(w, `#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum %sBuilderMethodId {
     Build = 0,
 `, b)
-	tracker.MergeError(err)
+	acc.Merge(err)
 
 	for idx, method := range factory.BuilderMethods {
 		_, err = fmt.Fprintf(w, "    %s = %d,\n",
 			method.Spec.Name.Convert(naming.UpperCamelCase),
 			idx+1,
 		)
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	_, err = fmt.Fprint(w, "}\n\n")
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
-func generateFactoryEnum(w io.Writer, tls []ir.NodeI, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) {
+
+func generateFactoryEnum(w io.Writer, tls []ir.NodeI, cfg Config, acc *compiletime.ErrAccumulator) {
 	// File-level, because this is the first thing written to the enum file:
 	// every enum below mirrors the IDL, so a variant no build path names is
 	// the IDL's shape rather than a mistake, and the attribute saying so is
 	// itself generated (which is what `clippy::allow_attributes` objects to).
-	_, err := fmt.Fprint(w, `#![allow(dead_code, clippy::allow_attributes)]
+	_, err := fmt.Fprintf(w, `#![allow(dead_code, clippy::allow_attributes)]
 
-use crate::imzero2::fenums;
-#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
+%s#[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum FuncProcId {
-`)
-	tracker.MergeError(err)
+`, cfg.EnumPrelude)
+	acc.Merge(err)
 	for idx, tl := range tls {
 		b := tl.GetName().Convert(naming.UpperCamelCase).String()
-		if slices.Contains(ReservedFuncProcIds, b) {
+		if slices.Contains(cfg.ReservedFuncProcIds, b) {
 			continue
 		}
 
-		if idx == 0 {
+		if cfg.FuncProcIdOffsetExpr == "0" {
+			_, err = fmt.Fprintf(w, "\t%s = %d,\n", b, idx)
+		} else if idx == 0 {
 			// `+ 0` is clippy::identity_op, and this file is not editable.
-			_, err = fmt.Fprintf(w, `	%s = fenums::FUNC_PROC_ID_OFFSET,
-`, b)
+			_, err = fmt.Fprintf(w, "\t%s = %s,\n", b, cfg.FuncProcIdOffsetExpr)
 		} else {
-			_, err = fmt.Fprintf(w, `	%s = fenums::FUNC_PROC_ID_OFFSET + %d,
-`, b, idx)
+			_, err = fmt.Fprintf(w, "\t%s = %s + %d,\n", b, cfg.FuncProcIdOffsetExpr, idx)
 		}
-		tracker.MergeError(err)
+		acc.Merge(err)
 	}
 	_, err = fmt.Fprintf(w, `}
 
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
-/// Go server's generated enums carry the same value from the same generation
-/// (ADR-0278 SD6).
+/// Go server's generated enums carry the same value from the same generation.
 pub const IDL_FINGERPRINT: u64 = 0x%016x;
 `, ir.Fingerprint(tls))
-	tracker.MergeError(err)
+	acc.Merge(err)
 }
 
-func GenerateCode(wh WriterHolder, tls []ir.NodeI, tracker *compiletime.StateAndErrTracker[GeneratorStateE]) (err error) {
-	generateFactoryEnum(wh.EnumWriter, tls, tracker)
+// GenerateCode validates tls and emits Rust client enum and dispatch code into
+// wh according to cfg.
+func GenerateCode(wh WriterHolder, tls []ir.NodeI, cfg Config) (err error) {
+	cfg = cfg.withDefaults()
+	if err = ir.Validate(tls, cfg.ValidateOptions...); err != nil {
+		return eb.Build().Errorf("invalid IR: %w", err)
+	}
+
+	exprs := cfg.CodeGenExprs
+	acc := compiletime.NewErrAccumulator("")
+	generateFactoryEnum(wh.EnumWriter, tls, cfg, acc)
 	{
 		// One lint allowance for the whole dispatch, because no hand edit
-		// inside it survives a regeneration.
-		//
-		// The rustc half is structural: an opcode's arguments are read off the
-		// wire whether or not the widget's apply code names them (the read is
-		// the point — it advances the frame cursor), and an evaluated
-		// builder's holder is only read when that builder is consumed as a
-		// nested argument, never at top level. `unused_mut` rides along so the
-		// per-`let` attribute this used to emit at every argument can go.
-		//
-		// The clippy half is the shape of the IDL's Rust templates as they
-		// come out the other side — `{{EguiUiOptionalOuter}}.as_mut().unwrap()`
-		// alone accounts for most of `unwrap_used`. Correctness lints are
-		// deliberately absent from this list: one firing here would be a
-		// generator bug, and should still be heard. Extend the list when a new
-		// template shape trips a lint; do not reach for `clippy::all`.
+		// inside it survives a regeneration. Correctness lints are deliberately
+		// absent from this list: one firing here would be a generator bug.
 		_, err = fmt.Fprintf(wh.DispatchWriter, `#[allow(
     unused_variables,
     unused_assignments,
@@ -454,59 +533,50 @@ func GenerateCode(wh WriterHolder, tls []ir.NodeI, tracker *compiletime.StateAnd
     clippy::useless_let_if_seq
 )]
 match %s {
-`,
-			BuilderFactoryCodeGenExprs.FuncProcIdOuter)
-		tracker.MergeError(err)
+`, exprs.FuncProcIdOuter)
+		acc.Merge(err)
 	}
-	err = tracker.Check(GenerateStateChecked, GenerateStateInitial)
-	if err != nil {
-		err = eb.Build().Errorf("unable to create rust code: %w", err)
-		return
+	if err = acc.Err(); err != nil {
+		return eb.Build().Errorf("unable to create rust code: %w", err)
 	}
 
 	for _, tl := range tls {
-		tracker.ResetStateAndError()
+		acc.Reset()
 
 		switch tlt := tl.(type) {
 		case *ir.BuilderFactoryNode:
-			generateFactoryInterpreterDispatchCode(wh.DispatchWriter, tlt, tracker)
-			generateMethodEnum(wh.EnumWriter, tlt, tracker)
-			break
+			generateFactoryInterpreterDispatchCode(wh.DispatchWriter, tlt, cfg, acc)
+			generateMethodEnum(wh.EnumWriter, tlt, acc)
 		case *ir.ProceduralNode:
-			generateProcedureInterpreterDispatchCode(wh.DispatchWriter, tlt, tracker)
-			break
+			generateProcedureInterpreterDispatchCode(wh.DispatchWriter, tlt, cfg, acc)
 		case *ir.FetcherNode:
-			generateFetcherInterpreterDispatchCode(wh.DispatchWriter, tlt, tracker)
-			break
+			generateFetcherInterpreterDispatchCode(wh.DispatchWriter, tlt, cfg, acc)
+		default:
+			return eb.Build().Type("type", tl).Errorf("unhandled top level type")
 		}
 
-		err = tracker.Check(GenerateStateChecked, GenerateStateInitial)
-		if err != nil {
-			err = eb.Build().Stringer("name", tl.GetName()).Errorf("unable to create rust code for factory: %w", err)
-			return
+		if err = acc.Err(); err != nil {
+			return eb.Build().Stringer("name", tl.GetName()).Errorf("unable to create rust code for node: %w", err)
 		}
 	}
 
-	tracker.ResetStateAndError()
+	acc.Reset()
 	{
 		// The arms above cover every FuncProcId variant, so this one is
 		// unreachable today and rustc says so. It stays as the landing site
-		// for a peer that sends an opcode this build does not know — a
-		// mismatched Go/Rust pair — which `from_repr` cannot produce but a
-		// future non-exhaustive id type could.
+		// for a peer that sends an opcode this build does not know.
 		_, err = fmt.Fprintf(wh.DispatchWriter, `
 #[allow(unreachable_patterns)]
 _ => {
-        tracing::warn!("received unhandled procedure {:?}", f);
+        tracing::warn!("received unhandled procedure {:?}", %s);
         %s
     }
 }
-`, BuilderFactoryCodeGenExprs.EndConsumeFrameIfNecessary)
-		tracker.MergeError(err)
+`, exprs.FuncProcIdOuter, exprs.EndConsumeFrameIfNecessary)
+		acc.Merge(err)
 	}
-	if err != nil {
-		err = eb.Build().Errorf("unable to create rust code: %w", err)
-		return
+	if err = acc.Err(); err != nil {
+		return eb.Build().Errorf("unable to create rust code: %w", err)
 	}
-	return
+	return nil
 }

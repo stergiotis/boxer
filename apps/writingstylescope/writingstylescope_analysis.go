@@ -182,7 +182,7 @@ func analyzeWith(ctx context.Context, srcA string, srcB string, minSectionBytes 
 		res = nil
 		return
 	}
-	err = res.headline(enc)
+	err = res.headline(ctx, enc)
 	if err != nil {
 		res = nil
 		return
@@ -191,25 +191,20 @@ func analyzeWith(ctx context.Context, srcA string, srcB string, minSectionBytes 
 	return
 }
 
-// sweep fills the cross-matrix on the exact path (§SD5): one Similarity for
+// sweep fills the cross-matrix on the exact path (§SD5): one Measurer for
 // the whole grid, C(a‖b) measured directly, C(b) cached once per column
 // because it does not depend on the row.
 func (inst *Analysis) sweep(ctx context.Context, enc compression.CompressorI, report func(done uint64, total uint64)) (err error) {
-	// The reference text is irrelevant to MeasureCompressedLength, which is
-	// the only method this sweep calls — the Similarity is used here purely as
-	// the package's compressor harness. An empty reference keeps the
-	// construction cheap and leaves the dictionary path (which needs a fixed
-	// reference to be worth anything) out of it.
-	sim, err := compression.NewSimilarity("", enc)
+	measurer, err := compression.NewMeasurer(enc)
 	if err != nil {
-		err = eh.Errorf("unable to create similarity engine: %w", err)
+		err = eh.Errorf("unable to create compression measurer: %w", err)
 		return
 	}
 
 	rows, cols := inst.Rows(), inst.Cols()
 	colLen := make([]uint64, cols)
 	for j, sb := range inst.SecB {
-		colLen[j], err = sim.MeasureCompressedLength(sb.Text, "")
+		colLen[j], err = measurer.MeasureLength(sb.Text)
 		if err != nil {
 			err = eb.Build().Int("sectionB", j).Errorf("unable to measure a section of B: %w", err)
 			return
@@ -226,14 +221,14 @@ func (inst *Analysis) sweep(ctx context.Context, enc compression.CompressorI, re
 			return
 		}
 		var x uint64
-		x, err = sim.MeasureCompressedLength(sa.Text, "")
+		x, err = measurer.MeasureLength(sa.Text)
 		if err != nil {
 			err = eb.Build().Int("sectionA", i).Errorf("unable to measure a section of A: %w", err)
 			return
 		}
 		for j, sb := range inst.SecB {
 			var xy uint64
-			xy, err = sim.MeasureCompressedLength(sa.Text, sb.Text)
+			xy, err = measurer.MeasureLength(sa.Text, sb.Text)
 			if err != nil {
 				err = eb.Build().Int("sectionA", i).Int("sectionB", j).Errorf("unable to measure a section pair: %w", err)
 				return
@@ -260,35 +255,60 @@ func (inst *Analysis) sweep(ctx context.Context, enc compression.CompressorI, re
 	return
 }
 
-// headline takes the two document-level readings on the dictionary-optimised
+// headline takes the two document-level readings on the opt-in dictionary
 // path (§SD5), where the reference is fixed and the candidates stream past it
 // — the shape stylometry's Analyzer is built for. The reference is A's kept
 // sections concatenated, so both readings see the same text the matrix did.
-func (inst *Analysis) headline(enc compression.CompressorI) (err error) {
-	an, err := stylometry.NewAnalyzer(concatSections(inst.SecA),
-		stats.NewConvergenceDetector(convWindow, convTolerance), enc)
+func (inst *Analysis) headline(ctx context.Context, enc compression.CompressorI) (err error) {
+	conv, err := stats.NewConvergenceDetector(convWindow, convTolerance)
+	if err != nil {
+		err = eh.Errorf("unable to create convergence detector: %w", err)
+		return
+	}
+	refText := concatSections(inst.SecA)
+	dictRef, err := compression.NewDictReference(refText, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		err = eh.Errorf("unable to create zstd dict reference: %w", err)
+		return
+	}
+	defer func() { _ = dictRef.Close() }()
+
+	an, err := stylometry.NewAnalyzer(refText, stylometry.Options{
+		Compressor:          enc,
+		DictReference:       dictRef,
+		ConvergenceDetector: conv,
+	})
 	if err != nil {
 		err = eh.Errorf("unable to create stylometry analyzer: %w", err)
 		return
 	}
 	texts := sectionTexts(inst.SecB)
 
-	_, _, inst.ProfileNcd, err = an.MeasureNcdProfile(texts)
+	profNcd, err := an.MeasureNcdProfile(ctx, texts)
 	if err != nil {
 		err = eh.Errorf("profile NCD: %w", err)
 		return
 	}
-	_, _, inst.ProfileCcc, err = an.MeasureCccProfile(texts)
+	inst.ProfileNcd = profNcd.Value
+
+	profCcc, err := an.MeasureCccProfile(ctx, texts)
 	if err != nil {
 		err = eh.Errorf("profile CCC: %w", err)
 		return
 	}
-	_, inst.InstCount, inst.InstMin, inst.InstMean, inst.InstMax, inst.InstStdDev,
-		inst.InstConverged, err = an.MeasureNcdInstance(texts)
+	inst.ProfileCcc = profCcc.Value
+
+	instRes, err := an.MeasureNcdInstance(ctx, texts)
 	if err != nil {
 		err = eh.Errorf("instance NCD: %w", err)
 		return
 	}
+	inst.InstCount = instRes.Count
+	inst.InstMin = instRes.Min
+	inst.InstMean = instRes.Mean
+	inst.InstMax = instRes.Max
+	inst.InstStdDev = instRes.StdDev
+	inst.InstConverged = instRes.Converged
 	return
 }
 

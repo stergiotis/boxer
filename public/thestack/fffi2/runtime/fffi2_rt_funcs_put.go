@@ -13,11 +13,7 @@ import (
 const _ = 1 / (8 / unsafe.Sizeof(uintptr(0)))
 
 func PutBoolArg[D MarshallWriterI, T ~bool](marshaller D, v T) {
-	if v {
-		marshaller.WriteUint8(1)
-	} else {
-		marshaller.WriteUint8(0)
-	}
+	marshaller.WriteBool(bool(v))
 }
 
 func PutRuneArg[D MarshallWriterI, T ~rune](marshaller D, v T) {
@@ -62,18 +58,6 @@ func PutStringArg[D MarshallWriterI, T ~string](marshaller D, v T) {
 
 func PutBytesArg[D MarshallWriterI](marshaller D, v []byte) {
 	marshaller.WriteBytes(v)
-}
-
-func PutStringsArg[D MarshallWriterI, T ~string](marshaller D, vs []T) {
-	m := marshaller
-	if vs == nil {
-		m.WriteNilSlice()
-		return
-	}
-	m.WriteSliceLength(len(vs))
-	for _, v := range vs {
-		m.WriteString(string(v))
-	}
 }
 
 func PutUintptrArg[D MarshallWriterI, T ~uintptr](marshaller D, v T) {
@@ -315,6 +299,39 @@ func PutComplex128Arg[D MarshallWriterI, T ~complex128](marshaller D, v T) {
 func PutComplex64Array2Arg[D MarshallWriterI, T ~complex64](marshaller D, v [2]T) {
 	marshaller.WriteComplex64(complex64(v[0]))
 	marshaller.WriteComplex64(complex64(v[1]))
+}
+
+func PutComplex64SliceArg[D MarshallWriterI, T ~complex64](marshaller D, vs []T) {
+	if vs == nil {
+		marshaller.WriteNilSlice()
+		return
+	}
+	marshaller.WriteSliceLength(len(vs))
+	for _, v := range vs {
+		marshaller.WriteComplex64(complex64(v))
+	}
+}
+
+func PutComplex128SliceArg[D MarshallWriterI, T ~complex128](marshaller D, vs []T) {
+	if vs == nil {
+		marshaller.WriteNilSlice()
+		return
+	}
+	marshaller.WriteSliceLength(len(vs))
+	for _, v := range vs {
+		marshaller.WriteComplex128(complex128(v))
+	}
+}
+
+func PutUintptrSliceArg[D MarshallWriterI, T ~uintptr](marshaller D, vs []T) {
+	if vs == nil {
+		marshaller.WriteNilSlice()
+		return
+	}
+	marshaller.WriteSliceLength(len(vs))
+	for _, v := range vs {
+		marshaller.WriteUint64(uint64(uintptr(v)))
+	}
 }
 
 // putElements16, 32 and 64 write a slice's elements through the writer's bulk

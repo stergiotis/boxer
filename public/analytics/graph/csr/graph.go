@@ -60,7 +60,7 @@ func Build(src, dst []uint64, w []float32, opts Options) (g *Graph, err error) {
 	m := len(src)
 
 	// Slots in ascending id order.
-	ids := make([]uint64, 0, 2*m+len(opts.Vertices))
+	ids := make([]uint64, 0, int64(m)*2+int64(len(opts.Vertices)))
 	ids = append(ids, src...)
 	ids = append(ids, dst...)
 	ids = append(ids, opts.Vertices...)
@@ -68,18 +68,22 @@ func Build(src, dst []uint64, w []float32, opts Options) (g *Graph, err error) {
 	ids = slices.Compact(ids)
 	ids = slices.Clip(ids)
 	n := len(ids)
+	if n > math.MaxInt32 {
+		err = eb.Build().Int("vertices", n).Errorf("the vertex count exceeds int32 slots")
+		return
+	}
 	slot := make(map[uint64]int32, n)
 	for i, id := range ids {
 		slot[id] = int32(i)
 	}
 
 	// Arcs as slot pairs; an undirected graph declares both directions.
-	arcs := m
+	arcs := int64(m)
 	if !opts.Directed {
-		arcs = 2 * m
+		arcs = int64(m) * 2
 	}
 	if arcs > math.MaxInt32 {
-		err = eb.Build().Int("arcs", arcs).Errorf("the arc count exceeds the int32 offsets")
+		err = eb.Build().Int64("arcs", arcs).Errorf("the arc count exceeds the int32 offsets")
 		return
 	}
 	as := make([]int32, 0, arcs)
@@ -108,7 +112,7 @@ func Build(src, dst []uint64, w []float32, opts Options) (g *Graph, err error) {
 		}
 	}
 
-	outStart, outList, outW, collapsedOut := rowsE(n, as, ad, aw)
+	outStart, outList, outW, collapsedOut, selfLoopsDistinct := rowsE(n, as, ad, aw)
 	g = &Graph{
 		ids:       ids,
 		slot:      slot,
@@ -119,24 +123,57 @@ func Build(src, dst []uint64, w []float32, opts Options) (g *Graph, err error) {
 		selfLoops: selfLoops,
 	}
 	if opts.Directed {
-		g.inStart, g.inList, g.inW, _ = rowsE(n, ad, as, aw)
+		g.inStart, g.inList, g.inW = reverseRows(n, outStart, outList, outW)
 		g.numEdges = int64(len(outList))
 		g.collapsed = collapsedOut
 	} else {
 		g.inStart, g.inList, g.inW = outStart, outList, outW
 		// A non-loop edge occupies two arcs; a loop occupies one.
-		g.numEdges = (int64(len(outList)) + int64(g.selfLoopsDistinct())) / 2
+		g.numEdges = (int64(len(outList)) + int64(selfLoopsDistinct)) / 2
 		g.collapsed = int64(m) - g.numEdges
 	}
 	g.fingerprint = g.computeFingerprint()
 	return
 }
 
+// reverseRows builds the transposed CSR (in-adjacency) from an already
+// collapsed out-CSR in a single linear scatter pass. Walking sources v in
+// ascending order guarantees each target's in-row is sorted ascending by v.
+func reverseRows(n int, outStart, outList []int32, outW []float32) (inStart, inList []int32, inW []float32) {
+	inStart = make([]int32, n+1)
+	for _, d := range outList {
+		inStart[d+1]++
+	}
+	for i := range n {
+		inStart[i+1] += inStart[i]
+	}
+	m := len(outList)
+	inList = make([]int32, m)
+	if outW != nil {
+		inW = make([]float32, m)
+	}
+	fill := make([]int32, n)
+	copy(fill, inStart[:n])
+	for v := range n {
+		for i := outStart[v]; i < outStart[v+1]; i++ {
+			d := outList[i]
+			p := fill[d]
+			fill[d]++
+			inList[p] = int32(v)
+			if outW != nil {
+				inW[p] = outW[i]
+			}
+		}
+	}
+	return
+}
+
 // rowsE builds one CSR side by two stable counting sorts — by target, then
 // by source — so each row comes out sorted by target without a comparison
 // sort; a final linear pass collapses duplicate arcs, summing their weights.
-// collapsed counts the arcs folded away.
-func rowsE(n int, as, ad []int32, aw []float32) (start, list []int32, wts []float32, collapsed int64) {
+// collapsed counts the arcs folded away; selfLoopsDistinct counts vertices
+// retaining a self-loop after collapse.
+func rowsE(n int, as, ad []int32, aw []float32) (start, list []int32, wts []float32, collapsed int64, selfLoopsDistinct int32) {
 	m := len(as)
 	// Pass 1: order arcs by target.
 	count := make([]int32, n+1)
@@ -183,7 +220,7 @@ func rowsE(n int, as, ad []int32, aw []float32) (start, list []int32, wts []floa
 			wts[p] = byDstW[i]
 		}
 	}
-	// Pass 3: collapse duplicates in place, compacting rows.
+	// Pass 3: collapse duplicates in place, compacting rows and counting distinct self-loops.
 	w := int32(0)
 	for v := range n {
 		lo, hi := start[v], start[v+1]
@@ -195,6 +232,9 @@ func rowsE(n int, as, ad []int32, aw []float32) (start, list []int32, wts []floa
 				}
 				collapsed++
 				continue
+			}
+			if list[i] == int32(v) {
+				selfLoopsDistinct++
 			}
 			list[w] = list[i]
 			if wts != nil {
@@ -211,28 +251,18 @@ func rowsE(n int, as, ad []int32, aw []float32) (start, list []int32, wts []floa
 	return
 }
 
-// selfLoopsDistinct counts vertices with a self-loop arc after collapse.
-func (g *Graph) selfLoopsDistinct() int32 {
-	var c int32
-	for v := range len(g.ids) {
-		row := g.outList[g.outStart[v]:g.outStart[v+1]]
-		if _, ok := slices.BinarySearch(row, int32(v)); ok {
-			c++
-		}
-	}
-	return c
-}
-
-// computeFingerprint hashes the canonical topology: directedness, ids, and
-// the out-adjacency. Weights are excluded — the fingerprint names the graph
-// an algorithm walked, not the values on it.
+// computeFingerprint hashes the canonical topology: directedness, length-framed
+// ids, out-offsets, and out-adjacency. Weights are excluded — the fingerprint
+// names the graph an algorithm walked, not the values on it.
 func (g *Graph) computeFingerprint() uint64 {
 	h := xxh3.New()
-	var buf [8]byte
+	var hdr [17]byte
 	if g.directed {
-		buf[0] = 1
+		hdr[0] = 1
 	}
-	_, _ = h.Write(buf[:1])
+	binary.LittleEndian.PutUint64(hdr[1:9], uint64(len(g.ids)))
+	binary.LittleEndian.PutUint64(hdr[9:17], uint64(len(g.outList)))
+	_, _ = h.Write(hdr[:])
 	const chunk = 8192
 	scratch := make([]byte, 0, chunk*8)
 	flush := func() {

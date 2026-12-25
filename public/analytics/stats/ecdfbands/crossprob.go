@@ -1,6 +1,7 @@
 package ecdfbands
 
 import (
+	"context"
 	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -60,6 +61,10 @@ const steckN = 24
 // any lower[i] > upper[i] or when the constraint chain is otherwise
 // infeasible (e.g. upper[k] < lower[k+1]).
 func CrossingProbability(lower, upper []float64, algo CrossingAlgorithmE) (p float64, err error) {
+	return crossingProbabilityCtx(context.Background(), lower, upper, algo)
+}
+
+func crossingProbabilityCtx(ctx context.Context, lower, upper []float64, algo CrossingAlgorithmE) (p float64, err error) {
 	if err = validateBoundaries(lower, upper); err != nil {
 		return
 	}
@@ -72,14 +77,14 @@ func CrossingProbability(lower, upper []float64, algo CrossingAlgorithmE) (p flo
 		if len(lower) <= steckN {
 			p, err = crossingProbabilitySteck(lower, upper)
 		} else {
-			p, err = crossingProbabilityMoscovich(lower, upper)
+			p, err = crossingProbabilityMoscovichCtx(ctx, lower, upper)
 		}
 	case CrossingAlgorithmSteck:
 		p, err = crossingProbabilitySteck(lower, upper)
 	case CrossingAlgorithmMoscovich:
-		p, err = crossingProbabilityMoscovich(lower, upper)
+		p, err = crossingProbabilityMoscovichCtx(ctx, lower, upper)
 	default:
-		err = eb.Build().Uint8("algo", uint8(algo)).Errorf("unknown CrossingAlgorithmE value")
+		err = eb.Build().Uint8("algo", uint8(algo)).Errorf("unknown CrossingAlgorithmE value: %w", ErrUnknownMethod)
 	}
 	return
 }
@@ -92,26 +97,26 @@ func CrossingProbability(lower, upper []float64, algo CrossingAlgorithmE) (p flo
 // upstream bugs early.
 func validateBoundaries(lower, upper []float64) (err error) {
 	if len(lower) != len(upper) {
-		err = eb.Build().Int("lowerLen", len(lower)).Int("upperLen", len(upper)).Errorf("lower and upper boundary lengths differ")
+		err = eb.Build().Int("lowerLen", len(lower)).Int("upperLen", len(upper)).Errorf("lower and upper boundary lengths differ: %w", ErrInvalidInput)
 		return
 	}
 	for i, lo := range lower {
 		hi := upper[i]
 		if math.IsNaN(lo) || math.IsNaN(hi) {
-			err = eb.Build().Int("index", i).Float64("lower", lo).Float64("upper", hi).Errorf("NaN boundary")
+			err = eb.Build().Int("index", i).Float64("lower", lo).Float64("upper", hi).Errorf("NaN boundary: %w", ErrInvalidInput)
 			return
 		}
 		if lo < 0 || lo > 1 || hi < 0 || hi > 1 {
-			err = eb.Build().Int("index", i).Float64("lower", lo).Float64("upper", hi).Errorf("boundary out of [0,1]")
+			err = eb.Build().Int("index", i).Float64("lower", lo).Float64("upper", hi).Errorf("boundary out of [0,1]: %w", ErrInvalidInput)
 			return
 		}
 		if i > 0 {
 			if lo < lower[i-1] {
-				err = eb.Build().Int("index", i).Float64("value", lo).Float64("previous", lower[i-1]).Errorf("lower boundary not non-decreasing")
+				err = eb.Build().Int("index", i).Float64("value", lo).Float64("previous", lower[i-1]).Errorf("lower boundary not non-decreasing: %w", ErrInvalidInput)
 				return
 			}
 			if hi < upper[i-1] {
-				err = eb.Build().Int("index", i).Float64("value", hi).Float64("previous", upper[i-1]).Errorf("upper boundary not non-decreasing")
+				err = eb.Build().Int("index", i).Float64("value", hi).Float64("previous", upper[i-1]).Errorf("upper boundary not non-decreasing: %w", ErrInvalidInput)
 				return
 			}
 		}

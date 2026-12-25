@@ -95,20 +95,28 @@ func (inst *BuilderFactoryNodeBuilder) WithApplyCodeServerGo(code ir.VerbatimCod
 }
 func (inst *BuilderFactoryNodeBuilder) AddArguments(spec ir.ArgumentSpec) *BuilderFactoryNodeBuilder {
 	checkNameClashesPedantic(inst.node.Arguments.PlainArguments.Names, spec.PlainArguments.Names)
+	checkNameClashesPedantic(inst.node.Arguments.EvaluatedArguments.Names, spec.PlainArguments.Names)
+	checkNameClashesPedantic(spec.PlainArguments.Names, spec.EvaluatedArguments.Names)
 	inst.node.Arguments.PlainArguments.Names = append(inst.node.Arguments.PlainArguments.Names, spec.PlainArguments.Names...)
 	inst.node.Arguments.PlainArguments.Types = append(inst.node.Arguments.PlainArguments.Types, spec.PlainArguments.Types...)
-	inst.node.Arguments.PlainArguments.ColorArgKinds = append(inst.node.Arguments.PlainArguments.ColorArgKinds, spec.PlainArguments.ColorArgKinds...)
+	inst.node.Arguments.PlainArguments.Annotations = append(inst.node.Arguments.PlainArguments.Annotations, spec.PlainArguments.Annotations...)
 	checkNameClashesPedantic(inst.node.Arguments.EvaluatedArguments.Names, spec.EvaluatedArguments.Names)
+	checkNameClashesPedantic(inst.node.Arguments.PlainArguments.Names, spec.EvaluatedArguments.Names)
 	inst.node.Arguments.EvaluatedArguments.Names = append(inst.node.Arguments.EvaluatedArguments.Names, spec.EvaluatedArguments.Names...)
 	inst.node.Arguments.EvaluatedArguments.AcceptedTypes = append(inst.node.Arguments.EvaluatedArguments.AcceptedTypes, spec.EvaluatedArguments.AcceptedTypes...)
-	inst.node.Arguments.EvaluatedArguments.ColorArgKinds = append(inst.node.Arguments.EvaluatedArguments.ColorArgKinds, spec.EvaluatedArguments.ColorArgKinds...)
+	inst.node.Arguments.EvaluatedArguments.Annotations = append(inst.node.Arguments.EvaluatedArguments.Annotations, spec.EvaluatedArguments.Annotations...)
 	return inst
 }
 func (inst *BuilderFactoryNodeBuilder) AddMethods(mths ...ir.Method) *BuilderFactoryNodeBuilder {
-	for _, n := range inst.node.BuilderMethods {
-		for _, m := range mths {
+	for i, m := range mths {
+		for _, n := range inst.node.BuilderMethods {
 			if naming.Compare(n.Spec.Name, m.Spec.Name) == 0 {
 				log.Panic().Stringer("name1", n.Spec.Name).Stringer("name2", m.Spec.Name).Msg("clashing names found")
+			}
+		}
+		for _, prev := range mths[:i] {
+			if naming.Compare(prev.Spec.Name, m.Spec.Name) == 0 {
+				log.Panic().Stringer("name1", prev.Spec.Name).Stringer("name2", m.Spec.Name).Msg("clashing names found")
 			}
 		}
 	}

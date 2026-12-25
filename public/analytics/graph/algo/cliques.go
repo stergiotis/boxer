@@ -2,10 +2,11 @@ package algo
 
 import (
 	"context"
-	"github.com/stergiotis/boxer/public/analytics/graph/engine"
 	"slices"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 )
 
 // CliqueOptions tunes [MaximalCliques].
@@ -30,7 +31,7 @@ type CliqueResult struct {
 	Count int
 	// Largest is the size of the largest clique listed.
 	Largest int
-	Truncation
+	limit.Truncation
 }
 
 // MaximalCliques lists maximal cliques by Bron–Kerbosch with Tomita pivoting,
@@ -49,7 +50,7 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 	if n == 0 {
 		return
 	}
-	kc := KCore(ctx, g)
+	kc := kcoreWithView(ctx, g, u)
 	if kc.Truncated {
 		r.Truncation = kc.Truncation
 		return
@@ -58,10 +59,10 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 	for i, v := range kc.Order {
 		rank[v] = int32(i)
 	}
-	bk := &bkState{u: u, res: &r, capCliques: capCliques, minSize: max(opts.MinSize, 1)}
+	bk := &bkState{ctx: ctx, u: u, res: &r, capCliques: capCliques, minSize: max(opts.MinSize, 1)}
 	for i, v := range kc.Order {
 		if i&0xFF == 0 && engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			return
 		}
 		var p, x []int32
@@ -74,7 +75,11 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 		}
 		bk.clique = append(bk.clique[:0], v)
 		if !bk.expand(p, x) {
-			r.Truncation = truncatedBy(LimitOutput)
+			if bk.cancelled {
+				r.Truncation = truncatedBy(limit.LimitContext)
+			} else {
+				r.Truncation = truncatedBy(limit.LimitOutput)
+			}
 			return
 		}
 	}
@@ -82,16 +87,27 @@ func MaximalCliques(ctx context.Context, g *csr.Graph, opts CliqueOptions) (r Cl
 }
 
 type bkState struct {
+	ctx        context.Context
 	u          undirectedView
 	res        *CliqueResult
 	capCliques int
 	minSize    int
 	clique     []int32
+	steps      uint64
+	cancelled  bool
 }
 
 // expand is BKPivot(R=clique, P, X): P and X are ascending. It returns false
-// once the output cap is hit.
+// once the output cap is hit or ctx is cancelled.
 func (s *bkState) expand(p, x []int32) bool {
+	s.steps++
+	if s.steps&0x3FF == 0 && engine.ContextDone(s.ctx) {
+		s.cancelled = true
+		return false
+	}
+	if len(s.clique)+len(p) < s.minSize {
+		return true
+	}
 	if len(p) == 0 {
 		if len(x) == 0 {
 			return s.emit()
@@ -132,9 +148,9 @@ func (s *bkState) expand(p, x []int32) bool {
 		if !ok {
 			return false
 		}
-		// Move v from P to X, keeping both ascending.
-		p = removeSorted(p, v)
-		x = insertSorted(x, v)
+		// Move v from P to X in place, keeping both ascending.
+		p = removeSortedInPlace(p, v)
+		x = insertSortedInPlace(x, v)
 	}
 	return true
 }
@@ -156,28 +172,14 @@ func (s *bkState) emit() bool {
 	return true
 }
 
-func removeSorted(a []int32, v int32) []int32 {
-	out := make([]int32, 0, len(a))
-	for _, w := range a {
-		if w != v {
-			out = append(out, w)
-		}
+func removeSortedInPlace(a []int32, v int32) []int32 {
+	if idx, ok := slices.BinarySearch(a, v); ok {
+		return slices.Delete(a, idx, idx+1)
 	}
-	return out
+	return a
 }
 
-func insertSorted(a []int32, v int32) []int32 {
-	out := make([]int32, 0, len(a)+1)
-	placed := false
-	for _, w := range a {
-		if !placed && v < w {
-			out = append(out, v)
-			placed = true
-		}
-		out = append(out, w)
-	}
-	if !placed {
-		out = append(out, v)
-	}
-	return out
+func insertSortedInPlace(a []int32, v int32) []int32 {
+	idx, _ := slices.BinarySearch(a, v)
+	return slices.Insert(a, idx, v)
 }

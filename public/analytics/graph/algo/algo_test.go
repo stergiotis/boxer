@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 	"gonum.org/v1/gonum/graph"
 	"gonum.org/v1/gonum/graph/network"
@@ -170,7 +171,7 @@ func TestPageRankConvergenceAndBudget(t *testing.T) {
 	}
 	cut := PageRank(context.Background(), nil, g, PageRankOptions{Tolerance: 1e-300, Iterations: 3})
 	require.False(t, cut.Converged)
-	require.Equal(t, LimitIterations, cut.By)
+	require.Equal(t, limit.LimitIterations, cut.By)
 	require.Equal(t, 3, cut.Iterations)
 }
 
@@ -253,7 +254,7 @@ func TestBetweennessSampling(t *testing.T) {
 	est, err := Betweenness(context.Background(), engine.New(4), g, BetweennessOptions{ExactMaxVertices: 100, Pivots: 60, Seed: 5})
 	require.NoError(t, err)
 	require.True(t, est.Sampled)
-	require.Equal(t, LimitPivots, est.By)
+	require.Equal(t, limit.LimitPivots, est.By)
 	require.Equal(t, 60, est.Sources)
 	var se, ss float64
 	for v := range g.NumVertices() {
@@ -308,7 +309,7 @@ func TestMaximalCliquesMatchOracleAndGonum(t *testing.T) {
 		if r.Count > 1 {
 			capped := MaximalCliques(context.Background(), g, CliqueOptions{MaxCliques: r.Count - 1})
 			require.True(t, capped.Truncated)
-			require.Equal(t, LimitOutput, capped.By)
+			require.Equal(t, limit.LimitOutput, capped.By)
 			require.Equal(t, r.Count-1, capped.Count)
 			require.Equal(t, r.Members[:capped.Start[capped.Count]], capped.Members)
 		}
@@ -330,19 +331,19 @@ func TestContextCancellationTruncates(t *testing.T) {
 	}
 	g, _ := csr.Build(src, dst, nil, csr.Options{})
 	r, _ := BFS(ctx, nil, g, []int32{0}, BFSOptions{})
-	require.Equal(t, LimitContext, r.By)
+	require.Equal(t, limit.LimitContext, r.By)
 	pr := PageRank(ctx, nil, g, PageRankOptions{})
-	require.Equal(t, LimitContext, pr.By)
+	require.Equal(t, limit.LimitContext, pr.By)
 	require.Equal(t, 0, pr.Iterations)
 	bc, _ := Betweenness(ctx, nil, g, BetweennessOptions{})
-	require.Equal(t, LimitContext, bc.By)
+	require.Equal(t, limit.LimitContext, bc.By)
 	require.Equal(t, 0, bc.Sources)
 	cc := ConnectedComponents(ctx, g)
-	require.Equal(t, LimitContext, cc.By)
+	require.Equal(t, limit.LimitContext, cc.By)
 	kc := KCore(ctx, g)
-	require.Equal(t, LimitContext, kc.By)
+	require.Equal(t, limit.LimitContext, kc.By)
 	cl := MaximalCliques(ctx, g, CliqueOptions{})
-	require.Equal(t, LimitContext, cl.By)
+	require.Equal(t, limit.LimitContext, cl.By)
 }
 
 func TestDegrees(t *testing.T) {

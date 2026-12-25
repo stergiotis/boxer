@@ -27,7 +27,7 @@ func TestUnmarshallerReportsReadFailure(t *testing.T) {
 	u, _ := collectingUnmarshaller(&bytes.Buffer{}) // empty: every read is EOF
 	require.NoError(t, u.Err(), "a fresh reader must start clean")
 
-	v := u.ReadUInt32()
+	v := u.ReadUint32()
 	assert.Equal(t, uint32(0), v, "the zero value is still returned")
 	require.Error(t, u.Err(), "but the failure must now be visible")
 	assert.ErrorIs(t, u.Err(), io.EOF)
@@ -37,7 +37,7 @@ func TestUnmarshallerReportsReadFailure(t *testing.T) {
 // then ran out, so the position is inside a frame.
 func TestUnmarshallerReportsTruncatedRead(t *testing.T) {
 	u, _ := collectingUnmarshaller(bytes.NewReader([]byte{1, 2})) // want 4
-	_ = u.ReadUInt32()
+	_ = u.ReadUint32()
 	require.Error(t, u.Err())
 	assert.ErrorIs(t, u.Err(), io.ErrUnexpectedEOF)
 }
@@ -82,12 +82,12 @@ func TestUnmarshallerStopsReadingAfterFailure(t *testing.T) {
 	src := &hiccupReader{head: []byte{1, 2}, err: boom, tail: []byte{0xAA, 0xBB, 0xCC, 0xDD}}
 	u, _ := collectingUnmarshaller(src)
 
-	_ = u.ReadUInt32() // consumes {1,2}, then fails mid-field
+	_ = u.ReadUint32() // consumes {1,2}, then fails mid-field
 	require.Error(t, u.Err())
 	first := u.Err()
 
-	assert.Equal(t, uint32(0), u.ReadUInt32(), "a stopped reader must not decode the bytes after the break")
-	assert.Equal(t, uint8(0), u.ReadUInt8())
+	assert.Equal(t, uint32(0), u.ReadUint32(), "a stopped reader must not decode the bytes after the break")
+	assert.Equal(t, uint8(0), u.ReadUint8())
 	assert.Equal(t, "", u.ReadString())
 	assert.Nil(t, u.ReadBytes())
 	assert.Same(t, first, u.Err(), "the first failure must remain the reported one")
@@ -98,7 +98,7 @@ func TestUnmarshallerStopsReadingAfterFailure(t *testing.T) {
 func TestUnmarshallerReportsEachFailureEpochOnce(t *testing.T) {
 	u, seen := collectingUnmarshaller(&bytes.Buffer{})
 	for range 20 {
-		_ = u.ReadUInt32()
+		_ = u.ReadUint32()
 	}
 	assert.Len(t, *seen, 1, "one failure must be reported once, not once per read")
 }
@@ -107,18 +107,18 @@ func TestUnmarshallerReportsEachFailureEpochOnce(t *testing.T) {
 // reconnect, so it has to re-arm reading.
 func TestSetInputClearsTheStickyError(t *testing.T) {
 	u, _ := collectingUnmarshaller(&bytes.Buffer{})
-	_ = u.ReadUInt32()
+	_ = u.ReadUint32()
 	require.Error(t, u.Err())
 
 	u.SetInput(bytes.NewReader([]byte{7, 0, 0, 0}))
 	require.NoError(t, u.Err(), "a fresh stream must re-arm the reader")
-	assert.Equal(t, uint32(7), u.ReadUInt32())
+	assert.Equal(t, uint32(7), u.ReadUint32())
 	assert.NoError(t, u.Err())
 }
 
 func TestClearErrReArmsReading(t *testing.T) {
 	u, _ := collectingUnmarshaller(bytes.NewReader([]byte{1, 2}))
-	_ = u.ReadUInt32()
+	_ = u.ReadUint32()
 	require.Error(t, u.Err())
 
 	u.ClearErr()
@@ -204,7 +204,7 @@ func TestReadSliceLengthFailureNeedsErrToDetect(t *testing.T) {
 func TestUnmarshallReaderInterfaceExposesErr(t *testing.T) {
 	var reader UnmarshallReaderI = NewUnmarshaller(&bytes.Buffer{}, binary.LittleEndian, func(error) {}, nil)
 	require.NoError(t, reader.Err())
-	_ = reader.ReadUInt64()
+	_ = reader.ReadUint64()
 	require.Error(t, reader.Err())
 }
 
@@ -228,7 +228,7 @@ func TestUnmarshallerRefusesAnOversizedLength(t *testing.T) {
 		require.ErrorIs(t, u.Err(), ErrFieldTooLong, name)
 		assert.Len(t, *seen, 1, name)
 		assert.False(t, allocated, name)
-		assert.Zero(t, u.ReadUInt8(), "%s: the failure is sticky", name)
+		assert.Zero(t, u.ReadUint8(), "%s: the failure is sticky", name)
 	}
 }
 

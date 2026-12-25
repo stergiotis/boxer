@@ -81,7 +81,7 @@ func TestIterateSliceRetr_DrainKeepsWireAligned(t *testing.T) {
 		vals:     []uint64{10, 20, 30, 40},
 		sentinel: 0xA5A5A5A5A5A5A5A5,
 		writeOne: func(m *Marshaller, v uint64) { m.WriteUint64(v) },
-		readOne:  func(u *Unmarshaller) uint64 { return u.ReadUInt64() },
+		readOne:  func(u *Unmarshaller) uint64 { return u.ReadUint64() },
 		iterate: func(u *Unmarshaller) iter.Seq[uint64] {
 			return IterateUint64SliceRetr[*Unmarshaller, uint64](u)
 		},
@@ -91,7 +91,7 @@ func TestIterateSliceRetr_DrainKeepsWireAligned(t *testing.T) {
 		vals:     []uint32{11, 21, 31, 41},
 		sentinel: 0xA5A5A5A5,
 		writeOne: func(m *Marshaller, v uint32) { m.WriteUint32(v) },
-		readOne:  func(u *Unmarshaller) uint32 { return u.ReadUInt32() },
+		readOne:  func(u *Unmarshaller) uint32 { return u.ReadUint32() },
 		iterate: func(u *Unmarshaller) iter.Seq[uint32] {
 			return IterateUint32SliceRetr[*Unmarshaller, uint32](u)
 		},

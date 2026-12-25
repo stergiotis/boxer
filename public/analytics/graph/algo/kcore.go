@@ -2,9 +2,10 @@ package algo
 
 import (
 	"context"
-	"github.com/stergiotis/boxer/public/analytics/graph/engine"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 )
 
 // KCoreResult holds the core decomposition of the graph viewed as undirected.
@@ -17,14 +18,17 @@ type KCoreResult struct {
 	// Order is the degeneracy ordering: the peel order, in which every
 	// vertex has at most Degeneracy neighbours later in the order.
 	Order []int32
-	Truncation
+	limit.Truncation
 }
 
-// KCore runs the bucket peeling of Batagelj & Zaveršnik (2003) in O(m). Ties
+// KCore runs the bucket peeling of Batagelj & Zaveršnik (2003) in O(n + m). Ties
 // within a degree bucket resolve in ascending slot order, so the ordering is
 // a function of the topology alone.
 func KCore(ctx context.Context, g *csr.Graph) (r KCoreResult) {
-	u := newUndirectedView(g)
+	return kcoreWithView(ctx, g, newUndirectedView(g))
+}
+
+func kcoreWithView(ctx context.Context, g *csr.Graph, u undirectedView) (r KCoreResult) {
 	n := g.NumVertices()
 	r.Core = make([]int32, n)
 	r.Order = make([]int32, 0, n)
@@ -63,7 +67,7 @@ func KCore(ctx context.Context, g *csr.Graph) (r KCoreResult) {
 	bin[0] = 0
 	for i := range n {
 		if i&0xFFFF == 0 && engine.ContextDone(ctx) {
-			r.Truncation = truncatedBy(LimitContext)
+			r.Truncation = truncatedBy(limit.LimitContext)
 			return
 		}
 		v := vert[i]

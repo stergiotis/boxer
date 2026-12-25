@@ -16,14 +16,14 @@ below show the canonical error-handling shape.
 
 ## Recipe 1 — Band from a sorted iid sample
 
-The default workflow: you have an iid sample on the unit interval,
-you want a 95% simultaneous confidence band on its CDF.
+The default workflow: you have a sorted iid real-valued sample and
+want a 95% simultaneous confidence band on its CDF.
 
 ```go
 import "github.com/stergiotis/boxer/public/analytics/stats/ecdfbands"
 
-// sample is iid Uniform(0, 1) or any continuous distribution rescaled
-// to [0, 1]. Must be sorted ascending; BandsForSample does not sort.
+// sample is any finite iid real-valued sample, sorted ascending;
+// BandsForSample does not sort.
 sample := []float64{...}
 slices.Sort(sample)
 
@@ -41,31 +41,38 @@ Each line holds from `x` up to the next value; the coverage is that of
 all of them at once. `band.CritC` is the critical value driving the
 band — useful when comparing methods.
 
-## Recipe 2 — Band from a streaming sketch
+## Recipe 2 — Band from a large sample or streaming sketch
 
-When the sample is too large to hold (n > 10⁶), keep a t-digest or
-Greenwald-Khanna sketch alongside the data and call `BandsForGrid`
-at a chosen x-grid.
+When the sample exceeds `ExactMaxN` (10⁵) or comes from a streaming
+sketch such as a `tdigest.TDigest`, use `DkwBandForGrid` rather than
+`BandsForGrid`: exact critical-value inversion is O(n²) and rejects
+`n > ExactMaxN` with `ErrSampleTooLarge`, whereas `DkwBandForGrid` runs
+in O(len(xs)) using the closed-form Massart constant.
+
+Note that a `t-digest` is a lossy sketch; bands computed from its CDF
+estimate sampling uncertainty only and do not quantify sketch bias.
 
 ```go
-const n = 5_000_000
-
 digest := tdigest.NewTDigest()
 for x := range stream {
     digest.Push(x)
 }
 
-// Evaluate F_n on a 200-point grid covering the data range.
-xs := make([]float64, 200)
-fn := make([]float64, 200)
-xmin, xmax := digest.Min(), digest.Max()
+// Build a quantile-spaced grid (or call ecdfdigest.BuildDigestQuantileGrid
+// in UI code) so resolution follows the data mass rather than flat tails.
+const gridN = 200
+xs := make([]float64, gridN)
+fn := make([]float64, gridN)
 for i := range xs {
-    xs[i] = xmin + (xmax-xmin)*float64(i)/float64(len(xs)-1)
+    q := float64(i) / float64(gridN-1)
+    xs[i] = digest.Quantile(q)
+    if i > 0 && xs[i] < xs[i-1] {
+        xs[i] = xs[i-1]
+    }
     fn[i] = digest.CDF(xs[i])
 }
 
-g, err := ecdfbands.BandsForGrid(xs, fn, n, 0.05,
-    ecdfbands.BandMethodBerkJones)
+g, err := ecdfbands.DkwBandForGrid(xs, fn, int(digest.Count()), 0.05)
 if err != nil {
     return eh.Errorf("streaming band: %w", err)
 }
@@ -74,9 +81,9 @@ for i, x := range g.Xs {
 }
 ```
 
-The grid does not need to coincide with observed values; the
-package evaluates the band family's continuous-p edge at every
-F_n(xs[i]).
+For exact families (`BandMethodBerkJones`, etc.) on moderate samples
+(`n ≤ ExactMaxN`), pass the grid to `BandsForGrid` (or cap `n`
+conservatively at or below `ExactMaxN`).
 
 ## Recipe 3 — Compare band methods at a fixed configuration
 

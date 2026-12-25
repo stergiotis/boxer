@@ -45,7 +45,7 @@
 // Caller passes a *tdigest.TDigest as the data source. The widget
 // derives the level-1 summary directly from the digest (Count + Min +
 // Max + Quantile(0.25/0.5/0.75)). For level 2 it forwards the digest
-// (as a letterval.QuantileOracle) plus the optional extremes slice
+// (as a letterval.QuantileOracleI) plus the optional extremes slice
 // to the boxenplot painter, and bridges the same digest to the ecdf
 // painter through [ecdfdigest.BuildDigestGridRange] so
 // both tabs share the single tdigest sketch the caller owns — no

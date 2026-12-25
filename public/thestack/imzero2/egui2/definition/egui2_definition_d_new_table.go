@@ -145,7 +145,6 @@ func definitionsNewTableBlock() []*ir.BuilderFactoryNode {
 		WithDeferredBlockMap("headers", ctabb.U32, ctabb.U32).
 		WithDeferredBlockMap("rows", ctabb.U64, ctabb.U32).
 		WithSettingImmediate(true).
-		WithSettingRetained(true).
 		WithReturnType(structNewTableDummy()).
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut header_height: f32 = 0.0;

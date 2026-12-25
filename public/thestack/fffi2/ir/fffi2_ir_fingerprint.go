@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 
+	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
 	"lukechampine.com/blake3"
 )
 
@@ -24,7 +25,7 @@ func Fingerprint(tls []NodeI) (fp uint64) {
 	for _, tl := range tls {
 		switch n := tl.(type) {
 		case *BuilderFactoryNode:
-			fpLine(h, "factory", n.Name.String(), strconv.FormatBool(n.IdentityArguments.HasId), strconv.FormatBool(n.IdentityArguments.IsReference),
+			fpLine(h, "factory", n.Name.Convert(naming.DefaultNamingStyle).String(), strconv.FormatBool(n.IdentityArguments.HasId), strconv.FormatBool(n.IdentityArguments.IsReference),
 				fmt.Sprintf("%+v", n.Settings), fpTypeName(n.ReturnType))
 			fpArguments(h, n.Arguments)
 			for _, d := range n.DeferredBlockMaps {
@@ -34,18 +35,17 @@ func Fingerprint(tls []NodeI) (fp uint64) {
 				}
 			}
 			for _, m := range n.BuilderMethods {
-				fpLine(h, "method", m.Spec.Name.String())
+				fpLine(h, "method", m.Spec.Name.Convert(naming.DefaultNamingStyle).String())
 				fpArguments(h, ArgumentSpec{PlainArguments: m.Spec.PlainArguments, EvaluatedArguments: m.Spec.EvaluatedArguments})
 			}
 		case *ProceduralNode:
-			fpLine(h, "procedure", n.Name.String(), strconv.FormatBool(n.IdentityArguments.HasId), strconv.FormatBool(n.IdentityArguments.IsReference),
-				fmt.Sprintf("%+v", n.Settings), fpTypeName(n.ReturnType))
+			fpLine(h, "procedure", n.Name.Convert(naming.DefaultNamingStyle).String(), strconv.FormatBool(n.IdentityArguments.HasId), strconv.FormatBool(n.IdentityArguments.IsReference))
 			fpArguments(h, n.Arguments)
 		case *FetcherNode:
-			fpLine(h, "fetcher", n.Name.String())
+			fpLine(h, "fetcher", n.Name.Convert(naming.DefaultNamingStyle).String())
 			fpArguments(h, ArgumentSpec{PlainArguments: n.ReturnTypes})
 		default:
-			fpLine(h, "node", fmt.Sprintf("%T", tl), tl.GetName().String())
+			fpLine(h, "node", fmt.Sprintf("%T", tl), tl.GetName().Convert(naming.DefaultNamingStyle).String())
 		}
 	}
 	return binary.BigEndian.Uint64(h.Sum(nil)[:8])
@@ -53,10 +53,10 @@ func Fingerprint(tls []NodeI) (fp uint64) {
 
 func fpArguments(w io.Writer, a ArgumentSpec) {
 	for name, t := range a.PlainArguments.Iterate() {
-		fpLine(w, "plain", name.String(), t.String())
+		fpLine(w, "plain", name.Convert(naming.DefaultNamingStyle).String(), t.String())
 	}
 	for name, t := range a.EvaluatedArguments.Iterate() {
-		fpLine(w, "evaluated", name.String(), fpTypeName(t))
+		fpLine(w, "evaluated", name.Convert(naming.DefaultNamingStyle).String(), fpTypeName(t))
 	}
 }
 

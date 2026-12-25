@@ -12,19 +12,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	loadstudy "github.com/stergiotis/boxer/doc/trials/timeseries-loadstudy/harness"
 	"github.com/stergiotis/boxer/public/analytics/timeseries/adscore"
 	"github.com/stergiotis/boxer/public/analytics/timeseries/damp"
-	"github.com/stergiotis/boxer/public/analytics/timeseries/loadstudy"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 )
 
-// The study is run per gap-free span rather than over a fixed window, because
-// this host records intermittently: a fixed 48-hour grid came back 73%
-// forward-filled, which is 73% invented.
-//
-// Two grids, because they trade span length against event density in opposite
-// directions. The coarse grid reaches further in wall-clock time; the fine grid
-// puts more bins under a window and keeps the label prevalence lower.
 const (
 	studyLookback = 6 * 24 * time.Hour
 	minSpanEvents = 10
@@ -38,9 +31,6 @@ type grid struct {
 	windows []int32
 }
 
-// The window sweep per grid is bounded by what a span can support: a window
-// needs many multiples of itself in bins before a left-discord search has any
-// history to compare against.
 var grids = []grid{
 	{step: 10, minBins: 600, windows: []int32{8, 16, 32, 64}},
 	{step: 60, minBins: 200, windows: []int32{4, 8, 16, 32}},
@@ -82,9 +72,6 @@ func findSpans(t *testing.T, client *loadstudy.Client, g grid) (spans []loadstud
 	return
 }
 
-// TestSeriesIsWorthStudying reports what the extraction actually produced before
-// anything is concluded from it. A study that does not first describe its input
-// is not reporting a measurement, it is reporting a number.
 func TestSeriesIsWorthStudying(t *testing.T) {
 	client := newClient(t)
 	for _, g := range grids {
@@ -100,11 +87,6 @@ func TestSeriesIsWorthStudying(t *testing.T) {
 				span.Events, series.Gaps, series.Rejected,
 				loadstudy.LabelledFraction(labels)*100.0)
 
-			// The invariant that catches a shifted or mis-detected span. The span
-			// was found on OSUserTimeNormalized, so cpu_user must come back with
-			// nothing forward-filled. A timezone round-trip through the server's
-			// local-time rendering, and a run detector that over-reported, both
-			// showed up here as a channel that was entirely invented.
 			cpuGaps, ok := series.GapsFor("cpu_user")
 			require.True(t, ok)
 			require.Zero(t, cpuGaps,
@@ -121,15 +103,21 @@ func TestSeriesIsWorthStudying(t *testing.T) {
 	}
 }
 
-// TestWindowSweep is the measurement ADR-0150 wanted: which window length real
-// load metrics want, and whether a detector correlates with recorded events any
-// better than a one-liner does.
-//
-// It asserts almost nothing. There is no ground truth here — events are not
-// anomaly labels — so a threshold on VUS-PR would be a threshold on a number
-// whose correct value nobody knows. What it does assert is that the machinery
-// runs end to end on real data and produces finite figures; the findings are in
-// the log, and in the ADR.
+func hasMixedLabels(labels []bool) bool {
+	var pos, neg bool
+	for _, l := range labels {
+		if l {
+			pos = true
+		} else {
+			neg = true
+		}
+		if pos && neg {
+			return true
+		}
+	}
+	return false
+}
+
 func TestWindowSweep(t *testing.T) {
 	client := newClient(t)
 	for _, g := range grids {
@@ -154,22 +142,31 @@ func TestWindowSweep(t *testing.T) {
 					continue
 				}
 
-				_, best := baselines(t, values, labels)
 				var line strings.Builder
-				line.WriteString(fmt.Sprintf("  %-14s baseline=%.4f |", name, best))
+				line.WriteString(fmt.Sprintf("  %-14s", name))
 				for _, window := range g.windows {
-					if int32(len(values)) < window*12 {
+					trainLen := int(window * 8)
+					if len(values) < int(window*12) {
 						continue
 					}
+					// Score both DAMP and the one-liner baselines strictly on the
+					// post-training suffix [trainLen:] so DAMP is not penalized for
+					// its zero-filled warm-up prefix.
+					evalLabels := labels[trainLen:]
+					if !hasMixedLabels(evalLabels) {
+						continue
+					}
+					_, best := baselines(t, values[trainLen:], evalLabels)
+
 					readings, err := damp.Score(values, damp.Config{
 						Window:      window,
-						TrainLength: window * 8,
+						TrainLength: int32(trainLen),
 						Exact:       true,
 					})
 					require.NoError(t, err)
 
 					scores := damp.PositionScores(readings, int32(len(values)), nil)
-					m, err := adscore.Evaluate(scores, labels, 0)
+					m, err := adscore.Evaluate(scores[trainLen:], evalLabels, 0)
 					require.NoError(t, err)
 					require.False(t, math.IsNaN(m.VUSPR), "%s window %d produced NaN", name, window)
 
@@ -177,7 +174,7 @@ func TestWindowSweep(t *testing.T) {
 					if m.VUSPR > best {
 						mark = "*"
 					}
-					line.WriteString(fmt.Sprintf(" w%d=%.4f%s", window, m.VUSPR, mark))
+					line.WriteString(fmt.Sprintf(" w%d=%.4f(b=%.4f)%s", window, m.VUSPR, best, mark))
 				}
 				t.Log(line.String())
 			}
@@ -185,8 +182,6 @@ func TestWindowSweep(t *testing.T) {
 	}
 }
 
-// baselines scores Wu and Keogh's one-liners over the same series and labels.
-// Any figure the detector produces is only meaningful above these.
 func baselines(t *testing.T, values []float64, labels []bool) (results []adscore.BaselineResult, worst float64) {
 	t.Helper()
 	for _, b := range adscore.AllBaselines {
@@ -200,9 +195,6 @@ func baselines(t *testing.T, values []float64, labels []bool) (results []adscore
 	return
 }
 
-// TestExtractionIsReproducible guards the part of this package that could
-// silently rot: the hard-coded boxer.facts column names, which are leeway
-// codegen output and move if the schema is regenerated.
 func TestExtractionIsReproducible(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -223,13 +215,4 @@ func TestExtractionIsReproducible(t *testing.T) {
 			"channel %s changed between identical extractions", first.Names[i])
 	}
 	require.NotEmpty(t, first.Names, "no channels came back; the metric names may have moved")
-}
-
-func countTrue(flags []bool) (n int) {
-	for _, f := range flags {
-		if f {
-			n++
-		}
-	}
-	return
 }

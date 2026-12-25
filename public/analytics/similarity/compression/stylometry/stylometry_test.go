@@ -2,32 +2,124 @@ package stylometry
 
 import (
 	"compress/gzip"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"math/rand"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/klauspost/compress/zstd"
+	"github.com/stergiotis/boxer/public/analytics/similarity/compression"
 	"github.com/stergiotis/boxer/public/analytics/stats"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func newTestAnalyzer(t *testing.T, referenceText string) (inst *Analyzer) {
+func newTestAnalyzer(t *testing.T, referenceText string) *Analyzer {
 	t.Helper()
-	conv := stats.NewConvergenceDetector(16, 1.0e-3)
-	gz := gzip.NewWriter(nil)
-	var err error
-	inst, err = NewAnalyzer(referenceText, conv, gz)
+	conv, err := stats.NewConvergenceDetector(16, 0.05)
 	require.NoError(t, err)
-	return
+	gz := gzip.NewWriter(nil)
+	inst, err := NewAnalyzer(referenceText, Options{
+		Compressor:          gz,
+		ConvergenceDetector: conv,
+	})
+	require.NoError(t, err)
+	return inst
+}
+
+func TestAnalyzerValidationAndEmptyInput(t *testing.T) {
+	_, err := NewAnalyzer("", Options{Compressor: gzip.NewWriter(nil)})
+	require.ErrorIs(t, err, ErrEmptyInput)
+
+	_, err = NewAnalyzer("hello", Options{})
+	require.ErrorIs(t, err, ErrInvalidOptions)
+
+	dr, err := compression.NewDictReference("other", zstd.WithEncoderConcurrency(1))
+	require.NoError(t, err)
+	defer func() { _ = dr.Close() }()
+	_, err = NewAnalyzer("hello", Options{DictReference: dr})
+	require.ErrorIs(t, err, ErrInvalidOptions)
+
+	an := newTestAnalyzer(t, "hello world from stylometry")
+	emptySeq := func(yield func(string) bool) {}
+	_, err = an.MeasureNcdInstance(context.Background(), emptySeq)
+	require.ErrorIs(t, err, ErrEmptyInput)
+	_, err = an.MeasureCrossEntropyInstance(context.Background(), emptySeq)
+	require.ErrorIs(t, err, ErrEmptyInput)
+	_, err = an.MeasureRelativeCompressionInstance(context.Background(), emptySeq)
+	require.ErrorIs(t, err, ErrEmptyInput)
+	_, err = an.MeasureNcdProfile(context.Background(), emptySeq)
+	require.ErrorIs(t, err, ErrEmptyInput)
+	_, err = an.MeasureCccProfile(context.Background(), emptySeq)
+	require.ErrorIs(t, err, ErrEmptyInput)
+}
+
+type failingCompressor struct {
+	failAfter int
+	writes    int
+}
+
+func (f *failingCompressor) Reset(w io.Writer) {}
+func (f *failingCompressor) Write(p []byte) (int, error) {
+	f.writes++
+	if f.writes > f.failAfter {
+		return 0, errors.New("boom")
+	}
+	return len(p), nil
+}
+func (f *failingCompressor) Close() error { return nil }
+
+func TestInstancePropagatesCompressorErrorsAndCancellation(t *testing.T) {
+	fc := &failingCompressor{failAfter: 1} // succeeds on ref measurement, fails on candidate
+	an, err := NewAnalyzer("reference text", Options{Compressor: fc})
+	require.NoError(t, err)
+
+	seq := func(yield func(string) bool) {
+		yield("candidate text")
+	}
+	_, err = an.MeasureNcdInstance(context.Background(), seq)
+	require.Error(t, err)
+
+	// Cancelled context stops and sets Truncated.
+	an2 := newTestAnalyzer(t, strings.Repeat("alpha beta gamma ", 50))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := an2.MeasureNcdInstance(ctx, seq)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, res.Truncated)
+}
+
+func TestUTF8SafeProfileTruncationAndSeparator(t *testing.T) {
+	// Multi-byte UTF-8 runes (3 bytes each) must never be split mid-rune.
+	ref := strings.Repeat("日本語", 40)
+	an := newTestAnalyzer(t, ref)
+
+	seq := func(yield func(string) bool) {
+		for range 10 {
+			if !yield("日本語テスト") {
+				return
+			}
+		}
+	}
+	t1, t2, count, totalLen, err := an.gatherEqualLengthProfile(context.Background(), seq)
+	require.NoError(t, err)
+	assert.Greater(t, count, int64(0))
+	assert.Greater(t, totalLen, uint64(0))
+	assert.True(t, utf8.ValidString(t1), "t1 split a UTF-8 rune")
+	assert.True(t, utf8.ValidString(t2), "t2 split a UTF-8 rune")
+	assert.Contains(t, t2, "\n", "separator should sit between concatenated texts")
 }
 
 func TestMeasureNcdInstanceReuse(t *testing.T) {
 	ref := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 200)
 	a := newTestAnalyzer(t, ref)
 
-	makeTexts := func(base string, n int) func(yield func(string) bool) {
+	makeTexts := func(base string, n int) iter.Seq[string] {
 		return func(yield func(string) bool) {
 			for range n {
 				if !yield(base) {
@@ -37,19 +129,51 @@ func TestMeasureNcdInstanceReuse(t *testing.T) {
 		}
 	}
 
-	_, count1, _, mean1, _, _, _, err := a.MeasureNcdInstance(makeTexts(ref, 50))
+	res1, err := a.MeasureNcdInstance(context.Background(), makeTexts(ref, 50))
 	require.NoError(t, err)
 
 	different := strings.Repeat("Lorem ipsum dolor sit amet consectetur adipiscing elit. ", 200)
-	_, count2, _, mean2, _, _, _, err := a.MeasureNcdInstance(makeTexts(different, 50))
+	res2, err := a.MeasureNcdInstance(context.Background(), makeTexts(different, 50))
 	require.NoError(t, err)
 
-	t.Logf("Run1 (identical): mean=%.4f count=%d", mean1, count1)
-	t.Logf("Run2 (different): mean=%.4f count=%d", mean2, count2)
+	assert.GreaterOrEqual(t, res2.Count, int64(3), "second run was cut short")
+	assert.Less(t, res1.Mean, 0.3)
+	assert.GreaterOrEqual(t, res2.Mean, 0.5)
+}
 
-	assert.GreaterOrEqual(t, count2, int64(3), "second run was cut short")
-	assert.Less(t, mean1, 0.3)
-	assert.GreaterOrEqual(t, mean2, 0.5)
+func TestLengthNormalizedInstanceMetrics(t *testing.T) {
+	ref := strings.Repeat("distributed consensus and state machine replication in practice. ", 100)
+	a := newTestAnalyzer(t, ref)
+
+	sameShort := strings.Repeat("distributed consensus and state machine replication. ", 10)
+	sameLong := strings.Repeat("distributed consensus and state machine replication. ", 40)
+	diff := strings.Repeat("banana helicopter 987654321 xylophone accordion!! ", 20)
+
+	seqOf := func(s string) iter.Seq[string] {
+		return func(yield func(string) bool) {
+			for range 5 {
+				if !yield(s) {
+					return
+				}
+			}
+		}
+	}
+
+	ceSameShort, err := a.MeasureCrossEntropyInstance(context.Background(), seqOf(sameShort))
+	require.NoError(t, err)
+	ceSameLong, err := a.MeasureCrossEntropyInstance(context.Background(), seqOf(sameLong))
+	require.NoError(t, err)
+	ceDiff, err := a.MeasureCrossEntropyInstance(context.Background(), seqOf(diff))
+	require.NoError(t, err)
+
+	assert.Less(t, ceSameShort.Mean, ceDiff.Mean)
+	assert.Less(t, ceSameLong.Mean, ceDiff.Mean)
+
+	rcSame, err := a.MeasureRelativeCompressionInstance(context.Background(), seqOf(sameLong))
+	require.NoError(t, err)
+	rcDiff, err := a.MeasureRelativeCompressionInstance(context.Background(), seqOf(diff))
+	require.NoError(t, err)
+	assert.Less(t, rcSame.Mean, rcDiff.Mean)
 }
 
 type syntheticAuthor struct {
@@ -58,13 +182,12 @@ type syntheticAuthor struct {
 	rng     *rand.Rand
 }
 
-func newSyntheticAuthor(name string, seed int64, phrases []string) (inst *syntheticAuthor) {
-	inst = &syntheticAuthor{name: name, phrases: phrases, rng: rand.New(rand.NewSource(seed))}
-	return
+func newSyntheticAuthor(name string, seed int64, phrases []string) *syntheticAuthor {
+	return &syntheticAuthor{name: name, phrases: phrases, rng: rand.New(rand.NewSource(seed))}
 }
 
-func (inst *syntheticAuthor) generateComments(count int) (out []string) {
-	out = make([]string, count)
+func (inst *syntheticAuthor) generateComments(count int) []string {
+	out := make([]string, count)
 	for i := range out {
 		var sb strings.Builder
 		n := 3 + inst.rng.Intn(4)
@@ -74,7 +197,7 @@ func (inst *syntheticAuthor) generateComments(count int) (out []string) {
 		}
 		out[i] = sb.String()
 	}
-	return
+	return out
 }
 
 func TestEndToEndNcdWithSyntheticAuthors(t *testing.T) {
@@ -115,7 +238,7 @@ func TestEndToEndNcdWithSyntheticAuthors(t *testing.T) {
 	}
 	a := newTestAnalyzer(t, refBuf.String())
 
-	measureAuthor := func(author *syntheticAuthor) (meanNcd float64, count int64) {
+	measureAuthor := func(author *syntheticAuthor) InstanceResult {
 		comments := author.generateComments(100)
 		texts := func(yield func(string) bool) {
 			for _, c := range comments {
@@ -124,36 +247,31 @@ func TestEndToEndNcdWithSyntheticAuthors(t *testing.T) {
 				}
 			}
 		}
-		var innerErr error
-		_, count, _, meanNcd, _, _, _, innerErr = a.MeasureNcdInstance(texts)
-		require.NoError(t, innerErr)
-		return
+		res, err := a.MeasureNcdInstance(context.Background(), texts)
+		require.NoError(t, err)
+		return res
 	}
 
-	ncdSelf, countSelf := measureAuthor(target)
-	ncdSimilar, countSimilar := measureAuthor(similar)
-	ncdDifferent, countDifferent := measureAuthor(different)
+	resSelf := measureAuthor(target)
+	resSimilar := measureAuthor(similar)
+	resDifferent := measureAuthor(different)
 
-	t.Logf("self=%.4f(%d) similar=%.4f(%d) different=%.4f(%d)",
-		ncdSelf, countSelf, ncdSimilar, countSimilar, ncdDifferent, countDifferent)
-
-	assert.GreaterOrEqual(t, countSelf, int64(5))
-	assert.GreaterOrEqual(t, countSimilar, int64(5))
-	assert.GreaterOrEqual(t, countDifferent, int64(5))
-	assert.Less(t, ncdSelf, ncdDifferent)
-	assert.Less(t, ncdSimilar, ncdDifferent)
+	assert.GreaterOrEqual(t, resSelf.Count, int64(5))
+	assert.GreaterOrEqual(t, resSimilar.Count, int64(5))
+	assert.GreaterOrEqual(t, resDifferent.Count, int64(5))
+	assert.Less(t, resSelf.Mean, resDifferent.Mean)
+	assert.Less(t, resSimilar.Mean, resDifferent.Mean)
 }
 
 func TestEndToEndNcdProfile(t *testing.T) {
 	rng := rand.New(rand.NewSource(42))
-	generate := func(phrases []string, n int) (text string) {
+	generate := func(phrases []string, n int) string {
 		var sb strings.Builder
 		for range n {
 			sb.WriteString(phrases[rng.Intn(len(phrases))])
 			sb.WriteString(". ")
 		}
-		text = sb.String()
-		return
+		return sb.String()
 	}
 
 	refPhrases := []string{"functional programming enables compositional reasoning", "immutable data structures prevent whole classes of bugs", "type systems are a form of lightweight formal verification", "algebraic data types model domain concepts precisely"}
@@ -172,13 +290,14 @@ func TestEndToEndNcdProfile(t *testing.T) {
 		}
 	}
 
-	_, _, ncdSame, err := a.MeasureNcdProfile(makeIter(generate(refPhrases, 500), 200))
+	resSame, err := a.MeasureNcdProfile(context.Background(), makeIter(generate(refPhrases, 500), 200))
 	require.NoError(t, err)
-	_, _, ncdDiff, err := a.MeasureNcdProfile(makeIter(generate(diffPhrases, 500), 200))
+	resDiff, err := a.MeasureNcdProfile(context.Background(), makeIter(generate(diffPhrases, 500), 200))
 	require.NoError(t, err)
 
-	t.Logf("NCD-profile same=%.4f diff=%.4f", ncdSame, ncdDiff)
-	assert.Less(t, ncdSame, ncdDiff)
+	assert.Less(t, resSame.Value, resDiff.Value)
+	assert.Less(t, resSame.CrossEntropyRate, resDiff.CrossEntropyRate)
+	assert.Less(t, resSame.RelativeCompression, resDiff.RelativeCompression)
 }
 
 func TestConvergenceDetectorResetBetweenAuthors(t *testing.T) {
@@ -207,8 +326,8 @@ func TestConvergenceDetectorResetBetweenAuthors(t *testing.T) {
 				}
 			}
 		}
-		_, count, _, _, _, _, _, err := a.MeasureNcdInstance(texts)
+		res, err := a.MeasureNcdInstance(context.Background(), texts)
 		require.NoError(t, err)
-		assert.GreaterOrEqual(t, count, int64(5), "author_%d: stale convergence state", i)
+		assert.GreaterOrEqual(t, res.Count, int64(16), "author %d stopped early without reset", i)
 	}
 }

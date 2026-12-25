@@ -5,16 +5,15 @@ package rutter
 // up-arc that set each, and the chain the two searches walked. One per
 // goroutine; the [Weights] it reads may change between runs.
 type CCHQuery struct {
-	cch   *CCH
-	dF    []uint32
-	dB    []uint32
-	pF    []int32
-	pB    []int32
-	sF    []uint32
-	sB    []uint32
-	gen   uint32
-	meet  int32
-	touch []int32
+	cch  *CCH
+	dF   []uint32
+	dB   []uint32
+	pF   []int32
+	pB   []int32
+	sF   []uint32
+	sB   []uint32
+	gen  uint32
+	meet int32
 }
 
 // NewCCHQuery allocates the scratch for c.
@@ -37,7 +36,6 @@ func (inst *CCHQuery) begin() {
 		inst.gen = 1
 	}
 	inst.meet = -1
-	inst.touch = inst.touch[:0]
 }
 
 func (inst *CCHQuery) labelF(v int32) uint32 {
@@ -112,8 +110,9 @@ func (inst *CCHQuery) RunSources(w *Weights, sources, targets []Source) (dist ui
 	c := inst.cch
 	rank := c.order.Rank
 	// Chain heads, forward and backward. A node may head several chains;
-	// the merge handles it by processing the lowest rank first and
-	// skipping heads that have moved past a processed node.
+	// the merge processes the lowest rank first, advancing every chain at v
+	// to its strictly higher-ranked elimination-tree parent so each v is
+	// visited at most once.
 	heads := make([]int32, 0, len(sources)+len(targets))
 	isFwd := make([]bool, 0, len(sources)+len(targets))
 	for _, s := range sources {
@@ -137,7 +136,6 @@ func (inst *CCHQuery) RunSources(w *Weights, sources, targets []Source) (dist ui
 		isFwd = append(isFwd, false)
 	}
 	dist = Inf
-	lastF, lastB := int32(-1), int32(-1)
 	for {
 		// The lowest-ranked head among all chains.
 		best := int32(-1)
@@ -162,18 +160,18 @@ func (inst *CCHQuery) RunSources(w *Weights, sources, targets []Source) (dist ui
 				}
 			}
 		}
-		if fwd && lastF != v {
-			inst.relaxF(w, v, dist)
-			lastF = v
-		}
-		if bwd && lastB != v {
-			inst.relaxB(w, v, dist)
-			lastB = v
-		}
+		// Check meeting candidate before relaxing so both relax calls prune
+		// against the tightened upper bound immediately.
 		if df, db := inst.labelF(v), inst.labelB(v); df != Inf && db != Inf {
 			if d := addSat(df, db); d < dist {
 				dist, inst.meet = d, v
 			}
+		}
+		if fwd {
+			inst.relaxF(w, v, dist)
+		}
+		if bwd {
+			inst.relaxB(w, v, dist)
 		}
 	}
 	return dist, dist != Inf

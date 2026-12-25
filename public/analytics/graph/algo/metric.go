@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -166,7 +167,7 @@ type MetricColumn struct {
 	// neighbour pair under `clustering`. A ramp must not place those at its
 	// bottom, which is what a zero would do.
 	Values []float64
-	Truncation
+	limit.Truncation
 }
 
 // ComputeOptions carries the source set the seeded metrics need and the
@@ -220,16 +221,22 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		}
 	case MetricInDegree:
 		_, in := Degrees(g)
-		c.Values = int32Column(in)
+		c.Values = float64Column(in)
 	case MetricOutDegree:
 		out, _ := Degrees(g)
-		c.Values = int32Column(out)
+		c.Values = float64Column(out)
 	case MetricPageRank:
 		r := PageRank(ctx, e, g, opts.PageRank)
 		c.Values, c.Truncation = r.Rank, r.Truncation
 	case MetricRelevance:
 		// The seeded rank: the same sweep with the selection as its teleport
 		// set (ADR-0232 §SD7), which is the smooth form of `distance`.
+		for _, s := range opts.Sources {
+			if s < 0 || int(s) >= n {
+				err = eb.Build().Int32("source", s).Int("vertices", n).Errorf("source slot out of range")
+				return
+			}
+		}
 		po := opts.PageRank
 		po.Teleport = opts.Sources
 		r := PageRank(ctx, e, g, po)
@@ -242,26 +249,35 @@ func Compute(ctx context.Context, e *engine.Engine, g *csr.Graph, m MetricE, opt
 		c.Values, c.Truncation = r.Score, r.Truncation
 	case MetricKCore:
 		r := KCore(ctx, g)
-		c.Values, c.Truncation = int32Column(r.Core), r.Truncation
+		c.Values, c.Truncation = float64Column(r.Core), r.Truncation
 	case MetricTriangles:
 		to := TriangleOptions{PerVertex: true}
 		r := Triangles(ctx, e, g, to)
-		c.Values, c.Truncation = uint32Column(r.PerVertex), r.Truncation
+		c.Values, c.Truncation = float64Column(r.PerVertex), r.Truncation
 	case MetricClustering:
-		r := Triangles(ctx, e, g, TriangleOptions{PerVertex: true})
-		c.Values, c.Truncation = LocalClustering(g, r.PerVertex), r.Truncation
+		u := newUndirectedView(g)
+		r := trianglesWithView(ctx, e, g, u, TriangleOptions{PerVertex: true})
+		c.Values, c.Truncation = localClusteringWithView(n, u, r.PerVertex), r.Truncation
 	case MetricClique:
 		r := MaximalCliques(ctx, g, opts.Cliques)
-		c.Values, c.Truncation = int32Column(CliqueSizes(g, r)), r.Truncation
+		c.Values, c.Truncation = float64Column(CliqueSizes(g, r)), r.Truncation
 	case MetricComponent:
 		r := ConnectedComponents(ctx, g)
-		c.Values, c.Truncation = int32Column(r.Comp), r.Truncation
+		c.Values, c.Truncation = float64Column(r.Comp), r.Truncation
 	case MetricSCC:
 		r := StronglyConnectedComponents(ctx, g)
-		c.Values, c.Truncation = int32Column(r.Comp), r.Truncation
+		c.Values = make([]float64, len(r.Comp))
+		for i, comp := range r.Comp {
+			if comp < 0 {
+				c.Values[i] = nan64
+				continue
+			}
+			c.Values[i] = float64(comp)
+		}
+		c.Truncation = r.Truncation
 	case MetricComponentSize:
 		r := ConnectedComponents(ctx, g)
-		c.Values, c.Truncation = int32Column(ComponentSizes(r.Comp)), r.Truncation
+		c.Values, c.Truncation = float64Column(ComponentSizes(r.Comp)), r.Truncation
 	case MetricDistance, MetricDistanceIn, MetricDistanceOut:
 		bo := opts.BFS
 		bo.Direction = bfsDirection(m)
@@ -294,15 +310,7 @@ func bfsDirection(m MetricE) engine.DirectionE {
 	return engine.DirectionBoth
 }
 
-func int32Column(src []int32) (out []float64) {
-	out = make([]float64, len(src))
-	for i, v := range src {
-		out[i] = float64(v)
-	}
-	return
-}
-
-func uint32Column(src []uint32) (out []float64) {
+func float64Column[T ~int32 | ~uint32](src []T) (out []float64) {
 	out = make([]float64, len(src))
 	for i, v := range src {
 		out[i] = float64(v)

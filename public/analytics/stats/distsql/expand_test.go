@@ -175,3 +175,37 @@ func TestExpandProperties(t *testing.T) {
 	)
 	nanopasstest.AssertProperties(t, ExpandDescriptiveStatistics, corpus)
 }
+
+func TestExpandMultiColumnAndCSTGuards(t *testing.T) {
+	// Multi-column with WITH CTE hoists WITH once.
+	got, err := expandDescriptiveStatistics("WITH c AS (SELECT 1 AS x, 2 AS y) SELECT descriptiveStatistics(x, y) FROM c", testGrid)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(got, "WITH c AS"))
+	_, err = nanopass.Parse(got)
+	require.NoError(t, err, got)
+
+	// Multi-column with FORMAT and trailing semicolon keeps both once at end.
+	got, err = expandDescriptiveStatistics("SELECT descriptiveStatistics(x, y) FROM t FORMAT JSON;", testGrid)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(got, "FORMAT JSON"))
+	require.Equal(t, 1, strings.Count(got, ";"))
+	require.True(t, strings.HasSuffix(got, "FORMAT JSON;"))
+	_, err = nanopass.Parse(got)
+	require.NoError(t, err, got)
+
+	// Valid column names containing CUBE/ROLLUP/GROUPING are accepted.
+	got, err = expandDescriptiveStatistics("SELECT descriptiveStatistics(x) FROM t GROUP BY cube_id, rollup_date, user_grouping", testGrid)
+	require.NoError(t, err)
+	_, err = nanopass.Parse(got)
+	require.NoError(t, err, got)
+
+	// Unsupported forms rejected cleanly.
+	for _, bad := range []string{
+		"SELECT DISTINCT descriptiveStatistics(x) FROM t",
+		"SELECT descriptiveStatistics(x) FROM t GROUP BY g WITH TOTALS",
+		"INSERT INTO dst SELECT descriptiveStatistics(x, y) FROM t",
+	} {
+		_, err = expandDescriptiveStatistics(bad, testGrid)
+		require.Error(t, err, bad)
+	}
+}

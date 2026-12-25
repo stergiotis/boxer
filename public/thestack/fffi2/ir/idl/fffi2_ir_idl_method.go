@@ -50,21 +50,14 @@ func (inst *MethodBuilder) Merge(mths ...ir.Method) *MethodBuilder {
 		}
 		for i, n := range mth.Spec.PlainArguments.Names {
 			inst.Arg(n, mth.Spec.PlainArguments.Types[i])
-			if i < len(mth.Spec.PlainArguments.ColorArgKinds) {
-				switch mth.Spec.PlainArguments.ColorArgKinds[i] {
-				case ir.ColorArgKindScalar:
-					inst.AsColor()
-				case ir.ColorArgKindSlice:
-					inst.AsColors()
-				}
+			if i < len(mth.Spec.PlainArguments.Annotations) && mth.Spec.PlainArguments.Annotations[i] != ir.ArgAnnotationNone {
+				inst.Annotate(mth.Spec.PlainArguments.Annotations[i])
 			}
 		}
 		for i, n := range mth.Spec.EvaluatedArguments.Names {
 			inst.EvaluatedArg(n, mth.Spec.EvaluatedArguments.AcceptedTypes[i])
-			if i < len(mth.Spec.EvaluatedArguments.ColorArgKinds) {
-				if mth.Spec.EvaluatedArguments.ColorArgKinds[i] == ir.ColorArgKindScalar {
-					inst.AsColor()
-				}
+			if i < len(mth.Spec.EvaluatedArguments.Annotations) && mth.Spec.EvaluatedArguments.Annotations[i] != ir.ArgAnnotationNone {
+				inst.Annotate(mth.Spec.EvaluatedArguments.Annotations[i])
 			}
 		}
 		inst.CodeClientRust(mth.CodeHolder.CodeClientRust)
@@ -88,14 +81,14 @@ func (inst *MethodBuilder) BeginMethod(name naming.StylableName) *MethodBuilder 
 		Spec: ir.MethodSpec{
 			Name: name,
 			PlainArguments: ir.PlainArgumentSpec{
-				Names:         make([]naming.StylableName, 0, 4),
-				Types:         make([]canonicaltypes.PrimitiveAstNodeI, 0, 4),
-				ColorArgKinds: make([]ir.ColorArgKindE, 0, 4),
+				Names:       make([]naming.StylableName, 0, 4),
+				Types:       make([]canonicaltypes.PrimitiveAstNodeI, 0, 4),
+				Annotations: make([]ir.ArgAnnotation, 0, 4),
 			},
 			EvaluatedArguments: ir.EvaluatedArgumentSpec{
 				Names:         make([]naming.StylableName, 0, 4),
 				AcceptedTypes: make([]ir.TypeI, 0, 4),
-				ColorArgKinds: make([]ir.ColorArgKindE, 0, 4),
+				Annotations:   make([]ir.ArgAnnotation, 0, 4),
 			},
 		},
 		CodeHolder: ir.CodeHolder{
@@ -107,81 +100,96 @@ func (inst *MethodBuilder) BeginMethod(name naming.StylableName) *MethodBuilder 
 	return inst
 }
 func (inst *MethodBuilder) Arg(name naming.StylableName, typ canonicaltypes.PrimitiveAstNodeI) *MethodBuilder {
+	inst.verifyState(MethodBuilderStateInMethod)
 	validateArgName(name)
 	if !typ.IsValid() {
 		log.Panic().Msg("supplied argument type is not a valid canonical type")
 	}
 	name = name.Convert(naming.DefaultNamingStyle)
-	if slices.Contains(inst.retr[len(inst.retr)-1].Spec.PlainArguments.Names, name) {
+	cur := &inst.retr[len(inst.retr)-1].Spec
+	if slices.Contains(cur.PlainArguments.Names, name) || slices.Contains(cur.EvaluatedArguments.Names, name) {
 		log.Panic().Stringer("name", name).Msg("an argument with this name is already registered")
 	}
-	inst.verifyState(MethodBuilderStateInMethod)
-	spec := &inst.retr[len(inst.retr)-1].Spec.PlainArguments
-	spec.Names = append(spec.Names, name)
-	spec.Types = append(spec.Types, typ)
-	spec.ColorArgKinds = append(spec.ColorArgKinds, ir.ColorArgKindNone)
+	cur.PlainArguments.Names = append(cur.PlainArguments.Names, name)
+	cur.PlainArguments.Types = append(cur.PlainArguments.Types, typ)
+	cur.PlainArguments.Annotations = append(cur.PlainArguments.Annotations, ir.ArgAnnotationNone)
 	inst.lastArgKindWasPlain = true
 	return inst
 }
 func (inst *MethodBuilder) EvaluatedArg(name naming.StylableName, typ ir.TypeI) *MethodBuilder {
+	inst.verifyState(MethodBuilderStateInMethod)
 	validateArgName(name)
 	name = name.Convert(naming.DefaultNamingStyle)
-	if slices.Contains(inst.retr[len(inst.retr)-1].Spec.EvaluatedArguments.Names, name) {
+	cur := &inst.retr[len(inst.retr)-1].Spec
+	if slices.Contains(cur.PlainArguments.Names, name) || slices.Contains(cur.EvaluatedArguments.Names, name) {
 		log.Panic().Stringer("name", name).Msg("an evaluated argument with this name is already registered")
 	}
-	inst.verifyState(MethodBuilderStateInMethod)
-	spec := &inst.retr[len(inst.retr)-1].Spec.EvaluatedArguments
-	spec.Names = append(spec.Names, name)
-	spec.AcceptedTypes = append(spec.AcceptedTypes, typ)
-	spec.ColorArgKinds = append(spec.ColorArgKinds, ir.ColorArgKindNone)
+	cur.EvaluatedArguments.Names = append(cur.EvaluatedArguments.Names, name)
+	cur.EvaluatedArguments.AcceptedTypes = append(cur.EvaluatedArguments.AcceptedTypes, typ)
+	cur.EvaluatedArguments.Annotations = append(cur.EvaluatedArguments.Annotations, ir.ArgAnnotationNone)
 	inst.lastArgKindWasPlain = false
 	return inst
 }
 
-// AsColor annotates the last-appended arg of the in-progress method as a
-// scalar color. See ArgumentsBuilder.AsColor for semantics.
-func (inst *MethodBuilder) AsColor() *MethodBuilder {
+// Annotate attaches a consumer-defined surface-type annotation to the
+// last-appended argument of the in-progress method.
+func (inst *MethodBuilder) Annotate(annotation ir.ArgAnnotation) *MethodBuilder {
 	inst.verifyState(MethodBuilderStateInMethod)
+	if annotation == ir.ArgAnnotationNone {
+		log.Panic().Msg("Annotate: empty annotation")
+	}
 	spec := &inst.retr[len(inst.retr)-1].Spec
 	if inst.lastArgKindWasPlain {
-		n := len(spec.PlainArguments.ColorArgKinds)
+		n := len(spec.PlainArguments.Annotations)
 		if n == 0 {
-			log.Panic().Msg("AsColor: no argument to annotate")
+			log.Panic().Msg("Annotate: no argument to annotate")
 		}
-		if spec.PlainArguments.ColorArgKinds[n-1] != ir.ColorArgKindNone {
-			log.Panic().Stringer("name", spec.PlainArguments.Names[n-1]).Msg("AsColor: argument is already color-annotated")
+		if spec.PlainArguments.Annotations[n-1] != ir.ArgAnnotationNone {
+			log.Panic().Stringer("name", spec.PlainArguments.Names[n-1]).Msg("Annotate: argument is already annotated")
 		}
-		spec.PlainArguments.ColorArgKinds[n-1] = ir.ColorArgKindScalar
+		spec.PlainArguments.Annotations[n-1] = annotation
 		return inst
 	}
-	n := len(spec.EvaluatedArguments.ColorArgKinds)
+	n := len(spec.EvaluatedArguments.Annotations)
 	if n == 0 {
-		log.Panic().Msg("AsColor: no argument to annotate")
+		log.Panic().Msg("Annotate: no argument to annotate")
 	}
-	if spec.EvaluatedArguments.ColorArgKinds[n-1] != ir.ColorArgKindNone {
-		log.Panic().Stringer("name", spec.EvaluatedArguments.Names[n-1]).Msg("AsColor: argument is already color-annotated")
+	if spec.EvaluatedArguments.Annotations[n-1] != ir.ArgAnnotationNone {
+		log.Panic().Stringer("name", spec.EvaluatedArguments.Names[n-1]).Msg("Annotate: argument is already annotated")
 	}
-	spec.EvaluatedArguments.ColorArgKinds[n-1] = ir.ColorArgKindScalar
+	spec.EvaluatedArguments.Annotations[n-1] = annotation
 	return inst
 }
 
-// AsColors annotates the last-appended arg of the in-progress method as a
-// bulk color (color.Colors). Valid only on Plain-transport slice args.
+// AsColor annotates the last-appended arg of the in-progress method with
+// "color". See ArgumentsBuilder.AsColor for semantics.
+func (inst *MethodBuilder) AsColor() *MethodBuilder {
+	inst.verifyState(MethodBuilderStateInMethod)
+	if inst.lastArgKindWasPlain {
+		spec := &inst.retr[len(inst.retr)-1].Spec.PlainArguments
+		n := len(spec.Types)
+		if n == 0 {
+			log.Panic().Msg("AsColor: no argument to annotate")
+		}
+		validatePlainColorScalar(spec.Types[n-1], spec.Names[n-1])
+	}
+	return inst.Annotate("color")
+}
+
+// AsColors annotates the last-appended arg of the in-progress method with
+// "colors". Valid only on Plain-transport slice args.
 func (inst *MethodBuilder) AsColors() *MethodBuilder {
 	inst.verifyState(MethodBuilderStateInMethod)
 	if !inst.lastArgKindWasPlain {
 		log.Panic().Msg("AsColors: applies only to Plain-transport arguments (SD9: retained is scalar-only)")
 	}
 	spec := &inst.retr[len(inst.retr)-1].Spec.PlainArguments
-	n := len(spec.ColorArgKinds)
+	n := len(spec.Types)
 	if n == 0 {
 		log.Panic().Msg("AsColors: no argument to annotate")
 	}
-	if spec.ColorArgKinds[n-1] != ir.ColorArgKindNone {
-		log.Panic().Stringer("name", spec.Names[n-1]).Msg("AsColors: argument is already color-annotated")
-	}
-	spec.ColorArgKinds[n-1] = ir.ColorArgKindSlice
-	return inst
+	validatePlainColorSlice(spec.Types[n-1], spec.Names[n-1])
+	return inst.Annotate("colors")
 }
 
 // Unexported marks the in-progress method so its server-side Go builder

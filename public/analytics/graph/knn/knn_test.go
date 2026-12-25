@@ -8,8 +8,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/stergiotis/boxer/public/analytics/graph/algo"
 	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 )
@@ -31,22 +31,22 @@ func oracleKNN(x []float32, d, n, k int, metric MetricE) (idx [][]int32, dist []
 			if norms[i] == 0 || norms[j] == 0 {
 				return 1
 			}
-			var dot float32
+			var dot float64
 			for c := range xi {
-				dot += xi[c] * xj[c]
+				dot += float64(xi[c]) * float64(xj[c])
 			}
-			v := 1 - dot/(float32(norms[i])*float32(norms[j]))
+			v := 1.0 - (dot/norms[i])/norms[j]
 			if v < 0 {
 				v = 0
 			}
-			return v
+			return float32(v)
 		}
-		var s float32
+		var s float64
 		for c := range xi {
-			t := xi[c] - xj[c]
+			t := float64(xi[c]) - float64(xj[c])
 			s += t * t
 		}
-		return float32(math.Sqrt(float64(s)))
+		return float32(math.Sqrt(s))
 	}
 	idx = make([][]int32, n)
 	dist = make([][]float32, n)
@@ -227,7 +227,7 @@ func TestBuildRowBudget(t *testing.T) {
 	r, err := Build(context.Background(), nil, x, d, ids, Options{K: 4, MaxRows: 10})
 	require.NoError(t, err)
 	require.True(t, r.Truncation.Truncated)
-	require.Equal(t, algo.LimitRows, r.Truncation.By)
+	require.Equal(t, limit.LimitRows, r.Truncation.By)
 	require.Equal(t, 10, r.Graph.NumVertices())
 	// Kept rows are a uniform stride with the first and last row present,
 	// and Rows maps each slot to its input row.

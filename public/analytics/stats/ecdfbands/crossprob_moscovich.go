@@ -1,6 +1,7 @@
 package ecdfbands
 
 import (
+	"context"
 	"math"
 	"slices"
 )
@@ -47,6 +48,10 @@ import (
 // reduction over the convolution sum; this keeps the dynamic range
 // manageable up to n on the order of 10⁵.
 func crossingProbabilityMoscovich(a, b []float64) (p float64, err error) {
+	return crossingProbabilityMoscovichCtx(context.Background(), a, b)
+}
+
+func crossingProbabilityMoscovichCtx(ctx context.Context, a, b []float64) (p float64, err error) {
 	n := len(a)
 	if n == 0 {
 		p = 1
@@ -57,41 +62,29 @@ func crossingProbabilityMoscovich(a, b []float64) (p float64, err error) {
 		return
 	}
 
-	// Memoise log(k!) up to k = n so the O(n²) logPoissonPMF calls and
-	// the final log(n!) below are table reads, not math.Lgamma calls.
+	// Memoise log(k!) up to k = n and bind a local slice header once so the
+	// O(n²) inner loop performs direct array reads without atomic loads.
 	ensureLogFactorials(n)
+	fact := *logFactTable.Load()
 
 	taus := buildBreakpoints(a, b)
-	// π carries log P(N(τ_k) = j AND band held). Index j ∈ [0, n].
-	// Use -Inf to mark structurally impossible states. (slices.Fill
-	// would be more idiomatic but isn't in the std slices package as
-	// of Go 1.24 — only added to x/exp/slices.)
+	// π carries log P(N(τ_k) = j AND band held) on the active window
+	// [prevLo, prevHi]; entries outside that window are never read.
 	logPi := make([]float64, n+1)
-	for i := range logPi {
-		logPi[i] = negInf
-	}
 	logPi[0] = 0 // P(N(0) = 0) = 1
 
-	// Previous bounds on the state range (for trimming at each step).
 	prevLo, prevHi := 0, 0
-
-	// Pre-allocated scratch buffers. `scratchPi` holds the new logPi
-	// values for one propagation step; `terms` is the running
-	// log-sum-exp accumulator for one (k, j) cell. Both are capped at
-	// n+1 — the maximum possible state range. Lifted out of the per-
-	// step loops to keep allocation count O(1) total instead of O(n²).
 	scratchPi := make([]float64, n+1)
 	terms := make([]float64, 0, n+1)
 
-	// idxA / idxB amortise the boundary counts across the τ-sweep:
-	// since a, b, and taus are all non-decreasing, the count of
-	// entries ≤ τ_{k-1} grows monotonically with k, so two pointers
-	// give O(n) total across the loop instead of O(n) per step.
 	idxA, idxB := 0, 0
 	for k := 1; k < len(taus); k++ {
+		if k&63 == 0 && ctx != nil {
+			if err = ctx.Err(); err != nil {
+				return 0, err
+			}
+		}
 		delta := taus[k] - taus[k-1]
-		// Bounds during (τ_{k-1}, τ_k]: based on which b's and a's
-		// satisfy ≤ τ_{k-1} (the right limit of the previous jump).
 		t := taus[k-1]
 		for idxA < n && a[idxA] <= t {
 			idxA++
@@ -102,13 +95,10 @@ func crossingProbabilityMoscovich(a, b []float64) (p float64, err error) {
 		loK := idxB
 		hiK := idxA
 		if hiK < loK {
-			// Infeasible bounds inside the interval — band is broken.
 			p = 0
 			return
 		}
 
-		// Trim previous state to the intersection of its valid range
-		// [prevLo, prevHi] and the new range [loK, hiK].
 		trimLo := max(prevLo, loK)
 		trimHi := min(prevHi, hiK)
 		if trimLo > trimHi {
@@ -116,38 +106,45 @@ func crossingProbabilityMoscovich(a, b []float64) (p float64, err error) {
 			return
 		}
 
-		// New state range is [loK, hiK]. Compute scratchPi[j] for
-		// each j in that range by summing previous states i ∈
-		// [trimLo, min(j, trimHi)]:
-		//
-		//   scratchPi[j] = logSumExp_i ( logPi[i] + logPoisson(j-i; Δ) )
-		for j := loK; j <= hiK; j++ {
-			iMax := min(j, trimHi)
-			if iMax < trimLo {
-				scratchPi[j] = negInf
-				continue
+		if delta == 0 {
+			for j := loK; j <= hiK; j++ {
+				if j >= trimLo && j <= trimHi {
+					scratchPi[j] = logPi[j]
+				} else {
+					scratchPi[j] = negInf
+				}
 			}
-			terms = terms[:0]
-			for i := trimLo; i <= iMax; i++ {
-				if logPi[i] == negInf {
+		} else {
+			logDelta := math.Log(delta)
+			for j := loK; j <= hiK; j++ {
+				iMax := min(j, trimHi)
+				if iMax < trimLo {
+					scratchPi[j] = negInf
 					continue
 				}
-				terms = append(terms, logPi[i]+logPoissonPMF(j-i, delta))
+				terms = terms[:0]
+				for i := trimLo; i <= iMax; i++ {
+					lp := logPi[i]
+					if lp == negInf {
+						continue
+					}
+					d := j - i
+					var pois float64
+					if d == 0 {
+						pois = -delta
+					} else {
+						pois = float64(d)*logDelta - delta - fact[d]
+					}
+					terms = append(terms, lp+pois)
+				}
+				scratchPi[j] = logSumExpSlice(terms)
 			}
-			scratchPi[j] = logSumExpSlice(terms)
 		}
-		// Copy scratchPi back into logPi, zeroing entries outside [loK, hiK].
-		for j := 0; j <= n; j++ {
-			if j < loK || j > hiK {
-				logPi[j] = negInf
-			} else {
-				logPi[j] = scratchPi[j]
-			}
-		}
+		// Swap buffers in O(1); only [loK, hiK] is live on the next step.
+		logPi, scratchPi = scratchPi, logPi
 		prevLo, prevHi = loK, hiK
 	}
 
-	// Final step: condition on N(1) = n.
 	if n < prevLo || n > prevHi {
 		p = 0
 		return
@@ -157,10 +154,8 @@ func crossingProbabilityMoscovich(a, b []float64) (p float64, err error) {
 		p = 0
 		return
 	}
-	// P_OS = π_m(n) / P(N(1) = n) = π_m(n) · e^1 · n!.
-	logP := logPiN + 1 + logFactorial(n)
+	logP := logPiN + 1 + fact[n]
 	if logP > 0 {
-		// Tiny over-by-one-ulp slipping past the rounding contract.
 		p = 1
 		return
 	}

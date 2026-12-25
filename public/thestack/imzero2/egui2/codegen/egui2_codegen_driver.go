@@ -3,7 +3,6 @@ package codegen
 import (
 	"bytes"
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,15 +15,63 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/observability/vcs"
-	"github.com/stergiotis/boxer/public/thestack/fffi2/compiletime"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/docgen"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/goserver"
 	"github.com/stergiotis/boxer/public/thestack/fffi2/compiletime/rustclient"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/ir"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition"
 	"github.com/stergiotis/boxer/public/unsafeperf"
 )
 
 var CodeGeneratorName = "TheStack (" + vcs.ModuleInfo() + ")"
+
+var egui2ValidateOptions = []ir.ValidateOption{
+	ir.RequireProceduralEffects(),
+	ir.WithReservedNodeNames("EndFrame"),
+}
+
+func egui2GoServerConfig() goserver.Config {
+	return goserver.Config{
+		ArgAdapters: map[ir.ArgAnnotation]goserver.ArgAdapter{
+			"color": {
+				GoType:  "color.Color",
+				Imports: []string{"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"},
+				PutPlain: func(builderVar, argVar string) string {
+					return "color.PutAsU32(" + builderVar + ", " + argVar + ")"
+				},
+				PutEval: func(builderVar, argVar string) string {
+					return "PutColorAsRetainedColor32(" + builderVar + ", " + argVar + ")"
+				},
+			},
+			"colors": {
+				GoType:  "color.Colors",
+				Imports: []string{"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"},
+				PutPlain: func(builderVar, argVar string) string {
+					return "color.PutColorsSlice(" + builderVar + ", " + argVar + ")"
+				},
+			},
+		},
+		ValidateOptions: egui2ValidateOptions,
+	}
+}
+
+func egui2RustClientConfig() rustclient.Config {
+	return rustclient.Config{
+		EnumPrelude:          "use crate::imzero2::fenums;\n",
+		FuncProcIdOffsetExpr: "fenums::FUNC_PROC_ID_OFFSET",
+		TransferRegisters: map[string]string{
+			"atoms":           "std::mem::take(&mut self.r0_atoms)\n",
+			"widget_text":     "std::mem::take(&mut self.r1_widget_text)\n",
+			"color32":         "self.r11_color32\n",
+			"code_view_job":   "std::mem::take(&mut self.r12_code_view_job)\n",
+			"styled_sections": "std::mem::take(&mut self.r24_styled_sections)\n",
+		},
+		InnerContextDecl:    "let u2 : &mut Option<&mut egui::Ui> = &mut None;",
+		EnablePuffinScopes:  true,
+		ReservedFuncProcIds: []string{"EndFrame"},
+		ValidateOptions:     egui2ValidateOptions,
+	}
+}
 
 func writeFileFormated(path string, code string) (err error) {
 	var formatted []byte
@@ -49,7 +96,6 @@ func GenerateGoFiles(packageName string, basePath string) (err error) {
 	if err = definition.CheckEffects(defs); err != nil {
 		return
 	}
-	tracker := compiletime.NewStateAndErrTracker[goserver.GeneratorStateE](goserver.GenerateStateInitial, "")
 	buf1 := bytes.NewBuffer(nil)
 	buf2 := bytes.NewBuffer(nil)
 	buf3 := bytes.NewBuffer(nil)
@@ -73,7 +119,7 @@ func GenerateGoFiles(packageName string, basePath string) (err error) {
 		TypeWriter:    buf4,
 		FetcherWriter: buf5,
 	}
-	err = goserver.GenerateCode(wh, defs, tracker)
+	err = goserver.GenerateCode(wh, defs, egui2GoServerConfig())
 	if err != nil {
 		return
 	}
@@ -202,7 +248,6 @@ func rustfmtFile(available bool, path string) {
 }
 
 func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
-	tracker := compiletime.NewStateAndErrTracker[rustclient.GeneratorStateE](rustclient.GenerateStateInitial, "")
 	dispatchBuf := bytes.NewBuffer(nil)
 	enumBuf := bytes.NewBuffer(nil)
 	for _, w := range []*bytes.Buffer{dispatchBuf, enumBuf} {
@@ -212,11 +257,8 @@ func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
 		}
 	}
 	wh := rustclient.WriterHolder{
-		MethodWriter:   io.Discard,
-		FactoryWriter:  io.Discard,
 		DispatchWriter: dispatchBuf,
 		EnumWriter:     enumBuf,
-		TypeWriter:     io.Discard,
 	}
 
 	defs := definition.Definitions()
@@ -224,7 +266,7 @@ func GenerateRustFiles(ctx context.Context, basePath string) (err error) {
 	if err != nil {
 		return
 	}
-	err = rustclient.GenerateCode(wh, defs, tracker)
+	err = rustclient.GenerateCode(wh, defs, egui2RustClientConfig())
 	if err != nil {
 		return
 	}
@@ -264,9 +306,8 @@ func GenerateDocFile(outputPath string) (err error) {
 	if err = definition.CheckEffects(defs); err != nil {
 		return
 	}
-	tracker := compiletime.NewStateAndErrTracker[docgen.GeneratorStateE](docgen.GenerateStateInitial, "")
 	buf := bytes.NewBuffer(nil)
-	err = docgen.GenerateDoc(buf, defs, tracker)
+	err = docgen.GenerateDoc(buf, defs)
 	if err != nil {
 		return
 	}

@@ -232,3 +232,63 @@ func TestBJCriticalValueOfOne(t *testing.T) {
 		assert.InDelta(t, math.Log(2/alpha), c, 1e-9, "α=%v", alpha)
 	}
 }
+
+// TestInversionExtremeAlpha verifies adaptive bracketing across small n and
+// extreme α levels (1e-12, 0.95).
+func TestInversionExtremeAlpha(t *testing.T) {
+	for _, method := range []BandMethodE{BandMethodDKW, BandMethodBerkJones} {
+		for _, n := range []int{1, 2, 3, 4, 5} {
+			for _, alpha := range []float64{1e-12, 0.05, 0.95} {
+				_, lo, hi, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmMoscovich)
+				require.NoError(t, err, "method=%s n=%d α=%v", method, n, alpha)
+				p, err := CrossingProbability(lo, hi, CrossingAlgorithmMoscovich)
+				require.NoError(t, err)
+				assert.InDelta(t, 1-alpha, p, 1e-6, "method=%s n=%d α=%v", method, n, alpha)
+			}
+		}
+	}
+	for _, method := range []BandMethodE{BandMethodHigherCriticism, BandMethodEqualPrecision} {
+		_, _, _, err := criticalValueAndBands(1, 0.05, method, CrossingAlgorithmMoscovich)
+		assert.Error(t, err, "%s should fail at n=1", method)
+		for _, n := range []int{2, 3, 5} {
+			for _, alpha := range []float64{1e-6, 0.05, 0.95} {
+				_, lo, hi, err := criticalValueAndBands(n, alpha, method, CrossingAlgorithmMoscovich)
+				require.NoError(t, err, "%s n=%d α=%v", method, n, alpha)
+				p, err := CrossingProbability(lo, hi, CrossingAlgorithmMoscovich)
+				require.NoError(t, err)
+				assert.InDelta(t, 1-alpha, p, 1e-6, "%s n=%d α=%v", method, n, alpha)
+			}
+		}
+	}
+}
+
+// TestQuantizeAlphaTinyNoCollision ensures tiny Bonferroni-scale alphas
+// do not collapse to 0 and collide in the cache.
+func TestQuantizeAlphaTinyNoCollision(t *testing.T) {
+	assert.NotEqual(t, quantizeAlpha(1e-12), quantizeAlpha(2e-12))
+	assert.NotEqual(t, quantizeAlpha(1e-12), quantizeAlpha(1e-15))
+	c1, _, _, err := criticalValueAndBands(10, 1e-12, BandMethodDKW, CrossingAlgorithmMoscovich)
+	require.NoError(t, err)
+	c2, _, _, err := criticalValueAndBands(10, 1e-15, BandMethodDKW, CrossingAlgorithmMoscovich)
+	require.NoError(t, err)
+	assert.Greater(t, c2, c1)
+}
+
+// TestLogMathEdgeCases checks NaN/+Inf propagation and binomKL precision near p ≈ q.
+func TestLogMathEdgeCases(t *testing.T) {
+	assert.True(t, math.IsNaN(logSumExpSlice([]float64{math.NaN()})))
+	assert.True(t, math.IsNaN(logSumExpSlice([]float64{1.0, math.NaN()})))
+	assert.True(t, math.IsInf(logSumExpSlice([]float64{1.0, math.Inf(1)}), 1))
+	assert.True(t, math.IsNaN(logSumExpSlice([]float64{math.Inf(1), math.NaN()})))
+	assert.True(t, math.IsInf(logSumExpPair(math.Inf(1), math.Inf(1)), 1))
+	assert.True(t, math.IsNaN(logSumExpPair(math.NaN(), 0)))
+	assert.True(t, math.IsInf(logPoissonPMF(5, math.Inf(1)), -1))
+
+	// binomKL near p ≈ q must stay non-negative and match (p-q)^2 / (2*q*(1-q)).
+	p := 0.5
+	q := 0.5 + 1e-10
+	got := binomKL(p, q)
+	want := (p - q) * (p - q) / (2 * q * (1 - q))
+	assert.GreaterOrEqual(t, got, 0.0)
+	assert.InDelta(t, want, got, want*1e-6)
+}

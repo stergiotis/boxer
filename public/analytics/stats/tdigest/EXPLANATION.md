@@ -83,19 +83,21 @@ sort dominates and runs once every `5·δ` pushes.
 
 ### Quantile and CDF interpolation
 
-`Quantile(q)` walks centroids until it finds the one straddling the
-target rank `q·W`, then linearly interpolates between centroid
-*centers* — anchor points at rank `Σ_{j<i} w_j + w_i/2`. The two end
-anchors are `(rank=0, value=min)` and `(rank=W, value=max)`, which
-preserves the exact extrema in the tails.
+`compress` maintains a cached cumulative-weight prefix slice (`cumWeights`)
+alongside `means` and `weights`. `Quantile(q)` binary-searches `cumWeights`
+in `O(log C)` to locate the centroid straddling target rank `q·W`, then
+linearly interpolates between centroid *centers* — anchor points at rank
+`Σ_{j<i} w_j + w_i/2`. The two end anchors are `(rank=0, value=min)` and
+`(rank=W, value=max)`, preserving the exact extrema in the tails.
 
-`CDF(x)` is the dual: binary-walk the centroid array by mean, then
-linearly interpolate the rank, giving `q = rank / W`.
+`CDF(x)` is the dual: it binary-searches `means` in `O(log C)` (taking the
+upper bound of any equal-mean plateau so `CDF` is right-continuous,
+matching `P(X ≤ x)`) and linearly interpolates rank via `cumWeights`.
 
-The two operations are inverses up to FP precision:
-`Quantile(CDF(x)) ≈ x`.
+The two operations are inverses on strictly increasing regions up to FP
+precision: `Quantile(CDF(x)) ≈ x`.
 
-### Merge across digests
+### Persistence and merge across digests
 
 Two digests over disjoint streams can be combined without revisiting
 the raw observations: the centroids of `other` are staged through
@@ -103,6 +105,11 @@ the raw observations: the centroids of `other` are staged through
 across the union. The exact `min`, `max`, and observation count are
 propagated explicitly so the merge result remains accurate at the
 tails and reports a true `n`.
+
+`MarshalJSON` / `UnmarshalJSON` persist the compressed state using
+`encoding/json/v2` and reject corrupt payloads (mismatched slice lengths,
+non-finite or non-positive weights, unsorted means, or count/weight
+inconsistencies) with `ErrInvalidState`.
 
 ## Invariants
 

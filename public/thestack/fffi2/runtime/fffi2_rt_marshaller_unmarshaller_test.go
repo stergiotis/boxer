@@ -30,7 +30,7 @@ func TestRoundtrip_Uint8(t *testing.T) {
 		m.WriteUint8(v)
 	}
 	for _, want := range cases {
-		got := u.ReadUInt8()
+		got := u.ReadUint8()
 		require.EqualValues(t, want, got)
 	}
 }
@@ -50,7 +50,7 @@ func TestRoundtrip_Uint16(t *testing.T) {
 		m.WriteUint16(v)
 	}
 	for _, want := range cases {
-		got := u.ReadUInt16()
+		got := u.ReadUint16()
 		require.EqualValues(t, want, got)
 	}
 }
@@ -62,7 +62,7 @@ func TestRoundtrip_Uint32(t *testing.T) {
 		m.WriteUint32(v)
 	}
 	for _, want := range cases {
-		got := u.ReadUInt32()
+		got := u.ReadUint32()
 		require.EqualValues(t, want, got)
 	}
 }
@@ -74,7 +74,7 @@ func TestRoundtrip_Uint64(t *testing.T) {
 		m.WriteUint64(v)
 	}
 	for _, want := range cases {
-		got := u.ReadUInt64()
+		got := u.ReadUint64()
 		require.EqualValues(t, want, got)
 	}
 }
@@ -255,7 +255,7 @@ func TestRoundtrip_BigEndian(t *testing.T) {
 	m.WriteUint32(0xDEADBEEF)
 	m.WriteInt64(math.MinInt64)
 	m.WriteString("big endian test")
-	require.EqualValues(t, 0xDEADBEEF, u.ReadUInt32())
+	require.EqualValues(t, 0xDEADBEEF, u.ReadUint32())
 	require.EqualValues(t, math.MinInt64, u.ReadInt64())
 	require.Equal(t, "big endian test", u.ReadString())
 }

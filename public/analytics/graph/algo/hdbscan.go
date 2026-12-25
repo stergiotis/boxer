@@ -2,11 +2,12 @@ package algo
 
 import (
 	"context"
-	"github.com/stergiotis/boxer/public/analytics/graph/engine"
 	"math"
 	"sort"
 
 	"github.com/stergiotis/boxer/public/analytics/graph/csr"
+	"github.com/stergiotis/boxer/public/analytics/graph/engine"
+	"github.com/stergiotis/boxer/public/analytics/limit"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -45,7 +46,7 @@ type HDBSCANResult struct {
 	// mutual reachability, ascending: one per merge, n minus the number of
 	// components in all.
 	Heights    []float32
-	Truncation Truncation
+	Truncation limit.Truncation
 }
 
 // HDBSCAN clusters the vertices of a distance-weighted undirected graph
@@ -69,9 +70,17 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		err = eb.Build().Errorf("hdbscan: the graph must be undirected")
 		return
 	}
-	if core != nil && len(core) != n {
-		err = eb.Build().Int("core", len(core)).Int("vertices", n).Errorf("hdbscan: one core distance per slot required")
-		return
+	if core != nil {
+		if len(core) != n {
+			err = eb.Build().Int("core", len(core)).Int("vertices", n).Errorf("hdbscan: one core distance per slot required")
+			return
+		}
+		for i, c := range core {
+			if c < 0 || math.IsNaN(float64(c)) || math.IsInf(float64(c), 0) {
+				err = eb.Build().Int("slot", i).Float32("core", c).Errorf("hdbscan: core distances must be finite and non-negative")
+				return
+			}
+		}
 	}
 	r.Label = make([]int32, n)
 	r.Probability = make([]float32, n)
@@ -99,6 +108,10 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 				continue // its mirror is taken from d's row
 			}
 			w := ws[a-offs[s]]
+			if w < 0 || math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) {
+				err = eb.Build().Int("src", s).Int32("dst", d).Float32("weight", w).Errorf("hdbscan: edge distances must be finite and non-negative")
+				return
+			}
 			if core != nil {
 				w = max(w, core[s], core[d])
 			}
@@ -118,7 +131,7 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		return hi1 < hi2
 	})
 	if engine.ContextDone(ctx) {
-		r.Truncation = truncatedBy(LimitContext)
+		r.Truncation = truncatedBy(limit.LimitContext)
 		return
 	}
 
@@ -143,7 +156,11 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		}
 		return v
 	}
-	for _, e := range edges {
+	for idx, e := range edges {
+		if idx&0xFFF == 0 && engine.ContextDone(ctx) {
+			r.Truncation = truncatedBy(limit.LimitContext)
+			return
+		}
 		a, b := find(e.s), find(e.d)
 		if a == b {
 			continue
@@ -174,19 +191,21 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		}
 	}
 
-	// λ = 1/distance; a zero distance takes a finite λ above every other so
-	// coincident points merge first without an infinite stability.
-	var minPos float32 = math.MaxFloat32
+	// λ = 1/distance in float64 so subnormal float32 distances never overflow
+	// to +Inf and stability differences avoid float32 cancellation. A zero
+	// distance takes a finite λ above every other so coincident points merge
+	// first without an infinite stability.
+	minPos := math.MaxFloat64
 	for _, h := range height {
-		if h > 0 && h < minPos {
-			minPos = h
+		if h > 0 && float64(h) < minPos {
+			minPos = float64(h)
 		}
 	}
-	lambdaOf := func(h float32) float32 {
+	lambdaOf := func(h float32) float64 {
 		if h > 0 {
-			return 1 / h
+			return 1 / float64(h)
 		}
-		if minPos == math.MaxFloat32 {
+		if minPos == math.MaxFloat64 {
 			return 1
 		}
 		return 2 / minPos
@@ -199,10 +218,10 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 	m := int32(opts.MinClusterSize)
 	const root = 0
 	cParent := []int32{-1}
-	cBirth := []float32{0}
+	cBirth := []float64{0}
 	cSize := []int32{int32(n)}
 	pointCluster := make([]int32, n)
-	pointLambda := make([]float32, n)
+	pointLambda := make([]float64, n)
 	fill(pointCluster, root)
 	type item struct {
 		node    int32
@@ -210,7 +229,7 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 	}
 	var stack []item
 	var leafStack []int32
-	fallOut := func(sub int32, cluster int32, lam float32) {
+	fallOut := func(sub int32, cluster int32, lam float64) {
 		leafStack = append(leafStack[:0], sub)
 		for len(leafStack) > 0 {
 			v := leafStack[len(leafStack)-1]
@@ -224,21 +243,28 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 			leafStack = append(leafStack, left[t], right[t])
 		}
 	}
-	newCluster := func(par int32, lam float32, sz int32) int32 {
+	newCluster := func(par int32, lam float64, sz int32) int32 {
 		id := int32(len(cParent))
 		cParent = append(cParent, par)
 		cBirth = append(cBirth, lam)
 		cSize = append(cSize, sz)
 		return id
 	}
-	// The virtual root holds the forest and is never a cluster; the cluster
-	// of a connected graph's single tree is the reference's root, excluded
-	// unless AllowSingleCluster.
+	// The virtual root holds the forest and is never a cluster; when only one
+	// connected component meets MinClusterSize (even alongside isolated noise
+	// vertices below MinClusterSize), its root is the reference's single-root
+	// cluster, excluded unless AllowSingleCluster.
+	qualifyingRoots := 0
+	for _, rt := range roots {
+		if size[rt] >= m {
+			qualifyingRoots++
+		}
+	}
 	excluded := int32(root)
 	for _, rt := range roots {
 		if size[rt] >= m {
 			c := newCluster(root, 0, size[rt])
-			if len(roots) == 1 {
+			if qualifyingRoots == 1 {
 				excluded = c
 			}
 			if int(rt) < n {
@@ -285,7 +311,7 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 	// with the split's λ; a point whose subtree never split (a cluster that
 	// is a single leaf) has λ = 0 — it is the cluster's whole mass.
 	if engine.ContextDone(ctx) {
-		r.Truncation = truncatedBy(LimitContext)
+		r.Truncation = truncatedBy(limit.LimitContext)
 		return
 	}
 
@@ -295,11 +321,11 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 	stab := make([]float64, nc)
 	for i := range n {
 		c := pointCluster[i]
-		stab[c] += float64(pointLambda[i] - cBirth[c])
+		stab[c] += pointLambda[i] - cBirth[c]
 	}
 	for c := 1; c < nc; c++ {
 		p := cParent[c]
-		stab[p] += float64(cSize[c]) * float64(cBirth[c]-cBirth[p])
+		stab[p] += float64(cSize[c]) * (cBirth[c] - cBirth[p])
 	}
 
 	// Excess of mass, children before parents. Ids increase top-down, so a
@@ -348,12 +374,25 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 			r.NumClusters++
 		}
 	}
-	maxLambda := make([]float32, r.NumClusters)
+	// Membership probability (Campello et al. 2013): each selected cluster's
+	// max λ is the largest λ among its own condensed-tree rows (direct fall-out
+	// points and direct child-cluster splits). Points inside unselected child
+	// sub-clusters clamp to 1.0 rather than inflating the parent's denominator.
+	maxLambda := make([]float64, r.NumClusters)
+	for c := 1; c < nc; c++ {
+		if p := cParent[c]; p >= 0 {
+			if lb := labelOf[p]; lb >= 0 {
+				maxLambda[lb] = max(maxLambda[lb], cBirth[c])
+			}
+		}
+	}
 	for i := range n {
+		if lb := labelOf[pointCluster[i]]; lb >= 0 {
+			maxLambda[lb] = max(maxLambda[lb], pointLambda[i])
+		}
 		for c := pointCluster[i]; c >= 0; c = cParent[c] {
 			if lb := labelOf[c]; lb >= 0 {
 				r.Label[i] = lb
-				maxLambda[lb] = max(maxLambda[lb], pointLambda[i])
 				break
 			}
 		}
@@ -363,7 +402,7 @@ func HDBSCAN(ctx context.Context, g *csr.Graph, core []float32, opts HDBSCANOpti
 		if lb < 0 || maxLambda[lb] <= 0 {
 			continue
 		}
-		r.Probability[i] = pointLambda[i] / maxLambda[lb]
+		r.Probability[i] = float32(min(pointLambda[i]/maxLambda[lb], 1.0))
 	}
 	return
 }

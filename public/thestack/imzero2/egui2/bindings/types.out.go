@@ -2,29 +2,26 @@
 
 package bindings
 
-import "github.com/stergiotis/boxer/public/thestack/fffi2/typed"
-
-import "github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+import (
+	"github.com/stergiotis/boxer/public/thestack/fffi2/runtime"
+	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
+)
 
 type AccessibleListFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type AccessibleListMethodIdE uint32
 
 type AccessibleListItemFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type AccessibleListItemMethodIdE uint32
 
 type AccessibleRegionFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type AccessibleRegionMethodIdE uint32
 
 type AllocateUiAtRectFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type AllocateUiAtRectMethodIdE uint32
 
 type AtomsFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -88,14 +85,12 @@ type ConsoleReleaseFluid struct {
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type ConsoleReleaseMethodIdE uint32
 
 type ContextMenuFluid struct {
 	r              *typed.RetainedFffiBuilder
 	deferredMenu   *runtime.DeferredBlockScope
 	deferredTarget *runtime.DeferredBlockScope
 }
-type ContextMenuMethodIdE uint32
 
 type DatePickerButtonFluid struct {
 	r     *typed.RetainedFffiBuilder
@@ -117,7 +112,6 @@ type DockAreaRawFluid struct {
 	idGen           WidgetIdCreatorI
 	deferredTabBody *runtime.DeferredBlockScope
 }
-type DockAreaRawMethodIdE uint32
 
 type DragValueF64Fluid struct {
 	r     *typed.RetainedFffiBuilder
@@ -143,7 +137,6 @@ type DragValueU64MethodIdE uint32
 type EnabledUiFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type EnabledUiMethodIdE uint32
 
 type EndETableFluid struct {
 	r               *typed.RetainedFffiBuilder
@@ -163,12 +156,10 @@ type EtColumnMethodIdE uint32
 type EtHeaderTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type EtHeaderTextMethodIdE uint32
 
 type EtRowHeightFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type EtRowHeightMethodIdE uint32
 
 type FrameFluid struct {
 	r     *typed.RetainedFffiBuilder
@@ -187,44 +178,36 @@ type GridMethodIdE uint32
 type GroupFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type GroupMethodIdE uint32
 
 type HorizontalFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type HorizontalMethodIdE uint32
 
 type HorizontalCenteredFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type HorizontalCenteredMethodIdE uint32
 
 type HorizontalLeftToRightFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type HorizontalLeftToRightMethodIdE uint32
 
 type HorizontalTopFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type HorizontalTopMethodIdE uint32
 
 type HorizontalWrappedFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type HorizontalWrappedMethodIdE uint32
 
 type HoverTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type HoverTextMethodIdE uint32
 
 type HoverUiFluid struct {
 	r              *typed.RetainedFffiBuilder
 	deferredTip    *runtime.DeferredBlockScope
 	deferredTarget *runtime.DeferredBlockScope
 }
-type HoverUiMethodIdE uint32
 
 type HyperlinkFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -241,21 +224,18 @@ type ImageFluid struct {
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type ImageMethodIdE uint32
 
 type ImageReleaseFluid struct {
 	r     *typed.RetainedFffiBuilder
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type ImageReleaseMethodIdE uint32
 
 type IndentFluid struct {
 	r     *typed.RetainedFffiBuilder
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type IndentMethodIdE uint32
 
 type LabelFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -277,24 +257,20 @@ type LabelAtomsLinkedMethodIdE uint32
 type LabelWidgetTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type LabelWidgetTextMethodIdE uint32
 
 type MenuBarFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type MenuBarMethodIdE uint32
 
 type MenuButtonFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type MenuButtonMethodIdE uint32
 
 type ModalFluid struct {
 	r     *typed.RetainedFffiBuilder
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type ModalMethodIdE uint32
 
 type NewTableFluid struct {
 	r               *typed.RetainedFffiBuilder
@@ -313,12 +289,10 @@ type NewTableColumnMethodIdE uint32
 type NewTableRowHeightFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type NewTableRowHeightMethodIdE uint32
 
 type PaintArrowFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintArrowMethodIdE uint32
 
 type PaintCanvasFluid struct {
 	r     *typed.RetainedFffiBuilder
@@ -330,42 +304,34 @@ type PaintCanvasMethodIdE uint32
 type PaintCircleFilledFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintCircleFilledMethodIdE uint32
 
 type PaintCircleStrokeFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintCircleStrokeMethodIdE uint32
 
 type PaintClipPopFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintClipPopMethodIdE uint32
 
 type PaintClipPushFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintClipPushMethodIdE uint32
 
 type PaintCubicBezierFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintCubicBezierMethodIdE uint32
 
 type PaintDashedLineFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintDashedLineMethodIdE uint32
 
 type PaintEllipseFilledFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintEllipseFilledMethodIdE uint32
 
 type PaintEllipseStrokeFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintEllipseStrokeMethodIdE uint32
 
 type PaintHitCircleFluid struct {
 	r           *typed.RetainedFffiBuilder
@@ -399,7 +365,6 @@ type PaintImageMethodIdE uint32
 type PaintLineFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintLineMethodIdE uint32
 
 type PaintMarkersFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -414,22 +379,18 @@ type PaintPolygonFilledMethodIdE uint32
 type PaintPolylineFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintPolylineMethodIdE uint32
 
 type PaintRectFilledFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintRectFilledMethodIdE uint32
 
 type PaintRectStrokeFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintRectStrokeMethodIdE uint32
 
 type PaintRectsFilledFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PaintRectsFilledMethodIdE uint32
 
 type PaintSegmentsFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -441,7 +402,6 @@ type PaintSenseRegionFluid struct {
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type PaintSenseRegionMethodIdE uint32
 
 type PaintTextFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -470,12 +430,10 @@ type PanelBottomInsideMethodIdE uint32
 type PanelCentralFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PanelCentralMethodIdE uint32
 
 type PanelCentralInsideFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type PanelCentralInsideMethodIdE uint32
 
 type PanelLeftFluid struct {
 	r     *typed.RetainedFffiBuilder
@@ -529,19 +487,16 @@ type PushIdFluid struct {
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type PushIdMethodIdE uint32
 
 type RadioButtonFluid struct {
 	r     *typed.RetainedFffiBuilder
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type RadioButtonMethodIdE uint32
 
 type ScopeFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type ScopeMethodIdE uint32
 
 type ScrollAreaFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -560,14 +515,12 @@ type ScrollingTextureReleaseFluid struct {
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type ScrollingTextureReleaseMethodIdE uint32
 
 type SelectableLabelFluid struct {
 	r     *typed.RetainedFffiBuilder
 	id    uint64
 	idGen WidgetIdCreatorI
 }
-type SelectableLabelMethodIdE uint32
 
 type SeparatorFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -615,12 +568,10 @@ type TableMethodIdE uint32
 type TableCellRichTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type TableCellRichTextMethodIdE uint32
 
 type TableCellTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type TableCellTextMethodIdE uint32
 
 type TableColumnFluid struct {
 	r *typed.RetainedFffiBuilder
@@ -630,7 +581,6 @@ type TableColumnMethodIdE uint32
 type TableHeaderTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type TableHeaderTextMethodIdE uint32
 
 type TextEditFluid struct {
 	r     *typed.RetainedFffiBuilder
@@ -661,17 +611,14 @@ type UiWithLayoutMethodIdE uint32
 type VerticalFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type VerticalMethodIdE uint32
 
 type VerticalCenteredFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type VerticalCenteredMethodIdE uint32
 
 type VerticalCenteredJustifiedFluid struct {
 	r *typed.RetainedFffiBuilder
 }
-type VerticalCenteredJustifiedMethodIdE uint32
 
 type WidgetTextFluid struct {
 	r *typed.RetainedFffiBuilder

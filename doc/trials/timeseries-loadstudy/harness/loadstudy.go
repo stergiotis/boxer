@@ -19,9 +19,7 @@ import (
 )
 
 // Client is a minimal ClickHouse HTTP query surface — enough to pull a series
-// out of the system logs and no more. The heavier clients in
-// [github.com/stergiotis/boxer/public/db/clickhouse] carry a dependency chain
-// this package has no use for.
+// out of the system logs and no more.
 type Client struct {
 	Endpoint string
 	User     string
@@ -50,6 +48,14 @@ func NewClientFromEnv() (inst *Client) {
 
 // QueryTSV runs sql and returns the TSV body, one row per line.
 func (inst *Client) QueryTSV(ctx context.Context, sql string) (rows []string, err error) {
+	if inst == nil {
+		err = eb.Build().Errorf("nil clickhouse client")
+		return
+	}
+	httpClient := inst.HTTP
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
 	sql, err = fairlead.Lead(ctx, fairlead.ExitServer, "loadstudy.query", sql)
 	if err != nil {
 		return
@@ -66,7 +72,7 @@ func (inst *Client) QueryTSV(ctx context.Context, sql string) (rows []string, er
 		req.Header.Set("X-ClickHouse-Key", inst.Password)
 	}
 
-	resp, err := inst.HTTP.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		err = eb.Build().Str("endpoint", env.RedactURL(inst.Endpoint)).Errorf("query: %w", err)
 		return
@@ -110,14 +116,9 @@ type Channel struct {
 	// it, across devices, before binning. Exactly one is set.
 	Metric string
 	Prefix string
-	// MaxPlausible discards samples at or above it, zero meaning no bound.
-	//
-	// ClickHouse derives the per-device byte counters as deltas, and a delta
-	// underflows when an interface disappears — this host produced a
-	// NetworkReceiveBytes reading of 2^64 minus a hundred thousand. Such a value
-	// is not a large measurement, it is a wrapped one, and a detector handed it
-	// will report the wrap as the most anomalous event in the series. The bound
-	// belongs far above any real hardware and far below the wrap.
+	// MaxPlausible discards raw samples at or above it (applied in SQL before
+	// device summation and bin averaging, and checked again on read), zero
+	// meaning no bound.
 	MaxPlausible float64
 }
 
@@ -140,6 +141,27 @@ var DefaultChannels = []Channel{
 	{Name: "net_rx", Prefix: "NetworkReceiveBytes_", MaxPlausible: bytesPerSecondCeiling},
 }
 
+func validateChannels(channels []Channel) error {
+	seen := make(map[string]struct{}, len(channels))
+	for i, c := range channels {
+		if c.Name == "" {
+			return eb.Build().Int("index", i).Errorf("channel name must not be empty")
+		}
+		if _, dup := seen[c.Name]; dup {
+			return eb.Build().Int("index", i).Str("name", c.Name).Errorf("duplicate channel name")
+		}
+		seen[c.Name] = struct{}{}
+		if (c.Metric == "") == (c.Prefix == "") {
+			return eb.Build().Int("index", i).Str("name", c.Name).Errorf("channel must set exactly one of Metric or Prefix")
+		}
+		if math.IsNaN(c.MaxPlausible) || math.IsInf(c.MaxPlausible, 0) || c.MaxPlausible < 0 {
+			return eb.Build().Int("index", i).Str("name", c.Name).Float64("maxPlausible", c.MaxPlausible).
+				Errorf("channel MaxPlausible must be finite and non-negative")
+		}
+	}
+	return nil
+}
+
 // Spec parameterizes an extraction.
 type Spec struct {
 	// From and To bound the study window. To of zero means now.
@@ -159,10 +181,6 @@ type Spec struct {
 var DefaultEventKinds = []string{"app-lifecycle", "runtime-run", "started", "stopped"}
 
 // factsTimestampColumn is the leeway-generated timestamp column of boxer.facts.
-//
-// The name is an encoded column descriptor, not something a human chose, and it
-// moves if the schema is regenerated. Hard-coding it is acceptable for a study
-// and would not be for a product path.
 const factsTimestampColumn = "`ts:ts:z64:47::0:`"
 
 // factsTable is the relation events are read from: the facts read table
@@ -191,33 +209,24 @@ type Series struct {
 	Names  []string
 	Values [][]float64
 
-	// EventRate counts events per bin — a channel in its own right, and the one
-	// place the cause side of the correlation is visible.
+	// EventRate counts events per bin.
 	EventRate []float64
 
 	// EventBins marks bins that contained at least one event.
 	EventBins []bool
 
-	// Gaps counts grid bins no sample landed in, worst channel. They are
-	// forward-filled, so a large count means the series is partly fabricated and
-	// the study should say so rather than quietly average over it.
+	// Gaps counts grid bins no sample landed in, worst channel.
 	Gaps int32
 
-	// ChannelGaps is the same count per channel, aligned with Names. Metric
-	// families are not sampled on a common schedule, so a grid that is gap-free
-	// for CPU can still be sparse for block IO.
+	// ChannelGaps is the same count per channel, aligned with Names.
 	ChannelGaps []int32
 
-	// Rejected counts samples dropped by a channel's plausibility bound.
+	// Rejected counts bin averages dropped by a channel's plausibility bound.
 	Rejected int32
 }
 
 // Span is a stretch of the metric grid with no missing bin, together with how
 // many events fell inside it.
-//
-// Studying spans rather than a fixed window is not tidiness. This host records
-// intermittently, so a fixed window is mostly forward-filled — invented — and a
-// detector run over invented data reports on the invention.
 type Span struct {
 	From   time.Time
 	To     time.Time
@@ -247,22 +256,26 @@ func FindSpans(ctx context.Context, client *Client, lookback time.Duration, step
 	}
 
 	stepDur := time.Duration(step) * time.Second
-	for _, row := range rows {
+	for lineIdx, row := range rows {
 		fields := strings.Split(row, "\t")
 		if len(fields) != 3 {
-			continue
+			err = eb.Build().Int("row", lineIdx).Int("fields", len(fields)).Errorf("malformed span TSV row")
+			return
 		}
 		start, parseErr := time.ParseInLocation("2006-01-02 15:04:05", fields[0], time.UTC)
 		if parseErr != nil {
-			continue
+			err = eb.Build().Int("row", lineIdx).Str("start", fields[0]).Errorf("parse span start: %w", parseErr)
+			return
 		}
 		last, parseErr := time.ParseInLocation("2006-01-02 15:04:05", fields[1], time.UTC)
 		if parseErr != nil {
-			continue
+			err = eb.Build().Int("row", lineIdx).Str("end", fields[1]).Errorf("parse span end: %w", parseErr)
+			return
 		}
 		bins, convErr := strconv.ParseInt(fields[2], 10, 32)
 		if convErr != nil {
-			continue
+			err = eb.Build().Int("row", lineIdx).Str("bins", fields[2]).Errorf("parse span bin count: %w", convErr)
+			return
 		}
 		// The span ends one step past its last covered bin.
 		end := last.Add(stepDur)
@@ -283,18 +296,6 @@ func FindSpans(ctx context.Context, client *Client, lookback time.Duration, step
 }
 
 // spanSQL finds maximal runs of consecutive covered bins.
-//
-// Two things here are deliberate. Runs are delimited with lagInFrame and a
-// running sum over an explicit window frame, rather than the shorter
-// rowNumberInAllBlocks trick: that function does not respect a subquery's ORDER
-// BY once ClickHouse splits the scan across blocks, and it silently reported
-// runs four times longer than the data supports.
-//
-// Every timestamp is rendered through toDateTime(_, 'UTC'). ClickHouse renders
-// a DateTime in the *server's* timezone, so on a non-UTC server a value read
-// back and re-parsed as UTC lands a full timezone offset away — which is
-// exactly far enough to select a neighbouring stretch of real data and look
-// plausible.
 func spanSQL(from time.Time, step int32, minBins int32) (sql string) {
 	sql = fmt.Sprintf(`WITH covered AS (
   SELECT toStartOfInterval(event_time, INTERVAL %d SECOND) AS b
@@ -333,10 +334,11 @@ WHERE %s >= %s AND hasAny(%s, [%s]) ORDER BY 1 FORMAT TSV`,
 	if err != nil {
 		return
 	}
-	for _, row := range rows {
+	for lineIdx, row := range rows {
 		at, parseErr := time.ParseInLocation("2006-01-02 15:04:05", strings.TrimSpace(row), time.UTC)
 		if parseErr != nil {
-			continue
+			err = eb.Build().Int("row", lineIdx).Str("value", row).Errorf("parse event timestamp: %w", parseErr)
+			return
 		}
 		stamps = append(stamps, at)
 	}
@@ -349,11 +351,24 @@ func (inst *Series) Len() (n int32) {
 	return
 }
 
+// truncateUnixInterval aligns t down to a multiple of stepSeconds relative to
+// the Unix epoch (1970-01-01 00:00:00 UTC), matching ClickHouse's
+// toStartOfInterval(event_time, INTERVAL stepSeconds SECOND). Go's
+// time.Time.Truncate aligns relative to 0001-01-01 UTC and disagrees for steps
+// that do not divide 62135596800.
+func truncateUnixInterval(t time.Time, stepSeconds int32) time.Time {
+	s := int64(stepSeconds)
+	sec := t.UTC().Unix()
+	aligned := sec - ((sec%s)+s)%s
+	return time.Unix(aligned, 0).UTC()
+}
+
 // Extract pulls the study series out of ClickHouse.
 //
-// Metric values are averaged within each bin. Per-device families are summed
-// across devices at each source timestamp *before* averaging, so a machine with
-// three disks and one with one produce comparable numbers.
+// Metric values are averaged within each bin. Per-device families are filtered
+// by MaxPlausible and summed across devices at each source timestamp before
+// averaging, so a machine with three disks and one with one produce comparable
+// numbers.
 func Extract(ctx context.Context, client *Client, spec Spec) (inst *Series, err error) {
 	if spec.StepSeconds < 1 {
 		err = eb.Build().Int32("stepSeconds", spec.StepSeconds).Errorf("step must be at least one second")
@@ -375,13 +390,16 @@ func Extract(ctx context.Context, client *Client, spec Spec) (inst *Series, err 
 	if len(channels) == 0 {
 		channels = DefaultChannels
 	}
+	if err = validateChannels(channels); err != nil {
+		return
+	}
 	kinds := spec.EventKinds
 	if len(kinds) == 0 {
 		kinds = DefaultEventKinds
 	}
 
 	step := time.Duration(spec.StepSeconds) * time.Second
-	start := spec.From.UTC().Truncate(step)
+	start := truncateUnixInterval(spec.From, spec.StepSeconds)
 	bins := int32(to.UTC().Sub(start) / step)
 	if bins < 2 {
 		err = eb.Build().Int32("bins", bins).Errorf("study window holds fewer than two bins")
@@ -410,13 +428,18 @@ func Extract(ctx context.Context, client *Client, spec Spec) (inst *Series, err 
 		seen[c.Name] = make([]bool, bins)
 		bounds[c.Name] = c.MaxPlausible
 	}
-	for _, row := range metricRows {
+	for lineIdx, row := range metricRows {
 		fields := strings.Split(row, "\t")
 		if len(fields) != 3 {
-			continue
+			err = eb.Build().Int("row", lineIdx).Int("fields", len(fields)).Errorf("malformed metric TSV row")
+			return
 		}
-		idx, ok := binIndex(fields[0], start, step, bins)
-		if !ok {
+		idx, inRange, parseErr := binIndex(fields[0], start, step, bins)
+		if parseErr != nil {
+			err = eb.Build().Int("row", lineIdx).Str("stamp", fields[0]).Errorf("parse metric bin timestamp: %w", parseErr)
+			return
+		}
+		if !inRange {
 			continue
 		}
 		values, known := byChannel[fields[1]]
@@ -424,11 +447,16 @@ func Extract(ctx context.Context, client *Client, spec Spec) (inst *Series, err 
 			continue
 		}
 		v, convErr := strconv.ParseFloat(fields[2], 64)
-		if convErr != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		if convErr != nil {
+			err = eb.Build().Int("row", lineIdx).Str("channel", fields[1]).Str("value", fields[2]).Errorf("parse metric value: %w", convErr)
+			return
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			inst.Rejected++
 			continue
 		}
 		if bound := bounds[fields[1]]; bound > 0.0 && v >= bound {
-			// Leave the bin unseen so it is forward-filled rather than poisoned.
+			// Defense-in-depth alongside SQL-level MaxPlausible filtering.
 			inst.Rejected++
 			continue
 		}
@@ -452,18 +480,24 @@ func Extract(ctx context.Context, client *Client, spec Spec) (inst *Series, err 
 	if err != nil {
 		return
 	}
-	for _, row := range eventRows {
+	for lineIdx, row := range eventRows {
 		fields := strings.Split(row, "\t")
 		if len(fields) != 2 {
-			continue
+			err = eb.Build().Int("row", lineIdx).Int("fields", len(fields)).Errorf("malformed event TSV row")
+			return
 		}
-		idx, ok := binIndex(fields[0], start, step, bins)
-		if !ok {
+		idx, inRange, parseErr := binIndex(fields[0], start, step, bins)
+		if parseErr != nil {
+			err = eb.Build().Int("row", lineIdx).Str("stamp", fields[0]).Errorf("parse event bin timestamp: %w", parseErr)
+			return
+		}
+		if !inRange {
 			continue
 		}
 		count, convErr := strconv.ParseFloat(fields[1], 64)
 		if convErr != nil {
-			continue
+			err = eb.Build().Int("row", lineIdx).Str("count", fields[1]).Errorf("parse event count: %w", convErr)
+			return
 		}
 		inst.EventRate[idx] = count
 		inst.EventBins[idx] = count > 0
@@ -471,23 +505,23 @@ func Extract(ctx context.Context, client *Client, spec Spec) (inst *Series, err 
 	return
 }
 
-// binIndex maps a ClickHouse datetime string onto the grid.
-func binIndex(stamp string, start time.Time, step time.Duration, bins int32) (idx int32, ok bool) {
+// binIndex maps a ClickHouse datetime string onto the grid. Returns a parse
+// error if stamp is malformed, or inRange == false if the parsed timestamp
+// falls outside [start, start + bins*step).
+func binIndex(stamp string, start time.Time, step time.Duration, bins int32) (idx int32, inRange bool, err error) {
 	t, err := time.ParseInLocation("2006-01-02 15:04:05", stamp, time.UTC)
 	if err != nil {
-		return
+		return 0, false, err
 	}
 	offset := t.Sub(start)
 	if offset < 0 {
-		return
+		return 0, false, nil
 	}
 	i := int32(offset / step)
 	if i >= bins {
-		return
+		return 0, false, nil
 	}
-	idx = i
-	ok = true
-	return
+	return i, true, nil
 }
 
 // forwardFill carries the last observed value across bins nothing landed in and
@@ -529,19 +563,22 @@ func metricSQL(channels []Channel, from time.Time, to time.Time, step int32) (sq
 		if i > 0 {
 			filter.WriteString(" OR ")
 		}
+		var pred string
 		if c.Prefix != "" {
-			fmt.Fprintf(&cases, "startsWith(metric, %s), %s, ", quote(c.Prefix), quote(c.Name))
-			fmt.Fprintf(&filter, "startsWith(metric, %s)", quote(c.Prefix))
-			continue
+			pred = fmt.Sprintf("startsWith(metric, %s)", quote(c.Prefix))
+		} else {
+			pred = fmt.Sprintf("metric = %s", quote(c.Metric))
 		}
-		fmt.Fprintf(&cases, "metric = %s, %s, ", quote(c.Metric), quote(c.Name))
-		fmt.Fprintf(&filter, "metric = %s", quote(c.Metric))
+		if c.MaxPlausible > 0 {
+			pred = fmt.Sprintf("(%s AND value < %s)", pred, strconv.FormatFloat(c.MaxPlausible, 'g', -1, 64))
+		}
+		fmt.Fprintf(&cases, "%s, %s, ", pred, quote(c.Name))
+		filter.WriteString(pred)
 	}
 	cases.WriteString("'')")
 
-	// Two levels: sum a per-device family within one source timestamp, then
-	// average those over the bin. Averaging first would divide a machine's total
-	// IO by its device count.
+	// Two levels: filter implausible per-device wraps first, sum a per-device
+	// family within one source timestamp, then average those over the bin.
 	sql = fmt.Sprintf(`SELECT toString(toDateTime(bin, 'UTC')) AS b, ch, toString(avg(v)) AS value
 FROM (
   SELECT toStartOfInterval(event_time, INTERVAL %d SECOND) AS bin,
@@ -587,9 +624,6 @@ func chTime64(t time.Time) (lit string) {
 	return
 }
 
-// quote renders a SQL string literal. Every value reaching it is a metric name
-// or fact kind chosen in Go, never user input, but escaping it costs nothing and
-// removes the question.
 func quote(s string) (lit string) {
 	lit = "'" + strings.NewReplacer("\\", "\\\\", "'", "\\'").Replace(s) + "'"
 	return
@@ -597,12 +631,6 @@ func quote(s string) (lit string) {
 
 // EventLabels turns the bins that held an event into a label vector, widened by
 // tolerance bins on each side.
-//
-// The widening is not slack. An app start changes what the machine is doing over
-// the seconds that follow, not in the bin the log line landed in, so a detector
-// that fires shortly after is agreeing with the event rather than missing it.
-// The tolerance is a judgement about that lag and is the study's most arguable
-// parameter — vary it and see.
 func EventLabels(series *Series, tolerance int32) (labels []bool) {
 	n := series.Len()
 	labels = make([]bool, n)
@@ -622,9 +650,12 @@ func EventLabels(series *Series, tolerance int32) (labels []bool) {
 	return
 }
 
-// LabelledFraction returns the share of bins the labels cover, which is the
-// prevalence any precision figure has to be read against.
+// LabelledFraction returns the share of bins the labels cover, or 0 for an
+// empty label slice.
 func LabelledFraction(labels []bool) (frac float64) {
+	if len(labels) == 0 {
+		return 0
+	}
 	var count int
 	for _, l := range labels {
 		if l {
@@ -645,30 +676,28 @@ type Summarize struct {
 	Constant bool
 }
 
-// Describe summarizes one channel.
+// Describe summarizes one channel using Welford's one-pass variance.
 func Describe(values []float64) (out Summarize) {
 	if len(values) == 0 {
 		return
 	}
-	out.Min = math.Inf(1)
-	out.Max = math.Inf(-1)
-	for _, v := range values {
+	out.Min = values[0]
+	out.Max = values[0]
+	var mean, m2 float64
+	for i, v := range values {
 		if v < out.Min {
 			out.Min = v
 		}
 		if v > out.Max {
 			out.Max = v
 		}
-		out.Mean += v
+		delta := v - mean
+		mean += delta / float64(i+1)
+		m2 += delta * (v - mean)
 	}
-	out.Mean /= float64(len(values))
-	var ss float64
-	for _, v := range values {
-		d := v - out.Mean
-		ss += d * d
-	}
-	out.StdDev = math.Sqrt(ss / float64(len(values)))
-	out.Constant = out.StdDev == 0.0
+	out.Mean = mean
+	out.StdDev = math.Sqrt(m2 / float64(len(values)))
+	out.Constant = out.Min == out.Max
 	return
 }
 

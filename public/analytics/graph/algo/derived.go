@@ -20,11 +20,13 @@ import "github.com/stergiotis/boxer/public/analytics/graph/csr"
 // pair" are different readings and a ramp must not place the first at the
 // bottom.
 func LocalClustering(g *csr.Graph, perVertex []uint32) (coef []float64) {
-	n := g.NumVertices()
+	return localClusteringWithView(g.NumVertices(), newUndirectedView(g), perVertex)
+}
+
+func localClusteringWithView(n int, u undirectedView, perVertex []uint32) (coef []float64) {
 	if len(perVertex) != n {
 		return nil
 	}
-	u := newUndirectedView(g)
 	coef = make([]float64, n)
 	for v := range n {
 		d := float64(u.degree(int32(v)))
@@ -70,11 +72,15 @@ func ComponentSizes(comp []int32) (size []int32) {
 	}
 	count := make(map[int32]int32, 16)
 	for _, c := range comp {
-		count[c]++
+		if c >= 0 {
+			count[c]++
+		}
 	}
 	size = make([]int32, len(comp))
 	for i, c := range comp {
-		size[i] = count[c]
+		if c >= 0 {
+			size[i] = count[c]
+		}
 	}
 	return
 }

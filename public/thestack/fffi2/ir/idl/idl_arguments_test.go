@@ -17,7 +17,7 @@ func TestArgumentsBuilder_Empty(t *testing.T) {
 	}
 }
 
-func TestArgumentsBuilder_PlainArg_AppendsWithDefaultColorKind(t *testing.T) {
+func TestArgumentsBuilder_PlainArg_AppendsWithDefaultAnnotation(t *testing.T) {
 	spec := NewArgumentsBuilder().
 		PlainArg(naming.StylableName("count"), mustParseType("u32")).
 		Build()
@@ -28,12 +28,12 @@ func TestArgumentsBuilder_PlainArg_AppendsWithDefaultColorKind(t *testing.T) {
 	if got := spec.PlainArguments.Names[0]; got != "count" {
 		t.Errorf("PlainArg name: got %q want %q", got, "count")
 	}
-	if got := spec.PlainArguments.ColorArgKinds[0]; got != ir.ColorArgKindNone {
-		t.Errorf("default ColorArgKind: got %d want %d (None)", got, ir.ColorArgKindNone)
+	if got := spec.PlainArguments.Annotations[0]; got != ir.ArgAnnotationNone {
+		t.Errorf("default Annotation: got %q want %q (None)", got, ir.ArgAnnotationNone)
 	}
 }
 
-func TestArgumentsBuilder_EvaluatedArg_AppendsWithDefaultColorKind(t *testing.T) {
+func TestArgumentsBuilder_EvaluatedArg_AppendsWithDefaultAnnotation(t *testing.T) {
 	typ := ir.NewAbstractType("widgetType")
 	spec := NewArgumentsBuilder().
 		EvaluatedArg(naming.StylableName("widget"), typ).
@@ -45,8 +45,8 @@ func TestArgumentsBuilder_EvaluatedArg_AppendsWithDefaultColorKind(t *testing.T)
 	if got := spec.EvaluatedArguments.Names[0]; got != "widget" {
 		t.Errorf("EvaluatedArg name: got %q want %q", got, "widget")
 	}
-	if got := spec.EvaluatedArguments.ColorArgKinds[0]; got != ir.ColorArgKindNone {
-		t.Errorf("default ColorArgKind: got %d want None", got)
+	if got := spec.EvaluatedArguments.Annotations[0]; got != ir.ArgAnnotationNone {
+		t.Errorf("default Annotation: got %q want None", got)
 	}
 }
 
@@ -56,21 +56,62 @@ func TestArgumentsBuilder_AsColor_MarksLastPlainArg(t *testing.T) {
 		PlainArg(naming.StylableName("col"), mustParseType("u32")).AsColor().
 		Build()
 
-	if spec.PlainArguments.ColorArgKinds[0] != ir.ColorArgKindNone {
-		t.Errorf("earlier arg should remain unannotated; got %d", spec.PlainArguments.ColorArgKinds[0])
+	if spec.PlainArguments.Annotations[0] != ir.ArgAnnotationNone {
+		t.Errorf("earlier arg should remain unannotated; got %q", spec.PlainArguments.Annotations[0])
 	}
-	if spec.PlainArguments.ColorArgKinds[1] != ir.ColorArgKindScalar {
-		t.Errorf("last arg should be Scalar; got %d", spec.PlainArguments.ColorArgKinds[1])
+	if spec.PlainArguments.Annotations[1] != ir.ArgAnnotation("color") {
+		t.Errorf("last arg should be color; got %q", spec.PlainArguments.Annotations[1])
 	}
 }
 
 func TestArgumentsBuilder_AsColors_MarksLastPlainArg(t *testing.T) {
 	spec := NewArgumentsBuilder().
-		PlainArg(naming.StylableName("cols"), mustParseType("u32")).AsColors().
+		PlainArg(naming.StylableName("cols"), mustParseType("u32h")).AsColors().
 		Build()
 
-	if spec.PlainArguments.ColorArgKinds[0] != ir.ColorArgKindSlice {
-		t.Errorf("AsColors should mark Slice; got %d", spec.PlainArguments.ColorArgKinds[0])
+	if spec.PlainArguments.Annotations[0] != ir.ArgAnnotation("colors") {
+		t.Errorf("AsColors should mark colors; got %q", spec.PlainArguments.Annotations[0])
+	}
+}
+
+func TestArgumentsBuilder_Annotate_CustomTag(t *testing.T) {
+	spec := NewArgumentsBuilder().
+		PlainArg(naming.StylableName("handle"), mustParseType("u64")).Annotate("custom_id").
+		Build()
+
+	if spec.PlainArguments.Annotations[0] != ir.ArgAnnotation("custom_id") {
+		t.Errorf("Annotate: got %q want %q", spec.PlainArguments.Annotations[0], "custom_id")
+	}
+}
+
+func TestArgumentsBuilder_AsColor_WrongType_Panics(t *testing.T) {
+	if expectPanic(func() {
+		NewArgumentsBuilder().PlainArg(naming.StylableName("col"), mustParseType("f32")).AsColor()
+	}) == nil {
+		t.Error("AsColor on f32 should panic")
+	}
+	if expectPanic(func() {
+		NewArgumentsBuilder().PlainArg(naming.StylableName("cols"), mustParseType("u32")).AsColors()
+	}) == nil {
+		t.Error("AsColors on scalar u32 should panic")
+	}
+}
+
+func TestArgumentsBuilder_DuplicateAndCrossKindArgNames_Panic(t *testing.T) {
+	typ := ir.NewAbstractType("Color32")
+	if expectPanic(func() {
+		NewArgumentsBuilder().
+			EvaluatedArg(naming.StylableName("col"), typ).
+			EvaluatedArg(naming.StylableName("col"), typ)
+	}) == nil {
+		t.Error("duplicate EvaluatedArg name should panic")
+	}
+	if expectPanic(func() {
+		NewArgumentsBuilder().
+			EvaluatedArg(naming.StylableName("col"), typ).
+			PlainArg(naming.StylableName("col"), mustParseType("u32"))
+	}) == nil {
+		t.Error("PlainArg clashing with earlier EvaluatedArg should panic")
 	}
 }
 
@@ -80,8 +121,8 @@ func TestArgumentsBuilder_AsColor_AfterEvaluatedArg(t *testing.T) {
 		EvaluatedArg(naming.StylableName("col"), typ).AsColor().
 		Build()
 
-	if spec.EvaluatedArguments.ColorArgKinds[0] != ir.ColorArgKindScalar {
-		t.Errorf("AsColor after EvaluatedArg should mark Scalar; got %d", spec.EvaluatedArguments.ColorArgKinds[0])
+	if spec.EvaluatedArguments.Annotations[0] != ir.ArgAnnotation("color") {
+		t.Errorf("AsColor after EvaluatedArg should mark color; got %q", spec.EvaluatedArguments.Annotations[0])
 	}
 }
 
@@ -115,16 +156,16 @@ func TestArgumentsBuilder_DoubleAnnotation_Panics(t *testing.T) {
 		run  func(*ArgumentsBuilder)
 	}{
 		{"plain AsColor twice", func(b *ArgumentsBuilder) {
-			b.PlainArg(naming.StylableName("c"), mustParseType("u32")).AsColor().AsColor()
+			b.PlainArg(naming.StylableName("col"), mustParseType("u32")).AsColor().AsColor()
 		}},
 		{"plain AsColor then AsColors", func(b *ArgumentsBuilder) {
-			b.PlainArg(naming.StylableName("c"), mustParseType("u32")).AsColor().AsColors()
+			b.PlainArg(naming.StylableName("col"), mustParseType("u32")).AsColor().AsColors()
 		}},
 		{"plain AsColors then AsColor", func(b *ArgumentsBuilder) {
-			b.PlainArg(naming.StylableName("c"), mustParseType("u32")).AsColors().AsColor()
+			b.PlainArg(naming.StylableName("cols"), mustParseType("u32h")).AsColors().AsColor()
 		}},
 		{"evaluated AsColor twice", func(b *ArgumentsBuilder) {
-			b.EvaluatedArg(naming.StylableName("c"), typ).AsColor().AsColor()
+			b.EvaluatedArg(naming.StylableName("col"), typ).AsColor().AsColor()
 		}},
 	}
 	for _, tc := range cases {

@@ -50,13 +50,13 @@ status: draft
 | DragValueU64 | BuilderFactory | Yes | 1 | 0 | 10 | Immediate, Retained |
 | EnabledUi | BuilderFactory | No | 1 | 0 | 0 | Immediate, BlockIterator |
 | End | Procedural | No | 0 | 0 | - | - |
-| EndETable | BuilderFactory | Yes | 4 | 0 | 11 | Immediate, Retained |
+| EndETable | BuilderFactory | Yes | 4 | 0 | 11 | Immediate |
 | EndRow | Procedural | No | 0 | 0 | - | - |
 | EtColumn | BuilderFactory | No | 1 | 0 | 3 | Immediate, Retained |
 | EtHeaderText | BuilderFactory | No | 1 | 0 | 0 | Immediate, Retained |
 | EtRowHeight | BuilderFactory | No | 1 | 0 | 0 | Immediate |
 | ExportSvg | Procedural | No | 3 | 0 | - | - |
-| ExportSvgWindow | Procedural | Yes | 4 | 0 | - | - |
+| ExportSvgWindow | Procedural | Reference | 4 | 0 | - | - |
 | FetchCaptureResult | Fetcher | No | 0 | 0 | - | - |
 | FetchCommandEnterPressed | Fetcher | No | 0 | 0 | - | - |
 | FetchF1KeyPressed | Fetcher | No | 0 | 0 | - | - |
@@ -114,8 +114,8 @@ status: draft
 | MenuBar | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | MenuButton | BuilderFactory | No | 0 | 1 | 0 | BlockIterator |
 | Modal | BuilderFactory | Yes | 0 | 0 | 0 | Immediate, BlockIterator |
-| MoveWindowToTop | Procedural | Yes | 0 | 0 | - | - |
-| NewTable | BuilderFactory | Yes | 0 | 0 | 9 | Immediate, Retained |
+| MoveWindowToTop | Procedural | Reference | 0 | 0 | - | - |
+| NewTable | BuilderFactory | Yes | 0 | 0 | 9 | Immediate |
 | NewTableColumn | BuilderFactory | No | 0 | 0 | 8 | Immediate, Retained |
 | NewTableRowHeight | BuilderFactory | No | 1 | 0 | 0 | Immediate |
 | PaintAbsoluteOverlay | Procedural | No | 0 | 0 | - | - |
@@ -174,7 +174,7 @@ status: draft
 | SetAnimationFreeze | Procedural | No | 1 | 0 | - | - |
 | SetIdsDensity | Procedural | No | 1 | 0 | - | - |
 | SetVideoPipeline | Procedural | No | 1 | 0 | - | - |
-| SetWindowCollapsed | Procedural | Yes | 1 | 0 | - | - |
+| SetWindowCollapsed | Procedural | Reference | 1 | 0 | - | - |
 | ShowDebugTools | Procedural | No | 0 | 0 | - | - |
 | SliderF64 | BuilderFactory | Yes | 3 | 0 | 19 | Immediate, Retained |
 | SliderI64 | BuilderFactory | Yes | 3 | 0 | 19 | Immediate, Retained |
@@ -212,7 +212,7 @@ status: draft
 | WidgetText | BuilderFactory | No | 0 | 0 | 1 | Retained |
 | WidgetsGlobalThemePreferenceButtons | Procedural | No | 0 | 0 | - | - |
 | Window | BuilderFactory | Yes | 0 | 1 | 18 | Immediate, BlockIterator |
-| WindowPlace | Procedural | Yes | 4 | 0 | - | - |
+| WindowPlace | Procedural | Reference | 4 | 0 | - | - |
 
 
 ## BuilderFactory Nodes
@@ -305,26 +305,26 @@ Block
 #### Builder Methods
 
 - **Text**(val: s)
-- **RichText**(val: s)
-- **RichTextColored**(val: s)
-- **EndRichText**()
-- **Size**(sz: f32)
-- **ExtraLetterSpacing**(sp: f32)
-- **LineHeight**(lh: f32)
-- **LineHeightDefault**()
-- **Heading**()
-- **Monospace**()
-- **Code**()
-- **Strong**()
-- **Bold**()
-- **Weak**()
-- **Underline**()
-- **Strikethrough**()
-- **Italics**()
-- **Small**()
-- **SmallRaised**()
-- **Raised**()
-- **TextStyleName**(name: s)
+- **richText**(val: s) *(unexported)*
+- **richTextColored**(val: s, cl: Color32 [@color], bk: Color32 [@color]) *(unexported)*
+- **endRichText**() *(unexported)*
+- **size**(sz: f32) *(unexported)*
+- **extraLetterSpacing**(sp: f32) *(unexported)*
+- **lineHeight**(lh: f32) *(unexported)*
+- **lineHeightDefault**() *(unexported)*
+- **heading**() *(unexported)*
+- **monospace**() *(unexported)*
+- **code**() *(unexported)*
+- **strong**() *(unexported)*
+- **bold**() *(unexported)*
+- **weak**() *(unexported)*
+- **underline**() *(unexported)*
+- **strikethrough**() *(unexported)*
+- **italics**() *(unexported)*
+- **small**() *(unexported)*
+- **smallRaised**() *(unexported)*
+- **raised**() *(unexported)*
+- **textStyleName**(name: s) *(unexported)*
 - **ShrinkLast**()
 
 #### Return Type
@@ -355,10 +355,10 @@ Atoms
 - **Selected**(selected: b)
 - **FrameWhenInactive**(val: b)
 - **ReserveFrame**()
-- **Fill**()
+- **Fill**(col: Color32 [@color])
 - **RightText**(text: s)
 - **ShortcutText**(text: s)
-- **Kind**(ki: u8)
+- **kind**(ki: u8) *(unexported)*
 - **HoverText**(text: s)
 - **AccessibleName**(name: s)
 
@@ -430,7 +430,7 @@ CodeView
 
 #### Builder Methods
 
-- **Section**(byteStart: u32, byteStop: u32)
+- **Section**(byteStart: u32, byteStop: u32, col: Color32 [@color])
 
 #### Return Type
 
@@ -791,7 +791,7 @@ Block
 
 - **Type:** BuilderFactory
 - **Identity:** Yes
-- **Features:** Immediate, Retained
+- **Features:** Immediate
 
 #### Constructor Arguments
 
@@ -902,9 +902,9 @@ EtHeaderText
 - **InnerMarginSides**(left: f32, right: f32, top: f32, bottom: f32)
 - **OuterMarginSides**(left: f32, right: f32, top: f32, bottom: f32)
 - **CornerRadiusSides**(nw: u8, ne: u8, sw: u8, se: u8)
-- **Fill**()
-- **Stroke**(width: f32)
-- **Shadow**(offsetX: f32, offsetY: f32, blur: u8, spread: u8)
+- **Fill**(col: Color32 [@color])
+- **Stroke**(width: f32, col: Color32 [@color])
+- **Shadow**(offsetX: f32, offsetY: f32, blur: u8, spread: u8, col: Color32 [@color])
 - **MultiplyWithOpacity**(val: f32)
 - **SenseClick**()
 - **SenseDrag**()
@@ -913,7 +913,7 @@ EtHeaderText
 - **CaptureKeyChords**(mask: u64, mods: u8)
 - **CaptureKeyEdges**()
 - **HoverCursorPointer**()
-- **EdgeBarLeft**(width: f32)
+- **EdgeBarLeft**(width: f32, col: Color32 [@color])
 - **OnLine**()
 - **PresetGroup**()
 - **PresetWindow**()
@@ -1295,7 +1295,7 @@ Block
 
 - **Type:** BuilderFactory
 - **Identity:** Yes
-- **Features:** Immediate, Retained
+- **Features:** Immediate
 
 #### Builder Methods
 
@@ -1375,7 +1375,7 @@ NewTableHeight
 | oy | plain | f32 |
 | dx | plain | f32 |
 | dy | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1399,7 +1399,7 @@ PaintCmd
 
 #### Builder Methods
 
-- **Background**(col: u32)
+- **Background**(col: u32 [@color])
 - **Opacity**(op: f32)
 - **Sense**(click: b, drag: b, hover: b)
 - **CaptureZoom**()
@@ -1424,7 +1424,7 @@ PaintCanvas
 | cx | plain | f32 |
 | cy | plain | f32 |
 | radius | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 
 #### Return Type
 
@@ -1445,7 +1445,7 @@ PaintCmd
 | cx | plain | f32 |
 | cy | plain | f32 |
 | radius | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1505,7 +1505,7 @@ PaintCmd
 | cp2y | plain | f32 |
 | endX | plain | f32 |
 | endY | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1530,7 +1530,7 @@ PaintCmd
 | toY | plain | f32 |
 | dashLen | plain | f32 |
 | gapLen | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1553,7 +1553,7 @@ PaintCmd
 | cy | plain | f32 |
 | rx | plain | f32 |
 | ry | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 
 #### Return Type
 
@@ -1575,7 +1575,7 @@ PaintCmd
 | cy | plain | f32 |
 | rx | plain | f32 |
 | ry | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1719,7 +1719,7 @@ PaintCmd
 | fromY | plain | f32 |
 | toX | plain | f32 |
 | toY | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1742,13 +1742,13 @@ PaintCmd
 | ys | plain | f32h |
 | shape | plain | u8 |
 | radius | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | weight | plain | f32 |
 
 #### Builder Methods
 
 - **Mesh**()
-- **Outline**(oc: u32, ow: f32)
+- **Outline**(oc: u32 [@color], ow: f32)
 
 #### Return Type
 
@@ -1768,12 +1768,12 @@ PaintCmd
 |------|------|------|
 | xs | plain | f32h |
 | ys | plain | f32h |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 
 #### Builder Methods
 
 - **Concave**()
-- **Stroke**(sc: u32, sw: f32)
+- **Stroke**(sc: u32 [@color], sw: f32)
 
 #### Return Type
 
@@ -1793,7 +1793,7 @@ PaintCmd
 |------|------|------|
 | xs | plain | f32h |
 | ys | plain | f32h |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1817,7 +1817,7 @@ PaintCmd
 | maxX | plain | f32 |
 | maxY | plain | f32 |
 | rounding | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 
 #### Return Type
 
@@ -1840,7 +1840,7 @@ PaintCmd
 | maxX | plain | f32 |
 | maxY | plain | f32 |
 | rounding | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 | strokeWidth | plain | f32 |
 
 #### Return Type
@@ -1863,7 +1863,7 @@ PaintCmd
 | minYs | plain | f32h |
 | maxXs | plain | f32h |
 | maxYs | plain | f32h |
-| cols | plain | u32h |
+| cols | plain | u32h [@colors] |
 
 #### Return Type
 
@@ -1885,7 +1885,7 @@ PaintCmd
 | y0s | plain | f32h |
 | x1s | plain | f32h |
 | y1s | plain | f32h |
-| cols | plain | u32h |
+| cols | plain | u32h [@colors] |
 | strokeWidth | plain | f32 |
 
 #### Builder Methods
@@ -1936,7 +1936,7 @@ PaintCmd
 | anchorV | plain | u8 |
 | text | plain | s |
 | fontSize | plain | f32 |
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 
 #### Builder Methods
 
@@ -1961,7 +1961,7 @@ PaintCmd
 |------|------|------|
 | xs | plain | f32h |
 | ys | plain | f32h |
-| cols | plain | u32h |
+| cols | plain | u32h [@colors] |
 
 #### Builder Methods
 
@@ -2169,7 +2169,7 @@ Block
 - **DesiredWidth**(width: f32)
 - **DesiredHeight**(height: f32)
 - **CornerRadius**(radius: u8)
-- **Fill**()
+- **Fill**(col: Color32 [@color])
 
 #### Return Type
 
@@ -2473,7 +2473,7 @@ Spinner
 
 #### Builder Methods
 
-- **Section**(byteStart: u32, byteStop: u32, flags: u32)
+- **Section**(byteStart: u32, byteStop: u32, flags: u32, col: Color32 [@color])
 - **SectionFont**(byteStart: u32, byteStop: u32, family: u32, size: f32)
 
 #### Return Type
@@ -2617,8 +2617,8 @@ TableHeaderText
 - **ClipText**(val: b)
 - **CharLimit**(chars: u32)
 - **InsertAtCursor**(snippet: s)
-- **HighlightJob**()
-- **SectionStyled**()
+- **HighlightJob**(job: CodeViewJob)
+- **SectionStyled**(styled: StyledSections)
 - **NoWrapLayout**()
 - **ReportCursor**()
 - **ReportCursorRects**()
@@ -2669,12 +2669,12 @@ TimeRangePicker
 
 | Name | Kind | Type |
 |------|------|------|
-| col | plain | u32 |
+| col | plain | u32 [@color] |
 
 #### Builder Methods
 
 - **SenseClick**()
-- **Stroke**(width: f32, strokeCol: u32)
+- **Stroke**(width: f32, strokeCol: u32 [@color])
 - **OuterMargin**(width: f32)
 - **InnerMargin**(width: f32)
 
@@ -2806,6 +2806,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2819,6 +2820,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2833,6 +2835,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2848,6 +2851,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2863,6 +2867,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -2877,6 +2882,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -2898,6 +2904,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2911,6 +2918,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2924,6 +2932,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -2937,6 +2946,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -2944,6 +2954,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 ---
 
@@ -2951,6 +2962,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -2964,6 +2976,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -2971,6 +2984,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -2978,6 +2992,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -2992,7 +3007,8 @@ Block
 ### ExportSvgWindow
 
 - **Type:** Procedural
-- **Identity:** Yes
+- **Identity:** Reference
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -3009,6 +3025,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3016,6 +3033,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3032,6 +3050,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3049,13 +3068,15 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
 ### MoveWindowToTop
 
 - **Type:** Procedural
-- **Identity:** Yes
+- **Identity:** Reference
+- **Effect:** local
 
 ---
 
@@ -3063,6 +3084,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3070,6 +3092,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** Yes
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3083,6 +3106,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 ---
 
@@ -3090,6 +3114,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3103,6 +3128,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3110,6 +3136,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3123,6 +3150,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -3136,6 +3164,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -3153,6 +3182,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3166,6 +3196,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -3179,6 +3210,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3192,6 +3224,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** host
 
 #### Constructor Arguments
 
@@ -3204,7 +3237,8 @@ Block
 ### SetWindowCollapsed
 
 - **Type:** Procedural
-- **Identity:** Yes
+- **Identity:** Reference
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3218,6 +3252,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3225,6 +3260,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3238,6 +3274,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3245,6 +3282,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3252,6 +3290,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3259,6 +3298,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3273,6 +3313,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3286,6 +3327,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3300,6 +3342,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3313,6 +3356,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3327,6 +3371,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3340,6 +3385,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3353,6 +3399,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3366,6 +3413,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3379,6 +3427,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3386,6 +3435,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 #### Constructor Arguments
 
@@ -3399,6 +3449,7 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
@@ -3406,13 +3457,15 @@ Block
 
 - **Type:** Procedural
 - **Identity:** No
+- **Effect:** local
 
 ---
 
 ### WindowPlace
 
 - **Type:** Procedural
-- **Identity:** Yes
+- **Identity:** Reference
+- **Effect:** host
 
 #### Constructor Arguments
 
