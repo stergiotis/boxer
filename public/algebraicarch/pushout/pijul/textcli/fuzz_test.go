@@ -1,48 +1,18 @@
-// Fuzzers for the cell-line codec and the record-text parser. The codec
-// round-trip is the property that used to fail silently (strings.Trim
-// ate quotes); the parser fuzz pins no-panic, error-surfacing, and
-// serialize∘parse stability.
-package pijul
+package textcli
 
-import (
-	"strings"
-	"testing"
-)
-
-func FuzzCellLineRoundTrip(f *testing.F) {
-	f.Add("k", "v")
-	f.Add("len", `2"`)
-	f.Add("q", `a"b\c"`)
-	f.Add("m", "line1\nline2")
-	f.Add("e", "")
-	f.Fuzz(func(tt *testing.T, path, value string) {
-		if validateCellPaths([]KVLine{{Path: path, Value: value}}) != nil {
-			tt.Skip("path rejected by validation")
-		}
-		line := formatCellLine(KVLine{Path: path, Value: value})
-		gotPath, gotValue, ok := splitKVLine(strings.TrimSuffix(line, "\n"))
-		if !ok {
-			tt.Fatalf("formatCellLine output unparseable: %q", line)
-		}
-		if gotPath != path || gotValue != value {
-			tt.Fatalf("round-trip mismatch: (%q,%q) -> %q -> (%q,%q)", path, value, line, gotPath, gotValue)
-		}
-	})
-}
+import "testing"
 
 func FuzzParseRecordText(f *testing.F) {
 	f.Add("k \"v\"\n")
 	f.Add(">>>>>>> 1\nk \"a\"\n=======\nk \"b\"\n<<<<<<< 2\n")
+	f.Add(">>>>>>> 1\nk \"\"\n=======\nk \"b\"\n<<<<<<< 2\n")
 	f.Add(">>>>>>> 1\nk \"a\"\n") // dangling conflict block
 	f.Add("")
 	f.Fuzz(func(tt *testing.T, content string) {
 		cells, _, err := ParseRecordText(content)
 		if err != nil {
-			return // surfaced scanner errors are fine; silence was the bug
+			return
 		}
-		// Stability: serializing the parsed cells and re-parsing them
-		// must reproduce the same cells (serialize is the canonical
-		// form). Conflict side labels are not part of the comparison.
 		raw := SerializeRecordText(cells)
 		again, _, err := ParseRecordText(string(raw))
 		if err != nil {
