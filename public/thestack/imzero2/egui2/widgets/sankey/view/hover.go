@@ -16,9 +16,7 @@ const (
 )
 
 // declareMarks gives the ribbons and bars hit regions: a named one each, and
-// on top of the hovered one a region with its tooltip. That one is keyed by
-// its text, because a tooltip keeps the width it first opened with, and under
-// the mark's own id it would open on the bare name one frame earlier.
+// on top of the hovered one a region with its tooltip.
 func (s *state) declareMarks(dc implot.DrawCtx) {
 	links, nodes := s.lay.Links, s.lay.Nodes
 	for i := range min(len(links), maxNamedLinks) {
@@ -36,13 +34,13 @@ func (s *state) declareMarks(dc implot.DrawCtx) {
 		tip := s.linkTip(i)
 		s.ribbonOutline(dc, i)
 		for range c.IdScope(dc.Ids.PrepareStr("tip")) {
-			c.PaintHitPolygon(dc.Ids.PrepareStr(tip), s.xs, s.ys).Tooltip(tip).Send()
+			c.PaintHitPolygon(dc.Ids.PrepareSeq(uint64(len(nodes)+i)), s.xs, s.ys).Tooltip(tip).Send()
 		}
 	}
 	if i := s.opts.Hover.Node(); i >= 0 {
 		tip := s.nodeTip(i)
 		for range c.IdScope(dc.Ids.PrepareStr("tip")) {
-			bar(dc.Ids.PrepareStr(tip), i).Tooltip(tip).Send()
+			bar(dc.Ids.PrepareSeq(uint64(i)), i).Tooltip(tip).Send()
 		}
 	}
 }

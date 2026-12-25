@@ -1319,6 +1319,9 @@ let mut layout = egui::Layout::default();`)).
 						if let Some(block) = tip {
 							let ctx_cloned = hover_resp.ctx.clone();
 							let _ = hover_resp.on_hover_ui(|ui| {
+								// As wide as it may be, not as it was in the last
+								// frame: egui's on_hover_text does the same.
+								ui.set_max_width(ui.spacing().tooltip_width);
 								let _ = self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
 							});
 						}

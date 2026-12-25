@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -78,30 +77,19 @@ func (inst *Treemap) declareCells(hovered int) {
 		return
 	}
 	d := &inst.cells[hovered]
-	tip := inst.cellTip(d)
 	for range c.IdScope(inst.ids.PrepareStr("tip")) {
-		region(inst.ids.PrepareStr(inst.tipKey(d, tip)), d.rect).Tooltip(tip).Send()
+		region(inst.ids.PrepareStr(inst.tipKey(d)), d.rect).Tooltip(inst.cellTip(d)).Send()
 	}
 }
 
-// tipKey names the region that carries a cell's tooltip. A tooltip keeps the
-// width it first opened with and fades in anew under another id. Over live data
-// the figures change under a resting pointer, so the key is not the text but
-// the cell and the longest line it has had since the pointer came to it: only a
-// text wider than all before it opens anew. The cell is named by its path, as
+// tipKey names the region that carries a cell's tooltip: by the cell's path, as
 // its place in the frame changes with its size.
-func (inst *Treemap) tipKey(d *cellDesc, tip string) string {
+func (inst *Treemap) tipKey(d *cellDesc) string {
 	key := joinNames(findPath(inst.root, d.node, nil))
 	if d.state.Has(CellStateSelf) {
 		key += " (self)"
 	}
-	if key != inst.tipCell {
-		inst.tipCell, inst.tipRunes = key, 0
-	}
-	for line := range strings.SplitSeq(tip, "\n") {
-		inst.tipRunes = max(inst.tipRunes, utf8.RuneCountInString(line))
-	}
-	return fmt.Sprintf("%s %d", key, inst.tipRunes)
+	return key
 }
 
 // paintRing outlines a cell on the inside, since its outside is a neighbour.

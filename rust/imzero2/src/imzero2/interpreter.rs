@@ -3372,7 +3372,7 @@ egui::ComboBox::new(i,label).selected_text(selected_text);
                 // arguments
                 // construct
                 // apply
-                // generating location: egui2_definition_d_blocks.go:1359 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
+                // generating location: egui2_definition_d_blocks.go:1362 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsBlock(...)
 
                 if u.is_some() {
                     let mut menu_blocks = self.io.read_deferred_block_map_u32()?;
@@ -6109,6 +6109,9 @@ egui::Grid::new(i);
                     if let Some(block) = tip {
                         let ctx_cloned = hover_resp.ctx.clone();
                         let _ = hover_resp.on_hover_ui(|ui| {
+                            // As wide as it may be, not as it was in the last
+                            // frame: egui's on_hover_text does the same.
+                            ui.set_max_width(ui.spacing().tooltip_width);
                             let _ = self.replay_deferred_block_logged(&ctx_cloned, ui, &block);
                         });
                     }

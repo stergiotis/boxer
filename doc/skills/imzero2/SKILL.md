@@ -1392,6 +1392,7 @@ c.PaintHitCircle(ids.PrepareSeq(uint64(i)), x, y, r+2).   // also PaintHitRect, 
 ```
 
 - **The host hit-tests, Go does not.** Of the regions under the pointer, the one declared **last** wins; the winner's tooltip shows at the pointer in egui's tooltip layer — above the page, not clipped by the canvas, no tooltip delay. Do not read the canvas cursor back and re-test geometry in Go, and do not paint a tooltip into the canvas: that was the pattern this replaced, and it was a frame late and cut off at the canvas edge.
+- **A tooltip's text may change under a resting pointer.** The tooltip follows it, wider or narrower, as long as the region keeps its id. An id made from the text or from a figure in it opens a new tooltip each time, which flickers over live data.
 - **Read-back is by the region's id**, like a widget: `SendResp()` returns last frame's `HasHovered` (the winner only), `HasPrimaryClicked` (a click on it, or Enter/Space while focused) and `HasFocus`. The id must be stable across frames — an ordinal under the view's own scope is fine.
 - **Rich body:** `.TooltipUi(func(){ … })` captures ordinary widgets (a `Grid`, `LabelAtoms`) as a deferred block, drawn under the label and text.
 - **Accessibility:** a labelled region is a node (role `unknown`, its label as name, bounds clipped to the canvas), so a scene can `{"do":"hover","name":…,"role":"unknown"}` a mark instead of aiming at pixels. `.Focusable()` makes it a Tab stop that shows its tooltip and a focus ring while focused; it is opt-in because a dot plot would otherwise add dozens of stops.

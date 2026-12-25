@@ -19,9 +19,7 @@ const (
 )
 
 // declareFrames gives the drawn frames hit regions: a named one each, and on
-// top of the hovered frame one with its tooltip. That one is keyed by its
-// text, because a tooltip keeps the width it first opened with, and under the
-// frame's own id it would open on the bare name one frame earlier.
+// top of the hovered frame one with its tooltip.
 func (s *state) declareFrames(dc implot.DrawCtx) {
 	f := frameOf(dc)
 	if !s.collected {
@@ -43,7 +41,7 @@ func (s *state) declareFrames(dc implot.DrawCtx) {
 	tip := s.frameTip(int(s.opts.Hover.Node), vMin, vMax)
 	x0, x1 = visibleX(f, x0, x1)
 	for range c.IdScope(dc.Ids.PrepareStr("tip")) {
-		c.PaintHitRect(dc.Ids.PrepareStr(tip), x0, y0, x1, y1).Tooltip(tip).Send()
+		c.PaintHitRect(dc.Ids.PrepareSeq(uint64(s.opts.Hover.Node)), x0, y0, x1, y1).Tooltip(tip).Send()
 	}
 }
 

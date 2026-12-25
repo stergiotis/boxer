@@ -64,26 +64,16 @@ func TestTipKeyOutlivesItsFigures(t *testing.T) {
 	tm, _, _ := hoverTestMap(t, Options{FormatValue: lines})
 	d := cellOf(t, tm, "a")
 	d.node.Size = 5
-	wide := tm.cellTip(d)
-	key := tm.tipKey(d, wide)
+	before, key := tm.cellTip(d), tm.tipKey(d)
 	d.node.Size = 3
-	narrow := tm.cellTip(d)
-	if len(narrow) >= len(wide) {
-		t.Fatalf("the text did not become shorter: %q, %q", wide, narrow)
+	if tm.cellTip(d) == before {
+		t.Fatalf("the text did not change: %q", before)
 	}
-	for _, tip := range []string{narrow, wide, narrow} {
-		if got := tm.tipKey(d, tip); got != key {
-			t.Errorf("%q moved the key from %q to %q", tip, key, got)
-		}
+	if got := tm.tipKey(d); got != key {
+		t.Errorf("the figures moved the key from %q to %q", key, got)
 	}
-	if tm.tipKey(d, wide+" and a line longer than all of the others were") == key {
-		t.Error("a longer text keeps the narrower tooltip")
-	}
-	if tm.tipKey(cellOf(t, tm, "c"), wide) == key {
+	if tm.tipKey(cellOf(t, tm, "c")) == key {
 		t.Error("two cells share a key")
-	}
-	if got := tm.tipKey(d, narrow); got == key {
-		t.Error("a cell the pointer came back to keeps the width of its last visit")
 	}
 }
 

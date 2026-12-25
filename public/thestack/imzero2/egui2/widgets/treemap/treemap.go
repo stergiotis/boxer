@@ -316,10 +316,6 @@ type Treemap struct {
 	// animating is set while a zoom transition runs, when cells pass through
 	// sizes that say nothing about the finished picture.
 	animating bool
-	// tipCell and tipRunes are the cell whose tooltip is up and the longest
-	// line it has had (tipKey).
-	tipCell  string
-	tipRunes int
 	// frontier is the cell whose preview is being drawn, nil outside one.
 	frontier *layout.Node
 

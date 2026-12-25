@@ -270,6 +270,10 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
             return;
         }
         egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), *id, anchor).show(|tui| {
+            // Its area is as wide as the tooltip was in the last frame, which
+            // wraps a text that has grown since. on_hover_text does the same
+            // (egui issue 5167).
+            tui.set_max_width(tui.spacing().tooltip_width);
             if !label.is_empty() {
                 tui.label(egui::RichText::new(label.as_str()).strong());
             }
