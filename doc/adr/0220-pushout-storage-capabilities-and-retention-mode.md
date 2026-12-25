@@ -365,6 +365,22 @@ capabilities, the retention modes, `Guarantees`, and every decision
 above are unchanged. A `Sweep` is still exactly one durable write — now
 a delta carrying only the purge markers it set.
 
+### 2026-12-25 — `Sweep` no longer writes a snapshot on ledger-less stores
+
+On a store that disclaims `RetentionLedger` (even when `Snapshots` is
+true), `Repo.Sweep` is now strictly in-memory and writes no snapshot.
+Previously `Sweep` fell back to `SaveSnapshot` while reporting
+`Guarantees.RetentionDurable == false` and `SweepReport.Durable == false`,
+causing the snapshot to carry purges across some restarts in
+contradiction with the contract. With the fallback removed,
+`Guarantees.RetentionDurable`, `SweepReport.Durable`, crash recovery,
+and `verification/formal/algebraicarch/pushout/crash_recovery_unsafe_purge.qnt`
+(`LedgerEnabled = false, SnapshotsEnabled = true`) strictly agree: only
+the retention ledger persists purges across a crash. In addition,
+`Repo.Unrecord` now updates the retention ledger after `ReplaceApplied`
+commits so a failed or interrupted `Unrecord` cannot erase durable
+tombstone stamps before the log rewrite lands.
+
 ## References
 
 - [ADR-0079](./0079-pushout-production-storage-codec-exchange.md) — the
