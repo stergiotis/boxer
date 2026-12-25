@@ -1400,6 +1400,20 @@ c.PaintHitCircle(ids.PrepareSeq(uint64(i)), x, y, r+2).   // also PaintHitRect, 
 - **ImPlot `Custom` items** declare regions from the closure with `d.Ids`, scoped per item: `c.PaintHitCircle(d.Ids.PrepareSeq(uint64(i)), d.T.PxX(x), d.T.PxY(y), r)`. No second `CustomUnclipped` closure redoing the geometry.
 - **When not to use it:** a widget that already picks in Go over its own registers for click and drag (graphview, `layeredgraph/view`, ADR-0228 §SD6) gains nothing for picking; a region still buys it a tooltip and an accessibility node — `layeredgraph/view` takes them per node through `RenderOpts.NodeRegion`, keeping its pick. Each region costs a few bytes on the wire, an r7 entry, and an egui widget when labelled — fine for hundreds of marks, not for a ten-thousand-point scatter.
 
+### 14.5 A painted widget, checked
+
+What egui does for a button nobody does for a mark that is painted. Before calling a painted widget done:
+
+- **Text is measured, not estimated by its length.** `textmetrics` (or `implot.Elide` for a caption in a plot) says how wide a text is in the face it is drawn in; `textmetrics.Elide` cuts it. Do not write another `shorten`. What was cut is in the tooltip.
+- **Numbers come from one place.** A default formatter is `humanfmt.Number`, `Compact`, `Percent`, `Share`, `Bytes` or `Span`. A widget whose numbers have a unit takes a `FormatValue func(float64) string` from its caller; an app that has the column passes the column's gloss (`gloss.NumberFormat`, ADR-0186).
+- **Every mark a person points at has a hit region** with a `Label` (§14.4), at most a few hundred of them, and an id made from what the mark stands for or its ordinal, never from text that changes.
+- **Hover changes nothing about the layout.** A readout has a line of its own that is there when nothing is hovered, and says what to do then.
+- **Data that is replaced while it is looked at** leaves the selection, the zoom and the tooltip where they were, keyed by what they stand for; see V6 in the keelson-ux skill.
+- **Keys, where the widget takes focus** (`Focusable`, `CaptureKeys`): arrows move, Home and End go to the ends, Enter does what a click does, Escape goes back one step (clears the selection, leaves the drill), and is left to the window when there is nothing to go back from.
+- **Gestures**: a drag moves, Ctrl+scroll zooms, a double-click shows everything again. The plain wheel scrolls the page the widget is on, unless the widget owns its pane.
+- **One hint line** names the gestures that cannot be seen, in the words the other widgets use.
+- **Looked at** in the dark and the light theme, at a third of the width it was made for, with no data, one item and too many.
+
 ## 15. Binding an External egui Widget Library
 
 Distilled from `egui_dock`, `egui_table`, `egui_plot` (whose bridge has since been retired in favor of the implot port, ADR-0149), and `egui_graphs` (whose `c.Graph` binding has since been removed in favor of the pure-Go `widgets/graphview`, ADR-0224 — the `egui_graphs` snippets below quote that former binding to show the shapes, and name nothing in the tree any more). When the widget you're wrapping isn't just a leaf painter but brings its own state (layout positions, selection, scroll, drag offsets) or its own callback-driven API, these patterns recur.

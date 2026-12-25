@@ -412,6 +412,21 @@ graph past the size where labels fit states its count and offers a
 filter, a focus or a table, in place of an unlabelled mass. A hint line
 names the gestures (N2).
 
+**V6 — Data that changes by itself does not move what the person is
+looking at.** A view that refreshes keeps the selection, the scroll
+position, the zoom, the order and an open tooltip, keyed by what they
+stand for and not by position. Figures change in place, in columns wide
+enough for the next value. A reading taken in motion can be stopped: the
+view says how old its data is and has a *Pause* where the reader has to
+compare.
+
+- Do: hold the sort order while the pointer is over the list, and re-sort
+  when it leaves.
+- Don't: clear the view for a spinner on each refresh. Keep the last
+  result and mark it as being replaced.
+- Don't: let a scale rescale to every new extreme; widen it at once and
+  narrow it late.
+
 ## 6. Checking a screen
 
 **E1 — Brief and tasks exist before the screen.** U1 and J1, in the help
@@ -495,6 +510,8 @@ unverified number.
       holds a sentence in a sixth of the window (V1, V2); nothing clipped
       or cut across the layout matrix (V3, E4)
 - [ ] One row is highlighted, and the highlight encloses its text (V4)
+- [ ] A refresh leaves the selection, the scroll, the zoom, the order and
+      an open tooltip where they were (V6)
 - [ ] A scene per top task, by widget name, with an assertion (E2)
 - [ ] Tested with a person of the role, or the overview says it was not
       (E5)
