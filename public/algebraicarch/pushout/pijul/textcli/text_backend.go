@@ -1,4 +1,4 @@
-package pijul
+package textcli
 
 import (
 	"context"
@@ -7,11 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pijul"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// pijulTextBackend is the realisation of [BackendI] that drives a
+// pijulTextBackend is the realisation of [pijul.BackendI] that drives a
 // real `pijul` binary by serialising domain cells to pijul's textual
 // flat-KV working-copy format. It owns the [RunnerI] for the
 // whole demo run — every repo it produces shares the same runner.
@@ -20,7 +21,7 @@ type pijulTextBackend struct {
 	trackedFile string
 }
 
-var _ BackendI = (*pijulTextBackend)(nil)
+var _ pijul.BackendI = (*pijulTextBackend)(nil)
 
 // NewPijulTextBackend wires a backend over the given runner. The
 // trackedFile is the flat-KV record file the backend reads/writes
@@ -38,7 +39,7 @@ func (inst *pijulTextBackend) Name() (n string) {
 	return
 }
 
-func (inst *pijulTextBackend) NewRepo(actor string, path string) (repo RepoI) {
+func (inst *pijulTextBackend) NewRepo(actor string, path string) (repo pijul.RepoI) {
 	repo = &pijulTextRepo{
 		runner:      inst.runner,
 		actor:       actor,
@@ -50,7 +51,7 @@ func (inst *pijulTextBackend) NewRepo(actor string, path string) (repo RepoI) {
 
 // Clone delegates to `pijul clone` and returns a fresh repo handle for
 // the destination. Both src and dest must use this backend.
-func (inst *pijulTextBackend) Clone(ctx context.Context, src RepoI, destPath string, destActor string) (dest RepoI, audit string, err error) {
+func (inst *pijulTextBackend) Clone(ctx context.Context, src pijul.RepoI, destPath string, destActor string) (dest pijul.RepoI, audit string, err error) {
 	srcRepo, ok := src.(*pijulTextRepo)
 	if !ok {
 		err = eb.Build().Type("source", src).Errorf("pijul-text backend cannot clone from this source type")
@@ -77,8 +78,6 @@ func (inst *pijulTextBackend) Clone(ctx context.Context, src RepoI, destPath str
 }
 
 // pijulTextRepo is one actor's working copy on the text backend.
-// State lives entirely on disk (the pijul repo dir + the rendered
-// tracked file); the struct itself is just a handle.
 type pijulTextRepo struct {
 	runner      RunnerI
 	actor       string
@@ -86,16 +85,14 @@ type pijulTextRepo struct {
 	trackedFile string
 }
 
-var _ RepoI = (*pijulTextRepo)(nil)
+var _ pijul.RepoI = (*pijulTextRepo)(nil)
 
 func (inst *pijulTextRepo) Path() (p string) {
 	p = inst.path
 	return
 }
 
-// Init creates the repo directory and runs `pijul init`. The tracked
-// file is *not* added here — the first [pijulTextRepo.SetAndRecord]
-// does the `pijul add` and the initial `pijul record` together.
+// Init creates the repo directory and runs `pijul init`.
 func (inst *pijulTextRepo) Init(ctx context.Context) (audit string, err error) {
 	merr := os.MkdirAll(inst.path, 0755)
 	if merr != nil {
@@ -107,12 +104,10 @@ func (inst *pijulTextRepo) Init(ctx context.Context) (audit string, err error) {
 }
 
 // State reads the working copy, parses it, and decorates the cells
-// with patch-level provenance from `pijul credit`. The combined log
-// is also returned — the demo always wants both at once.
-func (inst *pijulTextRepo) State(ctx context.Context) (cells []KVLine, log []PatchMetadata, audit string, err error) {
+// with patch-level provenance from `pijul credit`.
+func (inst *pijulTextRepo) State(ctx context.Context) (cells []pijul.KVLine, log []pijul.PatchMetadata, audit string, err error) {
 	content, rerr := os.ReadFile(filepath.Join(inst.path, inst.trackedFile))
 	if rerr != nil {
-		// Missing file = pre-init state; not an error.
 		if errors.Is(rerr, os.ErrNotExist) {
 			return
 		}
@@ -133,7 +128,7 @@ func (inst *pijulTextRepo) State(ctx context.Context) (cells []KVLine, log []Pat
 		err = lerr
 		return
 	}
-	log = make([]PatchMetadata, 0, len(entries))
+	log = make([]pijul.PatchMetadata, 0, len(entries))
 	for _, e := range entries {
 		log = append(log, e.toPatchMetadata())
 	}
@@ -155,9 +150,11 @@ func (inst *pijulTextRepo) State(ctx context.Context) (cells []KVLine, log []Pat
 
 // SetAndRecord serialises cells back to pijul's textual format,
 // writes them to the working copy, performs `pijul add` on the very
-// first call, and commits a new patch. The latest hash is fetched
-// after the record so the caller can refer to the new patch.
-func (inst *pijulTextRepo) SetAndRecord(ctx context.Context, cells []KVLine, author string, message string) (id PatchID, audit string, err error) {
+// first call, and commits a new patch.
+func (inst *pijulTextRepo) SetAndRecord(ctx context.Context, cells []pijul.KVLine, author string, message string) (id pijul.PatchID, audit string, err error) {
+	if err = pijul.ValidateCellPaths(cells); err != nil {
+		return
+	}
 	raw := SerializeRecordText(cells)
 	file := filepath.Join(inst.path, inst.trackedFile)
 
@@ -193,14 +190,13 @@ func (inst *pijulTextRepo) SetAndRecord(ctx context.Context, cells []KVLine, aut
 		err = eh.Errorf("pijul record succeeded but reading the new hash failed: %w", herr)
 		return
 	}
-	id = PatchID{Hex: hash}
+	id = pijul.PatchID{Hex: hash}
 	return
 }
 
 // Apply materialises the envelope's bytes to a temporary file and
-// runs `pijul apply` against it. Pijul wants a path; the demo
-// abstracts envelopes as bytes, so the round-trip happens here.
-func (inst *pijulTextRepo) Apply(ctx context.Context, env PatchEnvelope) (audit string, err error) {
+// runs `pijul apply` against it.
+func (inst *pijulTextRepo) Apply(ctx context.Context, env pijul.PatchEnvelope) (audit string, err error) {
 	tmp, terr := os.CreateTemp("", "pijul-apply-*.bin")
 	if terr != nil {
 		err = eh.Errorf("create temp patch file: %w", terr)
@@ -222,7 +218,7 @@ func (inst *pijulTextRepo) Apply(ctx context.Context, env PatchEnvelope) (audit 
 	return
 }
 
-func (inst *pijulTextRepo) Push(ctx context.Context, dest RepoI) (audit string, err error) {
+func (inst *pijulTextRepo) Push(ctx context.Context, dest pijul.RepoI) (audit string, err error) {
 	other, ok := dest.(*pijulTextRepo)
 	if !ok {
 		err = eb.Build().Type("dest", dest).Errorf("pijul-text Push requires a pijul-text destination")
@@ -232,7 +228,7 @@ func (inst *pijulTextRepo) Push(ctx context.Context, dest RepoI) (audit string, 
 	return
 }
 
-func (inst *pijulTextRepo) Pull(ctx context.Context, src RepoI) (audit string, hadConflict bool, err error) {
+func (inst *pijulTextRepo) Pull(ctx context.Context, src pijul.RepoI) (audit string, hadConflict bool, err error) {
 	other, ok := src.(*pijulTextRepo)
 	if !ok {
 		err = eb.Build().Type("source", src).Errorf("pijul-text Pull requires a pijul-text source")
@@ -244,9 +240,7 @@ func (inst *pijulTextRepo) Pull(ctx context.Context, src RepoI) (audit string, h
 
 // ExportLatest reads the most recent change file under
 // .pijul/changes/ and returns its raw bytes plus the latest hash.
-// The demo's "Email Patch" feature uses this to seed the shared
-// inbox with a transmittable envelope.
-func (inst *pijulTextRepo) ExportLatest(ctx context.Context) (env PatchEnvelope, audit string, err error) {
+func (inst *pijulTextRepo) ExportLatest(ctx context.Context) (env pijul.PatchEnvelope, audit string, err error) {
 	srcFile, ferr := inst.runner.LatestChangeFile(ctx, inst.path)
 	if ferr != nil {
 		err = ferr
@@ -263,8 +257,8 @@ func (inst *pijulTextRepo) ExportLatest(ctx context.Context) (env PatchEnvelope,
 		err = eb.Build().Str("srcFile", srcFile).Errorf("read patch: %w", rerr)
 		return
 	}
-	env = PatchEnvelope{
-		ID:       PatchID{Hex: hash},
+	env = pijul.PatchEnvelope{
+		ID:       pijul.PatchID{Hex: hash},
 		Producer: inst.actor,
 		Bytes:    bytes,
 	}

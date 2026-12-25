@@ -68,6 +68,7 @@ type Storage struct {
 	compactEvery int // delta rows between compactions; defaultCompactEvery
 	// logErr is the failed insert into the log that may have landed.
 	logErr error
+	closed bool
 }
 
 var _ repo.StorageI = (*Storage)(nil)
@@ -105,11 +106,13 @@ func Open(ctx context.Context, exec recordstore.ExecutorI, alloc memory.Allocato
 	st := NewPushoutStore(exec, alloc, storeCfg)
 	err = st.EnsureTable(ctx)
 	if err != nil {
+		st.Close()
 		err = eh.Errorf("open pushout storage: %w", err)
 		return
 	}
 	err = st.VerifySchema(ctx)
 	if err != nil {
+		st.Close()
 		err = eh.Errorf("open pushout storage: %w", err)
 		return
 	}
@@ -303,14 +306,20 @@ func (inst *Storage) PutEnvelopes(ctx context.Context, envs []repo.Envelope) (er
 // scan each (an IN list over the key column) and yields them in request
 // order; a hash the table lacks ends the sequence with
 // repo.ErrEnvelopeNotFound after the ones before it.
+//
+// The mutex is held per chunk scan and released before yielding so a
+// caller can re-enter read methods (e.g. GetEnvelope) from the loop body
+// without deadlocking.
 func (inst *Storage) LoadEnvelopes(ctx context.Context, hs []types.PatchHash) iter.Seq2[repo.Envelope, error] {
 	return func(yield func(repo.Envelope, error) bool) {
-		inst.mu.Lock()
-		defer inst.mu.Unlock()
 		for start := 0; start < len(hs); start += loadEnvelopesChunk {
 			end := min(start+loadEnvelopesChunk, len(hs))
 			chunk := hs[start:end]
-			framed, err := inst.scanEnvelopesLocked(ctx, chunk)
+			framed, err := func() (map[types.PatchHash][]byte, error) {
+				inst.mu.Lock()
+				defer inst.mu.Unlock()
+				return inst.scanEnvelopesLocked(ctx, chunk)
+			}()
 			if err != nil {
 				yield(repo.Envelope{Hash: chunk[0]}, err)
 				return
@@ -781,7 +790,16 @@ func fullRetentionRow(ledger map[types.NodeID]repo.RetentionEntry) (row Retentio
 	return
 }
 
-// Close releases nothing: the executor owns no long-lived resources and
-// every mutating method flushed synchronously — durability never depends
-// on Close.
-func (inst *Storage) Close() error { return nil }
+// Close releases the underlying store's Arrow builder. Idempotent;
+// every mutating method already flushed synchronously — durability never
+// depends on Close.
+func (inst *Storage) Close() error {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.closed {
+		return nil
+	}
+	inst.closed = true
+	inst.st.Close()
+	return nil
+}

@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"slices"
 
@@ -34,6 +35,20 @@ type PendingEnvelope struct {
 	Missing []t.PatchHash
 }
 
+type patchHashHeap []t.PatchHash
+
+func (h patchHashHeap) Len() int           { return len(h) }
+func (h patchHashHeap) Less(i, j int) bool { return bytes.Compare(h[i][:], h[j][:]) < 0 }
+func (h patchHashHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *patchHashHeap) Push(x any)        { *h = append(*h, x.(t.PatchHash)) }
+func (h *patchHashHeap) Pop() any {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	*h = old[:n-1]
+	return x
+}
+
 // ApplyEnvelopes ingests a batch of framed envelopes in one transaction,
 // accepting them in ANY order: the batch is sorted so dependencies
 // precede dependents, whether the dependency is already applied or is
@@ -58,6 +73,11 @@ type PendingEnvelope struct {
 func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report BatchReport, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
+	defer func() {
+		if err != nil {
+			report = BatchReport{}
+		}
+	}()
 	if err = inst.checkOpenLocked(); err != nil {
 		return
 	}
@@ -67,7 +87,7 @@ func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report B
 	type member struct {
 		info    PatchInfo
 		framed  []byte
-		deps    []t.PatchHash // direct deps not already applied
+		deps    []t.PatchHash // deduplicated direct deps not already applied
 		blocked bool          // some dep is neither applied nor in the batch
 	}
 	members := make(map[t.PatchHash]*member, len(framed))
@@ -93,10 +113,16 @@ func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report B
 			info:   PatchInfo{Patch: env.Patch, Producer: env.Producer, Timestamp: env.Timestamp, Codec: codecName},
 			framed: slices.Clone(fr),
 		}
+		seenDep := make(map[t.PatchHash]struct{}, len(env.Patch.Dependencies))
 		for _, dep := range env.Patch.Dependencies {
-			if _, ok := inst.appliedSet[dep]; !ok {
-				m.deps = append(m.deps, dep)
+			if _, ok := inst.appliedSet[dep]; ok {
+				continue
 			}
+			if _, dup := seenDep[dep]; dup {
+				continue
+			}
+			seenDep[dep] = struct{}{}
+			m.deps = append(m.deps, dep)
 		}
 		members[h] = m
 	}
@@ -108,7 +134,7 @@ func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report B
 	// the set, not of the input order.
 	indegree := make(map[t.PatchHash]int, len(members))
 	dependents := make(map[t.PatchHash][]t.PatchHash)
-	var ready []t.PatchHash
+	var ready patchHashHeap
 	for h, m := range members {
 		for _, dep := range m.deps {
 			if _, inBatch := members[dep]; inBatch {
@@ -123,19 +149,17 @@ func (inst *Repo) ApplyEnvelopes(ctx context.Context, framed [][]byte) (report B
 		}
 	}
 	less := func(a, b t.PatchHash) int { return bytes.Compare(a[:], b[:]) }
-	slices.SortFunc(ready, less)
+	heap.Init(&ready)
 	order := make([]t.PatchHash, 0, len(members))
 	done := make(map[t.PatchHash]struct{}, len(members))
 	for len(ready) > 0 {
-		h := ready[0]
-		ready = ready[1:]
+		h := heap.Pop(&ready).(t.PatchHash)
 		order = append(order, h)
 		done[h] = struct{}{}
 		for _, d := range dependents[h] {
 			indegree[d]--
 			if indegree[d] == 0 && !members[d].blocked {
-				i, _ := slices.BinarySearchFunc(ready, d, less)
-				ready = slices.Insert(ready, i, d)
+				heap.Push(&ready, d)
 			}
 		}
 	}

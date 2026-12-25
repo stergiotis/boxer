@@ -265,13 +265,16 @@ func (inst *Patch) validateAgainst(g t.GraphReaderI) (err error) {
 			}
 		case ChangeKindDeleteNode:
 			if c.NodeID == t.RootNodeID {
-				err = eh.Errorf("cannot delete root node")
+				err = eh.Errorf("cannot delete root node: %w", t.ErrRootImmutable)
 				return
 			}
 			if !exists(c.NodeID) {
-				err = eb.Build().Stringer("nodeID", c.NodeID).Errorf("node does not exist")
+				err = eb.Build().Stringer("nodeID", c.NodeID).Errorf("node: %w", t.ErrNodeMissing)
 				return
 			}
+		default:
+			err = eb.Build().Uint8("kind", uint8(c.Kind)).Errorf("unknown change kind: %w", ErrIllFormed)
+			return
 		}
 	}
 	return
@@ -292,14 +295,18 @@ func (inst *Patch) validateAgainst(g t.GraphReaderI) (err error) {
 // purged by SweepTombstones (or, in future, Forget): the resurrection
 // would produce a node with no recoverable bytes, which breaks the
 // system's content guarantees. Past the retention horizon, the patch is
-// effectively permanent.
+// effectively permanent. A node both introduced and deleted solely by
+// this patch is removed altogether rather than resurrected, so purging
+// its tombstone does not block unapplying this patch.
 func (inst *Patch) Unapply(g t.GraphStoreI) (err error) {
 	// Pre-flight: every node we are about to remove must have no incident
 	// edges from other patches.
+	ownNew := make(map[t.NodeID]struct{})
 	for _, c := range inst.Changes {
 		if c.Kind != ChangeKindNewNode {
 			continue
 		}
+		ownNew[c.NodeID] = struct{}{}
 		err = assertNoForeignEdges(g, c.NodeID, inst.Hash)
 		if err != nil {
 			err = eb.Build().Stringer("hash", inst.Hash).Errorf("unapply: %w", err)
@@ -307,14 +314,6 @@ func (inst *Patch) Unapply(g t.GraphStoreI) (err error) {
 		}
 	}
 
-	// deleterCount reports how many patches currently hold a node
-	// tombstoned, when the store can tell us (the concrete PushoutGraph can).
-	deleterCount := func(id t.NodeID) (n int, known bool) {
-		if dc, ok := g.(interface{ NodeDeleterCount(id t.NodeID) int }); ok {
-			n, known = dc.NodeDeleterCount(id), true
-		}
-		return
-	}
 	ownDeletes := make(map[t.NodeID]struct{})
 	for _, c := range inst.Changes {
 		if c.Kind == ChangeKindDeleteNode {
@@ -335,26 +334,26 @@ func (inst *Patch) Unapply(g t.GraphStoreI) (err error) {
 			err = eb.Build().Stringer("hash", inst.Hash).Stringer("nodeID", c.NodeID).Errorf("unapply: node is tombstoned by another still-applied patch: %w", ErrHasDependents)
 			return
 		}
-		if n, known := deleterCount(c.NodeID); known && n > 1 {
+		if n := g.NodeDeleterCount(c.NodeID); n > 1 {
 			err = eb.Build().Stringer("hash", inst.Hash).Stringer("nodeID", c.NodeID).Int("patches", n).Errorf("unapply: node is tombstoned by other patches: %w", ErrHasDependents)
 			return
 		}
 	}
 
 	// Pre-flight: every node whose undeletion would actually resurrect it
-	// (we are its last deleter) must still have reconstructible content.
-	// If the sweep dropped it, the patch can no longer be unapplied;
-	// surface a clear error rather than producing an empty-content node.
-	// While other deleters remain, no resurrection happens and the purge
-	// is irrelevant to this unapply.
+	// (we are its last deleter, and we are not also removing it as our own
+	// NewNode) must still have reconstructible content.
 	for _, c := range inst.Changes {
 		if c.Kind != ChangeKindDeleteNode {
+			continue
+		}
+		if _, selfIntroduced := ownNew[c.NodeID]; selfIntroduced {
 			continue
 		}
 		if g.NodeContentStatus(c.NodeID) != t.NodeContentStatusPurged {
 			continue
 		}
-		if n, known := deleterCount(c.NodeID); known && n > 1 {
+		if n := g.NodeDeleterCount(c.NodeID); n > 1 {
 			continue
 		}
 		err = eb.Build().Stringer("hash", inst.Hash).Stringer("nodeID", c.NodeID).Errorf("unapply: node has been swept: %w", ErrRetentionPermanent)
@@ -371,8 +370,16 @@ func (inst *Patch) Unapply(g t.GraphStoreI) (err error) {
 // are re-resolved. It is the mutation tail shared by Unapply and by
 // Apply's rollback of a partially applied patch.
 func (inst *Patch) revert(g t.GraphStoreI, changes []Change) (err error) {
+	ownNew := make(map[t.NodeID]struct{})
+	for _, c := range changes {
+		if c.Kind == ChangeKindNewNode {
+			ownNew[c.NodeID] = struct{}{}
+		}
+	}
 	// Pass 1: undelete nodes, each once: the store keeps a node's deleters as
-	// a set, so a patch that deletes a node twice is in it once.
+	// a set, so a patch that deletes a node twice is in it once. A purged node
+	// that this same patch introduced (and is about to remove in pass 2) skips
+	// UndeleteNode so RemoveNode tears down the tombstone directly.
 	undeleted := make(map[t.NodeID]struct{})
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
@@ -383,6 +390,9 @@ func (inst *Patch) revert(g t.GraphStoreI, changes []Change) (err error) {
 			continue
 		}
 		undeleted[c.NodeID] = struct{}{}
+		if _, selfIntroduced := ownNew[c.NodeID]; selfIntroduced && g.NodeContentStatus(c.NodeID) == t.NodeContentStatusPurged {
+			continue
+		}
 		err = g.UndeleteNode(c.NodeID, inst.Hash)
 		if err != nil {
 			err = eb.Build().Stringer("nodeID", c.NodeID).Errorf("unapply DeleteNode: %w", err)

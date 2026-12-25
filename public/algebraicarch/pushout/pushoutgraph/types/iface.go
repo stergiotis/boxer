@@ -13,6 +13,7 @@ type GraphReaderI interface {
 	HasNode(id NodeID) bool
 	IsLive(id NodeID) bool
 	IsDeleted(id NodeID) bool
+	NodeDeleterCount(id NodeID) int
 	NodeContent(id NodeID) []byte
 	NodeContentStatus(id NodeID) NodeContentStatusE
 
@@ -57,50 +58,31 @@ type GraphStoreI interface {
 	CloneStore() GraphStoreI
 }
 
-// InspectableI provides deep read access to internal state for invariant
-// checking and quality control. This interface is deliberately broad —
-// invariant checking needs to see everything. Only the QC subsystem
-// should depend on it.
-type InspectableI interface {
+// VisualizableI extends GraphReaderI with deleted-node and edge-source
+// iteration needed by DOT/Graphviz rendering and full-graph visualizers.
+type VisualizableI interface {
 	GraphReaderI
-
-	// Full node enumeration (including deleted).
 	AllDeletedNodes() iter.Seq[NodeID]
-
-	// Raw edge access not already exposed by GraphReader.
 	ForwardEdgeSources() iter.Seq[NodeID]
+}
+
+// InspectableI provides strictly read-only deep access to internal state for
+// invariant checking and quality control. Only the QC subsystem should depend
+// on it.
+//
+// Implementations must NOT mutate internal state (such as union-find path
+// compression) during any InspectableI method so concurrent readers under a
+// shared lock remain race-free.
+type InspectableI interface {
+	VisualizableI
 	BackwardEdgeSources() iter.Seq[NodeID]
 	HasLiveEdgeTo(src, dest NodeID) bool
-
-	// Tombstone deleter bookkeeping.
-	NodeDeleterCount(id NodeID) int
-
-	// Deleted partition inspection.
 	DeletedPartitionContains(id NodeID) bool
 	DeletedPartitionFind(id NodeID) NodeID
 	DeletedPartitionRepresentatives() iter.Seq[NodeID]
 	DeletedPartitionMembers(rep NodeID) iter.Seq[NodeID]
-
-	// Pseudo-edge bookkeeping.
 	DirtyRepCount() int
 	PseudoEdgeReasonCount(src, dest NodeID) int
 	ReasonPseudoEdgesForRep(rep NodeID) iter.Seq[[2]NodeID]
 	AllTrackedPseudoEdges() iter.Seq[[2]NodeID]
-
-	// Boundary computation (for completeness check).
-	ExportFindBoundaryNodes(component []NodeID) (sources, dests []NodeID)
-	ExportFindReachableBoundary(src NodeID, component, dests []NodeID) []NodeID
-
-	// Resolution trigger.
-	ResolvePseudoEdges()
-}
-
-// VisualizableI provides read access for DOT/Graphviz rendering.
-// Includes deleted nodes and all edge kinds for a complete picture.
-type VisualizableI interface {
-	AllLiveNodes() iter.Seq[NodeID]
-	AllDeletedNodes() iter.Seq[NodeID]
-	NodeContent(id NodeID) []byte
-	ForwardEdges(src NodeID) iter.Seq[Edge]
-	ForwardEdgeSources() iter.Seq[NodeID]
 }

@@ -37,8 +37,12 @@ func TestCheckForm(tt *testing.T) {
 		{"an edge with content", []Change{with(edge, func(c *Change) { c.Content = []byte("hidden") })}, false},
 		{"an edge with a node", []Change{with(edge, func(c *Change) { c.NodeID = other })}, false},
 		{"a defect in a later change", []Change{node, with(del, func(c *Change) { c.Dest = other })}, false},
+		{"deletion of the root node", []Change{{Kind: ChangeKindDeleteNode, NodeID: t.RootNodeID}}, false},
 	} {
 		tt.Run(tc.name, func(tt *testing.T) {
+			if err := CheckChangesForm(tc.changes); tc.ok != (err == nil) || (err != nil && !errors.Is(err, ErrIllFormed)) {
+				tt.Errorf("CheckChangesForm: err = %v, want ok = %v", err, tc.ok)
+			}
 			// As built, before the fixup of the self-references, and after it.
 			for stage, p := range map[string]*Patch{"raw": {Changes: tc.changes}, "hashed": NewPatch("a", "", nil, tc.changes)} {
 				err := p.CheckForm()
@@ -48,4 +52,14 @@ func TestCheckForm(tt *testing.T) {
 			}
 		})
 	}
+
+	tt.Run("unknown change kind", func(tt *testing.T) {
+		bad := []Change{{Kind: ChangeKindE(99)}}
+		if err := CheckChangesForm(bad); !errors.Is(err, ErrIllFormed) {
+			tt.Fatalf("CheckChangesForm(unknown kind) = %v, want ErrIllFormed", err)
+		}
+		if err := (&Patch{Changes: bad}).CheckForm(); !errors.Is(err, ErrIllFormed) {
+			tt.Fatalf("CheckForm(unknown kind) = %v, want ErrIllFormed", err)
+		}
+	})
 }

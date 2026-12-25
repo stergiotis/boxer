@@ -1,11 +1,8 @@
 // Seam-based unit tests for the text backend: a scripted RunnerI fake
 // replaces the pijul binary, so the backend's own logic — first-write
 // add, record flow, state parsing, credit attribution, conflict
-// passthrough, error propagation — is exercised hermetically. The
-// binary-gated differential test covers fidelity against real pijul;
-// these cover the paths that test cannot reach (error injections) and
-// run everywhere.
-package pijul
+// passthrough, error propagation — is exercised hermetically.
+package textcli
 
 import (
 	"context"
@@ -14,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pijul"
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
@@ -90,7 +88,7 @@ func (f *fakeRunner) LatestChangeFile(ctx context.Context, repoDir string) (stri
 	return f.changeFile, nil
 }
 
-func newFakeTextRepo(tt *testing.T, f *fakeRunner) RepoI {
+func newFakeTextRepo(tt *testing.T, f *fakeRunner) pijul.RepoI {
 	tt.Helper()
 	repo := NewPijulTextBackend(f, "customer.txt").NewRepo("alice", filepath.Join(tt.TempDir(), "repo"))
 	if _, err := repo.Init(context.Background()); err != nil {
@@ -109,21 +107,19 @@ func calls(f *fakeRunner, name string) int {
 	return n
 }
 
-// First SetAndRecord must `pijul add` the tracked file; later ones must
-// not. The recorded id comes from LatestHash.
 func TestTextBackend_FirstWriteAddsTrackedFile(tt *testing.T) {
 	ctx := context.Background()
 	f := &fakeRunner{latestHash: "FAKEHASH1234"}
 	repo := newFakeTextRepo(tt, f)
 
-	id, _, err := repo.SetAndRecord(ctx, []KVLine{{Path: "k", Value: "v"}}, "alice", "first")
+	id, _, err := repo.SetAndRecord(ctx, []pijul.KVLine{{Path: "k", Value: "v"}}, "alice", "first")
 	if err != nil {
 		tt.Fatal(err)
 	}
 	if id.Hex != "FAKEHASH1234" {
 		tt.Fatalf("id: %q", id.Hex)
 	}
-	if _, _, err := repo.SetAndRecord(ctx, []KVLine{{Path: "k", Value: "w"}}, "alice", "second"); err != nil {
+	if _, _, err := repo.SetAndRecord(ctx, []pijul.KVLine{{Path: "k", Value: "w"}}, "alice", "second"); err != nil {
 		tt.Fatal(err)
 	}
 	if got := calls(f, "add"); got != 1 {
@@ -134,20 +130,15 @@ func TestTextBackend_FirstWriteAddsTrackedFile(tt *testing.T) {
 	}
 }
 
-// A failing LatestHash after a successful record must surface as an
-// error, not a silent empty/sentinel id (review finding L5).
 func TestTextBackend_LatestHashErrorPropagates(tt *testing.T) {
 	f := &fakeRunner{latestHashErr: eh.Errorf("boom")}
 	repo := newFakeTextRepo(tt, f)
-	_, _, err := repo.SetAndRecord(context.Background(), []KVLine{{Path: "k", Value: "v"}}, "alice", "m")
+	_, _, err := repo.SetAndRecord(context.Background(), []pijul.KVLine{{Path: "k", Value: "v"}}, "alice", "m")
 	if err == nil || !strings.Contains(err.Error(), "reading the new hash failed") {
 		tt.Fatalf("expected hash-read failure, got: %v", err)
 	}
 }
 
-// Quoted values must survive the write→parse round trip through the
-// real tracked file, and credit attribution must match on the QUOTED
-// content key (the unquoted key was a review regression).
 func TestTextBackend_StateParsesQuotedValuesWithCredit(tt *testing.T) {
 	ctx := context.Background()
 	f := &fakeRunner{
@@ -162,7 +153,7 @@ func TestTextBackend_StateParsesQuotedValuesWithCredit(tt *testing.T) {
 			`> len "2\""` + "\n",
 	}
 	repo := newFakeTextRepo(tt, f)
-	if _, _, err := repo.SetAndRecord(ctx, []KVLine{{Path: "len", Value: `2"`}}, "alice", "quoted"); err != nil {
+	if _, _, err := repo.SetAndRecord(ctx, []pijul.KVLine{{Path: "len", Value: `2"`}}, "alice", "quoted"); err != nil {
 		tt.Fatal(err)
 	}
 	cells, log, _, err := repo.State(ctx)
@@ -180,8 +171,6 @@ func TestTextBackend_StateParsesQuotedValuesWithCredit(tt *testing.T) {
 	}
 }
 
-// Conflict markers in the working copy short-circuit credit and carry
-// both sides out.
 func TestTextBackend_StateParsesConflictMarkers(tt *testing.T) {
 	ctx := context.Background()
 	f := &fakeRunner{}
@@ -205,8 +194,6 @@ func TestTextBackend_StateParsesConflictMarkers(tt *testing.T) {
 	}
 }
 
-// A pathologically long line must surface the scanner error instead of
-// returning a silently truncated cell list (review finding M5).
 func TestTextBackend_StateSurfacesScannerError(tt *testing.T) {
 	ctx := context.Background()
 	repo := newFakeTextRepo(tt, &fakeRunner{})
@@ -220,7 +207,6 @@ func TestTextBackend_StateSurfacesScannerError(tt *testing.T) {
 	}
 }
 
-// Pull passes the conflict classification through untouched.
 func TestTextBackend_PullConflictPassthrough(tt *testing.T) {
 	ctx := context.Background()
 	f := &fakeRunner{pullConflict: true}
@@ -233,7 +219,6 @@ func TestTextBackend_PullConflictPassthrough(tt *testing.T) {
 	}
 }
 
-// ExportLatest ships the latest change file's bytes with the latest hash.
 func TestTextBackend_ExportLatest(tt *testing.T) {
 	ctx := context.Background()
 	dir := tt.TempDir()
@@ -248,6 +233,6 @@ func TestTextBackend_ExportLatest(tt *testing.T) {
 		tt.Fatal(err)
 	}
 	if env.ID.Hex != "DEADBEEF1234" || string(env.Bytes) != "BINARY" {
-		tt.Fatalf("envelope: %+v", env)
+		tt.Fatalf("unexpected envelope: %+v", env)
 	}
 }

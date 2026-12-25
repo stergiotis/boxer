@@ -26,6 +26,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	t "github.com/stergiotis/boxer/public/algebraicarch/pushout/pushoutgraph/types"
@@ -554,6 +555,92 @@ func CheckReopenDurabilityWith(ctx context.Context, open OpenFunc, location stri
 	return
 }
 
+// CheckConcurrentReads verifies that concurrent read operations are
+// race-free and that LoadEnvelopes releases any internal lock before
+// invoking its yield callback (allowing re-entrant reads inside the
+// loop body without deadlocking).
+func CheckConcurrentReads(ctx context.Context, open OpenFunc, location string) (err error) {
+	return CheckConcurrentReadsWith(ctx, open, location, Fixtures{})
+}
+
+// CheckConcurrentReadsWith is CheckConcurrentReads over the given fixtures.
+func CheckConcurrentReadsWith(ctx context.Context, open OpenFunc, location string, fx Fixtures) (err error) {
+	st, err := open(location)
+	if err != nil {
+		return eh.Errorf("open: %w", err)
+	}
+	defer func() { _ = st.Close() }()
+	envelopes := fx.usable(st)
+	fx = fx.orOpaque()
+	if len(fx.Envelopes) < 3 {
+		return eh.Errorf("fixtures: %d envelopes, need at least 3", len(fx.Envelopes))
+	}
+	e1, e2, e3 := fx.Envelopes[0], fx.Envelopes[1], fx.Envelopes[2]
+	if envelopes {
+		if err = st.PutEnvelopes(ctx, []repo.Envelope{
+			{Hash: e1.Hash, Framed: e1.Framed},
+			{Hash: e2.Hash, Framed: e2.Framed},
+			{Hash: e3.Hash, Framed: e3.Framed},
+		}); err != nil {
+			return eh.Errorf("put envelopes: %w", err)
+		}
+	}
+	if err = st.AppendAppliedBatch(ctx, []t.PatchHash{h(1), h(2)}); err != nil {
+		return eh.Errorf("append applied: %w", err)
+	}
+	if err = st.SaveSnapshot(ctx, repo.Snapshot{Applied: []t.PatchHash{h(1)}, PushoutGraph: []byte("G")}); err != nil {
+		return eh.Errorf("save snapshot: %w", err)
+	}
+	if err = st.UpdateRetention(ctx, repo.RetentionDelta{Upsert: []repo.RetentionEntry{{Node: nid(1, 0), UnixNano: 42}}}); err != nil {
+		return eh.Errorf("update retention: %w", err)
+	}
+
+	const workers = 8
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			if envelopes {
+				// Re-enter GetEnvelope inside LoadEnvelopes' yield callback.
+				for env, lerr := range st.LoadEnvelopes(ctx, []t.PatchHash{e1.Hash, e2.Hash, e3.Hash}) {
+					if lerr != nil {
+						errs <- eh.Errorf("concurrent load envelopes: %w", lerr)
+						return
+					}
+					got, gerr := st.GetEnvelope(ctx, env.Hash)
+					if gerr != nil || !fx.Equal(got, env.Framed) {
+						errs <- eh.Errorf("re-entrant get envelope %v: %q, %v", env.Hash, got, gerr)
+						return
+					}
+				}
+			}
+			applied, aerr := st.LoadApplied(ctx)
+			if aerr != nil || len(applied) != 2 {
+				errs <- eh.Errorf("concurrent load applied: %v, %v", applied, aerr)
+				return
+			}
+			if _, _, serr := st.LoadSnapshot(ctx); serr != nil {
+				errs <- eh.Errorf("concurrent load snapshot: %w", serr)
+				return
+			}
+			if _, rerr := st.LoadRetention(ctx); rerr != nil {
+				errs <- eh.Errorf("concurrent load retention: %w", rerr)
+				return
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		if err == nil {
+			err = e
+		}
+	}
+	return
+}
+
 // Run executes the full conformance suite. Each check gets a fresh
 // location under t.TempDir().
 func Run(tt *testing.T, open OpenFunc) {
@@ -582,6 +669,7 @@ func RunWith(tt *testing.T, open OpenFunc, fx Fixtures) {
 		{"Snapshot", CheckSnapshot},
 		{"Retention", CheckRetention},
 		{"ReopenDurability", with(CheckReopenDurabilityWith)},
+		{"ConcurrentReads", with(CheckConcurrentReadsWith)},
 	}
 	for _, c := range checks {
 		tt.Run(c.name, func(tt *testing.T) {

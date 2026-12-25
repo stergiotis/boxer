@@ -3,13 +3,15 @@
 // BackendI implementations are each other's reference; divergence means
 // one of them mis-models patch semantics or the cell codec. Skipped when
 // no pijul binary is installed.
-package pijul
+package textcli
 
 import (
 	"context"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/stergiotis/boxer/public/algebraicarch/pushout/pijul"
 )
 
 func TestBackends_DifferentialStateEquivalence(tt *testing.T) {
@@ -18,10 +20,10 @@ func TestBackends_DifferentialStateEquivalence(tt *testing.T) {
 	}
 	ctx := context.Background()
 
-	native := NewPushoutBackend().NewRepo("alice", tt.TempDir())
+	native := pijul.NewPushoutBackend().NewRepo("alice", tt.TempDir())
 	text := NewPijulTextBackend(NewCliRunner(), "customer.txt").
 		NewRepo("alice", filepath.Join(tt.TempDir(), "repo"))
-	repos := []RepoI{native, text}
+	repos := []pijul.RepoI{native, text}
 
 	for _, r := range repos {
 		if _, err := r.Init(ctx); err != nil {
@@ -29,7 +31,7 @@ func TestBackends_DifferentialStateEquivalence(tt *testing.T) {
 		}
 	}
 
-	script := [][]KVLine{
+	script := [][]pijul.KVLine{
 		{{Path: "name", Value: "Alice"}, {Path: "city", Value: "Bern"}},
 		{{Path: "name", Value: "Alice"}, {Path: "city", Value: "Zurich"}, {Path: "tier", Value: "gold"}},
 		{{Path: "name", Value: "Alice"}, {Path: "tier", Value: `2"`}},
@@ -40,7 +42,7 @@ func TestBackends_DifferentialStateEquivalence(tt *testing.T) {
 				tt.Fatalf("step %d on %T: %v", step, r, err)
 			}
 		}
-		var states [][]KVLine
+		var states [][]pijul.KVLine
 		for _, r := range repos {
 			cells, _, _, err := r.State(ctx)
 			if err != nil {

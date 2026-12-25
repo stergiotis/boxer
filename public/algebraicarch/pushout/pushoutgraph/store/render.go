@@ -109,22 +109,45 @@ type conflictRenderer struct {
 	regions int
 }
 
-// render prints a region: its ordered parts one after the other, each part of
-// several SCCs as an order conflict.
-func (inst *conflictRenderer) render(members []int) {
-	for _, part := range inst.series(members) {
-		if len(part) == 1 {
-			inst.renderSCC(inst.sccs[part[0]])
+type renderFrame struct {
+	text    string
+	members []int
+	sccIdx  int
+}
+
+// render prints a region iteratively: its ordered parts one after the other,
+// each part of several SCCs as an order conflict. Using an explicit work stack
+// prevents goroutine stack overflow on deeply nested conflicts.
+func (inst *conflictRenderer) render(rootMembers []int) {
+	stack := []renderFrame{{members: rootMembers, sccIdx: -1}}
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.text != "" {
+			inst.buf.WriteString(top.text)
 			continue
 		}
-		inst.buf.WriteString(">>>>>>> order conflict\n")
-		for i, side := range inst.sides(part) {
-			if i > 0 {
-				inst.buf.WriteString("=======\n")
-			}
-			inst.render(side)
+		if top.sccIdx >= 0 {
+			inst.renderSCC(inst.sccs[top.sccIdx])
+			continue
 		}
-		inst.buf.WriteString("<<<<<<< order conflict\n")
+		parts := inst.series(top.members)
+		for pIdx := len(parts) - 1; pIdx >= 0; pIdx-- {
+			part := parts[pIdx]
+			if len(part) == 1 {
+				stack = append(stack, renderFrame{sccIdx: part[0]})
+				continue
+			}
+			sides := inst.sides(part)
+			stack = append(stack, renderFrame{text: "<<<<<<< order conflict\n", sccIdx: -1})
+			for i := len(sides) - 1; i >= 0; i-- {
+				stack = append(stack, renderFrame{members: sides[i], sccIdx: -1})
+				if i > 0 {
+					stack = append(stack, renderFrame{text: "=======\n", sccIdx: -1})
+				}
+			}
+			stack = append(stack, renderFrame{text: ">>>>>>> order conflict\n", sccIdx: -1})
+		}
 	}
 }
 

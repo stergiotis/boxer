@@ -45,7 +45,7 @@ var _ HashingEncoderI = (*Encoder)(nil)
 func NewEncoder(w EncoderWriterI, hasher hash.Hash) *Encoder {
 	flushLimit := 512 / 8
 	if hasher != nil {
-		flushLimit = hasher.Size()
+		flushLimit = hasher.BlockSize()
 	}
 	return &Encoder{
 		w:          w,
@@ -65,12 +65,16 @@ func (inst *Encoder) Reset() {
 
 // SetHasher starts hashing afresh with hasher. Bytes the previous hasher had
 // buffered but not yet taken belong to the previous hash and are dropped,
-// not carried into the new one.
+// not carried into the new one. Passing nil disables hashing.
 func (inst *Encoder) SetHasher(hasher hash.Hash) {
 	inst.hasher = hasher
-	inst.hasher.Reset()
 	inst.hashBuffer.Reset()
-	inst.flushLimit = hasher.BlockSize()
+	if hasher != nil {
+		inst.hasher.Reset()
+		inst.flushLimit = hasher.BlockSize()
+	} else {
+		inst.flushLimit = 512 / 8
+	}
 }
 func (inst *Encoder) SetWriter(w EncoderWriterI) {
 	inst.w = w

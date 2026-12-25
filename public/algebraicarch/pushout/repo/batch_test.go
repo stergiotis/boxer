@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stergiotis/boxer/public/algebraicarch/pushout/envelope"
@@ -24,6 +25,7 @@ import (
 // engine cost from fsync cost, and for the semantics tests: its
 // Capabilities are settable so one double can play every store shape.
 type memStore struct {
+	mu      sync.Mutex
 	env     map[t.PatchHash][]byte
 	applied []t.PatchHash
 	snap    *repo.Snapshot
@@ -38,14 +40,22 @@ func newMemStore() *memStore {
 	return &memStore{env: map[t.PatchHash][]byte{}, caps: repo.AllCapabilities()}
 }
 
-func (m *memStore) Capabilities() repo.Capabilities { return m.caps }
+func (m *memStore) Capabilities() repo.Capabilities {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.caps
+}
 
 func (m *memStore) AppendAppliedBatch(_ context.Context, hs []t.PatchHash) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.applied = append(m.applied, hs...)
 	return nil
 }
 
 func (m *memStore) PutEnvelope(_ context.Context, h t.PatchHash, b []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.puts++
 	if _, ok := m.env[h]; !ok {
 		m.env[h] = b
@@ -54,6 +64,8 @@ func (m *memStore) PutEnvelope(_ context.Context, h t.PatchHash, b []byte) error
 }
 
 func (m *memStore) PutEnvelopes(_ context.Context, envs []repo.Envelope) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.batchPuts++
 	for _, e := range envs {
 		if _, ok := m.env[e.Hash]; !ok {
@@ -64,10 +76,14 @@ func (m *memStore) PutEnvelopes(_ context.Context, envs []repo.Envelope) error {
 }
 
 func (m *memStore) LoadEnvelopes(ctx context.Context, hs []t.PatchHash) iter.Seq2[repo.Envelope, error] {
+	m.mu.Lock()
 	m.batchLoads++
+	m.mu.Unlock()
 	return func(yield func(repo.Envelope, error) bool) {
 		for _, h := range hs {
+			m.mu.Lock()
 			b, ok := m.env[h]
+			m.mu.Unlock()
 			if !ok {
 				yield(repo.Envelope{Hash: h}, repo.ErrEnvelopeNotFound)
 				return
@@ -80,6 +96,8 @@ func (m *memStore) LoadEnvelopes(ctx context.Context, hs []t.PatchHash) iter.Seq
 }
 
 func (m *memStore) GetEnvelope(_ context.Context, h t.PatchHash) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.gets++
 	b, ok := m.env[h]
 	if !ok {
@@ -89,11 +107,15 @@ func (m *memStore) GetEnvelope(_ context.Context, h t.PatchHash) ([]byte, error)
 }
 
 func (m *memStore) AppendApplied(_ context.Context, h t.PatchHash) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.applied = append(m.applied, h)
 	return nil
 }
 
 func (m *memStore) ReplaceApplied(_ context.Context, hs []t.PatchHash) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !m.caps.ReplaceApplied {
 		return repo.ErrUnsupported
 	}
@@ -102,10 +124,14 @@ func (m *memStore) ReplaceApplied(_ context.Context, hs []t.PatchHash) error {
 }
 
 func (m *memStore) LoadApplied(_ context.Context) ([]t.PatchHash, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return slices.Clone(m.applied), nil
 }
 
 func (m *memStore) SaveSnapshot(_ context.Context, s repo.Snapshot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.caps.Snapshots {
 		m.snap = &s
 	}
@@ -113,6 +139,8 @@ func (m *memStore) SaveSnapshot(_ context.Context, s repo.Snapshot) error {
 }
 
 func (m *memStore) LoadSnapshot(_ context.Context) (repo.Snapshot, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.snap == nil {
 		return repo.Snapshot{}, false, nil
 	}
@@ -120,6 +148,8 @@ func (m *memStore) LoadSnapshot(_ context.Context) (repo.Snapshot, bool, error) 
 }
 
 func (m *memStore) UpdateRetention(_ context.Context, delta repo.RetentionDelta) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.deltas = append(m.deltas, delta)
 	if m.caps.RetentionLedger {
 		m.ret = repo.ApplyRetentionDelta(m.ret, delta)
@@ -128,7 +158,9 @@ func (m *memStore) UpdateRetention(_ context.Context, delta repo.RetentionDelta)
 }
 
 func (m *memStore) LoadRetention(_ context.Context) ([]repo.RetentionEntry, error) {
-	return m.ret, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.ret), nil
 }
 
 func (m *memStore) Close() error { return nil }

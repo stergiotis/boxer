@@ -145,14 +145,15 @@ func Push(ctx context.Context, from *repo.Repo, peer PeerI, acc AcceptorI) (stat
 	return
 }
 
-// minus returns the elements of a not present in b, preserving a's order.
+// minus returns the unique elements of a not present in b, preserving first-seen order.
 func minus(a, b []t.PatchHash) (out []t.PatchHash) {
-	have := make(map[t.PatchHash]struct{}, len(b))
+	have := make(map[t.PatchHash]struct{}, len(b)+len(a))
 	for _, h := range b {
 		have[h] = struct{}{}
 	}
 	for _, h := range a {
 		if _, ok := have[h]; !ok {
+			have[h] = struct{}{}
 			out = append(out, h)
 		}
 	}

@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -119,6 +118,7 @@ type PushoutRepo struct {
 	retention   repo.RetentionMode
 	noSnapshots bool
 	eng         *repo.Repo
+	recordMu    sync.Mutex // serialises SetAndRecord's read-diff-record sequence
 }
 
 // noSnapshotStore is the filestore with snapshots switched off: saves
@@ -187,6 +187,7 @@ func (inst *PushoutRepo) Init(ctx context.Context) (audit string, err error) {
 	}
 	reg, err := NewEnvelopeRegistry()
 	if err != nil {
+		_ = fst.Close()
 		return
 	}
 	eng, err := repo.Open(ctx, repo.Options{
@@ -198,6 +199,7 @@ func (inst *PushoutRepo) Init(ctx context.Context) (audit string, err error) {
 		Retention: inst.retention,
 	})
 	if err != nil {
+		_ = fst.Close()
 		return
 	}
 	inst.eng = eng
@@ -273,11 +275,38 @@ func cellsFromLinearOrder(v repo.ViewI, order []t.NodeID) (cells []KVLine) {
 	return
 }
 
+// conflictedNodeSet collects live node IDs participating in any order,
+// cycle, or orphan conflict reported by v.Conflicts(). Shared by State
+// and changesForResolution so clean duplicate-key rows are never reported
+// as conflicts or silently collapsed.
+func conflictedNodeSet(v repo.ViewI) map[t.NodeID]struct{} {
+	conflicted := make(map[t.NodeID]struct{})
+	for _, ci := range v.Conflicts() {
+		switch ci.Kind {
+		case "order":
+			// Nodes[0] is the common parent; the incomparable children
+			// are the actual conflict participants.
+			for _, n := range ci.Nodes[1:] {
+				conflicted[n] = struct{}{}
+			}
+		case "cycle", "orphan":
+			for _, n := range ci.Nodes {
+				conflicted[n] = struct{}{}
+			}
+		}
+	}
+	return conflicted
+}
+
 // cellsFromConflictedPushoutGraph handles the conflict case by grouping live
-// nodes by cell path; every live node for a path becomes one side of
-// the ConflictData. Ordering is alphabetical (no linear order exists).
+// nodes by cell path. Paths with a single live node or whose nodes do not
+// participate in any detected conflict stay clean KVLines; conflicted
+// multi-node paths become a ConflictData with values ordered deterministically
+// by CompareNodeID. Ordering across paths is alphabetical (no linear order
+// exists).
 func cellsFromConflictedPushoutGraph(v repo.ViewI) (cells []KVLine) {
 	g := v.Graph()
+	conflicted := conflictedNodeSet(v)
 	byPath := make(map[string][]t.NodeID)
 	var paths []string
 	for n := range g.AllLiveNodes() {
@@ -296,37 +325,45 @@ func cellsFromConflictedPushoutGraph(v repo.ViewI) (cells []KVLine) {
 	slices.Sort(paths)
 	for _, p := range paths {
 		nodes := byPath[p]
-		switch len(nodes) {
-		case 1:
-			n := nodes[0]
-			_, val, _ := splitKVLine(strings.TrimSuffix(string(g.NodeContent(n)), "\n"))
-			cell := KVLine{Path: p, Value: val}
-			meta := metaToPatchMetadata(v, n.Patch)
-			if !meta.ID.Empty() {
-				cell.Credit = &meta
-			}
-			cells = append(cells, cell)
-		default:
-			values := make([]string, 0, len(nodes))
+		slices.SortFunc(nodes, t.CompareNodeID)
+		isConflicted := slices.ContainsFunc(nodes, func(n t.NodeID) bool {
+			_, ok := conflicted[n]
+			return ok
+		})
+		if len(nodes) == 1 || !isConflicted {
 			for _, n := range nodes {
 				_, val, ok := splitKVLine(strings.TrimSuffix(string(g.NodeContent(n)), "\n"))
 				if !ok {
 					continue
 				}
-				values = append(values, val)
+				cell := KVLine{Path: p, Value: val}
+				meta := metaToPatchMetadata(v, n.Patch)
+				if !meta.ID.Empty() {
+					cell.Credit = &meta
+				}
+				cells = append(cells, cell)
 			}
-			cd := &ConflictData{}
-			if len(values) > 0 {
-				cd.AliceValue = values[0]
-			}
-			if len(values) > 1 {
-				cd.BobValue = values[1]
-			}
-			if len(values) > 2 {
-				cd.OtherValues = append(cd.OtherValues, values[2:]...)
-			}
-			cells = append(cells, KVLine{Path: p, Conflict: cd})
+			continue
 		}
+		values := make([]string, 0, len(nodes))
+		for _, n := range nodes {
+			_, val, ok := splitKVLine(strings.TrimSuffix(string(g.NodeContent(n)), "\n"))
+			if !ok {
+				continue
+			}
+			values = append(values, val)
+		}
+		cd := &ConflictData{}
+		if len(values) > 0 {
+			cd.AliceValue = values[0]
+		}
+		if len(values) > 1 {
+			cd.BobValue = values[1]
+		}
+		if len(values) > 2 {
+			cd.OtherValues = append(cd.OtherValues, values[2:]...)
+		}
+		cells = append(cells, KVLine{Path: p, Conflict: cd})
 	}
 	return
 }
@@ -353,8 +390,12 @@ func metaToPatchMetadata(v repo.ViewI, h t.PatchHash) (m PatchMetadata) {
 // SetAndRecord computes the diff (or, in conflict mode, the resolution
 // plus clean-cell edits) inside a read transaction, then records
 // through the engine. Creating a brand-new cell during a conflict is
-// rejected (ErrCellCreateWhileConflicted).
+// rejected (ErrCellCreateWhileConflicted). Serialised per PushoutRepo
+// via recordMu so concurrent SetAndRecord calls cannot diff against a
+// stale graph snapshot.
 func (inst *PushoutRepo) SetAndRecord(ctx context.Context, cells []KVLine, author string, message string) (id PatchID, audit string, err error) {
+	inst.recordMu.Lock()
+	defer inst.recordMu.Unlock()
 	if inst.eng == nil {
 		err = eh.Errorf("repo not initialised")
 		return
@@ -457,7 +498,7 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 		}
 		byPath[path] = append(byPath[path], n)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 
 	// Reject creation attempts before emitting any change.
 	for _, c := range cells {
@@ -470,21 +511,7 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 		}
 	}
 
-	conflicted := make(map[t.NodeID]struct{})
-	for _, ci := range v.Conflicts() {
-		switch ci.Kind {
-		case "order":
-			// Nodes[0] is the common parent; the incomparable children
-			// are the actual conflict participants.
-			for _, n := range ci.Nodes[1:] {
-				conflicted[n] = struct{}{}
-			}
-		case "cycle", "orphan":
-			for _, n := range ci.Nodes {
-				conflicted[n] = struct{}{}
-			}
-		}
-	}
+	conflicted := conflictedNodeSet(v)
 
 	nodeValue := func(n t.NodeID) (val string, ok bool) {
 		_, val, ok = splitKVLine(strings.TrimSuffix(string(g.NodeContent(n)), "\n"))
@@ -494,6 +521,7 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 	var newNodeIndex uint64
 	for _, path := range paths {
 		nodes := byPath[path]
+		slices.SortFunc(nodes, t.CompareNodeID)
 		isConflicted := slices.ContainsFunc(nodes, func(n t.NodeID) bool {
 			_, ok := conflicted[n]
 			return ok
@@ -567,31 +595,57 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 	return
 }
 
-// commonAnchors picks an upContext + downContext for a new node that
-// replaces a set of conflict-sibling live nodes. Conflict siblings in
-// the demo's KV-row pattern share their parent and child anchors (all
-// were inserted by `LineDiff` between the same two unchanged
-// neighbours), so the first sibling's first live parent / child gives
-// the right anchors. The parent is the root when the sibling has no other,
-// and the child is none at the end of the file. An ill-formed sibling, placed
-// before the root or next to itself, does not pass that on.
+// commonAnchors picks a deterministic upContext + downContext for a new node
+// that replaces a set of conflict-sibling live nodes. Every member of
+// conflictNodes is excluded from both candidate sets so cycles among siblings
+// (including self-edges and 2-cycles) never anchor the replacement onto a node
+// being deleted in the same patch; RootNodeID is excluded from downContext and
+// used as fallback upContext when no external live parent exists. Candidates
+// are sorted by CompareNodeID so every replica selects identical anchors
+// regardless of map iteration order.
 func commonAnchors(g t.GraphReaderI, conflictNodes []t.NodeID) (upContext, downContext []t.NodeID) {
 	if len(conflictNodes) == 0 {
 		return
 	}
-	sample := conflictNodes[0]
-	upContext = []t.NodeID{t.RootNodeID}
-	for p := range g.LiveParents(sample) {
-		if p != sample {
-			upContext = []t.NodeID{p}
-			break
+	excluded := make(map[t.NodeID]struct{}, len(conflictNodes))
+	for _, n := range conflictNodes {
+		excluded[n] = struct{}{}
+	}
+	var upCandidates, downCandidates []t.NodeID
+	seenUp := make(map[t.NodeID]struct{})
+	seenDown := make(map[t.NodeID]struct{})
+	for _, n := range conflictNodes {
+		for p := range g.LiveParents(n) {
+			if _, skip := excluded[p]; skip {
+				continue
+			}
+			if _, dup := seenUp[p]; !dup {
+				seenUp[p] = struct{}{}
+				upCandidates = append(upCandidates, p)
+			}
+		}
+		for ch := range g.LiveChildren(n) {
+			if ch == t.RootNodeID {
+				continue
+			}
+			if _, skip := excluded[ch]; skip {
+				continue
+			}
+			if _, dup := seenDown[ch]; !dup {
+				seenDown[ch] = struct{}{}
+				downCandidates = append(downCandidates, ch)
+			}
 		}
 	}
-	for ch := range g.LiveChildren(sample) {
-		if ch != t.RootNodeID {
-			downContext = []t.NodeID{ch}
-			break
-		}
+	if len(upCandidates) > 0 {
+		slices.SortFunc(upCandidates, t.CompareNodeID)
+		upContext = []t.NodeID{upCandidates[0]}
+	} else {
+		upContext = []t.NodeID{t.RootNodeID}
+	}
+	if len(downCandidates) > 0 {
+		slices.SortFunc(downCandidates, t.CompareNodeID)
+		downContext = []t.NodeID{downCandidates[0]}
 	}
 	return
 }
@@ -706,19 +760,5 @@ func (inst *PushoutRepo) ExportLatest(ctx context.Context) (env PatchEnvelope, a
 		Bytes:    framed,
 	}
 	audit = fmt.Sprintf("[pushout-native] export-latest %s", env.ID.Short())
-	return
-}
-
-// formatCellLine renders one [KVLine] to a single line of pijul-style
-// text — including the trailing newline. The line is what gets stored
-// as a node's content; matching content across patches is what
-// [patch.LineDiff] uses to detect "kept" lines.
-//
-// The value is strconv.Quote'd so that quotes, backslashes, and even
-// newlines round-trip exactly through [splitKVLine]; the path is
-// validated by [validateCellPaths] to be quote/space/newline-free, so
-// the first space is always the separator.
-func formatCellLine(c KVLine) (s string) {
-	s = c.Path + " " + strconv.Quote(c.Value) + "\n"
 	return
 }

@@ -938,3 +938,95 @@ func TestRepo_KnownLimitation_RecreationIdentityDivergesAcrossRepos(tt *testing.
 	assertInvariants(tt, a)
 	assertInvariants(tt, b)
 }
+
+// TestRepo_UnrecordReplaceFaultPreservesTombstoneStamp verifies that a failed
+// ReplaceApplied during Unrecord does not erase the tombstoned node's durable
+// retention timestamp from the ledger.
+func TestRepo_UnrecordReplaceFaultPreservesTombstoneStamp(tt *testing.T) {
+	ctx := context.Background()
+	dir := tt.TempDir()
+	opts := testOptions(tt, dir)
+	fault := &faultStore{StorageI: opts.Storage}
+	opts.Storage = fault
+	r, err := repo.Open(ctx, opts)
+	if err != nil {
+		tt.Fatal(err)
+	}
+	_, nA := recordLine(tt, r, t.RootNodeID, "alpha")
+	hDel := recordDelete(tt, r, nA)
+
+	stampsBefore, err := r.RetentionStamps(ctx)
+	if err != nil || len(stampsBefore) != 1 {
+		tt.Fatalf("stamps before = %v, %v", stampsBefore, err)
+	}
+
+	fault.failReplace = true
+	if err := r.Unrecord(ctx, hDel); !errors.Is(err, errInjected) {
+		tt.Fatalf("expected injected ReplaceApplied fault, got %v", err)
+	}
+	_ = fault.Close()
+
+	// Reopen with a clock far in the future; the original tombstone stamp must
+	// still come from the ledger rather than resetting to replay time.
+	opts2 := testOptions(tt, dir)
+	opts2.Clock = func() time.Time { return time.Unix(2_500_000_000, 0).UTC() }
+	r2, err := repo.Open(ctx, opts2)
+	if err != nil {
+		tt.Fatal(err)
+	}
+	defer func() { _ = r2.Close(ctx) }()
+	stampsAfter, err := r2.RetentionStamps(ctx)
+	if err != nil || len(stampsAfter) != 1 {
+		tt.Fatalf("stamps after = %v, %v", stampsAfter, err)
+	}
+	if stampsAfter[0].UnixNano != stampsBefore[0].UnixNano {
+		tt.Fatalf("tombstone stamp drifted across failed Unrecord: got %d, want %d", stampsAfter[0].UnixNano, stampsBefore[0].UnixNano)
+	}
+}
+
+// TestRepo_ViewGraphIsReadOnly confirms View seals off mutating interfaces
+// while remaining inspectable for invariant checking.
+func TestRepo_ViewGraphIsReadOnly(tt *testing.T) {
+	ctx := context.Background()
+	r := openTest(tt, tt.TempDir())
+	defer func() { _ = r.Close(ctx) }()
+	recordLine(tt, r, t.RootNodeID, "alpha")
+
+	err := r.View(ctx, func(v repo.ViewI) error {
+		if _, ok := v.Graph().(t.GraphWriterI); ok {
+			tt.Fatal("View.Graph() must not implement GraphWriterI")
+		}
+		if _, ok := v.Visualizable().(t.GraphWriterI); ok {
+			tt.Fatal("View.Visualizable() must not implement GraphWriterI")
+		}
+		if errs := qc.CheckInvariants(v.Graph().(t.InspectableI)); len(errs) != 0 {
+			tt.Fatalf("invariants failed via sealed View: %v", errs)
+		}
+		return nil
+	})
+	if err != nil {
+		tt.Fatal(err)
+	}
+}
+
+// TestRepo_RecordUnknownChangeKindAndPlaceholderFreeDuplicate verifies that
+// unknown ChangeKindE returns patch.ErrIllFormed without panicking and that
+// duplicate placeholder-free records fail immediately with ErrIdentityExhausted.
+func TestRepo_RecordUnknownChangeKindAndPlaceholderFreeDuplicate(tt *testing.T) {
+	ctx := context.Background()
+	r := openTest(tt, tt.TempDir())
+	defer func() { _ = r.Close(ctx) }()
+
+	if _, err := r.Record(ctx, "a", "bad kind", []patch.Change{{Kind: patch.ChangeKindE(99)}}); !errors.Is(err, patch.ErrIllFormed) {
+		tt.Fatalf("unknown ChangeKindE: got %v, want patch.ErrIllFormed", err)
+	}
+
+	_, nA := recordLine(tt, r, t.RootNodeID, "alpha")
+	del := []patch.Change{{Kind: patch.ChangeKindDeleteNode, NodeID: nA}}
+	if _, err := r.Record(ctx, "a", "del", del); err != nil {
+		tt.Fatalf("first delete: %v", err)
+	}
+	if _, err := r.Record(ctx, "a", "del", del); !errors.Is(err, repo.ErrIdentityExhausted) {
+		tt.Fatalf("duplicate placeholder-free delete: got %v, want ErrIdentityExhausted", err)
+	}
+}

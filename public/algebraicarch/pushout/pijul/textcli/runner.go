@@ -1,4 +1,10 @@
-package pijul
+// Package textcli provides the CLI text-file backend for [pijul.BackendI]
+// that serialises [pijul.KVLine] cells to pijul's flat-KV working-copy
+// format and shells out to the `pijul` binary via [RunnerI].
+//
+// Separating this package from `pijul` keeps the core domain types and
+// native pushout backend free of `os/exec` and external binary dependencies.
+package textcli
 
 import (
 	"bytes"
@@ -17,7 +23,7 @@ import (
 )
 
 // RunnerI is the lower-level CLI-verb seam used by the text
-// backend. External consumers normally go through [BackendI]/[RepoI],
+// backend. External consumers normally go through [pijul.BackendI]/[pijul.RepoI],
 // which deal in domain objects rather than pijul subcommand arguments;
 // the interface is exported so that test fakes (and out-of-package
 // alternative runners) can satisfy it.
@@ -57,7 +63,7 @@ var _ RunnerI = (*cliRunner)(nil)
 
 // NewCliRunner returns a runner that drives the system `pijul` binary
 // via extbin with conservative timeouts. The zero-valued [cliRunner]
-// is also usable. Callers seed the [pijulTextBackend] with it.
+// is also usable. Callers seed [NewPijulTextBackend] with it.
 func NewCliRunner() (inst *cliRunner) {
 	inst = &cliRunner{
 		runTimeout: defaultRunTimeout,
@@ -94,9 +100,6 @@ func (inst *cliRunner) runCmd(ctx context.Context, dir string, name string, args
 
 	cmdStr := fmt.Sprintf("$ %s %s", name, strings.Join(args, " "))
 
-	// extbin.Pijul resolves the pijul binary; the returned *exec.Cmd is driven
-	// exactly as before so cmd.Run()'s *exec.ExitError propagates unchanged for
-	// Pull's conflict (exit-code 1) inspection.
 	cmd, cerr := extbin.Pijul.Command(cctx, extbin.Opts{Dir: dir}, args...)
 	if cerr != nil {
 		audit = fmt.Sprintf("%s\n[ERROR] %v", cmdStr, cerr)
@@ -260,9 +263,7 @@ func (inst *cliRunner) Credit(ctx context.Context, repoDir string, file string) 
 
 // LatestChangeFile returns the most recently modified file under
 // <repoDir>/.pijul/changes/ — used by the demo's "Email Patch" feature
-// to extract a binary patch for peer-to-peer distribution. Pijul splits
-// hashes into nested directories, so a mod-time scan is the most
-// portable way to find "the patch I just recorded".
+// to extract a binary patch for peer-to-peer distribution.
 func (inst *cliRunner) LatestChangeFile(ctx context.Context, repoDir string) (patchPath string, err error) {
 	changeDir := filepath.Join(repoDir, ".pijul", "changes")
 	var maxTime time.Time
