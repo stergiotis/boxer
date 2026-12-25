@@ -22,11 +22,6 @@ const (
 	cardGap float32 = 12
 	// titleLines is the title's line clamp — the common card convention.
 	titleLines = 2
-	// runePx estimates a proportional rune's advance at the body size, on
-	// the wide side so a cut usually lands before the clip; runeSmallPx the
-	// same at the small size.
-	runePx      float32 = 7.0
-	runeSmallPx float32 = 6.2
 	// factLabelShare is the label column's share of a fact row.
 	factLabelShare float32 = 0.38
 )
@@ -170,11 +165,6 @@ func (inst Layout) CardOrigin(i int) (x, y float32) {
 // textW is the text column's width.
 func (inst Layout) textW() float32 { return inst.CardW - 2*cardPad }
 
-// lineRunes estimates how many body-size runes fit one line of the text
-// column; smallRunes the same at the small size.
-func (inst Layout) lineRunes() int  { return max(8, int(inst.textW()/runePx)) }
-func (inst Layout) smallRunes() int { return max(8, int(inst.textW()/runeSmallPx)) }
-
 // VisibleRange is the ordinals [lo, hi) of the cards whose row meets the
 // viewport — offset down the grid and viewH tall — widened by slack rows on
 // each side.
@@ -215,6 +205,24 @@ func (inst Layout) Neighbour(i, n, dx, dy int) int {
 		return i
 	}
 	return min(row*inst.Cols+i%inst.Cols, n-1)
+}
+
+// scrollPoint is the position down the grid that has to stand at the middle
+// of a viewport viewH tall, scrolled to offset, for lo..hi to be inside it
+// with the least movement. ok is false when it already is. A card taller than
+// the viewport is shown from its top.
+func scrollPoint(offset, viewH, lo, hi float32) (middle float32, ok bool) {
+	to := offset
+	if hi > to+viewH {
+		to = hi - viewH
+	}
+	if lo < to {
+		to = lo
+	}
+	if d := to - offset; d < 1 && d > -1 {
+		return 0, false
+	}
+	return to + viewH/2, true
 }
 
 // Fit is the size a source of (srcW, srcH) takes contained in box: scaled

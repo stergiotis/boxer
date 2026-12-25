@@ -775,3 +775,31 @@ says how far its worst estimate is past the tolerance or short of it. A service
 with no estimate said "all within" and now says "no estimate". Scenarios past
 the seventh, whose colours repeat, take another marker shape, and pointing at
 a legend entry brings its points forward.
+
+### 2026-12-25 — the board: lanes scroll alone, colours show, keys work
+
+A review of the pane and its widget with long lanes and awkward cards. What
+changed, and where it departs from the text above:
+
+- **Colours.** The legend's swatches, the accent bullets and the tally dots
+  (§SD2) were an icon-font point one or two pixels wide, so the board had no
+  readable key. They are drawn as a filled circle now. Past twelve dots a card
+  shows one dot and the number per kind, and its hover says the tally in words.
+- **Lanes.** The board scrolled as one, which took the lane titles and counts
+  out of view with the first long lane. Each lane scrolls its own cards. The
+  lanes share the pane's width while each keeps a least width, and the board
+  scrolls sideways past that. The grouped views still scroll as one, under one
+  row of titles.
+- **Selection.** The selected card had a stroke in its own accent colour, which
+  read as a state of the card, and grew by the stroke. Every card now takes the
+  theme's accent and keeps its size.
+- **Keyboard and cursor (§SD3).** A clicked board takes the arrow keys, and the
+  selection they move is published like a click. A row selected in another pane
+  is scrolled to. On a board that is not read-only, Ctrl with an arrow moves the
+  card; this pane stays read-only.
+- **Cost.** Cards scrolled out of a lane are not drawn. A capture of the board
+  as a document still draws all of them.
+
+Left as they are: work-in-progress limits, which would need a column in the
+`lanes` CTE (§SD6), moves in the grouped views, and a way to reach the board
+from the keyboard alone.

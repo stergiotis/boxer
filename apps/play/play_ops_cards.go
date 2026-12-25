@@ -310,7 +310,7 @@ func addCardsOps(s *appops.Set[*PlayLauncher, opsSnap]) {
 			"warnings the pane raised, the hero's media type or why it cannot be shown, and the page and settings",
 		set:        opSetCardsOptions,
 		setSummary: "turn the Cards pane's page, or set cards per page, card density or hero aspect",
-		gesture:    "the density and aspect buttons and the pager above the cards",
+		gesture:    "Card size, Picture shape and the pager above the cards",
 		follows: []string{"the pane draws with the new settings from its next frame; the result is not rerun",
 			"a new result turns back to the first page; a selection moved elsewhere turns to its page"},
 		read:  cardsReading,

@@ -5,12 +5,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // moveKind is the one card action a frame can carry (a user can click at most
@@ -27,11 +29,13 @@ const (
 )
 
 const (
-	defaultColumnWidth float32 = 240
-	// boardMinHeight floors the board in an unbounded scroll host so its
-	// ScrollArea has a bounded rect to scroll (schemaview's dockMinHeight
-	// idiom). A bounded host (FillHost) lets the board fill its rect instead.
-	boardMinHeight float32 = 520
+	// bodyGap separates two lines of a card.
+	bodyGap float32 = 2
+	// headerBadgePad is what a count badge adds around its number.
+	headerBadgePad float32 = 16
+	// scrollAlignCenter is ScrollToCursor's alignment code (0 top, 1 centre,
+	// 2 bottom).
+	scrollAlignCenter uint8 = 1
 	// emptyColumnHeaderClear offsets the drop insertion line below a column
 	// header when the target column has no other cards, so it lands in the card
 	// area rather than over the title.
@@ -77,8 +81,14 @@ type Input struct {
 	// ReadOnly hides the move controls and suppresses moves; selection still
 	// works.
 	ReadOnly bool
-	// ColumnWidth overrides the per-lane width; 0 uses defaultColumnWidth.
+	// ColumnWidth is the width of a lane's cards. 0 lets the lanes share the
+	// pane where they fit side by side, within bounds, and takes a default
+	// width where they do not.
 	ColumnWidth float32
+	// Whole draws every lane at its full height with no scrolling of its own
+	// and every card in it, for a host that captures the board as a document
+	// rather than showing it in a pane.
+	Whole bool
 	// Group selects the arrangement: GroupNone (flat, the default),
 	// GroupByParent (a swimlane per parent), or GroupByField (a swimlane per
 	// GroupField value). Pointer-drag is available in flat mode; grouped modes
@@ -99,6 +109,10 @@ type Result struct {
 	// Clicked is the card whose frame was clicked this frame, 0 for none.
 	// The selection in State has already moved to it.
 	Clicked uint64
+	// Selected is the card the person moved the selection to this frame, by a
+	// click or by the keyboard, 0 for none. The selection in State has
+	// already moved to it.
+	Selected uint64
 	// Err is set when the board cannot be drawn: a nil State.
 	Err error
 }
@@ -106,10 +120,10 @@ type Result struct {
 // ErrNeedsState is Result.Err when Input.State is nil.
 var ErrNeedsState = errors.New("kanban: Input.State is required")
 
-// Render draws the board: columns left-to-right inside one board ScrollArea,
-// each a fixed-width lane of card frames with per-card move controls. A move
-// clicked this frame is applied to the Model after the pass (so the card
-// relocates next frame) and reported in [Result.Moves].
+// Render draws the board: columns left-to-right inside one sideways
+// ScrollArea, each a lane with its header above its own scrolled stack of
+// cards. A move made by a drop or by the keyboard is applied to the Model and
+// reported in [Result.Moves].
 func Render(in Input) (res Result) {
 	m, st := in.Model, in.State
 	if st == nil {
@@ -120,39 +134,58 @@ func Render(in Input) (res Result) {
 		return
 	}
 	if m == nil || len(m.Columns) == 0 {
+		for rt := range c.RichTextLabel("The board has no lanes.") {
+			rt.Small().Weak()
+		}
 		return
 	}
 	st.clicked = 0
-	st.sizeSeqs(len(m.Columns), len(m.Cards))
-	defer func() { res.Clicked = st.clicked }()
-	colW := in.ColumnWidth
-	if colW <= 0 {
-		colW = defaultColumnWidth
-	}
-	density := styletokens.ActiveDensity()
-
-	if in.Group == GroupByParent || (in.Group == GroupByField && in.GroupField != nil) {
-		renderGrouped(in, m, st, colW, density)
-		return
-	}
+	defer func() {
+		res.Clicked = st.clicked
+		if st.clicked != 0 {
+			res.Selected = st.clicked
+		}
+	}()
+	grouped := in.Group == GroupByParent || (in.Group == GroupByField && in.GroupField != nil)
 
 	var actCard uint64
 	var act moveKind
+	var g geometry
 
 	for range c.IdScope(in.Ids.PrepareStr(in.ScopeKey)) {
-		if !in.FillHost {
-			c.UiSetMinHeight(boardMinHeight)
-		}
-		for range c.ScrollArea().Vscroll(true).Hscroll(true).AutoShrink(false, false).KeepIter() {
-			for range c.Horizontal().KeepIter() {
-				for i := range m.Columns {
-					aCard, aKind := renderColumn(in, m, st, i, colW, density)
-					if aKind != mvNone {
-						actCard, act = aCard, aKind
-					}
+		g = st.plan(in, m)
+		st.sizeSeqs(len(m.Columns), len(m.Cards))
+		st.heights.learn(m, g.colW, g.density)
+		applyKeys(in, m, st, !grouped, func() cells {
+			if grouped {
+				return m.laneCells(groupedSwimlanes(in, m))
+			}
+			return m.flatCells()
+		}, &res)
+		st.focused = st.keyFrameID != 0 &&
+			c.CurrentApplicationState.StateManager.GetResponseByIdRaw(st.keyFrameID).HasFocus()
+		kf := c.Frame(in.Ids.PrepareStr("keys")).CaptureKeys(uint64(boardKeyMask))
+		st.keyFrameID = kf.Id()
+		for range kf.KeepIter() {
+			// The scroll areas keep their offsets under this id, so that two
+			// boards in one ui do not share them.
+			for range c.PushId(in.Ids.PrepareStr("board")).KeepIter() {
+				if grouped {
+					renderGrouped(in, m, st, g)
+				} else {
+					actCard, act = renderFlat(in, m, st, g)
 				}
 			}
 		}
+		if st.clicked != 0 {
+			// Clicking a card focuses the board, so the arrow keys work
+			// straight after. The capture Frame does not sense clicks, so
+			// focus is asked for here rather than arriving on its own.
+			c.RequestFocus(st.keyFrameID)
+		}
+	}
+	if grouped {
+		return
 	}
 
 	if act != mvNone && !in.ReadOnly {
@@ -180,7 +213,7 @@ func Render(in Input) (res Result) {
 	// (one-frame lag), which is exact here because the layout is frozen for the
 	// duration of a drag — nothing moves until the drop lands.
 	if st.drag != nil {
-		updateAndPaintDrag(st, m, density)
+		updateAndPaintDrag(st, m, g.density)
 		if st.dragStop {
 			if st.drag.dropOK && !in.ReadOnly {
 				if mv, ok := m.moveTo(st.drag.cardID, st.drag.dropColumn, st.drag.dropIndex); ok {
@@ -192,6 +225,97 @@ func Render(in Input) (res Result) {
 		}
 	}
 	return
+}
+
+// plan probes the pane and lays the lanes out in it. The probe answers one
+// frame late, and not at all while the host discards the board (a hidden
+// tab), so the last good size is held.
+func (st *State) plan(in Input, m *Model) (g geometry) {
+	if w, h, ok := c.CapturePaneSize(in.Ids.ProbeSeq("pane")); ok {
+		st.paneW, st.paneH = w, h
+	}
+	h := boardMinHeight
+	if in.FillHost && st.paneH > 0 && st.paneH < boardMaxHeight {
+		h = st.paneH
+	}
+	return planBoard(st.paneW, h, in.ColumnWidth, len(m.Columns), styletokens.ActiveDensity())
+}
+
+// renderFlat draws the lanes side by side. Each is placed at a computed rect,
+// so its height is the board's and not its content's.
+func renderFlat(in Input, m *Model, st *State, g geometry) (actCard uint64, act moveKind) {
+	take := func(card uint64, kind moveKind) {
+		if kind != mvNone {
+			actCard, act = card, kind
+		}
+	}
+	if in.Whole {
+		for range c.HorizontalTop().KeepIter() {
+			c.UiSetItemSpacing(0, 0)
+			for i := range m.Columns {
+				take(renderColumn(in, m, st, i, g))
+				c.AddSpace(g.gap)
+			}
+		}
+		return
+	}
+	for range c.ScrollArea().Hscroll(true).Vscroll(false).AutoShrink(false, false).KeepIter() {
+		st.probeBoard(in.Ids)
+		c.UiSetMinWidth(g.boardW())
+		c.UiSetMinHeight(g.laneH())
+		for i := range m.Columns {
+			x := g.laneX(i)
+			for range c.AllocateUiAtRect(x, 0, x+g.laneW(), g.laneH()).KeepIter() {
+				c.UiClipToMaxRect()
+				take(renderColumn(in, m, st, i, g))
+			}
+		}
+		st.revealSideways(m, g)
+	}
+	return
+}
+
+// probeBoard reads how far the board is scrolled sideways.
+func (st *State) probeBoard(ids *c.WidgetIdStack) {
+	sm := c.CurrentApplicationState.StateManager
+	content := ids.ProbeSeq("board")
+	c.CaptureUiAvailableRect(content)
+	pane, ok := sm.GetUiRect(ids.ProbeSeq("pane"))
+	r, ok2 := sm.GetUiRect(content)
+	if ok && ok2 {
+		st.boardOff = pane.MinX - r.MinX
+	}
+}
+
+// revealSideways scrolls the lane of the card to reveal into the pane and
+// ends the request. The lane's own scroll was asked for inside the lane.
+func (st *State) revealSideways(m *Model, g geometry) {
+	if st.reveal == 0 {
+		return
+	}
+	if st.revealWait {
+		// The lane has not reported the heights the place follows from.
+		st.revealWait = false
+		c.RequestRepaint()
+		return
+	}
+	card := m.cardByID(st.reveal)
+	st.reveal = 0
+	if card == nil || g.paneW <= 0 {
+		return
+	}
+	x := g.laneX(m.columnIndex(card.ColumnID))
+	if at, ok := scrollPoint(st.boardOff, g.paneW, x, x+g.laneW()); ok {
+		scrollTo(at, 0)
+	}
+}
+
+// scrollTo asks the enclosing scroll area to centre the point (x, y) of the
+// content. It goes after the content it measures from.
+func scrollTo(x, y float32) {
+	for range c.AllocateUiAtRect(x, y, x, y).KeepIter() {
+		c.ScrollToCursor(scrollAlignCenter)
+	}
 }
 
 // RenderLegend draws the board's dot legend: an always-visible row of one
@@ -222,7 +346,7 @@ func RenderLegend(legend []DotKind) {
 // whole multi-widget Horizontal in HoverText was tried first and silently
 // dropped its content, so the swatch dot stays outside the wrap.
 func renderLegendEntry(dk DotKind) {
-	for rt := range c.RichTextLabelColored(dk.Color, color.Transparent, icons.PhDot) {
+	for rt := range c.RichTextLabelColored(dk.Color, color.Transparent, swatchGlyph) {
 		rt.Small()
 	}
 	if dk.Tooltip == "" {
@@ -239,155 +363,175 @@ func renderLegendEntry(dk DotKind) {
 }
 
 // renderColumn draws one lane: a panel Frame around a width-pinned Vertical
-// carrying the header and the lane's cards.
-func renderColumn(in Input, m *Model, st *State, colIdx int, colW float32, density styletokens.DensityE) (actCard uint64, act moveKind) {
+// carrying the header and, scrolled under it, the lane's cards.
+func renderColumn(in Input, m *Model, st *State, colIdx int, g geometry) (actCard uint64, act moveKind) {
 	ids := in.Ids
 	col := m.Columns[colIdx]
-	atFirst := colIdx == 0
-	atLast := colIdx == len(m.Columns)-1
 	idxs := m.cardIndicesIn(col.ID)
 
 	for range c.IdScope(ids.PrepareStr("col")) {
 		for range c.IdScope(ids.PrepareSeq(col.ID)) {
 			st.laneSeq[colIdx] = ids.ProbeSeq("rect")
+			// The right margin is the scroll area's: its bar stands there,
+			// clear of the cards.
 			for range c.Frame(ids.PrepareStr("lane")).
 				Fill(color.Hex(styletokens.NeutralBgPanel.AsHex())).
 				CornerRadius(styletokens.RoundingMd).
-				InnerMargin(styletokens.PaddingDefault(density)).
+				InnerMarginSides(g.pad, 0, g.pad, g.pad).
 				KeepIter() {
 				for range c.Vertical().KeepIter() {
-					c.UiSetMinWidth(colW)
-					c.UiSetMaxWidth(colW)
-					renderColumnHeader(ids, col, len(idxs), density)
-					c.AddSpace(styletokens.GapInline(density))
-					for _, ci := range idxs {
-						aCard, aKind := renderCard(in, m, st, ci, colW, atFirst, atLast, density, !in.ReadOnly)
-						if aKind != mvNone {
-							actCard, act = aCard, aKind
+					c.UiSetItemSpacing(0, 0)
+					c.UiSetMinWidth(g.colW + g.pad)
+					c.UiSetMaxWidth(g.colW + g.pad)
+					renderColumnHeader(ids, col, len(idxs), len(m.Cards), g)
+					c.AddSpace(g.cardGap)
+					if in.Whole {
+						actCard, act = renderCards(in, m, st, colIdx, idxs, g)
+						continue
+					}
+					sm := c.CurrentApplicationState.StateManager
+					viewSeq, contentSeq := ids.ProbeSeq("view"), ids.ProbeSeq("content")
+					c.CaptureUiAvailableRect(viewSeq)
+					// A scroll area keeps its offset under the id of the ui it
+					// is in, which is the same for every lane without this.
+					for range c.PushId(ids.PrepareStr("scroll")).KeepIter() {
+						for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).MinScrolledHeight(0).KeepIter() {
+							c.CaptureUiAvailableRect(contentSeq)
+							view, ok := sm.GetUiRect(viewSeq)
+							content, ok2 := sm.GetUiRect(contentSeq)
+							if ok && ok2 {
+								st.views[colIdx] = laneView{offset: view.MinY - content.MinY, height: view.MaxY - view.MinY, ok: true}
+							}
+							actCard, act = renderCards(in, m, st, colIdx, idxs, g)
 						}
 					}
-					if len(idxs) == 0 {
-						for rt := range c.RichTextLabel("— empty —") {
-							rt.Weak().Small().Italics()
-						}
-					}
-					// Snapshot the lane's rect (viewport-absolute, one-frame lag)
-					// for drag hit-testing: which column is the pointer over.
-					c.CaptureUiRect(st.laneSeq[colIdx])
 				}
+				// Snapshot the lane's rect (viewport-absolute, one-frame lag)
+				// for drag hit-testing: which column is the pointer over.
+				c.CaptureUiRect(st.laneSeq[colIdx])
 			}
 		}
-		c.AddSpace(styletokens.GapItems(density)) // gap to the next lane
 	}
 	return
 }
 
-// renderColumnHeader draws the lane title and a pill count of its cards.
-func renderColumnHeader(ids *c.WidgetIdStack, col Column, count int, density styletokens.DensityE) {
-	for range c.Horizontal().KeepIter() {
-		for rt := range c.RichTextLabel(col.Title) {
-			rt.Strong().Heading()
+// renderCards draws a lane's cards top to bottom. A card known to stand clear
+// of the lane's viewport is not drawn; the space it takes is. While a card is
+// dragged they are all drawn, since the drop is measured against their rects.
+func renderCards(in Input, m *Model, st *State, colIdx int, idxs []int, g geometry) (actCard uint64, act moveKind) {
+	c.UiSetMinWidth(g.colW)
+	c.UiSetMaxWidth(g.colW)
+	if len(idxs) == 0 {
+		for rt := range c.RichTextLabel("No cards") {
+			rt.Weak().Small()
 		}
-		c.AddSpace(styletokens.GapInline(density))
-		badge.New(ids.PrepareStr("count"), strconv.Itoa(count)).
+		return
+	}
+	view := st.views[colIdx]
+	cull := !in.Whole && st.drag == nil
+	var y, skipped float32
+	revealAt, revealKnown := float32(-1), true
+	for _, ci := range idxs {
+		id := m.Cards[ci].ID
+		h, known := st.heights.byID[id]
+		if id == st.reveal {
+			revealAt, revealKnown = y, revealKnown && known && view.ok
+		} else if revealAt < 0 {
+			revealKnown = revealKnown && known
+		}
+		if cull && known && !view.visible(y, h) {
+			skipped += h + g.cardGap
+			y += h + g.cardGap
+			continue
+		}
+		if skipped > 0 {
+			c.AddSpace(skipped)
+			skipped = 0
+		}
+		aCard, aKind := renderCard(in, m, st, ci, g, colIdx == 0, colIdx == len(m.Columns)-1, !in.ReadOnly)
+		if aKind != mvNone {
+			actCard, act = aCard, aKind
+		}
+		y += h + g.cardGap
+	}
+	if skipped > 0 {
+		c.AddSpace(skipped)
+	}
+	if revealAt >= 0 && !in.Whole {
+		if !revealKnown {
+			st.revealWait = true
+			return
+		}
+		h := st.heights.byID[st.reveal]
+		if at, ok := scrollPoint(view.offset, view.height, revealAt, revealAt+h); ok {
+			scrollTo(0, at)
+		}
+	}
+	return
+}
+
+// renderColumnHeader draws the lane title and a pill count of its cards. A
+// title longer than the lane is cut and shown whole on hover.
+func renderColumnHeader(ids *c.WidgetIdStack, col Column, count, total int, g geometry) {
+	for range c.Horizontal().KeepIter() {
+		c.UiSetItemSpacing(g.cardGap, 0)
+		n := humanize.Comma(int64(count))
+		font := textmetrics.Proportional(styletokens.ScaledPt(styletokens.HeadingPt, g.density))
+		badgeW := textmetrics.Width(n, textmetrics.Proportional(styletokens.ScaledPt(styletokens.CaptionPt, g.density))) + headerBadgePad
+		title := textmetrics.Elide(col.Title, g.colW-badgeW-g.cardGap, font)
+		draw := func() {
+			c.LabelAtoms(c.Atoms().BeginRichText(title).Strong().Heading().End().Keep()).Extend().Selectable(false).Send()
+		}
+		if title != col.Title {
+			for range c.HoverText(col.Title).KeepIter() {
+				draw()
+			}
+		} else {
+			draw()
+		}
+		badge.New(ids.PrepareStr("count"), n).
 			Tone(badge.ToneNeutral).
 			Variant(badge.VariantSoft).
 			Size(badge.SizeSm).
 			Pill().
+			Tooltip(laneShareText(count, total)).
 			Send()
 	}
 }
 
 // renderCard draws one card Frame (click-sensed for selection) and its controls.
-func renderCard(in Input, m *Model, st *State, ci int, colW float32, atFirst, atLast bool, density styletokens.DensityE, dragEnabled bool) (actCard uint64, act moveKind) {
+// A card with dots says on hover what they count.
+func renderCard(in Input, m *Model, st *State, ci int, g geometry, atFirst, atLast bool, dragEnabled bool) (actCard uint64, act moveKind) {
 	ids := in.Ids
 	card := m.Cards[ci]
-	selected := st.sel == card.ID
-	dragging := st.drag != nil && st.drag.cardID == card.ID
-
-	fill := color.Hex(styletokens.NeutralBgSurface.AsHex())
-	stroke := color.Hex(styletokens.NeutralBorderFaint.AsHex())
-	strokeW := styletokens.StrokeHair
-	if selected || dragging {
-		strokeW = styletokens.StrokeStrong
-		if card.Accent.Kind() != color.ColorKindNone {
-			stroke = card.Accent
-		} else {
-			stroke = color.Hex(styletokens.AccentDefault.AsHex())
-		}
-	}
+	kinds, counts, total := m.tally(card.Dots)
 
 	for range c.IdScope(ids.PrepareStr("card")) {
 		for range c.IdScope(ids.PrepareSeq(card.ID)) {
 			st.cardSeq[ci] = ids.ProbeSeq("rect")
+			st.heights.drawn = append(st.heights.drawn, drawnCard{id: card.ID, seq: st.cardSeq[ci]})
 			// Wrap the frame + footer in one Vertical so the CaptureUiRect below
 			// snapshots the whole card *unit*, not just the frame's inner content.
 			// The drag insertion line is placed in the gaps between these unit
 			// rects — capturing only the content rect (as an earlier cut did) put
 			// the line inside the card, above its footer, instead of in the gap.
 			for range c.Vertical().KeepIter() {
-				frame := c.Frame(ids.PrepareStr("frame")).
-					Fill(fill).
-					CornerRadius(styletokens.RoundingMd).
-					Stroke(strokeW, stroke).
-					InnerMargin(styletokens.PaddingTight(density)).
-					SenseClick()
-				if dragEnabled {
-					frame = frame.SenseDrag()
-				}
-				fid := frame.Id()
-				for range frame.KeepIter() {
-					bodyW := colW - 2*styletokens.PaddingTight(density)
-					c.UiSetMinWidth(bodyW)
-					c.UiSetMaxWidth(bodyW)
-
-					for range c.Horizontal().KeepIter() {
-						switch {
-						case card.ParentID != 0:
-							for rt := range c.RichTextLabel(icons.PhArrowElbowDownRight) {
-								rt.Weak()
-							}
-						case card.Accent.Kind() != color.ColorKindNone:
-							for rt := range c.RichTextLabelColored(card.Accent, color.Transparent, icons.PhDot) {
-								rt.Small()
-							}
-						}
-						// Wrapped, not plain: an unwrapped label is sized by its
-						// text, and a title longer than the lane pushes straight
-						// through the UiSetMaxWidth pin above — widening the card,
-						// the lane, and every lane after it. Wrapping keeps the
-						// card at colW and lets it grow downwards instead.
-						titleAtoms := c.Atoms()
-						titleAtoms = titleAtoms.BeginRichText(card.Title).Strong().End()
-						c.LabelAtoms(titleAtoms.Keep()).Wrap().Send()
+				if total > 0 {
+					// Around the frame and not inside it: the frame's click
+					// sense is above its body and takes the hover from it.
+					for range c.HoverText(tallyText(kinds, counts)).KeepIter() {
+						renderCardFrame(in, m, st, ci, g, dragEnabled, kinds, counts, total)
 					}
-					if card.Subtitle != "" {
-						for rt := range c.RichTextLabel(card.Subtitle) {
-							rt.Weak().Small()
-						}
-					}
-					renderRelations(ids, m, card)
-					renderDots(m, card.Dots, density)
-				}
-				resp := c.CurrentApplicationState.StateManager.GetResponseByIdRaw(fid)
-				if resp.HasPrimaryClicked() {
-					st.sel = card.ID
-					st.clicked = card.ID
-				}
-				if dragEnabled {
-					if resp.HasDragStarted() {
-						beginDrag(st, m, card, ci)
-					}
-					if st.drag != nil && st.drag.cardID == card.ID && resp.HasDragStopped() {
-						st.dragStop = true
-					}
+				} else {
+					renderCardFrame(in, m, st, ci, g, dragEnabled, nil, nil, 0)
 				}
 				// The controls are a footer row OUTSIDE the card Frame (a click-
 				// sensed Frame wins the pointer over buttons drawn inside it). They
 				// are gated behind showMoveButtons — off until they are styled;
-				// drag-and-drop is the move mechanism meanwhile.
+				// drag-and-drop and Ctrl with an arrow key are the move
+				// mechanisms meanwhile.
 				if showMoveButtons && !in.ReadOnly {
-					aCard, aKind := renderControls(ids, card, atFirst, atLast, density)
+					aCard, aKind := renderControls(ids, card, atFirst, atLast, g.density)
 					if aKind != mvNone {
 						actCard, act = aCard, aKind
 					}
@@ -397,41 +541,115 @@ func renderCard(in Input, m *Model, st *State, ci int, colW float32, atFirst, at
 				c.CaptureUiRect(st.cardSeq[ci])
 			}
 		}
-		c.AddSpace(styletokens.GapInline(density))
+		c.AddSpace(g.cardGap)
 	}
 	return
 }
 
-// renderDots paints a packed tally of small "•" dots along the card's bottom
-// edge: up to 3 [DotTally] entries, each Count copies of "•" in its
-// [DotKind]'s colour, explained board-wide by [RenderLegend] rather than a
-// per-dot tooltip. Composed as a single multi-run LabelAtoms call rather than
-// one widget per dot, so runs sit with zero gap — same colour or different —
-// reading as one continuous tally rather than spaced badges. Entries past the
-// third, non-positive counts, and ids absent from the board's DotLegend are
-// silently skipped; a no-op when nothing resolves.
-func renderDots(m *Model, dots []DotTally, density styletokens.DensityE) {
-	if len(dots) > 3 {
-		dots = dots[:3]
+// renderCardFrame draws the card itself and reads its click and drag.
+func renderCardFrame(in Input, m *Model, st *State, ci int, g geometry, dragEnabled bool, kinds []DotKind, counts []int, total int) {
+	ids := in.Ids
+	card := m.Cards[ci]
+	frame := c.Frame(ids.PrepareStr("frame"))
+	fid := frame.Id()
+	resp := c.CurrentApplicationState.StateManager.GetResponseByIdRaw(fid)
+
+	// Every card's selection looks the same: a stroke in the card's own
+	// accent read as a state of the card.
+	stroke, strokeW := styletokens.NeutralBorderFaint, styletokens.StrokeHair
+	switch {
+	case st.sel == card.ID || (st.drag != nil && st.drag.cardID == card.ID):
+		stroke, strokeW = styletokens.AccentDefault, styletokens.StrokeStrong
+	case resp.HasHovered():
+		stroke = styletokens.NeutralBorderDefault
 	}
-	pt := styletokens.ScaledPt(styletokens.MicroPt, density)
-	a := c.Atoms()
-	any := false
-	for _, dt := range dots {
-		if dt.Count <= 0 {
-			continue
-		}
-		dk, ok := m.dotKind(dt.ID)
-		if !ok {
-			continue
-		}
-		a = a.BeginRichTextColored(dk.Color, color.Transparent, strings.Repeat("•", dt.Count)).Size(pt).End()
-		any = true
+	// The stroke is part of the frame's size, so the margin gives back what a
+	// stronger one takes and a card keeps its size when it is selected.
+	margin := styletokens.PaddingTight(g.density) + styletokens.StrokeStrong - strokeW
+	frame = frame.
+		Fill(color.Hex(styletokens.NeutralBgSurface.AsHex())).
+		CornerRadius(styletokens.RoundingMd).
+		Stroke(strokeW, color.Hex(stroke.AsHex())).
+		InnerMargin(margin).
+		SenseClick().
+		HoverCursorPointer()
+	if dragEnabled {
+		frame = frame.SenseDrag()
 	}
-	if !any {
+	for range frame.KeepIter() {
+		for range c.Vertical().KeepIter() {
+			bodyW := g.colW - 2*(margin+strokeW)
+			c.UiSetMinWidth(bodyW)
+			c.UiSetMaxWidth(bodyW)
+			c.UiSetItemSpacing(g.cardGap, bodyGap)
+
+			for range c.HorizontalTop().KeepIter() {
+				switch {
+				case card.ParentID != 0:
+					for rt := range c.RichTextLabel(icons.PhArrowElbowDownRight) {
+						rt.Weak()
+					}
+				case card.Accent.Kind() != color.ColorKindNone:
+					for rt := range c.RichTextLabelColored(card.Accent, color.Transparent, swatchGlyph) {
+						rt.Small()
+					}
+				}
+				// Wrapped, not plain: an unwrapped label is sized by its
+				// text, and a title longer than the lane pushes straight
+				// through the UiSetMaxWidth pin above — widening the card,
+				// the lane, and every lane after it. Wrapping keeps the
+				// card at colW and lets it grow downwards instead.
+				titleAtoms := c.Atoms()
+				if card.Title == "" {
+					titleAtoms = titleAtoms.BeginRichText("(no title)").Weak().Italics().End()
+				} else {
+					titleAtoms = titleAtoms.BeginRichText(card.Title).Strong().End()
+				}
+				c.LabelAtoms(titleAtoms.Keep()).Wrap().Send()
+			}
+			if card.Subtitle != "" {
+				for rt := range c.RichTextLabel(card.Subtitle) {
+					rt.Weak().Small()
+				}
+			}
+			renderRelations(ids, m, card)
+			renderDots(kinds, counts, total, g.density)
+		}
+	}
+	if resp.HasPrimaryClicked() {
+		st.sel = card.ID
+		st.clicked = card.ID
+	}
+	if dragEnabled {
+		if resp.HasDragStarted() {
+			beginDrag(st, m, card, ci)
+		}
+		if st.drag != nil && st.drag.cardID == card.ID && resp.HasDragStopped() {
+			st.dragStop = true
+		}
+	}
+}
+
+// renderDots paints a card's tally along its bottom edge, in one label so the
+// runs sit side by side: a dot per counted thing while there are few enough to
+// count, else one dot and the number per kind. The kinds and their colours are
+// explained board-wide by [RenderLegend] and in words on the card's hover.
+func renderDots(kinds []DotKind, counts []int, total int, density styletokens.DensityE) {
+	if total == 0 {
 		return
 	}
-	c.LabelAtoms(a.Keep()).Send()
+	pt := styletokens.ScaledPt(styletokens.CaptionPt, density)
+	a := c.Atoms()
+	for i, dk := range kinds {
+		n := counts[i]
+		if total > maxTallyDots {
+			a = a.BeginRichTextColored(dk.Color, color.Transparent, swatchGlyph).Size(pt).End().
+				BeginRichText(" " + humanize.Comma(int64(n)) + "   ").Size(pt).End()
+			continue
+		}
+		a = a.BeginRichTextColored(dk.Color, color.Transparent, strings.Repeat(swatchGlyph, n)).Size(pt).End()
+	}
+	c.LabelAtoms(a.Keep()).Truncate().Send()
 }
 
 // renderRelations surfaces the one-level parent link: a "sub-item of …" trailer
@@ -448,12 +666,23 @@ func renderRelations(ids *c.WidgetIdStack, m *Model, card Card) {
 	}
 	if done, total := m.rollup(card.ID); total > 0 {
 		badge.New(ids.PrepareStr("kids"), icons.PhSquareHalfBottom+" "+strconv.Itoa(done)+"/"+strconv.Itoa(total)).
+			Tooltip(rollupText(done, total, "sub-items")).
 			Tone(rollupTone(done, total)).
 			Variant(badge.VariantSoft).
 			Size(badge.SizeSm).
 			Send()
 	}
 }
+
+// rollupText is the rollup pill's tooltip.
+func rollupText(done, total int, of string) string {
+	return strconv.Itoa(done) + " of " + strconv.Itoa(total) + " " + of + " done"
+}
+
+// swatchGlyph stands for a colour: a legend entry, a card's accent, a dot of
+// its tally. The icon font's own dot is a point a pixel or two wide at these
+// sizes.
+const swatchGlyph = "●"
 
 // rollupTone greens the pill once every child is done, else stays neutral.
 func rollupTone(done, total int) badge.ToneE {
@@ -690,104 +919,144 @@ func groupedSwimlanes(in Input, m *Model) (lanes []swimlaneSpec) {
 }
 
 // renderGrouped lays the board out as a vertical stack of swimlanes: the shared
-// column titles on top, then one band per lane. Grouped modes are a read/select
-// view — pointer-drag is disabled (flat mode owns moves), so any in-flight drag
-// is cancelled here.
-func renderGrouped(in Input, m *Model, st *State, colW float32, density styletokens.DensityE) {
+// column titles on top, which stay while the swimlanes scroll under them, then
+// one band per lane. Grouped modes are a read/select view — pointer-drag is
+// disabled (flat mode owns moves), so any in-flight drag is cancelled here.
+func renderGrouped(in Input, m *Model, st *State, g geometry) {
 	st.drag = nil
 	st.dragStop = false
 	ids := in.Ids
 	lanes := groupedSwimlanes(in, m)
-	for range c.IdScope(ids.PrepareStr(in.ScopeKey)) {
-		if !in.FillHost {
-			c.UiSetMinHeight(boardMinHeight)
+	body := func() {
+		for i := range lanes {
+			renderSwimlane(in, m, st, g, lanes[i])
 		}
-		for range c.ScrollArea().Vscroll(true).Hscroll(true).AutoShrink(false, false).KeepIter() {
-			for range c.Vertical().KeepIter() {
-				renderColumnTitleRow(ids, m, colW, density)
-				for i := range lanes {
-					renderSwimlane(in, m, st, colW, density, lanes[i])
+	}
+	if in.Whole {
+		for range c.Vertical().KeepIter() {
+			c.UiSetItemSpacing(0, 0)
+			renderColumnTitleRow(ids, m, lanes, g)
+			body()
+		}
+		return
+	}
+	for range c.ScrollArea().Hscroll(true).Vscroll(false).AutoShrink(false, false).KeepIter() {
+		st.probeBoard(ids)
+		c.UiSetMinWidth(g.boardW())
+		c.UiSetMinHeight(g.laneH())
+		for range c.AllocateUiAtRect(0, 0, g.boardW(), g.laneH()).KeepIter() {
+			c.UiClipToMaxRect()
+			c.UiSetItemSpacing(0, 0)
+			renderColumnTitleRow(ids, m, lanes, g)
+			sm := c.CurrentApplicationState.StateManager
+			viewSeq, contentSeq := ids.ProbeSeq("view"), ids.ProbeSeq("content")
+			c.CaptureUiAvailableRect(viewSeq)
+			for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).MinScrolledHeight(0).KeepIter() {
+				c.CaptureUiAvailableRect(contentSeq)
+				body()
+				if ci := m.cardIndex(st.reveal); st.reveal != 0 && ci >= 0 {
+					view, ok := sm.GetUiRect(viewSeq)
+					content, ok2 := sm.GetUiRect(contentSeq)
+					card, ok3 := sm.GetUiRect(st.cardSeq[ci])
+					if ok && ok2 && ok3 {
+						if at, need := scrollPoint(view.MinY-content.MinY, view.MaxY-view.MinY, card.MinY-content.MinY, card.MaxY-content.MinY); need {
+							scrollTo(0, at)
+						}
+					}
 				}
 			}
 		}
+		st.revealSideways(m, g)
 	}
 }
 
 // renderColumnTitleRow draws the shared column headers above the swimlanes — one
-// colW-wide cell per column so they line up with every lane's columns below.
-func renderColumnTitleRow(ids *c.WidgetIdStack, m *Model, colW float32, density styletokens.DensityE) {
-	for range c.Horizontal().KeepIter() {
-		for i := range m.Columns {
-			for range c.IdScope(ids.PrepareSeq(m.Columns[i].ID)) {
-				for range c.Vertical().KeepIter() {
-					c.UiSetMinWidth(colW)
-					c.UiSetMaxWidth(colW)
-					for rt := range c.RichTextLabel(m.Columns[i].Title) {
-						rt.Strong().Heading()
-					}
-				}
+// lane-wide cell per column so they line up with every lane's columns below,
+// each with the number of cards the swimlanes show in it.
+func renderColumnTitleRow(ids *c.WidgetIdStack, m *Model, lanes []swimlaneSpec, g geometry) {
+	total := 0
+	counts := make([]int, len(m.Columns))
+	for li := range lanes {
+		total += len(lanes[li].cardIdxs)
+		for _, ci := range lanes[li].cardIdxs {
+			if col := m.columnIndex(m.Cards[ci].ColumnID); col >= 0 {
+				counts[col]++
 			}
-			c.AddSpace(styletokens.GapItems(density))
 		}
 	}
-	c.AddSpace(styletokens.GapInline(density))
+	for range c.HorizontalTop().KeepIter() {
+		c.UiSetItemSpacing(0, 0)
+		for i := range m.Columns {
+			c.AddSpace(g.pad)
+			for range c.IdScope(ids.PrepareSeq(m.Columns[i].ID)) {
+				for range c.Vertical().KeepIter() {
+					c.UiSetMinWidth(g.colW)
+					c.UiSetMaxWidth(g.colW)
+					renderColumnHeader(ids, m.Columns[i], counts[i], total, g)
+				}
+			}
+			c.AddSpace(g.pad + g.gap)
+		}
+	}
+	c.AddSpace(g.cardGap)
 }
 
 // renderSwimlane draws one lane: a faint full-width band with a header row
 // (parent + rollup + own-status chip, or a "Standalone" label) over a row of the
 // same columns, each showing this lane's cards.
-func renderSwimlane(in Input, m *Model, st *State, colW float32, density styletokens.DensityE, s swimlaneSpec) {
+func renderSwimlane(in Input, m *Model, st *State, g geometry, s swimlaneSpec) {
 	ids := in.Ids
-	pad := styletokens.PaddingTight(density)
 	for range c.IdScope(ids.PrepareStr(s.key)) {
 		for range c.Frame(ids.PrepareStr("band")).
 			Fill(color.Hex(styletokens.NeutralBgFaint.AsHex())).
 			CornerRadius(styletokens.RoundingMd).
-			InnerMarginSides(0, 0, pad, pad).
+			InnerMarginSides(0, 0, g.pad, g.pad-g.cardGap/2).
 			KeepIter() {
 			for range c.Vertical().KeepIter() {
-				renderSwimlaneHeader(ids, m, density, s)
-				c.AddSpace(styletokens.GapInline(density))
-				for range c.Horizontal().KeepIter() {
+				c.UiSetItemSpacing(0, 0)
+				renderSwimlaneHeader(ids, m, g, s)
+				c.AddSpace(g.cardGap)
+				for range c.HorizontalTop().KeepIter() {
+					c.UiSetItemSpacing(0, 0)
 					for i := range m.Columns {
 						col := m.Columns[i]
+						c.AddSpace(g.pad)
 						for range c.IdScope(ids.PrepareSeq(col.ID)) {
 							for range c.Vertical().KeepIter() {
-								c.UiSetMinWidth(colW)
-								c.UiSetMaxWidth(colW)
-								any := false
+								c.UiSetMinWidth(g.colW) // an empty cell keeps its width
+								c.UiSetMaxWidth(g.colW)
 								for _, ci := range s.cardIdxs {
 									if m.Cards[ci].ColumnID == col.ID {
-										renderCard(in, m, st, ci, colW, false, false, density, false)
-										any = true
+										renderCard(in, m, st, ci, g, false, false, false)
 									}
-								}
-								if !any {
-									c.AddSpace(pad) // keep the empty cell colW wide
 								}
 							}
 						}
-						c.AddSpace(styletokens.GapItems(density))
+						c.AddSpace(g.pad)
+						if i < len(m.Columns)-1 {
+							c.AddSpace(g.gap)
+						}
 					}
 				}
 			}
 		}
-		c.AddSpace(styletokens.GapInline(density))
+		c.AddSpace(g.cardGap)
 	}
 }
 
 // renderSwimlaneHeader draws the lane label: for a parent lane, its accent +
 // title + rollup pill + its own column chip; for the Standalone lane, a plain
 // label.
-func renderSwimlaneHeader(ids *c.WidgetIdStack, m *Model, density styletokens.DensityE, s swimlaneSpec) {
-	for range c.Horizontal().KeepIter() {
-		c.AddSpace(styletokens.PaddingTight(density))
+func renderSwimlaneHeader(ids *c.WidgetIdStack, m *Model, g geometry, s swimlaneSpec) {
+	for range c.HorizontalTop().KeepIter() {
+		c.UiSetItemSpacing(g.cardGap, 0)
+		c.AddSpace(g.pad)
 		// Title: a parent lane shows the parent's accent bullet + title; a field
 		// or Standalone lane shows its label.
 		title := s.label
 		if s.parent != nil {
 			if s.parent.Accent.Kind() != color.ColorKindNone {
-				for rt := range c.RichTextLabelColored(s.parent.Accent, color.Transparent, icons.PhDot) {
+				for rt := range c.RichTextLabelColored(s.parent.Accent, color.Transparent, swatchGlyph) {
 					rt.Small()
 				}
 			}
@@ -798,9 +1067,9 @@ func renderSwimlaneHeader(ids *c.WidgetIdStack, m *Model, density styletokens.De
 		}
 		// Rollup over the lane's cards (children for a parent lane, the lane's
 		// own cards for a field/Standalone lane).
-		c.AddSpace(styletokens.GapInline(density))
 		done, total := m.rollupOfIdxs(s.cardIdxs)
 		badge.New(ids.PrepareStr("roll"), icons.PhSquareHalfBottom+" "+strconv.Itoa(done)+"/"+strconv.Itoa(total)).
+			Tooltip(rollupText(done, total, "cards")).
 			Tone(rollupTone(done, total)).
 			Variant(badge.VariantSoft).
 			Size(badge.SizeSm).
@@ -808,7 +1077,6 @@ func renderSwimlaneHeader(ids *c.WidgetIdStack, m *Model, density styletokens.De
 		// A parent lane also shows the parent's own column, since here it is a
 		// lane header rather than a card in a column.
 		if s.parent != nil {
-			c.AddSpace(styletokens.GapInline(density))
 			badge.New(ids.PrepareStr("st"), "in "+m.columnTitle(s.parent.ColumnID)).
 				Tone(badge.ToneNeutral).
 				Variant(badge.VariantSoft).

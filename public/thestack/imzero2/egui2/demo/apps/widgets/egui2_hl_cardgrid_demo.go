@@ -18,7 +18,7 @@ func init() {
 		Stage:       [2]float32{880, 1000},
 		Flags:       registry.DemoFlagNeedsLargeArea,
 		Kind:        registry.DemoKindMixed,
-		Description: "A page of items as a responsive grid of uniform cards (ADR-0245): hero, overline, title, subtitle, body, facts, tags, footer. Every card has the same height whatever it carries — the cards here are chosen to be awkward: a panorama, a strip and an icon as heroes (contained, never cropped or scaled up), a hero still being built, one that cannot be shown, one that is missing, a title that is one long path, a body of a hundred kilobytes, more facts and tags than fit, empty slots, and a hero with a control of its own that keeps its clicks. Click a card to select it, then use the arrow keys; S / M / L changes the density and the hero aspect follows the toggle.",
+		Description: "A page of items as a responsive grid of uniform cards (ADR-0245): hero, overline, title, subtitle, body, facts, tags, footer. Every card has the same height whatever it carries — the cards here are chosen to be awkward: a panorama, a strip and an icon as heroes (contained, never cropped or scaled up), a hero still being built, one that cannot be shown, one that is missing, a title that is one long path, a body of a hundred kilobytes, more facts and tags than fit, empty slots, and a hero with a control of its own that keeps its clicks. Click a card to select it, then use the arrow keys. What a card cuts short, its hover shows whole. Card size and Picture shape change every card at once.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			return newCardgridDemoState()
 		},
@@ -43,7 +43,6 @@ type cardgridDemoState struct {
 	model   *cardgrid.Model
 	state   cardgrid.State
 	heroes  []cardgridDemoHero
-	last    cardgrid.Result
 	presses int
 	tracker *c.ImageVersionTracker[int]
 }
@@ -69,7 +68,7 @@ func cardgridDemoPixels(w, h uint32, hue int) (px []uint32) {
 }
 
 func newCardgridDemoState() *cardgridDemoState {
-	st := &cardgridDemoState{tracker: c.NewImageVersionTracker[int](), last: cardgrid.Result{Clicked: -1, Moved: -1, Toggled: -1}, model: &cardgrid.Model{
+	st := &cardgridDemoState{tracker: c.NewImageVersionTracker[int](), model: &cardgrid.Model{
 		Slots: cardgrid.SlotsHero | cardgrid.SlotsOverline | cardgrid.SlotsTitle | cardgrid.SlotsSubtitle |
 			cardgrid.SlotsBody | cardgrid.SlotsFacts | cardgrid.SlotsTags | cardgrid.SlotsFooter,
 		FactOff: []int32{0}, TagOff: []int32{0},
@@ -145,17 +144,27 @@ func newCardgridDemoState() *cardgridDemoState {
 	return st
 }
 
+// status is the line beside the toolbar: which card is selected and how
+// often the button on a hero was pressed, which selects nothing.
+func (inst *cardgridDemoState) status() (s string) {
+	s = "No card selected"
+	if i := int(inst.state.Selected()); i >= 0 && i < inst.model.Count {
+		s = "Card " + strconv.Itoa(i+1) + " of " + strconv.Itoa(inst.model.Count) + " selected"
+	}
+	if inst.presses > 0 {
+		s += " · Play pressed " + strconv.Itoa(inst.presses) + "×"
+	}
+	return
+}
+
 // demoCardgrid exercises the card grid over a fixed page of awkward cards.
 func demoCardgrid(ids *c.WidgetIdStack, st *cardgridDemoState) {
-	for range c.HorizontalTop().KeepIter() {
+	for range c.Horizontal().KeepIter() {
 		cardgrid.Toolbar(ids, "cardgrid-demo", &st.state, st.model.Slots)
 		c.AddSpace(styletokens.GapItems(styletokens.ActiveDensity()))
-		c.Label("selected " + strconv.Itoa(int(st.state.Selected())) +
-			"   last click " + strconv.Itoa(int(st.last.Clicked)) +
-			"   button presses " + strconv.Itoa(st.presses) +
-			"   focused " + strconv.FormatBool(st.state.Focused())).Send()
+		c.Label(st.status()).Send()
 	}
-	res := cardgrid.Render(cardgrid.Input{
+	cardgrid.Render(cardgrid.Input{
 		Ids: ids, ScopeKey: "cardgrid-demo", Model: st.model, State: &st.state,
 		Hero: func(i int, box cardgrid.Box) (cardgrid.Block, bool) {
 			h := &st.heroes[i]
@@ -165,7 +174,7 @@ func demoCardgrid(ids *c.WidgetIdStack, st *cardgridDemoState) {
 			case h.reason != "":
 				return cardgrid.Block{Reason: h.reason}, true
 			case h.control:
-				return cardgrid.Block{W: 120, H: 28, Render: func() bool {
+				return cardgrid.Block{W: 120, H: 32, Render: func() bool {
 					if c.Button(ids.PrepareStr("play"), c.Atoms().Text(icons.PhPlay+" Play").Keep()).
 						SendResp().HasPrimaryClicked() {
 						st.presses++
@@ -190,7 +199,4 @@ func demoCardgrid(ids *c.WidgetIdStack, st *cardgridDemoState) {
 			}}, true
 		},
 	})
-	if res.Clicked >= 0 || res.Moved >= 0 {
-		st.last = res
-	}
 }

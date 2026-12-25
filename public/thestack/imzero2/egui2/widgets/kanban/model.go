@@ -63,8 +63,9 @@ type Card struct {
 	ParentID uint64
 	Title    string
 	Subtitle string
-	// Accent tints the card's title bullet and its selected stroke. The
-	// zero-value Color (kind none) falls back to the neutral theme accent.
+	// Accent is the colour of the bullet before the card's title, and of the
+	// ghost while the card is dragged. The zero-value Color (kind none) draws
+	// no bullet.
 	Accent color.Color
 	// Dots names up to 3 [DotTally] entries (from [Model.DotLegend]) painted
 	// as a small packed run of coloured tally dots along the card's bottom

@@ -105,7 +105,10 @@ On par with the field:
 - Swimlanes as a **general grouping axis** — by parent, or by any caller-supplied
   key (owner, priority, label), with an "unassigned" catch-all.
 - Parent (and per-lane) **rollups**.
-- **Pointer drag-and-drop** with a precise insertion index.
+- **Pointer drag-and-drop** with a precise insertion index, and a **keyboard**
+  path beside it: arrow keys walk the cards once the board has the focus, and
+  Ctrl with an arrow moves the selected card (flat view only). Reaching the
+  board without the pointer is still missing: a click gives it the focus.
 - Design-system-tokenised styling.
 
 Deferred, roughly in priority order:
@@ -113,7 +116,6 @@ Deferred, roughly in priority order:
 | Capability | State | Note |
 | --- | --- | --- |
 | **WIP limits** per column | absent | The defining mechanic; cheap to add (a per-column cap, a `count / limit` header, an over-limit flag). The largest gap. |
-| **Keyboard** move + focus nav | absent | Accessibility and a baseline expectation; the non-pointer move path. |
 | **Fractional-rank ordering** | absent | Order is array position today — fine while ephemeral, a debt once persisted or shared. |
 | **Rich card content** | partial | Title, subtitle, an accent, and up to 3 legend-backed dots (a compact stand-in for labels/flags — a board-wide legend gives each dot a label and a hover tooltip). A card-body render hook for avatars, due dates, and other richer content is still absent. |
 | **Grouped-mode drag / reparent** | absent | Grouped views are read/select; the flat view owns moves. |

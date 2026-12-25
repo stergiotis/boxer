@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/kanban"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
 func init() {
@@ -14,7 +15,7 @@ func init() {
 		Name: "kanban", Category: "Layout & widgets", Title: icons.IconTable + " kanban board",
 		Stage:       [2]float32{1040, 560},
 		Kind:        registry.DemoKindMixed,
-		Description: "A board of columns and the cards in them. Move a card by dragging it (a ghost follows the pointer, an insertion line shows where it lands) or with its left/right and up/down move controls; click a card to select it (accent-stroked). Cards carry an optional accent bullet, a packed row of small legend-backed tally dots along the bottom (up to 3 kinds, each repeated by its count with no gap between kinds), and a one-level parent link (a \"sub-item of …\" trailer; parents show a sub-item count chip) — sub-items are scheduled independently of their parent. The legend above the board names each dot kind and shows its detail on hover.",
+		Description: "A board of columns and the cards in them. Move a card by dragging it (a ghost follows the pointer, an insertion line shows where it lands) or select it and press Ctrl with an arrow key; the arrow keys alone move the selection. Cards carry an optional accent bullet, a packed row of legend-backed tally dots along the bottom (up to 3 kinds, each repeated by its count, spelled out on the card's hover), and a one-level parent link (a \"sub-item of …\" trailer; parents show a sub-item count chip) — sub-items are scheduled independently of their parent. The legend above the board names each dot kind and shows its detail on hover.",
 		Init: func(_ *c.WidgetIdStack) (state any) {
 			state = newKanbanState()
 			return
@@ -87,22 +88,13 @@ const (
 )
 
 func demoKanban(ids *c.WidgetIdStack, st *kanbanDemoState) {
-	// Group-mode toggle: flat (drag to move), a swimlane per parent, or a
-	// swimlane per owner (GroupByField over caller-side owner data).
-	for range c.Horizontal().KeepIter() {
-		if c.SelectableLabel(ids.PrepareStr("g-flat"), st.group == kanban.GroupNone, "Flat").
-			SendResp().HasPrimaryClicked() {
-			st.group = kanban.GroupNone
-		}
-		if c.SelectableLabel(ids.PrepareStr("g-parent"), st.group == kanban.GroupByParent, "By parent").
-			SendResp().HasPrimaryClicked() {
-			st.group = kanban.GroupByParent
-		}
-		if c.SelectableLabel(ids.PrepareStr("g-owner"), st.group == kanban.GroupByField, "By owner").
-			SendResp().HasPrimaryClicked() {
-			st.group = kanban.GroupByField
-		}
-	}
+	// Flat (drag to move), a swimlane per parent, or a swimlane per owner
+	// (GroupByField over caller-side owner data).
+	selector.Segmented(ids, "group", &st.group).
+		OptionIcon(kanban.GroupNone, "", "Flat", "One stack of cards per lane; cards can be moved").
+		OptionIcon(kanban.GroupByParent, "", "By parent", "A row per card that has sub-items").
+		OptionIcon(kanban.GroupByField, "", "By owner", "A row per owner").
+		Send()
 	c.AddSpace(styletokens.GapInline(styletokens.ActiveDensity()))
 	kanban.RenderLegend(st.model.DotLegend)
 	c.AddSpace(styletokens.GapInline(styletokens.ActiveDensity()))

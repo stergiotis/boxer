@@ -954,8 +954,8 @@ is refused by name rather than shown as something else.
 
 **Every other column is a fact** — a `label  value` line on the card through
 the column's gloss, inline face only, NULLs skipped, and `+k more` where they
-do not all fit; Detail is where the rest is read, and clicking a card selects
-its row there.
+do not all fit: its hover lists them, and clicking a card selects its row in
+Detail, where the whole row is read.
 
 **Each row can say what it is.** A text column named `<label>_gloss` holds the
 media type of that row's value in `<label>` — `content AS card_hero, mime AS
@@ -965,17 +965,17 @@ its own, and the Table, Detail and Chat read it too). A value that does not
 bind — `image/pgn`, `png` — is refused on that card, with the reason, not
 rendered as something plausible.
 
-An image hero is contained in a fixed-aspect box (16:9, 4:3 or 1:1 from the
-toolbar) — never cropped, stretched or scaled past its own size — and only a
+An image hero is contained in a fixed-aspect box (**Picture shape**: 16:9, 4:3
+or 1:1) — never cropped, stretched or scaled past its own size — and only a
 thumbnail the size of its box is kept, so a page costs thumbnails rather than
 originals. An
 `audio/wav` hero is the recording's waveform with play and pause; click the
 waveform to seek, and starting one recording stops the other. Every card on a
 page has the same height whatever it carries: long titles are cut at two lines
-and bodies at the density's budget (**S / M / L**), with the whole text on
-hover. The pager (12 / 24 / 48 / 96 cards) bounds what is decoded at once; a
-page fills in over a few frames rather than in one long one, cards scrolled
-out of view waiting until they are scrolled to. Arrow keys move the selection
+and bodies at the lines the **Card size** (S, M or L) has room for, with the
+whole text on hover. The pager (12 / 24 / 48 / 96 cards) bounds what is
+decoded at once; a page fills in over a few frames rather than in one long
+one, cards scrolled out of view waiting until they are scrolled to. Arrow keys move the selection
 once a card is clicked, turning the page at its edges; **PageUp** /
 **PageDown** turn it outright, and **Space** plays or pauses the selected
 recording. With nothing to draw the pane offers **publish sample
@@ -990,9 +990,10 @@ line. Up to three `dot_<label>` integer columns add tallies drawn as coloured
 dots, and `countIf(…)` produces one. A dot column named `` `dot_open@warning` ``
 picks its colour from the tone vocabulary (`success`, `warning`, `error`,
 `info`, `accent`, `neutral`, `disabled`). Without a tone, the dots take
-success, warning and grey in column order. A tally of zero draws no dot. The
-board refuses a fourth dot column, a non-integer tally (`Float64`, `Decimal`)
-and an unknown tone by name.
+success, warning and grey in column order. A tally of zero draws no dot, and a
+card with more than twelve dots shows one per kind with its number. A card's
+hover says its tally in words. The board refuses a fourth dot column, a
+non-integer tally (`Float64`, `Decimal`) and an unknown tone by name.
 
 Lanes appear in the order rows first name them, so `ORDER BY` sets it. An
 optional `lanes` CTE with a `lane` column declares them instead, in its own
@@ -1000,8 +1001,13 @@ row order, empty lanes included. A lane the rows use but the CTE leaves out is
 added at the end rather than dropped. An empty lane value is titled `(none)`.
 
 The board is read-only and caps at 2000 cards. The status line counts what it
-left out. Clicking a card writes `selection`, driving Detail and Table. The
-**Snippets** library has two boards: "Kanban board" and "ADR board".
+left out. The lanes share the pane where they fit and scroll sideways where
+they do not. Each lane scrolls on its own, so its title and count stay in view,
+and the count's hover gives the lane's share of the board. Clicking a card
+writes `selection`, driving Detail and Table. The arrow keys then walk the
+cards: **Up** and **Down** in the lane, **Left** and **Right** between lanes,
+**Page Up**, **Page Down**, **Home** and **End** further in the lane. A row
+selected in another pane is scrolled into view. The **Snippets** library has two boards: "Kanban board" and "ADR board".
 
 ### Bow-tie
 

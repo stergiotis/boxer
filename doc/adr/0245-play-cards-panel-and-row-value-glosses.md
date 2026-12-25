@@ -565,6 +565,27 @@ An adversarial review of the built pane found the following, each fixed.
   builds are charged to the frame budget. The text slots, facts, tone and
   tags read a long text cell by its head, as §SD9's display paths do.
 
+### 2026-12-25 — review: what is cut can be read, and the page stays put
+
+- **Room (§SD4).** Text was cut to an estimated number of characters, which
+  left room unused on ordinary text and cut an unbroken path without an
+  ellipsis. It is now broken and cut against the width the host draws it at
+  (package `textmetrics`, ADR-0419), and ends in an ellipsis whenever some is
+  left out.
+- **Hover.** "+k more" lists the facts it stands for and "+n" the tags; a cut
+  fact label shows whole.
+- **Selection.** The outline is drawn over the hero, which used to cover it on
+  three sides. A card under the pointer has a stronger border.
+- **Keys (§SD5).** An arrow key scrolls only when the card it lands on is not
+  wholly in view, and then by the least amount. It centred every card before,
+  so the page moved under the reader on each press.
+- **Toolbar.** The size and aspect buttons are two segmented bars with
+  captions, "Card size" and "Picture shape". The operation's arguments keep
+  their names.
+
+Left as they are: a fact shows a number or a time as its column's gloss gives
+it, so a computed ratio keeps all its digits; and the pager, which is shared.
+
 ## References
 
 - [ADR-0123](./0123-play-content-typed-detail-cells.md) — `label@mime`, the slash gate, image caps.

@@ -94,6 +94,10 @@ type KanbanDriver struct {
 	// board is the widget's host-owned selection and drag (ADR-0267 W9).
 	board kanban.State
 
+	// lastSel is the selection the board last saw, so a cursor moved
+	// elsewhere — and only that — scrolls it.
+	lastSel int64
+
 	// lanesLane runs the `lanes` CTE when the board query carries one. It is a
 	// node of the user's split graph demanded on its own lane, so a lane
 	// vocabulary that is expensive to compute does not block the board.
@@ -134,7 +138,7 @@ type KanbanDriver struct {
 // NewKanbanDriver builds the driver. client may be nil (tests, an unwired
 // host): the lanes lane is then absent and the board reads lanes off the rows.
 func NewKanbanDriver(ids *c.WidgetIdStack, client *Client) (inst *KanbanDriver) {
-	inst = &KanbanDriver{ids: ids}
+	inst = &KanbanDriver{ids: ids, lastSel: -1}
 	if client != nil {
 		inst.lanesLane = newNodeLane(clientExecutor{client: client, opts: newExecOptions("kanban-lanes")},
 			memory.NewGoAllocator(), 0)
@@ -345,10 +349,15 @@ func (inst *KanbanDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 	// keep painting its own last click while the rest of the dock had moved on
 	// — showing a selection nothing else agrees with.
 	if k.selRow >= 0 && k.selRow < int64(len(m.Cards)) {
-		inst.board.SetSelected(uint64(k.selRow + 1))
+		id := uint64(k.selRow + 1)
+		inst.board.SetSelected(id)
+		if k.selRow != inst.lastSel {
+			inst.board.Reveal(id) // a cursor moved elsewhere brings its card into view
+		}
 	} else {
 		inst.board.SetSelected(0)
 	}
+	inst.lastSel = k.selRow
 
 	dens := styletokens.ActiveDensity()
 	if !inst.static || inst.truncated > 0 {
@@ -368,13 +377,15 @@ func (inst *KanbanDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 		// Read-only: a result is a query output, so there is nowhere to write a
 		// dragged card back to. Result.Moves stays unused.
 		ReadOnly: true,
+		Whole:    inst.static,
 	})
 
-	// Publish a click. Card ids are row+1, so the row is recoverable; comparing
-	// against the claim's row means a selection that merely echoes the signal
-	// back does not re-emit.
-	if res.Clicked != 0 {
-		if row := int64(res.Clicked) - 1; row != k.selRow {
+	// Publish a click or a keyboard move. Card ids are row+1, so the row is
+	// recoverable; comparing against the claim's row means a selection that
+	// merely echoes the signal back does not re-emit.
+	if res.Selected != 0 {
+		if row := int64(res.Selected) - 1; row != k.selRow {
+			inst.lastSel = row // our own move is not a cursor moved elsewhere
 			emit.Emit(signalSelection, row)
 		}
 	}
@@ -487,10 +498,12 @@ func (inst *KanbanDriver) statusLine() string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d cards · %d lanes", len(inst.model.Cards), len(inst.model.Columns))
+	cards, lanes := len(inst.model.Cards), len(inst.model.Columns)
+	fmt.Fprintf(&b, "%s %s · %s %s", humanize.Comma(int64(cards)), plural(cards, "card", "cards"),
+		humanize.Comma(int64(lanes)), plural(lanes, "lane", "lanes"))
 	if inst.truncated > 0 {
-		fmt.Fprintf(&b, " · %s more rows not shown (the board caps at %d — add a LIMIT or GROUP BY)",
-			humanize.Comma(int64(inst.truncated)), kanbanMaxCards)
+		fmt.Fprintf(&b, " · %s more rows not shown (the board caps at %s — add a LIMIT or GROUP BY)",
+			humanize.Comma(inst.truncated), humanize.Comma(kanbanMaxCards))
 	}
 	// A lanes node that failed must not read as "there were no declared
 	// lanes": the board silently falls back to row-derived lanes, which looks
