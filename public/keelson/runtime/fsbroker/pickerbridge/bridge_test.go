@@ -10,6 +10,7 @@ import (
 
 	boxerenv "github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/config/env/envtest"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/fsbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/filepicker"
@@ -176,10 +177,24 @@ func TestSaveFilenameHint(t *testing.T) {
 // TitleOverride changes the wording, never the attribution.
 func TestAttributedTitle_NamesTheRequestingApp(t *testing.T) {
 	_, title := pickerOptionsFor("read", "")
-	assert.Equal(t, "Open file — for example.test/bg", attributedTitle(title, "example.test/bg"))
+	assert.Equal(t, "Open file — for Background", attributedTitle(title, "Background"))
 
 	_, title = pickerOptionsFor("write", "Pick a destination")
-	assert.Equal(t, "Pick a destination — for example.test/editor", attributedTitle(title, "example.test/editor"))
+	assert.Equal(t, "Pick a destination — for Editor", attributedTitle(title, "Editor"))
 
 	assert.Equal(t, "Open file", attributedTitle("Open file", ""), "an unattributed request keeps the plain title")
+}
+
+func TestAppName(t *testing.T) {
+	manifests := []app.Manifest{
+		{Id: "example.test/editor", Display: "Editor"},
+		{Id: "example.test/notes", Display: "Notes"},
+		{Id: "example.test/fake", Display: "notes "},
+		{Id: "example.test/plain"},
+	}
+	assert.Equal(t, "Editor", appName(manifests, "example.test/editor"))
+	assert.Equal(t, "example.test/notes", appName(manifests, "example.test/notes"), "two apps go by this name")
+	assert.Equal(t, "example.test/plain", appName(manifests, "example.test/plain"))
+	assert.Equal(t, "example.test/unknown", appName(manifests, "example.test/unknown"))
+	assert.Empty(t, appName(manifests, ""))
 }

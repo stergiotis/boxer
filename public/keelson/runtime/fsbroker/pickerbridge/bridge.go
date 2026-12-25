@@ -46,7 +46,7 @@ type Config struct {
 	StartDir string
 	// TitleOverride replaces the per-op default title ("Open file" /
 	// "Save as" / "Pick folder"). Empty leaves the default. Either way the
-	// requesting app's id is appended (see attributedTitle).
+	// requesting app's name is appended (see attributedTitle).
 	TitleOverride string
 	// ColumnWidths persists the dialogs' column widths (ADR-0151). Build
 	// it with filepicker.NewColumnWidths; the bridge hands it to every
@@ -183,7 +183,7 @@ func pickedDir(action filepicker.ActionE, picked string) (dir string) {
 // keeps its place from one request to the next.
 func (inst *Bridge) startPicker(ids *c.WidgetIdStack, req *fsbroker.PendingRequest) {
 	mode, title := pickerOptionsFor(req.Op, inst.cfg.TitleOverride)
-	title = attributedTitle(title, req.AppId)
+	title = attributedTitle(title, appName(app.Manifests(), req.AppId))
 	inst.picker = filepicker.New(ids, "fs-picker", filepicker.Options{
 		Mode:     mode,
 		FS:       inst.fsys,
@@ -251,14 +251,35 @@ func pickerOptionsFor(op string, titleOverride string) (mode filepicker.ModeE, t
 // attributedTitle names the requesting app in the picker's title. The picker
 // is the grant prompt (ADR-0026 §SD7): a file the user picks goes to whoever
 // asked, and a request can come from a window that is not the one in front,
-// so the prompt has to say whose it is. The app id is the bus's record of the
-// sender, not a payload claim. Applied after pickerOptionsFor, so a host's
-// TitleOverride replaces the wording and never the attribution.
-func attributedTitle(title string, appId app.AppIdT) (out string) {
-	if appId == "" {
+// so the prompt has to say whose it is. The name comes from the registry by the
+// app id the bus recorded for the sender, not from a payload claim. Applied
+// after pickerOptionsFor, so a host's TitleOverride replaces the wording and
+// never the attribution.
+func attributedTitle(title string, name string) (out string) {
+	if name == "" {
 		return title
 	}
-	return title + " — for " + string(appId)
+	return title + " — for " + name
+}
+
+// appName is what the launcher calls the app. It is the id for an app that is
+// not registered, and for one whose name another app has too: a prompt that
+// grants something may not leave open to which of the two.
+func appName(manifests []app.Manifest, id app.AppIdT) (name string) {
+	for i := range manifests {
+		if manifests[i].Id == id {
+			name = strings.TrimSpace(manifests[i].Display)
+		}
+	}
+	if name == "" {
+		return string(id)
+	}
+	for i := range manifests {
+		if manifests[i].Id != id && strings.EqualFold(strings.TrimSpace(manifests[i].Display), name) {
+			return string(id)
+		}
+	}
+	return
 }
 
 func (inst *Bridge) clearCurrent() {
