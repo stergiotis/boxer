@@ -77,6 +77,9 @@ type Column struct {
 	// click sense sits behind its cells, and a selectable label would take
 	// the click.
 	Cell func(e Entry)
+	// WidthName names this column for width persistence where the header was
+	// reworded and widths are stored under the old one; empty means Header.
+	WidthName string
 	// WidthType discriminates this column for width persistence (ADR-0151
 	// keys the column tier on name and render type); empty means "host".
 	WidthType string
@@ -161,8 +164,15 @@ type Input struct {
 	// takes what the others leave and is the one that gives when the pane
 	// is resized; a dragged edge takes from the column to its right, and
 	// the last column's edge is the pane's. The name column's width is
-	// therefore never persisted; the others' are. See fill.go.
+	// therefore never persisted; the others' are. See fill.go. In a pane too
+	// narrow for a readable name and all of them, columns are left out: the
+	// time, the size, then the host's from the last, so a host puts the
+	// column its reader needs most first.
 	FillWidth bool
+
+	// noSize and noTime are the built-in columns this frame's pane has no
+	// room for (see Input.leaveOutColumns).
+	noSize, noTime bool
 }
 
 // Result is what one Render reports.

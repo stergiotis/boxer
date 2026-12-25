@@ -313,3 +313,30 @@ func TestFillLayoutSettlesOnAColumnTheTableHolds(t *testing.T) {
 	}
 	assert.Equal(t, epoch, f.epoch, "and settles")
 }
+
+// A pane without room for a readable name and every column draws fewer of
+// them: the time goes first, then the size, then the host's from the last.
+func TestNarrowPaneLeavesColumnsOut(t *testing.T) {
+	names := func(in Input, paneW float32) (out []string) {
+		for _, c := range in.leaveOutColumns(paneW).widthColumns(widthViewOutline) {
+			out = append(out, c.Name)
+		}
+		return
+	}
+	in := Input{FillWidth: true, Columns: []Column{{Header: "git", Width: 50}, {Header: "lines of code", WidthName: "code", Width: 60}}}
+	need := readableNameWidth + fillSlack + 50
+	all := []string{"name", "size", "modified", "git", "code"}
+	assert.Equal(t, all, names(in, 0), "until the pane has been measured")
+	assert.Equal(t, all, names(in, need+60+defaultSizeWidth+defaultTimeWidth))
+	assert.Equal(t, []string{"name", "size", "git", "code"}, names(in, need+60+defaultSizeWidth))
+	assert.Equal(t, []string{"name", "git", "code"}, names(in, need+60))
+	assert.Equal(t, []string{"name", "git"}, names(in, need))
+	assert.Equal(t, []string{"name"}, names(in, need-1))
+	assert.Len(t, in.Columns, 2, "the host's slice is as it was")
+
+	in.FillWidth = false
+	assert.Equal(t, all, names(in, 100), "a table that scrolls sideways has them all")
+	narrow := Input{FillWidth: true, Columns: in.Columns}.leaveOutColumns(need)
+	assert.Len(t, narrow.widthDefaults(), 2)
+	assert.Equal(t, 1, narrow.builtinColumns())
+}

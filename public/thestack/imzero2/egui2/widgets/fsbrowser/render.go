@@ -46,8 +46,18 @@ const scrollAlignNone uint8 = 0
 // gesture: a third click after a double click.
 const repeatClick = 600 * time.Millisecond
 
-// builtinColumns is how many columns precede the host's: name, size, time.
-const builtinColumns = 3
+// builtinColumns is how many columns precede the host's: the name, then the
+// size and the time unless the pane is too narrow for them.
+func (in Input) builtinColumns() (n int) {
+	n = 1
+	if !in.noSize {
+		n++
+	}
+	if !in.noTime {
+		n++
+	}
+	return
+}
 
 // seedWidthEpoch is the apply generation a table gets when the host persists
 // no widths. A table the crate has not seen is auto-fitted to its content on
@@ -410,6 +420,8 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 		// Probed inside the key frame, where the table goes, and before the
 		// plan, which fills against what the probe measured.
 		ceiling := in.probeTable(st)
+		in = in.leaveOutColumns(st.tableW)
+		builtins := in.builtinColumns()
 		plan := in.planWidths(st, widthViewList, density)
 		in.pushColumns(plan, density)
 		et := c.EndETable(in.Ids.PrepareStr("t"), uint64(len(rows)), rowH, 1, 0)
@@ -461,18 +473,22 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 			et.BeginCells(uint64(i), 0)
 			in.paddedCell(e, 0, density, name)
 			et.EndCells()
-			et.BeginCells(uint64(i), 1)
-			in.paddedCell(e, 1, density, sizeCellRight)
-			et.EndCells()
-			et.BeginCells(uint64(i), 2)
-			in.paddedCell(e, 2, density, timeCell)
-			et.EndCells()
+			if !in.noSize {
+				et.BeginCells(uint64(i), 1)
+				in.paddedCell(e, 1, density, sizeCellRight)
+				et.EndCells()
+			}
+			if !in.noTime {
+				et.BeginCells(uint64(i), uint32(builtins-1))
+				in.paddedCell(e, builtins-1, density, timeCell)
+				et.EndCells()
+			}
 			for ci := range in.Columns {
 				if in.Columns[ci].Cell == nil {
 					continue
 				}
-				et.BeginCells(uint64(i), uint32(builtinColumns+ci))
-				in.paddedCell(e, builtinColumns+ci, density, in.Columns[ci].Cell)
+				et.BeginCells(uint64(i), uint32(builtins+ci))
+				in.paddedCell(e, builtins+ci, density, in.Columns[ci].Cell)
 				et.EndCells()
 			}
 		}
@@ -600,7 +616,7 @@ func (in Input) pushColumns(plan widthPlan, density styletokens.DensityE) {
 			width = floor
 		}
 		resizable := true
-		if hi := i - builtinColumns; hi >= 0 && hi < len(in.Columns) {
+		if hi := i - in.builtinColumns(); hi >= 0 && hi < len(in.Columns) {
 			resizable = in.Columns[hi].Resizable || in.Widths != nil
 		}
 		ceil := MaxColumnWidth
@@ -633,7 +649,7 @@ func (in Input) widthMenu(plan widthPlan, col uint32) {
 	}
 }
 
-// renderHeaders draws the three sortable headers and the host's. A header is
+// renderHeaders draws the sortable headers and the host's. A header is
 // a frameless button; its glyph says which column orders the listing, and
 // which way.
 func (in Input) renderHeaders(et c.EndETableFluid, st *State, density styletokens.DensityE, plan widthPlan) {
@@ -695,10 +711,15 @@ func (in Input) renderHeaders(et c.EndETableFluid, st *State, density styletoken
 		}
 	}
 	sortable(0, "name", SortByName, false)
-	sortable(1, "size", SortBySize, true)
-	sortable(2, "modified", SortByModTime, false)
+	builtins := in.builtinColumns()
+	if !in.noSize {
+		sortable(1, "size", SortBySize, true)
+	}
+	if !in.noTime {
+		sortable(uint32(builtins-1), "modified", SortByModTime, false)
+	}
 	for i := range in.Columns {
-		col := uint32(builtinColumns + i)
+		col := uint32(builtins + i)
 		text := in.Columns[i].Header
 		for range et.Headers(0, col) {
 			withWidthMenu(col, func() {
@@ -853,6 +874,8 @@ func (in Input) renderOutline(st *State, density styletokens.DensityE, res *Resu
 	// The outline's columns are the list's; the resolver keys them under the
 	// outline view, and a host column keeps its place even with no Cell.
 	ceiling := in.probeTable(st)
+	in = in.leaveOutColumns(st.tableW)
+	builtins := in.builtinColumns()
 	plan := in.planWidths(st, widthViewOutline, density)
 	widthAt := func(i int, deflt float32) float32 {
 		if i < len(plan.widths) && plan.widths[i] > 0 {
@@ -861,19 +884,21 @@ func (in Input) renderOutline(st *State, density styletokens.DensityE, res *Resu
 		return deflt
 	}
 	cols := make([]tree.Column, 0, 2+len(in.Columns))
-	cols = append(cols,
-		tree.Column{Header: "size", Width: widthAt(1, defaultSizeWidth), Resizable: true,
-			Cell: func(r tree.Row) { sizeCell(nodes[r.Node]) }},
-		tree.Column{Header: "modified", Width: widthAt(2, defaultTimeWidth), Resizable: true,
-			Cell: func(r tree.Row) { timeCell(nodes[r.Node]) }},
-	)
+	if !in.noSize {
+		cols = append(cols, tree.Column{Header: "size", Width: widthAt(1, defaultSizeWidth), Resizable: true,
+			Cell: func(r tree.Row) { sizeCell(nodes[r.Node]) }})
+	}
+	if !in.noTime {
+		cols = append(cols, tree.Column{Header: "modified", Width: widthAt(builtins-1, defaultTimeWidth), Resizable: true,
+			Cell: func(r tree.Row) { timeCell(nodes[r.Node]) }})
+	}
 	for i := range in.Columns {
 		col := in.Columns[i]
 		cell := col.Cell
 		if cell == nil {
 			cell = func(Entry) {}
 		}
-		cols = append(cols, tree.Column{Header: col.Header, Width: widthAt(builtinColumns+i, col.Width),
+		cols = append(cols, tree.Column{Header: col.Header, Width: widthAt(builtins+i, col.Width),
 			Resizable: col.Resizable || plan.on,
 			Cell: func(r tree.Row) {
 				if e := nodes[r.Node]; e.Ord >= 0 {
