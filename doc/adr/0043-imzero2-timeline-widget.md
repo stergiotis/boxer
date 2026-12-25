@@ -135,6 +135,27 @@ See [`DOCUMENTATION_STANDARD.md`](../DOCUMENTATION_STANDARD.md) for the edit-pol
 
 ## Updates
 
+### 2026-12-25 — Overlaps are drawn apart, marks have names and keys, the view goes back (refines SD6, SD9, SD13, SD16)
+
+A pass over what a reader asks of the widget: what happened when, for how long, and what overlapped.
+
+- Intervals of one hinted lane that overlap share the lane's height in tracks, down to a least track
+  height; past that they share the last one. `PackLanes` is unchanged: the split is the painter's and
+  the hit test's (`overlapTracks`). A bar that overlaps nothing keeps the full height.
+- Bars, flags and lane names are hit regions (ADR-0149), up to a fixed number per frame, so each has
+  an accessible name and its tooltip is no longer cut at the canvas. Tooltips are in
+  `Options.TimeZone`, which they name, and give lengths in words. The canvas takes the arrow keys,
+  Home, End and Escape while it has the focus (ADR-0177). The wide corridor around an annotation's
+  dash now yields to a bar under the pointer.
+- A double-click takes back a view that was panned or zoomed (`ResetView`, `ViewMoved`): to the range
+  the caller set, or to the data. A view without events says so.
+- One row of dates stands under the ticks, not one per period, since each row already said the whole
+  date; it also names the zone. The pointer's instant is written on the axis, and the brushed range on
+  its strip.
+- Lane names are cut to their band. An annotation's label stands beside its flag where it fits whole
+  (`Options.NoFlagLabels` leaves it out), and `Visuals.AnnotationFgColor`, when unset, is chosen per
+  flag by contrast.
+
 ### 2026-12-16 — Day ticks count from a Monday (refines SD6)
 
 `timeticks` became the tick source of the plot widget as well

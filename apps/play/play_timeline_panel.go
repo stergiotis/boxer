@@ -51,6 +51,13 @@ const (
 // (option a): a panel-authored node, not one of the split-graph nodes.
 const bandsNodeID NodeID = "timeline-bands"
 
+// timelineClaim is what the events channel claims: the column contract, and
+// the row of the shared selection to mark (-1 ⇒ none).
+type timelineClaim struct {
+	timelineContract
+	selRow int64
+}
+
 // timelinePanel adapts the Timeline to PanelI. It is a thin value over the
 // existing *TimelineDriver, constructed per frame in renderTimelineTab.
 type timelinePanel struct {
@@ -86,7 +93,8 @@ func (inst timelinePanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, s
 		reason = ct.Reject
 		return
 	}
-	claim = ct
+	row, _ := readSelection(sig)
+	claim = timelineClaim{timelineContract: ct, selRow: row}
 	return
 }
 
@@ -99,9 +107,9 @@ func (inst timelinePanel) Render(filled map[ChannelID]ChannelResult, emit Signal
 		inst.driver.clearBands()
 	}
 	ev := filled[chEvents]
-	ct, ok := ev.Claim.(timelineContract)
+	ct, ok := ev.Claim.(timelineClaim)
 	if !ok {
 		return
 	}
-	inst.driver.renderContract(ev.Rec, ct, emit)
+	inst.driver.renderContract(ev.Rec, ct.timelineContract, ct.selRow, emit)
 }

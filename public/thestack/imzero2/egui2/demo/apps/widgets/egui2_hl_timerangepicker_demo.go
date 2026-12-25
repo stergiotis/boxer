@@ -49,29 +49,29 @@ func init() {
 		Stage:       [2]float32{1200, 720},
 		Flags:       registry.DemoFlagNeedsLargeArea,
 		Kind:        registry.DemoKindUX,
-		Description: "Composite picker: from/to expression fields + Apply + Grafana 7.5 presets. Phase 4 of ADR-0016: evaluator routes through runtime.ch.local.exec.timerangepicker (ADR-0028) and the same expression evaluates against two timezones to demonstrate the Tz builder.",
+		Description: "A button that says which range is shown and opens quick ranges beside a From and a To field. The fields take a time as a person writes it (2026-12-25 10:00, now-15m, yesterday) or a ClickHouse expression over anchor_now. Two pickers in two time zones show that a day starts at another instant in each (ADR-0016).",
 		BusInit: func(_ context.Context, _ *c.WidgetIdStack, bus runtimeapp.BusI) (state any) {
 			tokyoID, tzErr := timerangepicker.LookupTz("Asia/Tokyo")
 			if tzErr != nil {
 				tokyoID = timerangepicker.TzIDUTC
 			}
 			st := &timeRangePickerDemoState{
-				presets: presets.DefaultGrafana75(),
+				presets: presets.DefaultWords(),
 				utc: &timeRangePickerInstanceState{
 					tzName:     "UTC",
 					tzID:       timerangepicker.TzIDUTC,
 					intervalMs: 5000,
 					idSlot:     "trp-utc",
-					fromExpr:   "anchor_now - INTERVAL 1 HOUR",
-					toExpr:     "anchor_now",
+					fromExpr:   "now-1h",
+					toExpr:     "now",
 				},
 				tokyo: &timeRangePickerInstanceState{
 					tzName:     "Asia/Tokyo",
 					tzID:       tokyoID,
 					intervalMs: 30000,
 					idSlot:     "trp-tokyo",
-					fromExpr:   "toStartOfDay(anchor_now)",
-					toExpr:     "anchor_now",
+					fromExpr:   "now/d",
+					toExpr:     "now",
 				},
 			}
 			ev, evErr := evaluator.NewEvaluator(bus, timerangepicker.PoolName)
@@ -92,10 +92,10 @@ func init() {
 
 func demoTimeRangePicker(ids *c.WidgetIdStack, st *timeRangePickerDemoState) {
 	for range c.CollapsingHeader(ids.PrepareStr("trp-default"),
-		c.WidgetText().Text("Grafana 7.5 presets + ClickHouse SQL via chlocalbroker").Keep()).DefaultOpen(true).KeepIter() {
-		c.Label("Two pickers, same expressions, different timezones. Apply or click a preset; the evaluator routes through runtime.ch.local.exec.timerangepicker and the resolved bounds appear under each picker.").Send()
+		c.WidgetText().Text("One range, two time zones").Keep()).DefaultOpen(true).KeepIter() {
+		c.Label("Open a picker and choose a quick range, or write From and To and apply. The fields take " + timerangepicker.InputHint + ".").Wrap().Send()
 		if st.evalErr != nil {
-			c.Label(fmt.Sprintf("evaluator: %v (no bus wired — picker UI works, evaluation disabled)", st.evalErr)).Send()
+			c.Label(fmt.Sprintf("The pickers open, but nothing can read a range here: %v", st.evalErr)).Wrap().Send()
 		}
 		renderTimeRangePickerInstance(ids, st, st.utc)
 		c.Separator().Horizontal().Send()
@@ -104,14 +104,14 @@ func demoTimeRangePicker(ids *c.WidgetIdStack, st *timeRangePickerDemoState) {
 }
 
 func renderTimeRangePickerInstance(ids *c.WidgetIdStack, st *timeRangePickerDemoState, inst *timeRangePickerInstanceState) {
-	c.Label(fmt.Sprintf("Timezone: %s   |   Refresh: %d ms", inst.tzName, inst.intervalMs)).Send()
+	c.Label("Time range in " + inst.tzName).Send()
 	fluid := c.TimeRangePicker(ids.PrepareStr(inst.idSlot), inst.fromExpr, inst.toExpr).
 		Tz(inst.tzName).
 		RefreshInterval(inst.intervalMs)
 	// Feed the last evaluated wall-clock bounds back into the picker so
 	// the closed trigger button renders human-readable time instead of
-	// the raw SQL. Skipped before the first successful Eval — the Rust
-	// widget then falls back to the truncated SQL form.
+	// the text of the fields. Skipped before the first successful Eval —
+	// the Rust widget then falls back to that text, cut short.
 	if inst.lastEval.FromEpochMS != 0 || inst.lastEval.ToEpochMS != 0 {
 		fluid = fluid.EvaluatedBounds(inst.lastEval.FromEpochMS, inst.lastEval.ToEpochMS)
 	}
@@ -125,7 +125,7 @@ func renderTimeRangePickerInstance(ids *c.WidgetIdStack, st *timeRangePickerDemo
 	// against the ones already held — is the apply edge. The presets
 	// are relative expressions: re-picking the active range has to
 	// re-resolve against the moved anchor, and both instances here are
-	// seeded with a preset's own SQL ("Last 1 hour", "Today so far"),
+	// seeded with a preset's own text ("Last 1 hour", "Today so far"),
 	// so a compare would swallow the first click on that preset
 	// outright.
 	if flags.HasChanged() && inst.packedRange != "" {
@@ -165,12 +165,10 @@ func renderTimeRangePickerInstance(ids *c.WidgetIdStack, st *timeRangePickerDemo
 
 	switch {
 	case inst.lastEvalErr != nil:
-		c.Label(fmt.Sprintf("error: %v", inst.lastEvalErr)).Send()
+		c.Label(fmt.Sprintf("This range could not be read: %v", inst.lastEvalErr)).Wrap().Send()
 	case inst.lastEval.FromEpochMS == 0 && inst.lastEval.ToEpochMS == 0:
-		c.Label("(click Apply or a preset to evaluate)").Send()
+		c.Label("Nothing picked yet.").Send()
 	default:
-		c.Label(fmt.Sprintf("from:     %s", inst.lastEval.AsFromTime().Format(time.RFC3339))).Send()
-		c.Label(fmt.Sprintf("to:       %s", inst.lastEval.AsToTime().Format(time.RFC3339))).Send()
-		c.Label(fmt.Sprintf("duration: %s", inst.lastEval.Duration())).Send()
+		c.Label(inst.lastEval.Words()).Send()
 	}
 }

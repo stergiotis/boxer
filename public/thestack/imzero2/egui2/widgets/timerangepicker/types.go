@@ -5,6 +5,8 @@
 // consumers), and the sub-packages evaluator (clickhouse-local
 // driver), validator (in-process syntax check via boxer's dsl ANTLR
 // parser), and presets (Grafana 7.5-derived quick-range registry).
+// ReadBound reads a bound written as a person would ("now-15m",
+// "2026-12-25 10:00"), and FormatRange words a range.
 //
 // The Phase 3 widget UI is not in this package — this layer is
 // consumed by it.
@@ -33,8 +35,8 @@ const rangeDelimiter = "\x1e"
 const PoolName = "timerangepicker"
 
 // Expression is the source-of-truth string for a from or to bound.
-// It must parse as a ClickHouse SQL expression that evaluates to a
-// DateTime / DateTime64. The picker's evaluator injects a per-Apply
+// It is one of the plain forms ReadBound takes, or a ClickHouse SQL
+// expression that evaluates to a DateTime / DateTime64. The picker's evaluator injects a per-Apply
 // `anchor_now` DateTime64(3, 'UTC') via a WITH clause; user
 // expressions can reference it freely.
 type Expression string

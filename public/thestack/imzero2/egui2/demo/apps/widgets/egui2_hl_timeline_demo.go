@@ -6,36 +6,25 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/dustin/go-humanize"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker"
 )
 
 // =============================================================================
 // Timeline demo — calendar-axis interval widget + rug strip of point events.
-// Renders a synthetic three-day LLM-session log (lane-packed by provider)
-// with ~150 synthetic git commits overlaid as the top rug strip. Above the
-// timeline: a selection card reflecting the current Timeline.Selection.
-// Below: a capped-5 ring of recent click events so the demo doubles as
-// proof that clicks resolve to specific events / buckets.
+// Renders a synthetic three-day LLM-session log (one lane per provider) with
+// ~150 synthetic git commits as the top rug strip. Below it: what is selected
+// and brushed, and a list of the annotations that shares the selection.
 // =============================================================================
 
-const recentClicksCap = 5
-
 type timelineDemoState struct {
-	tl           *timeline.Timeline
-	annotations  []*layout.Annotation
-	recentClicks []string
-}
-
-func (s *timelineDemoState) pushClick(line string) {
-	s.recentClicks = append([]string{line}, s.recentClicks...)
-	if len(s.recentClicks) > recentClicksCap {
-		s.recentClicks = s.recentClicks[:recentClicksCap]
-	}
+	tl          *timeline.Timeline
+	annotations []*layout.Annotation
 }
 
 func init() {
@@ -46,7 +35,7 @@ func init() {
 		Stage:       [2]float32{1200, 720},
 		Flags:       registry.DemoFlagNeedsLargeArea,
 		Kind:        registry.DemoKindUX,
-		Description: "Calendar-axis timeline with greedy lane-packed interval bars (LLM sessions) over three days and a top rug strip of ~150 synthetic git commits. Click a bar, bucket, or bare lane row to select; click again or off-target to clear.",
+		Description: "Three days of synthetic LLM sessions as bars, one lane per provider, under a strip of ~150 git commits. Flags mark deploys and alerts, shaded bands office hours and the weekend, the amber rule an instant the caller sets (ADR-0043).",
 		Init: func(ids *c.WidgetIdStack) (state any) {
 			s := &timelineDemoState{}
 			s.annotations = makeAnnotationFixture()
@@ -70,40 +59,14 @@ func init() {
 		},
 		RenderStateful: func(ids *c.WidgetIdStack, state any) {
 			s := state.(*timelineDemoState)
-			c.Label("Timeline visualization — LifeLines-style mixed point + interval events on a calendar axis (ADR-0043).").Send()
-			c.Label("Top rug strip: ~150 PCG-seeded synthetic git commits over 3 days. Lane bars: 20 LLM sessions in three provider rows (claude / gpt / gemini).").Send()
-			c.Label("Annotation flags at the very top mark deploys/alerts/releases (6 sample markers); click a flag or its dashed line to select. The alert + hotfix pair sits too close for one row, so those flags stagger into a second row instead of overlapping.").Send()
-			c.Label("Background bands (iter.Seq, computed each frame from the view range): muted weekend shade + warm office-hours overlay 09–17. A bright vertical line marks now — the fixture is a fixed three days in the past, so it is off-view here and the widget draws nothing rather than clamping it to an edge.").Send()
-			c.Label("Amber rule with a caret at its head = the playhead: one instant a caller is stepping through, set per frame via SetPlayhead. Pinned into the fixture here; imztop's replay strip drives it from where playback has got to.").Send()
-			c.Label("Click a bare stretch of a lane row (past the bars) to select the whole row: a faint hairline runs the lane's full width, painted under the bars so it never strikes through an event. Bars win over the row they sit on; the gap below a row belongs to it.").Send()
-			c.Label("Hover for tooltip · click to select (outline + card below) · Ctrl+scroll over a session zooms anchored at the cursor · drag to pan through time.").Send()
-			c.Label("Thin strip under the axis: drag it to brush a time range. It is a separate surface, so brushing never pans and panning never brushes; a click on it clears.").Send()
-			ev := s.tl.Render()
-			if ev.SelectionChanged {
-				s.pushClick(formatSelectionClickLine(ev.Selection))
-			}
-			if ev.BrushChanged {
-				s.pushClick(formatBrushClickLine(ev.Brush, ev.BrushOk))
-			}
-			c.Separator().Send()
-			renderStrongLabel("Brushed range")
-			c.Label(formatBrushCard(s.tl)).Send()
-			c.Separator().Send()
-			renderStrongLabel("Selection")
+			c.Label("Drag to move through time, Ctrl+scroll to zoom, double-click to go back. Click a bar, a mark or a lane to select it; the arrow keys go on from there. Drag the strip under the axis to pick a range.").Wrap().Send()
+			s.tl.Render()
+			renderStrongLabel("Selected")
 			c.Label(formatSelectionCard(s.tl.Selection())).Send()
-			c.Label(formatCursorReadout(s.tl)).Send()
-			c.Separator().Send()
-			renderStrongLabel("Annotations panel (sibling widget — click to drive timeline selection)")
+			renderStrongLabel("Range")
+			c.Label(formatBrushCard(s.tl)).Send()
+			renderStrongLabel("Annotations")
 			renderSiblingAnnotationPanel(ids, s)
-			c.Separator().Send()
-			renderStrongLabel("Recent clicks (newest first)")
-			if len(s.recentClicks) > 0 {
-				for _, line := range s.recentClicks {
-					c.Label("  " + line).Send()
-				}
-			} else {
-				c.Label("  (no clicks yet — click an interval bar, rug bucket, or annotation flag to populate)").Send()
-			}
 		},
 	})
 }
@@ -119,55 +82,27 @@ func renderStrongLabel(text string) {
 	c.LabelAtoms(atoms.Keep()).Send()
 }
 
-// formatCursorReadout returns a single-line readout of the time under
-// the cursor, paired with humanize.Time for a relative "X ago / in X"
-// phrasing so the absolute timestamp is grounded in something the eye
-// can parse without subtracting dates. Returns a placeholder when the
-// cursor isn't over the timeline data area.
-func formatCursorReadout(tl *timeline.Timeline) (text string) {
-	t, ok := tl.CursorTime()
-	if !ok {
-		text = "Cursor: (not over timeline data area)"
-		return
-	}
-	text = fmt.Sprintf("Cursor: %s  (%s)",
-		t.Format("2006-01-02 15:04:05 MST"),
-		humanize.Time(t))
-	return
-}
-
 func formatSelectionCard(sel timeline.SelectionInfo) (text string) {
 	switch sel.Kind {
 	case timeline.SelectionInterval:
 		ev := sel.Interval
-		hint := ev.LaneHint
-		if hint == "" {
-			hint = "(unhinted)"
-		}
-		text = fmt.Sprintf("Selected interval:    %s  %s – %s  (%v, intensity %.2f)",
-			hint,
-			ev.AsFromTime().Format("2006-01-02 15:04"),
-			ev.AsToTime().Format("15:04"),
-			time.Duration(ev.DurationMS())*time.Millisecond,
-			ev.Intensity)
+		return fmt.Sprintf("Session with %s: %s", ev.LaneHint, formatDemoSpan(ev.FromMS, ev.ToMS))
 	case timeline.SelectionBucket:
 		b := sel.Bucket
-		text = fmt.Sprintf("Selected bucket:      %s  %d event(s), Σintensity %.2f",
-			time.UnixMilli(b.StartMS).UTC().Format("2006-01-02 15:04:05"),
-			b.Count, b.SumIntensity)
+		return fmt.Sprintf("Commits from %s: %d", time.UnixMilli(b.StartMS).UTC().Format("2006-01-02 15:04:05 MST"), b.Count)
 	case timeline.SelectionAnnotation:
 		a := sel.Annotation
-		text = fmt.Sprintf("Selected annotation:  #%d  %s  —  %s",
-			a.Number,
-			a.AsTime().Format("2006-01-02 15:04:05"),
-			a.Label)
+		return fmt.Sprintf("#%d %s: %s", a.Number, a.Label, a.AsTime().Format("2006-01-02 15:04:05 MST"))
 	case timeline.SelectionLane:
-		text = fmt.Sprintf("Selected lane:        %s  %d session(s)  —  the hairline marks the row",
-			laneName(sel.Lane), len(sel.Lane.Items))
-	default:
-		text = "Selection: (none)  —  click an interval bar, rug bucket, annotation flag, or a bare lane row to select"
+		return fmt.Sprintf("Lane %s: %d sessions", laneName(sel.Lane), len(sel.Lane.Items))
 	}
-	return
+	return "Nothing yet."
+}
+
+// formatDemoSpan words a span the way the timeline's own tooltips do.
+func formatDemoSpan(fromMS, toMS int64) (s string) {
+	from, to := time.UnixMilli(fromMS).UTC(), time.UnixMilli(toMS).UTC()
+	return timerangepicker.FormatRange(from, to) + " · " + humanfmt.Span(to.Sub(from))
 }
 
 // laneName labels a lane for the readouts. Auto-packed lanes carry no
@@ -176,43 +111,6 @@ func laneName(lane *layout.Lane) (name string) {
 	name = lane.Hint
 	if name == "" {
 		name = "(auto-packed lane)"
-	}
-	return
-}
-
-// formatSelectionClickLine formats a SelectionInfo as a one-line entry
-// for the demo's "Recent clicks" ring buffer. SelectionNone covers the
-// click-miss / click-same gestures that clear the previous selection.
-func formatSelectionClickLine(sel timeline.SelectionInfo) (line string) {
-	switch sel.Kind {
-	case timeline.SelectionInterval:
-		ev := sel.Interval
-		hint := ev.LaneHint
-		if hint == "" {
-			hint = "(unhinted)"
-		}
-		line = fmt.Sprintf("interval  %s  %s – %s  (%v, i=%.2f)",
-			hint,
-			ev.AsFromTime().Format("01-02 15:04"),
-			ev.AsToTime().Format("15:04"),
-			time.Duration(ev.DurationMS())*time.Millisecond,
-			ev.Intensity)
-	case timeline.SelectionBucket:
-		b := sel.Bucket
-		line = fmt.Sprintf("bucket    %s  %d event(s)  Σi=%.2f",
-			time.UnixMilli(b.StartMS).UTC().Format("01-02 15:04:05"),
-			b.Count, b.SumIntensity)
-	case timeline.SelectionAnnotation:
-		a := sel.Annotation
-		line = fmt.Sprintf("annot #%-2d %s  %s",
-			a.Number,
-			a.AsTime().Format("01-02 15:04"),
-			a.Label)
-	case timeline.SelectionLane:
-		line = fmt.Sprintf("lane      %s  %d session(s)",
-			laneName(sel.Lane), len(sel.Lane.Items))
-	default:
-		line = "(selection cleared)"
 	}
 	return
 }
@@ -231,7 +129,7 @@ func renderSiblingAnnotationPanel(ids *c.WidgetIdStack, s *timelineDemoState) {
 			continue
 		}
 		isSelected := sel.Kind == timeline.SelectionAnnotation && sel.Annotation == a
-		text := fmt.Sprintf("  #%d  %s  %s",
+		text := fmt.Sprintf("#%d  %s  %s",
 			a.Number,
 			a.AsTime().Format("01-02 15:04"),
 			a.Label)
@@ -460,26 +358,12 @@ func makeCommitFixture() (points []*layout.PointEvent) {
 }
 
 // formatBrushCard renders the timeline's committed brush range, or says there
-// is none. Read from the widget rather than from a copy the callback kept, so
-// the card shows what the widget actually holds.
+// is none. Read from the widget rather than from a copy the demo kept, so the
+// card shows what the widget actually holds.
 func formatBrushCard(tl *timeline.Timeline) (s string) {
 	r, ok := tl.Brush()
 	if !ok {
-		return "no range brushed — drag the strip under the axis"
+		return "None yet."
 	}
-	from := time.UnixMilli(r.FromMS).UTC()
-	to := time.UnixMilli(r.ToMS).UTC()
-	return fmt.Sprintf("%s → %s  (%s)",
-		from.Format("Mon 15:04:05"), to.Format("Mon 15:04:05"),
-		to.Sub(from).Round(time.Second))
-}
-
-// formatBrushClickLine is the brush's line in the shared click log.
-func formatBrushClickLine(r timeline.BrushRange, ok bool) (s string) {
-	if !ok {
-		return "brush cleared"
-	}
-	return fmt.Sprintf("brush %s → %s",
-		time.UnixMilli(r.FromMS).UTC().Format("15:04:05"),
-		time.UnixMilli(r.ToMS).UTC().Format("15:04:05"))
+	return formatDemoSpan(r.FromMS, r.ToMS)
 }

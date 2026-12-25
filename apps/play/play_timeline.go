@@ -2,6 +2,7 @@ package play
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -85,6 +86,10 @@ type TimelineDriver struct {
 	seenContract  timelineContract
 	eventsSkipped int // rows dropped by buildEvents (nulls, inverted intervals)
 	eventsN       int // events buildEvents kept
+	// ivs is what buildEvents made, for followRow; followed is the row of the
+	// shared selection the pane marked last.
+	ivs      []*layout.IntervalEvent
+	followed int64
 	// laneTally is the intervals per `_tl_lane` value of the last rebuild
 	// (first 50 lanes), lanesHidden the lanes past them; get_timeline
 	// shares the slice, which a rebuild replaces and never edits.
@@ -149,6 +154,7 @@ func NewTimelineDriver(ids *c.WidgetIdStack, client *Client, bandsSQLPtr *string
 		client:      client,
 		bandsSQLPtr: bandsSQLPtr,
 		nowLinePtr:  nowLinePtr,
+		followed:    -1,
 		bandsLane:   newNodeLane(clientExecutor{client: client, opts: newExecOptions("bands")}, memory.NewGoAllocator(), bandsFetchTimeout),
 	}
 	inst.tl = timeline.New(ids, "play-timeline", nil, timeline.Options{
@@ -159,23 +165,14 @@ func NewTimelineDriver(ids *c.WidgetIdStack, client *Client, bandsSQLPtr *string
 }
 
 func (inst *TimelineDriver) onSelect(sel timeline.SelectionInfo) {
-	row := int64(-1)
-	switch sel.Kind {
-	case timeline.SelectionInterval:
-		if sel.Interval != nil {
-			row = int64(sel.Interval.KindID)
-		}
-	case timeline.SelectionAnnotation:
-		if sel.Annotation != nil {
-			row = int64(sel.Annotation.Number)
-		}
-	}
+	row, ok := timelineSelectedRow(sel)
 	// SelectionBucket (Points-mode rug aggregates 1+ events per cell, no
 	// authoritative per-row id) and SelectionNone (user cleared the click) carry
 	// no row: leave the current selection unchanged.
-	if row < 0 {
+	if !ok {
 		return
 	}
+	inst.followed = row
 	// ADR-0097 SD8: selection is published as a param mutation into the
 	// signal store (slice 5b). emit is set per frame by renderContract; the
 	// nil guard covers a widget callback firing before the first render.
@@ -184,15 +181,39 @@ func (inst *TimelineDriver) onSelect(sel timeline.SelectionInfo) {
 	}
 }
 
+// followRow marks the event of the row selected elsewhere — a click in the
+// Table, say. It acts once per change of the row, so what the person then
+// selects or clears here stays.
+func (inst *TimelineDriver) followRow(row int64) {
+	if row < 0 || row == inst.followed {
+		return
+	}
+	inst.followed = row
+	inst.tl.ClearSelection()
+	switch inst.seenContract.Mode {
+	case timelineModeAnnotations:
+		inst.tl.SelectAnnotationByNumber(int32(row) + 1)
+	case timelineModeIntervals:
+		for _, iv := range inst.ivs {
+			if int64(iv.KindID) == row {
+				inst.tl.SelectIntervalByPointer(iv)
+				return
+			}
+		}
+	}
+}
+
 // renderContract paints the Timeline body for a pre-resolved, renderable
 // contract (Mode != None — Accept rejected the rest; see timelinePanel). Events
 // are rebuilt only when the result record identity or the contract changes — the
 // ADR-0097 early-cutoff property at the panel: a stable result reuses the built
 // event slices frame to frame. The caller owns the nil-rec / loading / reject
-// empty states. Selection is published through emit (ADR-0097 SD8).
-func (inst *TimelineDriver) renderContract(rec arrow.RecordBatch, ct timelineContract, emit SignalEmitterI) {
+// empty states. Selection is published through emit (ADR-0097 SD8); selRow is
+// the row it carries now, -1 for none.
+func (inst *TimelineDriver) renderContract(rec arrow.RecordBatch, ct timelineContract, selRow int64, emit SignalEmitterI) {
 	inst.emit = emit
 	inst.syncEvents(rec, ct)
+	inst.followRow(selRow)
 	inst.publishExtent(emit)
 	inst.renderToolbar()
 	inst.renderBandsControls()
@@ -226,6 +247,7 @@ func (inst *TimelineDriver) syncEvents(rec arrow.RecordBatch, ct timelineContrac
 		ivs, pts, anns, skipped := buildEvents(rec, ct)
 		inst.eventsSkipped = skipped
 		inst.eventsN = len(ivs) + len(pts) + len(anns)
+		inst.ivs, inst.followed = ivs, -1
 		inst.tallyLanes(ct, func(yield func(string) bool) {
 			for _, iv := range ivs {
 				if !yield(iv.LaneHint) {
@@ -262,30 +284,50 @@ func (inst *TimelineDriver) publishWindow(emit SignalEmitterI) {
 	emit.Emit(signalTimelineTo, to)
 }
 
-// renderToolbar emits the always-visible Timeline-tab control strip
-// above the bands collapsible. Currently hosts the "Now line" toggle;
-// extensible to future per-panel toggles (view-range presets, density
-// dropdown, etc.). Pushes the bound bool into the widget every frame
-// via SetNowLine — cheap flag flip, no animation reset, idempotent.
+// renderToolbar emits the always-visible row above the bands collapsible: the
+// "Now line" toggle, how many events are drawn, and what a gesture on the axis
+// does — or, once one moved the view, the button that takes it back.
 func (inst *TimelineDriver) renderToolbar() {
 	if inst.nowLinePtr == nil {
 		return
 	}
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		c.Checkbox(inst.ids.PrepareStr("tl-toolbar-nowline"),
 			*inst.nowLinePtr, "Now line").
 			SendRespVal(inst.nowLinePtr)
-		// Skipped-row visibility, matching the bands' skipped counter: rows
-		// dropped for a null required slot or an inverted interval would
-		// otherwise vanish without a trace.
-		if inst.eventsSkipped > 0 {
-			c.Separator().Vertical().Send()
-			for rt := range c.RichTextLabel(fmt.Sprintf("%s row(s) skipped (null or end<start)", humanize.Comma(int64(inst.eventsSkipped)))) {
+		c.Separator().Vertical().Send()
+		for rt := range c.RichTextLabel(inst.toolbarStatus(time.Now().UnixMilli())) {
+			rt.Small().Weak()
+		}
+		c.Separator().Vertical().Send()
+		if inst.tl.ViewMoved() {
+			if c.Button(inst.ids.PrepareStr("tl-toolbar-fit"), c.Atoms().Text("Show all").Keep()).SendResp().HasPrimaryClicked() {
+				inst.tl.ResetView()
+			}
+		} else {
+			for rt := range c.RichTextLabel("Drag to move, Ctrl+scroll to zoom") {
 				rt.Small().Weak()
 			}
 		}
 	}
 	inst.tl.Opts.NowLine = *inst.nowLinePtr
+}
+
+// toolbarStatus says how many events are drawn and what is not: rows skipped
+// for a null required slot or an inverted interval would otherwise vanish
+// without a trace, and a now line switched on would not show in a view that
+// ends before now.
+func (inst *TimelineDriver) toolbarStatus(nowMS int64) (s string) {
+	s = humanize.Comma(int64(inst.eventsN)) + " " + plural(inst.eventsN, "event", "events")
+	if inst.eventsSkipped > 0 {
+		s += " · " + humanize.Comma(int64(inst.eventsSkipped)) + " " + plural(inst.eventsSkipped, "row", "rows") + " skipped (no time, or an end before the start)"
+	}
+	if inst.nowLinePtr != nil && *inst.nowLinePtr {
+		if from, to, ok := inst.tl.ViewRange(); ok && (nowMS < from.UnixMilli() || nowMS > to.UnixMilli()) {
+			s += " · now is outside the view"
+		}
+	}
+	return
 }
 
 // publishExtent emits the events extent as the tl_min/tl_max signals (slice
@@ -503,7 +545,7 @@ func buildEvents(rec arrow.RecordBatch, ct timelineContract) (ivs []*layout.Inte
 			}
 			ev := &layout.Annotation{
 				TMS:        chrows.TimestampToEpochMillis(int64(timeArr.Value(int(i))), ct.UnitTime),
-				Number:     int32(i),
+				Number:     int32(i) + 1, // as the Detail pane counts rows
 				PaletteIdx: int32(i % 10),
 				Label:      readStringCell(labelArr, int(i)),
 			}

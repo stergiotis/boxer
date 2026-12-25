@@ -129,3 +129,43 @@ func DefaultGrafana75() (r *Registry) {
 	r.Add(preset{label: "This year so far", fromSQL: "toStartOfYear(anchor_now)", toSQL: "anchor_now"})
 	return
 }
+
+// DefaultWords is DefaultGrafana75 with the bounds in the spelling
+// [timerangepicker.ReadBound] takes: "now-15m" to "now". A picker offering
+// them puts that text into its From and To fields, so choosing a quick range
+// shows how to write another. The host's evaluator must read it; the
+// evaluator sub-package does.
+func DefaultWords() (r *Registry) {
+	r = NewRegistry()
+	r.Add(preset{label: "Last 5 minutes", fromSQL: "now-5m", toSQL: "now"})
+	r.Add(preset{label: "Last 15 minutes", fromSQL: "now-15m", toSQL: "now"})
+	r.Add(preset{label: "Last 30 minutes", fromSQL: "now-30m", toSQL: "now"})
+	r.Add(preset{label: "Last 1 hour", fromSQL: "now-1h", toSQL: "now"})
+	r.Add(preset{label: "Last 3 hours", fromSQL: "now-3h", toSQL: "now"})
+	r.Add(preset{label: "Last 6 hours", fromSQL: "now-6h", toSQL: "now"})
+	r.Add(preset{label: "Last 12 hours", fromSQL: "now-12h", toSQL: "now"})
+	r.Add(preset{label: "Last 24 hours", fromSQL: "now-24h", toSQL: "now"})
+	r.Add(preset{label: "Last 2 days", fromSQL: "now-2d", toSQL: "now"})
+	r.Add(preset{label: "Last 7 days", fromSQL: "now-7d", toSQL: "now"})
+	r.Add(preset{label: "Last 30 days", fromSQL: "now-30d", toSQL: "now"})
+	r.Add(preset{label: "Last 90 days", fromSQL: "now-90d", toSQL: "now"})
+	r.Add(preset{label: "Last 6 months", fromSQL: "now-6M", toSQL: "now"})
+	r.Add(preset{label: "Last 1 year", fromSQL: "now-1y", toSQL: "now"})
+	r.Add(preset{label: "Last 2 years", fromSQL: "now-2y", toSQL: "now"})
+	r.Add(preset{label: "Last 5 years", fromSQL: "now-5y", toSQL: "now"})
+	r.Add(preset{label: "Yesterday", fromSQL: "now-1d/d", toSQL: "now-1d/d"})
+	r.Add(preset{label: "Day before yesterday", fromSQL: "now-2d/d", toSQL: "now-2d/d"})
+	r.Add(preset{label: "This day last week", fromSQL: "now-7d/d", toSQL: "now-7d/d"})
+	r.Add(preset{label: "Previous week", fromSQL: "now-7d/w", toSQL: "now-7d/w"})
+	r.Add(preset{label: "Previous month", fromSQL: "now-1M/M", toSQL: "now-1M/M"})
+	r.Add(preset{label: "Previous year", fromSQL: "now-1y/y", toSQL: "now-1y/y"})
+	r.Add(preset{label: "Today", fromSQL: "now/d", toSQL: "now/d"})
+	r.Add(preset{label: "Today so far", fromSQL: "now/d", toSQL: "now"})
+	r.Add(preset{label: "This week", fromSQL: "now/w", toSQL: "now/w"})
+	r.Add(preset{label: "This week so far", fromSQL: "now/w", toSQL: "now"})
+	r.Add(preset{label: "This month", fromSQL: "now/M", toSQL: "now/M"})
+	r.Add(preset{label: "This month so far", fromSQL: "now/M", toSQL: "now"})
+	r.Add(preset{label: "This year", fromSQL: "now/y", toSQL: "now/y"})
+	r.Add(preset{label: "This year so far", fromSQL: "now/y", toSQL: "now"})
+	return
+}

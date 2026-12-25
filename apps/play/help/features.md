@@ -209,10 +209,14 @@ value moves.
 The widget chosen for a slot depends on its shape:
 
 - **Time-range picker** — two DateTime parameters naming the bounds of one range
-  become a single Grafana-style range control (two expression fields, presets, a
-  timezone dropdown, an Apply button). Expressions like `now() - INTERVAL 1 HOUR`
-  are resolved to exact bounds when the host has wired the time-range evaluator;
-  the resolved values show beneath the control.
+  become a single Grafana-style range control (a From and a To field, quick
+  ranges, a timezone dropdown, an Apply button). The fields take a time as you
+  would write it: `2026-12-25 10:00`, `10:00` (today), `now`, `now-15m`,
+  `2 hours ago`, `today`, `yesterday`. A whole day in To includes that day, so
+  `2026-12-24` to `2026-12-25` covers both. A ClickHouse expression over
+  `anchor_now`, the instant of the click, works too. The exact bounds and the
+  length show beside the control, in its timezone; a range that ends before it
+  starts is refused, and the query keeps the one it had.
 - **Date/time pair** — the same pair falls back to two independent calendar
   pickers when the evaluator isn't available. The control says so when it is
   standing in.
@@ -896,8 +900,15 @@ overlays shaded ranges: write a small `SELECT` returning `_tl_band_from` /
 `{tl_min:…}` / `{tl_max:…}` parameters — the Timeline publishes the events' time
 extent under those names as signals after each render.
 
-Clicking an event writes `selection`. Dragging on the strip under the axis
-brushes a window, published as `tl_from` / `tl_to`
+Drag to move through time and Ctrl+scroll to zoom; a double-click, or **Show
+all**, brings back the whole result. Events of one lane that overlap in time share
+its height. Pointing at an event says its times and its length, in UTC like the
+axis. Clicking an event writes `selection`, and a row selected in another pane is
+marked here; from a selected event the left and right arrow keys go along its
+lane, up and down to the next one, Escape clears.
+
+Dragging on the strip under the axis brushes a window, which the strip then
+names; a click on it clears the window. It is published as `tl_from` / `tl_to`
 (`DateTime64(3, 'UTC')`). With nothing brushed they hold an unbounded window, so
 a query filtering on `t BETWEEN {tl_from:DateTime64(3, 'UTC')} AND
 {tl_to:DateTime64(3, 'UTC')}` runs, and keeps every row, before any brush. The

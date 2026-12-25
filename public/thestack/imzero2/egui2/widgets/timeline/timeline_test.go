@@ -5,7 +5,6 @@ import (
 	"iter"
 	"math"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -180,56 +179,6 @@ func TestApplyZoomInput_ZoomOutIsBounded(t *testing.T) {
 	}
 }
 
-func TestSplitLines(t *testing.T) {
-	cases := []struct {
-		in   string
-		want []string
-	}{
-		{"", nil},
-		{"one", []string{"one"}},
-		{"one\ntwo", []string{"one", "two"}},
-		{"a\nb\nc", []string{"a", "b", "c"}},
-		{"trailing\n", []string{"trailing", ""}},
-	}
-	for _, tc := range cases {
-		got := splitLines(tc.in)
-		if len(got) != len(tc.want) {
-			t.Errorf("splitLines(%q): got %v want %v", tc.in, got, tc.want)
-			continue
-		}
-		for i, line := range got {
-			if line != tc.want[i] {
-				t.Errorf("splitLines(%q)[%d]: got %q want %q", tc.in, i, line, tc.want[i])
-			}
-		}
-	}
-}
-
-func TestFormatAnnotationTooltip(t *testing.T) {
-	a := &layout.Annotation{TMS: time.Date(2026, 5, 15, 9, 0, 0, 0, time.UTC).UnixMilli(), Number: 3, Label: "deploy"}
-	got := (&Timeline{}).formatAnnotationTooltip(a)
-	if got != "#3  deploy\n2026-05-15 09:00:00" {
-		t.Errorf("got %q", got)
-	}
-	a.Label = ""
-	got = (&Timeline{}).formatAnnotationTooltip(a)
-	if got != "#3\n2026-05-15 09:00:00" {
-		t.Errorf("no-label: got %q", got)
-	}
-}
-
-func TestFormatBandTooltip(t *testing.T) {
-	b := layout.BackgroundBand{
-		FromMS: time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC).UnixMilli(),
-		ToMS:   time.Date(2026, 5, 17, 0, 0, 0, 0, time.UTC).UnixMilli(),
-		Label:  "Saturday",
-	}
-	got := (&Timeline{}).formatBandTooltip(b)
-	if got != "Saturday\n2026-05-16 00:00 – 2026-05-17 00:00" {
-		t.Errorf("got %q", got)
-	}
-}
-
 // =============================================================================
 // Timeline construction + state lifecycle (needs ids stack)
 // =============================================================================
@@ -382,17 +331,6 @@ func TestIntervalFill_Fade(t *testing.T) {
 	}
 }
 
-func TestFormatIntervalTooltip_Note(t *testing.T) {
-	tl := newTestTimeline(t, nil)
-	ev := &layout.IntervalEvent{FromMS: 0, ToMS: 30_000, Note: "12 rows"}
-	if tip := tl.formatIntervalTooltip(ev, "audit"); !strings.HasPrefix(tip, "audit\n") || !strings.HasSuffix(tip, "\n30s\n12 rows") {
-		t.Errorf("hint first, note last: got %q", tip)
-	}
-	if tip := tl.formatIntervalTooltip(ev, ""); !strings.HasSuffix(tip, "\n30s\n12 rows") || strings.HasPrefix(tip, "\n") {
-		t.Errorf("no hint: got %q", tip)
-	}
-}
-
 func TestNew_PanicsOnNilIds(t *testing.T) {
 	defer func() {
 		if recover() == nil {
@@ -499,9 +437,8 @@ func TestOffsetAxis_UnitsViewTicksAndTooltips(t *testing.T) {
 		t.Errorf("MapXToMS(600): got %d want ~12000000", back)
 	}
 	// Tooltips print offsets, not 1970 dates.
-	tip := tl.formatIntervalTooltip(a, "")
-	if tip != "0:01.000 – 0:02.500\n1.5s" {
-		t.Errorf("interval tooltip: got %q", tip)
+	if got := tl.intervalText(a); got.name != "1.5 s" || got.tip != "0:01.000 – 0:02.500" {
+		t.Errorf("interval text: got %+v", got)
 	}
 	// The time.Time surface maps through the Unix epoch.
 	from, to, ok := tl.ViewRangeUnits()
@@ -815,7 +752,7 @@ func TestComputeLabelW_NoHints(t *testing.T) {
 	tl := newTestTimeline(t, intervals)
 	// renderBody normally populates laneAssn; do it manually for the test.
 	tl.laneAssn = layout.PackLanes(intervals)
-	if w := tl.computeLabelW(); w != 0 {
+	if w := tl.computeLabelW(1000); w != 0 {
 		t.Errorf("no-hints labelW: got %v want 0", w)
 	}
 }
@@ -827,7 +764,7 @@ func TestComputeLabelW_WithHints(t *testing.T) {
 	}
 	tl := newTestTimeline(t, intervals)
 	tl.laneAssn = layout.PackLanes(intervals)
-	w := tl.computeLabelW()
+	w := tl.computeLabelW(1000)
 	want := max(textmetrics.Width("alice", textmetrics.Proportional(tickLabelFontSize)),
 		textmetrics.Width("bobby", textmetrics.Proportional(tickLabelFontSize))) + 2*labelPaddingX
 	if w != want {
@@ -914,6 +851,11 @@ func TestComputeFlagLayout_FiltersOffscreenAndStaggers(t *testing.T) {
 	}
 }
 
+// annotationHit is the annotation hitAt finds, on a timeline without lanes.
+func annotationHit(tl *Timeline, fl flagLayout, x, y float32) (a *layout.Annotation) {
+	return tl.hitAt(layout.TickMap{}, fl, verticalLayout{axisEndPx: 1000}, x, y).annotation
+}
+
 func TestHitTestAnnotation_StaggeredFlagsResolveByRow(t *testing.T) {
 	a := &layout.Annotation{TMS: 500, Number: 1}
 	b := &layout.Annotation{TMS: 500, Number: 2} // same instant — full x tie
@@ -921,23 +863,24 @@ func TestHitTestAnnotation_StaggeredFlagsResolveByRow(t *testing.T) {
 	fl := flagLayout{
 		anns:     []*layout.Annotation{a, b},
 		xs:       []float32{500, 500},
+		flagXs:   []float32{500, 500},
 		rows:     []int32{0, 1},
 		rowCount: 2,
 	}
 	rowH := tl.visuals.AnnotationBandH
-	if got := tl.hitTestAnnotation(fl, 500, rowH*0.5); got != a {
+	if got := annotationHit(tl, fl, 500, rowH*0.5); got != a {
 		t.Errorf("click in row-0 slab: got %v want a (#1)", got)
 	}
-	if got := tl.hitTestAnnotation(fl, 500, rowH*1.5); got != b {
+	if got := annotationHit(tl, fl, 500, rowH*1.5); got != b {
 		t.Errorf("click in row-1 slab: got %v want b (#2)", got)
 	}
 	// Below the band both dashes coincide: the corridor tier resolves the
 	// tie toward the later slice entry, matching paint z-order.
-	if got := tl.hitTestAnnotation(fl, 500, rowH*4); got != b {
+	if got := annotationHit(tl, fl, 500, rowH*4); got != b {
 		t.Errorf("dash-corridor tie: got %v want b (painted on top)", got)
 	}
 	// Outside the corridor: miss.
-	if got := tl.hitTestAnnotation(fl, 500+annotationHitCorridorPx+1, rowH*4); got != nil {
+	if got := annotationHit(tl, fl, 500+annotationHitCorridorPx+1, rowH*4); got != nil {
 		t.Errorf("outside corridor: got %v want nil", got)
 	}
 }
@@ -952,10 +895,11 @@ func TestHitTestAnnotation_CorridorFallbackInsideBand(t *testing.T) {
 	fl := flagLayout{
 		anns:     []*layout.Annotation{a, b},
 		xs:       []float32{500, 900},
+		flagXs:   []float32{500, 900},
 		rows:     []int32{0, 1},
 		rowCount: 2,
 	}
-	if got := tl.hitTestAnnotation(fl, 505, tl.visuals.AnnotationBandH*1.5); got != a {
+	if got := annotationHit(tl, fl, 505, tl.visuals.AnnotationBandH*1.5); got != a {
 		t.Errorf("corridor fallback in band: got %v want a", got)
 	}
 }
@@ -1309,8 +1253,9 @@ func TestComputeViewRange_SkipsInvertedIntervals(t *testing.T) {
 	}
 }
 
-// What is drawn is what can be hit: an interval shorter than BarMinPx is
-// widened to it on both sides, and nothing is hit outside the axis.
+// What is drawn is what can be hit, and a little beside it: an interval shorter
+// than BarMinPx is widened to it on both sides, a pointer within thinBarHitPx
+// takes the bar, and nothing is hit outside the axis.
 func TestHitTestInterval_CoversTheDrawnBar(t *testing.T) {
 	instant := &layout.IntervalEvent{FromMS: 500, ToMS: 500}
 	early := &layout.IntervalEvent{FromMS: -500, ToMS: 100}
@@ -1319,11 +1264,12 @@ func TestHitTestInterval_CoversTheDrawnBar(t *testing.T) {
 	tl.laneAssn = layout.PackLanes(tl.intervals)
 	tm := tl.computeTickMap(0, 1000, 100, 1100)
 	vl := verticalLayout{axisStartPx: 100, axisEndPx: 1100}
+	tl.packTracks()
 	y := tl.visuals.LaneHeight / 2
 	for _, tc := range []struct {
 		x    float32
 		want *layout.IntervalEvent
-	}{{600, instant}, {602, instant}, {604, instant}, {606, nil}, {598, nil}, {150, early}, {50, nil}} {
+	}{{600, instant}, {602, instant}, {604, instant}, {606, instant}, {609, nil}, {598, instant}, {595, nil}, {150, early}, {50, nil}} {
 		if got, _ := tl.hitTestInterval(tm, vl, tc.x, y); got != tc.want {
 			t.Errorf("x = %v: got %+v want %+v", tc.x, got, tc.want)
 		}

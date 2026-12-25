@@ -2,11 +2,14 @@ package play
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker/presets"
 )
@@ -72,7 +75,7 @@ type dateTimeRangeState struct {
 
 func newDateTimeRangeWidget() *dateTimeRangeWidget {
 	return &dateTimeRangeWidget{
-		presets: presets.DefaultGrafana75(),
+		presets: presets.DefaultWords(),
 	}
 }
 
@@ -117,6 +120,11 @@ func (w *dateTimeRangeWidget) Render(ctx *paramCtx) {
 		ctx.Ids.PrepareStr(pickerID),
 		w.state.fromExpr, w.state.toExpr).
 		Tz(w.state.tzName)
+	// With the bounds known, the closed picker reads as wall-clock time in
+	// its zone instead of the text of the two fields.
+	if r, ok := w.state.bounds(); ok {
+		fluid = fluid.EvaluatedBounds(r.FromEpochMS, r.ToEpochMS)
+	}
 	for _, p := range w.presets.All() {
 		fluid = fluid.AddPreset(p.Label(), p.FromSQL(), p.ToSQL())
 	}
@@ -200,44 +208,106 @@ func (w *dateTimeRangeWidget) runEval() {
 		w.state.lastEvalSet = false
 		return
 	}
-	w.state.lastEval = timerangepicker.EvaluatedRange{
+	r := timerangepicker.EvaluatedRange{
 		FromEpochMS: fromMs,
 		ToEpochMS:   toMs,
 		TzID:        w.state.tzID,
 	}
+	if fromMs >= toMs {
+		// A query over it would return nothing and not say why, so the bounds
+		// the query has stay.
+		w.state.lastEvalErr = rangeOrderError{r}
+		w.state.lastEval = timerangepicker.EvaluatedRange{}
+		w.state.lastEvalSet = false
+		return
+	}
+	w.state.lastEval = r
 	w.state.lastEvalSet = true
 	w.state.lastEvalErr = nil
 }
 
-// renderStatusLine surfaces either the eval error, the resolved
-// human-readable bounds (RFC3339), or the literal draft values if
-// the picker hasn't run an Eval yet but the SQL prelude carries
-// values. Empty only when nothing meaningful is known.
-func (w *dateTimeRangeWidget) renderStatusLine() {
-	switch {
-	case w.state.lastEvalErr != nil:
-		for rt := range c.RichTextLabel("eval: " + w.state.lastEvalErr.Error()) {
-			rt.Small().Weak()
-		}
-	case w.state.lastEvalSet:
-		from := w.state.lastEval.AsFromTime().Format(time.RFC3339)
-		to := w.state.lastEval.AsToTime().Format(time.RFC3339)
-		for rt := range c.RichTextLabel("from: " + from + "   to: " + to) {
-			rt.Small().Weak()
-		}
-	case w.state.lastMirroredFrom != "" || w.state.lastMirroredTo != "":
-		// SQL-sourced bounds (external SET prelude) — show them as-is.
-		// Click Apply to re-resolve relative to the current anchor.
-		for rt := range c.RichTextLabel("from: " + w.state.lastMirroredFrom + "   to: " + w.state.lastMirroredTo) {
-			rt.Small().Weak()
-		}
+// rangeOrderError is a range whose From is not before its To.
+type rangeOrderError struct {
+	r timerangepicker.EvaluatedRange
+}
+
+func (inst rangeOrderError) Error() string {
+	from, to := inst.r.AsFromTime(), inst.r.AsToTime()
+	if loc, err := timerangepicker.LoadTzLocation(inst.r.TzID); err == nil {
+		from, to = from.In(loc), to.In(loc)
 	}
+	const layout = "2006-01-02 15:04:05 MST"
+	return "From (" + from.Format(layout) + ") is not before To (" + to.Format(layout) + "). The query keeps the range it had."
+}
+
+// bounds is the range the pair stands for: the last evaluation, or what the
+// query's own SET lines say when nothing was picked yet.
+func (inst *dateTimeRangeState) bounds() (r timerangepicker.EvaluatedRange, ok bool) {
+	if inst.lastEvalSet {
+		return inst.lastEval, true
+	}
+	from, okFrom := parseChDateTime(inst.lastMirroredFrom)
+	to, okTo := parseChDateTime(inst.lastMirroredTo)
+	if !okFrom || !okTo {
+		return
+	}
+	return timerangepicker.EvaluatedRange{FromEpochMS: from.UnixMilli(), ToEpochMS: to.UnixMilli(), TzID: inst.tzID}, true
+}
+
+// renderStatusLine says which instants the range covers, in the picker's
+// zone, or why the last apply gave none — the range the query kept is on the
+// picker's button then. Before any bound is known it says what to do.
+func (w *dateTimeRangeWidget) renderStatusLine() {
+	if err := w.state.lastEvalErr; err != nil {
+		note, detail := rangeErrorText(err)
+		// The widget stands in a row, so the lines need a column to wrap in.
+		for range c.Vertical().KeepIter() {
+			c.LabelAtoms(c.Atoms().BeginRichTextColored(color.Hex(styletokens.ErrorDefault.AsHex()), color.Transparent, note).Small().End().Keep()).Wrap().Send()
+			if detail != "" {
+				c.LabelAtoms(c.Atoms().BeginRichText(detail).Small().Weak().End().Keep()).Wrap().Send()
+			}
+		}
+		return
+	}
+	text := "Pick a range to set " + w.state.fromName + " and " + w.state.toName + "."
+	if r, ok := w.state.bounds(); ok {
+		text = r.Words()
+	} else if w.state.lastMirroredFrom != "" || w.state.lastMirroredTo != "" {
+		// The query sets something that is not a plain time.
+		text = "from: " + w.state.lastMirroredFrom + "   to: " + w.state.lastMirroredTo
+	}
+	for rt := range c.RichTextLabel(text) {
+		rt.Small().Weak()
+	}
+}
+
+// rangeErrorText is the sentence for a range that gave no bounds and, where
+// there is one, the evaluator's own message in one line.
+func rangeErrorText(err error) (note, detail string) {
+	var order rangeOrderError
+	if errors.As(err, &order) {
+		return order.Error(), ""
+	}
+	return "This range could not be read. Write a time as " + timerangepicker.InputHint + ", or a ClickHouse expression over anchor_now.",
+		truncateBytes(serverSentence(strings.Join(strings.Fields(err.Error()), " ")), rangeErrorMaxBytes)
+}
+
+const rangeErrorMaxBytes = 200
+
+// serverSentence is what ClickHouse says in an error, without the layers that
+// carried it here and the query it quotes after.
+func serverSentence(text string) (s string) {
+	if _, rest, ok := strings.Cut(text, "DB::Exception: "); ok {
+		text = rest
+	}
+	s, _, _ = strings.Cut(text, " In scope ")
+	return
 }
 
 // newDateTimeRangeState seeds a fresh pair state. If the drafts
 // already carry prelude values (user-typed SET lines or a previous
-// widget instance), they win over the default `anchor_now`
-// expressions — keeps the picker showing what the buffer says.
+// widget instance), they win over the default last
+// hour — keeps the picker showing what the buffer says.
 // lastMirroredFrom / To are seeded from the same drafts so the very
 // next render doesn't fire resyncFromDrafts on the same values.
 func newDateTimeRangeState(fromName, toName string, drafts map[string]*string) *dateTimeRangeState {
@@ -246,8 +316,8 @@ func newDateTimeRangeState(fromName, toName string, drafts map[string]*string) *
 		toName:   toName,
 		tzID:     timerangepicker.TzIDUTC,
 		tzName:   "UTC",
-		fromExpr: "anchor_now - INTERVAL 1 HOUR",
-		toExpr:   "anchor_now",
+		fromExpr: "now-1h",
+		toExpr:   "now",
 	}
 	if d, ok := drafts[fromName]; ok && d != nil && *d != "" {
 		st.fromExpr = quoteForCH(*d)
@@ -277,10 +347,10 @@ func (w *dateTimeRangeWidget) resyncFromDrafts(drafts map[string]*string) bool {
 		return false
 	}
 	if fStr != "" {
-		w.state.fromExpr = quoteForCH(fStr)
+		w.state.fromExpr = draftExpr(fStr, w.state.tzID)
 	}
 	if tStr != "" {
-		w.state.toExpr = quoteForCH(tStr)
+		w.state.toExpr = draftExpr(tStr, w.state.tzID)
 	}
 	w.state.lastMirroredFrom = fStr
 	w.state.lastMirroredTo = tStr
@@ -297,6 +367,18 @@ func derefDraft(drafts map[string]*string, name string) string {
 		return *p
 	}
 	return ""
+}
+
+// draftExpr is a draft as the picker's field shows it. A draft without a zone
+// is UTC and the field is read in the picker's zone, so a plain time is
+// written there as that zone's clock shows it.
+func draftExpr(v string, tzID uint16) string {
+	if t, ok := parseChDateTime(v); ok && tzID != timerangepicker.TzIDUTC {
+		if loc, err := timerangepicker.LoadTzLocation(tzID); err == nil {
+			return "'" + t.In(loc).Format("2006-01-02 15:04:05.000") + "'"
+		}
+	}
+	return quoteForCH(v)
 }
 
 // quoteForCH wraps a literal datetime in single quotes when the

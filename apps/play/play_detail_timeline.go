@@ -545,6 +545,7 @@ func NewDetailTimeline(ids *c.WidgetIdStack) (inst *DetailTimeline) {
 	inst = &DetailTimeline{ids: ids, seenRow: -1}
 	inst.tl = timeline.New(ids, "play-detail-timeline", nil, timeline.Options{
 		NotInteractive: true,
+		NoFlagLabels:   true, // the legend below the strip has them
 		IntervalColors: qualitativePalette(),
 	})
 	return inst

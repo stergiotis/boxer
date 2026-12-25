@@ -84,6 +84,9 @@ SELECT
 // names via time.LoadLocation on first sight, so unknown TzID values
 // are caught before the broker sees a malformed query.
 //
+// A bound may also be written as a person would — now-15m, 2026-12-25 10:00,
+// yesterday; see [timerangepicker.ReadBound].
+//
 // The broker appends FORMAT TabSeparated; to the SQL; the result is a
 // single TSV row with two int64 columns (from_ms, to_ms).
 func (inst *Evaluator) Eval(ctx context.Context, anchor time.Time, tzID uint16, fromExpr, toExpr string) (fromMs, toMs int64, err error) {
@@ -92,6 +95,7 @@ func (inst *Evaluator) Eval(ctx context.Context, anchor time.Time, tzID uint16, 
 		err = eh.Errorf("evaluator: resolve tz: %w", tzErr)
 		return
 	}
+	fromExpr, toExpr = boundExpr(fromExpr, false), boundExpr(toExpr, true)
 	sql := fmt.Sprintf(queryTemplate, anchor.UnixMilli(), tzName, fromExpr, tzName, toExpr, tzName)
 
 	rep, runErr := chlocalbroker.ExecOnPool(ctx, inst.bus, inst.poolName, chlocalbroker.ExecRequest{
@@ -118,6 +122,14 @@ func (inst *Evaluator) Eval(ctx context.Context, anchor time.Time, tzID uint16, 
 		return
 	}
 	return
+}
+
+// boundExpr is the expression a bound's text stands for.
+func boundExpr(text string, end bool) (expr string) {
+	if read, ok := timerangepicker.ReadBound(text, end); ok {
+		return read
+	}
+	return text
 }
 
 func parseTSVRow(out []byte) (fromMs, toMs int64, err error) {
