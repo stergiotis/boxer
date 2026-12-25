@@ -152,13 +152,19 @@ type glossResolution struct {
 // glossColumns resolves (or returns the cached resolution of) schema against
 // the buffer's current directives.
 func (inst *PlayApp) glossColumns(schema *arrow.Schema) []glossColumn {
+	return inst.resolveGlossColumns(&inst.glossRes, schema)
+}
+
+// resolveGlossColumns is glossColumns with the cache named: one slot holds one
+// schema, so a pane that draws another than the Table's keeps its own.
+func (inst *PlayApp) resolveGlossColumns(cache *glossResolution, schema *arrow.Schema) []glossColumn {
 	if schema == nil {
 		return nil
 	}
 	ds := scanGlossDirectives(inst.sql)
 	key := directivesKey(ds)
-	if inst.glossRes.forSchema == schema && inst.glossRes.directives == key && len(inst.glossRes.cols) == schema.NumFields() {
-		return inst.glossRes.cols
+	if cache.forSchema == schema && cache.directives == key && len(cache.cols) == schema.NumFields() {
+		return cache.cols
 	}
 	cat := inst.glossCatalog()
 	res := glossResolution{forSchema: schema, directives: key}
@@ -184,7 +190,7 @@ func (inst *PlayApp) glossColumns(schema *arrow.Schema) []glossColumn {
 		field := schema.Field(i)
 		res.cols[i] = inst.resolveGlossColumn(field, specs[i]+" arrow:"+arrowSpecType(field), rules)
 	}
-	inst.glossRes = res
+	*cache = res
 	return res.cols
 }
 

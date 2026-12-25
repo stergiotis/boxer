@@ -10,6 +10,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/dustin/go-humanize"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sankey"
@@ -449,6 +450,11 @@ type SankeyDriver struct {
 	ids    *c.WidgetIdStack
 	idSeed uint64
 
+	// valueGloss is how the flows' `value` column is written, set before
+	// dispatch; glossRes is the cache it is resolved through.
+	valueGloss amountGloss
+	glossRes   glossResolution
+
 	// flowsLane / nodesLane run the `flows` / `nodes` CTEs of the user's split
 	// on their own lanes (nil for an unwired host — tests). The status mirrors
 	// let a failed lane say so rather than reading as "no flows".
@@ -732,7 +738,7 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 		Gradient:    inst.gradient,
 		HideLabels:  inst.hideLabels,
 		Selected:    inst.selected,
-		FormatValue: sankeyQty,
+		FormatValue: inst.valueText,
 		ResetView:   reset,
 	})
 	inst.hover = hover
@@ -818,6 +824,12 @@ func (inst *SankeyDriver) renderControls(stagesGiven bool) {
 	}
 }
 
+// valueText writes a quantity of the flows: by the value column's gloss, else
+// as a short number.
+func (inst *SankeyDriver) valueText(v float64) string {
+	return amountText(inst.valueGloss.format, v, "")
+}
+
 // pointerLine describes what the pointer is over, falling back to the pinned
 // hit and then to the diagram's own summary — the demo's idiom, since what a
 // reader wants from a ribbon is its quantity and its share of the total.
@@ -831,14 +843,14 @@ func (inst *SankeyDriver) pointerLine(hover sankeyview.Hit) string {
 		case sankeyview.HitNode:
 			if i := h.Node(); i >= 0 && i < len(lay.Nodes) {
 				n := &lay.Nodes[i]
-				return fmt.Sprintf("%s — %s in, %s out", n.Label, sankeyQty(n.In), sankeyQty(n.Out))
+				return fmt.Sprintf("%s — %s in, %s out", n.Label, inst.valueText(n.In), inst.valueText(n.Out))
 			}
 		case sankeyview.HitLink:
 			if i := h.Link(); i >= 0 && i < len(lay.Links) {
 				l := &lay.Links[i]
-				s := fmt.Sprintf("%s → %s — %s", lay.Nodes[l.Source].Label, lay.Nodes[l.Target].Label, sankeyQty(l.Value))
+				s := fmt.Sprintf("%s → %s — %s", lay.Nodes[l.Source].Label, lay.Nodes[l.Target].Label, inst.valueText(l.Value))
 				if lay.Report.Total > 0 {
-					s += fmt.Sprintf(" (%.1f%% of total)", 100*l.Value/lay.Report.Total)
+					s += " (" + humanfmt.Share(l.Value/lay.Report.Total) + " of total)"
 				}
 				if l.Label != "" {
 					s += " · " + truncateRunes(l.Label, 60)
@@ -864,7 +876,7 @@ func (inst *SankeyDriver) statusLine() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d nodes · %d flows", inst.stats.nodes, inst.stats.links)
 	if inst.layout != nil {
-		fmt.Fprintf(&b, " · %d stages · %s total", inst.layout.Stages, sankeyQty(inst.layout.Report.Total))
+		fmt.Fprintf(&b, " · %d stages · %s total", inst.layout.Stages, inst.valueText(inst.layout.Report.Total))
 		if inst.modeUsed == sankey.ModeAlluvial {
 			b.WriteString(" · alluvial")
 		}
@@ -906,22 +918,6 @@ func (inst *SankeyDriver) statusLine() string {
 	return b.String()
 }
 
-// sankeyQty formats a quantity for the status and pointer lines. The diagram
-// carries no unit — a `value` column is a bare number — so the job is only to
-// keep a big total from crowding the line out.
-func sankeyQty(v float64) string {
-	switch av := math.Abs(v); {
-	case av >= 1e9:
-		return strconv.FormatFloat(v/1e9, 'f', 1, 64) + "G"
-	case av >= 1e6:
-		return strconv.FormatFloat(v/1e6, 'f', 1, 64) + "M"
-	case av >= 1e4:
-		return strconv.FormatFloat(v/1e3, 'f', 1, 64) + "k"
-	default:
-		return strconv.FormatFloat(v, 'g', 4, 64)
-	}
-}
-
 // renderSankeyTab is the Sankey dock tab body: the two named CTEs demanded on
 // their lanes, then the PanelI dispatch. Like the Network tab it does not read
 // the active result — its inputs are the `flows` and `nodes` CTEs by name.
@@ -944,6 +940,9 @@ func (inst *PlayApp) renderSankeyTab() {
 	// nodes" rather than as pending).
 	if nodesRec != nil || nodesSchema != nil {
 		inputs[chNodes] = channelInput{node: sankeyNodesNodeID, rec: nodesRec, schema: nodesSchema, sig: inst.frameSig}
+	}
+	if d := inst.sankeyDriver; d != nil {
+		d.valueGloss = inst.amountGlossOf(&d.glossRes, flowsSchema, sankeyValueCol).amountOnly()
 	}
 	panel := sankeyPanel{driver: inst.sankeyDriver}
 	reject := dispatchPanel(panel, inputs, inst.sigEmit)

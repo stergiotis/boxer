@@ -1,7 +1,6 @@
 package play
 
 import (
-	"strconv"
 	"strings"
 	"sync"
 
@@ -49,12 +48,7 @@ func (inst columnUnit) String() string {
 // format renders an amount through the gloss's inline face, or returns nil for
 // a column with no unit: nil is what a widget reads as "no formatter".
 func (inst columnUnit) format() func(float64) string {
-	if inst.inst == nil {
-		return nil
-	}
-	return func(v float64) string {
-		return inst.inst.Inline(gloss.TextCell{S: strconv.FormatFloat(v, 'f', -1, 64), K: gloss.ValueKindNumeric}).Text
-	}
+	return gloss.NumberFormat(inst.inst)
 }
 
 // columnUnitOf reads a column's declared unit. A gloss that takes no `unit` —

@@ -426,10 +426,6 @@ func TestIcicleUnitOf(t *testing.T) {
 	cl, _ := resolveIcicleColumns(rec.Schema())
 	_, st := buildIcicleTree(rec, cl)
 	assert.Equal(t, "bytes", st.unit)
-
-	assert.Equal(t, "15.0k bytes", icicleQty(15000, "bytes"))
-	assert.Equal(t, "1500", icicleQty(1500, ""), "below the scaling threshold, and no unit to suffix")
-	assert.Equal(t, "2.0G", icicleQty(2e9, ""))
 }
 
 // The breadcrumb drops ancestors from the left until it fits, and never drops

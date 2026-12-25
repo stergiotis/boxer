@@ -28,6 +28,7 @@ import (
 	"sort"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/math/numerical/finddivisions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/icicle"
@@ -118,6 +119,9 @@ type Opts struct {
 	// FormatValue writes a value for the tooltip, unit included; nil writes
 	// the number and the layout's unit.
 	FormatValue func(float64) string
+	// ValueNotation writes the value axis's ticks with their unit; nil writes
+	// bare numbers. The axis then takes no unit as its name.
+	ValueNotation finddivisions.NotatorI
 	// NoTooltip suppresses the tooltip of the frame under the pointer, and
 	// with it the regions that give the frames their accessible names.
 	NoTooltip bool
@@ -260,9 +264,10 @@ func Setup(p *implot.Plot, lay *icicle.Layout, opts Opts) {
 	opts = opts.withDefaults(lay)
 
 	xlabel := opts.XLabel
-	if xlabel == "" {
+	if xlabel == "" && opts.ValueNotation == nil {
 		xlabel = lay.Report.Unit
 	}
+	p.SetupAxisNotation(implot.AxisX1, opts.ValueNotation)
 	p.SetupAxes(xlabel, "",
 		implot.AxisFlagsNone,
 		implot.AxisFlagsNoGrid|implot.AxisFlagsNoTickLabels|implot.AxisFlagsNoZoom)

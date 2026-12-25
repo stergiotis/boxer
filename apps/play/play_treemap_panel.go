@@ -5,14 +5,12 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/dustin/go-humanize"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -275,6 +273,23 @@ type treemapDriver struct {
 	// PanelI Render signature carries no result metadata (the World pane's
 	// noteExecuted handoff).
 	pendingExecuted time.Time
+
+	// valueGloss and colorGloss are how the `value` and the numeric `color`
+	// column are written, set before dispatch as the timestamp is; glossRes
+	// is the cache they are resolved through.
+	valueGloss, colorGloss amountGloss
+	glossRes               glossResolution
+}
+
+// valueText and colorText write an amount of the value and of the colour
+// column. A gloss goes before the result's `unit` and `color_unit`: it says
+// what the number is, and they only what to put after it.
+func (inst *treemapDriver) valueText(v float64) string {
+	return amountText(inst.valueGloss.format, v, inst.stats.unit)
+}
+
+func (inst *treemapDriver) colorText(v float64) string {
+	return amountText(inst.colorGloss.format, v, inst.color.unit)
 }
 
 // newTreemapDriver builds the driver. It takes no client: like Table, World and
@@ -532,7 +547,7 @@ func (inst *treemapDriver) ensureWidget() {
 		CellLabel:        inst.cellLabel,
 		SelfCellLabel:    inst.selfCellLabel,
 		Selected:         inst.isPinned,
-		FormatValue:      func(v float64) string { return treemapQty(v, inst.stats.unit) },
+		FormatValue:      inst.valueText,
 		// This pane draws its own readout above the picture — pointerLine, which
 		// reads a cell in the result's OWN unit and against the whole. The
 		// widget's line under the container would say the same thing again, and
@@ -784,7 +799,7 @@ func (inst *treemapDriver) ensureScale() {
 		// without one. Read through inst rather than captured, so a re-resolve
 		// that keeps the same colormap cannot leave the ticks labelled for the
 		// previous result.
-		LabelFormat: func(v float64) string { return treemapQty(v, inst.color.unit) },
+		LabelFormat: inst.colorText,
 	})
 }
 
@@ -853,7 +868,7 @@ func (inst *treemapDriver) quantileLine() string {
 		}
 		b.WriteString(treemapQuantileNames[i])
 		b.WriteByte(' ')
-		b.WriteString(treemapQty(q, inst.color.unit))
+		b.WriteString(inst.colorText(q))
 	}
 	fmt.Fprintf(&b, " · over %s described cell%s", humanize.Comma(int64(inst.color.described)),
 		plural(inst.color.described, "", "s"))
@@ -1113,13 +1128,13 @@ func rgba8ToHex(c styletokens.RGBA8) uint32 {
 // cellLabel is a cell's secondary line: the subtree TOTAL, which is what its
 // area encodes.
 func (inst *treemapDriver) cellLabel(n *layout.Node) string {
-	return treemapQty(n.TotalSize(), inst.stats.unit)
+	return inst.valueText(n.TotalSize())
 }
 
 // selfCellLabel is the secondary line of a container's own cell, which encodes
 // its OWN value rather than its subtree's (ADR-0166 §SD3).
 func (inst *treemapDriver) selfCellLabel(n *layout.Node) string {
-	return treemapQty(n.Size, inst.stats.unit)
+	return inst.valueText(n.Size)
 }
 
 // pointerLine describes what the pointer is over, falling back to the pinned
@@ -1143,16 +1158,16 @@ func (inst *treemapDriver) describeNode(n *layout.Node) string {
 	var b strings.Builder
 	b.WriteString(truncateRunes(n.Name, 64))
 	total := n.TotalSize()
-	fmt.Fprintf(&b, " — %s", treemapQty(total, inst.stats.unit))
+	fmt.Fprintf(&b, " — %s", inst.valueText(total))
 	if root := inst.root; root != nil {
 		if rt := root.TotalSize(); rt > 0 {
-			fmt.Fprintf(&b, " (%.1f%%)", 100*total/rt)
+			fmt.Fprintf(&b, " (%s)", humanfmt.Share(total/rt))
 		}
 	}
 	if len(n.Children) > 0 {
 		fmt.Fprintf(&b, " · %s child%s", humanize.Comma(int64(len(n.Children))), plural(len(n.Children), "", "ren"))
 		if n.Size > 0 {
-			fmt.Fprintf(&b, " · own %s", treemapQty(n.Size, inst.stats.unit))
+			fmt.Fprintf(&b, " · own %s", inst.valueText(n.Size))
 		}
 	}
 	// An inherited colour is marked as one. The cell is drawn from it either
@@ -1167,7 +1182,7 @@ func (inst *treemapDriver) describeNode(n *layout.Node) string {
 		switch inst.color.kind {
 		case hierColorNumeric:
 			if int(i) < len(inst.effColorNum) && !math.IsNaN(inst.effColorNum[i]) {
-				fmt.Fprintf(&b, " · colour %s%s", treemapQty(inst.effColorNum[i], inst.color.unit), from)
+				fmt.Fprintf(&b, " · colour %s%s", inst.colorText(inst.effColorNum[i]), from)
 			}
 		case hierColorCategorical:
 			if int(i) < len(inst.effColorKey) && inst.effColorKey[i] != "" {
@@ -1240,13 +1255,13 @@ func (inst *treemapDriver) statusLine() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s cells", humanize.Comma(int64(inst.stats.nodes)))
 	if inst.root != nil {
-		fmt.Fprintf(&b, " · %s total", treemapQty(inst.root.TotalSize(), inst.stats.unit))
+		fmt.Fprintf(&b, " · %s total", inst.valueText(inst.root.TotalSize()))
 	}
 	fmt.Fprintf(&b, " · %s input", inst.stats.mode)
 	switch inst.color.kind {
 	case hierColorNumeric:
-		fmt.Fprintf(&b, " · colour %s–%s", treemapQty(inst.color.min, inst.color.unit),
-			treemapQty(inst.color.max, inst.color.unit))
+		fmt.Fprintf(&b, " · colour %s–%s", inst.colorText(inst.color.min),
+			inst.colorText(inst.color.max))
 		// Which range is on is not visible in the picture — a ramp pinned to
 		// the measure and one stretched over what happens to be here draw the
 		// same cells in different colours — so the line says it.
@@ -1310,35 +1325,6 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-// treemapQty formats a quantity for the status, pointer and legend-tick lines,
-// suffixing the unit when the result declared one. The job is only to keep a
-// big total from crowding the line out.
-//
-// A unit starting with a LETTER is spaced off the number ("9.0G bytes"); one
-// starting with anything else is not ("72.5%"). That is the typographic
-// convention for the sign-like units — %, °, currency — and no book emits one
-// today, so it changes no existing picture.
-func treemapQty(v float64, unit string) string {
-	var s string
-	switch av := math.Abs(v); {
-	case av >= 1e9:
-		s = strconv.FormatFloat(v/1e9, 'f', 1, 64) + "G"
-	case av >= 1e6:
-		s = strconv.FormatFloat(v/1e6, 'f', 1, 64) + "M"
-	case av >= 1e4:
-		s = strconv.FormatFloat(v/1e3, 'f', 1, 64) + "k"
-	default:
-		s = strconv.FormatFloat(v, 'g', 4, 64)
-	}
-	if unit != "" {
-		if r, _ := utf8.DecodeRuneInString(unit); unicode.IsLetter(r) {
-			s += " "
-		}
-		s += unit
-	}
-	return s
-}
-
 // renderTreemapTab is the Treemap dock tab body (ADR-0166): the active result as
 // nested rectangles. A plain PanelI observer with the same guards as the World,
 // Kanban and Icicle tabs, plus the executed timestamp handed to the driver as
@@ -1359,7 +1345,10 @@ func (inst *PlayApp) renderTreemapTab(rec arrow.RecordBatch, schema *arrow.Schem
 		return
 	}
 
-	inst.treemapDriver.noteExecuted(executed)
+	d := inst.treemapDriver
+	d.noteExecuted(executed)
+	d.valueGloss = inst.amountGlossOf(&d.glossRes, schema, hierValueCol).amountOnly()
+	d.colorGloss = inst.amountGlossOf(&d.glossRes, schema, hierColorCol).amountOnly()
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("treemap"), rec: rec, schema: schema, sig: inst.frameSig},
 	}

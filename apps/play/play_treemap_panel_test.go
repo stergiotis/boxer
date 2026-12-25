@@ -228,14 +228,6 @@ func TestTreemapColorScaleIgnoredForCategories(t *testing.T) {
 	assert.False(t, inst.stats.colorScale.rejected, "inert, not rejected")
 }
 
-// The colour unit is a suffix on every legend tick and in the readout, and is
-// spaced off the number only when it is a word.
-func TestTreemapQtyUnitSpacing(t *testing.T) {
-	assert.Equal(t, "72.5%", treemapQty(72.5, "%"))
-	assert.Equal(t, "9.0G bytes", treemapQty(9e9, "bytes"))
-	assert.Equal(t, "72.5", treemapQty(72.5, ""))
-}
-
 // A constant column would normalise to a division by zero; widening puts every
 // cell at the same point of the ramp instead, which is the truthful picture.
 func TestTreemapColorRangeWidensDegenerateBounds(t *testing.T) {

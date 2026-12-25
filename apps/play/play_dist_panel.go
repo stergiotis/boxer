@@ -178,6 +178,12 @@ type DistDriver struct {
 	// Lazy — so sizing off the miss would flash the plot to its floor every
 	// time the reader switches to it. The last good answer is held instead.
 	paneW, paneH float32
+
+	// valueGloss is how the values are written, by the gloss of the `qs`
+	// column, set before dispatch as the timestamp is; glossRes is the cache
+	// it is resolved through.
+	valueGloss amountGloss
+	glossRes   glossResolution
 }
 
 func NewDistDriver(ids *c.WidgetIdStack) (inst *DistDriver) {
@@ -664,6 +670,7 @@ func (inst *DistDriver) renderEcdf(w float32, h float32) (picked int) {
 	for p := range implot.Scoped(inst.ids, "##play-dist-ecdf", w, h) {
 		inst.wheel.apply(p)
 		inst.fitAxes(p, 0, implot.AxisX1, distValueWindow(inst.series), 0, 1)
+		p.SetupAxisNotation(implot.AxisX1, inst.valueGloss.notation())
 		p.SetupAxisNotation(implot.AxisY1, finddivisions.NotatorFunc(distPercentTick))
 		p.SetupAxes(axisTitle(inst.valueAxisTitle(), h), axisTitle("at or below", h), implot.AxisFlagsNone, implot.AxisFlagsNone)
 		p.NoLegend().NoMouseText()
@@ -767,6 +774,7 @@ func (inst *DistDriver) renderShift(w float32, h float32) {
 		inst.wheel.apply(p)
 		inst.fitAxes(p, 1, implot.AxisY1, distShiftWindow(curves), 0, 1)
 		p.SetupAxisNotation(implot.AxisX1, finddivisions.NotatorFunc(distPercentTick))
+		p.SetupAxisNotation(implot.AxisY1, inst.valueGloss.notation())
 		p.SetupAxes(axisTitle("quantile", h), axisTitle(implot.Elide("difference to "+base.short, 0.7*h, 13), h), implot.AxisFlagsNone, implot.AxisFlagsNone)
 		p.NoLegend().NoMouseText()
 		p.IncludeX(0)
@@ -929,6 +937,7 @@ func (inst *DistDriver) renderBoxen(w float32, h float32) (picked int) {
 		}
 		inst.fitAxes(p, 2, implot.AxisY1, distValueWindow(inst.series), center-half, center+half)
 		p.SetupAxisTicks(implot.AxisX1, positions, labels)
+		p.SetupAxisNotation(implot.AxisY1, inst.valueGloss.notation())
 		p.SetupAxes("", axisTitle(inst.valueAxisTitle(), h), implot.AxisFlagsNone, implot.AxisFlagsNone)
 		p.NoLegend().NoMouseText()
 		p.IncludeX(center - half)
@@ -954,7 +963,7 @@ func (inst *DistDriver) renderBoxen(w float32, h float32) (picked int) {
 			in := boxenplot.Input{
 				Style: boxenplot.Style{SeriesName: s.label, Hue: distSeriesColor(i)}, Argument: float64(i), Levels: levels, Extremes: extremes,
 				TailCount: letterval.BudgetFor(levels).Each, TailCountKnown: true,
-				Name: s.short, N: s.n, Format: distNumber,
+				Name: s.short, N: s.n, Format: inst.valueGloss.text,
 			}
 			boxenplot.Paint(p, in)
 			if at := boxenplot.At(p, in); at.Valid {
@@ -966,7 +975,7 @@ func (inst *DistDriver) renderBoxen(w float32, h float32) (picked int) {
 			if i := int(math.Round(x)); ch.Valid {
 				inst.readout = ch.Sentence()
 			} else if i >= 0 && i < n {
-				inst.readout = inst.series[i].summaryText(inst.readoutW)
+				inst.readout = inst.series[i].summaryText(inst.valueGloss.text, inst.readoutW)
 			}
 		}
 		if x, _, ok := p.Clicked(); ok {
@@ -1003,6 +1012,7 @@ func (inst *DistDriver) renderHistogram(w float32, h float32) {
 	for p := range implot.Scoped(inst.ids, "##play-dist-hist", w, h) {
 		inst.wheel.apply(p)
 		inst.fitAxes(p, 3, implot.AxisX1, distWindow{}, 0, 0)
+		p.SetupAxisNotation(implot.AxisX1, inst.valueGloss.notation())
 		p.SetupAxes(axisTitle(inst.valueAxisTitle(), h), axisTitle("density", h), implot.AxisFlagsNone, implot.AxisFlagsNone)
 		p.NoLegend().NoMouseText()
 		for _, i := range inst.drawOrder() {
@@ -1157,7 +1167,9 @@ func (inst *PlayApp) renderDistTab(rec arrow.RecordBatch, schema *arrow.Schema, 
 		return
 	}
 
-	inst.distDriver.noteExecuted(executed)
+	d := inst.distDriver
+	d.noteExecuted(executed)
+	d.valueGloss = inst.amountGlossOf(&d.glossRes, schema, distsql.ColQs)
 	inputs := map[ChannelID]channelInput{
 		chMain: {node: inst.resolvedTabNode("dist"), rec: rec, schema: schema, sig: inst.frameSig},
 	}

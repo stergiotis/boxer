@@ -224,7 +224,7 @@ func TestDefaultOrderPresentation(t *testing.T) {
 	assert.Equal(t, []string{
 		MediaTypeTemperature, MediaTypeLength, MediaTypeVelocity, MediaTypePlaneAngle, MediaTypeCoordinate,
 		MediaTypeEpoch, MediaTypeDuration, MediaTypeMoney,
-		MediaTypeBytes, MediaTypeTaggedId, MediaTypeLuhn, MediaTypeMasked, MediaTypeURL, MediaTypeIPAddr, MediaTypeUUID, MediaTypeRegexp, MediaTypeRaw,
+		MediaTypeBytes, MediaTypePercent, MediaTypeTaggedId, MediaTypeLuhn, MediaTypeMasked, MediaTypeURL, MediaTypeIPAddr, MediaTypeUUID, MediaTypeRegexp, MediaTypeRaw,
 	}, order[13:]) // past the content family: ADR-0123's eight, application/cbor, the four WAVE spellings
 }
 

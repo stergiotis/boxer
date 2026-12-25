@@ -195,9 +195,3 @@ func TestDistFitKey(t *testing.T) {
 	assert.True(t, fit(0))
 	assert.Contains(t, d.caption(0), "outside the view")
 }
-
-func TestDistPercentKeepsShortOfAll(t *testing.T) {
-	for p, want := range map[float64]string{0: "0%", 1: "100%", 0.5: "50%", 0.123456: "12.3%", 0.9997: "99.97%", 0.99999: "99.999%", 0.996: "99.6%"} {
-		assert.Equal(t, want, distPercent(p))
-	}
-}

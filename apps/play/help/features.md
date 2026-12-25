@@ -1288,7 +1288,8 @@ two contracts, by exact name:
   first row.
 
 `value` is the node's **own** amount, not its subtree's. It must be a finite
-number ≥ 0, and a numeric string works too. An optional `unit` labels it. The
+number ≥ 0, and a numeric string works too. An optional `unit` labels it, and a
+gloss on the column (`` `value@gloss/bytes` ``) writes it as the Table does. The
 toolbar sets orientation (icicle or flame), sibling order (value, name,
 input), colour (branch, label, depth), a prune threshold, and labels. The caps
 are 20,000 frames and depth 256. Hovering a frame gives its whole name, its
@@ -1975,6 +1976,19 @@ EUR, USD, GBP and JPY show their symbol, `€12.5k`, because each names one
 currency on its own; every other code shows as itself, `CHF 950`, including the
 ones that share a `$`, a `¥` or a `kr`. It formats and does not convert. It has
 no affinity: being a number does not make a column an amount, so declare it.
+
+`gloss/percent` is a share of a whole: `` AS `ratio@gloss/percent;unit=share` ``
+where 1 is all of it, `unit=percent` where 100 is. The unit is required, since
+0.5 does not say whether it is a half or half a percent. The face has one
+decimal, and up to three near 0 and 100, so that 99.95% does not read as 100%.
+
+The panes that draw a column as areas, widths and positions write its values by
+the same gloss: `value` in Treemap, Icicle and Sankey, a numeric `color` in
+Treemap, `qs` in Distribution, and the amounts of the risk panes. It goes before
+a result's own `unit` and `color_unit`. The axis of Icicle and Distribution is
+written in bytes, in percent or in seconds where the gloss is `gloss/bytes`,
+`gloss/percent` or `gloss/duration;unit=s`; under another gloss its ticks stay
+bare numbers.
 
 `gloss/regexp` shows a stored pattern as a pattern. A rule table's match
 column, a router's dispatch column, a redaction policy: patterns nobody

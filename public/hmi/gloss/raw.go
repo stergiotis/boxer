@@ -27,6 +27,7 @@ func presentationFamily() []GlossI {
 		durationGloss{},
 		moneyGloss{},
 		bytesGloss(),
+		percentGloss{},
 		taggedIdGloss(),
 		luhnGloss(),
 		maskedGloss(),

@@ -10,6 +10,7 @@ import (
 
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/analytics/stats/distsql"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 )
 
@@ -54,25 +55,6 @@ func distShortLabels(labels []string) (axis string, short []string) {
 	return head, short
 }
 
-// distNumber writes a value for reading: four significant digits, and whole
-// with separated thousands from 1000 up.
-func distNumber(v float64) string {
-	if a := math.Abs(v); a >= 1000 && a < 1e12 {
-		return humanize.Comma(int64(math.Round(v)))
-	}
-	return strconv.FormatFloat(v, 'g', 4, 64)
-}
-
-// distPercent writes a share with three significant digits, and with as many
-// more as keep a share short of all from reading 100%.
-func distPercent(p float64) string {
-	digits := 3
-	if p < 1 {
-		digits = max(digits, 2+int(math.Ceil(-math.Log10(1-p))))
-	}
-	return strconv.FormatFloat(p*100, 'g', digits, 64) + "%"
-}
-
 // distPercentTick writes the ticks of an axis of shares.
 func distPercentTick(v float64, decimals int) string {
 	return strconv.FormatFloat(100*v, 'f', max(decimals-2, 0), 64) + "%"
@@ -89,11 +71,11 @@ func (inst *distSeries) shareText(x float64) string {
 	case inst.haveExtremes && x >= inst.xMax:
 		return "100%"
 	case x < inst.qs[0]:
-		return "under " + distPercent(inst.ps[0])
+		return "under " + strings.TrimPrefix(humanfmt.Share(inst.ps[0]), "under ")
 	case x > inst.qs[last]:
-		return "over " + distPercent(inst.ps[last])
+		return "over " + strings.TrimPrefix(humanfmt.Share(inst.ps[last]), "over ")
 	}
-	return distPercent(inst.shareAt(x))
+	return humanfmt.Share(inst.shareAt(x))
 }
 
 // shareAt is the share where the curve is drawn at x.
@@ -107,19 +89,19 @@ func (inst *distSeries) shareAt(x float64) float64 {
 
 // summaryText is one series in a sentence, for the line under the plot while
 // nothing is hovered, with as many of its quantiles as there is room for.
-func (inst *distSeries) summaryText(room float32) string {
+func (inst *distSeries) summaryText(number func(float64) string, room float32) string {
 	n := "n = " + humanize.Comma(inst.n)
 	if inst.degenerate() {
 		if len(inst.qs) == 0 {
 			return inst.short + ": no values."
 		}
-		return fmt.Sprintf("%s: every quantile is %s (%s).", inst.short, distNumber(inst.qs[0]), n)
+		return fmt.Sprintf("%s: every quantile is %s (%s).", inst.short, number(inst.qs[0]), n)
 	}
 	o, err := distsql.NewGridOracle(inst.ps, inst.qs, inst.n)
 	if err != nil {
 		return ""
 	}
-	q := func(p float64) string { return distNumber(o.Quantile(p)) }
+	q := func(p float64) string { return number(o.Quantile(p)) }
 	within := func(lo, hi float64) bool { return inst.ps[0] <= lo && inst.ps[len(inst.ps)-1] >= hi }
 	parts := []string{"median " + q(0.5)}
 	if within(0.25, 0.75) {
@@ -189,7 +171,7 @@ func (inst *DistDriver) ecdfReadout(x, y float64) string {
 		s := &inst.series[i]
 		parts = append(parts, s.shareText(x)+" of "+s.short)
 	}
-	return inst.joinReadings("At or below "+distNumber(x)+": ", parts)
+	return inst.joinReadings("At or below "+inst.valueGloss.text(x)+": ", parts)
 }
 
 // shiftReadout reads the Shift view's curves at the level p.
@@ -205,23 +187,23 @@ func (inst *DistDriver) shiftReadout(curves []distShiftCurve, p, y float64) stri
 	for _, k := range idx {
 		cv := &curves[k]
 		d := cv.at(p)
-		what := distNumber(math.Abs(d)) + " above"
+		what := inst.valueGloss.difference(math.Abs(d)) + " above"
 		if d < 0 {
-			what = distNumber(-d) + " below"
+			what = inst.valueGloss.difference(-d) + " below"
 		}
 		lo, hi := cv.bandAt(p)
 		band := "no bound here"
 		switch {
 		case !math.IsNaN(lo) && !math.IsNaN(hi):
-			band = "band " + distNumber(lo) + " to " + distNumber(hi)
+			band = "band " + inst.valueGloss.difference(lo) + " to " + inst.valueGloss.difference(hi)
 		case !math.IsNaN(lo):
-			band = "at least " + distNumber(lo)
+			band = "at least " + inst.valueGloss.difference(lo)
 		case !math.IsNaN(hi):
-			band = "at most " + distNumber(hi)
+			band = "at most " + inst.valueGloss.difference(hi)
 		}
 		parts = append(parts, inst.series[cv.series].short+" is "+what+" ("+band+")")
 	}
-	return inst.joinReadings("At the "+distPercent(p)+" quantile, against "+inst.series[inst.selected].short+": ", parts)
+	return inst.joinReadings("At the "+humanfmt.Share(p)+" quantile, against "+inst.series[inst.selected].short+": ", parts)
 }
 
 // shiftSummary is the line under an unhovered Shift view: how far apart the
@@ -232,7 +214,7 @@ func (inst *DistDriver) shiftSummary() string {
 	for i := range inst.series {
 		if i != inst.selected {
 			s := &inst.series[i]
-			parts = append(parts, s.short+" "+distNumber(distsql.Wasserstein1(s.ps, s.qs, base.qs)))
+			parts = append(parts, s.short+" "+inst.valueGloss.difference(distsql.Wasserstein1(s.ps, s.qs, base.qs)))
 		}
 	}
 	return inst.joinReadings("Mean distance from "+base.short+"'s quantiles (Wasserstein-1): ", parts)
@@ -247,13 +229,13 @@ func (inst *DistDriver) histReadout(x float64) string {
 		for b := range s.hist[0] {
 			if x >= s.hist[0][b] && x < s.hist[1][b] && total > 0 {
 				parts = append(parts, fmt.Sprintf("%s has %s of its values between %s and %s", s.short,
-					distPercent(s.hist[2][b]/total), distNumber(s.hist[0][b]), distNumber(s.hist[1][b])))
+					humanfmt.Share(s.hist[2][b]/total), inst.valueGloss.text(s.hist[0][b]), inst.valueGloss.text(s.hist[1][b])))
 				break
 			}
 		}
 	}
 	if len(parts) == 0 {
-		return "No bin at " + distNumber(x) + "."
+		return "No bin at " + inst.valueGloss.text(x) + "."
 	}
 	return inst.joinReadings("", parts)
 }
@@ -270,7 +252,7 @@ func (inst *DistDriver) idleReadout() string {
 	if inst.drawnView() == 1 {
 		return inst.shiftSummary()
 	}
-	return inst.series[inst.selected].summaryText(inst.readoutW)
+	return inst.series[inst.selected].summaryText(inst.valueGloss.text, inst.readoutW)
 }
 
 // distViewCaptions says how each view is read, in distViewNames order.
