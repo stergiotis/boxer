@@ -746,3 +746,32 @@ tooltip, and is drawn while its dot is selected or under the pointer.
 
 The id's home is one point further from the dot than it was, the distance
 at which the layout's own padding lets it sit there.
+
+### 2026-12-25 — appetite, open paths and slack
+
+The three risk panes drew their data and left their reader's question to be
+worked out from it. Each now answers it in words as well as in the drawing.
+
+**Risk matrix: which risks are outside appetite.** An optional `appetite`
+column is the expected loss a year a risk may carry, in the impact's unit
+(the pane refuses another). A risk that is expected to lose more is drawn as a
+diamond, counted in the status line and in the key. It is compared with the
+product of the geometric midpoints, the figure that places the dot, so the
+mark and the picture cannot disagree; a register whose appetite is not a
+yearly loss has no use for the column. One appetite shared by all risks is a
+line in the continuous reading. The key lists risks by expected loss rather
+than in row order, with the figure, and its rows act as their dots.
+
+**Bow-tie: what stands between a threat and its consequence.** A path with no
+barrier tested effective says so on its threat or consequence and in the status
+line. A degraded barrier does not count as standing: the statuses carry no
+measure of how much of it still works, and the pane would otherwise have to
+invent one. A barrier's status is now its box's title and its name wraps below
+it. The selected row's box is tinted and its path traced, and a Fit button
+appears once the drawing has been panned or zoomed.
+
+**Impact tolerance: how much slack a service has.** The line under a service
+says how far its worst estimate is past the tolerance or short of it. A service
+with no estimate said "all within" and now says "no estimate". Scenarios past
+the seventh, whose colours repeat, take another marker shape, and pointing at
+a legend entry brings its points forward.

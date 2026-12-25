@@ -1000,7 +1000,8 @@ a NULL `step` and `barrier` names a path with no barrier yet. `status` is
 `effective`, `degraded`, `failed` or `untested`, drawn as a colour, an icon and
 a label together; `evidence` is shown when you hover a barrier. A path with
 fewer barriers keeps them next to the top event, so a column of barriers is
-the same distance from it on every path. Clicking a barrier selects its row,
+the same distance from it on every path. A path with no barrier tested
+effective says so. Clicking a barrier selects its row,
 so Detail and Table follow. Table-free; the figures are illustrative.
 
 ```sql
@@ -1032,6 +1033,8 @@ are 1%, 3%, 10% and 30% a year and steps of five around the register's
 magnitude — a binning of the ranges, not a property of the data. The impact
 columns say their unit through a gloss, here `gloss/money` in EUR; without one
 the amounts are plain numbers, and impact columns that disagree are refused.
+`appetite`, optional and in the same unit, is the loss a year a risk may carry;
+risks expected to lose more are drawn as diamonds and counted.
 Hovering a risk shows its ranges; clicking
 it selects its row, so Detail and Table follow. Table-free; the figures are
 illustrative.
@@ -1040,6 +1043,7 @@ illustrative.
 SELECT id, name, p_lo, p_hi,
        impact_lo AS `impact_lo@gloss/money;unit=EUR`,
        impact_hi AS `impact_hi@gloss/money;unit=EUR`,
+       100e3 AS `appetite@gloss/money;unit=EUR`,
        inherent_p_lo, inherent_p_hi,
        inherent_impact_lo AS `inherent_impact_lo@gloss/money;unit=EUR`,
        inherent_impact_hi AS `inherent_impact_hi@gloss/money;unit=EUR`
@@ -1068,7 +1072,8 @@ first row's wins, and a disagreement is counted in the status line. Services
 and scenarios keep their first-seen order, so the query decides the rows and
 the legend. A NULL `recovery` is a pair with no estimate yet, and a row
 with a NULL `scenario` lists a service with none at all. The region past each
-tolerance is shaded and each row says how many scenarios breach it. Hovering
+tolerance is shaded and each row says how many scenarios breach it and by how
+much the worst one does, or how much it has to spare. Hovering
 an estimate shows it against the tolerance; clicking it selects its row.
 
 The block keeps one array of estimates per service and unfolds it with `ARRAY

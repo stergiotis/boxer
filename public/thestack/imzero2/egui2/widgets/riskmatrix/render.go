@@ -2,13 +2,14 @@ package riskmatrix
 
 import (
 	"math"
+	"strings"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/implot"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
@@ -103,7 +104,10 @@ const (
 
 	dotR       float32 = 6.5
 	keyMinW    float32 = 230
-	keyMaxW    float32 = 300
+	keyMaxW    float32 = 380
+	keyInset   float32 = 24 // the plot's edge to the key's text
+	keyPadR    float32 = 8
+	keyColGap  float32 = 8
 	keyRowH    float32 = 19
 	growFactor         = 1.15 // each band 15% larger than the one before, toward the high-risk corner
 )
@@ -161,15 +165,11 @@ func (in Input) renderControls(bands Bands) {
 	st := in.State
 	nl, ni := len(bands.LikelihoodEdges)-1, len(bands.ImpactEdges)-1
 	banded := "Banded " + num(float64(nl)) + "×" + num(float64(ni))
-	for range c.HorizontalTop().KeepIter() {
-		if c.Button(in.Ids.PrepareStr("mode-banded"), c.Atoms().Text(banded).Keep()).
-			Selected(st.Mode == ModeBanded).SendResp().HasPrimaryClicked() {
-			st.Mode = ModeBanded
-		}
-		if c.Button(in.Ids.PrepareStr("mode-continuous"), c.Atoms().Text("Continuous with ranges").Keep()).
-			Selected(st.Mode == ModeContinuous).SendResp().HasPrimaryClicked() {
-			st.Mode = ModeContinuous
-		}
+	for range c.Horizontal().KeepIter() {
+		selector.Segmented(in.Ids, "mode", &st.Mode).
+			Option(ModeBanded, banded).
+			Option(ModeContinuous, "Continuous with ranges").
+			Inline().Send()
 		if in.Model.HasInherent() {
 			c.AddSpace(styletokens.GapSections(styletokens.ActiveDensity()))
 			c.Checkbox(in.Ids.PrepareStr("inherent"), st.ShowInherent, "Show inherent → residual").SendRespVal(&st.ShowInherent)
@@ -237,6 +237,11 @@ type frame struct {
 	narrow bool
 	key    bool
 	keyW   float32 // the key's width, when there is one
+	// the key's rows, as model indices, and its columns' widths
+	keyRows         []int
+	keyIdW, keyLoss float32
+	keyMore         int
+	outside, of     int // Model.AppetiteCount
 	// the plot rect
 	ml, mt, pw, ph float32
 	// banded: band boundaries in canvas points, xs left to right, ys bottom
@@ -264,16 +269,14 @@ func newFrame(in Input, bands Bands) (f *frame) {
 	f.pal = newPalette(len(bands.ShadeEdges) + 1)
 	f.narrow = f.w < narrowWidth
 	f.key = !in.HideKey && !f.narrow
-	f.ml = 112
+	f.ml = f.likelihoodAxisW()
 	mr := float32(16)
-	if f.narrow {
-		f.ml = 92
-	}
+	f.mt = 30
+	f.outside, f.of = in.Model.AppetiteCount()
 	if f.key {
-		f.keyW = min(max(keyMinW, f.w*0.22), keyMaxW)
+		f.layoutKey()
 		mr = f.keyW
 	}
-	f.mt = 30
 	mb := float32(62)
 	f.pw, f.ph = max(f.w-f.ml-mr, 60), max(f.h-f.mt-mb, 60)
 
@@ -286,8 +289,27 @@ func newFrame(in Input, bands Bands) (f *frame) {
 		f.layoutBanded()
 	}
 	f.declareRiskMarks()
+	f.declareKeyMarks()
 	return
 }
+
+// likelihoodAxisW is the room left of the plot: what the likelihood labels
+// take in either reading, so switching between them does not move the plot,
+// up to a share of the canvas past which a long label is cut.
+func (f *frame) likelihoodAxisW() float32 {
+	w := monoWidth(returnPeriodText(0.001))
+	for _, l := range f.bands.likelihoodLabels() {
+		w = max(w, monoWidth(l))
+	}
+	w += axisLabelGap + 4
+	if !f.narrow {
+		w = max(w, 112)
+	}
+	return min(w, max(f.w*0.3, 92))
+}
+
+// axisLabelGap stands between the likelihood labels and the plot.
+const axisLabelGap float32 = 8
 
 // showInherent reports whether the inherent arrows are drawn this frame.
 func (f *frame) showInherent() bool {
@@ -306,8 +328,12 @@ func (f *frame) layoutBanded() {
 		return [2]float32{f.xs[ii] + float32(fx)*(f.xs[ii+1]-f.xs[ii]), f.ys[li] - float32(fy)*(f.ys[li]-f.ys[li+1])}
 	}
 	m := f.in.Model
+	inCell := make([][]string, nl*ni)
 	for i := range m.Len() {
-		f.res[i] = pos(gmean(m.PLo[i], m.PHi[i]), gmean(m.ImpactLo[i], m.ImpactHi[i]))
+		p, imp := gmean(m.PLo[i], m.PHi[i]), gmean(m.ImpactLo[i], m.ImpactHi[i])
+		f.res[i] = pos(p, imp)
+		cell := bandIndex(b.LikelihoodEdges, p)*ni + bandIndex(b.ImpactEdges, imp)
+		inCell[cell] = append(inCell[cell], m.Ids[i])
 		if p, imp, ok := m.inherent(i); ok {
 			f.inh[i], f.hasInh[i] = pos(gmean(p[0], p[1]), gmean(imp[0], imp[1])), true
 		}
@@ -319,8 +345,24 @@ func (f *frame) layoutBanded() {
 			f.marks = append(f.marks, mark{risk: -1,
 				x0: f.xs[ii], y0: f.ys[li+1], x1: f.xs[ii+1], y1: f.ys[li],
 				label: labL[li] + " × " + labI[ii],
-				tip:   "Expected loss at the cell centre " + shades[b.cellShade(li, ii)] + " / yr"})
+				tip:   "Expected loss at the cell centre " + shades[b.cellShade(li, ii)] + " / yr\n" + cellRisksText(inCell[li*ni+ii])})
 		}
+	}
+}
+
+// cellRisksText names the risks a cell holds, the first few by id: dots that
+// share a spot cover each other, and the cell can still say who is there.
+func cellRisksText(ids []string) string {
+	const most = 6
+	switch n := len(ids); {
+	case n == 0:
+		return "No risk here"
+	case n == 1:
+		return "1 risk: " + ids[0]
+	case n > most:
+		return num(float64(n)) + " risks: " + strings.Join(ids[:most], ", ") + " and " + num(float64(n-most)) + " more"
+	default:
+		return num(float64(n)) + " risks: " + strings.Join(ids, ", ")
 	}
 }
 
@@ -381,22 +423,55 @@ func (f *frame) py(v float64) float32 {
 	return f.mt + f.ph - float32((math.Log(v)-math.Log(f.yMin))/(math.Log(f.yMax)-math.Log(f.yMin)))*f.ph
 }
 
-// declareRiskMarks adds one mark per risk dot, named "R1 · name": the id the
-// dot is labelled with, then the risk's name when it has one.
+// riskLabel is what a risk is called: "R1 · name", the id the dot is
+// labelled with, then the risk's name when it has one.
+func (inst *Model) riskLabel(i int) string {
+	label := inst.Ids[i]
+	if name := inst.name(i); name != label {
+		label += " · " + name
+	}
+	return label
+}
+
+// riskTip is a risk's figures: its two ranges, the expected loss they come to,
+// that loss against the appetite, and the rating before controls.
+func (f *frame) riskTip(i int) string {
+	m := f.in.Model
+	tip := "Likelihood " + pctText(m.PLo[i]) + "–" + pctText(m.PHi[i]) + " / yr"
+	if period := periodRangeText(m.PLo[i], m.PHi[i]); period != "" {
+		tip += ", " + period
+	}
+	tip += "\nImpact " + f.format(m.ImpactLo[i]) + "–" + f.format(m.ImpactHi[i]) +
+		"\nExpected loss about " + lossText(m.ExpectedLoss(i), f.format) + " / yr"
+	if a, ok := m.appetite(i); ok {
+		tip += "\nAppetite " + f.format(a) + " / yr"
+		if m.OutsideAppetite(i) {
+			tip += " · outside"
+		} else {
+			tip += " · within"
+		}
+	}
+	if p, imp, ok := m.inherent(i); ok {
+		tip += "\nInherent " + pctText(p[0]) + "–" + pctText(p[1]) + " / yr, " + f.format(imp[0]) + "–" + f.format(imp[1])
+	}
+	return tip
+}
+
+// declareRiskMarks adds one mark per risk dot.
 func (f *frame) declareRiskMarks() {
 	m := f.in.Model
 	for i := range m.Len() {
-		tip := "Likelihood " + pctText(m.PLo[i]) + "–" + pctText(m.PHi[i]) + " / yr" +
-			"\nImpact " + f.format(m.ImpactLo[i]) + "–" + f.format(m.ImpactHi[i])
-		if p, imp, ok := m.inherent(i); ok {
-			tip += "\nInherent " + pctText(p[0]) + "–" + pctText(p[1]) + " / yr, " + f.format(imp[0]) + "–" + f.format(imp[1])
-		}
-		label := m.Ids[i]
-		if name := m.name(i); name != label {
-			label += " · " + name
-		}
 		f.marks = append(f.marks, mark{risk: i, circle: true, cx: f.res[i][0], cy: f.res[i][1], r: dotR,
-			label: label, tip: tip})
+			label: m.riskLabel(i), tip: f.riskTip(i)})
+	}
+}
+
+// declareKeyMarks adds one mark per row of the key.
+func (f *frame) declareKeyMarks() {
+	for k, i := range f.keyRows {
+		x0, y0, x1, y1 := f.keyRowRect(k)
+		f.marks = append(f.marks, mark{risk: i, key: true, x0: x0, y0: y0, x1: x1, y1: y1,
+			label: "Key: " + f.in.Model.riskLabel(i), tip: f.riskTip(i)})
 	}
 }
 
@@ -412,7 +487,13 @@ func (f *frame) paint(hovered int) {
 	text(4, 4, anchorStart, anchorTop, "Likelihood per year", styletokens.CaptionPt, p.ink2)
 	f.paintRisks(hovered)
 	if f.key {
-		f.paintKey()
+		f.paintKey(hovered)
+	} else if f.outside > 0 {
+		// With no key the diamonds are explained above the plot.
+		s := appetiteCountText(f.outside, f.of)
+		x, y := f.ml+f.pw-4, f.mt-12
+		text(x, y, anchorEnd, anchorCenter, s, styletokens.CaptionPt, p.ink)
+		f.paintDot(x-captionWidth(s)-10, y, 5, true)
 	}
 }
 
@@ -434,11 +515,29 @@ func (f *frame) paintBanded() {
 	}
 	labL, labI := b.likelihoodLabels(), b.impactLabels(f.format)
 	for li, l := range labL {
-		mono(f.ml-8, (f.ys[li]+f.ys[li+1])/2, anchorEnd, anchorCenter, monoElide(l, f.ml-12), p.ink2)
+		mono(f.ml-axisLabelGap, (f.ys[li]+f.ys[li+1])/2, anchorEnd, anchorCenter, monoElide(l, f.ml-axisLabelGap-4), p.ink2)
+	}
+	if !f.impactLabelsFit(labI) && len(b.ImpactLabels) != ni {
+		// Too narrow for the ranges: name the boundaries between them instead,
+		// which say the same in half the width.
+		for ii := 1; ii < ni; ii++ {
+			mono(f.xs[ii], f.mt+f.ph+12, anchorMiddle, anchorTop, f.format(b.ImpactEdges[ii]), p.ink2)
+		}
+		return
 	}
 	for ii, l := range labI {
 		mono((f.xs[ii]+f.xs[ii+1])/2, f.mt+f.ph+12, anchorMiddle, anchorTop, monoElide(l, f.xs[ii+1]-f.xs[ii]-4), p.ink2)
 	}
+}
+
+// impactLabelsFit reports whether every impact band's label fits its column.
+func (f *frame) impactLabelsFit(labels []string) bool {
+	for ii, l := range labels {
+		if monoWidth(l) > f.xs[ii+1]-f.xs[ii]-4 {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *frame) paintContinuous() {
@@ -458,6 +557,7 @@ func (f *frame) paintContinuous() {
 	c.PaintClipPush(x0, y0, x1, y1).Send()
 	// Lines of equal expected annual loss: p·I = e is a straight line of
 	// slope -1 on log–log axes. Drawn at the decades the shade classes span.
+	appetite, hasAppetite := f.in.Model.commonAppetite()
 	isos := f.isoLosses()
 	for _, e := range isos {
 		c.PaintLine(f.px(e/f.yMax), f.py(f.yMax), f.px(e/f.yMin), f.py(f.yMin), p.axis, 1).Send()
@@ -469,14 +569,29 @@ func (f *frame) paintContinuous() {
 		c.PaintRectFilled(bx0, by0, bx1, by1, 2, p.markFill).Send()
 		c.PaintRectStroke(bx0, by0, bx1, by1, 2, p.markStroke, styletokens.StrokeHair).Send()
 	}
+	if hasAppetite {
+		c.PaintLine(f.px(appetite/f.yMax), f.py(f.yMax), f.px(appetite/f.yMin), f.py(f.yMin), p.mark, styletokens.StrokeStrong).Send()
+	}
 	c.PaintClipPop().Send()
+	// The lines run through their own labels, so each stands on the plot's
+	// colour.
+	lineLabel := func(x, y float32, ah, av uint8, s string, ink color.Color) {
+		f.paintTextBacking(x, y, ah, av, s, p.area)
+		mono(x, y, ah, av, s, ink)
+	}
 	for _, e := range isos {
+		if hasAppetite && math.Abs(e/appetite-1) < 1e-6 {
+			continue // the appetite line is this one, and says so
+		}
 		if x, y, ah, av, ok := f.isoLabelAt(e); ok {
-			mono(x, y, ah, av, f.format(e)+"/yr", p.ink2)
+			lineLabel(x, y, ah, av, f.format(e)+"/yr", p.ink2)
 		}
 	}
+	if x, y, ok := f.appetiteLabelAt(appetite); hasAppetite && ok {
+		lineLabel(x, y, anchorStart, anchorTop, appetiteLineText(appetite, f.format), p.ink)
+	}
 	if !f.narrow {
-		mono(x1-4, y0-4, anchorEnd, anchorBottom, "Diagonal lines: equal expected annual loss", p.ink2)
+		text(x1-4, y0-4, anchorEnd, anchorBottom, "Diagonal lines: equal expected annual loss", styletokens.CaptionPt, p.ink2)
 	}
 }
 
@@ -496,6 +611,55 @@ func (f *frame) isoLabelAt(e float64) (x, y float32, ah, av uint8, ok bool) {
 		return f.px(imp) + 4, f.mt + 4, anchorStart, anchorTop, true
 	}
 	return f.px(e/f.yMin) + 4, f.mt + f.ph - 4, anchorStart, anchorBottom, true
+}
+
+// appetiteLineText is the label on the appetite's line.
+func appetiteLineText(a float64, format func(float64) string) string {
+	return "Appetite " + format(a) + "/yr"
+}
+
+// appetiteLabelAt is where the appetite's line is named: at its upper end,
+// where the lines of equal loss name themselves only when they leave there.
+// Below the top edge's own labels, and right of the line, moved down it past
+// any dot it would cover; ok is false for a line that does not cross the plot.
+func (f *frame) appetiteLabelAt(a float64) (x, y float32, ok bool) {
+	if a <= f.xMin*f.yMin || a >= f.xMax*f.yMax {
+		return
+	}
+	const drop = 20 // one label's height and a gap
+	y = f.mt
+	if a/f.yMax < f.xMin {
+		y = f.py(a / f.xMin)
+	}
+	y0 := min(y+drop, f.mt+f.ph-drop)
+	w := monoWidth(appetiteLineText(a, f.format))
+	// The line's x at a height, by its slope on the canvas.
+	perY := math.Log(f.yMax/f.yMin) / float64(f.ph)
+	at := func(y float32) float32 {
+		pr := f.yMax * math.Exp(-float64(y-f.mt)*perY)
+		return max(min(f.px(a/pr)+10, f.ml+f.pw-w-4), f.ml+4)
+	}
+	for y = y0; y <= f.mt+f.ph-drop; y += drop / 2 {
+		if x = at(y); f.clearOfDots(x, y, x+w, y+styletokens.CaptionPt+2) {
+			return x, y, true
+		}
+	}
+	return at(y0), y0, true // dots all along it: the label goes under them
+}
+
+// clearOfDots reports whether a box covers no risk's dot, nor an inherent
+// position while those are drawn.
+func (f *frame) clearOfDots(x0, y0, x1, y1 float32) bool {
+	covers := func(p [2]float32, r float32) bool {
+		return p[0] > x0-r && p[0] < x1+r && p[1] > y0-r && p[1] < y1+r
+	}
+	inherent := f.showInherent()
+	for i := range f.res {
+		if covers(f.res[i], f.markR(i)+2) || inherent && f.hasInh[i] && covers(f.inh[i], 8) {
+			return false
+		}
+	}
+	return true
 }
 
 // isoLosses are the decades of expected annual loss drawn as lines in the
@@ -519,6 +683,25 @@ func returnPeriodText(p float64) string {
 		return num(roundSig2(p)) + " per yr"
 	}
 	return "1 in " + num(roundSig2(1/p)) + " yr"
+}
+
+// selRing is how far the selected dot's ring stands off its rim.
+const selRing float32 = 4
+
+// paintDot draws a risk's mark at radius r: a disc, or a diamond for a risk
+// outside its appetite. The shape says it and not a colour, because the marks
+// keep one ink on every cell shade (newPalette).
+func (f *frame) paintDot(x, y, r float32, outside bool) {
+	p := f.pal
+	if !outside {
+		c.PaintCircleFilled(x, y, r, p.mark).Send()
+		c.PaintCircleStroke(x, y, r, p.bg, styletokens.StrokeStrong).Send()
+		return
+	}
+	d := r * 1.3 // a diamond of about the disc's area
+	xs, ys := []float32{x, x + d, x, x - d, x}, []float32{y - d, y, y + d, y, y - d}
+	c.PaintPolygonFilled(xs[:4], ys[:4], p.mark).Send()
+	c.PaintPolyline(xs, ys, p.bg, styletokens.StrokeRegular).Send()
 }
 
 func (f *frame) paintRisks(hovered int) {
@@ -558,12 +741,11 @@ func (f *frame) paintRisks(hovered int) {
 	for i := range m.Len() {
 		x, y := f.res[i][0], f.res[i][1]
 		if i == sel {
-			c.PaintCircleStroke(x, y, dotR+4, p.ink, styletokens.StrokeStrong).Send()
+			c.PaintCircleStroke(x, y, dotR+selRing, p.ink, styletokens.StrokeStrong).Send()
 		} else if i == hovered {
 			c.PaintCircleStroke(x, y, dotR+3, p.ink2, styletokens.StrokeRegular).Send()
 		}
-		c.PaintCircleFilled(x, y, dotR, p.mark).Send()
-		c.PaintCircleStroke(x, y, dotR, p.bg, styletokens.StrokeStrong).Send()
+		f.paintDot(x, y, dotR, m.OutsideAppetite(i))
 	}
 	for i := range place {
 		pl := &place[i]
@@ -594,14 +776,23 @@ const labelLeaderMax = 40
 // label's own dot is never what keeps it from its home.
 const labelGap float32 = 5
 
+// markR is the radius risk i's mark takes from its label: the dot's rim, or
+// the ring around the selected one.
+func (f *frame) markR(i int) float32 {
+	if i == f.in.State.Selected() {
+		return dotR + selRing
+	}
+	return dotR
+}
+
 // labelHome is where risk i's label goes when nothing is in the way: right
 // of its dot, or — with an arrow arriving from the inherent position — on
 // the side facing away from it.
 func (f *frame) labelHome(i int) (x, y float32, ah, av uint8) {
 	if f.showInherent() && f.hasInh[i] {
-		return labelAwayFromArrow(f.inh[i], f.res[i])
+		return labelAwayFromArrow(f.inh[i], f.res[i], f.markR(i))
 	}
-	return f.res[i][0] + dotR + labelGap, f.res[i][1], anchorStart, anchorCenter
+	return f.res[i][0] + f.markR(i) + labelGap, f.res[i][1], anchorStart, anchorCenter
 }
 
 // layoutLabels places the dots' labels (package pointlabel): each at its
@@ -621,9 +812,14 @@ func (f *frame) layoutLabels() (place []pointlabel.Placement, placed []bool) {
 	l := &f.in.State.labels
 	l.Opts = pointlabel.Options{NoMemory: true, LeaderMax: labelLeaderMax}
 	l.Begin(f.ml, f.mt, f.ml+f.pw, f.mt+f.ph, f.ml, f.mt)
+	if a, ok := m.commonAppetite(); ok && f.in.State.Mode == ModeContinuous {
+		if x, y, ok := f.appetiteLabelAt(a); ok {
+			l.Block(x-2, y-1, x+monoWidth(appetiteLineText(a, f.format))+2, y+styletokens.CaptionPt+3)
+		}
+	}
 	inherent := f.showInherent()
 	for i := range n {
-		l.Mark(f.res[i][0], f.res[i][1], dotR)
+		l.Mark(f.res[i][0], f.res[i][1], f.markR(i))
 		if !inherent || !f.hasInh[i] {
 			continue
 		}
@@ -640,7 +836,7 @@ func (f *frame) layoutLabels() (place []pointlabel.Placement, placed []bool) {
 		// The home as the centre of the text's box.
 		cx := x + (1-float32(ah))*w/2
 		cy := y + (1-float32(av))*lh/2
-		l.AddAt(uint32(i), f.res[i][0], f.res[i][1], dotR, w, lh, cx, cy)
+		l.AddAt(uint32(i), f.res[i][0], f.res[i][1], f.markR(i), w, lh, cx, cy)
 	}
 	place = l.Solve()
 	for i := range place {
@@ -654,6 +850,11 @@ func (f *frame) layoutLabels() (place []pointlabel.Placement, placed []bool) {
 // holding every class 4.5:1 from the ink would cost the ramp about a third of
 // its lightness room, so the label does not rest on the ramp at all.
 func (f *frame) paintLabelChip(x, y float32, ah, av uint8, s string) {
+	f.paintTextBacking(x, y, ah, av, s, f.pal.bg)
+}
+
+// paintTextBacking fills the box s takes when mono draws it there.
+func (f *frame) paintTextBacking(x, y float32, ah, av uint8, s string, col color.Color) {
 	const padX, padY float32 = 2, 1
 	w := monoWidth(s)
 	h := float32(styletokens.CaptionPt) + 2
@@ -670,7 +871,7 @@ func (f *frame) paintLabelChip(x, y float32, ah, av uint8, s string) {
 	case anchorBottom:
 		y0 -= h
 	}
-	c.PaintRectFilled(x0-padX, y0-padY, x0+w+padX, y0+h+padY, 2, f.pal.bg).Send()
+	c.PaintRectFilled(x0-padX, y0-padY, x0+w+padX, y0+h+padY, 2, col).Send()
 }
 
 // Arrow-head size in points, fixed: egui's own arrow scales its head with
@@ -718,14 +919,14 @@ func paintArrow(ax, ay, rx, ry, d float32, col color.Color) {
 // from its inherent position, so the arrow arriving at the dot never runs
 // through the label: the label continues the arrow's direction past the
 // dot, anchored so the text grows away from it.
-func labelAwayFromArrow(inh, res [2]float32) (x, y float32, ah, av uint8) {
+func labelAwayFromArrow(inh, res [2]float32, r float32) (x, y float32, ah, av uint8) {
 	dx, dy := res[0]-inh[0], res[1]-inh[1]
 	d := float32(math.Hypot(float64(dx), float64(dy)))
 	if d < 1e-3 {
-		return res[0] + dotR + labelGap, res[1], anchorStart, anchorCenter
+		return res[0] + r + labelGap, res[1], anchorStart, anchorCenter
 	}
 	ux, uy := dx/d, dy/d
-	x, y = res[0]+ux*(dotR+labelGap), res[1]+uy*(dotR+labelGap)
+	x, y = res[0]+ux*(r+labelGap), res[1]+uy*(r+labelGap)
 	switch {
 	case ux > 0.38:
 		ah = anchorStart
@@ -745,34 +946,112 @@ func labelAwayFromArrow(inh, res [2]float32) (x, y float32, ah, av uint8) {
 	return
 }
 
-// paintKey lists the risks and explains the encoding, at the right of the
-// plot. Rows past the room the canvas has collapse into a "+n more" line.
-func (f *frame) paintKey() {
-	p := f.pal
+// keyTop is the key's first text line; its rows start keyHeadH below.
+func (f *frame) keyTop() float32 { return f.mt + 6 }
+
+const keyHeadH float32 = 22
+
+// layoutKey decides which risks the key lists, in keyOrder, and how wide its
+// columns are: the ids as wide as the ones listed need, up to a share of the
+// key, the losses likewise, and the names what is left. The key is as wide as
+// its names ask, within bounds, so short names leave the room to the plot.
+func (f *frame) layoutKey() {
 	m := f.in.Model
-	kx, ky := f.w-f.keyW+24, f.mt+6
-	text(kx, ky, anchorStart, anchorCenter, "Residual risks", styletokens.BodyPt, p.ink)
 	explain := float32(66)
 	if f.in.State.Mode != ModeContinuous {
-		explain = 46 + float32(len(f.pal.ramp))*18
+		explain = shadeHeadH + float32(len(f.pal.ramp))*shadeRowH
 	}
-	room := int((f.h - ky - 22 - 14 - explain) / keyRowH)
+	if f.of > 0 {
+		explain += keyMarkH
+	}
+	room := int((f.h - f.keyTop() - keyHeadH - 14 - explain) / keyRowH)
 	rows := m.Len()
 	if rows > room {
 		rows = max(room-1, 0)
 	}
-	idW := float32(28)
-	for i := range rows {
-		y := ky + 22 + float32(i)*keyRowH
-		mono(kx, y, anchorStart, anchorCenter, monoElide(m.Ids[i], idW-4), p.ink)
-		text(kx+idW, y, anchorStart, anchorCenter, implot.Elide(m.name(i), f.keyW-24-idW-8, styletokens.CaptionPt), styletokens.CaptionPt, p.ink2)
+	f.keyRows, f.keyMore = m.keyOrder()[:rows], m.Len()-rows
+	var idW, nameW, lossW float32
+	for _, i := range f.keyRows {
+		idW = max(idW, monoWidth(m.Ids[i]))
+		lossW = max(lossW, monoWidth(lossText(m.ExpectedLoss(i), f.format)))
+		if m.name(i) != m.Ids[i] {
+			nameW = max(nameW, captionWidth(m.name(i)))
+		}
 	}
-	shown := rows
-	if rows < m.Len() {
-		text(kx, ky+22+float32(rows)*keyRowH, anchorStart, anchorCenter, "+"+num(float64(m.Len()-rows))+" more", styletokens.CaptionPt, p.ink2)
-		shown++
+	lossW = max(lossW, captionWidth(keyLossHead))
+	need := keyInset + f.keyMarkW() + idW + keyColGap + nameW + keyColGap + lossW + keyPadR
+	f.keyW = min(max(keyMinW, need), keyMaxW, max(keyMinW, f.w*0.34))
+	inner := f.keyW - keyInset - keyPadR
+	f.keyIdW, f.keyLoss = min(idW, inner*0.45), lossW
+}
+
+const (
+	// keyLossHead heads the key's column of expected losses.
+	keyLossHead = "Loss / yr"
+	// keyMarkH is the line that says what a diamond is.
+	keyMarkH float32 = 26
+	// shadeHeadH and shadeRowH lay out the shade classes under their caption.
+	shadeHeadH float32 = 30
+	shadeRowH  float32 = 16
+)
+
+// keyMarkW is the column the key repeats the diamond in; none when no risk is
+// outside its appetite.
+func (f *frame) keyMarkW() float32 {
+	if f.outside > 0 {
+		return 14
 	}
-	y0 := ky + 22 + float32(shown)*keyRowH + 14
+	return 0
+}
+
+// keyRowRect is the box of the key's row k.
+func (f *frame) keyRowRect(k int) (x0, y0, x1, y1 float32) {
+	y := f.keyTop() + keyHeadH + float32(k)*keyRowH
+	return f.w - f.keyW + keyInset - 4, y - keyRowH/2, f.w - keyPadR + 4, y + keyRowH/2
+}
+
+// paintKey lists the risks with their expected losses and explains the
+// encoding, at the right of the plot. Rows past the room the canvas has
+// collapse into a "+n more" line; keyOrder makes those the smallest ones.
+func (f *frame) paintKey(hovered int) {
+	p := f.pal
+	m := f.in.Model
+	kx, ky, kr := f.w-f.keyW+keyInset, f.keyTop(), f.w-keyPadR
+	text(kx, ky, anchorStart, anchorCenter, "Residual risks", styletokens.BodyPt, p.ink)
+	text(kr, ky, anchorEnd, anchorCenter, keyLossHead, styletokens.CaptionPt, p.ink2)
+	idX := kx + f.keyMarkW()
+	nameX := idX + f.keyIdW + keyColGap
+	sel := f.in.State.Selected()
+	for k, i := range f.keyRows {
+		x0, y0, x1, y1 := f.keyRowRect(k)
+		if i == sel {
+			c.PaintRectFilled(x0, y0, x1, y1, 3, p.area).Send()
+			c.PaintRectStroke(x0, y0, x1, y1, 3, p.ink2, styletokens.StrokeHair).Send()
+		} else if i == hovered {
+			c.PaintRectFilled(x0, y0, x1, y1, 3, p.area).Send()
+		}
+		y := (y0 + y1) / 2
+		if m.OutsideAppetite(i) {
+			f.paintDot(kx+4, y, 4, true)
+		}
+		mono(idX, y, anchorStart, anchorCenter, monoElide(m.Ids[i], f.keyIdW), p.ink)
+		mono(kr, y, anchorEnd, anchorCenter, lossText(m.ExpectedLoss(i), f.format), p.ink)
+		if name := m.name(i); name != m.Ids[i] {
+			text(nameX, y, anchorStart, anchorCenter, captionElide(name, kr-f.keyLoss-keyColGap-nameX), styletokens.CaptionPt, p.ink2)
+		}
+	}
+	y0 := ky + keyHeadH + float32(len(f.keyRows))*keyRowH
+	if f.keyMore > 0 {
+		more := keyMoreText(f.keyMore, max(f.outside-len(f.keyRows), 0), f.of)
+		text(kx, y0, anchorStart, anchorCenter, more, styletokens.CaptionPt, p.ink2)
+		y0 += keyRowH
+	}
+	y0 += 14
+	if f.of > 0 {
+		f.paintDot(kx+7, y0, 5, true)
+		text(kx+22, y0, anchorStart, anchorCenter, appetiteCountText(f.outside, f.of), styletokens.CaptionPt, p.ink)
+		y0 += keyMarkH
+	}
 	if f.in.State.Mode == ModeContinuous {
 		text(kx, y0, anchorStart, anchorCenter, "Boxes", styletokens.BodyPt, p.ink)
 		text(kx, y0+18, anchorStart, anchorCenter, "Ranges for likelihood and", styletokens.CaptionPt, p.ink2)
@@ -781,14 +1060,32 @@ func (f *frame) paintKey() {
 		return
 	}
 	text(kx, y0, anchorStart, anchorCenter, "Cell shade", styletokens.BodyPt, p.ink)
-	text(kx, y0+18, anchorStart, anchorCenter, "Expected annual loss at the", styletokens.CaptionPt, p.ink2)
-	text(kx, y0+34, anchorStart, anchorCenter, "cell centre, one ramp:", styletokens.CaptionPt, p.ink2)
+	text(kx, y0+18, anchorStart, anchorCenter, "Expected loss / yr at its centre", styletokens.CaptionPt, p.ink2)
 	for i, l := range f.bands.shadeLabels(f.format) {
-		yy := y0 + 46 + float32(i)*18
+		yy := y0 + shadeHeadH + float32(i)*shadeRowH
 		c.PaintRectFilled(kx, yy, kx+14, yy+12, 2, p.ramp[i]).Send()
 		c.PaintRectStroke(kx, yy, kx+14, yy+12, 2, p.border, styletokens.StrokeHair).Send()
 		mono(kx+22, yy+6, anchorStart, anchorCenter, l, p.ink2)
 	}
+}
+
+// keyMoreText is the key's last line when it has no room for n risks: how many
+// of those are outside appetite, or, with no appetite stated by any (of 0),
+// that they are the smaller ones.
+func keyMoreText(n, outside, of int) string {
+	s := "+" + num(float64(n)) + " more"
+	switch {
+	case outside > 0:
+		return s + ", " + num(float64(outside)) + " outside appetite"
+	case of > 0:
+		return s + ", none outside appetite"
+	}
+	return s + ", smaller losses"
+}
+
+// appetiteCountText is the key's line on the diamonds.
+func appetiteCountText(outside, of int) string {
+	return "Outside appetite: " + num(float64(outside)) + " of " + num(float64(of))
 }
 
 func text(x, y float32, ah, av uint8, s string, fs float32, col color.Color) {
@@ -808,4 +1105,13 @@ func monoWidth(s string) float32 {
 
 func monoElide(s string, avail float32) string {
 	return textmetrics.Elide(s, avail, textmetrics.Monospace(styletokens.CaptionPt))
+}
+
+// captionWidth and captionElide are the same for text's caption size.
+func captionWidth(s string) float32 {
+	return textmetrics.Width(s, textmetrics.Proportional(styletokens.CaptionPt))
+}
+
+func captionElide(s string, avail float32) string {
+	return textmetrics.Elide(s, avail, textmetrics.Proportional(styletokens.CaptionPt))
 }

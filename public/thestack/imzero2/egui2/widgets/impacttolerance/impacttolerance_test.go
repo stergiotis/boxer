@@ -2,11 +2,13 @@ package impacttolerance
 
 import (
 	"math"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -133,8 +135,85 @@ func TestRegionsAreNamed(t *testing.T) {
 	for _, mk := range f.marks {
 		labels = append(labels, mk.label)
 	}
-	assert.Len(t, labels, 4+11)
+	assert.Len(t, labels, 3+4+4+11, "the scenarios, the service names, the tolerance lines and the estimates")
+	assert.Contains(t, labels, "Scenario: Ransomware")
+	assert.Contains(t, labels, "Payroll")
 	assert.Contains(t, labels, "Warehouse dispatch · Key supplier failure")
 	assert.Contains(t, labels, "Payroll · tolerance")
 	assert.NotContains(t, labels, "Payroll · Key supplier failure")
+}
+
+// A service's line answers how much slack it has, and a service with no
+// estimate is not said to be within its tolerance.
+func TestSummarySaysTheSlack(t *testing.T) {
+	m := services()
+	assert.Equal(t, "1 of 3 breach, 2 d over", m.summary(0, false))
+	assert.Equal(t, "all within, 12 h to spare", m.summary(2, false), "against the worst scenario, not the best")
+	assert.Equal(t, "all within", m.summary(2, true))
+	assert.Equal(t, "Impact tolerance 3 d\nWithin it under every estimate\nWorst: Ransomware, 2.5 d, 12 h to spare\nNo estimate for 1 of 3 scenarios", m.serviceTip(2))
+	assert.Equal(t, "Impact tolerance 1 d\nBreached in 1 of 3\nWorst: Ransomware, 3 d, 2 d over", m.serviceTip(0))
+	for k := range m.Scenarios {
+		m.RecoveryHours[2*len(m.Scenarios)+k] = math.NaN()
+	}
+	assert.Equal(t, "no estimate", m.summary(2, false))
+	assert.Contains(t, m.serviceTip(2), "No recovery estimate yet")
+	assert.Equal(t, "none to spare", spareText(0))
+}
+
+// The estimate's tooltip states its distance from the tolerance.
+func TestEstimateTip(t *testing.T) {
+	f := newFrame(Input{Model: services(), State: &State{}})
+	tips := map[string]string{}
+	for _, mk := range f.marks {
+		tips[mk.label] = mk.tip
+	}
+	assert.Equal(t, "Recovery about 1.3 d\nTolerance 12 h · breached by 18 h", tips["Warehouse dispatch · Key supplier failure"])
+	assert.Equal(t, "Recovery about 10 h\nTolerance 1 d · 14 h to spare", tips["Order intake · Cloud region outage"])
+	assert.Equal(t, "Breaches 2 of 4 services", tips["Scenario: Ransomware"])
+}
+
+// A name with no room is cut, and its region still carries all of it; a tall
+// chart keeps room for tick labels above its rows.
+func TestLongNamesAndManyRows(t *testing.T) {
+	long := "Order intake and confirmation for wholesale customers in the northern region"
+	m := &Model{Scenarios: []string{"Fire"}}
+	for range manyRows {
+		m.Services = append(m.Services, long)
+		m.ToleranceHours, m.RecoveryHours = append(m.ToleranceHours, 24), append(m.RecoveryHours, 12)
+	}
+	f := newFrame(Input{Model: m, State: &State{}, Width: 500, HideLegend: true})
+	assert.LessOrEqual(t, f.ml, float32(500*0.4))
+	assert.NotEqual(t, long, nameElide(long, f.ml-14))
+	found := false
+	for _, mk := range f.marks {
+		found = found || mk.kind == markKindService && mk.label == long
+	}
+	assert.True(t, found)
+	short := newFrame(Input{Model: services(), State: &State{}, Width: 500, HideLegend: true})
+	assert.True(t, f.tall)
+	assert.False(t, short.tall)
+	assert.Equal(t, tickLabelH, f.mt-short.mt)
+}
+
+// Pointing at a legend entry brings its scenario forward; the frame renders
+// with more scenarios than the cycle has colours.
+func TestLegendHoverAndMarkerShapes(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	assert.Equal(t, styletokens.QualitativeCycle(0), styletokens.QualitativeCycle(scenarioHues), "the cycle repeats where the shape changes")
+	ids := c.NewWidgetIdStack()
+	m := &Model{Services: []string{"Payroll"}, ToleranceHours: []float64{24}}
+	for k := range 3*scenarioHues + 1 {
+		m.Scenarios = append(m.Scenarios, "Scenario "+strconv.Itoa(k))
+		m.RecoveryHours = append(m.RecoveryHours, float64(k+1))
+	}
+	var entry widgethandle.WidgetHandle
+	for range c.IdScope(ids.PrepareStr("l")) {
+		for range c.IdScope(ids.PrepareStr("legend")) {
+			entry = widgethandle.Make(ids.PrepareSeq(8).Derive())
+		}
+	}
+	c.CurrentApplicationState.StateManager.ScriptResponse(entry, c.HoveredResponseFlags)
+	res := Render(Input{Ids: ids, ScopeKey: "l", Model: m, State: &State{}})
+	require.NoError(t, res.Err)
+	assert.Equal(t, NoPoint, res.Hovered, "a legend entry is no estimate")
 }

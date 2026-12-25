@@ -238,6 +238,14 @@ The sole Rust→Go read is the single `FetchR9F64` drain inside `StateManager.Sy
 
 Two properties the 2026-06-09 entry noted are **consequences** of this discipline, not defects. The one-frame lag — the width lands the Sync *after* the call, so the first frame of a new readout string falls back to `approxReadoutWidth` — exists precisely because mid-frame reads are disallowed. And re-emitting the bind every frame is required upkeep, since `Sync` `Reset()`s the databindings: one buffered command per live dial. A corollary worth recording: because the read is deferred to `Sync`, the dial is safe to render *inside* a deferred-block capture (a dock tab, a table row), where a measure-then-use-synchronously implementation would deadlock — the gauge avoids that class of bug structurally rather than by convention.
 
+### 2026-12-25 — the zone in words, readings the needle cannot show, one hit region
+
+SD7's labels were carried by the zones but drawn nowhere, so colour was the only place the judgement appeared. The label of the zone the value is in now stands under the readout, in neutral ink because a tone's fill does not hold the contrast of small text; `Input.HideStatus` drops the line for a host that prints it itself.
+
+Two readings were shown as something they are not. A value off the scale stops the needle at the end of the sweep, as before, and the line now says "above scale" or "below scale". A NaN drew a needle at the scale's start; it now draws none, with a dash for the value and "no reading" under it.
+
+The dial is one hit region (ADR-0149) named by its label. Its tooltip has the value, the scale's two ends — which the ticks leave out beside a readout — and each labelled zone's bounds. Smaller changes: a tick label is placed by its measured box, so a wide one no longer covers its tick; the default format separates thousands; and the needle is drawn lighter where it runs under the readout, near either end of the scale.
+
 ## References
 
 - [ADR-0031 — ImZero2 design system: color foundations](./0031-imzero2-design-system-color.md) — §Updates 2026-06-06 promotes `styletokens.Tone`, which this widget consumes for zones; §SD5 is the accessibility rule SD7 carries.

@@ -4,18 +4,30 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
-// mark is a hit region declared over what it covers: an estimate (a circle)
-// or a service's tolerance line (a rect). label is its accessible name and
-// the tooltip's first line, tip the tooltip's body. point is the estimate,
-// NoPoint for a tolerance line, whose service is service.
+// mark is a hit region declared over what it covers: an estimate (a circle),
+// or a service's tolerance line, a service's name or a legend entry (rects).
+// label is its accessible name and the tooltip's first line, tip the
+// tooltip's body. point is the estimate, NoPoint for the others; service is
+// the service of a line or a name, scenario the legend entry's.
 type mark struct {
+	kind           markKindE
 	point          Point
 	service        int
+	scenario       int
 	circle         bool
 	cx, cy, r      float32
 	x0, y0, x1, y1 float32
 	label, tip     string
 }
+
+type markKindE uint8
+
+const (
+	markKindEstimate markKindE = iota
+	markKindTolerance
+	markKindService
+	markKindScenario
+)
 
 // pointSlack widens an estimate's region past its painted radius, so a small
 // point is easy to aim at.
@@ -33,14 +45,36 @@ const pointSlack float32 = 2
 // reading the flags first lets the paint ring the hovered estimate. A
 // service's tolerance line is declared before its estimates, so a point on
 // the line wins.
-func (f *frame) declareRegions() (hovered, clicked Point) {
-	hovered, clicked = NoPoint, NoPoint
+//
+// scenario is the legend entry hovered, -1 for none: the paint then lets the
+// other scenarios' estimates step back.
+func (f *frame) declareRegions() (hovered, clicked Point, scenario int) {
+	hovered, clicked, scenario = NoPoint, NoPoint, -1
 	ids := f.in.Ids
 	for range c.IdScope(ids.PrepareStr("tolerances")) {
 		for _, m := range f.marks {
-			if !m.point.Valid() {
+			if m.kind == markKindTolerance {
 				c.PaintHitRect(ids.PrepareSeq(uint64(m.service)), m.x0, m.y0, m.x1, m.y1).
 					Label(m.label).Tooltip(m.tip).Send()
+			}
+		}
+	}
+	for range c.IdScope(ids.PrepareStr("services")) {
+		for _, m := range f.marks {
+			if m.kind == markKindService {
+				c.PaintHitRect(ids.PrepareSeq(uint64(m.service)), m.x0, m.y0, m.x1, m.y1).
+					Label(m.label).Tooltip(m.tip).Send()
+			}
+		}
+	}
+	for range c.IdScope(ids.PrepareStr("legend")) {
+		for _, m := range f.marks {
+			if m.kind != markKindScenario {
+				continue
+			}
+			if c.PaintHitRect(ids.PrepareSeq(uint64(m.scenario)), m.x0, m.y0, m.x1, m.y1).
+				Label(m.label).Tooltip(m.tip).SendResp().HasHovered() {
+				scenario = m.scenario
 			}
 		}
 	}
@@ -48,7 +82,7 @@ func (f *frame) declareRegions() (hovered, clicked Point) {
 		for s := range f.points {
 			for range c.IdScope(ids.PrepareSeq(uint64(s))) {
 				for _, m := range f.marks {
-					if m.point.Service != s || !m.point.Valid() {
+					if m.kind != markKindEstimate || m.point.Service != s {
 						continue
 					}
 					fl := c.PaintHitCircle(ids.PrepareSeq(uint64(m.point.Scenario)), m.cx, m.cy, m.r+pointSlack).

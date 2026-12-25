@@ -27,6 +27,10 @@ type Options struct {
 	// NoPanZoom keeps the drawing fitted to its box: no drag to pan, no
 	// ctrl+scroll to zoom.
 	NoPanZoom bool
+	// Selected marks one element, for a host that keeps a selection: its box
+	// is tinted and the path it is on is traced in the accent colour from end
+	// to end. The zero value, ElementNone, marks nothing.
+	Selected Element
 }
 
 // Events is what one Render reports. Hovered and Clicked are from the
@@ -99,7 +103,7 @@ func (inst *Diagram) Render(m *Model, w, h float32) (ev Events) {
 			return
 		}
 		if !inst.Opts.HideLegend {
-			inst.renderLegend()
+			inst.renderLegend(w)
 		}
 		res := view.Render(inst.ids.PrepareStr("canvas").Derive(), inst.layout, inst.renderOpts(m, w, h))
 		ev.Hovered = inst.element(res.Hovered)
@@ -113,24 +117,36 @@ func (inst *Diagram) Render(m *Model, w, h float32) (ev Events) {
 // answers.
 func (inst *Diagram) RenderFill(m *Model, fallbackW, fallbackH float32) (ev Events) {
 	w, h := fallbackW, fallbackH
-	chrome := float32(0)
-	if !inst.Opts.HideLegend {
-		chrome = legendH
-	}
 	for range c.IdScope(inst.ids.PrepareStr(inst.scopeKey)) {
-		if pw, ph, ok := c.CapturePaneSize(inst.ids.ProbeSeq("pane")); ok && pw > 0 && ph > chrome+minFillH {
-			w, h = pw, ph-chrome
+		if pw, ph, ok := c.CapturePaneSize(inst.ids.ProbeSeq("pane")); ok && pw > 0 {
+			if chrome := inst.chromeH(pw); ph > chrome+minFillH {
+				w, h = pw, ph-chrome
+			}
 		}
 	}
 	return inst.Render(m, w, h)
 }
 
-// legendH is what RenderFill holds back for the legend row; minFillH the
-// smallest drawing it will size to the pane rather than fall back.
+// legendH is what RenderFill holds back for the legend row and hintRowH for
+// the gesture hint where that takes a row of its own; minFillH is the smallest
+// drawing it will size to the pane rather than fall back.
 const (
 	legendH  float32 = 34
+	hintRowH float32 = 24
 	minFillH float32 = 80
 )
+
+// chromeH is the height above a drawing w wide.
+func (inst *Diagram) chromeH(w float32) (h float32) {
+	if inst.Opts.HideLegend {
+		return 0
+	}
+	h = legendH
+	if !inst.Opts.NoPanZoom && w < legendHintW {
+		h += hintRowH
+	}
+	return
+}
 
 // ensureLayout re-lays-out when the graph's fingerprint moved. A failed
 // layout is remembered under its key, so a broken engine is not retried
@@ -186,48 +202,63 @@ func (inst *Diagram) element(id string) Element {
 }
 
 // renderOpts styles the drawing: neutral nodes, the top event inverted, and
-// each barrier's status row filled in its status tone with the ink that
-// reads on it — the badge's solid look.
+// each barrier's status line filled in its status tone with the ink that
+// reads on it — the badge's solid look — above its name on the node's own fill.
 func (inst *Diagram) renderOpts(m *Model, w, h float32) (opts view.RenderOpts) {
 	hex := func(t styletokens.RGBA8) color.Color { return color.Hex(t.AsHex()) }
 	st := view.DefaultStyle()
-	st.TitleFill = color.Color{}                       // the name sits on the node's own fill
-	st.TitleText = hex(styletokens.NeutralTextPrimary) // and keeps neutral ink: rows take the status ink
-	pathFill := hex(styletokens.NeutralBgFaint)
+	// A barrier's title is its status. The view has one title band for the
+	// whole drawing, so the band is left out and the node's own fill is the
+	// tone, which the name's rows then cover.
+	st.TitleFill = color.Color{}
+	st.TitleText = hex(styletokens.ToneNeutral.TextOnFill())
+	nameFill, pathFill := st.NodeFill, hex(styletokens.NeutralBgFaint)
+	openFill := hex(styletokens.ToneError.Soft())
+	selFill := hex(styletokens.AccentSubtle)
+	sel := inst.Opts.Selected
+	accent := hex(styletokens.AccentDefault)
 	topFill, topInk := hex(styletokens.NeutralTextPrimary), hex(styletokens.NeutralBgPanel)
 	opts = view.RenderOpts{
 		Style:   st,
 		CanvasW: w,
 		CanvasH: h,
 		NodeFill: func(id string) (col color.Color, ok bool) {
-			switch inst.graph.elementOf[id].Kind {
-			case ElementTopEvent:
-				return topFill, true
-			case ElementPath:
-				return pathFill, true
-			}
-			return
-		},
-		NodeText: func(id string) (col color.Color, ok bool) {
 			el := inst.graph.elementOf[id]
 			switch el.Kind {
 			case ElementTopEvent:
-				return topInk, true
+				return topFill, true
+			case ElementPath:
+				if el == sel {
+					return selFill, true
+				}
+				if p, found := pathOf(m, el); found && p.Open() {
+					return openFill, true
+				}
+				return pathFill, true
 			case ElementBarrier:
 				if b, found := barrierOf(m, el); found {
-					return hex(b.Status.Tone().TextOnFill()), true
+					return hex(b.Status.Tone().Fill()), true
 				}
 			}
 			return
 		},
-		RowFill: func(nodeID, rowID string) (col color.Color, ok bool) {
-			if rowID != statusRowID {
-				return
-			}
-			if b, found := barrierOf(m, inst.graph.elementOf[nodeID]); found {
-				return hex(b.Status.Tone().Fill()), true
+		NodeText: func(id string) (col color.Color, ok bool) {
+			if inst.graph.elementOf[id].Kind == ElementTopEvent {
+				return topInk, true
 			}
 			return
+		},
+		RowFill: func(nodeID, rowID string) (col color.Color, ok bool) {
+			if inst.graph.elementOf[nodeID] == sel {
+				return selFill, true
+			}
+			return nameFill, true
+		},
+		EdgeStroke: func(e *layeredgraph.EdgeLayout) (col color.Color, ok bool) {
+			return accent, inst.onPath(e, sel)
+		},
+		EdgeWidth: func(e *layeredgraph.EdgeLayout) (w float32, ok bool) {
+			return tracedEdgeW, inst.onPath(e, sel)
 		},
 		NodeRegion: func(id string) (r view.NodeRegion, ok bool) {
 			return regionFor(m, inst.graph.elementOf[id])
@@ -239,9 +270,42 @@ func (inst *Diagram) renderOpts(m *Model, w, h float32) (opts view.RenderOpts) {
 	return
 }
 
-// renderLegend names the four statuses as solid badges, in the colours,
-// icons and labels the barriers carry, and the reading direction.
-func (inst *Diagram) renderLegend() {
+// tracedEdgeW is the width of the selected path's edges, in pixels: the path
+// is told by its width as well as by the accent colour.
+const tracedEdgeW float32 = 3
+
+// onPath reports whether e is an edge of the path the element sel is on or
+// is. Every edge has at least one end that is not the top event, and that end
+// names the path.
+func (inst *Diagram) onPath(e *layeredgraph.EdgeLayout, sel Element) bool {
+	if sel.Kind != ElementPath && sel.Kind != ElementBarrier {
+		return false
+	}
+	el := inst.graph.elementOf[e.From]
+	if el.Kind == ElementTopEvent {
+		el = inst.graph.elementOf[e.To]
+	}
+	return el.Kind != ElementNone && el.Kind != ElementTopEvent && el.Side == sel.Side && el.Path == sel.Path
+}
+
+// Widths under which the legend row has no room for its trailing notes: the
+// gesture hint then takes a row of its own, since a narrow pane is where the
+// drawing is small, and the reading direction is left out.
+const (
+	legendHintW      float32 = 720
+	legendDirectionW float32 = 1200
+)
+
+// moved reports whether the person panned or zoomed the drawing.
+func (inst *Diagram) moved() bool {
+	v := &inst.viewState
+	return (v.Zoom != 0 && v.Zoom != 1) || v.PanX != 0 || v.PanY != 0
+}
+
+// renderLegend names the four statuses as badges, in the colours, icons and
+// labels the barriers carry; then the gestures, or, once the drawing has been
+// moved, the way back to all of it; then the reading direction.
+func (inst *Diagram) renderLegend(w float32) {
 	for range c.HorizontalTop().KeepIter() {
 		for _, s := range [...]StatusE{StatusEffective, StatusDegraded, StatusFailed, StatusUntested} {
 			for range c.IdScope(inst.ids.PrepareSeq(uint64(s))) {
@@ -249,10 +313,45 @@ func (inst *Diagram) renderLegend() {
 					Tone(s.Tone()).Variant(badge.VariantSoft).Size(badge.SizeSm).Icon(s.Icon()).Send()
 			}
 		}
-		for rt := range c.RichTextLabel("threats → prevention barriers → top event → mitigation barriers → consequences") {
-			rt.Small().Weak()
+		if w >= legendHintW {
+			inst.renderGestures()
+		}
+		if w >= legendDirectionW {
+			weak("threats → prevention barriers → top event → mitigation barriers → consequences")
 		}
 	}
+	if w < legendHintW && !inst.Opts.NoPanZoom {
+		for range c.Horizontal().KeepIter() {
+			inst.renderGestures()
+		}
+	}
+}
+
+// renderGestures names the gestures, or, once the drawing has been moved,
+// offers the way back to all of it.
+func (inst *Diagram) renderGestures() {
+	switch {
+	case inst.Opts.NoPanZoom:
+	case inst.moved():
+		if c.Button(inst.ids.PrepareStr("fit"), c.Atoms().Text("Fit").Keep()).Small().
+			HoverText("Show the whole bow-tie again").SendResp().HasPrimaryClicked() {
+			inst.viewState = view.ViewState{}
+		}
+	default:
+		weak("drag to pan, ctrl+scroll to zoom")
+	}
+}
+
+// pathOf resolves an element to the path it is, or is on.
+func pathOf(m *Model, el Element) (p Path, ok bool) {
+	if el.Kind != ElementPath && el.Kind != ElementBarrier {
+		return
+	}
+	paths := m.Paths(el.Side)
+	if el.Path < 0 || el.Path >= len(paths) {
+		return
+	}
+	return paths[el.Path], true
 }
 
 // barrierOf resolves an element to its barrier.
@@ -260,23 +359,20 @@ func barrierOf(m *Model, el Element) (b Barrier, ok bool) {
 	if el.Kind != ElementBarrier {
 		return
 	}
-	paths := m.Paths(el.Side)
-	if el.Path < 0 || el.Path >= len(paths) {
-		return
+	p, ok := pathOf(m, el)
+	if !ok || el.Barrier < 0 || el.Barrier >= len(p.Barriers) {
+		return b, false
 	}
-	bs := paths[el.Path].Barriers
-	if el.Barrier < 0 || el.Barrier >= len(bs) {
-		return
-	}
-	return bs[el.Barrier], true
+	return p.Barriers[el.Barrier], true
 }
 
 // ---- hover, tooltip and accessible names
 
 // regionFor is the hit region a node declares (view.RenderOpts.NodeRegion):
 // its accessible name, which is the tooltip's first line, and the tooltip's
-// body. A barrier is named by its name and says its status and evidence, a
-// path its name and barrier count, the top event its name. Every element is
+// body. A barrier is named by its name and says its status, evidence and
+// place, a path its name and each of its barriers with its status, the top
+// event its name and how many paths are open. Every element is
 // a Tab stop; ok is false for a node that maps to no element.
 func regionFor(m *Model, el Element) (r view.NodeRegion, ok bool) {
 	switch el.Kind {
@@ -289,26 +385,47 @@ func regionFor(m *Model, el Element) (r view.NodeRegion, ok bool) {
 		if b.Evidence != "" {
 			r.Tooltip += "\n" + b.Evidence
 		} else if b.Status != StatusUntested {
-			r.Tooltip += "\nno evidence recorded"
+			r.Tooltip += "\nNo evidence recorded"
+		}
+		if p, _ := pathOf(m, el); len(p.Barriers) > 1 {
+			r.Tooltip += "\nBarrier " + strconv.Itoa(el.Barrier+1) + " of " + strconv.Itoa(len(p.Barriers)) + " on " + p.Name
 		}
 	case ElementPath:
-		paths := m.Paths(el.Side)
-		if el.Path < 0 || el.Path >= len(paths) {
+		p, found := pathOf(m, el)
+		if !found {
 			return
 		}
-		p := paths[el.Path]
-		what := "threat"
-		if el.Side == SideMitigation {
-			what = "consequence"
-		}
-		r.Label, r.Tooltip = p.Name, what+" · "+plural(len(p.Barriers), "barrier")+" in series"
+		r.Label, r.Tooltip = p.Name, pathTip(p, el.Side)
 	case ElementTopEvent:
-		r.Label, r.Tooltip = m.TopEvent, "top event"
+		r.Label, r.Tooltip = m.TopEvent, "Top event"
+		if n := m.OpenPaths(); n > 0 {
+			r.Tooltip += "\n" + strconv.Itoa(n) + " of " + plural(len(m.Threats)+len(m.Consequences), "path") + " with no effective barrier"
+		}
 	default:
 		return
 	}
 	r.Focusable, ok = true, true
 	return
+}
+
+// pathTip is a path's tooltip: what it is, whether anything on it holds, and
+// its barriers in the order the path meets them.
+func pathTip(p Path, side SideE) string {
+	what := "Threat"
+	if side == SideMitigation {
+		what = "Consequence"
+	}
+	if len(p.Barriers) == 0 {
+		return what + " · no barrier on its path"
+	}
+	tip := what + " · " + plural(len(p.Barriers), "barrier") + " in series"
+	if p.Open() {
+		tip += ", none effective"
+	}
+	for i, b := range p.Barriers {
+		tip += "\n" + strconv.Itoa(i+1) + ". " + b.Name + ": " + strings.ToLower(b.Status.Label())
+	}
+	return tip
 }
 
 // ---- small helpers

@@ -613,6 +613,7 @@ One row is one risk.
 | `inherent_p_hi` | number or decimal |  | the greatest likelihood before controls |
 | `inherent_impact_lo` | number or decimal |  | the least impact before controls |
 | `inherent_impact_hi` | number or decimal |  | the greatest impact before controls |
+| `appetite` | number or decimal |  | the loss a year the risk may carry; one expected to lose more is marked |
 
 ```sql
 SELECT ref AS id, title AS name, p_low AS p_lo, p_high AS p_hi, loss_low AS impact_lo, loss_high AS impact_hi FROM t

@@ -318,3 +318,77 @@ func TestRenderHeadless(t *testing.T) {
 		t.Error("a nil Ids must draw nothing")
 	}
 }
+
+// The value's zone is said in words, and a value the needle cannot point at is
+// said to be off the scale.
+func TestStatusText(t *testing.T) {
+	d := (Input{Min: 0, Max: 100, Zones: TrafficLight(0, 100), Suffix: "%"}).resolve()
+	for v, want := range map[float64]string{10: "ok", 50: "warn", 78: "critical", -1: "below scale", 140: "above scale"} {
+		if got := d.statusText(v, d.zones); got != want {
+			t.Errorf("statusText(%v) = %q, want %q", v, got, want)
+		}
+	}
+	if got := d.statusText(math.NaN(), d.zones); got != "no reading" {
+		t.Errorf("statusText(NaN) = %q", got)
+	}
+	if got := d.statusText(50, nil); got != "" {
+		t.Errorf("a plain dial has no status on the scale, got %q", got)
+	}
+	if got := (Input{Min: 5, Max: 5}).resolve().statusText(7, nil); got != "" {
+		t.Errorf("a degenerate range has no outside, got %q", got)
+	}
+}
+
+func TestTip(t *testing.T) {
+	d := (Input{Min: 0, Max: 90, Zones: TrafficLight(0, 90), Suffix: "%"}).resolve()
+	if got, want := d.tip(78, "critical", d.zones), "78% · critical\nScale 0–90%\nok: 0–30%\nwarn: 30–60%\ncritical: 60–90%"; got != want {
+		t.Errorf("tip = %q, want %q", got, want)
+	}
+	if got, want := d.tip(math.NaN(), "no reading", nil), "– · no reading\nScale 0–90%"; got != want {
+		t.Errorf("tip = %q, want %q", got, want)
+	}
+}
+
+func TestDefaultFormatSeparatesThousands(t *testing.T) {
+	for v, want := range map[float64]string{8500: "8,500", 1250.55: "1,250.5", 999.5: "999.5", -12000: "-12,000"} {
+		if got := defaultFormat(v); got != want {
+			t.Errorf("defaultFormat(%v) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+// A tick label's box clears the tick whichever way the tick points.
+func TestTickLabelClearsItsTick(t *testing.T) {
+	const clearR, font float32 = 50, 11
+	const text = "10,000"
+	w := textmetrics.Width(text, textmetrics.Proportional(font))
+	for _, a := range []float32{225, 180, 157.5, 90, 45, 0, -45} {
+		r := tickLabelR(clearR, a, text, font)
+		x, y := polar(0, 0, r, a)
+		// The tick's inner end lies at clearR; the box must not reach it.
+		tx, ty := polar(0, 0, clearR+0.5, a)
+		if math.Abs(float64(tx-x)) < float64(w/2) && math.Abs(float64(ty-y)) < float64(font/2) {
+			t.Errorf("angle %v: the label at (%v,%v) covers the tick's end (%v,%v)", a, x, y, tx, ty)
+		}
+	}
+}
+
+// The needle gives way to the digits only where it runs through them.
+func TestNeedleCrossesReadout(t *testing.T) {
+	const r, tip, font float32 = 64, 46, 22
+	for _, tc := range []struct {
+		angle float32
+		text  string
+		want  bool
+	}{
+		{90, "12,500", false}, // straight up
+		{0, "12,500", false},  // level, above the digits
+		{-45, "12,500", true}, // the scale's end, down and right
+		{225, "12,500", true}, // its start
+		{-45, "8", false},     // past a short readout
+	} {
+		if got := needleCrossesReadout(tc.angle, r, tip, tc.text, font); got != tc.want {
+			t.Errorf("angle %v, %q: got %v", tc.angle, tc.text, got)
+		}
+	}
+}

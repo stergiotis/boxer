@@ -579,6 +579,7 @@ var riskMatrixFormat = paneFormat{
 			{Name: riskInhPrefix + riskPHiCol, Kind: formatDecimal, Doc: "the greatest likelihood before controls"},
 			{Name: riskInhPrefix + riskImpactLoCol, Kind: formatDecimal, Doc: "the least impact before controls"},
 			{Name: riskInhPrefix + riskImpactHiCol, Kind: formatDecimal, Doc: "the greatest impact before controls"},
+			{Name: riskAppetiteCol, Kind: formatDecimal, Doc: "the loss a year the risk may carry; one expected to lose more is marked"},
 		},
 		Hint: "SELECT ref AS id, title AS name, p_low AS p_lo, p_high AS p_hi, loss_low AS impact_lo, loss_high AS impact_hi FROM t",
 		Example: `SELECT * FROM values(

@@ -1019,12 +1019,15 @@ Barriers are ordered by `step` and paths by the order rows first name them. A
 path with fewer barriers than the longest on its side keeps them next to the
 top event, so each column of barriers is the same distance from it. A status is
 drawn as a colour, an icon and a label together, and the legend above the
-diagram repeats the four. The pane refuses a `barrier` column without `step`
+diagram repeats the four. A threat or consequence whose path has no barrier
+tested effective says **No effective barrier**, and the status line counts
+them; a degraded barrier does not count as effective. The pane refuses a `barrier` column without `step`
 or `status`, two different top events, an unknown `side` or `status` word, and
 two barriers at one step of one path, naming the row. It reads at most 400
-rows. Drag pans, ctrl+scroll zooms. Clicking a barrier writes `selection` for
+rows. Drag pans, ctrl+scroll zooms, and **Fit**, shown once either has moved the
+diagram, returns to all of it. Clicking a barrier writes `selection` for
 its row, and clicking a threat or consequence writes it for the first row that
-names it. The **Snippets** library has the worked example, "Bow-tie".
+names it; the selected row's box is tinted and its path is traced. The **Snippets** library has the worked example, "Bow-tie".
 
 ### Risk matrix
 
@@ -1035,6 +1038,13 @@ is optional. `inherent_p_lo`, `inherent_p_hi`, `inherent_impact_lo` and
 `inherent_impact_hi`, all four or none, add the rating before controls; a NULL
 one means that risk has none. Every value must be positive — the axes are
 logarithmic — and a row that is not is skipped and counted in the status line.
+
+`appetite`, optional, is the loss a year each risk may carry, in the impact's
+unit; NULL or zero means none is stated. A risk expected to lose more — the
+geometric midpoint of its likelihood times that of its impact — is outside
+appetite: its dot is a diamond, and the status line and the key count it. When
+every stated appetite is the same amount, the continuous reading draws it as a
+line, and the risks outside it lie above.
 
 **Banded** places each risk by the geometric midpoints of its ranges in a 5×5
 of numeric bands (1%, 3%, 10% and 30% a year; steps of five around the
@@ -1048,13 +1058,15 @@ figures; clicking a risk writes `selection`. The pane reads at most 500 rows.
 Each dot carries its `id`. Risks rated alike share a spot; their ids are then
 placed around it, or a short way off on a dotted line, instead of over each
 other. An id with no room near its dot is left to the key at the right and to
-the dot's tooltip.
+the dot's tooltip. The key lists the risks outside appetite first, then by
+expected loss a year, as many as fit; pointing at a row rings its dot, and
+clicking it selects the risk. A narrow pane has no key.
 
 An amount's unit is what its column declares, through a gloss on the alias or
 the `gloss(…)` macro: `gloss/money` or any quantity gloss with a `unit`, such as
 `gloss/duration;unit=h`. The labels, the tooltips and the axis then use it; with
 no gloss the amounts are plain numbers, since nothing in the data says they are
-euros. `impact_lo`, `impact_hi` and the two inherent impact columns must agree:
+euros. `impact_lo`, `impact_hi`, the two inherent impact columns and `appetite` must agree:
 the pane refuses a result where they name different units, or where only some
 name one, and names the columns. A `-- play: gloss` rule or a rule set shows in
 Table but does not reach this pane, whose contract already gives each column an
@@ -1085,8 +1097,11 @@ line says so.
 Each row draws the tolerance as a line with the region past it shaded, and a
 point per scenario on a logarithmic time axis labelled in seconds, minutes, hours
 or days as each tick reads best; its label counts the scenarios
-that breach. Hovering a point shows the estimate against the tolerance;
-clicking one writes `selection` for its row. The **Snippets** library has the
+that breach and says how far the worst one is past the tolerance or short of
+it. A service with no estimate says so. Hovering a point shows the estimate
+against the tolerance, hovering a service's name its worst scenario, and
+hovering a scenario in the legend dims the others' points;
+clicking a point writes `selection` for its row. The **Snippets** library has the
 worked example, "Impact tolerance".
 
 ### Network

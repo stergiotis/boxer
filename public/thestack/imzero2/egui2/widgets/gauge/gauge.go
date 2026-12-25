@@ -17,8 +17,12 @@
 // Every color, type size, and stroke width comes from the IDS design system
 // (styletokens) — nothing is hardcoded. Zones are semantic styletokens.Tone
 // values, each carrying a Label so color is never the sole encoding channel
-// (ADR-0031 §SD5); the needle itself is a neutral monochrome silhouette,
-// encoding the value by its angle alone. The widget is read-only — Render
+// (ADR-0031 §SD5): the label of the zone the value is in stands under the
+// readout, or, for a value off the scale, on which side it is; the needle
+// itself is a neutral monochrome silhouette, encoding the value by its angle
+// alone. A NaN reading draws no needle. The dial is one hit region (ADR-0149),
+// named by Input.Label, whose tooltip has the value, the scale's ends and every
+// zone's bounds. The widget is read-only — Render
 // takes the value by copy and mutates none of its inputs. The one piece of
 // state that outlives a frame is the readout auto-fit measurement (fit.go),
 // which the host keeps in a [State] so the center value shrinks to fit the
@@ -32,14 +36,18 @@
 package gauge
 
 import (
+	"math"
+
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // FormatFunc converts the gauge value into the center readout string (before
 // the optional Suffix is appended). The default ([defaultFormat]) prints an
-// integer when the value is integral and one decimal otherwise. Override via
+// integer when the value is integral and one decimal otherwise, its thousands
+// separated. It is not called for a NaN. Override via
 // [Input.Format] for units or domain-specific precision.
 type FormatFunc func(v float64) string
 
@@ -79,7 +87,8 @@ const (
 
 // Zone is a colored qualitative band over a sub-range of the scale. Tone is an
 // IDS semantic role (resolved to a color at paint time); Label is the
-// redundant text encoding surfaced for accessibility (ADR-0031 §SD5).
+// redundant text encoding (ADR-0031 §SD5): drawn under the readout while the
+// value is in the zone, and listed with the bounds in the dial's tooltip.
 type Zone struct {
 	From, To float64
 	Tone     styletokens.Tone
@@ -96,7 +105,8 @@ type Input struct {
 	ScopeKey string
 
 	// Value is the scalar the needle points at; the readout shows it as is,
-	// the needle clamps to the sweep.
+	// the needle clamps to the sweep, and the dial says that it did. NaN is no
+	// reading: no needle, and a dash for the value.
 	Value float64
 	// Min and Max bound the scale. Both zero takes 0..100; a degenerate range
 	// (Max <= Min) parks the needle at the start.
@@ -136,6 +146,10 @@ type Input struct {
 	// encoding of the value; keep it shown for accessibility-critical
 	// surfaces (ADR-0031 §SD5).
 	HideValue bool
+	// HideStatus drops the line under the readout that names the value's zone,
+	// or that the value is off the scale, for a host that prints it itself.
+	// The dial's tooltip keeps it.
+	HideStatus bool
 
 	// State is the host-owned readout-fit memo, one per dial the host draws.
 	// Optional: without it the readout's width is estimated every frame
@@ -178,6 +192,7 @@ type dial struct {
 	formatFunc FormatFunc
 	suffix     string
 	showValue  bool
+	showStatus bool
 
 	density styletokens.DensityE
 }
@@ -201,6 +216,7 @@ func (in Input) resolve() (d dial) {
 		formatFunc: in.Format,
 		suffix:     in.Suffix,
 		showValue:  !in.HideValue,
+		showStatus: !in.HideStatus,
 		density:    styletokens.ActiveDensity(),
 	}
 	if d.min == 0 && d.max == 0 {
@@ -270,11 +286,12 @@ func (inst dial) render(in Input) (res Result) {
 		inst.paintTicks(cx, cy, zoneR-bandT/2, r)
 	}
 	inst.paintNeedleHub(cx, cy, r, bandT, in.Value)
+	status := inst.statusText(in.Value, zones)
 	var fit *fitState
 	if in.State != nil {
 		fit = &in.State.fit
 	}
-	inst.paintValue(cx, cy, r, bandT, in.Value, fit, in.Ids.ProbeSeq("readout"))
+	inst.paintValue(cx, cy, r, bandT, in.Value, status, fit, in.Ids.ProbeSeq("readout"))
 	// Metric label below the dial, anchored to the canvas bottom so it never
 	// overlaps the readout or the arc ends (even at the small size preset).
 	if inst.label != "" {
@@ -283,8 +300,16 @@ func (inst dial) render(in Input) (res Result) {
 			color.Hex(styletokens.NeutralTextSecondary.AsHex())).Send()
 	}
 
-	// Drain into the canvas, whose id is relative under the dial's scope.
-	c.PaintCanvas(in.Ids.PrepareStr("canvas"), d, d).Send()
+	name := inst.label
+	if name == "" {
+		name = "Gauge"
+	}
+	c.PaintHitRect(in.Ids.PrepareStr("dial"), 0, 0, d, d).
+		Label(name).Tooltip(inst.tip(in.Value, status, zones)).Send()
+
+	// Drain into the canvas, whose id is relative under the dial's scope. It
+	// senses hover, which the region above needs.
+	c.PaintCanvas(in.Ids.PrepareStr("canvas"), d, d).Sense(true, false, false).Send()
 	res.Diameter = d
 	return
 }
@@ -327,7 +352,6 @@ func (inst dial) paintTicks(cx, cy, innerR, r float32) {
 		x1, y1 := polar(cx, cy, innerR-r*minorTickLenFrac, a)
 		c.PaintLine(x0, y0, x1, y1, minorCol, styletokens.StrokeHair).Send()
 	}
-	labelR := innerR - r*majorTickLenFrac - r*tickLabelGapFrac
 	for i, mv := range majors {
 		a := valueToAngle(mv, inst.min, inst.max, inst.startDeg, inst.endDeg)
 		x0, y0 := polar(cx, cy, innerR, a)
@@ -340,8 +364,9 @@ func (inst dial) paintTicks(cx, cy, innerR, r float32) {
 		if inst.showValue && (i == 0 || i == len(majors)-1) {
 			continue
 		}
-		lx, ly := polar(cx, cy, labelR, a)
-		c.PaintText(lx, ly, anchorCenter, anchorCenter, inst.formatFunc(mv), labelFont, labelCol).Send()
+		text := inst.formatFunc(mv)
+		lx, ly := polar(cx, cy, tickLabelR(innerR-r*majorTickLenFrac-r*tickLabelGapFrac, a, text, labelFont), a)
+		c.PaintText(lx, ly, anchorCenter, anchorCenter, text, labelFont, labelCol).Send()
 	}
 }
 
@@ -349,11 +374,21 @@ func (inst dial) paintTicks(cx, cy, innerR, r float32) {
 // the hub cap on top of its base. The needle is a neutral monochrome silhouette
 // (PaintPolygonFilled in NeutralTextPrimary): the value is encoded by angle and
 // shape, never by color — the colored zone bands carry the qualitative reading.
+// Near the ends of the scale it runs under the readout, and is drawn lighter
+// there: at full ink it strikes through the digits.
 func (inst dial) paintNeedleHub(cx, cy, r, bandT float32, value float64) {
-	a := valueToAngle(value, inst.min, inst.max, inst.startDeg, inst.endDeg)
-	tipR := r - bandT - r*needleGapFrac
-	xs, ys := needlePolygon(cx, cy, a, tipR, r*needleShoulderFrac, r*needleTailFrac, r*needleHalfWidthFrac)
-	c.PaintPolygonFilled(xs, ys, color.Hex(styletokens.NeutralTextPrimary.AsHex())).Send()
+	// A needle parked at the start would read as the scale's least value.
+	if !math.IsNaN(value) {
+		baseFont, _ := inst.fonts()
+		a := valueToAngle(value, inst.min, inst.max, inst.startDeg, inst.endDeg)
+		tipR := r - bandT - r*needleGapFrac
+		xs, ys := needlePolygon(cx, cy, a, tipR, r*needleShoulderFrac, r*needleTailFrac, r*needleHalfWidthFrac)
+		ink := styletokens.NeutralTextPrimary.AsHex()
+		if inst.showValue && needleCrossesReadout(a, r, tipR, inst.formatValue(value), baseFont) {
+			ink = ink&^0xff | needleUnderTextAlpha
+		}
+		c.PaintPolygonFilled(xs, ys, color.Hex(ink)).Send()
+	}
 
 	hubR := r * hubRFrac
 	c.PaintCircleFilled(cx, cy, hubR, color.Hex(styletokens.NeutralBgSurface.AsHex())).Send()
@@ -366,14 +401,23 @@ func (inst dial) paintNeedleHub(cx, cy, r, bandT float32, value float64) {
 // size would otherwise overrun the arc and collide with the interior tick
 // labels. The metric label is drawn separately at the canvas bottom (see
 // render) so it cannot overlap the readout or arc ends on small dials.
-func (inst dial) paintValue(cx, cy, r, bandT float32, value float64, fit *fitState, measureId uint64) {
-	if !inst.showValue {
-		return
-	}
-	baseFont, _ := inst.fonts()
-	text := inst.formatValue(value)
+//
+// status is the line under the readout, in neutral ink: the zone's tone is a
+// fill, not an ink that holds the contrast of small text, and the band is
+// there to carry it.
+func (inst dial) paintValue(cx, cy, r, bandT float32, value float64, status string, fit *fitState, measureId uint64) {
+	baseFont, labelFont := inst.fonts()
 	yOff := r * readoutYFrac
-	font := fitReadoutFont(fit, measureId, text, baseFont, readoutAvailWidth(r-bandT, yOff))
-	c.PaintText(cx, cy+yOff, anchorCenter, anchorCenter, text, font,
-		color.Hex(styletokens.NeutralTextExtreme.AsHex())).Send()
+	if inst.showValue {
+		text := inst.formatValue(value)
+		font := fitReadoutFont(fit, measureId, text, baseFont, readoutAvailWidth(r-bandT, yOff))
+		c.PaintText(cx, cy+yOff, anchorCenter, anchorCenter, text, font,
+			color.Hex(styletokens.NeutralTextExtreme.AsHex())).Send()
+	}
+	if inst.showStatus && status != "" {
+		y := yOff + baseFont/2 + labelFont*statusGapFrac
+		text := textmetrics.Elide(status, readoutAvailWidth(r-bandT, y), textmetrics.Proportional(labelFont))
+		c.PaintText(cx, cy+y, anchorCenter, anchorCenter, text, labelFont,
+			color.Hex(styletokens.NeutralTextPrimary.AsHex())).Send()
+	}
 }

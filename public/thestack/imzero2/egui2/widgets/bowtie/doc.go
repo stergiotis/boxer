@@ -12,19 +12,30 @@
 // edges. A path with fewer barriers than its side's longest keeps them next
 // to the top event, so a column of barriers is the same distance from the top
 // event on every path. layeredgraph/view paints the result; a barrier is a
-// row node whose title is its name and whose one row is its status.
+// row node whose title is its status and whose rows are its name, wrapped.
 //
 // A barrier's status (StatusE) is drawn as a colour, an icon and a label
-// together, never colour alone: the status row is filled with the status's
+// together, never colour alone: the title band is filled with the status's
 // semantic tone (styletokens.Tone), carries its Phosphor icon and its label,
 // and the legend above the drawing repeats the four as badges. Nodes are
 // otherwise neutral; the top event is inverted.
+//
+// A path with no barrier tested effective (Path.Open) is what a bow-tie is
+// read for, so its threat or consequence says "No effective barrier" and takes
+// the error tone's soft fill. A degraded barrier does not close a path: the
+// four statuses give no measure of how far it still works.
+//
+// Options.Selected is the element the host has selected. Its box is tinted and
+// the path it lies on is traced from end to end. Drag pans and ctrl+scroll
+// zooms; once either has moved the drawing, a Fit button in the legend row
+// takes it back.
 //
 // Every node is a hit region (ADR-0149's hit regions, through layeredgraph
 // view's RenderOpts.NodeRegion): named for its barrier, path or top event,
 // so an accessibility client and a scene find it by name; a Tab stop; and a
 // tooltip at the pointer — or beside the node while it is focused — with a
-// barrier's status and evidence, a path's barrier count. Enter or Space on a
+// barrier's status, evidence and place on its path, a path's barriers with
+// their statuses. Enter or Space on a
 // focused node is reported as a click on it.
 //
 // The model is the host's: Model directly, or BuildModel over Row values —

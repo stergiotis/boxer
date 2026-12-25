@@ -1,6 +1,7 @@
 package riskmatrix
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -187,18 +188,134 @@ func TestHoverAndClickOnADot(t *testing.T) {
 // Every dot and every cell carries the name a reader and a scene find it by.
 func TestRegionsAreNamed(t *testing.T) {
 	f := newFrame(Input{Model: register(), State: &State{}}, DefaultBands())
-	var dots []string
+	var dots, keys []string
 	cells := 0
 	for _, mk := range f.marks {
 		assert.NotEmpty(t, mk.label)
-		if mk.risk >= 0 {
+		if mk.key {
+			keys = append(keys, mk.label)
+		} else if mk.risk >= 0 {
 			dots = append(dots, mk.label)
 		} else {
 			cells++
 		}
 	}
 	assert.Equal(t, []string{"R1 · Ransomware", "R2", "R3 · Warehouse fire"}, dots)
+	assert.Equal(t, []string{"Key: R1 · Ransomware", "Key: R3 · Warehouse fire", "Key: R2"}, keys,
+		"the key lists the largest expected loss first")
 	assert.Equal(t, 25, cells)
+}
+
+// appetites is register with an appetite each: R1 (about 208k a year) and R3
+// (about 40k) are over theirs, R2 (about 31k) is not.
+func appetites() *Model {
+	m := register()
+	m.Appetite = []float64{100e3, 100e3, 20e3}
+	return m
+}
+
+func TestOutsideAppetite(t *testing.T) {
+	m := appetites()
+	require.NoError(t, m.Validate())
+	assert.InDelta(t, 207.8e3, m.ExpectedLoss(0), 100)
+	assert.True(t, m.OutsideAppetite(0))
+	assert.False(t, m.OutsideAppetite(1))
+	assert.True(t, m.OutsideAppetite(2))
+	outside, of := m.AppetiteCount()
+	assert.Equal(t, [2]int{2, 3}, [2]int{outside, of})
+	assert.Equal(t, []int{0, 2, 1}, m.keyOrder(), "outside appetite first, the largest loss first")
+	_, ok := m.commonAppetite()
+	assert.False(t, ok, "different appetites are no one line")
+
+	m.Appetite = []float64{100e3, math.NaN(), 100e3}
+	a, ok := m.commonAppetite()
+	assert.True(t, ok, "a risk that states none does not disagree")
+	assert.EqualValues(t, 100e3, a)
+	assert.False(t, m.OutsideAppetite(1), "no appetite stated, nothing to be outside of")
+	outside, of = m.AppetiteCount()
+	assert.Equal(t, [2]int{1, 2}, [2]int{outside, of})
+
+	m.Appetite = m.Appetite[:2]
+	assert.ErrorContains(t, m.Validate(), "Appetite")
+	assert.Equal(t, []int{0, 2, 1}, register().keyOrder(), "with no appetite the losses alone decide")
+}
+
+// The tooltip says what the matrix is about: the loss a risk's ranges come to,
+// and that loss against its appetite.
+func TestRiskTip(t *testing.T) {
+	f := labelFrame(t, Input{Model: appetites(), State: &State{}, FormatImpact: formatEuro})
+	assert.Equal(t, "Likelihood 3%–15% / yr, 1 in 6.7–33 yr\nImpact €800k–€12m\n"+
+		"Expected loss about €210k / yr\nAppetite €100k / yr · outside\nInherent 10%–35% / yr, €1.5m–€25m", f.riskTip(0))
+	assert.Contains(t, f.riskTip(1), "Appetite €100k / yr · within")
+	f = labelFrame(t, Input{Model: register(), State: &State{}})
+	assert.NotContains(t, f.riskTip(0), "Appetite")
+	assert.Empty(t, periodRangeText(0.5, 3), "more than once a year has no period")
+	assert.Equal(t, "1 in 20 yr", periodRangeText(0.05, 0.05))
+}
+
+func TestCellRisksText(t *testing.T) {
+	assert.Equal(t, "No risk here", cellRisksText(nil))
+	assert.Equal(t, "1 risk: R1", cellRisksText([]string{"R1"}))
+	assert.Equal(t, "8 risks: a, b, c, d, e, f and 2 more", cellRisksText([]string{"a", "b", "c", "d", "e", "f", "g", "h"}))
+}
+
+// Long ids keep their distinguishing end in the key, and what has no room is
+// said to be the smaller part.
+func TestKeyOfALongRegister(t *testing.T) {
+	m := &Model{}
+	for i := range 45 {
+		m.Ids = append(m.Ids, fmt.Sprintf("RISK-2026-%03d", i))
+		m.Names = append(m.Names, "Key supplier becomes insolvent during the peak season")
+		m.PLo, m.PHi = append(m.PLo, 0.03), append(m.PHi, 0.15)
+		m.ImpactLo, m.ImpactHi = append(m.ImpactLo, 1e3*float64(i+1)), append(m.ImpactHi, 1e4*float64(i+1))
+	}
+	f := labelFrame(t, Input{Model: m, State: &State{}, Width: 980, Height: 380})
+	require.NotEmpty(t, f.keyRows)
+	assert.Equal(t, 44, f.keyRows[0], "the largest loss leads")
+	assert.Equal(t, 45, len(f.keyRows)+f.keyMore)
+	assert.Equal(t, m.Ids[44], monoElide(m.Ids[44], f.keyIdW), "the id is whole")
+	assert.LessOrEqual(t, f.keyW, float32(980*0.34)+0.01)
+	assert.Equal(t, "+37 more, smaller losses", keyMoreText(37, 0, 0))
+	assert.Equal(t, "+37 more, 5 outside appetite", keyMoreText(37, 5, 45))
+	assert.Equal(t, "+37 more, none outside appetite", keyMoreText(37, 0, 45))
+}
+
+// The appetite's line is named inside the plot wherever it runs.
+func TestAppetiteLabelStaysInThePlot(t *testing.T) {
+	f := labelFrame(t, Input{Model: register(), State: &State{Mode: ModeContinuous}, Width: 900, Height: 400})
+	for a := 1.0; a < 1e10; a *= 10 {
+		x, y, ok := f.appetiteLabelAt(a)
+		crosses := a > f.xMin*f.yMin*(1+1e-6) && a < f.xMax*f.yMax*(1-1e-6)
+		assert.Equal(t, crosses, ok, "%g", a)
+		if ok {
+			assert.True(t, x >= f.ml && x <= f.ml+f.pw && y >= f.mt && y <= f.mt+f.ph, "%g at (%v,%v)", a, x, y)
+		}
+	}
+
+	// A dot where the label would stand moves it down the line.
+	x, y, _ := f.appetiteLabelAt(1e5)
+	f.res[0] = [2]float32{x + 20, y + 5}
+	x2, y2, ok := f.appetiteLabelAt(1e5)
+	assert.True(t, ok)
+	assert.Greater(t, y2, y)
+	assert.True(t, f.clearOfDots(x2, y2, x2+40, y2+10))
+}
+
+// Pointing at a row of the key is pointing at its dot.
+func TestKeyRowIsItsDot(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	ids := c.NewWidgetIdStack()
+	var row widgethandle.WidgetHandle
+	for range c.IdScope(ids.PrepareStr("k")) {
+		for range c.IdScope(ids.PrepareStr("key")) {
+			row = widgethandle.Make(ids.PrepareSeq(2).Derive())
+		}
+	}
+	c.CurrentApplicationState.StateManager.ScriptResponse(row, c.HoveredResponseFlags|c.PrimaryClickedResponseFlags)
+	res := Render(Input{Ids: ids, ScopeKey: "k", Model: appetites(), State: &State{}})
+	require.NoError(t, res.Err)
+	assert.Equal(t, 2, res.Hovered)
+	assert.Equal(t, 2, res.Clicked)
 }
 
 // TestLabelSitsOppositeTheArrow: the label continues the arrow's direction
@@ -215,7 +332,7 @@ func TestLabelSitsOppositeTheArrow(t *testing.T) {
 		{[2]float32{100, 40}, anchorMiddle, anchorTop},   // moved straight down: label below
 	}
 	for _, tc := range cases {
-		x, y, ah, av := labelAwayFromArrow(tc.inh, res)
+		x, y, ah, av := labelAwayFromArrow(tc.inh, res, dotR)
 		if ah != tc.ah || av != tc.av {
 			t.Errorf("inherent %v: anchors (%d,%d), want (%d,%d)", tc.inh, ah, av, tc.ah, tc.av)
 		}
@@ -334,4 +451,18 @@ func TestIsoLabelsStayInThePlot(t *testing.T) {
 		}
 		assert.NotZero(t, drawn, name)
 	}
+}
+
+// On a narrow canvas the likelihood labels keep their whole text, and the
+// impact axis names its boundaries where the ranges have no room.
+func TestNarrowAxisLabels(t *testing.T) {
+	f := labelFrame(t, Input{Model: appetites(), State: &State{}, Width: 496, Height: 320, FormatImpact: formatEuro})
+	assert.False(t, f.key)
+	for _, l := range f.bands.likelihoodLabels() {
+		assert.Equal(t, l, monoElide(l, f.ml-axisLabelGap-4))
+	}
+	assert.False(t, f.impactLabelsFit(f.bands.impactLabels(formatEuro)))
+	wide := labelFrame(t, Input{Model: appetites(), State: &State{}, Width: 980, Height: 380, FormatImpact: formatEuro})
+	assert.True(t, wide.impactLabelsFit(wide.bands.impactLabels(formatEuro)))
+	assert.Len(t, wide.keyRows, 3)
 }

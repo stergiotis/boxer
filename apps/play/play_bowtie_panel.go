@@ -177,10 +177,33 @@ func (inst *BowtieDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 		return
 	}
 	c.Label(inst.statusLine()).Send()
+	inst.diagram.Opts.Selected = bowtieElementOf(&inst.model, k.selRow)
 	ev := inst.diagram.RenderFill(&inst.model, 900, 460)
 	if row := bowtieRowOf(&inst.model, ev.Clicked); row >= 0 && row != k.selRow {
 		emit.Emit(signalSelection, row)
 	}
+}
+
+// bowtieElementOf is the element folded from a result row, the inverse of
+// bowtieRowOf: the row's barrier, else the path it is the first row of. The
+// zero Element is none.
+func bowtieElementOf(m *bowtie.Model, row int64) (el bowtie.Element) {
+	if row < 0 {
+		return
+	}
+	for _, side := range [...]bowtie.SideE{bowtie.SidePrevention, bowtie.SideMitigation} {
+		for pi, p := range m.Paths(side) {
+			for bi, b := range p.Barriers {
+				if int64(b.Source) == row {
+					return bowtie.Element{Kind: bowtie.ElementBarrier, Side: side, Path: pi, Barrier: bi}
+				}
+			}
+			if int64(p.Source) == row {
+				el = bowtie.Element{Kind: bowtie.ElementPath, Side: side, Path: pi, Barrier: -1}
+			}
+		}
+	}
+	return
 }
 
 // bowtieRowOf is the result row an element was folded from, -1 for none.
@@ -286,6 +309,9 @@ func (inst *BowtieDriver) statusLine() string {
 		if n := counts[s]; n > 0 {
 			fmt.Fprintf(&b, " · %d %s", n, s.Token())
 		}
+	}
+	if n := m.OpenPaths(); n > 0 {
+		fmt.Fprintf(&b, " · %d %s with no effective barrier", n, plural(n, "path", "paths"))
 	}
 	if inst.truncated > 0 {
 		fmt.Fprintf(&b, " · %s more rows not shown (the pane reads at most %d)", humanize.Comma(inst.truncated), bowtieMaxRows)

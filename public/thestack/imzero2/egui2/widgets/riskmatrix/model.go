@@ -1,7 +1,9 @@
 package riskmatrix
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -30,6 +32,12 @@ type Model struct {
 	// one entry per risk, NaN for a risk that has none.
 	InherentPLo, InherentPHi           []float64
 	InherentImpactLo, InherentImpactHi []float64
+
+	// Appetite is the expected annual loss each risk may carry, in the
+	// impact's unit; NaN for a risk with none stated, nil for a register that
+	// states none. A risk whose ExpectedLoss is above it is outside appetite:
+	// drawn as a diamond, counted, and first in the key.
+	Appetite []float64
 }
 
 // Len is the number of risks.
@@ -64,6 +72,89 @@ func (inst *Model) inherent(i int) (p, imp [2]float64, ok bool) {
 	return
 }
 
+// ExpectedLoss is risk i's residual expected annual loss at the midpoints of
+// its two ranges, where the matrix draws it: likelihood times impact.
+func (inst *Model) ExpectedLoss(i int) float64 {
+	return gmean(inst.PLo[i], inst.PHi[i]) * gmean(inst.ImpactLo[i], inst.ImpactHi[i])
+}
+
+// appetite is risk i's appetite; ok is false when none is stated.
+func (inst *Model) appetite(i int) (a float64, ok bool) {
+	if i >= len(inst.Appetite) || !positive(inst.Appetite[i]) {
+		return
+	}
+	return inst.Appetite[i], true
+}
+
+// OutsideAppetite reports whether risk i states an appetite and its expected
+// loss is above it.
+func (inst *Model) OutsideAppetite(i int) bool {
+	a, ok := inst.appetite(i)
+	return ok && inst.ExpectedLoss(i) > a
+}
+
+// AppetiteCount is how many risks are outside their appetite, out of how many
+// state one.
+func (inst *Model) AppetiteCount() (outside, of int) {
+	if inst == nil {
+		return
+	}
+	for i := range inst.Appetite {
+		if _, ok := inst.appetite(i); !ok {
+			continue
+		}
+		of++
+		if inst.OutsideAppetite(i) {
+			outside++
+		}
+	}
+	return
+}
+
+// commonAppetite is the one appetite every risk that states one shares, which
+// the continuous reading can draw as a line; ok is false when they differ.
+func (inst *Model) commonAppetite() (a float64, ok bool) {
+	for i := range inst.Appetite {
+		v, has := inst.appetite(i)
+		switch {
+		case !has:
+		case !ok:
+			a, ok = v, true
+		case v != a:
+			return 0, false
+		}
+	}
+	return
+}
+
+// keyOrder lists the risks as the key does: those outside appetite first, and
+// the largest expected loss first within each group.
+func (inst *Model) keyOrder() (order []int) {
+	type ranked struct {
+		i       int
+		outside bool
+		loss    float64
+	}
+	rs := make([]ranked, inst.Len())
+	for i := range rs {
+		rs[i] = ranked{i: i, outside: inst.OutsideAppetite(i), loss: inst.ExpectedLoss(i)}
+	}
+	slices.SortStableFunc(rs, func(a, b ranked) int {
+		if a.outside != b.outside {
+			if a.outside {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(b.loss, a.loss)
+	})
+	order = make([]int, len(rs))
+	for k, r := range rs {
+		order[k] = r.i
+	}
+	return
+}
+
 // Validate checks the slices agree in length and every residual value is
 // positive and finite. It returns the first problem.
 func (inst *Model) Validate() (err error) {
@@ -78,6 +169,9 @@ func (inst *Model) Validate() (err error) {
 	}
 	if inst.Names != nil && len(inst.Names) != n {
 		return eh.Errorf("riskmatrix: Names has %d entries for %d risks", len(inst.Names), n) //boxer:lint disable=CS013 reason="Render draws this message verbatim as the widget's error label; a field the person cannot see would drop the value"
+	}
+	if inst.Appetite != nil && len(inst.Appetite) != n {
+		return eh.Errorf("riskmatrix: Appetite has %d entries for %d risks", len(inst.Appetite), n) //boxer:lint disable=CS013 reason="Render draws this message verbatim as the widget's error label; a field the person cannot see would drop the value"
 	}
 	inh := [][]float64{inst.InherentPLo, inst.InherentPHi, inst.InherentImpactLo, inst.InherentImpactHi}
 	for _, s := range inh {
@@ -387,6 +481,23 @@ func roundSigN(v float64, n int) float64 {
 	}
 	m := math.Pow(10, e)
 	return math.Round(v/m) * m
+}
+
+// lossText is an expected loss for the key and the tooltips, to two figures:
+// it is a product of two midpoints, and a third would claim more than that.
+func lossText(v float64, format func(float64) string) string { return format(roundSig2(v)) }
+
+// periodRangeText is a likelihood range as the axis reads it, "1 in 7–33 yr";
+// empty when the range reaches past once a year, where there is no period.
+func periodRangeText(lo, hi float64) string {
+	if hi > 1 {
+		return ""
+	}
+	a, b := num(roundSig2(1/hi)), num(roundSig2(1/lo))
+	if a == b {
+		return "1 in " + a + " yr"
+	}
+	return "1 in " + a + "–" + b + " yr"
 }
 
 // pctText is a likelihood for a tooltip: "3%", "0.2%".
