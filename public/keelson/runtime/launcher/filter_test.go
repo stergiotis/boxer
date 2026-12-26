@@ -453,7 +453,7 @@ func TestKindFilter_DerivesFromToggleState(t *testing.T) {
 }
 
 func TestHiddenKindCount_FollowsToggles(t *testing.T) {
-	// The closed fold's title is the only sign the list is narrowed by kind,
+	// The closed fold's title is what names the axis that narrows the list,
 	// so the count it shows has to track the toggles.
 	inst := &Inst{}
 	inst.ensureKindShown()
@@ -464,7 +464,7 @@ func TestHiddenKindCount_FollowsToggles(t *testing.T) {
 }
 
 func TestFiltersTitle_NamesWhatIsNarrowed(t *testing.T) {
-	// The closed fold's title is the only sign the list is narrowed by kind,
+	// The closed fold's title is what names the axis that narrows the list: kind,
 	// grade or topic.
 	inst := &Inst{}
 	inst.ensureKindShown()

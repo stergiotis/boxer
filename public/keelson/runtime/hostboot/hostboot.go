@@ -1172,6 +1172,7 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		lchr.BindHistory(histCtx, rt.Facts)
 		histCancel()
 	}
+	rt.bootLauncherSettings(lchr, reg)
 	host.SetLauncher(lchr)
 	if rt.opts.Services.Sysmetrics {
 		rt.bootSysmetrics()
@@ -1790,6 +1791,35 @@ func (rt *Runtime) workstatelets() (cat *workstatelet.Catalog) {
 		cat = workstatelet.DefaultCatalog
 	}
 	return
+}
+
+// bootLauncherSettings hands the launcher its own app store, where it keeps
+// the filters the person set (ADR-0214 §Updates 2026-12-26). The host mints
+// the client as it does for a window, under the launcher's id and the keys its
+// manifest declares, because the empty-state pane draws the launcher with no
+// window mounted. Without the persist service the filters last until the host
+// stops.
+func (rt *Runtime) bootLauncherSettings(lchr *launcher.Inst, reg *app.Registry) {
+	m, ok := reg.LookupManifest(launcher.ManifestId)
+	if rt.Persist == nil || !ok {
+		return
+	}
+	alias := m.SubjectAlias()
+	client := rt.Bus.NewClient(m.Id, persist.CapsFor(alias, m.PersistedKeys))
+	storage, err := persist.NewClient(client, alias)
+	if err != nil {
+		rt.opts.Log.Warn().Err(err).Msg("hostboot: launcher settings unavailable; its filters are not remembered")
+		_ = client.Close()
+		return
+	}
+	// Bounded as the history read is: this is on the boot path, before the
+	// first frame. The cleanup waits for a write still queued, and runs before
+	// the persist service's own.
+	flush := lchr.BindSettings(rt.ctx, 2*time.Second, storage)
+	rt.onClose(func() {
+		flush()
+		_ = client.Close()
+	})
 }
 
 // workstateletMenuFor is the Window menu's save entry, offered only by a

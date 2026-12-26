@@ -18,7 +18,9 @@ scene:
 The launcher's kind checkboxes (ADR-0158 §SD5) sit in a *Filters* fold that
 starts closed. The scene opens the fold, hides demos, and reads the fold's
 title, which names what is hidden so a narrowed list shows while the fold is
-closed. It then shows demos again and reads the title back to its plain form.
+closed. A line under the fold says the list is filtered and how many apps that
+hides; the scene reads the count, takes the filters off with *Show all apps*
+and reads the title back to its plain form.
 
 ```jsonl trace
 {"do":"wait","name":"Filters"}
@@ -28,7 +30,9 @@ closed. It then shows demos again and reads the title back to its plain form.
 {"do":"click","name":"Demos"}
 {"do":"read","contains":"Filters","on":"name","pattern":"^Filters · (?P<hidden>\\d+) kinds? hidden$"}
 {"do":"expect","of":"hidden","eq":1}
+{"do":"read","valueContains":" hidden","role":"label","pattern":"^(?P<demos>\\d+) of \\d+ hidden$"}
+{"do":"expect","of":"demos","min":1}
 {"do":"capture","text":"launcher-details-demos-hidden","sidecars":["svg","tree"]}
-{"do":"click","name":"Demos"}
+{"do":"click","name":"Show all apps"}
 {"do":"read","contains":"Filters","on":"name","pattern":"^(?P<plain>Filters)$"}
 ```
