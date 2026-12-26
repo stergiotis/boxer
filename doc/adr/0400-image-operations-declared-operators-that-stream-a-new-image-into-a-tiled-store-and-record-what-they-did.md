@@ -1,77 +1,43 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-21
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0400: Image operations — declared operators that stream a new image into a tiled store and record what they did
 
 ## Context
 
-[ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md)
-§SD9 fixed three rules for an operation that computes new samples, "ahead of
-the pipeline that will carry such operations": it makes a new plane, it does
-not read a display recipe, and its parameters are declared once. It deferred
-the pipeline itself — "operators with a declared input region, scale
-behaviour, border rule and output kind, pulled by the view and by export" —
-to an ADR of its own. This is that ADR, for the engine; the app and the
-viewer follow it.
+[ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) §SD9 set three rules for operations that compute new samples: each operation produces a new plane, ignores display recipes, and declares its parameters in one place. It deferred the execution pipeline itself (operators with declared input regions, scale behaviour, border rules, and output kinds) to a separate decision. This ADR specifies that pipeline for the image engine and its integration in `apps/imagescope`.
 
-The systems that run image operations lazily are well documented, and so is
-what lazy evaluation at a reduced scale costs.
+Existing lazy image-processing libraries illustrate both demand-driven execution and the hazards of evaluating operators on downsampled pyramids:
 
-- **Pull by region.** libvips evaluates only what a sink asks for, in
-  strips, through operators that state the input region an output region
-  needs ([how it works](https://www.libvips.org/API/current/how-it-works.html)).
-- **Scale is not free.** An operator evaluated on a reduced level equals the
-  reduction of its full-resolution result only when it commutes with the
-  reduction. A threshold, a rank filter, a count of connected components and
-  any non-linear function of the samples do not, and a tool that previews
-  them at screen resolution shows something the export will not contain.
-- **The operations are the method.** Guidelines for publishing image
-  analyses ask for the workflow, its versions, its settings and its regions
-  to be kept as files
-  ([Schmied et al. 2024](https://www.nature.com/articles/s41592-023-01987-9)).
-  A tool whose operations read ambient state — a current image, a global
-  option, the display range — cannot write that file
-  ([ImageJ User Guide, Image › Type](https://imagej.net/ij/docs/guide/146-28.html)).
+- **Pull by region.** libvips computes only requested output regions in horizontal strips through operators that declare which input region each output region needs ([how it works](https://www.libvips.org/API/current/how-it-works.html)).
+- **Reduced-scale previews can diverge from full resolution.** Evaluating an operator on a reduced pyramid level matches reducing its full-resolution output only when the operator commutes with reduction. Thresholds, rank filters, connected-component counts, and other non-linear operators do not commute, so screen-resolution previews display pixels an export never produces.
+- **Reproducibility requires self-contained operation records.** Scientific image-analysis publication guidelines call for preserving workflows, versions, parameters, and regions as files ([Schmied et al. 2024](https://www.nature.com/articles/s41592-023-01987-9)). Operations that consult ambient state (active image, global options, or display stretch) cannot emit a reproducible record ([ImageJ User Guide, Image › Type](https://imagej.net/ij/docs/guide/146-28.html)).
 
-Two properties of this engine narrow the choice. Every image is resident in
-memory and bounded (ADR-0374 §SD9, ADR-0398 §SD3). And the engine already
-has a way to produce an image progressively and show it while it is
-produced: a decoder streams rows into a tiled store, which builds every
-reduced level in the same pass and offers each tile when it is final
-(ADR-0374 §SD7).
+Two properties of this engine narrow the design. Every image is resident in memory under an explicit byte bound (ADR-0374 §SD9, [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) §SD3). The engine also already supports progressive display: decoders stream rows into a tiled store that computes every reduced level in one pass and serves each tile as soon as it finishes (ADR-0374 §SD7).
 
 ## Design space (QOC)
 
-**Question.** When is an operation's result computed, and at what scale?
+**Question.** When is an operation's output computed, and at what scale?
 
 **Options.**
 
-- **O1** — pulled per tile at the level in view: the result is a tile
-  source, each operator evaluates at the level asked for, and a cache keeps
-  tiles.
-- **O2** — streamed once at full resolution into a tiled store: the result
-  is an image like a decoded one, its levels reduced from its own samples.
-- **O3** — computed whole, then cut: the operator returns planes and a store
-  is built from them.
+- **O1**: pull per tile at the requested pyramid level, exposing the result as a tile source with a tile cache.
+- **O2**: stream once at full resolution into a tiled store, producing an image whose reduced levels derive directly from its own full-resolution samples.
+- **O3**: compute all full-resolution planes in memory first, then build a tiled store from them.
 
 **Criteria.**
 
-- **C1** — what is on screen at a reduced level equals the reduction of the
-  result, for every operator.
-- **C2** — time to the first pixels, and the cost of a view that shows a
-  small part.
-- **C3** — peak memory beyond the result itself.
-- **C4** — what an operator has to declare, and how many ways it can be
-  wrong.
-- **C5** — what the engine already has.
-- **C6** — a path to images larger than memory.
+- **C1**: guaranteeing that every reduced pyramid level equals the reduction of the full-resolution output for every operator.
+- **C2**: time to first visible pixels and cost when inspecting a small viewport.
+- **C3**: peak memory overhead beyond the stored result itself.
+- **C4**: operator declaration complexity and failure modes.
+- **C5**: reuse of existing engine components.
+- **C6**: compatibility with future out-of-core images.
 
 **Assessment.** `++` strong positive, `+` positive, `−` negative, `−−` strong negative.
 
@@ -84,221 +50,144 @@ reduced level in the same pass and offers each tile when it is final
 | C5 | −  | ++ | +  |
 | C6 | ++ | −  | −− |
 
-O1 is the general design and the one to grow into. It needs each operator
-classified by how it behaves under reduction, a test per operator that the
-classification is true, and a visible mark on every preview that is not the
-result. With every image resident, O2 gives the same result as an export
-would, by construction, at the cost of computing parts nobody looks at.
+O1 is the more general architecture for out-of-core images, but it requires classifying how every operator behaves under reduction, testing every classification, and visually flagging non-exact previews. Because all images fit in memory, O2 guarantees exact agreement between display and export by construction while accepting the cost of computing unviewed regions.
 
 ## Decision
 
-We will take O2. An operation is a declared operator applied to named
-inputs with stated parameters; it runs once, at full resolution, as a
-cancellable task that streams bands of rows into a tiled store, and its
-result is an image like any other — with levels, a digest, and a provenance
-that is the record of the operation. Nothing is evaluated at a reduced
-level.
+We adopt O2. An operation applies a declared operator to named inputs with explicit parameters. It runs once at full resolution as a cancellable task streaming bands of rows into a tiled store, yielding a standard image with pyramid levels, a digest, and a provenance record of the operation. Operators never run on reduced pyramid levels.
 
 ### Subsidiary design decisions
 
-- **SD1 — An operator is declared once.** An operator has an identifier, a
-  version, and a list of parameters, each with a name, a type, a unit where
-  it has one, a range and a default. A dialog, an app operation's arguments,
-  the help text and the record are all read from that declaration. An
-  operator reads its inputs and its parameters and nothing else: no display
-  recipe, no selection, no option held elsewhere.
-- **SD2 — Inputs are images on one grid.** An operation's inputs are images,
-  or planes taken from a stack, of one size. Inputs on different grids are
-  refused; bringing one grid to another is an operation of its own
-  (Deferred). An input is named in the record by its digest and, for a stack
-  selection, by the positions taken.
-- **SD3 — The plan before the samples.** From the inputs' descriptions and
-  the parameters an operator states, before reading a sample: the output's
-  size, kind, planes and their labels, value transform and invalid value;
-  the rows and columns of input it needs around an output band; or why it
-  cannot run. A refusal names its reason.
-- **SD4 — Values in, values out.** Arithmetic is on values — stored samples
-  through their value transform — and its result is a float plane with the
-  identity transform: 32-bit where every input code is exact in 32 bits,
-  64-bit otherwise. No arithmetic wraps or saturates. An operator whose output
-  can be invalid where its input was not — at a border, or beside an invalid
-  sample — also yields float, because the input's kind may have no code to
-  spare for it. An operator that can produce no new invalid sample could keep
-  the kind it was given; none may, since the runner refuses a plan whose
-  output is not float (Deferred).
-- **SD5 — Invalid in, invalid out.** An output sample that depends on an
-  invalid input sample is invalid, unless the operator's declaration says it
-  leaves invalid samples out, as a mean over an axis does. An arithmetic
-  result that is not finite is invalid; an infinite input sample is a valid
-  sample, as the engine holds it to be, and what is computed from it is
-  judged by the same rule.
-- **SD6 — The border is a parameter.** An operator that reads neighbours has
-  no hidden rule for the edge of the image: what stands in for samples
-  outside it — nothing, so that the affected output is invalid, or the
-  nearest sample — is a declared parameter with no default that changes
-  numbers silently, and it is in the record.
-- **SD7 — Global quantities come from passes of their own.** An operator
-  that needs a quantity of the whole image — a mean, a threshold found from
-  the data — computes it in one or more passes before any output, and the
-  quantity it used is in the record. Run again on the same inputs it finds the same
-  quantity: reductions have a fixed order.
-- **SD8 — The record.** A result's provenance is the operation: operator
-  identifier and version, parameters as given and in canonical form,
-  each input's digest together with its value transforms and its declared
-  invalid value — which the digest leaves out and the values depend on — the
-  first-pass quantities, and the result's digest. The
-  record is a value that serialises to a versioned JSON document, and a
-  result whose inputs are themselves results carries their records, so the
-  chain back to files is in the result. A request's identity — operator,
-  version, parameters, and the inputs so identified — is known before it runs.
-- **SD9 — Streaming and cancelling.** An operation produces its output in
-  bands of rows, top to bottom, into the store the viewer may already be
-  showing; it honours cancellation between bands; a cancelled or failed
-  operation leaves no result.
-- **SD10 — The first operators.** An expression over named inputs —
-  arithmetic, comparisons, a small set of functions, a conditional — which
-  covers band ratios, indices, differences and thresholds without code that
-  runs in the host; a mean, median, minimum, maximum, standard deviation or
-  count of valid samples across the planes it is given, which covers a
-  composite over time or a stack of exposures; a Gaussian smoothing and a
-  median filter, which exercise the neighbourhood and the border; and a
-  standardisation by the image's own mean and standard deviation, which
-  exercises the first pass.
+#### SD1 — Single operator declaration ✓
+
+Each operator declares an identifier, a version, input arity, and a parameter list (name, type, optional unit, valid range or choices, and default). UI dialogs, app catalog arguments, help text, and saved operation records all derive from that declaration. An operator reads only its explicit inputs and parameters, never a display recipe, UI selection, or global option.
+
+#### SD2 — Inputs share one pixel grid ✓
+
+Inputs are images or stack-selected planes sharing identical dimensions. Inputs on mismatched grids are refused; resampling one grid onto another is a separate deferred operator. Operation records identify each input by its content digest and, for stack selections, its chosen axis positions.
+
+#### SD3 — Planning before reading samples ✓
+
+Before reading any pixel data, an operator inspects input descriptions and parameters to produce a plan stating:
+- Output dimensions, sample kind, planes and plane labels, value transform, and invalid-sample policy.
+- Required input neighbourhood halo around each output band.
+- Or a refusal explaining why the operation cannot run.
+
+#### SD4 — Value-domain arithmetic with floating-point output ✓
+
+Arithmetic runs on physical values (stored samples passed through their value transform) and writes a floating-point plane with the identity transform: 32-bit float when every input code is exact in float32, and 64-bit float otherwise. Arithmetic never wraps or saturates.
+
+Operators that can introduce invalid samples where inputs were valid (at image borders or beside invalid inputs) also output float, because integer input kinds may have no spare code. Allowing kind-preserving operators that never create invalid samples stays deferred; the runner rejects any non-float plan.
+
+#### SD5 — Uniform invalid-sample propagation and opt-in omission ✓
+
+All non-finite IEEE-754 floating-point samples (`NaN`, `+Inf`, `-Inf`) are invalid samples uniformly across `imaging`, `levels`, `stats`, `tiles`, `regions`, `display`, and `ops`, alongside any value a plane declares invalid. Invalid input samples (including `±Inf`) are read as canonical `NaN`, and any non-finite operator output (including from `min`, `max`, and `clamp`) maps to canonical `NaN`.
+
+By default, any output sample depending on an invalid input sample becomes invalid. An operator may omit invalid samples only when its declaration says so:
+- `axis-stat` always omits invalid samples across its input planes (yielding invalid when none remain, except under `count`).
+- Neighbourhood operators (`gaussian` and `median-filter`) declare an `invalid` choice parameter defaulting to `propagate`. An explicit `ignore` mode excludes invalid samples inside each window (renormalising Gaussian weights or taking the lower-middle valid sample for median) and yields invalid when no valid sample remains.
+
+#### SD6 — Explicit border handling parameter ✓
+
+Neighbourhood operators have no implicit border rule. What substitutes for pixels outside the image (either `invalid`, making affected outputs invalid, or `nearest`, clamping to the edge pixel) is a declared parameter with no silent default that alters numeric values, and the chosen rule is written into the operation record.
+
+#### SD7 — Deterministic global first passes ✓
+
+An operator needing whole-image statistics (such as a mean, standard deviation, or data-derived threshold) computes them in one or more dedicated passes before streaming output rows, and records the computed quantities in the operation record. Reductions follow a fixed order so repeated runs on identical inputs yield identical values.
+
+#### SD8 — Versioned provenance record ✓
+
+Every output image records its full provenance: operator ID and version, raw and canonical parameters, each input's digest plus its value transforms and declared invalid value (both omitted from image digests, but needed to determine sample values), first-pass global quantities, and the output digest.
+
+The record serialises to a versioned JSON document. When an input is itself an operation result, its record nests inside the new record so the full chain back to source files stays intact. A request identity (operator, version, canonical parameters, and fully identified inputs) is known before execution starts.
+
+#### SD9 — Band streaming and cancellation ✓
+
+Execution writes output rows top to bottom in horizontal bands into a tiled store that the viewer can display progressively. The runner checks context cancellation between bands, and any cancelled or failed run leaves no stored result behind.
+
+#### SD10 — Initial set of five operators ✓
+
+The engine ships five operators exercising each part of the contract:
+- `expr`: per-pixel expressions over named inputs (arithmetic, comparisons, standard math functions, and conditionals) for band ratios, spectral indices, differences, and thresholds without embedding a general scripting runtime.
+- `axis-stat`: per-pixel reductions (`mean`, `median`, `min`, `max`, `sd`, or valid-sample `count`) across a sequence of planes for exposure stacks and time composites.
+- `gaussian`: separable Gaussian smoothing with `sigma`, `border`, and `invalid` parameters.
+- `median-filter`: square-window median filter with `radius`, `border`, and `invalid` parameters.
+- `standardize`: per-plane standardisation using the image's own mean and standard deviation, exercising multi-pass global statistics.
 
 ### Milestones
 
-- **M1** ✓ — the operator declaration, the plan, the runner into a tiled
-  store, the record and its JSON form, and the five operators of SD10, in
-  [`imaging/ops`](../../public/science/imaging/ops/doc.go). All five yield
-  float. The store is made after the first passes, so nothing shows while
-  they run. Measured informally on one machine (2026-11-21), each operator
-  over a 4096 × 4096 16-bit image took between 0.3 and 1 s with the store
-  and its levels, of which building a store of that size alone was 0.3 s.
-- **M2** ✓ — the app runs operations from its catalog and from a panel built
-  from the declarations; a result opens as an image and names its record. A
-  window holds the opened image and its results, one shown at a time; a
-  result is kept until it is dropped, under a stated bound on the bytes of
-  results, and a run that would pass the bound is refused naming the remedy.
-  One run at a time per window, cancellable, leaving nothing when cancelled.
-  Progress counts the first passes as well as the output, though the store
-  still appears only after them. Results and records last as long as the
-  window unless a record is saved.
+- **M1 — Operator engine, tiled-store runner, record format, and five initial operators.** ✓ Implemented declarations, planning, band-streaming execution into tiled stores, versioned JSON records, and all five SD10 operators (all producing float output) in [`public/science/imaging/ops`](../../public/science/imaging/ops/doc.go). The output store is created after global first passes finish, so tiles appear once output streaming begins. In an informal single-machine check (2026-11-21), each operator over a 4096 × 4096 16-bit image took 0.3 to 1.0 s including store and pyramid construction, of which building the store alone took 0.3 s.
+- **M2 — Operation catalog, parameter panel, and result lifecycle in imagescope.** ✓ Wired `apps/imagescope` to run operations from its catalog and from a UI panel generated from operator declarations, opening each result as an image linked to its provenance record. Each window holds the opened source image plus generated results (displaying one at a time) under an explicit byte budget; runs exceeding that budget are refused with instructions to drop earlier results. One operation runs at a time per window, supports cancellation without leaving partial state, and tracks progress across both first passes and output bands. Results and records persist for the window's lifetime unless saved.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| Exported Go API: `public/science/imaging/ops` | added | its tests; the package-properties table; the image engine how-to |
-| Operation record (JSON) | added, versioned | a round-trip test and a golden per operator |
-| Expression grammar | added | a grammar test; the app's help book when it is offered there |
-| App operations of `apps/imagescope` | with M2 | its help book and scenes |
+| Exported Go API: `public/science/imaging/ops` | added operator declarations, planner, tiled-store runner, records, and five operators | package tests, package-properties table, [`doc/howto/image-engine.md`](../howto/image-engine.md) |
+| Operation record (JSON) | added versioned provenance document | round-trip tests and golden file per operator |
+| Expression grammar | added closed per-pixel expression language | grammar tests, app help book |
+| App operations and UI: `apps/imagescope` | added declaration-driven operation panel and catalog operations (`list_operators`, `plan_operation`, `run_operation`, `cancel_operation`, `list_images`, `show_image`, `drop_image`, `get_record`) | app help book, scenes |
 
 ## Alternatives
 
-- **O1, pulled per tile at the level in view.** Not taken now, on C1 and C4:
-  it needs each operator's behaviour under reduction declared and tested,
-  and previews marked where they differ from the result. It is the way to
-  images larger than memory, and SD3's plan — the input an output region
-  needs — is the part of it decided here.
-- **O3, computed whole.** Rejected on C2 and C3: nothing shows until
-  everything is done, and the planes exist once outside the store and once
-  in it.
-- **Operators that write into an image.** Rejected by ADR-0373 §SD2: a plane
-  is not modified.
-- **A scripting language for expressions.** Rejected: a general interpreter
-  in the host is a trust boundary for what a per-pixel formula needs. The
-  grammar is closed, and a program that wants more composes operations.
-- **Output in the input's kind, with saturation.** Rejected as the default:
-  a difference of two unsigned images that saturates at zero is the
-  best-known way an operation loses half its answer.
-- **Display limits as a parameter source** ("apply the stretch"). Rejected:
-  it is the dependency ADR-0373's first lesson is about. A rescale to
-  stated limits is an expression with the limits in the record.
+- **O1: pull per tile at the viewed pyramid level.** Deferred on C1 and C4: requires declaring and testing reduction commutativity per operator and visibly marking approximate previews. It remains the path for out-of-core images, and SD3's region-halo plan lays the groundwork for it.
+- **O3: compute full planes before building the tiled store.** Rejected on C2 and C3: delays first pixels until completion and holds the full output twice in memory (raw planes plus tiled store).
+- **In-place mutating operators.** Rejected by ADR-0373 §SD2: planes are immutable.
+- **General scripting language for expressions.** Rejected: embedding a full interpreter widens the host trust boundary for simple per-pixel formulas. A closed grammar keeps evaluation bounded, and multi-step workflows compose operators.
+- **Keep integer input kinds with saturating arithmetic.** Rejected as the default: unsigned subtraction saturating at zero silently destroys negative differences.
+- **Read display stretch limits as operator parameters (`"apply the stretch"`).** Rejected: violates ADR-0373's separation of samples from display presentation. Rescaling to explicit numeric limits is an `expr` operation whose limits live in the record.
 
 ## Consequences
 
 ### Positive
 
-- What is shown at any zoom is the reduction of the result, and an export
-  writes the same samples.
-- A result can be traced to files and repeated from its record.
-- An operator is small: a plan and a function over bands.
-- The viewer needs nothing new to show a result as it is computed.
+- Every zoom level displays an exact reduction of the full-resolution output, matching exported samples.
+- Any derived image traces back through its nested JSON record to source file digests and exact parameters.
+- Implementing a new operator requires only a declaration, a plan, and a band-processing kernel.
+- The viewer displays streaming operation results without special-case rendering logic.
 
 ### Negative
 
-- An operation computes the whole image even when a corner is in view, and
-  a parameter dragged in a dialog recomputes it. A quick look at one
-  setting on a large image is slower than in tools that preview at screen
-  resolution.
-- Every result is resident, with its levels, until it is dropped; a chain of
-  operations holds each link unless the caller releases it.
-- Float output doubles or quadruples the memory of an 8- or 16-bit input.
+- Every run processes the whole image even when only a small region is zoomed in, so interactive parameter dragging on large images is slower than screen-resolution preview tools.
+- Every kept result and its pyramid levels stay resident in memory until dropped; long chains retain intermediate outputs unless released.
+- Float output doubles memory over 16-bit inputs and quadruples memory over 8-bit inputs.
 
 ### Neutral
 
-- An operator that could run on a reduced level exactly — a mean of means —
-  does not; there is one path.
-- The expression grammar is one more small language in the tree.
+- Operators that could run identically on reduced levels (such as a mean of means) still follow the single full-resolution path.
+- The expression grammar adds another small domain-specific language to maintain.
 
 ## Verification plan — Tier 1
 
-- **Lane.** Default `go test`: each operator against a direct evaluation
-  written in the test, over every input kind, with invalid samples and at
-  the image's edges under each border rule; a result streamed in bands
-  equal, sample for sample, to the same operation computed in one band; the
-  record's round trip, and a run from a record reproducing the digest; a
-  cancelled run leaving no store; the expression grammar's accepted and
-  refused inputs.
-- **What would fail.** An operator that reads a recipe or a global; an
-  output that depends on the band size; an integer result that wrapped; an
-  invalid input sample that became a number; a border treated by a rule the
-  record does not state; two runs of one record with different digests.
-- **Gap.** Run time is not gated. Determinism is asserted within one build:
-  a compiler that fuses a multiplication with an addition gives other last
-  bits, so the goldens pin a digest only for the operators that do no such
-  arithmetic.
+- **Lane.** Default `go test`:
+  - Each operator compared against a direct reference evaluation across all input kinds, declared invalid samples, non-finite floats (`NaN`, `+Inf`, `-Inf`), and every border and invalid-handling option.
+  - Band-streamed results verified sample-for-sample identical to single-band execution.
+  - JSON record round-trip tests and replay runs reproducing identical output digests.
+  - Cancellation tests verifying cancelled runs leave no store behind.
+  - Expression grammar tests covering accepted and rejected inputs.
+- **What would fail.** An operator consulting display recipes or ambient state; output varying with band height; wrapping integer arithmetic; an invalid or `±Inf` input becoming finite; an unrecorded border rule; or non-deterministic digests across repeated runs of one record.
+- **Gap.** Execution latency is not gated in CI. Bit-exact determinism is checked within one compiler build because fused multiply-add instructions can alter least-significant bits, so golden digests pin only operators without FMA-sensitive arithmetic.
 
 ## Deferred
 
-- **Evaluation pulled per tile and per level (O1)**, with operators
-  classified by their behaviour under reduction. Trigger: images larger
-  than memory, or a measured need to preview faster than a full run.
-- **Operators that keep their input's kind** (SD4). Trigger: the first one
-  whose float output costs more than a kind rule in the plan.
-- **Lengths in a unit other than pixels.** Every length a parameter takes is
-  in pixels of the input grid; the record has a field for the resolved value,
-  which stays empty until an operator has such a unit.
-- **Resampling one grid to another**, and with it operations across images
-  of different placements.
-- **Operators that produce labels or regions** — thresholding to a mask,
-  connected components, detection — which wait for label images.
-- **A decorrelation stretch, principal components and other transforms
-  across bands**, which fit SD7 and need a decision on their numerics.
-- **Operators that call a model or run outside the process.** They are
-  operators with a model's identity and version in the record.
-- **A cache of results by request identity** beyond what a caller keeps.
+- **Demand-driven per-tile and per-level evaluation (O1)** with per-operator reduction classification. Trigger: out-of-core images or measured interactive preview latency needs.
+- **Kind-preserving operators** (SD4) that cannot introduce new invalid samples. Trigger: an operator whose float memory cost outweighs adding a kind-preservation rule.
+- **Physical length units for operator parameters.** All length parameters use input-grid pixels; the record reserves a resolved-value field that stays empty until a unit-bearing operator needs it.
+- **Grid resampling** and multi-image operations across differing placements.
+- **Operators producing masks, labels, or regions** (threshold masks, connected components, object detection), waiting on label images.
+- **Multi-band linear transforms** (decorrelation stretch, PCA), which fit SD7 once their numerical specification is chosen.
+- **External or model-backed operators**, recorded with model identity and version in provenance.
+- **Cross-call result caching by request identity** beyond caller-held results.
 
 ## Status
 
-Proposed — awaiting review by the repository owner.
+Accepted 2026-12-26. All subsidiary design decisions (SD1 through SD10) and both milestones (M1 and M2) are implemented and verified, including the 2026-12-17 uniform non-finite float invalidity policy.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
-See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
-
-## Updates
-
-### 2026-12-17 — Uniform non-finite float invalidity policy
-
-Amends §SD5: all non-finite IEEE-754 floating-point samples (`NaN`, `+Inf`,
-`-Inf`) are invalid samples uniformly across `imaging`, `levels`, `stats`,
-`tiles`, `regions`, `display`, and `ops`. Infinite input samples are no longer
-treated as valid inputs to operators; they are read as invalid (`NaN`) just like
-declared invalid values, and any non-finite operator output (including from
-`min`, `max`, and `clamp`) becomes invalid.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place, Tier 2 dated `## Updates` entry, Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) §SD2, §SD8, §SD9 — planes are not modified, numbers from samples, the three rules.
-- [ADR-0374](./0374-imageview-shows-a-tile-source-and-the-decoder-streams-into-one.md) §SD7, §SD9 — the tiled store filled in one pass, and the memory bound.
-- [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) §SD1–§SD3 — sample kinds, invalid samples, the stack.
+- [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) §SD2, §SD8, §SD9: immutable planes, sample-domain measurements, and operator rules.
+- [ADR-0374](./0374-imageview-shows-a-tile-source-and-the-decoder-streams-into-one.md) §SD7, §SD9: single-pass tiled store and memory bounds.
+- [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) §SD1–§SD3: sample kinds, uniform invalid samples, and stacks.

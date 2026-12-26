@@ -1,208 +1,232 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-06
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0359: egui-console — a terminal widget over a vendored VT core
 
 ## Context
 
-A terminal emulator as an imzero2 app needs three things: a pseudo-terminal
-and the process behind it, a VT core that turns the program's output into a
-screen, and a view that draws the screen and turns keys into the bytes the
-program expects. A downstream application wants such a terminal with its
-sessions audited: every byte in both directions recorded, attributed (typed,
-pasted, or answered by the terminal itself) and replayable.
+Building a terminal emulator as an imzero2 app requires three pieces. A
+pseudo-terminal manages the child process, a VT core turns program output into
+a character grid, and a UI view draws the grid while encoding keys into escape
+sequences. Downstream applications also need audited sessions where every byte
+in both directions is recorded, attributed (typed, pasted, or answered by the
+terminal), and replayable.
 
-The process side belongs in Go, where the session, its policy and its record
-live. The question is where the core runs. A Go core would put the screen
-next to the recorder, but the whole grid would then cross the FFFI pipe every
-frame, and Go would need raw key events, which imzero2 does not deliver: the
-host turns command-C and command-X into `Copy` and `Cut` events, swallows
-shell chords before any widget sees them, and moves focus on Tab and the
-arrows. A core inside the Rust client sees egui's events itself, keeps the
-grid off the pipe (only new output bytes cross), and builds for the browser
-tab.
+Process management, policy, and audit recording belong in Go, leaving the
+placement of the VT core as the main design choice. Running the VT core in Go
+would place screen state beside the recorder, but every frame would ship the
+full character grid over the per-frame `FFFI2` pipe.
 
-The candidates for that core were surveyed and measured in a downstream
-design note; the measurements that bear on this decision are summarised
-here. `fux-vt` (MIT, no runtime dependencies, no `unsafe`, about 14,000
-lines of code) passes 80.7 % of xterm's esctest2 against a committed list of
-expected failures, agrees with a panel of nine other engines (Ghostty's core,
-Alacritty, libvterm, avt, wezterm, vt100, xterm.js, tmux, real xterm) on the
-recorded sessions of real programs it was compared on, builds for
-`wasm32-unknown-unknown`, gives the same screen however its input is
-chunked, and carries key, paste, focus and mouse encoders. Its risks are
-age (two months), one maintainer, and a Rust 1.95 floor.
-`alacritty_terminal` is the fallback: mature, but without grapheme clusters,
-with mode 2026 ended by the wall clock, and with its encoder in the
-application rather than the library.
+A Go core would also require raw keyboard events that imzero2 does not expose.
+The host converts Command+C/X into `Copy` and `Cut` events, intercepts shell
+chords before widgets see them, and uses `Tab` and arrow keys for focus
+traversal. Running the VT core inside the Rust client lets the widget read egui
+events directly, keeps the grid off the pipe (sending only new output bytes),
+and compiles for the browser tab.
+
+An evaluation on 2026-11-06 compared candidate Rust VT cores:
+
+- **`fux-vt`** (MIT license, zero runtime dependencies, no `unsafe`, ~10.5k
+  non-test / ~20.5k total non-comment Rust LOC in the trimmed vendored tree):
+  passed 80.7 % of xterm's `esctest2` against a committed expected-failure list
+  and agreed with a nine-engine panel (Ghostty's core, Alacritty, libvterm,
+  avt, WezTerm, vt100, xterm.js, tmux, and xterm) on recorded sessions. It
+  built for `wasm32-unknown-unknown`, produced chunk-invariant screens, and
+  included key, paste, focus, and mouse encoders. Its risks at evaluation
+  (2026-11-06) were young upstream age (two months), a single maintainer, and a
+  Rust 1.95 floor.
+- **`alacritty_terminal`** (fallback): mature, but lacks grapheme clusters,
+  terminates synchronized-output mode 2026 via wall clock, and keeps key
+  encoding in the application layer instead of the library.
 
 ## Decision
 
-We will add a `console` widget to imzero2: the VT core runs in the Rust
-client, Go feeds it the program's output and receives everything the program
-should be sent. The core is `fux-vt`, vendored from a reviewed upstream
-commit under `rust/imzero2/vendor/fux-vt`.
+We will add a semi-retained `console` widget to imzero2
+([ADR-0267](./0267-imzero2-go-widget-api-contract-immediate-and-semi-retained.md)).
+The VT core runs inside the Rust client: Go feeds child-process output bytes in
+and receives every byte destined for the child process back. The core is
+`fux-vt`, vendored from a reviewed upstream commit under
+[`rust/imzero2/vendor/fux-vt`](../../rust/imzero2/vendor/fux-vt).
 
 ### Subsidiary design decisions
 
-- **SD1 — Go owns every byte in both directions.** The widget never talks to
-  a process. Go feeds output bytes in; the widget returns, as rows tagged by
-  kind, the bytes for the program: `key` (typed), `paste`, `focus` (focus
-  reports), `reply` (answers the core produced to the program's queries). A
-  reply is output the terminal made, not something a person typed, and the
-  tag keeps a recorder able to say so. The screen is a projection of the fed
-  bytes; a replay rebuilds it by feeding them again.
+- **SD1 — Go owns every byte in both directions.** ✓ The widget never talks to
+  a process directly. Go sends output bytes into the widget; the widget returns
+  typed rows of bytes destined for the program: `key` (typed input), `paste`,
+  `focus` (focus reports), and `reply` (terminal-generated answers to device or
+  mode queries). Tagging `reply` separately lets session recorders distinguish
+  terminal answers from user keystrokes. The visible screen is a pure projection
+  of the fed byte stream, so replaying a recorded stream reconstructs the same
+  screen.
 
-- **SD2 — Feeding is offset-addressed and acknowledged.** Each frame Go sends
-  the bytes from the widget's last acknowledged offset with that offset; the
-  widget applies the part past what it has, ignores the overlap, and reports
-  its new total. Go keeps unacknowledged bytes until the report arrives. A
-  body in a hidden dock tab is discarded by the host (the "lost sends"
-  pitfall); offset and acknowledgement make the feed survive that without a
-  receipt protocol of its own. A gap (the widget's state was evicted) is
-  reported, not papered over.
+- **SD2 — Feeding is offset-addressed and acknowledged.** ✓ On each frame, Go
+  sends output bytes starting at the widget's last acknowledged byte offset
+  along with that offset. The widget applies only bytes beyond what it already
+  processed, ignores overlap, and reports its updated byte total. Go retains
+  unacknowledged bytes until the acknowledgement arrives. Because hidden dock
+  tabs discard frame bodies in imzero2, offset-addressed acknowledgements make
+  byte delivery survive hidden tabs without a separate receipt protocol. If
+  widget state is evicted and an offset gap occurs, the widget reports a `gap`
+  event explicitly.
 
-- **SD3 — Results come back through one register.** One fetcher returns rows
-  of (widget id, kind, payload): the input kinds of SD1, `size` (columns and
-  rows, sent when they change, for `TIOCSWINSZ`), `ack` (SD2), `title`,
-  `bell`, `clipboard` (an OSC 52 set request, for policy to decide),
-  `notification`, `command started` and `command ended` with its status (OSC
-  133, for a recorder to segment a session by command), and `gap`. One
-  register keeps the order between kinds within a frame, which a recorder
-  needs; the StateManager groups it per widget, order kept.
+- **SD3 — Results come back through one register.** ✓ A single fetcher returns
+  ordered rows of `(widget id, kind, payload)` covering the SD1 input kinds,
+  `size` (columns and rows on change, for `TIOCSWINSZ`), `ack` (SD2), `title`,
+  `bell`, `clipboard` (OSC 52 set requests), and `notification`. It also emits
+  OSC 133 `command started` / `command ended` with exit status (for session
+  segmentation), `gap`, and kind 25 (`screen`). A `screen` row reports stream
+  offset, grid dimensions, cursor state, and visible text (matching the
+  accessibility node) after screen changes, throttled to at most once every
+  `100 ms` with a scheduled egui repaint when changes wait on the interval.
+  Using one register preserves cross-kind ordering within a frame;
+  `StateManager` splits rows per widget while keeping that order.
 
-- **SD4 — The widget takes keyboard focus and keeps the keys.** A click
-  focuses it; while focused it locks focus against Tab, the arrows and
-  Escape, and consumes the text, key and paste events it encodes, so
-  nothing behind it reacts. Encoding follows the mode the program set
-  (cursor keys, keypad, modifyOtherKeys, the kitty keyboard protocol,
-  bracketed paste), which is the core's encoder's job, not the widget's.
-  Host shell chords are drained before any widget, so they never reach a
-  console; that is the host's precedence and this decision keeps it.
+- **SD4 — The widget takes keyboard focus and keeps the keys.** ✓ Clicking the
+  console focuses it. While focused, it locks focus against `Tab`, arrow keys,
+  and `Escape`, and consumes the text, key, and paste events it encodes so
+  surrounding widgets never react to them. Key encoding respects active program
+  modes (cursor keys, keypad, `modifyOtherKeys`, kitty keyboard protocol, and
+  bracketed paste) inside the VT core's encoder. Host shell chords still drain
+  ahead of widgets, preserving host key precedence.
 
-- **SD5 — The size follows the widget's rect.** The widget takes the room
-  Go gives it in points (or what the parent has left), computes columns and
-  rows from the monospace cell, resizes the core and reports the size (SD3).
-  Go does not choose columns and rows. A grid is capped at 1,000 by 1,000
-  cells, since an unbounded parent offers more room than any screen holds.
+- **SD5 — The size follows the widget's rect, with an optional fixed grid.** ✓
+  By default, the widget fills the area allocated by Go (or remaining parent
+  space), computes columns and rows from the monospace cell size, resizes the
+  core, and reports the grid via `size` (SD3). For session replay needing
+  original dimensions regardless of pane size, `console` adds a `grid(cols,
+  rows)` IDL method and `console.Options.{Cols,Rows}`. Any non-zero axis fixes
+  that cell count and sizes the widget to that exact grid in points (letting
+  smaller panes clip or scroll), while a zero axis tracks available space. Both
+  axes cap at 1,000 cells, and `size` keeps reporting the active grid so
+  fixed-grid programs see no resize when the pane changes.
 
-- **SD6 — The core sits behind a small seam.** `console.rs` talks to the
-  core through a handful of operations: feed, resize, read a row's cells,
-  read the cursor and modes, encode a key or a paste. Switching to the
-  fallback core stays inside the widget; the Go API does not change.
+- **SD6 — The core stays behind a small adapter boundary.** ✓
+  [`rust/imzero2/src/imzero2/console.rs`](../../rust/imzero2/src/imzero2/console.rs)
+  isolates `fux-vt` behind a minimal internal interface: feed bytes, resize,
+  read row cells, read cursor and modes, and encode keys or paste. Swapping to
+  the fallback core (`alacritty_terminal`) stays contained in Rust without
+  altering the Go API.
 
-- **SD7 — The vendored core is pinned to a commit and trimmed.** Upstream
-  releases reach boxer only when someone merges one deliberately.
-  `VENDORING.md` records the commit and what was cut. The decoder of a client
-  terminal's raw input is removed, which `fux` needs as a multiplexer and the
-  widget does not, since it receives egui's events. Sixel decoding and picture
-  placement, which the widget does not use either, stay and are off: they are
-  threaded through the parser, the screen, the grid and the history, so
-  cutting them would be a refactor to carry across every merge. Changes to the
-  vendored tree are checked with upstream's own differential harness
-  (`fux-vt/compare`) before they are merged.
+- **SD7 — The vendored core is pinned to a commit and trimmed.** ✓ Upstream
+  changes enter boxer only through deliberate merges recorded in
+  [`rust/imzero2/vendor/fux-vt/VENDORING.md`](../../rust/imzero2/vendor/fux-vt/VENDORING.md).
+  The raw client-input decoder (`fux` multiplexer code unused when reading egui
+  events) is removed. Sixel decoding and picture placement stay in place and
+  disabled by default because they thread through parser, screen, grid, and
+  history and removing them would create a recurring merge conflict. Any update
+  to the vendored tree is verified with upstream's `fux-vt/compare` differential
+  harness before merging.
 
-- **SD8 — boxer's declared Rust floor rises to 1.95.** `fux-vt` uses language
-  features from 1.95; patching them out would be a fork for no gain. The
-  pinned toolchain (1.96.1) already satisfies it. The floor is that of
-  `rust/imzero2`; the crates beside it state their own, among them the browser
-  crate, which still declares 1.94.
+- **SD8 — `rust/imzero2`'s declared Rust floor rises to 1.95.** ✓ `fux-vt`
+  relies on Rust 1.95 language features, and patching them out would maintain a
+  pointless fork while the pinned toolchain (1.96.1) already meets the floor.
+  Sibling crates keep their own floors (for example,
+  [`rust/imzero2/browser/Cargo.toml`](../../rust/imzero2/browser/Cargo.toml)
+  remains at 1.94).
 
-- **SD9 — One accessibility node; the rest deferred.** The widget is one
-  accessibility node named `terminal` whose value is the visible screen's
-  text, built only when the host asks for the tree; headless scenes type
-  into it and read the screen through it. Deferred: selection and copy,
-  mouse reporting, viewing the scrollback, OSC 8 links, a fetch of the
-  screen for Go, rows as nodes of their own, the host-held frames of mode
-  2026, and a viewer-only mode for the browser tab. Each is additive on
-  SD3's register and the widget's state.
+- **SD9 — One accessibility node and throttled screen snapshots; the rest deferred.** ✓
+  The widget exposes one accessibility node named `terminal` whose value is the
+  visible screen text, generated lazily when the host requests the tree.
+  Headless scenes type into that node and assert visible output through it. For
+  Go-side non-human readers (agent operations and tests), `ConsoleRow.Screen`
+  decodes SD3's kind-25 `screen` row (throttled at `100 ms`), and
+  `Console.Screen` retains the latest snapshot. Deferred as additive extensions
+  on SD3's register and widget state: text selection and copy, mouse reporting,
+  scrollback viewing, OSC 8 hyperlinks, per-row accessibility nodes, host-held
+  frames for synchronized output mode 2026, and a viewer-only browser-tab mode.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| egui2 IDL | added: `console` and `consoleRelease` builder nodes, `fetchR29Console` fetcher | regenerated bindings, `enums_out.rs`, the dispatch region of `interpreter.rs`, `IDL_FINGERPRINT`, the API reference |
-| `StateManager` | added: console rows split per widget, with getters | `Sync` issue and collect order; scripted-input reset |
-| `widgets/console` | added: a semi-retained widget (`New`, `Write`, `Render`, `RenderFill`, `Close`) holding output until acknowledged | the gallery demo and its scene |
-| `rust/imzero2/Cargo.toml` | `rust-version` 1.94 → 1.95; path dependency on the vendored core | `Cargo.lock`; the browser host digest |
-| `THIRD_PARTY_NOTICES.md` | added: fux-vt (MIT) | — |
+| egui2 IDL | added `console` (with `grid(cols, rows)`) and `consoleRelease` builder nodes, plus `fetchR29Console` fetcher | regenerated bindings, `enums_out.rs`, `interpreter.rs` dispatch block, `IDL_FINGERPRINT`, API reference |
+| `StateManager` | added per-widget console row splitting, `ConsoleRowScreen` (kind 25), `ConsoleRow.Screen`, and scripted-row injection | `Sync` issue/collect order, scripted-input reset |
+| [`public/thestack/imzero2/egui2/widgets/console`](../../public/thestack/imzero2/egui2/widgets/console) | added semi-retained widget (`New`, `Write`, `Render`, `RenderFill`, `Close`, `Screen`, `Options.{Cols,Rows}`) buffering unacknowledged output | gallery demo and headless scene |
+| [`rust/imzero2/Cargo.toml`](../../rust/imzero2/Cargo.toml) | raised `rust-version` from 1.94 to 1.95; added path dependency on `vendor/fux-vt` | `Cargo.lock`, browser host digest (`tabhost/browserhost.sum`) |
+| [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md) | added `fux-vt` MIT notice (§1.12) | none |
 
 ## Alternatives
 
-- **A Go core, the grid crossing FFFI.** The screen would sit next to the
-  recorder, but every frame would carry the grid, Go would need a raw key
-  lane the host does not provide, and neither Go core surveyed has a modern
-  key encoder and grapheme clusters together.
-- **libghostty-vt as wasm in wazero, or through cgo.** cgo is excluded by
-  the CGO-free build; the wasm build brings Zig into the build and an API
-  its authors call unstable.
-- **`alacritty_terminal`, trimmed.** Kept as the fallback behind SD6:
-  grapheme clusters are a structural change to its cell, and its own tests
-  are a thin net for it.
-- **`fux-vt` from crates.io.** The published release lacks the fix that lets
-  it build for 32-bit targets and the browser, and trails the repository;
-  vendoring a reviewed commit is what makes upstream changes deliberate.
+- **A Go VT core shipping the grid over `FFFI2`:** rejected because shipping the
+  full grid every frame inflates pipe traffic and imzero2 lacks a raw key lane
+  for Go. In addition, no surveyed Go core offered grapheme clusters together
+  with `modifyOtherKeys` and the kitty keyboard protocol.
+- **`libghostty-vt` via Wasm (wazero) or cgo:** rejected because cgo violates
+  the CGO-free build invariant, and the Wasm path adds Zig to the toolchain
+  alongside an upstream-declared unstable API.
+- **Trimmed `alacritty_terminal`:** kept as the fallback behind SD6; rejected as
+  first choice because adding grapheme clusters restructures its cell layout
+  without strong upstream test coverage for that change.
+- **`fux-vt` from crates.io:** rejected because the published crates.io release
+  lacked the 32-bit/browser-target fix, and vendoring a pinned commit makes
+  upstream updates explicit and reviewable.
 
 ## Consequences
 
 ### Positive
 
-- A terminal costs the pipe only the bytes it shows, and the screen is
-  rebuilt from the same bytes a recorder keeps.
-- The key encoding (modifyOtherKeys, the kitty protocol, bracketed paste)
-  is one implementation, conformance-tested upstream, not a table in Go.
+- Terminal rendering sends only incremental output bytes over `FFFI2`, and
+  recorded session bytes replay into identical screens.
+- Terminal key encoding (`modifyOtherKeys`, kitty keyboard protocol, and
+  bracketed paste) comes from one conformance-tested library instead of a
+  hand-maintained Go lookup table.
 
 ### Negative
 
-- About 14,000 lines of third-party Rust become boxer's to review and
-  maintain, minus what SD7 cuts.
-- Every client binary grows by the core.
-- A program in the terminal can make the widget reply on its own (device
-  attributes, mode reports, cursor position); Go sees those replies but
-  does not choose them.
+- Roughly 10.5k non-test (20.5k total non-comment) lines of third-party Rust in
+  `rust/imzero2/vendor/fux-vt` become boxer's responsibility to audit and
+  update.
+- Every client binary (desktop, headless, and browser Wasm) grows by the size
+  of the VT core.
+- Programs inside the terminal can trigger automatic terminal replies (device
+  attributes, mode reports, cursor position); Go observes and records these as
+  `reply` rows, while the VT core generates them.
 
 ### Neutral
 
-- The screen state lives in the client, so Go reads it only through a
-  fetch, one frame late (deferred, SD9).
+- Screen state lives in the Rust client. Go reads screen snapshots through SD3's
+  kind-25 `screen` row, one frame behind and throttled to at most ten snapshots
+  per second (`100 ms`), incurring one visible-text copy per emitted snapshot
+  even when no Go consumer calls `Console.Screen`.
+
+## Migration — Tier 1
+
+Nothing to migrate. The widget, IDL nodes, fetcher, and `StateManager` helpers
+are additive, and existing builds with pinned Rust 1.96.1 satisfy the 1.95 floor
+in `rust/imzero2/Cargo.toml`.
+
+## Verification plan — Tier 1
+
+- **Go unit tests:** [`public/thestack/imzero2/egui2/widgets/console/console_test.go`](../../public/thestack/imzero2/egui2/widgets/console/console_test.go)
+  verifies offset-addressed output buffering, acknowledgement trimming, size
+  events, gap reporting, and `Console.Screen` snapshot retention.
+- **Rust unit tests:** [`rust/imzero2/src/imzero2/console.rs`](../../rust/imzero2/src/imzero2/console.rs)
+  verifies VT feeding, fixed-grid sizing and 1,000-cell caps, kind-25 `screen`
+  row encoding and throttling, and key encoding, alongside `fux-vt`'s vendored
+  unit tests (`cargo test`).
+- **Headless scene (`//go:build integration`):**
+  [`public/thestack/imzero2/egui2/widgets/console/scenes/console-echo.scene.md`](../../public/thestack/imzero2/egui2/widgets/console/scenes/console-echo.scene.md)
+  types into the `terminal` accessibility node and checks the visible echo text.
+- **Vendor update check:** upstream's `fux-vt/compare` differential harness runs
+  before merging any new vendored commit (SD7).
 
 ## Status
 
-Proposed 2026-11-06.
+Accepted 2026-12-26. Opened 2026-11-06. All subsidiary
+decisions (SD1–SD9), including kind-25 `screen` snapshots and optional fixed
+grid sizing (`grid(cols, rows)` / `console.Options.{Cols,Rows}`), are
+implemented and tested.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
-## Updates
+## References
 
-### 2026-11-06 — §SD9, §SD3: the screen comes back as a row
-
-Go reads the screen, which SD9 deferred, through SD3's register rather
-than a fetcher of its own. After the screen changes (bytes fed, a resize),
-a console adds a row of kind 25 (`screen`): the stream offset it shows,
-the grid's size, the cursor and the screen's text, as the accessibility
-node carries it. It sends at most one every 100 ms; while a change waits,
-it asks egui for a repaint when the interval ends. `ConsoleRow.Screen`
-decodes the row, and `Console.Screen` keeps the last one for a reader
-that is not a person, such as an agent's operation or a test. Because
-there is no request, nothing in the IDL changes, and a console that no one
-reads still pays for one text copy per change, ten a second at most.
-Selection, the mouse, scrollback, links and rows as nodes stay deferred.
-
-### 2026-11-06 — §SD5: a fixed grid
-
-SD5 has the grid follow the rect. A replay of a recorded session needs the
-grid the session had, whatever the pane holds. `console` gains a `grid(cols,
-rows)` method, and `console.Options` gains `Cols` and `Rows`. A fixed axis
-keeps its count, capped at 1000 like any other, and the widget takes the
-grid's size in points on that axis, so a pane that is too small clips it
-or scrolls it. An axis left at zero follows the room as before. The size
-row still reports the grid, so a program under a fixed grid sees no
-resize while the pane changes. The IDL fingerprint moves.
+- [`rust/imzero2/vendor/fux-vt/VENDORING.md`](../../rust/imzero2/vendor/fux-vt/VENDORING.md): pinned upstream commit, trimmed files, and update workflow.
+- [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md): §1.12 MIT licence notice for `fux-vt`.
+- [ADR-0267](./0267-imzero2-go-widget-api-contract-immediate-and-semi-retained.md): semi-retained Go widget contract followed by [`public/thestack/imzero2/egui2/widgets/console`](../../public/thestack/imzero2/egui2/widgets/console).

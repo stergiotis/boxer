@@ -1,100 +1,48 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-21
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0398: Images beyond a colour model — more sample kinds, declared invalid samples, stacks with axes, a placement, and a seam for readers
 
 ## Context
 
-[ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md)
-scoped the image engine to what a PNG or a JPEG holds: one to four planes
-under a colour model, in 8-bit, 16-bit unsigned or 32-bit float samples. Its
-Deferred section lists what that leaves out — bands beyond a colour model,
-extra axes, TIFF and FITS — and says how they are meant to arrive: "the image
-is planes with a model, and the recipe is per view, so that these add models,
-views and selectors rather than a second design."
+[ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) scoped the image engine to what PNG and JPEG files store: one to four planes under a colour model, in 8-bit unsigned, 16-bit unsigned, or 32-bit float samples. Its Deferred section listed bands beyond a colour model, extra axes, and scientific formats (such as TIFF and FITS), noting that keeping planes and presentation recipes separate lets those features add models, views, and selectors without replacing the core design.
 
-Measured images from remote sensing, astronomy and microscopy need four
-things the engine has no place for.
+Measured images from remote sensing, astronomy, and microscopy need four capabilities absent from the initial engine:
 
-- **Other sample kinds.** Elevation models and calibrated detector frames are
-  signed 16-bit; FITS has 32-bit integers and 64-bit floats as ordinary
-  types ([FITS Standard 4.0](https://fits.gsfc.nasa.gov/fits_standard.html)
-  §4.4.1.1, `BITPIX`); GeoTIFF products come in all of them.
-- **Samples declared invalid.** An integer raster marks "no measurement" with
-  a reserved code: FITS `BLANK`, GDAL's nodata value
-  ([raster data model](https://gdal.org/en/stable/user/raster_data_model.html)).
-  The engine knows one invalid sample, NaN in a float plane. A statistic that
-  counts a border of zeros as measurements is wrong without saying so.
-- **More planes than a colour model names, along more than one axis.** A
-  multispectral scene has a dozen bands; a spectral cube, a focus series and
-  a time series have one plane per position. They are one file, or one
-  acquisition, and a person looks at one, or three, of the planes at a time.
-- **A place.** Where a pixel is: an affine to a projected coordinate system
-  ([GeoTIFF 1.1](https://docs.ogc.org/is/19-008r4/19-008r4.html)), a world
-  coordinate system on the sky
-  ([FITS WCS](https://fits.gsfc.nasa.gov/fits_wcs.html)), a physical pixel
-  size. ADR-0373 §SD3 fixed the pixel convention so that this could be added
-  without a second one.
+- **More sample kinds.** Elevation models and calibrated detector frames use signed 16-bit integers. FITS uses 32-bit signed integers and 64-bit floats as standard sample types ([FITS Standard 4.0](https://fits.gsfc.nasa.gov/fits_standard.html) §4.4.1.1, `BITPIX`), and GeoTIFF products use all three.
+- **Invalid samples across integer and float planes.** Integer rasters mark missing measurements with a reserved code, such as FITS `BLANK` or GDAL's nodata value ([raster data model](https://gdal.org/en/stable/user/raster_data_model.html)). In float planes, all non-finite IEEE-754 values (`NaN`, `+Inf`, `-Inf`) are invalid measurements; accepting `±Inf` as data causes unbounded ranges and overflow, and treating a nodata border of zeros as valid silently corrupts statistics.
+- **More planes than a colour model names, along extra axes.** A multispectral scene has a dozen bands. A spectral cube, focus series, or time series has one plane per position along another axis. These arrive in one file or acquisition, while a user inspects one or three planes at a time.
+- **Pixel placement.** Scientific images map pixels to physical or world coordinates: an affine transform to a projected coordinate system ([GeoTIFF 1.1](https://docs.ogc.org/is/19-008r4/19-008r4.html)), a world coordinate system on the sky ([FITS WCS](https://fits.gsfc.nasa.gov/fits_wcs.html)), or a physical pixel spacing. ADR-0373 §SD3 fixed the pixel-coordinate convention so placement could build directly on it.
 
-Three lessons from systems that carry such data shape the decision.
+Four operational lessons inform the design:
 
-- **A general model left unfinished costs more than a narrow one finished.**
-  napari carried axis labels and units as inert metadata from 0.5.0 (2024)
-  until 0.7.0 (2026) made them effective
-  ([release notes](https://napari.org/stable/release/index.html)). What is
-  decided here is the smallest shape that readers of the formats above fill
-  completely.
-- **A reader's interpretation is behaviour.** Which georeferencing statement
-  a reader used when a file carries several, whether it shifted a half pixel
-  ([GDAL RFC 33](https://gdal.org/en/stable/development/rfc/rfc33_gtiff_pixelispoint.html)),
-  whether it flipped rows: each changes every coordinate downstream and none
-  is visible in the samples.
-- **Nothing found may be guessed at.** ADR-0373 §SD2 records an unstated
-  property as unknown; the same holds for a projection a reader does not
-  implement or a compression it does not decode.
-
-A fourth lesson is about where readers live. The formats that hold such
-images are many, each is a parser of untrusted bytes with fixtures and a
-fuzz corpus of its own, and which of them a deployment needs is that
-deployment's business. Readers for three of them were first written in this
-tree, under this decision, and then moved out to the module that uses them:
-what this tree owes a format is a way to be given one, and a check that a
-reader keeps the engine's rules.
+- **Finish a narrow model instead of shipping an inert general one.** napari stored axis labels and units as inert metadata from 0.5.0 (2024) until 0.7.0 (2026) made them active ([release notes](https://napari.org/stable/release/index.html)). This decision defines the smallest model that readers populate completely.
+- **A reader's interpretation affects every downstream coordinate.** Which georeferencing tag a reader chose when a file declares several, whether it applied a half-pixel shift ([GDAL RFC 33](https://gdal.org/en/stable/development/rfc/rfc33_gtiff_pixelispoint.html)), or whether it flipped rows is invisible in the sample values alone and must be recorded.
+- **Refuse unknown features instead of guessing.** ADR-0373 §SD2 records unstated properties as unknown; the same rule applies to an unimplemented projection or an unsupported compression codec.
+- **Keep format parsers out of the core repository.** Scientific image formats are numerous, and each parser handles untrusted bytes with its own fixtures and fuzz corpus. This repository provides the reader interface, a host registry, and a conformance kit that checks whether external readers follow the engine's rules; deployments register whichever format readers they need.
 
 ## Design space (QOC)
 
-**Question.** How do planes beyond a colour model, and axes beyond rows and
-columns, enter the model?
+**Question.** How do planes beyond a colour model, and axes beyond rows and columns, enter the data model?
 
 **Options.**
 
-- **O1** — widen the image: a colour model "bands" with any number of planes,
-  and axes on the image.
-- **O2** — a stack above the image: many planes along named axes, of which an
-  image — one plane, or three, under the existing colour models — is taken
-  without copying.
-- **O3** — an N-dimensional array type with named axes, of which rows and
-  columns are two, and the image becomes a view of it.
+- **O1**: widen `Image` with a `"bands"` colour model holding any number of planes and extra axes.
+- **O2**: add a **stack** above `Image` holding many planes along named axes, from which a 1-to-4-plane `Image` is selected without copying.
+- **O3**: introduce a general N-dimensional array type with named axes, making `Image` a 2-D view of it.
 
 **Criteria.**
 
-- **C1** — what stays unchanged: the tile source, the tiled store, the
-  mapping kernels, the viewer, which all take an image of at most four
-  planes.
-- **C2** — memory and tile size when a dataset has a dozen planes and a view
-  shows one.
-- **C3** — the meaning of "the image as stored" (ADR-0373 §SD1) stays one
-  thing.
-- **C4** — room for what is deferred: a recipe per band, sources larger than
-  memory, axes with coordinates.
-- **C5** — how much is decided now that no reader exercises.
+- **C1**: stability of the tile source, tiled store, mapping kernels, and viewer, all of which operate on 1-to-4-plane images.
+- **C2**: memory and tile overhead when a dataset holds a dozen planes and a view shows one.
+- **C3**: keeping `"the image as stored"` (ADR-0373 §SD1) unambiguous.
+- **C4**: room for deferred features (per-band recipes, out-of-core sources, axis coordinates).
+- **C5**: avoiding design commitments ahead of any concrete reader.
 
 **Assessment.** `++` strong positive, `+` positive, `−` negative, `−−` strong negative.
 
@@ -106,331 +54,180 @@ columns, enter the model?
 | C4 | −  | +  | ++ |
 | C5 | +  | ++ | −− |
 
-Under O1 every tile of a twelve-band scene carries twelve planes to show one,
-and a colour image and a band image differ only by a model that names
-nothing. O3 is what array libraries do and is the larger design: chunking,
-axis order and per-axis transforms are all open at once, and nothing that
-fills the model needs any of it yet.
+Under O1, every tile of a twelve-band scene stores twelve planes even when showing one, and colour images differ from arbitrary band images only by an uninformative model tag. O3 requires settling chunking, axis ordering, and per-axis transforms at once before any reader uses them.
 
 ## Decision
 
-We will take O2. The engine gains three sample kinds and a declared invalid
-sample on the plane; a **stack** of planes along named axes, from which an
-image is taken; a **placement** that says where pixels are; and a **seam**
-through which a host registers the readers that fill them. An image remains
-one to four planes under a colour model, and everything that shows or
-measures an image goes on taking one. Besides PNG and JPEG, this tree holds
-no reader of its own.
+We adopt O2. The image engine gains three sample kinds and uniform invalid-sample handling (declared nodata codes and all non-finite IEEE-754 floats). It also adds a **stack** of planes along named axes from which images are selected, a **placement** mapping pixel coordinates into a stated frame, and a **reader interface and registry** through which hosts plug in format decoders. An `Image` stays one to four planes under a colour model, so existing display and measurement paths keep their contract. Apart from PNG and JPEG, this repository bundles no format readers of its own.
 
 ### Subsidiary design decisions
 
-- **SD1 — Three more sample kinds.** Signed 16-bit, signed 32-bit and 64-bit
-  float join the three of ADR-0373 §SD2, stored as read and never narrowed.
-  An integer kind of at most 16 bits has a histogram with one bin per code
-  and compiles to a lookup table; signed 32-bit and 64-bit float are binned
-  and windowed as 32-bit float is. A reduced level of an integer plane holds
-  rounded means in the plane's own kind. The identifiers of the existing
-  kinds do not change, so the digest of an image that existed before is the
-  same. Unsigned 32-bit, 64-bit integers and complex samples are not kinds: a
-  reader refuses them by name.
-- **SD2 — A plane may declare one stored value invalid.** Besides NaN in a
-  float plane, a plane of any kind may name one stored value that marks "no
-  measurement". An invalid sample is left out of every range, histogram,
-  percentile and statistic and counted as invalid; it is drawn as an invalid
-  sample is; a reduced cell is the mean, minimum and maximum of its valid
-  samples and invalid when it has none. A mean that would round onto the
-  declared value is moved to the neighbouring code: a reduced level is for
-  drawing, and no number is read from one (ADR-0373 §SD8). The declaration is
-  not part of an image's digest, as the value transform is not. The planes of
-  an image or a stack share one declared value or none, and an alpha plane
-  declares none: where a file states both transparency and an invalid value,
-  the value is recorded and not applied.
-- **SD3 — The stack.** A stack is planes of one size and one kind arranged
-  along named axes other than rows and columns. An axis has a name, a size, a
-  role, and optionally a unit with a coordinate per position (a wavelength, a
-  time, a depth) and a label per position. The role is one of two: a **band**
-  axis, whose positions are measured together and may be shown together; or
-  a **selector** axis, of which a view shows one position. A stack has at
-  most one band axis. An image is taken from a stack by naming a position on
-  every selector axis and one or three positions on the band axis; it shares
-  the stack's planes, and it carries the labels of the positions it was
-  taken from, so a readout names a band and not "red". A stack whose band
-  axis is a colour model says so, and the image as stored is that selection.
-  Planes that differ in size or kind are separate stacks. A stack is resident
-  in memory and bounded as an image is (ADR-0374 §SD9).
-- **SD4 — The placement.** A placement is an affine from the continuous pixel
-  coordinates of ADR-0373 §SD3 to coordinates in a frame, and what the frame
-  is: a coordinate reference system named by the code the file gave
-  (recorded, and its coordinates are whatever that system defines — the
-  engine holds no projection library); a gnomonic projection of the sky about
-  a reference point, which the engine evaluates to longitude and latitude; a
-  physical scale in a unit; or nothing. It records which statement of the
-  file it was derived from. What a file declares and the engine cannot
-  evaluate — another projection, a distortion polynomial, a second coordinate
-  system — is recorded as declared and not applied, and where the affine
-  alone would then misplace pixels the placement is left empty rather than
-  approximated. A reduced level's placement follows from its factor. Images
-  and stacks carry one placement; it is not part of the digest.
-- **SD5 — A reader converts conventions and says so.** A reader delivers the
-  pixel convention of ADR-0373 §SD3 — row 0 at the top, a pixel covering
-  [col, col+1) — whatever its format uses, and records what it did: rows
-  flipped, a half-pixel shift for a point-registered raster, an axis order
-  reversed. It takes its input as random-access bytes, so that a ranged
-  source can be put under it later without a new signature. It refuses a
-  file over a pixel, byte or plane limit from the header, before reading
-  samples, and it refuses by name what it does not read; it guesses at
-  nothing. Where one reader's name covers several variants of its format —
-  wider offsets, an archive of arrays, a compressed wrapping — the variant
-  read is recorded in the provenance in the format's own word. A file that
-  ends before what is read is malformed; a read that fails for another
-  reason is no refusal and reaches the caller as it is.
-- **SD6 — The seam.** A reader is a value that states its format — a name,
-  a title for a person, the endings its files usually carry, and a version
-  of its own reading — recognises its files from their first bytes, says
-  what a file holds, and decodes into a stack under the caller's limits.
-  Readers are held in a registry. A host fills the process's registry where
-  it wires its apps, in one visible place, and not by the side effect of an
-  import: a reader that is linked is a parser of untrusted bytes, and which
-  ones a deployment exposes should be readable at one site. A name is
-  registered once. A file that two readers claim is refused, naming both;
-  no order of registration decides. PNG and JPEG are registered as readers
-  too, so that one call opens anything the host reads. The app goes on
-  streaming those two as ADR-0374 §SD7 has it, and recognises them before it
-  asks the registry: a second reader a host registered for their bytes is
-  not asked by the app.
-- **SD7 — A file's entries.** A file may hold several images: the header
-  units of one format, the arrays of an archive of another. A reader lists
-  them as entries — each with an identifier stable for that file, a title,
-  its shape and kind, and whether it can be read or, with the kind of the
-  refusal, why not. Exactly one entry is the default: the one a plain open
-  reads, or, in a file with nothing readable, the one it would have read,
-  whose refusal is then the file's. Decoding names an entry or takes that
-  default. An
-  app that holds a file's bytes can so show another entry without the
-  person opening the file again, and an agent can ask which there are.
-- **SD8 — The refusals are the seam's own.** No reader claims the file, or
-  more than one does; the file uses something its reader does not read; the
-  file is over a limit; the file is malformed; the file has no entry of the
-  name asked for. A reader wraps one of the last four and its message names
-  the feature, the limit, the defect or the entry, so an app shows the
-  reader's sentence and still knows which kind of refusal it is without
-  knowing the reader. A refusal's bare words and its kind can be read back
-  from it. The seam also supplies the reads that keep a failed read apart
-  from a defect, through a decompressor too, by marking the failures of the
-  file's source.
-- **SD9 — A conformance kit.** What SD5 to SD8 ask of a reader is checked by
-  a kit a reader's own tests run against it: that it describes itself
-  completely, recognises what it claims and nothing shorter than its own
-  signature, lists entries that decode to what they announce, refuses over
-  each limit before reading samples, stops when cancelled, wraps the seam's
-  refusals, survives every truncation of a valid file without a panic, and
-  does not report a read that failed as a file that is malformed. It takes
-  a file with nothing readable, too, and holds its default to the refusal it
-  announced.
-  "Before reading samples" is measured against what the reader reads to
-  list a file's entries, so a reader that must read a whole file to list
-  them is not held by it and owes a test of its own; a reader's own working
-  bounds, on a chunk or a tile, are named as its own and set so that a file
-  within the caller's limits still decodes; and the kit cannot know a
-  format's signature, so
-  it offers a reader the empty input, zeros, noise and other formats' first
-  bytes.
-  The kit carries a format of its own, used by this tree's tests only, so
-  that the app's paths for stacks, entries and refusals are exercised
-  without a real format.
+#### SD1 — Three more sample kinds ✓
+
+Signed 16-bit integers, signed 32-bit integers, and 64-bit floats join the three kinds from ADR-0373 §SD2. Samples are stored as read and never narrowed.
+
+Integer kinds up to 16 bits produce exact one-bin-per-code histograms and compile to lookup tables. Signed 32-bit integers and 64-bit floats use binned histograms and windowed mapping like 32-bit floats. Reduced pyramid levels of an integer plane store rounded means in that plane's own sample kind. Existing kind identifiers stay unchanged, so digests of previously supported images remain identical. Unsigned 32-bit integers, 64-bit integers, and complex samples are unsupported; a reader refuses them by name.
+
+#### SD2 — Uniform invalid samples and declared nodata codes ✓
+
+All non-finite IEEE-754 floating-point samples (`NaN`, `+Inf`, `-Inf`) are invalid samples uniformly across `imaging`, `levels`, `stats`, `tiles`, `regions`, `display`, and `ops`. In addition, a plane of any kind may declare one stored value that means `"no measurement"`.
+
+Every invalid sample (whether non-finite float or declared code) is excluded from ranges, histograms, percentiles, statistics, reductions, region measurements, display windows, and operator inputs, counted separately as invalid, and drawn with the invalid-sample appearance. Each reduced pyramid cell holds the mean, minimum, and maximum of its valid inputs and becomes invalid when none are valid. If a reduced cell's rounded mean equals the declared invalid code, it shifts by one step to the neighbouring code (towards the exact mean, or up on a tie; to the next representable float in float planes). Reduced levels exist solely for display and never supply numeric measurements (ADR-0373 §SD8).
+
+The declared invalid value is excluded from an image's digest, just like the value transform. All planes of an image or stack share one declared value or none, and an alpha plane declares none. When a file declares both transparency and an invalid value, the value is recorded in provenance and not applied.
+
+#### SD3 — Stacks with named axes ✓
+
+A `Stack` holds planes of identical dimensions and sample kind arranged along named axes beyond rows and columns. Each axis has a name, a size, a role, and optional per-position coordinates (wavelength, time, or depth with a unit) and labels.
+
+An axis takes one of two roles:
+- **Band axis**: positions measured together that may be displayed together (at most one band axis per stack).
+- **Selector axis**: positions inspected one at a time.
+
+Selecting an image from a stack specifies one position on every selector axis and one or three positions on the band axis. The resulting image shares the stack's underlying planes without copying and retains the selected position labels so readouts show the band name instead of `"red"`. A stack whose band axis matches a colour model declares it, making that selection the image as stored. Planes differing in size or sample kind become separate stacks. Stacks are resident in memory under the same byte bound as images (ADR-0374 §SD9).
+
+#### SD4 — Pixel placement ✓
+
+A `Placement` maps the continuous pixel coordinates of ADR-0373 §SD3 via an affine transform into one of four frames:
+- A coordinate reference system identified by the code from the file (coordinates stay in that system; the engine embeds no projection library).
+- A gnomonic sky projection about a reference point, which the engine evaluates to longitude and latitude.
+- A physical pixel scale with a unit.
+- None (unplaced).
+
+The placement records which file header statement produced it. Anything the file declares that the engine cannot evaluate (other map projections, distortion polynomials, secondary coordinate systems) is recorded as declared and unapplied. Whenever applying only the affine part would misplace pixels, the placement stays empty instead of approximating. Reduced levels derive their placement from their scale factor. Each image and stack holds at most one placement, and placement is excluded from the content digest.
+
+#### SD5 — Readers normalise conventions and report provenance ✓
+
+Every reader outputs pixels in the convention of ADR-0373 §SD3 (row 0 at the top, each pixel covering `[col, col+1)`) regardless of file layout, and records each conversion in provenance (flipped rows, half-pixel shift for point-registered rasters, reversed axis order).
+
+Readers accept random-access input (`io.ReaderAt` plus byte size) so ranged sources can back them later without changing the interface. A reader enforces pixel, byte, and plane limits from the header before decoding sample data, refuses unsupported features by name, and guesses nothing. When one reader covers multiple format variants (such as wider offsets, multi-array archives, or compressed wrappers), it records the variant in provenance using the format's own terminology. Premature end-of-file is reported as malformed input; other underlying I/O failures pass through untouched so callers distinguish read errors from bad files.
+
+#### SD6 — Reader interface and explicit host registry ✓
+
+A reader describes its format (name, human title, common file extensions, and reader version), detects matching files from leading header bytes, lists file entries, and decodes an entry into a stack within caller-supplied limits.
+
+Readers live in a registry populated explicitly where a host wires its apps, never via package `init` side effects. Every linked reader parses untrusted bytes, so the set exposed by a deployment must be visible at one wiring site and replaceable in tests. Each format name registers once. If two registered readers claim the same file bytes, opening fails naming both readers; registration order never breaks ties.
+
+PNG and JPEG register as standard readers so one entry point opens every format a host supports. `apps/imagescope` continues to stream PNG and JPEG directly as designed in ADR-0374 §SD7 and recognises them before consulting the registry, so a duplicate host reader for PNG or JPEG is bypassed by the streaming path.
+
+#### SD7 — Multi-entry files ✓
+
+A single file can contain multiple images (such as FITS header-data units or multi-array archives). A reader enumerates them as entries, each with a file-stable identifier, a title, dimensions and sample kind, and readability status (or refusal category and message when unreadable).
+
+Exactly one entry is marked as the default: the entry opened by a plain open call, or, when no entry is readable, the entry whose refusal represents the file. Decoding selects either a named entry or the default. An app holding the file bytes can switch entries without re-opening the file, and agents can query the entry list.
+
+#### SD8 — Typed refusal taxonomy and read-error isolation ✓
+
+[`public/science/imaging/decode`](../../public/science/imaging/decode/doc.go) defines six refusal categories: no reader claims the file, multiple readers claim the file, unsupported format feature, limit exceeded, malformed file, and unknown entry name.
+
+Readers wrap the last four refusal errors with messages naming the specific feature, limit, defect, or entry. Callers can display the reader's message and switch on the refusal kind without knowing which reader produced it, and can extract both the category and bare message. The decode package also provides read wrappers (including through decompressors) that tag underlying source errors so read failures are never misclassified as malformed files.
+
+#### SD9 — Reader conformance kit ✓
+
+[`public/science/imaging/decode/decodetest`](../../public/science/imaging/decode/decodetest/doc.go) provides a test suite that every external reader runs in its own tests to verify SD5 through SD8:
+- Complete format metadata and accurate magic-byte detection (rejecting empty input, zeros, random noise, other formats' headers, and inputs shorter than its signature).
+- Listed entries decode to the dimensions, kind, and readability announced.
+- Files exceeding pixel, byte, or plane limits are refused before reading sample data, measured against the bytes read to list entries (readers that must scan an entire file to list entries are exempt from that check and supply their own limit test).
+- Context cancellation stops decoding promptly.
+- Refusals wrap the package's refusal categories, any truncation of a valid file completes without panicking, and injected I/O errors are never reported as malformed input.
+- Files with no readable entry reproduce the default entry's announced refusal.
+- Reader-internal chunk or tile bounds are named explicitly and chosen so files within the caller's limits still decode.
+
+The kit includes an in-tree synthetic test format used only by tests so `apps/imagescope` exercises stacks, multi-entry files, and refusals without bundling a production format parser.
 
 ### Milestones
 
-- **M1** ✓ — the model: kinds, the invalid value, the stack, the placement and
-  the digest of a stack, in [`imaging`](../../public/science/imaging/doc.go).
-  An image taken from a stack has the digest the same planes give when
-  assembled directly, from plane digests computed once; a stack's own digest
-  cannot equal an image's.
-- **M2** ✓ — the kernels and their callers honour them: mapping, histograms
-  and statistics, levels, the tiled store, the viewer's readout, the app's
-  reads. A mean that lands on the declared value moves to the neighbouring
-  code on the side of the exact mean, and up when the two are equal; in a
-  float plane to the next float. In a colour image a pixel with an invalid
-  sample in any colour plane is drawn as transparent pixels are. A colour
-  image of a binned kind — 32-bit integer, either float — is not mapped as
-  stored, as a 32-bit float one was not before: the viewer, given such an
-  image, shows its first plane.
-  [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md)
-  gave it a view of its own, the composite, which the app opens it in.
-- **M3** ✓ — the seam: the reader contract, the registry, entries, the
-  refusals and the conformance kit with its test format, in
-  [`imaging/decode`](../../public/science/imaging/decode/doc.go). The
-  readers for TIFF, FITS and NPY built under this decision on 2026-11-21
-  leave the tree with it.
-- **M4** ✓ — the app opens what its host registered: a band and a position
-  chosen from a stack, the readout in frame coordinates. A stack opens on
-  the image as stored where its bands are a colour model and on its first
-  band otherwise. A change of selection runs off the frame as its own
-  phase, a newer one superseding the one under way; it keeps the view and
-  the marked region, keeps the recipe while the colour model stays the
-  same, and says which limits it recomputed. Every reading and measurement
-  names the selection it was computed on. Three bands of a binned kind were
-  refused with the remedy until
-  [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md)
-  gave them a view. What opens through the app is bounded by the file
-  broker's read limit.
-- **M5** ✓ — the app lists the formats of its host, offers a file's entries,
-  and shows another entry from the bytes it holds. It holds a file's bytes
-  only while the file has more than one entry and is the one open. While an
-  entry is being read, a change of position or bands is refused rather than
-  superseding it.
+- **M1 — Core data model.** ✓ Added the three sample kinds, declared invalid values, `Stack` with axes, `Placement`, and stack digests in [`public/science/imaging`](../../public/science/imaging/doc.go). An image selected from a stack has the same digest as those planes assembled directly (from cached per-plane digests), while a stack's own digest stays distinct from any image digest.
+- **M2 — Kernels and callers.** ✓ Updated mapping, histograms, statistics, reduced levels, the tiled store, viewer readouts, and app reads to honour all six sample kinds, non-finite IEEE-754 floats, and declared invalid values. In a colour image, any pixel with an invalid sample in a colour plane renders with the invalid-sample appearance. Colour images of binned kinds (32-bit integer, 32-bit float, 64-bit float) cannot map through a direct colour lookup table: the viewer widget displays the first plane, while `apps/imagescope` opens them in the composite view added by [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md).
+- **M3 — Reader interface, registry, and conformance kit.** ✓ Added the reader contract, registry, entry listing, refusal taxonomy, PNG/JPEG registrations, and `decodetest` conformance kit with its synthetic test format in [`public/science/imaging/decode`](../../public/science/imaging/decode/doc.go).
+- **M4 — Stack selection and coordinate readout in the app.** ✓ Enabled `apps/imagescope` to open host-registered formats, select bands and selector-axis positions, and report coordinates in the placement frame. A stack opens as stored when its band axis matches a colour model, and on its first band otherwise. Selection changes run off-frame as a cancellable phase (newer requests supersede older ones), preserving viewport, marked region, and compatible display recipes while reporting recomputed limits. Every reading and measurement records the selection it used; file opens respect the file broker's read limit. Three bands of a binned kind open through the composite view of [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md).
+- **M5 — Format listing and multi-entry opening in the app.** ✓ Added host format listing and entry switching in `apps/imagescope`. The app retains file bytes in memory only while the open file has multiple entries; while an entry decode is active, band or position changes are refused instead of superseding the decode.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| Exported Go API: `public/science/imaging` | three sample kinds, a plane's invalid value, `Stack` and its axes, `Placement`; plane labels and a placement on an image | the digest, `samples`, the package-properties table, the image engine how-to |
-| Exported Go API: `imaging/display`, `imaging/stats`, `imaging/levels`, `imaging/tiles` | every kernel takes the six kinds and honours an invalid value | their tests, each against a direct evaluation |
-| Exported Go API: `imaging/decode` | the reader contract, a registry and the process's own, entries, limits and six refusals; PNG and JPEG as readers | a conformance kit (`decode/decodetest`) with a test format; the image engine how-to |
-| A host's wiring site | registers the readers it exposes | whatever lists what a host mounts |
-| Exported Go API: `widgets/imageview` | the readout and the source description carry the new kinds, an invalid value and plane labels | `widgets/conformance`, the gallery demo |
-| App operations: `apps/imagescope` | reads report the new kinds, invalid samples and labels; the formats of the host and a file's entries are listed, and an entry is chosen | its help book |
-| egui2 IDL, FFFI2 frame, renderers | none | — |
+| Exported Go API: `public/science/imaging` | three sample kinds, declared invalid value, uniform non-finite float invalidity, `Stack` and axes, `Placement`, plane labels and placement on `Image` | digest calculation, `samples`, package-properties table, [`doc/howto/image-engine.md`](../howto/image-engine.md) |
+| Exported Go API: `imaging/display`, `imaging/stats`, `imaging/levels`, `imaging/tiles` | every kernel handles six sample kinds, non-finite floats, and declared invalid values | kernel tests against direct reference evaluations |
+| Exported Go API: `public/science/imaging/decode` | reader contract, registry, entries, limits, six refusal categories, PNG/JPEG readers | [`public/science/imaging/decode/decodetest`](../../public/science/imaging/decode/decodetest/doc.go) conformance kit and test format, [`doc/howto/image-engine.md`](../howto/image-engine.md) |
+| Host wiring sites | explicit registration of deployment format readers | host capability and format listings |
+| Exported Go API: `public/thestack/imzero2/egui2/widgets/imageview` | readouts and source descriptions expose the new kinds, invalid values, and plane labels | `widgets/conformance`, gallery demo |
+| App operations: `apps/imagescope` | reads report new kinds, invalid samples, and labels; host formats and file entries are listed and selectable | app help book |
+| egui2 IDL, FFFI2 frame, renderers | none | none |
 
 ## Alternatives
 
-- **O1, a colour model for bands.** Rejected on C1 and C2: every consumer of
-  an image would meet images of any plane count, and tiles would carry planes
-  no view shows.
-- **O3, an N-dimensional array.** Rejected for now on C5; the stack's axes
-  are named and typed so that it can become a view of one.
-- **Convert an integer plane with an invalid value to float and NaN.**
-  Rejected: it changes the kind the file had, gives up the exact histogram of
-  a 16-bit plane, and doubles the memory of the common case.
-- **A validity mask plane beside each plane.** Rejected: a byte per sample
-  for what the formats here state as one value. A mask a file stores as its
-  own raster is a plane of its own and is deferred.
-- **A projection library, or EPSG codes resolved to parameters.** Rejected
-  here: a dependency and a registry for what a viewer of one image needs
-  only as a name. Coordinates are given in the file's system and labelled
-  with it.
-- **Readers for TIFF, FITS and NPY in this tree.** Built first, under this
-  decision, and moved out: three parsers of untrusted input, their fixtures
-  and their fuzz corpora are a standing cost to a library whose viewer needs
-  only to be handed a stack, and the next format would have raised the same
-  question again.
-- **Registration by importing a reader's package.** Rejected: it is how the
-  apps of this tree register, and it suits code a host chooses by linking
-  it. A parser of files is better named where the host is wired, where a
-  test can also give an app a registry of its own.
-- **The first registered reader wins a file two of them claim.** Rejected:
-  it makes what a file opens as depend on the order of two lines.
-- **A closed list of formats in the engine.** Rejected: it is what the seam
-  replaces; a format is known by the name its reader registers.
-- **Readers out of process, or compiled to WebAssembly behind one
-  interface.** Not decided here: a reader behind this seam may be built
-  either way, and the seam does not ask.
-- **A registry that recovers a reader's panic.** Not taken: the kit holds a
-  reader to not panicking on truncated input, and a panic that gets past it
-  is a defect to be seen, not a refusal to be shown.
+- **O1: a `"bands"` colour model on `Image`.** Rejected on C1 and C2: every consumer would handle arbitrary plane counts, and tiles would store planes that no view displays.
+- **O3: a general N-dimensional array.** Deferred on C5: `Stack`'s named, typed axes leave room to wrap an N-dimensional array later without settling chunking and transforms prematurely.
+- **Promote integer planes with nodata codes to float and `NaN`.** Rejected: it alters the file's sample kind, forfeits exact one-bin-per-code 16-bit histograms, and doubles memory in the common 16-bit case.
+- **Attach a separate validity mask plane to every plane.** Rejected: costs a full byte per sample for formats that state one nodata code. File-supplied raster masks are separate planes and belong in `Deferred`.
+- **Embed a projection library or EPSG lookup table.** Rejected: adds a heavy dependency and registry when a single-image viewer only needs to label coordinates in the file's own system.
+- **Bundle TIFF, FITS, and NPY readers in this repository.** Built initially on 2026-11-21 and moved out. Maintaining three untrusted-byte parsers, their fixtures, and their fuzz corpora is a standing burden for a core library whose viewer only needs a `Stack`. Every new scientific format would repeat that problem.
+- **Register readers via blank-import `init` side effects.** Rejected: unlike apps selected by linking, file parsers are untrusted-input boundaries better named explicitly at the host wiring site, which also lets tests inject isolated registries.
+- **First registered reader wins ambiguous files.** Rejected: makes file decoding depend on registration order.
+- **Closed format enum inside the engine.** Rejected: replaced by the open reader registry so external modules add formats without modifying `boxer`.
+- **Out-of-process or WebAssembly readers behind the same interface.** Left open: nothing in the reader interface prevents a reader implementation from running out of process or in WebAssembly.
+- **Recover reader panics inside the registry.** Rejected: `decodetest` requires readers not to panic on truncated input; an escaped panic signals a reader bug and should fail loudly instead of looking like a file refusal.
 
 ## Consequences
 
 ### Positive
 
-- A file from an instrument opens with its own sample kind, its invalid
-  samples excluded from every number, and its pixels placed.
-- The viewer, the store and the mapping kernels keep taking an image; a
-  stack is selection in front of them.
-- A reader that is put over a ranged source later keeps its signature.
+- Instrument files open with their native sample kind, invalid samples excluded from every calculation, and pixel coordinates placed in their declared frame.
+- The viewer, tiled store, and mapping kernels continue operating on 1-to-4-plane images; `Stack` stays a thin selection layer in front of them.
+- Putting a ranged source beneath the reader interface later requires no signature change.
 
 ### Negative
 
-- Every kernel has six kinds and an invalid-value branch where it had three
-  kinds and NaN; each addition is a place a kind can be handled wrongly, held
-  by tests against a direct evaluation.
-- This tree reads no measured-image format itself: out of the box the app
-  opens PNG and JPEG, and what else it opens is the host's doing.
-- A reader's faithfulness is its module's to show; the kit checks the
-  contract, not that a format was read correctly.
-- A stack is resident: a time series or a cube that does not fit in memory
-  does not open.
-- Coordinates in a projected system are labelled, not converted: two images
-  in different systems cannot be compared by position.
+- Every kernel handles six sample kinds, non-finite IEEE-754 floats (`NaN`, `+Inf`, `-Inf`), and an optional declared invalid code instead of three kinds and `NaN` alone; direct-evaluation tests guard each combination.
+- Out of the box, `boxer` opens only PNG and JPEG; any scientific format requires host registration of a reader.
+- Each external module is responsible for verifying that its reader decodes its format faithfully; `decodetest` checks engine-contract compliance, not format accuracy.
+- Stacks are resident in memory, so cubes or time series exceeding the memory bound do not open.
+- Projected coordinates are labelled without reprojection, so two images in different coordinate reference systems cannot be compared by world position.
 
 ### Neutral
 
-- A consumer's own `switch` over sample kinds meets three kinds it did not
-  list.
-- A format that stores its bottom row first is read top row first; an
-  image's digest is of the samples in the engine's order.
-- A reduced level of a plane with an invalid value can differ by one code
-  from the mean of its valid samples.
+- Downstream `switch` statements over `SampleKindE` encounter three new sample kinds.
+- Bottom-up file formats decode top row first; content digests hash samples in the engine's top-down order.
+- A reduced pyramid cell on a plane with a declared invalid code can differ by one code from the exact valid-sample mean when nudged off the invalid sentinel.
 
 ## Migration — Tier 1
 
-- **Breaks.** In the model and the kernels nothing stops compiling.
-  `SampleKindE.IsInteger` is true for
-  the signed kinds too; a caller that used it to mean "has one histogram bin
-  per code" needs `Codes`, which says so. `NominalMax` goes on answering for
-  unsigned kinds only, and `NominalRange` answers for every integer kind.
-  The packages `decode/tiff`, `decode/fits` and `decode/npy`, the four
-  format values named after them and the dispatch that knew them, all
-  published for a day, are removed.
-- **Path.** Re-read each `switch` over `SampleKindE` in consuming code. A
-  module that read those formats through this tree registers readers with
-  the seam; the three packages are in this repository's history at the
-  commit before their removal.
-- **Regeneration.** The package-properties table and the surface document.
-- **Old shape.** The model's is kept, the additions beside it; the
-  readers' is removed outright.
+- **Breaks.** Model and kernel additions stay source-compatible. `SampleKindE.IsInteger` returns true for signed integer kinds as well; callers checking for one-bin-per-code histograms switch to `Codes`. `NominalMax` still answers for unsigned kinds only, while `NominalRange` covers every integer kind. The short-lived `decode/tiff`, `decode/fits`, and `decode/npy` packages (along with their format constants and hard-coded dispatch) were removed on 2026-11-21.
+- **Path.** Audit each `switch` over `SampleKindE` in consuming code. Modules that need TIFF, FITS, or NPY register their own readers through `public/science/imaging/decode`; the removed reference implementations remain in git history at the commit before their removal.
+- **Regeneration.** Regenerate the package-properties table and [`doc/SURFACE.md`](../SURFACE.md).
+- **Old API.** Model additions keep the previous API intact; the bundled scientific readers are removed outright.
 
 ## Verification plan — Tier 1
 
-- **Lane.** Default `go test`: each kernel over the six kinds, with and
-  without an invalid value, against a direct evaluation; a stack's
-  selections sharing its planes; the placement against closed-form cases and
-  its own inverse; the registry's refusals; the conformance kit over the
-  test format and over PNG and JPEG; the app opening the test format's
-  stacks, entries and refusals.
-- **What would fail.** A signed sample read as unsigned; an invalid sample
-  counted in a mean or drawn as data; a reader that passes the kit while
-  reading samples over a limit, or ignoring a cancel; a file two readers
-  claim opening as either; a digest of an existing image that changed.
-- **Gap.** No measured-image format is read in this tree, so no lane here
-  holds a placement or an invalid value to a real file; the samples and the
-  test format stand in.
+- **Lane.** Default `go test`:
+  - Every kernel across all six sample kinds, with and without declared invalid codes and non-finite floats (`NaN`, `+Inf`, `-Inf`), checked against direct reference evaluations.
+  - Stack selections sharing backing planes and matching direct-assembly digests.
+  - Placement transforms tested against closed-form cases and their own inverses.
+  - Registry refusal paths and `decodetest` run over the synthetic test format, PNG, and JPEG.
+  - `apps/imagescope` tests opening test-format stacks, multi-entry files, and refusals.
+- **What would fail.** A signed sample read as unsigned, a declared invalid value or `±Inf` counted in a mean, range, or display window, or any digest change on existing PNG/JPEG images. Also a reader passing `decodetest` while reading samples past a limit or ignoring cancellation, or an ambiguous file claimed by two readers opening as either.
+- **Gap.** Because no production scientific format reader lives in this repository, in-tree tests validate placement and invalid values using synthetic samples and `decodetest`'s test format instead of real instrument files.
 
 ## Deferred
 
-- **Stacks and files larger than memory**: ranged reads, a file's own
-  reduced-resolution directories, chunked formats.
-- **Unsigned 32-bit samples and label images**, which are identifiers and
-  not measurements: nearest reduction, no arithmetic, a colour per id.
-- **Other projections, distortion polynomials, resolving a reference
-  system's code.**
-- **Mask rasters, and a mask per band.**
-- **A reader over a ranged source**, and a registry entry that says a
-  reader can use one.
+- **Stacks and files larger than memory**: ranged reads, multi-resolution overview directories, and chunked formats.
+- **Unsigned 32-bit samples and label images**: identifier rasters requiring nearest-neighbour reduction, no arithmetic, and per-ID colours.
+- **Additional map projections, distortion polynomials, and EPSG code resolution.**
+- **Separate raster masks and per-band masks.**
+- **Ranged-source readers** and registry metadata advertising ranged-read support.
 
 ## Status
 
-Proposed — awaiting review by the repository owner.
+Accepted 2026-12-26. All subsidiary design decisions (SD1 through SD9) and all five milestones (M1 through M5) are implemented and verified, including the 2026-12-17 uniform non-finite float invalidity policy.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
-See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
-
-## Updates
-
-### 2026-12-17 — Uniform non-finite float invalidity policy
-
-All non-finite IEEE-754 floating-point samples (`NaN`, `+Inf`, `-Inf`) are now
-treated as invalid samples uniformly across `imaging`, `levels`, `stats`,
-`tiles`, `regions`, `display`, and `ops`. Previously `±Inf` was accepted as a
-valid sample in `Plane.StoredAt`, `Plane.StoredRange`, and several kernels while
-causing unbounded ranges, degenerate windows, or arithmetic overflow downstream.
-Non-finite float samples are now excluded from ranges, histograms, percentiles,
-statistics, reductions, region measurements, display windows, and operator
-inputs in the same way as `NaN` and declared invalid codes.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place, Tier 2 dated `## Updates` entry, Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) — the engine this extends; §SD2, §SD3, §SD8 and its Deferred section.
-- [ADR-0374](./0374-imageview-shows-a-tile-source-and-the-decoder-streams-into-one.md) — the tile source and the memory bound.
-- [GeoTIFF 1.1](https://docs.ogc.org/is/19-008r4/19-008r4.html) and GDAL's [raster data model](https://gdal.org/en/stable/user/raster_data_model.html) — a placement and an invalid value as formats state them.
+- [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md): the image engine extended here (§SD2, §SD3, §SD8, and Deferred).
+- [ADR-0374](./0374-imageview-shows-a-tile-source-and-the-decoder-streams-into-one.md): tile sources, streaming PNG/JPEG decoding, and memory bounds.
+- [ADR-0401](./0401-showing-bands-together-a-recipe-per-band-an-additive-composite-and-limits-by-zscale.md): composite display view for multi-band and binned-kind colour images.
+- [GeoTIFF 1.1](https://docs.ogc.org/is/19-008r4/19-008r4.html) and GDAL's [raster data model](https://gdal.org/en/stable/user/raster_data_model.html): placement and nodata conventions.
 - [FITS Standard 4.0](https://fits.gsfc.nasa.gov/fits_standard.html); Greisen & Calabretta 2002 and Calabretta & Greisen 2002, [representations of world coordinates in FITS](https://fits.gsfc.nasa.gov/fits_wcs.html).

@@ -446,6 +446,15 @@ with before. As built, the window host asks through a service of its own
 with the grant policy, and a stage's record is a log line, not a trail
 row: ADR-0417 Q1 and Q4 leave both to review.
 
+### 2026-12-26 — ADR-0417 accepted; stage policy and audit record settled
+
+[ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)
+was accepted with both Q1 and Q4 settled as built: stage rendering remains
+inside `runtime/capture` (preserving the single policy enforcement point and
+serialized replay queue), and stage renders write a host log line only without
+a capture trail row (bytes stay in-window until the file-broker save dialog
+audits the exit).
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md) — task grants, §SD7 labels, §SD11 capture.

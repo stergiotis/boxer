@@ -1,323 +1,346 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-28
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0413: App problems — a window publishes its current problems as records, the runtime lists them, and one widget draws them
 
 ## Context
 
-Apps report their own errors and warnings in their own way. A query failed,
-a file did not parse, 37 rows were skipped, the connection is gone. A survey
-of the apps on 2026-11-28 found these patterns:
+Apps report their errors and warnings inconsistently. A query fails, a file
+does not parse, 37 rows are skipped, or a connection drops. A survey of the
+apps on 2026-11-28 found four recurring issues:
 
-- Each app keeps its own `lastErr`, `lastError` or `status` string. The next
-  outcome overwrites it, so there is no history and no count, and two
-  concurrent faults hide each other.
-- The same error is drawn toned in one app and as plain text in the next.
-  Raw `err.Error()` often appears with no plain sentence before it, which
-  keelson-ux N5 asks for. `errorview` exists for the verbatim chain, and no
-  app under `apps/` uses it.
-- Several failures are only logged, and the window shows nothing.
-- An agent finds out about a problem only through each app's state query.
-  Every app spells the fields its own way, and none has a severity. Play's
-  `get_diagnostics` is the one structured exception. No table lists what is
-  wrong across the desktop.
+- Each app keeps its own `lastErr`, `lastError`, or `status` string. The next
+  outcome overwrites it, leaving no history and no count, and concurrent faults
+  hide each other.
+- The same error appears toned in one app and as plain text in another. Raw
+  `err.Error()` often appears without the plain sentence before it that
+  keelson-ux N5 asks for. `errorview` renders verbatim error chains, but no app
+  under `apps/` used it.
+- Several failures are only logged, so the window shows nothing.
+- An agent discovers a problem only through each app's state query. Each app
+  names those fields differently and omits severity. Play's `get_diagnostics`
+  was the lone structured exception, and no table listed faults across the
+  desktop.
 
-The runtime's existing channels do not cover this. Attention
-([ADR-0323](./0323-attention-levels-one-table-two-scales-configurable-within-a-floor.md)) ranks events
-across the desktop with a closed vocabulary of kinds. It is for what reaches
-the person outside the window, and an app cannot add a kind to it. The decision
-queue ([ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md))
-holds questions, not faults. Notifications
+Existing runtime channels solve different problems. Attention
+([ADR-0323](./0323-attention-levels-one-table-two-scales-configurable-within-a-floor.md))
+ranks events that reach a person outside the window using a closed vocabulary
+of kinds that apps cannot extend. The decision queue
+([ADR-0324](./0324-the-persons-decisions-wait-in-a-host-queue-not-in-modals.md))
+holds pending user decisions. Notifications
 ([ADR-0411](./0411-notifications-an-app-a-task-holds-tells-the-harness-unasked-as-labelled-data-under-the-grant.md))
-tell a task something unasked. None of them is the window's own account of
-what is wrong inside it.
+send unsolicited data to an agent task. None of them represents a window's own
+account of what is wrong inside it.
 
-The practice outside this repository is surveyed in
+External practice is surveyed in
 [app-problems-ux-survey](../adr-background-work/app-problems-ux-survey.md).
 Design systems (Carbon, Fluent 2, WinUI, Atlassian, Spectrum, SAP Fiori,
-GOV.UK) and professional tools (the VS Code and JetBrains problem lists,
-Excel's error indicators, Grafana's panel notices) agree on four points:
+GOV.UK) and tools (VS Code and JetBrains problem lists, Excel error indicators,
+Grafana panel notices) agree on four rules:
 
-- They choose where a message goes by its scope and by whether it lasts, not
-  by its severity.
-- They keep a **condition** apart from an **event**. A condition is owned by
-  whatever produced it and goes when its cause goes. An event is something
-  that happened once, and it stays until someone has read it.
-- They give each problem a stable code and structured values apart from its
-  text.
-- They show counts at every enclosing scope and keep one list that holds
-  everything.
+- Message placement depends on scope and lifetime, independent of severity.
+- A **condition** stays separate from an **event**. A condition is owned by its
+  producer and clears when its cause clears. An event happened once and stays
+  until dismissed.
+- Each problem includes a stable code and structured values separate from its
+  human text.
+- Counts appear at each enclosing scope, backed by one complete list.
 
 ## Decision
 
-We will give every app instance a **problem board**: `problems.Board` in
-`public/keelson/runtime/problems`. The app publishes its current problems
-there as records, from any goroutine. A **condition** is published as the
-whole set for a named source, replacing what that source said before. An
-**event** is reported once, counted on repeat, and kept until dismissed. The
-runtime keeps one registry of every instance's board, lists it as
-`keelson('app_problems')`, and writes each new problem to the app's log. One
-widget package, `widgets/problemview`, draws a board at three scopes:
+Every app instance gets a **problem board** (`problems.Board` in
+[`public/keelson/runtime/problems`](../../public/keelson/runtime/problems)).
+The app publishes its active problems there as records from any goroutine. A
+**condition** is published as the complete set for a named source, replacing
+that source's earlier entries. An **event** is reported once, counted on
+repeat, and kept until dismissed.
+
+The runtime keeps one registry of every instance's board, exposes it as
+`keelson('app_problems')`, and logs each new problem through the app's logger.
+One widget package,
+[`public/thestack/imzero2/egui2/widgets/problemview`](../../public/thestack/imzero2/egui2/widgets/problemview),
+draws a board at three scopes:
 
 - the status row's summary chip;
 - a pane's count badge;
 - the full list.
 
-The per-app error strings go away.
+Per-app error strings are removed.
 
-### SD1 — A problem is a record
+### SD1 — A problem is a record ✓
 
 `problems.Problem` holds:
 
 - **`Code`**: lower snake case, stable within the app. Readers branch and
-  deduplicate on it; they never parse the text.
-- **`Severity`**: error, warning or info.
-  - error: what was asked did not happen.
-  - warning: it happened with a loss, or a condition degrades what comes
-    next.
-  - info: a condition the person should know about that loses nothing.
+  deduplicate on it instead of parsing human text.
+- **`Severity`**: error, warning, or info.
+  - error: the requested action did not happen.
+  - warning: the action completed with a loss, or a condition degrades later
+    steps.
+  - info: a condition worth noting that loses nothing.
 
-  There is no success severity. The status row's note of the last outcome
-  (keelson-app L7, W8) stays the app's own.
-- **`Message`**: one plain sentence, as keelson-ux N5 asks: what failed, why
-  if known, and what to do.
-- **`Cause`**: the verbatim error, drawn under the message with `errorview`.
-- **`Anchor`**: the name of the pane, field or resource the problem is
-  about. Empty means the window.
-- **`Values`**: structured facts, such as the offending value or "skipped=37
-  of=1000", as ordered key/value pairs. An agent reads them without parsing
-  the message.
-- **`Items`**: the affected things, one line each — tables moved, rows
-  skipped — bounded and drawn in a folded, scrolled list. They are kept
-  apart from `Values`, which stay a few facts.
-- **`Action`**: at most one remedy, named by a catalog command and its CBOR
-  arguments. The widget reports the click. The app applies it as the person
+  `SeverityE.String()` emits `"error"`, `"warning"`, or `"info"` in
+  `keelson('app_problems')`. `SeverityE.Word()` renders `"Error"`, `"Warning"`,
+  or `"Note"` in the UI. There is no success severity; the status row's note of
+  the last outcome (keelson-app L7, W8) stays with the app.
+- **`Message`**: one plain sentence (keelson-ux N5) stating what failed, why if
+  known, and what to do.
+- **`Cause`**: the verbatim error, rendered under the message with `errorview`.
+- **`Anchor`**: the name of the pane, field, or resource affected. Empty means
+  the whole window.
+- **`Values`**: structured facts (such as the offending value or `skipped=37`
+  and `of=1000`) as ordered key/value pairs so agents read them without parsing
+  `Message`.
+- **`Items`**: affected objects, one line each (for example, moved tables or
+  skipped rows), bounded and shown in a folded, scrollable list. Keeping them
+  separate leaves `Values` concise.
+- **`Action`**: at most one remedy, naming a catalog command and its CBOR
+  arguments. The widget reports the click, and the app runs it as the person
   through `OperationGesture`
   ([ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md)
-  §SD8), so an agent reading the record can call the same command.
+  §SD8). An agent reading the record can invoke the same command.
 
-### SD2 — Conditions are owned by a source; events are counted and dismissed
+### SD2 — Conditions are owned by a source; events are counted and dismissed ✓
 
-- `Board.Set(source, problems...)` replaces everything `source` published
-  before. An empty call, or `Board.Clear(source)`, means that source has
-  nothing wrong. A producer therefore re-states its whole view, as an LSP
-  server republishes a document's diagnostics. A fixed cause clears without
-  any extra code.
-- `Board.Check(source, err, p)` is the usual case. A nil error clears the
-  source. Otherwise it sets `p` with `err` as its cause.
-- `Board.Report(source, p)` records an event. A repeat with the same code,
-  anchor and message raises the existing entry's count and last-seen time
-  instead of adding a row. An event stays until `Board.Dismiss`, which only
-  the person or the app calls. A board keeps at most `MaxEvents`, and the
-  oldest goes first.
-- A condition cannot be dismissed. It goes when its source stops publishing
-  it. Hiding a live fault would make the window lie, and N5 forbids that.
+- `Board.Set(source, problems...)` replaces everything `source` previously
+  published. An empty call, or `Board.Clear(source)`, clears that source.
+  Producers republish their complete view (like an LSP server publishing
+  diagnostics), so a resolved cause clears automatically.
+- `Board.Check(source, err, p)` handles the common case: a nil error clears the
+  source, and a non-nil error sets `p` with `err` as its cause.
+- `Board.Report(source, p)` records an event. A repeat with the same `source`,
+  `code`, `anchor`, and `message` increments the existing entry's count and
+  updates its last-seen timestamp instead of adding a new row. Events stay until
+  `Board.Dismiss`, which only the person or the app calls. A board retains at
+  most `MaxEvents`, dropping the oldest first.
+- A condition cannot be dismissed. It disappears when its source stops
+  publishing it, preventing the window from hiding a live fault (keelson-ux N5).
 
-Each record gets an id from the board and keeps its first-seen time, its
-last-seen time and its count.
+The board assigns each record an id and tracks its first-seen time, last-seen
+time, and count.
 
-### SD3 — The board reaches the app through its mount context
+### SD3 — The board reaches the app through its mount context ✓
 
-`problems.Attach(mc)` returns the instance's board. The host hands every app
-the process's one registry as a mount value. `Attach` registers the board
-under the instance key and the app id, and removes it when the instance's
-lifetime scope has drained
+`problems.Attach(mc)` returns the instance's board. The host passes the
+process-wide registry to every app as a mount value. `Attach` registers the
+board under the instance key and app id, and removes it when the instance's
+lifetime scope drains
 ([ADR-0322](./0322-app-instances-drain-a-lifetime-scope-between-unmount-and-unload.md)).
 
-Where there is no registry, such as a test's static context or a CLI
-bootstrap, `Attach` returns a board that only the app reads. The app's code
-is the same either way. A headless service attaches its board the same way,
-so its problems are listed although it has no window.
+When no registry is present (such as in a unit test's static context or a CLI
+bootstrap), `Attach` returns a standalone board read only by the app. App code
+stays identical in both modes. A headless service attaches its board the same
+way so its problems appear in `keelson('app_problems')` without a window.
 
-### SD4 — The runtime lists every board and logs what is new
+### SD4 — The runtime lists every board and logs what is new ✓
 
-`keelson('app_problems')` has one row per live record of every registered
-board, with these columns:
+`keelson('app_problems')` exposes one row per live record across all registered
+boards:
 
 - identity: `app_id`, `instance_key`, `id`;
-- what it is: `source`, `code`, `severity`, `life` (condition or event);
-- what it says: `message`, `cause` (the cause's one line), `anchor`,
-  `values` (the facts as `key=value` strings), `items`;
-- the remedy: `action_op`, `action_label`;
+- classification: `source`, `code`, `severity`, `life` (`condition` or `event`);
+- text and details: `message`, `cause` (one-line summary), `anchor`, `values`
+  (`key=value` strings), `items`;
+- remedy: `action_op`, `action_label`;
 - lifecycle: `first_ms`, `last_ms`, `count`.
 
-The table is live, read on each query, like `keelson('windows')`. It joins
-on `instance_key` with the window and frame-time tables. An agent asks "what
-is wrong" across the desktop in one query, and a scene asserts on it.
+The table is computed live on each query, like `keelson('windows')`, and joins
+on `instance_key` with the window and frame-time tables. An agent can ask what
+is wrong across the desktop in one query, and scenes can assert against it.
 
 When a record first appears, the board writes one log line at its severity
-through the app's logger, with code, source and anchor as fields. That
-covers each event and each condition's onset, and repeats do not log again.
-The log already reaches `boxer.facts`
+through the app's logger with fields `problem_code`, `problem_source`,
+`problem_life`, optional `problem_anchor`, and `Err` (when a cause is set).
+This covers each event and each condition's onset; repeats do not log again.
+Logs already flow into `boxer.facts`
 ([ADR-0345](./0345-system-apps-join-the-operations-contract-the-log-viewer-first.md)),
-so the history of problems is the log and needs no second store.
+so problem history uses the existing log store.
 
-### SD5 — One widget, three scopes
+### SD5 — One widget, three scopes ✓
 
-`widgets/problemview` is an immediate-mode widget
+[`public/thestack/imzero2/egui2/widgets/problemview`](../../public/thestack/imzero2/egui2/widgets/problemview)
+is an immediate-mode widget
 ([ADR-0267](./0267-imzero2-go-widget-api-contract-immediate-and-semi-retained.md)).
-It reads a board's snapshot each frame and keeps only which rows are open in
-a host-owned `State`.
+It reads a board's snapshot each frame. Its host-owned `State` holds the popup
+`Open` flag and a cache of walked `errorview.Captured` causes; egui owns
+individual collapsing-header state.
 
-- **`RenderChip`** is the status row's entry. It shows the most severe
-  record: a severity icon and word, then the message, clipped to one line,
-  and a count of the rest as a named button ("and 3 more", or "Details"
-  when there is no rest). A click on either opens the full list in a
-  floating window that the widget owns. The badge alone would be a label to
-  a scene and an agent; the button gives them a control to name. The app hands the chip its outcome note and the
-  time the note was set. An empty board draws the note alone. Otherwise
-  the note follows the chip while it is newer than every record, so an
-  event nobody dismissed does not hide what the person did since. Without
-  a note, an empty board draws nothing and reports that. This makes N5's "the status
-  pill agrees" hold by construction, since the pill and the list read the
-  same snapshot.
-- **`RenderBadge`** filters to one anchor and shows a count chip in the
-  severity's tone, with the messages on hover. A pane header carries it. A
-  click opens the same floating list.
-- **`Render`** is the full list, which the popup uses and a pane may embed.
-  Rows are grouped most severe first. Each row shows:
-  - the severity icon and word, then the message;
-  - the anchor, source, count and age, muted;
-  - the action as a button;
-  - a dismiss control on an event;
-  - the cause folded beneath, through `errorview`.
+**`RenderChip`** draws the status row's summary control. When records exist, it
+renders the most severe record's icon and word (`SeverityE.Word()`), followed
+by a ghost button (`"And N more"` when other entries exist, or `"Details"` for
+a single entry). It then draws `worst.Message` truncated to one line. Placing
+the button first ensures truncation consumes only the remaining width and never
+pushes the control past the pane edge.
 
-Each severity carries an icon, a word and a tone together
-(the [status pattern's](../design-system/patterns/status-and-legends.md) mandatory triple, after [ADR-0031](./0031-imzero2-design-system-color.md)), so a capture's text and the
-accessibility tree read "Error:" as well as red. Clicks come back as data
-(`Result.Dismiss`, `Result.Invoked`), and the app acts on them.
+Clicking either the badge or the button toggles the full list in a
+widget-owned floating window. The named button gives scenes, agents, and
+keyboard users an actionable control because the badge alone is a label.
 
-A field's own validation stays where it is (`regexedit.ErrorLabel`, a
-control's disabled reason, keelson-ux C4). A board record that names the
-field as its anchor counts it in the badge and the chip without drawing it
-twice.
+The app also passes its outcome note and the timestamp when that note was set.
+An empty board draws the note alone (or draws nothing and reports `Drawn:
+false` when there is no note). When records exist, the note follows
+`worst.Message` while the note is newer than every record, so an undismissed
+event never hides recent outcomes. Reading both chip and list from one snapshot
+makes them agree by construction (keelson-ux N5).
 
-### SD6 — What does not change
+**`RenderBadge`** filters to one anchor and shows a count chip in the worst
+record's tone, with messages on hover. A pane header places it beside its
+title, and clicking it opens the same floating list.
 
-- Refusals stay refusals. An operation that refuses returns its reason to
-  the caller (ADR-0269 §SD5–SD6) and does not also post a problem. The
-  caller already holds the answer.
-- Attention, the decision queue and notifications keep their scopes. A
-  problem stays inside its window. Escalating one to the person outside it
-  is deferred.
-- Job failures stay on the job row and in watchbill. An app that wants the
-  failure visible after the row clears also reports it as an event.
+**`Render`** draws the full list used by the popup or embedded in a pane,
+ordered most severe first. Each row displays:
+
+- the severity icon and word (`SeverityE.Word()`), followed by `Message`;
+- a muted metadata line with `anchor` (when set), `source`, structured
+  `Values`, and wall-clock timestamps (`N times, last HH:MM:SS` for repeats, or
+  `since HH:MM:SS` for a single occurrence);
+- `CauseText` inline in small monospace when non-empty and distinct from
+  `Message`;
+- `Items` inside a folded, scrollable section when present;
+- the `errorview` chain folded beneath when it contains stack frames or
+  structured facts beyond the single message line;
+- `Action` as a button when set, and a `Dismiss` button on events.
+
+Each severity pairs an icon, a word (`Error`, `Warning`, or `Note`), and a tone
+together (the
+[status pattern's](../design-system/patterns/status-and-legends.md) mandatory
+triple, after [ADR-0031](./0031-imzero2-design-system-color.md)). Captures and
+the accessibility tree therefore read `"Error:"`, `"Warning:"`, or `"Note:"` as
+well as colour. User actions return as data (`Result.Dismiss`,
+`Result.Invoked`), and the app handles them.
+
+Inline field validation remains on each control (`regexedit.ErrorLabel` and
+disabled reasons, keelson-ux C4). A board record anchored to that field counts
+in the badge and chip without redrawing the inline label.
+
+### SD6 — What does not change ✓
+
+- Refusals stay refusals. A refused operation returns its reason directly to
+  the caller (ADR-0269 §SD5–SD6) and omits posting a duplicate board record.
+- Attention, the decision queue, and notifications keep their existing scopes.
+  Problems stay inside their window; escalating a problem outside the window is
+  deferred.
+- Job failures stay on the job row and in watchbill. An app that wants a
+  failure visible after the job row clears also reports it as an event.
 
 ## Surfaces — Tier 1
 
 | Surface | Kind |
 |---|---|
-| `public/keelson/runtime/problems` — `Problem`, `Board`, `Registry`, `Attach`, `Snapshot` | new package |
+| [`public/keelson/runtime/problems`](../../public/keelson/runtime/problems): `Problem`, `Board`, `Registry`, `Attach`, `Snapshot` | new package |
 | `keelson('app_problems')` | new introspect table |
-| `widgets/problemview` — `Render`, `RenderChip`, `RenderBadge` | new widget |
-| the window host's mount values | gains the registry |
-| per-app `lastErr` / `lastError` / status strings | removed, replaced by board records |
+| [`public/thestack/imzero2/egui2/widgets/problemview`](../../public/thestack/imzero2/egui2/widgets/problemview): `Render`, `RenderChip`, `RenderBadge` | new widget |
+| Window host mount values | gains the problem registry |
+| Per-app `lastErr` / `lastError` / status strings | removed, replaced by board records |
 
 ## Alternatives
 
-- **A host-drawn problems strip on every window.** It is uniform by force,
-  but the host does not know the app's layout. Apps already place their
-  status row (L7), and a second strip would duplicate it. Rejected. The chip
-  in the app's own row gets the uniformity through one widget.
-- **Extend attention with an app-error kind.** Attention ranks what reaches
-  the person outside the window, and its closed vocabulary is the point of
-  ADR-0323. Putting every in-window fault into it is the alert fatigue that
-  every surveyed system warns against. Rejected.
-- **Only events, as a log the app appends to.** This is the junk-drawer
-  pattern: "connection down" logged ten times and never cleared. It is what
-  the per-app strings do today, with a history added. Rejected. Conditions
-  owned by a source are what make a problem go when its cause goes.
-- **Toasts.** They are transient, hard to reach by keyboard and screen
-  reader, and unreadable in a capture or by an agent after the fact. They
-  conflict with WCAG 2.2 timing. Carbon, Atlassian and GitLab all rule them
-  out for errors. Rejected.
-- **A standard `get_problems` operation in every catalog.** No catalog has a
-  host-injected operation today, and apps without a catalog would not answer
-  it. The introspect table reaches every instance, services included.
-  Deferred, not rejected (see below).
+- **A host-drawn problems strip on every window.** Uniform by force, but the
+  host cannot know each app's layout. Apps already own their status row (L7),
+  and a second strip would duplicate it. Rejected in favour of one shared chip
+  widget placed in each app's status row.
+- **Extend attention with an app-error kind.** Attention ranks what reaches the
+  person outside the window, and its closed vocabulary is central to ADR-0323.
+  Routing every in-window fault through attention causes alert fatigue.
+  Rejected.
+- **Events only, as an append-only app log.** This creates a junk drawer where
+  "connection down" repeats ten times and never clears, repeating the flaw of
+  per-app error strings with history added. Rejected; source-owned conditions
+  clear when their cause clears.
+- **Toasts.** Transient messages are hard to reach by keyboard and screen
+  reader, invisible in captures or agent queries afterwards, and conflict with
+  WCAG 2.2 timing. Carbon, Atlassian, and GitLab rule them out for errors.
+  Rejected.
+- **A standard `get_problems` operation in every catalog.** App catalogs have
+  no host-injected operations, and apps without a catalog could not answer it.
+  The introspect table reaches every instance, services included. Deferred (see
+  Deferred below).
 
 ## Consequences
 
 ### Positive
 
-- One pattern per window, and an app with something to report draws it the
-  same way as the others.
-- Agents and scenes read problems by code and values from one table.
-- Conditions clear themselves, and events dedupe with a count.
-- The verbatim cause is one fold away, through `errorview`.
+- Every window with problems to report follows one visual and interaction
+  pattern.
+- Agents and scenes query problems by stable code and structured values from
+  one table.
+- Conditions clear automatically, and repeated events deduplicate with a count.
+- Verbatim causes are available inline and through `errorview`.
 
 ### Negative
 
-- Nearly every app is touched by the migration.
-- An app now names its sources and codes, which is a small vocabulary to
-  keep stable.
-- A worker goroutine that changes the board does not repaint the window.
-  The change shows on the next frame, within the host's idle heartbeat.
+- Nearly every stateful app had to migrate its error fields to a board.
+- Each app defines and maintains a small vocabulary of source and code names.
+- A worker goroutine mutating the board does not immediately trigger a repaint;
+  the update appears on the next frame within the host's idle heartbeat.
 
 ### Neutral
 
-- An app's outcome note stays its own, beside the chip.
+- Each app keeps its own outcome note beside the chip.
 
 ## Migration — Tier 1
 
-Every app under `apps/` that holds error or warning state moves it to a board
-in one sweep; an app with none, such as the hello window and the splash
-window, has no board:
+Every app under `apps/` that holds error or warning state migrates to a board
+in one sweep. Stateless apps (such as the hello and splash windows) need no
+board:
 
-- a string slot becomes `Check` or `Set` with a source;
+- a string error slot becomes `Check` or `Set` under a source;
 - a one-shot failure becomes `Report`;
 - the status row draws `RenderChip`.
 
-The state query of an app's catalog keeps the field names it already returns
-to agents, now filled from the board, so no catalog version moves. Messages
-are rewritten to N5's plain sentence where the old text was a raw error.
+Existing catalog state queries keep their field names, populated from the
+board, so catalog versions stay unchanged. Raw error strings are rewritten to
+plain sentences per keelson-ux N5.
 
 ## Verification plan — Tier 1
 
-- Unit tests for `problems`: set replaces, clear empties, report dedupes and
-  counts, dismiss drops only events, the event bound, the snapshot is
-  stable under concurrent writers (`-race`), registry removal at drain, and a
-  log line on onset only.
-- Widget tests for `problemview`: an empty board draws nothing, the chip
-  shows the most severe record, the badge filters by anchor, and the
-  conformance test passes with no allowlist entry.
-- `keelson('app_problems')` schema and rows from a fake registry.
-- After the migration: the default test lane and the app scenes pass. The
-  widget's demo scene shows the chip and its list.
-- **Gap.** No scene asserts a problem in `keelson('app_problems')` and its
-  chip in the same window; the table and the chip are tested apart.
+- Unit tests for `problems`: `Set` replaces, `Clear` empties, `Report`
+  deduplicates and counts, `Dismiss` drops only events, event cap eviction,
+  snapshot stability under concurrent writers (`-race`), registry removal at
+  drain, and onset-only logging.
+- Widget tests for `problemview`: empty board draws nothing, chip shows the
+  most severe record, badge filters by anchor, and widget conformance passes
+  with no allowlist entry.
+- `keelson('app_problems')` schema and rows verified against a fake registry.
+- Default test lane, app scenes, and the `problemview` demo scene pass.
+- **Gap.** No scene asserts both `keelson('app_problems')` and the chip inside
+  the same window; table and chip are tested separately.
 
 ## Deferred
 
-- **Escalation.** A problem the person must act on while looking at another
-  window could raise an attention highlight. That needs a kind in ADR-0323's
-  table and a rule for when it applies.
-- **A `get_problems` operation, and dismissal by an agent.** The table
-  answers reads. A dismiss by an agent would be a command under the grant.
-- **A desktop-wide problems window** listing every board. The table already
-  allows one, as an applet or a play query.
-- **Severity in the accessibility tree** as a role or state, rather than as
-  the word in the text.
-- **Repaint on change** from a worker goroutine.
-- **A process-wide scope.** A fault that every window of an app shares,
-  such as a sampler the process runs once, is published on each window's
-  board and listed once per window. A board per process would list it
-  once.
-- **One board drawn by two hosts.** An app that embeds another and hands it
-  its board draws one chip. The embedded app hides its own
-  (`PlayApp.SetProblemsChipHidden`), and each embedding app has its own
-  seam for this; there is no general one.
+- **Escalation.** Raising an attention highlight for a problem that requires
+  action while another window is focused needs a kind in ADR-0323's table and a
+  trigger rule.
+- **A `get_problems` operation and agent dismissal.** The introspect table
+  covers reads; agent dismissal would be a granted command.
+- **A desktop-wide problems window.** `keelson('app_problems')` already allows
+  building one as an applet or play query.
+- **Severity in the accessibility tree** as a dedicated role or state in
+  addition to the label text.
+- **Immediate repaint on change** from a worker goroutine.
+- **A process-wide board scope.** A fault shared across every window of an app
+  (such as a single process sampler) is published on each window's board and
+  listed once per window.
+- **Shared board across nested hosts.** An app embedding another and passing it
+  its board draws one chip. The embedded app hides its own chip
+  (`PlayApp.SetProblemsChipHidden`), and each embedding app uses its own hook
+  with no general protocol.
 
 ## Status
 
-Proposed 2026-11-28.
+Accepted 2026-12-26. Sub-decisions `SD1`–`SD6` are
+implemented across
+[`public/keelson/runtime/problems`](../../public/keelson/runtime/problems),
+[`public/thestack/imzero2/egui2/widgets/problemview`](../../public/thestack/imzero2/egui2/widgets/problemview),
+`keelson('app_problems')`, all stateful apps, and the runtime windows.
+
+Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
 ## References
 

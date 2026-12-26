@@ -1,239 +1,149 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-21
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0399: Regions — shapes in a stated frame, one inclusion rule, statistics and profiles from the samples
 
 ## Context
 
-[ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md)
-measures one kind of region, a rectangle of whole pixels, and defers
-"regions beyond a rectangle" and "line profiles". A person marking a star, a
-field, a cell or a transect needs a point, a line, an ellipse and a polygon;
-a program working beside them needs the same regions as values it can name,
-store and hand back. Since
-[ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md)
-an image has a placement and may be one selection of a stack, so a region has
-two more things to say: which coordinates it is in, and which positions of a
-stack it belongs to.
+[ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) measures only one kind of region, a rectangle of whole pixels, and defers regions beyond a rectangle and line profiles. A person marking a star, field, cell, or transect needs points, lines, ellipses, and polygons. Programs and agents working alongside them need the same regions as values they can name, store, and return. Under [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md), an image also has a placement and may represent one selection from a stack, so a region must state both its coordinate frame and which stack positions it belongs to.
 
-The tools that carry regions record what goes wrong when these are left
-open.
+Existing image-analysis tools show what goes wrong when these rules stay implicit:
 
-- **A frame left to a default.** A DS9 region file may omit its coordinate
-  system and then means one of several, may mix units inside one shape, and
-  loses information when written to the other region formats
-  ([DS9 regions](https://ds9.si.edu/doc/ref/region.html)).
-- **A shape that silently becomes another.** GeoJSON has no curve, so an
-  ellipse written to it is a polygon when read back
-  ([RFC 7946](https://www.rfc-editor.org/rfc/rfc7946) §3.1).
-- **An inclusion rule nobody wrote down.** ImageJ stated where area and line
-  coordinates lie relative to pixels only in 1.52u, and the meaning of several
-  of its measurements changed across versions
-  ([release notes](https://imagej.net/ij/notes.html)). Whether a pixel on a
-  boundary is in a region decides every count and every sum, and a small
-  aperture measured by pixel centres differs from one measured by covered
-  area by several percent
-  ([photutils, aperture methods](https://photutils.readthedocs.io/en/stable/user_guide/aperture.html)).
-- **A profile that is an interpolation.** A line profile sampled at an
-  arbitrary spacing between pixel centres reports values the detector did
-  not record.
+- **Implicit coordinate frames.** A DS9 region file can omit its coordinate system (leaving interpretation ambiguous), mix units inside one shape, and lose information when converted to other formats ([DS9 regions](https://ds9.si.edu/doc/ref/region.html)).
+- **Silent shape degradation.** GeoJSON has no curve primitive, so exporting an ellipse and reading it back turns it into a polygon ([RFC 7946](https://www.rfc-editor.org/rfc/rfc7946) §3.1).
+- **Undocumented inclusion rules.** ImageJ documented how area and line coordinates align to pixels only in 1.52u, and several measurements shifted across versions ([release notes](https://imagej.net/ij/notes.html)). Boundary pixel rules decide every count and sum, and a small aperture measured by pixel centres differs from one measured by covered area by several percent ([photutils, aperture methods](https://photutils.readthedocs.io/en/stable/user_guide/aperture.html)).
+- **Interpolated line profiles.** Sampling a line profile at arbitrary intervals between pixel centres reports values the detector never recorded.
 
 ## Decision
 
-We will add regions to the image engine as plain values: a parametric shape,
-the frame its coordinates are in, an anchor that says which positions of a
-stack it belongs to, and an identity apart from any style. One written rule
-decides which pixels a shape covers; a second, by covered area, is offered
-under its own name. Statistics and profiles are computed from full-resolution
-samples under the definitions the engine already has, and every result says
-which rule and which definitions produced it.
+We add regions to the image engine as plain values combining a parametric shape, an explicit coordinate frame, a stack anchor, and metadata separate from visual style. One documented inclusion rule determines pixel membership; exact fractional-area coverage is offered separately under its own name. Statistics and profiles always use full-resolution samples under the engine's existing definitions, and every result records the exact rules that produced it.
 
 ### Subsidiary design decisions
 
-- **SD1 — Five shapes, each kept as what it is.** A point; a line segment; a
-  rectangle, with a rotation; an ellipse, with a rotation; a polygon of one
-  ring, whose inside is by the even-odd rule. A circle is an ellipse. A shape is stored by its parameters and is
-  never replaced by an approximation of itself: an ellipse read back is an
-  ellipse.
-- **SD2 — One frame per region, stated.** A region's coordinates are in
-  exactly one frame: the continuous pixel coordinates of ADR-0373 §SD3, or a
-  placement's frame, named as the placement names it. There is no default
-  and no mixing inside a shape. A region in a placement's frame is brought to
-  an image's pixels through that image's placement — exactly where the
-  shape's kind is closed under the map (an ellipse stays one under an
-  affine; a rectangle stays one where the map keeps its right angles and is
-  a polygon otherwise), and otherwise as a polygon whose edges stay within a
-  stated fraction of a pixel of the true outline. On the sky a line and a
-  polygon's edge are great-circle arcs, and a rectangle or an ellipse is laid
-  out in the plane tangent at its own centre, east and north; under a
-  gnomonic placement everything but the ellipse then maps exactly. The
-  result of a measurement says which happened. A region is not brought to an
-  image whose placement names another frame: frames match by kind and by a
-  code, or for a physical frame by units, that both state — an empty code or
-  unit is unknown and matches nothing. A physical frame has no origin, so a
-  match by units says the scales agree and not that two images share a
-  place.
-- **SD3 — The inclusion rule.** An area shape covers the pixels whose centre
-  lies inside it. A centre exactly on the outline is decided along its row:
-  the shape meets the row's centre line in intervals, and each interval
-  holds its left end and not its right end; an edge counts for a row only
-  when one of its ends is at or above the line and the other strictly below.
-  So a centre on a left or a top edge is inside, one on a right or a bottom
-  edge is not, and a vertex or a tangent point alone on the line covers
-  nothing: two shapes sharing an edge cover every pixel along it once, and a
-  rectangle on whole coordinates covers what the rectangle of ADR-0373
-  covered. Ties are decided by exact arithmetic, not by rounding. A point covers the pixel that
-  contains it. A line covers the pixels it passes through. This is the rule
-  for counts, ranges, percentiles and everything drawn.
-- **SD4 — Coverage by area, under its own name.** For a sum or a mean over a
-  small shape the engine also computes, exactly, the fraction of each pixel's
-  area that an area shape covers — for an ellipse through the intersection
-  of a circle with a polygon, with no supersampling — and from it an
-  area-weighted sum, mean and covered area. Percentiles and extremes have no
-  weighted form here and are always by SD3. A result names the rule each of
-  its figures used.
-- **SD5 — The anchor.** A region belongs to all positions of a stack, or to
-  the positions it names on the selector axes it names. It is measured on
-  each plane separately, as a rectangle is now. An anchor names axes by name,
-  so it survives a stack being re-read.
-- **SD6 — Identity and meaning apart from style.** A region has an id, a
-  label, a free-text note, and an origin — who or what made it. Colour and
-  stroke are not part of it. A region and a set of regions serialise to a
-  versioned JSON document that holds everything above and nothing else; that
-  document is the interchange form.
-- **SD7 — Statistics.** A region's statistics per plane are those of
-  ADR-0373: the count of valid and invalid samples, range, mean, standard
-  deviation with divisor n, nearest-rank percentiles, over the covered
-  full-resolution samples. They are computed from the samples, never from a
-  reduced level.
-- **SD8 — The profile.** A line's profile is the pixels it passes through,
-  in order, each once: for each, the pixel, the length of the line inside it,
-  the distance along the line to the middle of that length, and the sample
-  of every plane. Nothing is interpolated and no spacing is chosen. A part
-  of the line that runs along a pixel edge belongs to the pixel below or
-  right of it, and a line through a pixel corner passes between the two
-  diagonal pixels. Where the image has a physical or reference-system
-  placement with one unit for both axes, distance is also given in that
-  unit, as a length in the frame's coordinates — which for a system in
-  degrees is not a distance on the ground.
-- **SD9 — A method id.** Every result carries the identifier of the rules
-  that produced it. A change to SD3, SD4, SD7 or SD8 is a new identifier.
+#### SD1 — Five parametric shapes, preserved verbatim ✓
+
+The engine supports five shapes: point, line segment, rotated rectangle, rotated ellipse (which covers circles), and single-ring polygon (with interior defined by the even-odd rule). Every shape is stored by its own parameters and is never replaced by an approximation: an ellipse read back remains an ellipse.
+
+#### SD2 — One explicit coordinate frame per region ✓
+
+Every region states exactly one coordinate frame: either the continuous pixel coordinates of ADR-0373 §SD3, or a placement frame named identically to the placement. There is no default frame and no mixed coordinates inside a shape.
+
+Mapping a placement-frame region onto an image's pixel grid uses that image's placement:
+- When the shape family is closed under the map, the transform is exact (an ellipse stays an ellipse under an affine map; a rectangle stays a rectangle when right angles are preserved and becomes a polygon otherwise).
+- When the map is not closed for the shape, the outline is approximated as a polygon staying within a stated fraction of a pixel of the true boundary.
+- On the sky, line segments and polygon edges are great-circle arcs, while rectangles and ellipses are laid out in the plane tangent at their centre (east and north). Under a gnomonic placement, every shape except an ellipse maps exactly.
+
+Every measurement reports whether mapping was exact or approximated. A region never applies to an image whose placement names a different frame. Frames match by kind and non-empty code (or non-empty unit for physical frames); an empty code or unit is unknown and matches nothing. Because a physical frame has no origin, matching units confirms compatible scale without implying two images share a physical location.
+
+#### SD3 — Deterministic pixel-centre inclusion rule ✓
+
+An area shape covers every pixel whose centre lies inside it. When a pixel centre lies directly on the boundary, tie-breaking runs along the row's centre line:
+- The shape intersects the row's centre line in half-open intervals `[left, right)` that include the left endpoint and exclude the right endpoint.
+- An edge participates on a row only when one endpoint lies at or above the row's centre line and the other lies strictly below it.
+
+Consequently, a pixel centre on a left or top edge is inside, one on a right or bottom edge is outside, and an isolated vertex or tangent point on the centre line covers nothing. Two shapes sharing an edge cover every boundary pixel once, and a rectangle on integer coordinates matches ADR-0373's rectangle exactly. Boundary ties are decided with exact arithmetic instead of floating-point rounding. A point covers the single pixel containing it; a line covers every pixel it traverses. Counts, ranges, percentiles, and rendered outlines all follow this rule.
+
+#### SD4 — Exact area-weighted coverage ✓
+
+For sums and means over small apertures, the engine also computes the exact fraction of each pixel's area covered by an area shape, using analytic circle-polygon intersection for ellipses with no supersampling. From these weights it computes an area-weighted sum, mean, and covered area. Percentiles and extrema have no area-weighted form and always follow SD3. Every measurement result labels which rule produced each figure.
+
+#### SD5 — Stack anchor ✓
+
+A region applies either to all positions of a stack or to explicitly named positions on named selector axes. Measurements run independently on each plane, matching ADR-0373's rectangle behaviour. Anchors reference axes by name so they survive re-reading a stack.
+
+#### SD6 — Identity and metadata separate from style ✓
+
+Each region stores an ID, label, free-text note, and origin (who or what created it). Visual attributes such as colour and stroke width are excluded. Individual regions and region collections serialise to a versioned JSON document containing these fields and nothing else; this document is the canonical interchange format.
+
+#### SD7 — Full-resolution per-plane statistics ✓
+
+Per-plane region statistics match ADR-0373: valid and invalid sample counts, minimum, maximum, mean, population standard deviation (divisor `n`), and nearest-rank percentiles. All statistics come from full-resolution covered samples and never from reduced pyramid levels.
+
+#### SD8 — Uninterpolated line profiles ✓
+
+A line profile lists every pixel the segment traverses, in order, each appearing once. Each entry gives the pixel coordinates, path length inside that pixel, distance along the line to the midpoint of that segment, and the sample value from every plane. Nothing is interpolated and no step size is chosen.
+
+A segment running along a pixel edge belongs to the pixel below or to the right, and a line passing directly through a corner steps between the two diagonal pixels. When the image has a physical or reference-system placement with one shared unit on both axes, the profile also reports distance in that unit as a length in frame coordinates (for a geographic system in degrees, this is angular coordinate length, not ground distance).
+
+#### SD9 — Versioned method identifier ✓
+
+Every measurement and profile includes the identifier of the rule set that produced it. Any change to SD3, SD4, SD7, or SD8 increments that identifier.
 
 ### Milestones
 
-- **M1** ✓ — the shapes, the frame, the anchor and the JSON form; coverage by
-  centre and by area; statistics and the profile over an image in memory and
-  over a tiled store, in
-  [`imaging/regions`](../../public/science/imaging/regions/doc.go). A
-  measurement does not read the anchor: whether a region applies at a
-  position is asked separately, by whoever holds the stack.
-- **M2** ✓ — the viewer reports the gestures and the app draws, makes, lists,
-  measures and profiles regions, by hand and through its operations. The
-  rectangle of ADR-0373 stays what it was, a transient mark, and becomes a
-  region when asked. A region's origin is written by the app from who made
-  the call, never taken from the caller. A region is switched between the
-  pixel frame and the frame of the image it is on exactly, or the switch is
-  refused with the reason. Measurements go stale when the region, the image
-  or the selection changes, and say so. Regions last as long as the window
-  unless their document is saved.
+- **M1 — Region model, coverage rules, statistics, and profiles.** ✓ Implemented the five shapes, frame mapping, anchors, versioned JSON document, centre and exact-area coverage, statistics, and line profiles over in-memory images and tiled stores in [`public/science/imaging/regions`](../../public/science/imaging/regions/doc.go). Measurements stay independent of stack anchors; the stack holder evaluates anchor applicability separately.
+- **M2 — Viewer gestures and imagescope region workflows.** ✓ Added drag-gesture reporting in [`public/thestack/imzero2/egui2/widgets/imageview`](../../public/thestack/imzero2/egui2/widgets/imageview/doc.go) and interactive plus catalog-driven region workflows in `apps/imagescope` (creating, editing, drawing, listing, measuring, profiling, and Play handover). ADR-0373's rectangle stays a transient mark that can be promoted to a region on request. The app stamps each region's origin from the caller identity and converts regions between pixel and image frames only when exact, refusing otherwise with a reason. Measurements turn stale whenever the region, image, or stack selection changes, and regions last for the window's lifetime unless saved as JSON.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| Exported Go API: `public/science/imaging/regions` | added | its tests; the package-properties table; the image engine how-to |
-| Exported Go API: `imaging/stats` | counting over the row spans of a shape, beside counting over a rectangle | its tests against a direct evaluation |
-| Region document (JSON) | added, versioned | a round-trip test and a golden per shape |
-| Exported Go API: `widgets/imageview`, app operations of `apps/imagescope` | with M2 | `widgets/conformance`, the app's help book |
+| Exported Go API: `public/science/imaging/regions` | added shapes, frame transforms, coverage, statistics, profiles, JSON document | package tests, package-properties table, [`doc/howto/image-engine.md`](../howto/image-engine.md) |
+| Exported Go API: `public/science/imaging/stats` | row-span counting for arbitrary shapes beside rectangle counting | tests against direct reference evaluations |
+| Region document (JSON) | added versioned interchange format | round-trip tests and golden file per shape |
+| Exported Go API: `public/thestack/imzero2/egui2/widgets/imageview` | drag-gesture reporting (`Options.DragGestures` and drag events) | `widgets/conformance`, gallery demo |
+| App operations and UI: `apps/imagescope` | region creation, editing, frame switching, measurement, profiling, JSON import/export, and Play handover (`list_regions`, `add_region`, `update_region`, `measure_region`, `profile_region`, and related catalog ops) | app help book, scenes |
 
 ## Alternatives
 
-- **Area coverage as the only rule.** Rejected: a count, a percentile and a
-  drawn outline need a yes or no per pixel, and the existing rectangle is by
-  whole pixels.
-- **Centre coverage as the only rule.** Rejected: it is several percent off
-  for the small apertures that are the common case on a star or a spot, and
-  the remedy elsewhere is supersampling at a factor the result then depends
-  on.
-- **A polygon for everything.** Rejected: it is what GeoJSON forces, and it
-  discards the centre and radius a person typed and a program wants back.
-- **DS9, CRTF or GeoJSON as the stored form.** Rejected as the stored form:
-  each loses a shape, a frame or an anchor this model has. Reading and
-  writing them is import and export, which reports what it dropped
-  (Deferred).
-- **A profile at a fixed step with interpolation.** Rejected as the
-  definition: the step and the kernel are choices no result records by
-  default. A smoothed or resampled profile is an operation on the profile's
-  table.
-- **A region as a mask raster.** Not the general form: a mask has no
-  parameters to edit and no frame to move between images. A mask a
-  measurement produces is a plane and belongs with label images (Deferred).
+- **Area coverage as the sole rule.** Rejected: counts, percentiles, and rendered outlines require binary pixel membership, and ADR-0373's rectangle uses whole pixels.
+- **Centre coverage as the sole rule.** Rejected: small apertures around stars or spots can differ by several percent, and supersampling elsewhere makes results depend on an arbitrary subdivision factor.
+- **Store every shape as a polygon.** Rejected: GeoJSON's approach discards the centre, axes, and radius a user entered and programs expect back.
+- **Use DS9, CRTF, or GeoJSON as the native format.** Rejected: each drops shapes, frames, or stack anchors supported here. Supporting them belongs in explicit import/export that reports dropped information (`Deferred`).
+- **Fixed-step interpolated line profiles.** Rejected as the base definition: step spacing and resampling kernel add hidden choices. Smoothing or resampling belongs downstream on the profile table.
+- **Represent regions as mask rasters.** Rejected as the general representation: a raster mask has no editable geometric parameters and cannot move across images in a shared coordinate frame. Measurement-generated masks belong with label images (`Deferred`).
 
 ## Consequences
 
 ### Positive
 
-- A region made by a person and one made by a program are the same value,
-  and a measurement can be repeated from its document.
-- Two tools reading one result know which pixels were counted.
-- A world region applies to every image that shares the frame.
+- Regions drawn interactively and regions submitted programmatically share one value type, and measurements reproduce from the saved JSON document.
+- Independent tools inspecting a result can verify exactly which pixels contributed.
+- A region defined in a placement frame applies across every image sharing that frame.
 
 ### Negative
 
-- Two coverage rules exist, and a reader has to look at which one a figure
-  used.
-- The exact area of an ellipse over a pixel is more code than supersampling,
-  held by tests against closed forms and against a fine supersampling.
-- A region in a frame cannot be brought to an image in another: the engine
-  resolves no reference-system codes (ADR-0398 §SD4).
+- Having two coverage rules means readers must check which rule produced a reported figure.
+- Analytic ellipse-pixel area intersection takes more code than supersampling, verified against closed-form formulas and fine supersampling.
+- A region cannot transfer between images in different coordinate reference systems because the engine resolves no projection codes ([ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) §SD4).
 
 ### Neutral
 
-- A rotated rectangle brought through an affine with shear is a polygon in
-  the result, and stays a rectangle in the region.
-- The profile of a line is unevenly spaced by construction.
+- A rotated rectangle mapped through a sheared affine transform evaluates as a polygon in measurement results while remaining a rectangle in the stored region.
+- Line profiles have uneven sample spacing along the line by construction.
 
 ## Verification plan — Tier 1
 
-- **Lane.** Default `go test`: coverage by centre against a direct test of
-  every pixel centre, including shapes on whole and half coordinates and
-  shapes sharing an edge; coverage by area against closed forms (a circle's
-  total is πr², a polygon's is its shoelace area) and against a 64 × 64
-  supersampling; statistics against a direct evaluation over the covered
-  samples for every sample kind, with invalid samples; the profile's lengths
-  summing to the line's length; the document round trip.
-- **What would fail.** A pixel counted twice or not at all along a shared
-  edge; an ellipse that comes back as a polygon; a region applied to an image
-  of another frame; a profile value that is not a stored sample; an invalid
-  sample counted.
-- **Gap.** The polygon approximation under a non-affine placement is held to
-  its stated tolerance by sampling — a quarter, half and three quarters of the
-  way along each edge's stretch of the outline — and not between the samples.
+- **Lane.** Default `go test`:
+  - Centre coverage compared against brute-force pixel-centre tests across integer coordinates, half-integer coordinates, and shapes sharing an edge.
+  - Exact area coverage compared against closed-form areas (circle area πr², polygon shoelace area) and 64 × 64 supersampling.
+  - Statistics compared against direct reference evaluations over covered samples for every sample kind, including invalid samples.
+  - Line profile segment lengths verified to sum to the full line length.
+  - JSON document round-trip and per-shape golden tests.
+- **What would fail.** A boundary pixel counted twice or omitted along a shared edge, or an ellipse degraded into a polygon on round-trip. Also a region applied to an image in a mismatched frame, an interpolated value in a profile, or an invalid sample counted as valid.
+- **Gap.** Polygon approximation error under non-affine placements is verified by sampling at one-quarter, one-half, and three-quarters along each edge's outline segment, leaving points between those samples unchecked.
 
 ## Deferred
 
-- **Reading and writing DS9, CRTF and GeoJSON regions.**
-- **Polygons with holes, multi-part shapes, annuli as shapes.** An annulus
-  is two ellipses to a measurement that needs one.
+- **DS9, CRTF, and GeoJSON import and export.**
+- **Polygons with holes, multi-part shapes, and dedicated annulus shapes.** Measurements needing an annulus can combine two ellipses.
 - **Mask and label regions.**
-- **A profile with a width**, averaged across the line.
-- **Moving a region between the frames of two images.**
+- **Wide line profiles** averaged perpendicular to the transect.
+- **Reprojecting a region between different image coordinate frames.**
 
 ## Status
 
-Proposed — awaiting review by the repository owner.
+Accepted 2026-12-26. All subsidiary design decisions (SD1 through SD9) and both milestones (M1 and M2) are implemented and verified.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
-See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
+See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place, Tier 2 dated `## Updates` entry, Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) §SD3, §SD8, §SD9 — the pixel convention, numbers from samples, results as tables.
-- [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) §SD2–§SD4 — invalid samples, the stack's axes, the placement.
+- [ADR-0373](./0373-an-image-viewer-samples-apart-from-presentation-mapped-in-go-shipped-as-tiles.md) §SD3, §SD8, §SD9: pixel convention, full-resolution measurements, and tabular results.
+- [ADR-0398](./0398-images-beyond-a-colour-model-more-sample-kinds-invalid-samples-stacks-a-placement-and-a-seam-for-readers.md) §SD2–§SD4: invalid samples, stack axes, and pixel placement.
