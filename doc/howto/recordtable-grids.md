@@ -96,6 +96,43 @@ for numbers.
 - **A cell that carries a heat tint** sets `Fill`/`Filled` from its
   `Cell` function — imztop tints the CPU column the list is ordered by.
 
+### Fit the columns to the pane
+
+Without more, each column is fitted to its content and a grid wider than its
+pane scrolls sideways. To make the columns follow the pane, give the grid its
+width and say which columns may leave and which ones stretch:
+
+```go
+w, _, _ := c.CapturePaneSize(paneSeq) // one frame late; 0 at first
+recordtable.RenderGrid(recordtable.Input{
+    // …
+    PaneWidth: w,
+    Columns: []recordtable.Column{
+        {Arrow: 0, Header: "id", Width: 90},
+        {Arrow: 1, Header: "title", Share: 3, Width: 160}, // at least 160
+        {Arrow: 2, Header: "owner", Share: 1},
+        {Arrow: 3, Header: "files", Width: 60, From: 700}, // left out below 700
+    },
+})
+```
+
+- `From` is the width of the pane, not of the window. Give the least needed
+  column the highest one.
+- `Share` divides what the columns without one leave. A column with a share
+  never gets less than its `Width`, or `MinSharedWidth` when it has none; if
+  that is still too much, the grid scrolls.
+- As soon as one column has a share, the others keep the `Width` they name
+  and are not fitted to their content.
+- The grid fits again when `PaneWidth` changes; no `Refit` is needed. A width
+  the person dragged stays.
+- A path in a narrow column sets `Elide: recordtable.ElideStart` in its
+  `Cell`: paths are alike at the front, so the file name stays. The whole
+  text is on hover.
+- What a left-out column says should be reachable elsewhere: in the row's
+  hover, or in the detail pane.
+
+### Rows without numbers, and height
+
 Rows that carry their own identity (a path, a PID) can drop the "#" column
 with `NoRowNumbers`. A grid that is not the last thing in its pane caps
 itself with `MaxHeight`; without it the grid fills the rest of the pane.

@@ -74,11 +74,29 @@ type Chrome struct {
 	Note func(wire uint64)
 }
 
+// ElideE is the end a text loses where its column is too narrow.
+type ElideE uint8
+
+const (
+	// ElideHost leaves the cut to the client, at the text's end; the
+	// accessibility tree keeps the whole text.
+	ElideHost ElideE = iota
+	// ElideEnd cuts the text's end in Go, so the tree and a scene read what
+	// is drawn.
+	ElideEnd
+	// ElideStart cuts the text's start, in Go too: for paths, which are alike
+	// at the front.
+	ElideStart
+)
+
 // Cell is one body cell's content and look for [Chrome.SelectableCell]. The
 // zero value is an empty, unselected, centred, truncated cell; [RenderGrid]
 // moves a centred cell of a numeric column to the right edge.
 type Cell struct {
 	Text string
+	// Elide says which end a [RenderGrid] cell loses where its column is too
+	// narrow. The grid puts the whole text on hover either way.
+	Elide ElideE
 	// Weak dims the text (a placeholder, a gutter).
 	Weak bool
 	// Selected marks the cell's button selected.

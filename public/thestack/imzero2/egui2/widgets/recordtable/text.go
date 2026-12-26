@@ -1,6 +1,7 @@
 package recordtable
 
 import (
+	"sort"
 	"unicode/utf8"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -58,4 +59,30 @@ func numberLike(dt arrow.DataType) (ok bool) {
 func isCut(text string, avail float32) (cut bool) {
 	const slack = 0.5
 	return text != "" && textmetrics.Width(text, textmetrics.Monospace(styletokens.BodyPt)) > avail+slack
+}
+
+// elide cuts a cell's text to avail at the end how names, whole characters
+// only. What even an ellipsis does not fit is left to the client.
+func elide(text string, avail float32, how ElideE) string {
+	if how == ElideHost || !isCut(text, avail) {
+		return text
+	}
+	font := textmetrics.Monospace(styletokens.BodyPt)
+	if how == ElideEnd {
+		if cut := textmetrics.Elide(text, avail, font); cut != "" {
+			return cut
+		}
+		return text
+	}
+	starts := make([]int, 0, len(text))
+	for pos := range text {
+		starts = append(starts, pos)
+	}
+	at := sort.Search(len(starts), func(i int) bool {
+		return textmetrics.Width("…"+text[starts[i]:], font) <= avail
+	})
+	if at == len(starts) {
+		return text
+	}
+	return "…" + text[starts[at]:]
 }

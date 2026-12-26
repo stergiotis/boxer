@@ -22,6 +22,9 @@ const (
 	DefaultColumnWidth float32 = 120
 	// DefaultRowHeight is the row height when Input.RowHeight is zero.
 	DefaultRowHeight float32 = 18
+	// MinSharedWidth is the least a column with a Share gets when it names no
+	// Width.
+	MinSharedWidth float32 = 120
 	// RowNumColWidth is the fixed width of the leading "#" column. It is not
 	// resizable, so it never acquires an override; it takes part in the
 	// resolver's column list only to keep indices aligned with the EtColumn
@@ -67,6 +70,14 @@ type Column struct {
 	// that of its longest paragraph on one line. A changed Width is applied
 	// with the next fit (Input.Refit); a stored override wins over it.
 	NoFit bool
+	// Share, under Input.PaneWidth, gives the column a part of what the
+	// others leave of the pane, in proportion to the other shares; Width is
+	// then the least it gets, [MinSharedWidth] when zero.
+	Share float32
+	// From, under Input.PaneWidth, is the pane width the column is drawn
+	// from: in a narrower pane it is left out, before the text of the others
+	// is cut. Zero draws it always.
+	From float32
 	// WidthType discriminates the column's stored width (ADR-0151 §SD1): its
 	// identity is the Arrow field name (or Header for a computed column) and
 	// this, with Input.WidthView appended. Empty means the Arrow type's
@@ -174,6 +185,14 @@ type Input struct {
 	// A Column.Cell or Column.AggCell closure reads what only the host
 	// knows; a key that misses it shows stale cells.
 	CellsKey any
+	// PaneWidth, when positive, lays the columns out for a pane that wide in
+	// points (c.CapturePaneSize): one with a Column.From above it is left
+	// out, and one with a Column.Share takes its part of the rest. As soon as
+	// a column has a share, the others keep their Width rather than being
+	// fitted to their content, or the rest could not be told. The grid fits
+	// anew when the width changes; Refit is not needed for it. A width the
+	// person dragged stays.
+	PaneWidth float32
 	// RowHeight is zero for [DefaultRowHeight].
 	RowHeight float32
 	// WrapText wraps the text of free-text cells (those a [Cell] left-aligns)
@@ -202,6 +221,9 @@ type State struct {
 	// sig is the column identity the widths were last fitted to; a change
 	// asks egui_table to fit again, once.
 	sig string
+	// paneW is the Input.PaneWidth, in whole points, the columns were last
+	// laid out for.
+	paneW int
 	// again asks for the first fit a second time: egui_table sizes every
 	// column to its content when it is first shown, whatever width it is
 	// given, so a NoFit column can have its own only after the first report.
@@ -541,8 +563,50 @@ func (in *Input) lead() (n int) {
 	return 1
 }
 
+// layOutColumns is the columns a pane w wide has room for, with the widths of
+// the sharing ones worked out. lead is the number of columns drawn before them.
+func layOutColumns(columns []Column, w float32, lead int) (out []Column) {
+	out = make([]Column, 0, len(columns))
+	rest, shares := w-float32(lead)*RowNumColWidth, float32(0)
+	for _, col := range columns {
+		if col.From > w {
+			continue
+		}
+		if col.Share > 0 {
+			shares += col.Share
+		} else {
+			if col.Width <= 0 {
+				col.Width = DefaultColumnWidth
+			}
+			rest -= col.Width
+		}
+		out = append(out, col)
+	}
+	if shares <= 0 {
+		return out
+	}
+	for i := range out {
+		col := &out[i]
+		col.NoFit = true
+		if col.Share <= 0 {
+			continue
+		}
+		if col.Width <= 0 {
+			col.Width = MinSharedWidth
+		}
+		col.Width = max(rest*col.Share/shares, col.Width)
+	}
+	return out
+}
+
 func (in *Input) render(res *Result, scopeKey string) {
 	ids, st := in.Ids, in.State
+	if in.PaneWidth > 0 {
+		in.Columns = layOutColumns(in.Columns, in.PaneWidth, in.lead())
+		if w := int(in.PaneWidth); w != st.paneW {
+			st.paneW, in.Refit = w, true
+		}
+	}
 	density := styletokens.ActiveDensity()
 	pad := CellPadX(density)
 	floor := DragMinWidth(density)
@@ -840,6 +904,9 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			}
 			if !wrapped && !cell.Untruncated && cell.Hover == "" && isCut(cell.Text, avail[lead+i]) {
 				cell.Hover = FitRunes(cell.Text, hoverMaxRunes)
+			}
+			if !wrapped && !cell.Untruncated {
+				cell.Text = elide(cell.Text, avail[lead+i], cell.Elide)
 			}
 			for range et.Cells(uint64(local), pos) {
 				for range c.IdScope(ids.PrepareSeq(uint64(row))) {

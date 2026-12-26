@@ -84,6 +84,8 @@ Columns fall into recognisable types; each has typography, alignment, and width-
 
 Never reach for raw `Color32::from_rgb` in cell code. Tier 1 lint L2 ([ADR-0029](../../adr/0029-imzero2-design-system-and-policy-as-code.md) §SD8) catches it.
 
+**When the pane is narrower than the columns**, whole columns leave, the least needed first, before the text of the others is cut. `widgets/recordtable` does it with `Input.PaneWidth`: `Column.From` is the pane width a column is drawn from, and `Column.Share` gives a column its part of what the fixed ones leave, so the table also fills a wide pane ([recordtable-grids](../../howto/recordtable-grids.md)).
+
 ### Density behavior
 
 Per [ADR-0032 §SD2](../../adr/0032-imzero2-design-system-spacing-density-motion.md), density resolves spacing tokens at startup. For tables:
