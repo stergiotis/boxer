@@ -62,7 +62,7 @@ type Column struct {
 	// column's Header is also its width identity, so two computed columns
 	// with the same Header share a stored width.
 	Header string
-	// Sub are small, weak lines under the caption — a type tag, a unit.
+	// Sub are small, weak tags beside the caption — a type tag, a unit.
 	Sub []string
 	// Hover is the caption's hover text; empty means "name — type".
 	Hover string
@@ -829,8 +829,9 @@ func (in *Input) render(res *Result, scopeKey string) {
 
 	rowHeight := in.RowHeight
 	if rowHeight <= 0 {
-		rowHeight = DefaultRowHeight
+		rowHeight = RowHeight(density)
 	}
+	striped := density == styletokens.DensityStandard
 	wrap := in.WrapText && lay == nil && n <= WrapMaxRows
 	if wrap {
 		in.sendRowHeights(start, n, rowHeight)
@@ -842,11 +843,11 @@ func (in *Input) render(res *Result, scopeKey string) {
 	} else {
 		st.rowH, st.rowCut, st.rowProbed, st.wrapProbes, st.wrapRec = nil, nil, nil, nil, nil
 	}
-	// A grouped grid paints its own stripes in its row blocks: egui_table's
-	// stripe is painted per cell over the row block, and would cover a
-	// group line's band and label.
+	// Zebra striping runs in Standard density only (IDS tables pattern); a
+	// grouped grid paints its own stripes in its row blocks so egui_table's
+	// per-cell stripe does not cover a group line's band and label.
 	et := c.EndETable(ids.PrepareStr("table"), uint64(n), rowHeight, 1, uint32(lead)).
-		Striped(lay == nil)
+		Striped(lay == nil && striped)
 	if in.MaxHeight > 0 {
 		et = et.MaxHeight(in.MaxHeight)
 	} else {
@@ -933,7 +934,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 	}
 	if lay != nil {
 		leadW, labelW := in.bandLabelSpan(et, resolved)
-		in.renderRowBlocks(res, et, &chrome, lay, start, rowLo, rowHi, pad, rowHeight, leadW, labelW)
+		in.renderRowBlocks(res, et, &chrome, lay, start, rowLo, rowHi, pad, rowHeight, leadW, labelW, density, striped)
 	}
 	if raw != nil {
 		et.SendWithRawCells(raw)
@@ -1033,7 +1034,7 @@ func (in *Input) cellsKey(cols []colwidth.Column, hostCols []Column, et c.EndETa
 	}
 	key.selected, _ = in.selection()
 	if in.Sort != nil {
-		key.sortActive, key.sortCol, key.sortDesc = in.Sort.Active, in.Sort.Col, in.Sort.Desc
+		key.sortActive, key.sortCol, key.sortDesc, key.sortNullsLast = in.Sort.Active, in.Sort.Col, in.Sort.Desc, in.Sort.NullsLast
 	}
 	if lay != nil {
 		key.groupGen, key.lines = in.Groups.Gen(), lay.Len()
@@ -1070,7 +1071,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 		if lay != nil {
 			ln := lay.Lines[start+local]
 			if ln.IsGroup() {
-				in.renderGroupCells(et, chrome, lay, ln.Group, local, pad)
+				in.renderGroupCells(et, chrome, lay, ln.Group, local, pad, avail)
 				continue
 			}
 			row = ln.Row

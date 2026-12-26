@@ -16,17 +16,18 @@ import (
 // the cache. What the grid cannot see — the record, the order, whatever a
 // Column.Cell reads — is the host's Input.CellsKey, carried as content.
 type cellsKey struct {
-	content    any
-	pageStart  int64
-	pageN      int64
-	rowLo      int64
-	rowHi      int64
-	selected   int64
-	refit      bool
-	pad        float32
-	sortActive bool
-	sortCol    int
-	sortDesc   bool
+	content       any
+	pageStart     int64
+	pageN         int64
+	rowLo         int64
+	rowHi         int64
+	selected      int64
+	refit         bool
+	pad           float32
+	sortActive    bool
+	sortCol       int
+	sortDesc      bool
+	sortNullsLast bool
 	// groupGen and lines are the grouping's generation and line count
 	// (ADR-0336); keyRow the selected key row, -1 for none.
 	groupGen uint64

@@ -71,11 +71,15 @@ func numberLike(dt arrow.DataType) (ok bool) {
 	return chrows.IsNumeric(dt) || chrows.IsDecimal(dt)
 }
 
+func bodyMonoFont() textmetrics.Font {
+	return textmetrics.Monospace(styletokens.ScaledPt(styletokens.BodyPt, styletokens.ActiveDensity()))
+}
+
 // isCut reports whether a cell's text is wider than avail, the room between
-// its insets. Cells are drawn in the body size's monospace face.
+// its insets. Cells are drawn in the active density's body monospace face.
 func isCut(text string, avail float32) (cut bool) {
 	const slack = 0.5
-	return text != "" && textmetrics.Width(text, textmetrics.Monospace(styletokens.BodyPt)) > avail+slack
+	return text != "" && textmetrics.Width(text, bodyMonoFont()) > avail+slack
 }
 
 // elide cuts a cell's text to avail at the end how names, whole characters
@@ -84,7 +88,7 @@ func elide(text string, avail float32, how ElideE) string {
 	if how == ElideHost || !isCut(text, avail) {
 		return text
 	}
-	font := textmetrics.Monospace(styletokens.BodyPt)
+	font := bodyMonoFont()
 	if how == ElideEnd {
 		if cut := textmetrics.Elide(text, avail, font); cut != "" {
 			return cut

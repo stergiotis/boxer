@@ -48,6 +48,19 @@ func DragMinWidth(d styletokens.DensityE) (w float32) {
 	return MinContentWidth + 2*CellPadX(d)
 }
 
+// RowHeight is a grid row's default height at density d: Tight 16, Standard
+// [DefaultRowHeight] (18), Roomy 22 — each on the 2 px design-system grid.
+func RowHeight(d styletokens.DensityE) (h float32) {
+	switch d {
+	case styletokens.DensityTight:
+		return 16
+	case styletokens.DensityRoomy:
+		return 22
+	default:
+		return DefaultRowHeight
+	}
+}
+
 // SelectionFill is the accent wash painted behind a selected cell when
 // [Cell.SelectedFill] asks for one. It is styletokens.AccentDefault at ~35%
 // alpha — the same accent, and roughly the same weight, as egui_table's own
