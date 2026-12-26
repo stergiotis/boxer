@@ -302,7 +302,13 @@ func (inst Fluid) emit(senseClick bool) (frameId uint64) {
 
 	emitFrame := func() {
 		for range f.KeepIter() {
-			c.LabelAtoms(atomsKept).Send()
+			label := c.LabelAtoms(atomsKept)
+			if inst.icon != "" && inst.label != "" {
+				// Read as the word: the glyph has no name to say, and a
+				// scene that waits for the word finds it with or without.
+				label = label.AccessibleName(inst.label)
+			}
+			label.Send()
 		}
 	}
 	if inst.tooltip != "" {
