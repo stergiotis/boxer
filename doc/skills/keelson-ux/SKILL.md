@@ -148,6 +148,11 @@ beside the result it produces.
   act on.
 - Don't: collect every command in one bar at the top because that is
   where bars go.
+- Do: show the result first and how it was computed last, in a fold: the
+  method, its caveats and the SQL. The reader who doubts a figure opens it.
+- Don't: end every pane with a section about the handover to the
+  playground. It is one button beside the view's question, *Open in play*,
+  and the rest is help.
 
 **J3 — A job with ordered, dependent steps is drawn as steps.** When a
 later step is invalid before an earlier one, show the sequence:
@@ -316,9 +321,9 @@ aloud before any workaround (ADR-0404 §SD8).
   it was wanted.
 - Don't: judge a composed control from a still capture in one theme;
   hover it, and look at it in the light theme too.
-- In a row that wraps, give a button its tooltip with `.HoverText()` and
-  keep its label whole with `.Extend()`; a `c.HoverText` scope around it
-  never moves to the next line.
+- In a row that wraps, keep a button's label whole with `.Extend()`. A
+  `c.HoverText` or `c.EnabledUi` scope and a badge move to the next line
+  as one.
 - A button that shows its frame only on hover or when selected takes
   `.ReserveFrame()`, or its neighbours move when the frame appears.
 
@@ -367,7 +372,9 @@ the person dismisses it.
   error that only reaches the log.
 
 **N6 — Numbers are for reading.** A unit, a precision the reader can use,
-a humanized duration and time.
+a humanized duration and time. A time axis shows dates, not the index of a
+month that a sentence explains. A clock time says its zone wherever it is
+not the reader's own ("21:36 UTC").
 
 - Don't: `16.899612ms`, sixteen-digit floats, timestamps with nine zeros.
 
@@ -382,6 +389,11 @@ controls above the figure is a prompt to move some into a fold or beside
 it; a side pane with nothing to say is closed until it has something
 (V2).
 
+- Do: size a picture from its pane (`c.CapturePaneSize`, one frame late,
+  with a constant for the first frame).
+- Don't: a fixed 900 by 360. It is cut in a small window and leaves most
+  of a large one empty.
+
 **V2 — Content fills its pane, or the pane gives the room back.** A pane
 that has one sentence to say is collapsed or narrow until it has more. A
 side pane opens when it has something the reader needs (a result, a
@@ -395,6 +407,12 @@ smallest size the app claims to support.** Labels, tab strips and the
 status line fit; data that must be cut carries the full text in a
 tooltip. A window is laid out for 900 points of width, the playground for
 1000. Run the layout matrix (§6, E4) before calling a screen done.
+
+- Do: leave whole columns out of a table as its pane narrows, the least
+  needed first (`recordtable.Column.From`, `Input.PaneWidth`), before the
+  text of the others is cut.
+- Don't: use a grid of labels as a table. It neither scrolls nor adapts, so
+  its last columns are outside a small window.
 
 **V4 — Selection on one side, its detail on the other, and the detail
 follows.** The empty detail says what to select (J5). One row is

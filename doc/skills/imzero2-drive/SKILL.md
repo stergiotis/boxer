@@ -131,7 +131,9 @@ waits for a slow query, not to the run.
   boxes carry a name; a text input carries one when the app sets
   `AccessibleName` on it. A button that shows only an icon is named by its
   `AccessibleName` where the app sets one, else by the icon's private-use
-  codepoint.
+  codepoint. A badge with an icon has the word alone as its value; any other
+  label that opens with an icon has the codepoint in front of the text unless
+  the app sets `AccessibleName`, so use `valueContains` there.
 - **Ids are stable.** A node id is a function of the widget's path, the same
   across runs and window sizes. Prefer it once you have it, and whenever two
   windows hold the same button (`Close window` is one per window).
@@ -258,8 +260,8 @@ in a capture that did not ask, is counted beside the result:
 | `outside` | an interactive node (button, check box, text input, slider, combo box, link, tab, menu item…) reaches past the left or right edge of the viewport, or of the egui window it is in | yes |
 | `overlap` | two enabled interactive siblings (same parent in the sidecar) intersect by more than 1 point in both axes | no, advisory |
 | `hit-size` | an interactive node is narrower or shorter than 14 points, egui's `icon_width` | yes |
-| `clipped` | the host drew a node's text elided with `…` while the node's own text is longer; needs the `svg` sidecar too; a painted mark's hit region (role `unknown`) is left out, its name being the whole of what the mark may have no room for | yes |
-| `cut` | a text node (`label`, `heading`, `paragraph`) reaches more than 1 point past the right edge of the egui window it is in, or of the viewport when it is in no window | no, advisory |
+| `clipped` | the host drew a node's text elided with `…` while the node's own text is longer; a text the app itself cut and ended with `…` is its whole text, also where the cut fell after a space; needs the `svg` sidecar too; a painted mark's hit region (role `unknown`) is left out, its name being the whole of what the mark may have no room for | yes |
+| `cut` | a text node (`label`, `heading`, `paragraph`) reaches more than 1 point past the right edge of a pane or the egui window it is in, or of the viewport when it is in no window; the detail says which | no, advisory |
 | `row` | a control and its nearest neighbour to the right, or a label and a control, stand beside each other with their middles more than 2 points apart | no, advisory |
 | `main` | a central panel has under a fifth of the height or width of the window, or of the pane, it is in | no, advisory |
 | `menu` | an open menu reaches past an edge of the viewport | no, advisory |
@@ -281,8 +283,8 @@ for all of them.
 `cut` has two more limits. The sidecar keeps only nodes with a name or a
 value, and a scroll area has neither, so a label inside an area that scrolls
 sideways is reported although the person can scroll to it; an exception with
-the reason says so. And it looks at the window's edge only, so text cut
-by a pane, a dock split or a table column is not found.
+the reason says so. And it knows windows, side panels and dock panes, not
+table columns, so text cut by a column is not found.
 
 `main` and `menu` read the unnamed nodes the host gives a role and a
 rectangle: `main` for what a central panel holds, `pane` for a side panel or

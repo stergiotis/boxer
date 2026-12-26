@@ -973,6 +973,8 @@ APIs with `egui::Ui` callbacks (like `egui_table::TableDelegate`) use `WithDefer
 * **The Symptom:** In a toolbar of mixed controls the first ones, usually a caption, a combo box or a check box, stand a few pixels higher than the buttons after them. The layout check `row` reports it.
 * **The Cause:** egui centres each item of a horizontal layout in the height the row has *so far*, and starts that height at `interact_size.y`. The IDS spacing makes that less than a button is high, so the first taller item moved the centre line and the items before it stayed where they were.
 * **The Pattern:** **Use `c.Horizontal()`, and put the captions in it as they come.** The client starts the row, and sizes the combo boxes, check boxes and sliders in it, at a button's height (`style/row.rs` in `imzero2_egui`); the same holds for `c.HorizontalLeftToRight()` and `c.HorizontalWrapped()`. A column or a grid inside the row has its usual spacing again.
+  * **A row written without a row container is not a row.** Controls drawn one after another in a pane, or in a `c.HorizontalTop()` because it was there, do not share a centre line; a toolbar is always inside `c.Horizontal()` or, where it may need two lines, `c.HorizontalWrapped()`.
+  * In `c.HorizontalWrapped()` a `c.HoverText`, `c.AccessibleRegion`, `c.HoverUi` or `c.EnabledUi` scope and a badge go to the next line as one when the rest of the line is too short for them (`style::row::scope`). A scope taller or wider than a line still starts where the row is.
   * `c.HorizontalTop()` aligns the top edges. It is for columns of different heights beside each other. A label beside a button in it sits at the button's top edge, so it is not a way to straighten a toolbar.
   * A line of text in a box of fixed height, such as a two-line `endETable` row, is not a row of controls: started at a button's height it pushes what is under it out of the box, past the row's highlight. Use `c.HorizontalTop()` for a name with an icon and badges; they are all about a line of text high.
   * An item taller than a button (a multi-line editor, a picture) still moves the line for what follows it. Put it first in the row, or beside the row.
@@ -989,6 +991,21 @@ APIs with `egui::Ui` callbacks (like `egui_table::TableDelegate`) use `WithDefer
       c.Label("colour").Send()
       if c.Button(ids.PrepareStr("value"), c.Atoms().Text("value").Keep()).SendResp().HasPrimaryClicked() { ... }
   }
+  ```
+
+## Label Wider Than Its Pane (Text Cut at a Pane's Edge)
+* **The Symptom:** The end of a sentence, or the last columns of a grid, are missing at the right edge of a dock pane or a side panel. In a wide window everything is there. The layout check `cut` reports it as `past pane`.
+* **The Cause:** A label in a horizontal row, a `c.Grid` or an `.Extend()`ed text is as wide as its text, whatever the pane is. The pane clips it, and nothing scrolls.
+* **The Pattern:** Put prose on a line of its own, where it wraps, or in `c.HorizontalWrapped()`; `.Truncate()` with the whole text on hover for a name or a path; a `recordtable` for anything with columns, with `Input.PaneWidth` and `Column.From` where not all of them fit.
+
+## Dock Share That Depends on the Window (a Declared Fraction Is Read Once)
+* **The Symptom:** A side pane is a good width in a large window and too narrow to use in a small one, or the reverse.
+* **The Cause:** `dock.Split` takes a fraction, and the host builds the layout from it the first time it sees the dock. After that the person's drags hold, and another fraction in a later frame changes nothing.
+* **The Pattern:** Work the fraction out from the width the pane needs and the width of the window, before the dock is first drawn: hold the dock back for the one frame until `c.CapturePaneSize` has answered. Choose it for the smallest window the app supports if only one number is wanted.
+  ```go
+  // The list needs about 320 points, in a window of any width.
+  frac := min(0.5, 320/max(paneW, 1))
+  _ = dock.Split(root, c.DockLeft, frac, listID)
   ```
 
 ## Oversized, Off-Centre Glyph (Affordance Text Escaping to the Fallback Font)
@@ -1632,7 +1649,7 @@ Treat it as the canonical recipe for "rounded, padded, coloured text pill" — a
 | `Tone(badge.ToneE)`          | Semantic colour family — Neutral / Primary / Success / Warning / Error / Info |
 | `Variant(badge.VariantE)`    | Solid (filled) / Soft (translucent) / Outline (border) / Ghost (text-only). `Send` draws Solid and Outline as Soft: they share a button's colours, so they are for clickable badges ([ADR-0273](../../adr/0273-imzero2-ids-button-kinds.md) SD5). |
 | `Size(badge.SizeE)`          | Sm (default) / Md / Lg — adjusts inner padding, corner radius, font scale |
-| `Icon(string)`               | Prefixes label with a glyph (typically an `icons.Icon*` affordance glyph) |
+| `Icon(string)`               | Prefixes label with a glyph (typically an `icons.Icon*` affordance glyph). The accessibility tree reads the label without it, so a scene waits for the word alone. |
 | `Selected(bool)`             | Forces "pressed" look (Solid + tone stroke) regardless of Variant — `SendResp` only, for filter chips; `Send` ignores it |
 | `Strong()` / `Monospace()`   | Bold / monospace label. Monospace is recommended for numeric counts. |
 | `Pill()`                     | Forces full-rounding (corner = 100 px, egui clamps to half-height). Use for notification dots / status pills. |

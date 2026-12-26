@@ -360,6 +360,12 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 §SD8 makes the dock the one pane mechanism, and its panes showed their rounded border cut: `egui_dock` draws the top edge outside the clip rectangle so that the tab strip's line can stand in for it, which leaves two half arcs under a strip and no top edge where the strip is hidden. Beside a split stood three lines, two borders and the divider. The client now draws the border of each pane itself after the dock's layout, whole on four sides and open under the active tab, and the divider is a gap that shows a line under the pointer and while dragged. Rejected: a fork of the crate, since its public leaf rectangles are enough. The code is [`interpreter/dock_frame.rs`](../../rust/imzero2/src/imzero2/interpreter/dock_frame.rs).
 
+### 2026-12-26 — Text is held to its pane, and shared widgets carry the rules
+
+§SD6's `cut` compared a text with the window and the viewport only, so a sentence cut at the edge of a dock pane passed. It now compares with the nearest pane or window, still advisory. `clipped` no longer reports a text that the app itself shortened after a space.
+
+Four rules that apps had each solved for themselves moved into the widgets: a phase chip has an icon from its tone; a badge with an icon is read as its word; a scope for a tooltip or a disabled state moves to the next line of a wrapping row as one; a table can leave out columns, and share the rest, by the width of its pane. Text an app shortens on purpose is still excused in the scene, not in the checker.
+
 ## References
 
 - [ADR-0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) — the chat window's earlier pass; SD7 replaces the last paragraph of its §SD5.

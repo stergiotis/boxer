@@ -93,7 +93,7 @@ Sparklines communicate *trend over time*; their job is to give context to a nume
 
 ### Axes
 
-**Time axis.** For any X axis representing time, use `boxer/public/math/numerical/timeticks` for tick generation. The ticks adapt to zoom level (nanoseconds at the top end; decades at the bottom); labels format conditionally (`14:23:05` at second scale; `2026-05-14` at day scale; `2026-Q2` at quarter scale). Time zone is UTC by default — apps that display local time document the choice in their manifest.
+**Time axis.** For any X axis representing time, use `boxer/public/math/numerical/timeticks` for tick generation. The ticks adapt to zoom level (nanoseconds at the top end; decades at the bottom); labels format conditionally (`14:23:05` at second scale; `2026-05-14` at day scale; `2026-Q2` at quarter scale). Time zone is UTC by default — apps that display local time document the choice in their manifest. The labels are dates and times: an axis that counts months or days from an origin, with a sentence that explains the count, makes the reader do the conversion. The axis label or the figure's caption names the zone wherever a time of day is shown.
 
 **Numeric axis.** Talbot via `finddivisions`. Always populate `DefaultWeights`; set `FastMode: true` for interactive-pan plots where every frame computes new ticks.
 
