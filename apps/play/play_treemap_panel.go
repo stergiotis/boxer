@@ -220,6 +220,7 @@ type treemapDriver struct {
 
 	colorMode treemapColorModeE
 	nesting   treemapNestingE
+	static    bool
 
 	// Tree cache: the result identity (the executed timestamp, the same
 	// freshness token the pager, World and Kanban use) plus the schema the claim
@@ -1202,6 +1203,9 @@ func (inst *treemapDriver) describeNode(n *layout.Node) string {
 // by c.Separator(), which in a horizontal row is a vertical rule sized to the
 // pane's whole height.
 func (inst *treemapDriver) renderControls() {
+	if inst.static {
+		return
+	}
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
 	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("colour").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)

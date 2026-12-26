@@ -196,7 +196,8 @@ type SeriesDriver struct {
 	ids *c.WidgetIdStack
 	// wheel is where the plots leave the plain wheel: zooming the plot in
 	// play's tab, scrolling the page in a notebook cell.
-	wheel plotWheel
+	wheel  plotWheel
+	static bool
 	// deliver writes a scaffold into the editor buffer (§SD2). It is the
 	// public delivery seam, injected so the driver does not reach for the
 	// app: play_delivery.go's ops are what a snippet-class pane uses.
@@ -754,6 +755,9 @@ func (inst *SeriesDriver) rebuildOverlays(scoreRec arrow.RecordBatch, spanRec ar
 // is meant to be invisible, so what it does — and what it promises not to do —
 // has to be readable somewhere other than the footer's sample counts.
 func (inst *SeriesDriver) renderControls() {
+	if inst.static {
+		return
+	}
 	for range c.HorizontalTop().KeepIter() {
 		// The stepper moves the half-width inside the frame; the move is
 		// taken back and made again through set_series_options (ADR-0270

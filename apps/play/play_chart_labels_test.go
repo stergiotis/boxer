@@ -158,7 +158,7 @@ func TestChartOptsLogIsTheDefaultUntilTheReaderPicks(t *testing.T) {
 	})
 	defer bad.Release()
 	d.readOpts(bad, oc)
-	assert.Contains(t, d.statusLine(), "`chart_opts.log` \"sometimes\" is neither true nor false")
+	assert.Contains(t, d.statusLine(), "`chart_opts.log` \"sometimes\" is not true, false, x, y, xy or none")
 }
 
 // A `tip` column is claimed, never a lane, gives its point a hover without

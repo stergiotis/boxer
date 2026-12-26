@@ -103,6 +103,7 @@ type TimelineDriver struct {
 	dataMinMS       int64
 	dataMaxMS       int64
 	dataExtentValid bool
+	static          bool
 
 	// Bands (ADR-0097 4b): the bands SQL runs on a node lane — the former
 	// bespoke fetch goroutine + LRU + staleness guard retired into the graph
@@ -288,7 +289,17 @@ func (inst *TimelineDriver) publishWindow(emit SignalEmitterI) {
 // "Now line" toggle, how many events are drawn, and what a gesture on the axis
 // does — or, once one moved the view, the button that takes it back.
 func (inst *TimelineDriver) renderToolbar() {
-	if inst.nowLinePtr == nil {
+	if inst.nowLinePtr == nil || inst.static {
+		if inst.eventsSkipped > 0 {
+			for rt := range c.RichTextLabel(
+				humanize.Comma(int64(inst.eventsSkipped)) + " " + plural(inst.eventsSkipped, "row", "rows") + " skipped (no time, or an end before the start)",
+			) {
+				rt.Small().Weak()
+			}
+		}
+		if inst.nowLinePtr != nil {
+			inst.tl.Opts.NowLine = *inst.nowLinePtr
+		}
 		return
 	}
 	for range c.HorizontalWrapped().KeepIter() {

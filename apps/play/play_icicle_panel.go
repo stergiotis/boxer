@@ -156,6 +156,7 @@ type IcicleDriver struct {
 	colorBy    icicleview.ColorModeE
 	prune      iciclePruneE
 	hideLabels bool
+	static     bool
 
 	// Tree cache: the result identity (the executed timestamp, the same
 	// freshness token the pager, World and Kanban use) plus the schema the
@@ -510,6 +511,9 @@ const icicleControlsOneRowPx = 1060
 // control rows, which is how it was found — and how the Flow, Network and
 // Sankey panels were then found to have it too.
 func (inst *IcicleDriver) renderControls() {
+	if inst.static {
+		return
+	}
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
 	narrow := inst.paneW > 0 && inst.paneW < icicleControlsOneRowPx
 	for range c.HorizontalWrapped().KeepIter() {

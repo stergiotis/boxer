@@ -108,6 +108,7 @@ type NetworkDriver struct {
 	// capture is absent from the drain), and resizing the canvas to a fallback
 	// on those frames would flash.
 	paneW, paneH float32
+	static       bool
 
 	// selectedID highlights the last-clicked node, and is published as the
 	// `selection_key` signal so a query can follow the click.
@@ -494,6 +495,9 @@ func (inst *NetworkDriver) canvasBox(lay *layeredgraph.Layout) (w, h float32) {
 // renderControls draws the layout-direction toggle (§SD4). Changing it re-keys
 // the layout cache, so the next frame re-lays-out.
 func (inst *NetworkDriver) renderControls() {
+	if inst.static {
+		return
+	}
 	for range c.Horizontal().KeepIter() {
 		c.Label("layout").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
 		selector.Segmented(inst.ids, "rank-dir", &inst.rankDir).

@@ -65,6 +65,7 @@ type filesDriver struct {
 	pendingExecuted time.Time
 	density         styletokens.DensityE
 	widths          *colwidth.Resolver
+	static          bool
 
 	// emitted is the path last published, so a cursor that lands where it
 	// already was does not re-emit every frame.
@@ -262,6 +263,14 @@ func (inst *filesDriver) rebuild(rec arrow.RecordBatch, schema *arrow.Schema, k 
 // renderStrip is the panel's own chrome: the two modes, hidden names, and what
 // the interning made of the result.
 func (inst *filesDriver) renderStrip() {
+	if inst.static {
+		if inst.fsys != nil && inst.fsys.dropped > 0 {
+			for rt := range c.RichTextLabel(inst.statusLine()) {
+				rt.Small().Weak()
+			}
+		}
+		return
+	}
 	for range c.Horizontal().KeepIter() {
 		// The bar writes a copy: the mode changes through set_files_options.
 		picked := inst.mode
