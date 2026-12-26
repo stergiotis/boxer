@@ -337,6 +337,8 @@ type Layout struct {
 	Edges  []EdgeLayout
 	Width  float64
 	Height float64
+	// RankDir is the direction the ranks follow each other in.
+	RankDir RankDir
 	// FontSize is the node-label font size (points) the engine sized the boxes
 	// to fit. A renderer should paint node labels at this size (before its own
 	// fit scale) so the text matches the boxes — this is what keeps the layout

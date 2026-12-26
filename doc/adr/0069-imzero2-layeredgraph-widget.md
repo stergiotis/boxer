@@ -270,6 +270,32 @@ swallow it; this widget does not move nodes, so that drag meant nothing. The
 other reason for the change is that it is what a widget needs before it can be
 drawn inside a canvas another widget owns, which is ADR-0228's subject.
 
+### 2026-12-26 — selection, rank spacing and keys in `view.Render`
+
+Changes for graphs too dense to read at a glance. The engine seam is as it was.
+
+- **Selection.** `RenderOpts.Selected` names a node. It, its edges and its
+  neighbours keep their strength and the rest recedes. Hovering a node only
+  brings its edges out, since a drawing that dimmed with every move of the
+  pointer would flicker. An edge whose colour the host declared keeps it when
+  brought out, except the one under the pointer.
+- **Rank spacing.** A graph with many nodes on few ranks is wide and shallow:
+  its edges run nearly level while most of the canvas is empty.
+  `layeredgraph.Spread` moves the ranks of a finished layout apart
+  (`RenderOpts.SpreadRanks`). The engine's rank separation is not used for this
+  because the right distance depends on the size of the canvas, and a resize
+  should not run Graphviz. Edges are stretched with the gap they cross, not
+  routed anew. `Layout.RankDir` records which way the ranks run.
+- **View.** The zoom keeps the place under the pointer, a double-click on empty
+  canvas shows the whole graph, and a fit no longer enlarges a graph of one node
+  until it fills the canvas.
+- **Keyboard and names.** With a `ViewState` the drawing is one Tab stop and the
+  arrows go from node to node (package `spatialnav`, shared with graphview).
+  Space clicks one. Enter does not: a captured key is taken with any modifier,
+  and play runs its query on Ctrl+Enter.
+  Nodes have accessible names, and a hovered edge says which nodes it joins. A
+  host that passes `NodeRegion` still declares all of this itself.
+
 ## References
 
 - Existing widget: [`egui2_definition_d_graphs.go`](https://github.com/stergiotis/boxer/blob/ebb366850daa99711f2dbca044ec3b5f3dd31185/public/thestack/imzero2/egui2/definition/egui2_definition_d_graphs.go); painter: [`egui2_definition_d_painter.go`](../../public/thestack/imzero2/egui2/definition/egui2_definition_d_painter.go); DOT emitter: [`pushoutgraph/dot/dot.go`](../../public/algebraicarch/pushout/pushoutgraph/dot/dot.go).

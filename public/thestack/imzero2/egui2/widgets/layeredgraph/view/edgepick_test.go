@@ -26,7 +26,8 @@ func pick(t *testing.T, edges []layeredgraph.EdgeLayout, strokeW float32, x, y f
 	for i := range edges {
 		boxes[i], ok[i] = newEdgeHitBox(&edges[i], identityTf, strokeW)
 	}
-	return pickEdge(edges, boxes, ok, identityTf, x, y)
+	i, _ := pickEdge(edges, boxes, ok, identityTf, x, y)
+	return i
 }
 
 func TestEdgeIsPickedNearItsStroke(t *testing.T) {
@@ -74,15 +75,23 @@ func TestNodeTakesPriorityOverEdge(t *testing.T) {
 	widths := []float32{1.25}
 	boxes := []nodeBox{{shape: layeredgraph.NodeShapeBox, cx: 100, cy: 50, w: 20, h: 20}}
 
-	node, edge := pickAt(boxes, edges, widths, identityTf, 95, 50)
+	node, edge, shared := pickAt(boxes, edges, widths, identityTf, 95, 50)
 	require.Equal(t, 0, node, "the node at the edge's end")
 	require.Equal(t, -1, edge, "and not the edge beneath it")
+	require.False(t, shared)
 
-	node, edge = pickAt(boxes, edges, widths, identityTf, 40, 51)
+	node, edge, _ = pickAt(boxes, edges, widths, identityTf, 40, 51)
 	require.Equal(t, -1, node)
 	require.Equal(t, 0, edge)
 
-	node, edge = pickAt(boxes, nil, nil, identityTf, 40, 51)
+	node, edge, _ = pickAt(boxes, nil, nil, identityTf, 40, 51)
 	require.Equal(t, -1, node)
 	require.Equal(t, -1, edge, "no edges, nothing picked")
+
+	// Two edges along one trunk: the pointer cannot say which.
+	edges = append(edges, straightEdge("f", 0, 100, 50))
+	edges[1].To = "elsewhere"
+	_, edge, shared = pickAt(boxes, edges, []float32{1.25, 1.25}, identityTf, 40, 51)
+	require.Equal(t, 0, edge)
+	require.True(t, shared)
 }

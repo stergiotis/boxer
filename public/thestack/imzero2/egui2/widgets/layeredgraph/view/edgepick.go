@@ -72,27 +72,43 @@ func edgeDistance(e *layeredgraph.EdgeLayout, tf func(layeredgraph.Point) (float
 // tolerance, or -1. boxes[i] bounds edges[i]; an edge whose box misses the
 // point is rejected before its route is flattened.
 func pickEdge(edges []layeredgraph.EdgeLayout, boxes []edgeHitBox, ok []bool,
-	tf func(layeredgraph.Point) (float32, float32), x, y float32) int {
-	best, bestD := -1, float32(math.MaxFloat32)
+	tf func(layeredgraph.Point) (float32, float32), x, y float32) (best int, shared bool) {
+	best = -1
+	bestD, dist := float32(math.MaxFloat32), make([]float32, len(edges))
 	for i := range edges {
 		if !ok[i] || !boxes[i].mayContain(x, y) {
 			continue
 		}
 		d := edgeDistance(&edges[i], tf, x, y)
-		if d <= boxes[i].tol && d < bestD {
+		if d > boxes[i].tol {
+			continue
+		}
+		dist[i] = d + 1 // 0 is out of reach
+		if d < bestD {
 			best, bestD = i, d
 		}
 	}
-	return best
+	for i := range edges {
+		if dist[i] > 0 && dist[i]-1 < bestD+sharedEdgePx &&
+			(edges[i].From != edges[best].From || edges[i].To != edges[best].To) {
+			shared = true
+		}
+	}
+	return
 }
+
+// sharedEdgePx is how much further from the pointer an edge between other nodes
+// may be and still count as lying under it too.
+const sharedEdgePx = 0.5
 
 // pickAt resolves what the pointer at (x, y) is on: the topmost node, else
 // the nearest edge, else nothing (-1 for each). A node covers the ends of the
 // edges meeting it, so it keeps the pointer there; edges are only tested, and
 // their routes only flattened, when no node is hit. widths are the edges'
-// stroke widths in pixels.
+// stroke widths in pixels. shared says that edges between other nodes run along
+// the same place, as in a drawing whose edges leave through one trunk.
 func pickAt(boxes []nodeBox, edges []layeredgraph.EdgeLayout, widths []float32,
-	tf func(layeredgraph.Point) (float32, float32), x, y float32) (node, edge int) {
+	tf func(layeredgraph.Point) (float32, float32), x, y float32) (node, edge int, shared bool) {
 	node, edge = pickNode(boxes, x, y), -1
 	if node >= 0 || len(edges) == 0 {
 		return
@@ -102,7 +118,7 @@ func pickAt(boxes []nodeBox, edges []layeredgraph.EdgeLayout, widths []float32,
 	for i := range edges {
 		hitBoxes[i], ok[i] = newEdgeHitBox(&edges[i], tf, widths[i])
 	}
-	edge = pickEdge(edges, hitBoxes, ok, tf, x, y)
+	edge, shared = pickEdge(edges, hitBoxes, ok, tf, x, y)
 	return
 }
 

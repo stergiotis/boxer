@@ -28,7 +28,7 @@ itself; ADR-0389 states its tier.
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
 | [Demos and examples](#demos-and-examples) | 40 |
-| [Unclassified](#unclassified) | 235 |
+| [Unclassified](#unclassified) | 236 |
 
 ## Stable
 
@@ -1087,6 +1087,7 @@ Packages that declare no tier. Outside the promise; an app package under `apps/`
 - `public/thestack/imzero2/egui2/widgets/sankey` — Package sankey models and lays out flow-quantity diagrams: nodes arranged in stages, joined by ribbons whose thickness is proportional to a conserved value (ADR-0159).
 - `public/thestack/imzero2/egui2/widgets/sankey/view` — Package view draws a sankey.Layout as implot custom items (ADR-0159).
 - `public/thestack/imzero2/egui2/widgets/scctree` — Package scctree converts `scc --by-file --format json` output into a *layout.Node hierarchy keyed on directory path, suitable for visualization with the treemap widget.
+- `public/thestack/imzero2/egui2/widgets/spatialnav` — Package spatialnav moves a keyboard cursor over painted marks that lie where a layout put them rather than in rows: an arrow key goes to the nearest mark in its direction.
 - `public/thestack/imzero2/egui2/widgets/timeline/layout` — Package layout provides the pure-Go layout primitives for the ImZero2 timeline widget: greedy lane packing for interval events, row staggering for annotation flags, multi-resolution bin indexing for point events, and a wrapper over boxer's timeticks for renderer-ready tick coordinates.
 - `public/thestack/imzero2/egui2/widgets/timerangepicker` — Package timerangepicker holds the value types and library code for the imzero2 time range picker (ADR-0016).
 - `public/thestack/imzero2/egui2/widgets/timerangepicker/evaluator` — Package evaluator runs ClickHouse SQL time-range expressions against a runtime-mediated clickhouse-local worker pool.
