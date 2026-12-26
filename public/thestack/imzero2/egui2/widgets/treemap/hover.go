@@ -174,12 +174,12 @@ func (inst *Treemap) valueText(d *cellDesc) string {
 	return ""
 }
 
-// formatSize is Options.FormatValue, or bytes without one.
+// formatSize is Options.FormatValue, or the plain number without one.
 func (inst *Treemap) formatSize(v float64) string {
 	if inst.Opts.FormatValue != nil {
 		return inst.Opts.FormatValue(v)
 	}
-	return humanfmt.Bytes(uint64(max(v, 0)))
+	return humanfmt.Number(v)
 }
 
 // sharesText gives size as a share of the container it lies in and of the

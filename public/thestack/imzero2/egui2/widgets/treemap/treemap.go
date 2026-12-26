@@ -23,9 +23,8 @@
 // in [Events].
 //
 // The cell under the pointer has a tooltip with its whole name, its path, its
-// size and its shares. Options.FormatValue gives sizes their unit; a host that
-// counts anything but bytes should set it, since the status line assumes bytes
-// without it.
+// size and its shares. Options.FormatValue gives sizes their unit; without it
+// they are plain numbers.
 //
 // Multiple instances can coexist safely: Render wraps its body in c.IdScope
 // keyed by scopeKey, so the imzero2 id stack automatically combines the
@@ -365,8 +364,8 @@ type Options struct {
 	// [Events.ClickedLeaf]. Drill-in and drill-up are unaffected.
 	LeafClickSensing bool
 	// FormatValue writes a size in the host's unit, "1,204 lines". The status
-	// line and the tooltip use it. nil makes the status line write bytes and
-	// the tooltip fall back to CellLabel, then to shares alone.
+	// line and the tooltip use it. nil makes the status line write the plain
+	// number and the tooltip fall back to CellLabel, then to shares alone.
 	FormatValue func(float64) string
 	// Selected says which nodes the host holds selected; their cells get an
 	// accent ring. Asked once per drawn cell and frame; nil is none.

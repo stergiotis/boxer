@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/stergiotis/boxer/public/fs/lading/ladingquery"
+	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap/layout"
@@ -161,7 +162,9 @@ func (inst *App) renderDu(sc *storeConn) {
 				root, _ := buildDuTree(dir, files)
 				if inst.duTree == nil {
 					inst.duTree = treemap.New(inst.ids, "tally-du-treemap", root,
-						treemap.Options{LeafClickSensing: true})
+						treemap.Options{LeafClickSensing: true, FormatValue: func(v float64) string {
+							return humanfmt.Bytes(uint64(max(v, 0)))
+						}})
 				} else {
 					inst.duTree.SetRoot(root)
 				}
