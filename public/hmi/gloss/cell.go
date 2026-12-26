@@ -48,7 +48,13 @@ type ArrowCell struct {
 var _ CellI = ArrowCell{}
 
 func (inst ArrowCell) IsNull() bool {
-	return inst.Arr == nil || inst.Row < 0 || inst.Row >= inst.Arr.Len() || inst.Arr.IsNull(inst.Row)
+	if inst.Arr == nil || inst.Row < 0 || inst.Row >= inst.Arr.Len() || inst.Arr.IsNull(inst.Row) {
+		return true
+	}
+	if d, ok := inst.Arr.(*array.Dictionary); ok {
+		return ArrowCell{Arr: d.Dictionary(), Row: d.GetValueIndex(inst.Row)}.IsNull()
+	}
+	return false
 }
 
 func (inst ArrowCell) Kind() ValueKindE {
@@ -173,6 +179,8 @@ func FormatArrowElem(arr arrow.Array, row int64) string {
 		return strconv.FormatUint(uint64(a.Value(int(row))), 10)
 	case *array.Uint64:
 		return strconv.FormatUint(a.Value(int(row)), 10)
+	case *array.Float16:
+		return strconv.FormatFloat(float64(a.Value(int(row)).Float32()), 'g', -1, 32)
 	case *array.Float32:
 		return strconv.FormatFloat(float64(a.Value(int(row))), 'g', -1, 32)
 	case *array.Float64:
@@ -181,6 +189,8 @@ func FormatArrowElem(arr arrow.Array, row int64) string {
 		return utfsafe.EnsureUTF8(a.Value(int(row)))
 	case *array.LargeString:
 		return utfsafe.EnsureUTF8(a.Value(int(row)))
+	case *array.StringView:
+		return utfsafe.EnsureUTF8(a.Value(int(row)))
 	case *array.Binary:
 		return formatBinary(a.Value(int(row)))
 	case *array.LargeBinary:
@@ -188,6 +198,8 @@ func FormatArrowElem(arr arrow.Array, row int64) string {
 		// validation — feeding that through a label ships non-UTF-8 to the
 		// renderer and breaks the FFFI protocol mid-frame. Hex-encode like
 		// *array.Binary.
+		return formatBinary(a.Value(int(row)))
+	case *array.BinaryView:
 		return formatBinary(a.Value(int(row)))
 	case *array.FixedSizeBinary:
 		return formatBinary(a.Value(int(row)))
@@ -234,19 +246,5 @@ func formatDictValue(d *array.Dictionary, row int) string {
 	if d.IsNull(row) {
 		return ""
 	}
-	idx := d.GetValueIndex(row)
-	dict := d.Dictionary()
-	switch dv := dict.(type) {
-	case *array.String:
-		// EnsureUTF8 to match the direct *array.String case — CH
-		// LowCardinality(String) can carry non-UTF-8 bytes that would break
-		// the FFI wire downstream of a label.
-		return utfsafe.EnsureUTF8(dv.Value(idx))
-	case *array.Int64:
-		return strconv.FormatInt(dv.Value(idx), 10)
-	case *array.Uint64:
-		return strconv.FormatUint(dv.Value(idx), 10)
-	default:
-		return fmt.Sprintf("<dict %T[%d]>", dict, idx)
-	}
+	return FormatArrowElem(d.Dictionary(), int64(d.GetValueIndex(row)))
 }

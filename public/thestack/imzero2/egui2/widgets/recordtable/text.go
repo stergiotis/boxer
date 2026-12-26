@@ -32,18 +32,31 @@ func FitRunes(s string, n int) (out string) {
 	return s
 }
 
-// StringLike reports whether values of this Arrow type render as free text:
-// plain and large UTF-8 strings, and dictionary-encoded strings (ClickHouse
-// LowCardinality(String) arrives as a dictionary). A grid left-aligns such
-// columns so their text lines up under the left-aligned header.
-func StringLike(dt arrow.DataType) (ok bool) {
-	switch dt.ID() {
-	case arrow.STRING, arrow.LARGE_STRING:
-		return true
-	case arrow.DICTIONARY:
-		if d, isDict := dt.(*arrow.DictionaryType); isDict {
-			return StringLike(d.ValueType)
+// unwrapDictType strips any dictionary encoding layers from dt.
+func unwrapDictType(dt arrow.DataType) arrow.DataType {
+	for dt != nil {
+		d, isDict := dt.(*arrow.DictionaryType)
+		if !isDict {
+			break
 		}
+		dt = d.ValueType
+	}
+	return dt
+}
+
+// StringLike reports whether values of this Arrow type render as free text:
+// plain, large and view UTF-8 strings, and dictionary-encoded strings
+// (ClickHouse LowCardinality(String) arrives as a dictionary). A grid
+// left-aligns such columns so their text lines up under the left-aligned
+// header.
+func StringLike(dt arrow.DataType) (ok bool) {
+	dt = unwrapDictType(dt)
+	if dt == nil {
+		return false
+	}
+	switch dt.ID() {
+	case arrow.STRING, arrow.LARGE_STRING, arrow.STRING_VIEW:
+		return true
 	}
 	return false
 }
@@ -51,6 +64,10 @@ func StringLike(dt arrow.DataType) (ok bool) {
 // numberLike reports whether values of this Arrow type are compared digit by
 // digit, so their cells stand at the column's right edge.
 func numberLike(dt arrow.DataType) (ok bool) {
+	dt = unwrapDictType(dt)
+	if dt == nil {
+		return false
+	}
 	return chrows.IsNumeric(dt) || chrows.IsDecimal(dt)
 }
 

@@ -724,23 +724,27 @@ func (inst *GroupState) keyOf(rec arrow.RecordBatch, lvl *GroupLevel, row int64)
 	if lvl.Key != nil {
 		return lvl.Key(row)
 	}
-	arr := rec.Column(lvl.Arrow)
-	if arr.IsNull(int(row)) {
+	arr, idx, isNull := derefCell(rec.Column(lvl.Arrow), int(row))
+	if isNull {
 		return Key{Null: true}
 	}
 	// A NaN compares equal to nothing, itself included, so it can be no
 	// group's key: it joins the null group, where the edge rule places it.
 	switch a := arr.(type) {
 	case *array.Float64:
-		if math.IsNaN(a.Value(int(row))) {
+		if math.IsNaN(a.Value(idx)) {
 			return Key{Null: true}
 		}
 	case *array.Float32:
-		if math.IsNaN(float64(a.Value(int(row)))) {
+		if math.IsNaN(float64(a.Value(idx))) {
+			return Key{Null: true}
+		}
+	case *array.Float16:
+		if math.IsNaN(float64(a.Value(idx).Float32())) {
 			return Key{Null: true}
 		}
 	}
-	return Key{Value: arr.ValueStr(int(row))}
+	return Key{Value: arr.ValueStr(idx)}
 }
 
 // child is the group for key under parent at level, created on first use.
