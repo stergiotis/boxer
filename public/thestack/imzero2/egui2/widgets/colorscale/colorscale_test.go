@@ -160,6 +160,20 @@ func TestHorizontalRowsHoldTheLabels(t *testing.T) {
 	require.InDelta(t, 44, gradientH, 0.01)
 }
 
+// A scale given too little height is drawn as high as its numbers need.
+func TestALowHorizontalScaleKeepsItsNumbers(t *testing.T) {
+	cm := colormap.NewConfig([]uint32{0x000000ff, 0xffffffff}, 0, 100)
+	labelH := textmetrics.FontOf(textmetrics.Proportional(DefaultFontSize)).RowHeight(1)
+	low := New(c.NewWidgetIdStack(), "low", cm, Options{Width: 200, Height: 14})
+	gradientH, _, labelY := low.horizontalRows()
+	require.LessOrEqual(t, labelY+labelH, low.height+0.01)
+	require.InDelta(t, minGradientH, gradientH, 0.01)
+	high := New(c.NewWidgetIdStack(), "high", cm, Options{Width: 200, Height: 42})
+	require.InDelta(t, 42, high.height, 0.01)
+	upright := New(c.NewWidgetIdStack(), "up", cm, Options{Width: 64, Height: 14, Orientation: OrientationVertical})
+	require.InDelta(t, 14, upright.height, 0.01)
+}
+
 // The defaults belong to the theme that is running: its text on its surface.
 func TestDefaultColoursReadOnTheDefaultGround(t *testing.T) {
 	require.GreaterOrEqual(t, implot.ContrastRatio(DefaultLabelColor, DefaultBg), 4.5)

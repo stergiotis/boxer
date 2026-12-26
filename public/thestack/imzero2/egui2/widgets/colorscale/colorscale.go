@@ -134,7 +134,8 @@ type Options struct {
 	DesiredTicks int
 	// Width and Height are the widget's logical-pixel size. Zero takes the
 	// orientation's default: [DefaultSize] horizontal, [DefaultSizeVertical]
-	// vertical.
+	// vertical. A horizontal scale is never lower than its numbers need,
+	// about 26 points: a smaller Height is raised to that.
 	Width, Height float32
 	// Bg is the background fill colour (RGBA, 0xRRGGBBAA) painted behind the
 	// gradient and the tick/label margins; zero takes [DefaultBg]
@@ -257,6 +258,9 @@ func (inst *ColorScale) resolve() {
 			inst.width, inst.height = DefaultSize[0], DefaultSize[1]
 		}
 	}
+	if inst.orientation == OrientationHorizontal {
+		inst.height = max(inst.height, inst.minHeight())
+	}
 	inst.desiredTicks = o.DesiredTicks
 	if inst.desiredTicks < 2 {
 		inst.desiredTicks = DefaultDesiredTicks
@@ -321,10 +325,17 @@ const (
 	tickMarkH    float32 = 5
 	gradientGapY float32 = 1 // separation between gradient and tick marks
 	labelGapY    float32 = 2 // separation between tick marks and labels
-	// minGradientH is what the gradient keeps in a scale too low for all
-	// three rows; the labels are cut off there.
+	// minGradientH is the least height of the gradient.
 	minGradientH float32 = 6
 )
+
+// minHeight is the lowest a horizontal scale is drawn: a thin gradient, the
+// tick marks and a line of numbers. Lower, the numbers would be cut off, and a
+// scale without them says nothing.
+func (inst *ColorScale) minHeight() float32 {
+	labelH := textmetrics.FontOf(textmetrics.Proportional(inst.fontSize)).RowHeight(1)
+	return minGradientH + gradientGapY + tickMarkH + labelGapY + labelH
+}
 
 // horizontalRows places the three rows of a horizontal scale: the gradient
 // over the upper 55 % of the height, the tick marks below it and the labels
