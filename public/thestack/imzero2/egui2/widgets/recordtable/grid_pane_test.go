@@ -1,13 +1,21 @@
 package recordtable
 
 import (
+	"encoding/binary"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
@@ -70,4 +78,106 @@ func TestATextLosesTheEndItIsToldTo(t *testing.T) {
 		assert.Greater(t, w, room/2-2*textmetrics.Width("m", font), "no more than needed")
 	}
 	assert.Equal(t, path, elide(path, 1, ElideStart), "no room for an ellipsis")
+}
+
+func TestSharedColumnsRespectStoredOverridesWithoutMidDragEcho(t *testing.T) {
+	// Direct unit check on sizeSharedColumns: both a fixed column override and
+	// a shared column override deduct from the remaining shared pool.
+	base := []Column{
+		{Header: "fixed", Width: 100},
+		{Header: "shareA", Share: 1},
+		{Header: "shareB", Share: 1},
+	}
+	_, ws := widthsOf(sizeSharedColumns(base, 600, 0, []float64{240, 0, 0}, []bool{true, false, false}))
+	assert.Equal(t, []float32{100, 180, 180}, ws, "fixed override of 240 leaves 360 split 1:1")
+
+	_, ws = widthsOf(sizeSharedColumns(base, 600, 0, []float64{0, 260, 0}, []bool{false, true, false}))
+	assert.Equal(t, []float32{100, 0, 240}, ws, "overridden shareA leaves 500-260=240 for shareB without mutating base")
+
+	// End-to-end through RenderGrid + colwidth.Resolver.
+	take, reset := egui2test.InstallRecording()
+	t.Cleanup(reset)
+
+	rec := sortRec(t, []string{"alpha", "beta"}, []bool{false, false}, []int64{1, 2})
+	defer rec.Release()
+
+	store := statestore.NewMemory()
+	cols := []Column{
+		{Arrow: 0, Width: 100},
+		{Arrow: 1, Share: 1},
+	}
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "sp", TableTag: "sp",
+		Record: rec, Columns: cols, PaneWidth: 600, NoRowNumbers: true,
+	}
+	wcols := in.WidthColumns()
+	require.NoError(t, store.WriteColumnWidth(t.Context(), statestore.ColumnWidthRow{
+		AppId: "org.test.pane", Tier: statestore.ColWidthTierColumn,
+		ColumnKey: wcols[0].Key(), Points: 250,
+	}))
+	widths, err := colwidth.New(t.Context(), store, colwidth.Opts{
+		AppId: "org.test.pane", MinPoints: 20, MaxPoints: 1000,
+	})
+	require.NoError(t, err)
+	require.NoError(t, widths.Load())
+
+	var st State
+	in.State = &st
+	in.Widths = widths
+
+	declaredWidths := func() (out []float32) {
+		recording := take()
+		msgs, ferr := egui2test.FindOpcode(recording, c.FuncProcIdEtColumn)
+		require.NoError(t, ferr)
+		for _, m := range msgs {
+			payload := m.Payload(recording)
+			require.GreaterOrEqual(t, len(payload), 4)
+			out = append(out, math.Float32frombits(binary.LittleEndian.Uint32(payload[:4])))
+		}
+		return
+	}
+
+	// Frame 1: fixed column resolves to stored 250, shared column takes remaining 350.
+	require.NoError(t, frame(in).Err)
+	assert.Equal(t, []float32{250, 350}, declaredWidths())
+
+	// Lookup table widget handle to script EtColWidths reports.
+	var tableHandle widgethandle.WidgetHandle
+	for range c.IdScope(in.Ids.PrepareStr("sp")) {
+		for range c.IdScope(in.Ids.PrepareStr(keysScope)) {
+			tableHandle = widgethandle.Make(in.Ids.PrepareStr("table").Derive())
+		}
+	}
+	sm := c.CurrentApplicationState.StateManager
+
+	// Settle firstShow + reseed window so subsequent reports are live drags.
+	for range 3 {
+		sm.ScriptEtColWidths(tableHandle, []float32{250, 350})
+		require.NoError(t, frame(in).Err)
+		_ = take()
+	}
+	epochBeforeDrag := widths.Epoch("sp")
+
+	// Live drag on column 0 to 290: observed at the end of the drag frame, and
+	// reflected in Resolve on the next frame while Share stays latched at 350
+	// so Resolver.Resolve never bumps the epoch mid-drag.
+	sm.ScriptEtColWidths(tableHandle, []float32{290, 350})
+	require.NoError(t, frame(in).Err)
+	_ = take()
+	sm.ScriptEtColWidths(tableHandle, []float32{290, 350})
+	require.NoError(t, frame(in).Err)
+	assert.Equal(t, []float32{290, 350}, declaredWidths())
+	assert.Equal(t, epochBeforeDrag, widths.Epoch("sp"), "live drag must not bump epoch mid-gesture")
+	_, ferr := widths.Flush(time.Now().Add(time.Hour))
+	require.NoError(t, ferr)
+
+	// Pane resize refreshes the snapshot, sizing Share against the new 290 override.
+	in.PaneWidth = 700
+	require.NoError(t, frame(in).Err)
+	assert.Equal(t, []float32{290, 410}, declaredWidths())
+
+	// Clearing the override immediately reclaims the space on the next frame.
+	require.NoError(t, widths.Clear("sp", wcols[0]))
+	require.NoError(t, frame(in).Err)
+	assert.Equal(t, []float32{100, 600}, declaredWidths())
 }

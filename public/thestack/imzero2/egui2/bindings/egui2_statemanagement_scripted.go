@@ -50,6 +50,12 @@ func (inst *StateManager) ScriptEtColWidths(h widgethandle.WidgetHandle, widths 
 	inst.etColWidths.UpsertSingle(h.Resolve(), EtColWidthsValue{Widths: widths})
 }
 
+// ScriptUiRect sets the R21 captured ui.min_rect for a probe sequence number,
+// as CaptureUiRect would report on the following frame.
+func (inst *StateManager) ScriptUiRect(seq uint64, v UiRectValue) {
+	inst.r21UiRects[seq] = v
+}
+
 // ScriptPointer sets the R20 global pointer.
 func (inst *StateManager) ScriptPointer(v PointerValue) { inst.r20Pointer = v }
 
@@ -57,12 +63,14 @@ func (inst *StateManager) ScriptPointer(v PointerValue) { inst.r20Pointer = v }
 func (inst *StateManager) ScriptModifiers(v ModifiersValue) { inst.r17Modifiers = v }
 
 // ScriptReset is the scripted frame boundary: it clears the registers the
-// Script* setters fill — every response, column width, canvas row, wheel and
-// key capture, the pointer and the modifiers — and the frame's seen-id set, as Sync does.
+// Script* setters fill — every response, column width, captured rect, canvas
+// row, wheel and key capture, the pointer and the modifiers — and the frame's
+// seen-id set, as Sync does.
 func (inst *StateManager) ScriptReset() {
 	seenIds.Clear()
 	inst.responseFlags.Reset()
 	inst.etColWidths.Reset()
+	clear(inst.r21UiRects)
 	clear(inst.r24CanvasPointers)
 	clear(inst.r28TextRects)
 	clear(inst.r29Console)

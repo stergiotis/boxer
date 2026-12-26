@@ -268,7 +268,7 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		var cell Cell
 		if col.AggCell != nil {
 			cell = col.AggCell(*g)
-		} else if v, ok := lay.Aggregate(group, i); ok {
+		} else if v, ok := lay.Aggregate(group, in.hostColumn(i)); ok {
 			cell = Cell{Text: FormatAgg(col.Agg, v)}
 		}
 		cell.RightAlign = in.State.right[i]
