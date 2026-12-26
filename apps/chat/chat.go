@@ -240,6 +240,9 @@ type App struct {
 	surface surfaceView
 	// flow is the panel's picture of who worked when (ADR-0412 §SD11).
 	flow flowView
+	// ctxView is the panel's plot of context length and compaction across
+	// the full conversation (ADR-0316).
+	ctxView contextView
 	// server is the Model server view: what the model's server did for
 	// the conversation's calls (ADR-0420 (proposed), chat_served_render.go).
 	server serverView
@@ -416,6 +419,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.titleJob.Cancel()
 	inst.authJob.Cancel()
 	inst.flow.job.Cancel()
+	inst.ctxView.job.Cancel()
 	inst.surface.job.Cancel()
 	inst.server.job.Cancel()
 	inst.conv.art.close()

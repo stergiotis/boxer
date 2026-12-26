@@ -119,9 +119,10 @@ background even while the Conversations tab is closed. **Analytics** is
 toggled in **Settings** (**Show Analytics**) or seeded by
 `BOXER_CHAT_ADVANCED`: it shows the conversation's flow — a row for the
 conversation and one per sub-run, with a bar per model call and per round
-of tools — its agent surface and its token and answer statistics (scoped to
-the active conversation by default, with a toggle for all conversations in
-the window), with **Open in play** on them. Analytics and **Stops** are for
+of tools — its agent surface, its context length across the full session
+with compaction thresholds and events, and its token and answer statistics
+(scoped to the active conversation by default, with a toggle for all
+conversations in the window), with **Open in play** on them. Analytics and **Stops** are for
 whoever builds the harness; [**Model server**](model-server.md) is for
 whoever runs the model's server.
 
