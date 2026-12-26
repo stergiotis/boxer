@@ -245,6 +245,9 @@ type Input struct {
 	// chart-line affordance icon.
 	HideN    bool
 	HideIcon bool
+	// HideQuartiles leaves the median and the ends of the range, for a pane
+	// too narrow for five values. The inspector still has them.
+	HideQuartiles bool
 	// Inline emits the level-1 anchor (summary label + inspector toggle)
 	// straight into the caller's layout instead of the widget's own
 	// [c.Horizontal]. Set it when the anchor is placed in a row the caller
@@ -431,7 +434,12 @@ func (in Input) tetherKey() uint64 {
 func (in Input) render() (res Result) {
 	state := in.State
 	summary := computeFiveNumberSummary(in.Digest)
-	label := formatSummary(summary, !in.HideN, !in.HideIcon, in.Format, in.Unit)
+	label := ""
+	if !in.HideQuartiles {
+		label = formatSummary(summary, !in.HideN, !in.HideIcon, in.Format, in.Unit)
+	} else {
+		label = formatRange(summary, !in.HideN, !in.HideIcon, in.Format, in.Unit)
+	}
 
 	if summary.n == 0 {
 		c.LabelAtoms(

@@ -215,6 +215,15 @@ func formatTailClipNote(d *tdigest.TDigest, clipLo, clipHi float64, clippedLo, c
 // On n==0 the label degenerates to "(no data)" (with the icon when
 // requested) so the affordance keeps a stable cell width across rows.
 func formatSummary(s fiveNumberSummary, showN, showIcon bool, fn FormatFunc, unit string) string {
+	return formatLabel(s, showN, showIcon, true, fn, unit)
+}
+
+// formatRange is formatSummary without the quartiles.
+func formatRange(s fiveNumberSummary, showN, showIcon bool, fn FormatFunc, unit string) string {
+	return formatLabel(s, showN, showIcon, false, fn, unit)
+}
+
+func formatLabel(s fiveNumberSummary, showN, showIcon, quartiles bool, fn FormatFunc, unit string) string {
 	var b strings.Builder
 	if showIcon {
 		b.WriteString(icons.IconChartLine)
@@ -231,12 +240,16 @@ func formatSummary(s fiveNumberSummary, showN, showIcon bool, fn FormatFunc, uni
 	}
 	b.WriteString("min ")
 	b.WriteString(fn(s.min))
-	b.WriteString(" · p25 ")
-	b.WriteString(fn(s.q1))
+	if quartiles {
+		b.WriteString(" · p25 ")
+		b.WriteString(fn(s.q1))
+	}
 	b.WriteString(" · p50 ")
 	b.WriteString(fn(s.median))
-	b.WriteString(" · p75 ")
-	b.WriteString(fn(s.q3))
+	if quartiles {
+		b.WriteString(" · p75 ")
+		b.WriteString(fn(s.q3))
+	}
 	b.WriteString(" · max ")
 	b.WriteString(fn(s.max))
 	if unit != "" {

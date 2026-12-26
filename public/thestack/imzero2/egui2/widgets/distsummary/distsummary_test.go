@@ -108,6 +108,11 @@ func TestFormatSummaryUnitOptional(t *testing.T) {
 	assert.NotContains(t, noUnit, "fps")
 }
 
+func TestFormatRangeLeavesTheQuartilesOut(t *testing.T) {
+	s := fiveNumberSummary{min: 1, q1: 2, median: 3, q3: 4, max: 5, n: 9}
+	assert.Equal(t, "min 1 · p50 3 · max 5 ms", formatRange(s, false, false, func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }, "ms"))
+}
+
 // TestResolvedDefaults pins the documented defaults a zero Input takes,
 // and that a set field survives.
 func TestResolvedDefaults(t *testing.T) {
