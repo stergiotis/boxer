@@ -311,8 +311,9 @@ func Check(nodes []Node, opts Options) (findings []Finding) {
 }
 
 // cut reports InvariantCut for text node i: its right edge past the right
-// edge of the nearest pane or window around it, or of the viewport for text in
-// neither. Only the right edge, as ADR-0404 SD6 states it: text is laid out
+// edge of a pane or the window around it, or of the viewport for text in no
+// window. A panel that grew with its text holds it and is itself past the
+// window, so every pane outward is asked. Only the right edge, as ADR-0404 SD6 states it: text is laid out
 // from its start, so what does not fit runs out to the right.
 func cut(nodes []Node, parent []int, i int, viewportW float32, tol float32) (f Finding, ok bool) {
 	n := nodes[i]
@@ -331,7 +332,9 @@ func cut(nodes []Node, parent []int, i int, viewportW float32, tol float32) (f F
 			return Finding{Invariant: InvariantCut, Node: n,
 				Detail: span + " past " + what + " at x " + pt(in.X) + "…" + pt(in.X+in.W) + " by " + pt(over)}, true
 		}
-		return f, false
+		if in.Role == "window" {
+			return f, false
+		}
 	}
 	if viewportW > 0 {
 		if over := right - viewportW; over > tol {

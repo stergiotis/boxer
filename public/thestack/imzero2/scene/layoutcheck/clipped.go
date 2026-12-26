@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
@@ -107,7 +108,7 @@ func CheckElided(nodes []Node, runs []TextRun) (findings []Finding) {
 	for _, r := range runs {
 		drawn := strings.TrimRight(r.Text, " \t\n")
 		kept, ok := strings.CutSuffix(drawn, "…")
-		kept = strings.TrimSpace(kept)
+		kept = strings.TrimSpace(withoutIcon(kept))
 		if !ok || kept == "" {
 			continue
 		}
@@ -132,6 +133,16 @@ func CheckElided(nodes []Node, runs []TextRun) (findings []Finding) {
 		}
 	}
 	return findings
+}
+
+// withoutIcon drops the glyph a drawn text opens with: a badge is read as its
+// word, so the node under the run may not have it.
+func withoutIcon(text string) string {
+	r, n := utf8.DecodeRuneInString(text)
+	if r < 0xe000 || r > 0xf8ff {
+		return text
+	}
+	return text[n:]
 }
 
 // elidedFrom returns text when kept is part of it and text does not itself

@@ -159,6 +159,13 @@ func TestCheckElided(t *testing.T) {
 	own := []Node{{ID: 5, Role: "label", Value: "SELECT * FR …", X: 15, Y: 147, W: 90, H: 18}}
 	assert.Empty(t, CheckElided(own, runs))
 
+	// A badge is read as its word, without the glyph it is drawn with.
+	badge := []Node{{ID: 6, Role: "label", Value: "Building the index", X: 15, Y: 147, W: 90, H: 18}}
+	cut := []TextRun{{X: 20, Baseline: 160, FontSize: 12, Text: "\ue2b2\u00a0Building th…"}}
+	assert.Len(t, CheckElided(badge, cut), 1)
+	badge[0].Value = "Building th…"
+	assert.Empty(t, CheckElided(badge, cut))
+
 	// The run must be over the node.
 	nodes[1].Y = 400
 	assert.Empty(t, CheckElided(nodes, runs))
@@ -265,6 +272,10 @@ func TestCutIsTextPastTheRightEdge(t *testing.T) {
 	assert.Equal(t, "x 110…410 past pane at x 100…250 by 160", fs[0].Detail)
 	assert.Equal(t, "chat", fs[0].Window)
 	assert.Empty(t, inPane(Node{}, 110, 380), "a pane without a rectangle leaves it to the window")
+	// The window is 400 wide: a panel that grew with its text holds it.
+	fs = inPane(Node{X: 100, Y: 0, W: 600, H: 300}, 110, 580)
+	require.Len(t, fs, 1, "inside the pane, past the window")
+	assert.Contains(t, fs[0].Detail, `past window "chat"`)
 
 	// A control past the edge is outside's, not cut's.
 	button := Node{ID: 2, Role: "button", Name: "Export", X: 450, Y: 40, W: 80, H: 20, Depth: 1}
