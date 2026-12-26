@@ -216,6 +216,10 @@ type exportJob struct {
 
 // fail ends the job with err.
 func (inst *exportJob) fail(err error) error {
+	if inst.view != nil {
+		inst.view.Close()
+		inst.view = nil
+	}
 	inst.err = err
 	inst.stop()
 	return nil
@@ -288,6 +292,9 @@ func (inst *exportJob) frame() (err error) {
 // write assembles the page and ends the loop.
 func (inst *exportJob) write(svgs [][]byte) error {
 	fonts, notes := notebookview.ExportFonts()
+	if inst.source != nil && inst.source.holes > 0 {
+		notes = append(notes, strconv.FormatUint(inst.source.holes, 10)+" texture(s) could not be drawn in the exported pictures")
+	}
 	inst.notes = notes
 	page, err := nbhtml.Render(inst.export.Page(svgs, inst.name, inst.files, fonts))
 	if err != nil {
@@ -295,6 +302,7 @@ func (inst *exportJob) write(svgs [][]byte) error {
 	}
 	inst.page, inst.pictures = page, len(svgs)
 	inst.view.Close()
+	inst.view = nil
 	inst.stop()
 	return nil
 }
@@ -305,6 +313,7 @@ type stageSource struct {
 	replay *capture.StageReplay
 	result capture.SourceResult
 	nextId uint64
+	holes  uint64
 }
 
 const stageJob = "stage"
@@ -335,6 +344,7 @@ func (inst *stageSource) step(sm *c.StateManager) {
 	}
 	res, done, _ := inst.replay.Step(sm, func() uint64 { inst.nextId++; return inst.nextId })
 	if done {
+		inst.holes += inst.replay.Holes
 		inst.result, inst.replay = res, nil
 	}
 }

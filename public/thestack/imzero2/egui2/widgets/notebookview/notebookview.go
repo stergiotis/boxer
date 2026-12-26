@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -360,13 +361,15 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	}
 	p.nb = nb
 	p.loaded.Glosses = cat
-	for _, prob := range mdnotebook.Problems(nb, p.loaded) {
-		if p.unrun && prob.Record != "" {
-			// A record nothing is stored for: every record of a text
-			// that was not run.
-			continue
+	definedRecords := make(map[string]bool)
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind == mdnotebook.CellKindRecord && nb.Cells[i].Name != "" {
+			definedRecords[nb.Cells[i].Name] = true
 		}
-		if p.partial && prob.Record != "" {
+	}
+	for _, prob := range mdnotebook.Problems(nb, p.loaded) {
+		if (p.unrun || p.partial) && prob.Record != "" && definedRecords[prob.Record] {
+			// A defined record cell nothing is stored/bound for yet.
 			continue
 		}
 		p.fault(prob)
@@ -399,8 +402,11 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 				pc.answer(cell, p.loaded.Records, cat)
 			}
 			if p.partial && pc.refusal != nil {
-				if waits := mdnotebook.WaitsFor(nb, cell.Body, p.loaded.Records); waits != "" {
-					pc.refusal = &waitsError{record: waits}
+				var refusal *mdnotebook.Refusal
+				if !errors.As(pc.refusal, &refusal) {
+					if waits := mdnotebook.WaitsFor(nb, cell.Body, p.loaded.Records); waits != "" {
+						pc.refusal = &waitsError{record: waits}
+					}
 				}
 			}
 			for _, text := range pc.problems {
@@ -632,6 +638,9 @@ func (inst *View) ScrollToCell(i int) { inst.scrollCell, inst.scrollCellSet = i,
 // cells its own way builds them from: call it from inside [Options.Cell], in
 // place of that cell's draw.
 func (inst *View) Statement(i int) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return
+	}
 	for range c.IdScope(inst.ids.PrepareStr(inst.cells[i].foldKey)) {
 		inst.statementOf(&inst.nb.Cells[i], &inst.cells[i])
 	}
@@ -641,6 +650,9 @@ func (inst *View) Statement(i int) {
 // record's rows as a table where the notebook was prepared over records its
 // host holds. It draws nothing where [View.Refusal] has something to say.
 func (inst *View) Result(i int) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return
+	}
 	cell, cv := &inst.nb.Cells[i], &inst.cells[i]
 	for range c.IdScope(inst.ids.PrepareStr(cv.foldKey)) {
 		switch {
@@ -658,6 +670,9 @@ func (inst *View) Result(i int) {
 // Refusal is why cell i shows nothing, "" for a cell that does; waits says it
 // waits for a record that was not run, which is a state and not a fault.
 func (inst *View) Refusal(i int) (text string, waits bool) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return "", false
+	}
 	cv := &inst.cells[i]
 	switch {
 	case cv.refusal != nil:
@@ -673,6 +688,9 @@ func (inst *View) Refusal(i int) (text string, waits bool) {
 // answer was read from, or the one it waits for, and the ones the figures of
 // a prose cell name.
 func (inst *View) Reads(i int) (records []string) {
+	if inst.nb == nil || i < 0 || i >= len(inst.cells) {
+		return nil
+	}
 	cv := &inst.cells[i]
 	var waits *waitsError
 	switch {
@@ -896,6 +914,9 @@ func (inst *View) Set(p *Prepared) {
 			cv.doc = kept.doc
 			if rec := p.relation(i); rec != nil && rec == kept.relation {
 				cv.grid, cv.gridFrames, cv.gridSeen = kept.grid, kept.gridFrames, kept.gridSeen
+				if cv.foldKey != kept.foldKey {
+					cv.gridSeen = 0
+				}
 			}
 		}
 		cv.relation = p.relation(i)
@@ -975,7 +996,7 @@ func cellHeight(res *mdnotebook.Result) (height float32) {
 			if f.Name != CellOptHeight {
 				continue
 			}
-			if v, ok := (gloss.ArrowCell{Arr: m.Record.Column(i), Row: 0}).Float64(); ok && v > 0 {
+			if v, ok := (gloss.ArrowCell{Arr: m.Record.Column(i), Row: 0}).Float64(); ok && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
 				height = float32(v)
 			}
 		}

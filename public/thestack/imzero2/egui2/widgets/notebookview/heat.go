@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
-	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -101,22 +101,16 @@ func heatColumnNames(arr arrow.Array) (names []string, isText bool) {
 	if arr.Len() == 0 || arr.IsNull(0) {
 		return nil, true
 	}
-	add := func(s string) {
-		if s = strings.TrimSpace(s); s != "" {
+	raw, ok := chrows.String(arr, 0)
+	if !ok {
+		return nil, false
+	}
+	seen := make(map[string]bool)
+	for _, s := range strings.Split(raw, ",") {
+		if s = strings.TrimSpace(s); s != "" && !seen[s] {
+			seen[s] = true
 			names = append(names, s)
 		}
-	}
-	switch a := arr.(type) {
-	case *array.String:
-		for _, s := range strings.Split(a.Value(0), ",") {
-			add(s)
-		}
-	case *array.LargeString:
-		for _, s := range strings.Split(a.Value(0), ",") {
-			add(s)
-		}
-	default:
-		return nil, false
 	}
 	return names, true
 }
@@ -129,12 +123,16 @@ func heatColumnNames(arr arrow.Array) (names []string, isText bool) {
 func applyHeat(cols []recordtable.Column, rec arrow.RecordBatch, spec heatSpec) (missing []string) {
 	fields := rec.Schema().Fields()
 	var picked []int
+	pickedSet := make(map[int]bool)
 	for _, name := range spec.cols {
 		found := false
 		for i := range cols {
 			ai := cols[i].Arrow
 			if ai >= 0 && ai < len(fields) && (fields[ai].Name == name || cols[i].Header == name) {
-				picked = append(picked, i)
+				if !pickedSet[i] {
+					pickedSet[i] = true
+					picked = append(picked, i)
+				}
 				found = true
 				break
 			}
@@ -181,9 +179,19 @@ func applyHeat(cols []recordtable.Column, rec arrow.RecordBatch, spec heatSpec) 
 }
 
 // heatShare is where v lies between lo and hi, clamped to 0..1; a scale
-// with no width puts every value at its top.
+// with no width puts values at or above lo at its top and values below lo at
+// its bottom.
 func heatShare(v float64, lo float64, hi float64) (t float32) {
+	if math.IsInf(v, -1) {
+		return 0
+	}
+	if math.IsInf(v, 1) {
+		return 1
+	}
 	if !(hi > lo) {
+		if !math.IsInf(lo, 0) && v < lo {
+			return 0
+		}
 		return 1
 	}
 	return float32(math.Max(0, math.Min(1, (v-lo)/(hi-lo))))

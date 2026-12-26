@@ -134,3 +134,38 @@ func TestExportOfNoNotebook(t *testing.T) {
 	assert.Empty(t, ex.Pictures())
 	assert.Empty(t, ex.Cells(nil))
 }
+
+func TestExportUnrunStatusAndFallbackNote(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	src := "# Unrun\n\n```sql unknown_renderer\nSELECT 1 AS a\n```\n\n```sql\nSELECT 1 AS a\n```\n\n^r\n"
+	nb, err := mdnotebook.Read([]byte(src))
+	require.NoError(t, err)
+
+	v := notebookview.New(c.NewWidgetIdStack(), "unrun", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
+	defer v.Close()
+	v.Set(notebookview.PrepareFrom(nb, notebookview.Source{Unrun: true}))
+
+	st := v.ExportStatus()
+	assert.Equal(t, "not run", st.Label)
+	assert.Zero(t, st.Tone)
+
+	ex := v.NewExport(notebookview.ExportOptions{})
+	cells := ex.Cells(nil)
+	require.Len(t, cells, len(nb.Cells))
+	require.NotEmpty(t, cells[1].Notes)
+	assert.Zero(t, cells[1].Notes[0].Tone, "unrun refusal note should be neutral, not error")
+
+	// Unknown renderer folded before export still keeps its noRenderer note.
+	src2 := "# Fallback\n\n```sql nosuch_viz\nSELECT 1 AS a\n```\n"
+	nb2, err := mdnotebook.Read([]byte(src2))
+	require.NoError(t, err)
+	v2 := notebookview.New(c.NewWidgetIdStack(), "fallback", notebookview.Options{})
+	defer v2.Close()
+	v2.Set(notebookview.PrepareFrom(nb2, notebookview.Source{}))
+	v2.FoldAll(true)
+	ex2 := v2.NewExport(notebookview.ExportOptions{})
+	cells2 := ex2.Cells(nil)
+	require.Len(t, cells2, len(nb2.Cells))
+	require.NotEmpty(t, cells2[1].Notes)
+	assert.Contains(t, cells2[1].Notes[0].Text, "nosuch_viz")
+}

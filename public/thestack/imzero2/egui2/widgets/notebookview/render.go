@@ -145,11 +145,13 @@ func (inst *View) renderProblems() {
 		return
 	}
 	c.Separator().Send()
-	for i, p := range inst.problems {
-		for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-			for range c.Horizontal().KeepIter() {
-				badge.New(inst.ids.PrepareStr("problem"), "problem").Tone(badge.ToneError).Send()
-				c.Label(p).Send()
+	for range c.IdScope(inst.ids.PrepareStr("problems")) {
+		for i, p := range inst.problems {
+			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
+				for range c.Horizontal().KeepIter() {
+					badge.New(inst.ids.PrepareStr("problem"), "problem").Tone(badge.ToneError).Send()
+					c.Label(p).Send()
+				}
 			}
 		}
 	}

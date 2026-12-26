@@ -100,15 +100,24 @@ func (inst *View) fieldValue(i int, fl *field, cell gloss.ArrowCell) {
 		return
 	}
 	url, _ := cell.Raw()
-	if !inst.claims(url) || isVal(url) {
+	if isVal(url) {
+		glossview.Face(face, "", glossview.Style{})
+		return
+	}
+	if !inst.claims(url) {
 		glossview.Face(face, url, glossview.Style{})
 		return
 	}
 	// A link the host takes: drawn here, since the host's hyperlink would
 	// open it.
 	fg := color.Hex(styletokens.InfoDefault.AsHex())
-	if c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().BeginRichTextColored(fg, color.Transparent, face.Text).End().Keep()).
-		Frame(false).SendResp().HasPrimaryClicked() {
+	btn := c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().BeginRichTextColored(fg, color.Transparent, face.Text).End().Keep()).Frame(false)
+	if inst.Opts.LinkHover != nil {
+		if tip := inst.Opts.LinkHover(url); tip != "" {
+			btn = btn.HoverText(tip)
+		}
+	}
+	if btn.SendResp().HasPrimaryClicked() {
 		inst.events.Links = append(inst.events.Links, markdown.LinkClick{Label: face.Text, URL: url})
 	}
 }

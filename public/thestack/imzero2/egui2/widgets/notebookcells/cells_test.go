@@ -99,3 +99,49 @@ func TestMarksAndPointsDraw(t *testing.T) {
 	// Closing the view stops the map's workers.
 	v.Close()
 }
+
+func TestMarksAndPointsAcceptGlossedColumnsAndSkipNaN(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	ts := &arrow.TimestampType{Unit: arrow.Millisecond, TimeZone: "UTC"}
+	dSchema := arrow.NewSchema([]arrow.Field{
+		{Name: "time@gloss/timestamp", Type: ts},
+		{Name: "label@gloss/text", Type: arrow.BinaryTypes.String},
+	}, nil)
+	db := array.NewRecordBuilder(memory.DefaultAllocator, dSchema)
+	defer db.Release()
+	db.Field(0).(*array.TimestampBuilder).Append(arrow.Timestamp(time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC).UnixMilli()))
+	db.Field(1).(*array.StringBuilder).Append("seen")
+	dRec := db.NewRecordBatch()
+	defer dRec.Release()
+
+	pSchema := arrow.NewSchema([]arrow.Field{
+		{Name: "lat@gloss/number", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "lon@gloss/number", Type: arrow.PrimitiveTypes.Float64},
+		{Name: "label@gloss/text", Type: arrow.BinaryTypes.String},
+	}, nil)
+	pb := array.NewRecordBuilder(memory.DefaultAllocator, pSchema)
+	defer pb.Release()
+	nan := float64(0)
+	nan /= nan
+	pb.Field(0).(*array.Float64Builder).AppendValues([]float64{nan, 46.948}, nil)
+	pb.Field(1).(*array.Float64Builder).AppendValues([]float64{7.447, 7.447}, nil)
+	pb.Field(2).(*array.StringBuilder).AppendValues([]string{"bad", "Bern"}, nil)
+	pRec := pb.NewRecordBatch()
+	defer pRec.Release()
+
+	var w mdnotebook.Writer
+	w.Cell(notebookcells.RendererMarks, "SELECT * FROM d")
+	w.Cell(notebookcells.RendererPoints, "SELECT * FROM p")
+	require.NoError(t, w.Err())
+	nb, err := mdnotebook.Read(w.Bytes())
+	require.NoError(t, err)
+
+	prepared := notebookview.PrepareFrom(nb, notebookview.Source{Records: map[string]arrow.RecordBatch{"d": dRec, "p": pRec}})
+	require.True(t, prepared.Check().Clean())
+	v := notebookview.New(c.NewWidgetIdStack(), "glossed", notebookview.Options{Plain: true})
+	v.Set(prepared)
+	defer v.Close()
+	for range 3 {
+		frame(v)
+	}
+}
