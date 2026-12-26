@@ -254,7 +254,7 @@ func (in Input) renderFilter(st *State, density styletokens.DensityE, res *Resul
 			// Under SingleSelect the count says nothing the one outlined
 			// row does not.
 			c.AddSpace(styletokens.GapInline(density))
-			c.Label(st.filterSummary()).Selectable(false).Send()
+			c.Label(st.filterSummary()).Selectable(false).Extend().Send()
 		}
 	}
 }
@@ -504,6 +504,7 @@ func (in Input) renderList(st *State, density styletokens.DensityE, res *Result)
 		res.SelectionChanged = true
 		if st.keyFrameID != 0 {
 			c.RequestFocus(st.keyFrameID)
+			c.RequestRepaint() // as in enterRows: the next key may be the next input
 		}
 	}
 	if activatedRow >= 0 {
