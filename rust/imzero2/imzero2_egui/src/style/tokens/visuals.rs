@@ -10,6 +10,25 @@ use egui::{Color32, Stroke};
 use super::palette_generated as p;
 use super::stroke as s;
 
+/// How far a neutral fill under the pointer, and a pressed one, goes from
+/// `bg.surface` toward `border.faint`. The palette has no token between the
+/// two, and every ground a control stands on is `bg.surface` or darker.
+pub const NEUTRAL_STEPS: [f32; 2] = [0.3, 0.4];
+
+/// The neutral fill of a hovered control, visible on a window's own surface.
+/// In a menu, whose check boxes have it too, and on a ghost button it is all
+/// that shows the pointer: neither has a ring.
+pub fn hover_fill() -> Color32 {
+    let [hover, _] = NEUTRAL_STEPS;
+    p::NEUTRAL_BG_SURFACE.lerp_to_gamma(p::NEUTRAL_BORDER_FAINT, hover)
+}
+
+/// The neutral fill of a pressed control, a step past [`hover_fill`].
+fn pressed_fill() -> Color32 {
+    let [_, press] = NEUTRAL_STEPS;
+    p::NEUTRAL_BG_SURFACE.lerp_to_gamma(p::NEUTRAL_BORDER_FAINT, press)
+}
+
 /// Apply IDS dark-theme color tokens to `egui::Visuals`. Per ADR-0031 §SD6
 /// mapping table — `dark = true` is the only theme in v1.
 ///
@@ -55,8 +74,8 @@ fn apply_widgets(w: &mut Widgets) {
         expansion: 0.0,
     };
     w.hovered = WidgetVisuals {
-        bg_fill: p::NEUTRAL_BG_SURFACE,
-        weak_bg_fill: p::NEUTRAL_BG_SURFACE,
+        bg_fill: hover_fill(),
+        weak_bg_fill: hover_fill(),
         bg_stroke: Stroke::new(s::REGULAR, p::ACCENT_DEFAULT),
         fg_stroke: Stroke::new(s::HAIR, p::NEUTRAL_TEXT_EXTREME),
         corner_radius: w.hovered.corner_radius,
@@ -64,7 +83,7 @@ fn apply_widgets(w: &mut Widgets) {
     };
     w.active = WidgetVisuals {
         bg_fill: p::ACCENT_SUBTLE,
-        weak_bg_fill: p::NEUTRAL_BG_SURFACE,
+        weak_bg_fill: pressed_fill(),
         bg_stroke: Stroke::new(s::STRONG, p::ACCENT_STRONG),
         fg_stroke: Stroke::new(s::HAIR, p::NEUTRAL_TEXT_EXTREME),
         corner_radius: w.active.corner_radius,

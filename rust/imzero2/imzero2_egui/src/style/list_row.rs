@@ -361,7 +361,7 @@ impl Ink {
                     p::INFO_STRONG,
                 ],
                 neutral: [p::NEUTRAL_BG_SURFACE, p::NEUTRAL_BORDER_FAINT],
-                steps: [0.3, 0.4],
+                steps: tokens::visuals::NEUTRAL_STEPS,
                 accent: [p::ACCENT_SUBTLE, p::ACCENT_DEFAULT],
                 focus: p::NEUTRAL_TEXT_EXTREME,
             },

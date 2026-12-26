@@ -273,7 +273,7 @@ fn dark(kind: u8) -> Option<[Paint; 3]> {
         KIND_GHOST => [
             THEME,
             Paint {
-                stroke: Some(p::NEUTRAL_BG_SURFACE),
+                stroke: Some(tokens::visuals::hover_fill()),
                 ..THEME
             },
             THEME,
@@ -516,6 +516,46 @@ pub(super) mod tests {
                 );
                 let r = contrast(hovered.fg_stroke.color, hovered.weak_bg_fill);
                 assert!(r >= 4.5, "{theme:?} kind {kind}: {r:.2}:1");
+            }
+        }
+    }
+
+    /// How far two colours are apart in the channel that differs most. A
+    /// contrast ratio would miss a tint as light as its ground.
+    fn apart(a: Color32, b: Color32) -> u8 {
+        let d = |i: usize| a[i].abs_diff(b[i]);
+        d(0).max(d(1)).max(d(2))
+    }
+
+    /// What has no ring under the pointer, a ghost button and an entry of a
+    /// menu, shows it by the fill alone, so the fill has to differ from the
+    /// ground, pressed or not. On the dark theme it was the ground's colour.
+    #[test]
+    fn a_control_without_a_ring_shows_the_pointer() {
+        for theme in [Theme::Dark, Theme::Fresh] {
+            let mut style = egui::Style::default();
+            match theme {
+                Theme::Dark => tokens::apply_visuals(&mut style.visuals),
+                Theme::Fresh => super::super::fresh::apply(&mut style, Density::Standard),
+            }
+            egui::containers::menu::menu_style(&mut style);
+            for kind in [KIND_SECONDARY, KIND_GHOST, KIND_DANGER_GHOST] {
+                let mut w = style.visuals.widgets.clone();
+                if let Some([_, hover, press]) = states(theme, kind) {
+                    paint(&mut w.hovered, hover);
+                    paint(&mut w.active, press);
+                }
+                for ground in grounds(theme) {
+                    for (state, fill) in [
+                        ("hovered", w.hovered.weak_bg_fill),
+                        ("pressed", w.active.weak_bg_fill),
+                        ("hovered check box", w.hovered.bg_fill),
+                        ("pressed check box", w.active.bg_fill),
+                    ] {
+                        let d = apart(fill, ground);
+                        assert!(d >= 12, "{theme:?} kind {kind} {state}: {d}");
+                    }
+                }
             }
         }
     }
