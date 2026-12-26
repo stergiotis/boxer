@@ -118,6 +118,21 @@ func definitionsWidgetProc() (widgets []*ir.ProceduralNode) {
 					}
 `)).
 		Build())
+	// uiLowerControls makes the buttons and rows drawn next in this Ui lower by
+	// `dy` at the top and at the bottom: inside a frame with that margin a row
+	// of buttons is then as high as a button beside the frame.
+	widgets = append(widgets, idl.NewProceduralNode("uiLowerControls").WithEffect(ir.EffectLocal).
+		AddArguments(idl.NewArgumentsBuilder().
+			PlainArg("dy", ctabb.F32).
+			Build()).
+		WithApplyCodeClientRust(rustClientCode(`
+					if {{EguiUiOptionalOuter}}.is_some() {
+						let spacing = {{EguiUiOptionalOuter}}.as_mut().unwrap().spacing_mut();
+						spacing.button_padding.y = (spacing.button_padding.y - dy).max(0.0);
+						spacing.interact_size.y = (spacing.interact_size.y - 2.0 * dy).max(0.0);
+					}
+`)).
+		Build())
 	widgets = append(widgets, idl.NewProceduralNode("endRow").WithEffect(ir.EffectLocal).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
@@ -330,9 +345,17 @@ func definitionsWidget() (widgets []*ir.BuilderFactoryNode) {
 				BeginMethod("wrap").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Wrap);")).EndMethod().
 				BeginMethod("truncate").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Truncate);")).EndMethod().
 				BeginMethod("extend").CodeClientRust(rustClientCode("{{Instance}} = {{Instance}}.wrap_mode(egui::TextWrapMode::Extend);")).EndMethod().
+				// What the accessibility tree reads for the label, for one
+				// that opens with an icon: without it the text is read with
+				// the glyph's private-use codepoint in front. A label keeps
+				// its text in the node's value, so that is what it sets.
+				// Nothing is drawn.
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("accessible_name = Some(name);\n")).EndMethod().
 				Build()...).
 			WithSettingImmediate(true).
 			WithSettingRetained(true).
+			WithApplyCodeClientRust(rustClientCode("if let Some(r) = self.apply_widget({{Instance}},{{EguiUiOptionalOuter}},{{FuncProcIdOuter}},None) {\n\tif let Some(name) = accessible_name { r.ctx.accesskit_node_builder(r.id, |b| b.set_value(name)); }\n}\n")).
 			WithConstructionCodeClientRust(rustClientCode(`{
 	// Flatten atoms into a single LayoutJob so egui's text shaper word-wraps
 	// across style boundaries.
@@ -348,6 +371,7 @@ func definitionsWidget() (widgets []*ir.BuilderFactoryNode) {
 	// one is the plain Label (imzero2_egui::style::pill).
 	imzero2_egui::style::pill::PillLabel::new(lj)
 };
+let mut accessible_name: Option<String> = None;
 `)).
 			WithReturnType(structLabel()).
 			Build())

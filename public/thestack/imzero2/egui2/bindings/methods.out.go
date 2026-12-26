@@ -2174,6 +2174,14 @@ func (inst LabelAtomsFluid) Extend() LabelAtomsFluid {
 	return inst
 }
 
+func (inst LabelAtomsFluid) AccessibleName(name string) LabelAtomsFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(LabelAtomsMethodIdAccessibleName))
+	r.WriteString(name)
+
+	return inst
+}
+
 func (inst LabelAtomsFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(LabelAtomsMethodIdBuild))

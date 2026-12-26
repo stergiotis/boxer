@@ -184,30 +184,31 @@ const (
 	FuncProcIdUiClipToMaxRectX                    FuncProcIdE = FuncProcIdOffset + 176
 	FuncProcIdUiDisable                           FuncProcIdE = FuncProcIdOffset + 177
 	FuncProcIdUiKeepPlace                         FuncProcIdE = FuncProcIdOffset + 178
-	FuncProcIdUiMultiplyOpacity                   FuncProcIdE = FuncProcIdOffset + 179
-	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 180
-	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 181
-	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 182
-	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 183
-	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 184
-	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 185
-	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 186
-	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 187
-	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 188
-	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 189
-	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 190
-	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 191
-	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 192
-	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 193
-	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 194
-	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 195
-	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 196
-	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 197
+	FuncProcIdUiLowerControls                     FuncProcIdE = FuncProcIdOffset + 179
+	FuncProcIdUiMultiplyOpacity                   FuncProcIdE = FuncProcIdOffset + 180
+	FuncProcIdUiScrollWithDelta                   FuncProcIdE = FuncProcIdOffset + 181
+	FuncProcIdUiSetHeight                         FuncProcIdE = FuncProcIdOffset + 182
+	FuncProcIdUiSetItemSpacing                    FuncProcIdE = FuncProcIdOffset + 183
+	FuncProcIdUiSetMaxHeight                      FuncProcIdE = FuncProcIdOffset + 184
+	FuncProcIdUiSetMaxWidth                       FuncProcIdE = FuncProcIdOffset + 185
+	FuncProcIdUiSetMinHeight                      FuncProcIdE = FuncProcIdOffset + 186
+	FuncProcIdUiSetMinWidth                       FuncProcIdE = FuncProcIdOffset + 187
+	FuncProcIdUiSetMinWidthAvailable              FuncProcIdE = FuncProcIdOffset + 188
+	FuncProcIdUiSetWidth                          FuncProcIdE = FuncProcIdOffset + 189
+	FuncProcIdUiWithLayout                        FuncProcIdE = FuncProcIdOffset + 190
+	FuncProcIdVertical                            FuncProcIdE = FuncProcIdOffset + 191
+	FuncProcIdVerticalCentered                    FuncProcIdE = FuncProcIdOffset + 192
+	FuncProcIdVerticalCenteredJustified           FuncProcIdE = FuncProcIdOffset + 193
+	FuncProcIdWarnIfDebugBuild                    FuncProcIdE = FuncProcIdOffset + 194
+	FuncProcIdWidgetText                          FuncProcIdE = FuncProcIdOffset + 195
+	FuncProcIdWidgetsGlobalThemePreferenceButtons FuncProcIdE = FuncProcIdOffset + 196
+	FuncProcIdWindow                              FuncProcIdE = FuncProcIdOffset + 197
+	FuncProcIdWindowPlace                         FuncProcIdE = FuncProcIdOffset + 198
 )
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; generated clients carry the same value.
-const IdlFingerprint uint64 = 0x4cafbaf957087d28
+const IdlFingerprint uint64 = 0x570e21566aaf2ecd
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -500,10 +501,11 @@ const (
 const (
 	LabelAtomsMethodIdBuild LabelAtomsMethodIdE = 0
 
-	LabelAtomsMethodIdSelectable LabelAtomsMethodIdE = 1
-	LabelAtomsMethodIdWrap       LabelAtomsMethodIdE = 2
-	LabelAtomsMethodIdTruncate   LabelAtomsMethodIdE = 3
-	LabelAtomsMethodIdExtend     LabelAtomsMethodIdE = 4
+	LabelAtomsMethodIdSelectable     LabelAtomsMethodIdE = 1
+	LabelAtomsMethodIdWrap           LabelAtomsMethodIdE = 2
+	LabelAtomsMethodIdTruncate       LabelAtomsMethodIdE = 3
+	LabelAtomsMethodIdExtend         LabelAtomsMethodIdE = 4
+	LabelAtomsMethodIdAccessibleName LabelAtomsMethodIdE = 5
 )
 
 const (

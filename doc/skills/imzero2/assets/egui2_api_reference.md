@@ -105,7 +105,7 @@ status: draft
 | ImageRelease | BuilderFactory | Yes | 0 | 0 | 0 | Immediate |
 | Indent | BuilderFactory | Yes | 0 | 0 | 0 | Immediate, BlockIterator |
 | Label | BuilderFactory | No | 1 | 0 | 4 | Immediate, Retained |
-| LabelAtoms | BuilderFactory | No | 0 | 1 | 4 | Immediate, Retained |
+| LabelAtoms | BuilderFactory | No | 0 | 1 | 5 | Immediate, Retained |
 | LabelAtomsLinked | BuilderFactory | Yes | 3 | 1 | 4 | Immediate, Retained |
 | LabelWidgetText | BuilderFactory | No | 0 | 1 | 0 | Immediate, Retained |
 | MeasureText | Procedural | No | 4 | 0 | - | - |
@@ -194,6 +194,7 @@ status: draft
 | UiClipToMaxRectX | Procedural | No | 0 | 0 | - | - |
 | UiDisable | Procedural | No | 0 | 0 | - | - |
 | UiKeepPlace | Procedural | No | 2 | 0 | - | - |
+| UiLowerControls | Procedural | No | 1 | 0 | - | - |
 | UiMultiplyOpacity | Procedural | No | 1 | 0 | - | - |
 | UiScrollWithDelta | Procedural | No | 2 | 0 | - | - |
 | UiSetHeight | Procedural | No | 1 | 0 | - | - |
@@ -1196,6 +1197,7 @@ Label
 - **Wrap**()
 - **Truncate**()
 - **Extend**()
+- **AccessibleName**(name: s)
 
 #### Return Type
 
@@ -3306,6 +3308,20 @@ Block
 |------|------|------|
 | slot | plain | u64 |
 | keep | plain | b |
+
+---
+
+### UiLowerControls
+
+- **Type:** Procedural
+- **Identity:** No
+- **Effect:** local
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| dy | plain | f32 |
 
 ---
 

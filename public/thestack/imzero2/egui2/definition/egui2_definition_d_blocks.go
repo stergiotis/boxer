@@ -890,7 +890,12 @@ let mut inner_margin: f32 = 0.0;
 		WithConstructionCodeClientRust(ir.EmptyCode).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
-						{{EguiUiOptionalOuter}}.as_mut().unwrap().add_enabled_ui(enabled, |ui| {
+						// Ui::add_enabled_ui, moving to the next line of a
+						// wrapping row as one.
+						imzero2_egui::style::row::scope({{EguiUiOptionalOuter}}.as_mut().unwrap(), |ui| {
+							if !enabled {
+								ui.disable();
+							}
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						});
 					} else {
@@ -1169,7 +1174,7 @@ let mut layout = egui::Layout::default();`)).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let scope_resp = ui.scope(|ui| {
+						let scope_resp = imzero2_egui::style::row::scope(ui, |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						}).response;
 						let hover_resp = ui.interact(
@@ -1200,7 +1205,7 @@ let mut layout = egui::Layout::default();`)).
 		WithApplyCodeClientRust(rustClientCode(`
 					if {{EguiUiOptionalOuter}}.is_some() {
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let scope_resp = ui.scope(|ui| {
+						let scope_resp = imzero2_egui::style::row::scope(ui, |ui| {
 							let _ = self.interpret_outer_logged({{EguiContext}}, &mut Some(ui));
 						}).response;
 						scope_resp.widget_info(|| {
@@ -1306,7 +1311,7 @@ let mut layout = egui::Layout::default();`)).
 						let tip = tip_blocks.drain().next().map(|(_, v)| v);
 						let target = target_blocks.drain().next().map(|(_, v)| v);
 						let ui = {{EguiUiOptionalOuter}}.as_mut().unwrap();
-						let scope_resp = ui.scope(|ui| {
+						let scope_resp = imzero2_egui::style::row::scope(ui, |ui| {
 							if let Some(block) = &target {
 								let _ = self.replay_deferred_block_logged({{EguiContext}}, ui, block);
 							}

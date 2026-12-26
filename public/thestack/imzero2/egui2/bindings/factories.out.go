@@ -2011,6 +2011,14 @@ func UiKeepPlace(slot uint64, keep bool) {
 	r.SendIntermediate()
 }
 
+func UiLowerControls(dy float32) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteUint32(uint32(FuncProcIdUiLowerControls))
+	r.WriteFloat32(dy)
+
+	r.SendIntermediate()
+}
+
 func UiMultiplyOpacity(factor float32) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteUint32(uint32(FuncProcIdUiMultiplyOpacity))
