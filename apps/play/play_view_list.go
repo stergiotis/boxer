@@ -198,7 +198,7 @@ func (inst *PlayApp) renderViewList(f *TabFrame) {
 			continue
 		}
 		menuWeak(viewGroupTitles[group])
-		for range listrow.Rows().KeepIter() {
+		for range listrow.Rows() {
 			for i := range specs {
 				if listed(&specs[i]) {
 					inst.renderViewEntry(&specs[i], &rows[i], f)

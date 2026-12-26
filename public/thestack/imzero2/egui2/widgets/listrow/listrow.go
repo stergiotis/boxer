@@ -3,7 +3,7 @@
 // (ADR-0267): the caller draws the rows in its own loop, supplies the ids and
 // the marks, and reads the click from the response.
 //
-//	for range listrow.Rows().KeepIter() {
+//	for range listrow.Rows() {
 //	    for _, v := range views {
 //	        r := listrow.New(ids.PrepareStr(v.Key), v.Title, open[v.Key]).State(v.Needs).Tip(v.About)
 //	        if r.SendResp().HasPrimaryClicked() {
@@ -21,10 +21,12 @@
 //
 // The row is as wide as the pane, and the whole of it is highlighted and
 // takes the click. It has the same height at rest, hovered and marked, and
-// paints nothing outside itself. When the pane is too narrow the state is cut
-// first and then the label; what is cut is in the tooltip, which opens beside
-// the row where the window has room for it there. A cut state or label is
-// known only to the client, so the host reads nothing back about it.
+// paints nothing outside itself; a button for the thing goes on a line of its
+// own under the row, or in the detail the row opens. When the pane is too
+// narrow the state is cut first and then the label, except that a state with a
+// tone stays longer than the text at the right. What is cut is in the tooltip,
+// which opens beside the row where the window has room for it there. Only the
+// client knows what is cut, so the host reads nothing back about it.
 //
 // The rows are reached with the Tab and arrow keys and pressed with Enter or
 // Space, as buttons are; the widget adds no keys of its own.
@@ -63,15 +65,16 @@ func New(id c.WidgetIdCreatorI, label string, marked bool) Fluid {
 func (inst Fluid) Icon(glyph string) Fluid { inst.icon = glyph; return inst }
 
 // State puts a few words after the label, small and weak: what the thing
-// needs, how it stands. They are the first to be cut.
+// needs, how it stands. They are the first to be cut, unless they have a tone.
 func (inst Fluid) State(text string) Fluid { inst.state = text; return inst }
 
 // StateTone colours the state in a tone's text colour, for a warning or an
-// error. The words have to say it too. ToneNeutral, the default, is weak.
+// error, and lets it outrank the text at the right in a narrow pane. The
+// words have to say it too. ToneNeutral, the default, is weak.
 func (inst Fluid) StateTone(tone styletokens.Tone) Fluid { inst.stateTone = tone; return inst }
 
-// Right puts small text at the row's right edge: a count, a time. It is cut
-// only past half the row's width.
+// Right puts small text at the row's right edge: a count, a time. It has the
+// room the label leaves, and half the row in any case.
 func (inst Fluid) Right(text string) Fluid { inst.right = text; return inst }
 
 // Indent moves the row's texts in by level steps, for a list that shows a
@@ -84,13 +87,14 @@ func (inst Fluid) Indent(level int) Fluid { inst.indent = level; return inst }
 func (inst Fluid) Tip(text string) Fluid { inst.tip = text; return inst }
 
 // AccessibleName replaces the name of the row in the accessibility tree,
-// which is the label, the state and the right text with a space between.
+// which is the label, the state and the right text with commas between and
+// without the icons in them.
 func (inst Fluid) AccessibleName(name string) Fluid { inst.name = name; return inst }
 
 // SendResp draws the row in the current ui and returns the response of the
 // last frame; HasPrimaryClicked is the click.
 func (inst Fluid) SendResp() c.ResponseFlagsE {
-	b := c.ListRow(inst.id, inst.label, inst.marked)
+	b := c.ListRow(inst.id, inst.label, inst.marked, styletokens.PaddingHair(styletokens.ActiveDensity()))
 	if inst.icon != "" {
 		b = b.Icon(inst.icon)
 	}
@@ -112,15 +116,10 @@ func (inst Fluid) SendResp() c.ResponseFlagsE {
 	return b.SendResp()
 }
 
-// RowsFluid is a run of rows, built by Rows.
-type RowsFluid struct{}
-
-// Rows stacks what is drawn in it at the spacing of a list's rows. A caption
-// or other content that wants the pane's spacing stands between two runs.
-func Rows() RowsFluid { return RowsFluid{} }
-
-// KeepIter draws the run around the loop's body.
-func (inst RowsFluid) KeepIter() iter.Seq[functional.NilIteratorValueType] { //boxer:lint disable=CS010 reason="the name every block of the bindings has"
+// Rows stacks what the loop's body draws at the spacing of a list's rows. A
+// caption or other content that wants the pane's spacing stands between two
+// such loops, and a list whose rows open in place is drawn without them.
+func Rows() iter.Seq[functional.NilIteratorValueType] {
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		for v := range c.Vertical().KeepIter() {
 			d := styletokens.ActiveDensity()

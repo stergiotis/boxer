@@ -50,7 +50,7 @@ func TestSceneChatBodiesTakeTheirHeightUpToTheCeiling(t *testing.T) {
 	scenetest.Run(t, s, `
 {"do":"wait","name":"Run","role":"button"}
 {"do":"wait","value":"6 rows","role":"label","comment":"the run's announcement; the status line holds the same words and more, so a contains-match is ambiguous"}
-{"do":"click","contains":"Chat fits","role":"button"}
+{"do":"click","contains":"Chat, fits","role":"button"}
 {"do":"sleep","settleMs":1500}`)
 
 	// The transcript lays out only the messages near its view (chatview's

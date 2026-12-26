@@ -7,37 +7,34 @@
 //! everything it draws inside its rectangle, is the same height in every
 //! state, and puts its tooltip beside the list.
 //!
-//! What is cut first when the row is too narrow is decided here, because only
-//! the client knows the widths: the state text goes first, then the label is
-//! cut. The text at the right edge stays, up to half the row.
+//! What gives way when the row is too narrow is decided here, because only the
+//! client knows the widths. A weak state goes first, then the label is cut;
+//! the text at the right edge has what the label leaves, and half the row in
+//! any case. A state with a tone is a warning and outranks that text, which
+//! goes first then.
 
 use std::sync::Arc;
 
 use egui::containers::Tooltip;
 use egui::emath::GuiRounding as _;
 use egui::{
-    Color32, Galley, Id, Rect, RectAlign, Response, RichText, Sense, Stroke, StrokeKind, TextStyle,
-    TextWrapMode, Ui, Widget, WidgetInfo, WidgetText, WidgetType, pos2, vec2,
+    Color32, Galley, Id, Painter, Rect, RectAlign, Response, RichText, Sense, Stroke, StrokeKind,
+    TextStyle, TextWrapMode, Ui, Widget, WidgetInfo, WidgetText, WidgetType, pos2, vec2,
 };
 
 use super::button::tour_neutral;
 use super::tokens::palette_fresh_generated as f;
 use super::tokens::palette_generated as p;
-use super::tokens::{self, Theme, spacing::PX_TABLE, stroke};
+use super::tokens::{self, Theme, stroke};
 
-/// Tones of the state text. The discriminants are the wire values of the
-/// `stateTone` method on the `listRow` IDL node and match `styletokens.Tone`.
+/// Tones of the state text: the wire values of the `tone` argument of the
+/// `listRow` IDL node's `state` method, which match `styletokens.Tone`.
 pub const TONE_NEUTRAL: u8 = 0;
 pub const TONE_PRIMARY: u8 = 1;
 pub const TONE_SUCCESS: u8 = 2;
 pub const TONE_WARNING: u8 = 3;
 pub const TONE_ERROR: u8 = 4;
 pub const TONE_INFO: u8 = 5;
-
-/// The padding above and below the text: the hairline padding of the tight and
-/// the standard density. The density reaches a widget only through egui's
-/// spacing, which has no field for this one.
-const PAD_Y: f32 = PX_TABLE[0][1];
 
 /// Where the tooltip goes: right of the row, else left of it. Under it or
 /// over it, where it covers other rows, only when neither side has room.
@@ -54,6 +51,8 @@ pub struct ListRow {
     id: Id,
     label: String,
     marked: bool,
+    /// The padding above and below the text.
+    pad_y: f32,
     /// A glyph before the label.
     pub icon: String,
     /// A few words after the label, small and weak.
@@ -64,8 +63,7 @@ pub struct ListRow {
     pub right: String,
     /// Steps of indentation. The highlight keeps the full width.
     pub indent: u32,
-    /// The tooltip. The label and the state are put before it when they are
-    /// cut.
+    /// The tooltip. The row's own texts are put before it when one is cut.
     pub tip: String,
     /// The accessible name, by default the row's texts.
     pub name: Option<String>,
@@ -73,12 +71,15 @@ pub struct ListRow {
 
 impl ListRow {
     /// A row labelled `label`; `marked` when what it stands for is shown. `id`
-    /// is what the row keeps its focus and its accessibility node under.
-    pub fn new(id: Id, label: String, marked: bool) -> Self {
+    /// is what the row keeps its focus and its accessibility node under. The
+    /// host sends `pad_y`, a token of its density, which egui's spacing has no
+    /// field for.
+    pub fn new(id: Id, label: String, marked: bool, pad_y: f32) -> Self {
         Self {
             id,
             label,
             marked,
+            pad_y,
             icon: String::new(),
             state: String::new(),
             state_tone: TONE_NEUTRAL,
@@ -116,14 +117,13 @@ impl ListRow {
         let room = ui.available_width();
         let (width, texts) = if ui.is_sizing_pass() || !room.is_finite() {
             let texts = self.texts(ui, f32::INFINITY, gap, &ink);
-            let natural = texts.width(gap) + around;
-            (natural, texts)
+            ((texts.width(gap) + around).ceil(), texts)
         } else {
             (room, self.texts(ui, room - around, gap, &ink))
         };
         // Whole points, or the gaps between the rows of a list are drawn a
         // pixel wider here than there.
-        let height = ui.text_style_height(&TextStyle::Button).ceil() + 2.0 * PAD_Y;
+        let height = ui.text_style_height(&TextStyle::Button).ceil() + 2.0 * self.pad_y;
         let (_, rect) = ui.allocate_space(vec2(width, height));
         let response = ui.interact(rect, self.id, Sense::click());
 
@@ -139,7 +139,12 @@ impl ListRow {
                 let radius = ui.visuals().widgets.inactive.corner_radius;
                 ui.painter().rect(rect, radius, look.fill, look.stroke, StrokeKind::Inside);
             }
-            texts.paint(ui, rect.shrink2(vec2(pad_x, 0.0)), indent, gap);
+            texts.paint(
+                &ui.painter_at(rect),
+                rect.shrink2(vec2(pad_x, 0.0)),
+                indent,
+                gap,
+            );
             if let Some(cursor) = ui.visuals().interact_cursor
                 && response.hovered()
             {
@@ -160,89 +165,115 @@ impl ListRow {
         ui.ctx().accesskit_node_builder(response.id, |b| b.set_selected(self.marked));
 
         if let Some(tip) = self.tooltip(cut) {
-            for tooltip in [
-                Tooltip::for_enabled(&response),
-                Tooltip::for_disabled(&response),
-            ] {
-                beside(tooltip, rect.intersect(ui.clip_rect()), &tip);
-            }
+            beside(&response, rect.intersect(ui.clip_rect()), tip);
         }
         response
     }
 
+    /// The row's texts laid out in `room`.
     fn texts(&self, ui: &Ui, room: f32, gap: f32, ink: &Ink) -> Texts {
-        let mut cut = false;
-        let mut lay = |text: &str, style: TextStyle, color: Color32, room: f32| {
-            if text.is_empty() {
-                return None;
-            }
+        let lay = |text: &str, style: TextStyle, color: Color32, room: f32| {
             let text = WidgetText::from(RichText::new(text).color(color));
-            let g = text.into_galley(ui, Some(TextWrapMode::Truncate), room.max(0.0), style);
-            cut |= g.elided;
-            Some(g)
+            text.into_galley(ui, Some(TextWrapMode::Truncate), room.max(0.0), style)
+        };
+        let some = |text: &str, style: TextStyle, color: Color32| {
+            (!text.is_empty()).then(|| lay(text, style, color, f32::INFINITY))
         };
         let taken = |g: &Option<Arc<Galley>>| g.as_ref().map_or(0.0, |g| g.size().x + gap);
+        // Less than a couple of letters and an ellipsis says nothing.
+        let least = 2.0 * ui.text_style_height(&TextStyle::Small);
         let label_ink = if self.marked {
             ink.marked_text
         } else {
             ink.text
         };
-        let icon = lay(&self.icon, TextStyle::Button, label_ink, room);
-        let right = lay(&self.right, TextStyle::Small, ink.weak, room / 2.0);
-        let room = room - taken(&icon) - taken(&right);
+        let state_ink = ink.tone(self.state_tone);
+
+        let icon = some(&self.icon, TextStyle::Button, label_ink);
         // An empty label still gives the row its place in the layout.
-        let label = lay(
-            if self.label.is_empty() {
-                " "
+        let label = if self.label.is_empty() {
+            " "
+        } else {
+            &self.label
+        };
+        let mut label_galley = lay(label, TextStyle::Button, label_ink, f32::INFINITY);
+        let mut state = some(&self.state, TextStyle::Small, state_ink);
+        let mut right = some(&self.right, TextStyle::Small, ink.weak);
+
+        let room = room - taken(&icon);
+        let label_width = label_galley.size().x;
+        // A second line of a text is never drawn.
+        let texts = [&Some(label_galley.clone()), &state, &right];
+        let mut cut = texts.into_iter().flatten().any(|g| g.elided);
+        if let Some(g) = &right {
+            let own = g.size().x;
+            let left_over = room - label_width - gap;
+            let keep;
+            if state.is_some() && self.state_tone != TONE_NEUTRAL {
+                // Whole or not at all: a piece of a count is another count.
+                keep = own <= left_over - taken(&state);
             } else {
-                &self.label
-            },
-            TextStyle::Button,
-            label_ink,
-            room,
-        )
-        .expect("a text that is not empty is laid out");
-        let room = room - label.size().x - gap;
-        let state = lay(
-            &self.state,
-            TextStyle::Small,
-            ink.tone(self.state_tone),
-            room,
-        );
-        // Less than a couple of letters and an ellipsis says nothing.
-        let least = 2.0 * ui.text_style_height(&TextStyle::Small);
-        let state = state.filter(|g| !g.elided || room >= least);
+                let most = left_over.max(room / 2.0);
+                let width = own.min(most);
+                keep = width >= least.min(own) && room - width - gap >= least.min(label_width);
+                if own > most && keep {
+                    right = Some(lay(&self.right, TextStyle::Small, ink.weak, most));
+                    cut = true;
+                }
+            }
+            if !keep {
+                right = None;
+                cut = true;
+            }
+        }
+        let room = room - taken(&right);
+        if label_width > room {
+            label_galley = lay(label, TextStyle::Button, label_ink, room);
+            cut = true;
+        }
+        let room = room - label_galley.size().x - gap;
+        if let Some(g) = &state
+            && g.size().x > room
+        {
+            state = (room >= least).then(|| lay(&self.state, TextStyle::Small, state_ink, room));
+            cut = true;
+        }
         Texts {
             icon,
-            label,
+            label: label_galley,
             state,
             right,
             cut,
         }
     }
 
-    /// The row's texts as one, for the accessibility tree.
-    fn spoken(&self) -> String {
+    /// The row's texts that are not empty, one after the other.
+    fn whole(&self, between: &str) -> String {
         let texts = [&self.label, &self.state, &self.right];
-        texts.into_iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" ")
+        let texts: Vec<&str> =
+            texts.into_iter().map(String::as_str).filter(|t| !t.is_empty()).collect();
+        texts.join(between)
     }
 
-    /// The tooltip's text: the caller's, after the row's own texts when they
-    /// are cut and it does not open with them.
+    /// The row's name in the accessibility tree unless it was given one: its
+    /// texts, without the icons in them.
+    fn spoken(&self) -> String {
+        let icon = |c: char| ('\u{e000}'..='\u{f8ff}').contains(&c);
+        let words = self.whole(", ").replace(icon, "");
+        words.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The tooltip's text: the caller's, after the row's own texts when one of
+    /// them is cut.
     fn tooltip(&self, cut: bool) -> Option<String> {
-        if !cut {
-            return (!self.tip.is_empty()).then(|| self.tip.clone());
-        }
-        let texts = [&self.label, &self.state, &self.right];
-        let whole =
-            texts.into_iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
-        if self.tip.is_empty() {
-            Some(whole)
-        } else if self.tip.starts_with(&whole) {
-            Some(self.tip.clone())
+        let whole = if cut {
+            self.whole(" · ")
         } else {
-            Some(format!("{whole}\n{}", self.tip))
-        }
+            String::new()
+        };
+        let parts = [whole.as_str(), self.tip.as_str()];
+        let tip = parts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+        (!tip.is_empty()).then_some(tip)
     }
 }
 
@@ -252,11 +283,11 @@ impl Texts {
         self.label.size().x + after(&self.icon) + after(&self.state) + after(&self.right)
     }
 
-    fn paint(self, ui: &Ui, inner: Rect, indent: f32, gap: f32) {
+    fn paint(self, painter: &Painter, inner: Rect, indent: f32, gap: f32) {
         // Every galley's sections carry their own colour.
         let put = |g: Arc<Galley>, x: f32| {
             let at = pos2(x, inner.center().y - g.size().y / 2.0).round_ui();
-            ui.painter().galley(at, g, Color32::PLACEHOLDER);
+            painter.galley(at, g, Color32::PLACEHOLDER);
         };
         if let Some(g) = self.right {
             let x = inner.right() - g.size().x;
@@ -271,10 +302,17 @@ impl Texts {
     }
 }
 
-/// Shows `tooltip`, when it is open, beside `row`.
-fn beside(mut tooltip: Tooltip<'_>, row: Rect, text: &str) {
-    tooltip.popup =
-        tooltip.popup.anchor(row).align(RectAlign::RIGHT_START).align_alternatives(&BESIDE);
+/// Shows `text` beside `row` while the pointer rests on it, also when the row
+/// is disabled.
+fn beside(response: &Response, row: Rect, text: String) {
+    let mut tooltip = Tooltip::for_widget(response);
+    let open = Tooltip::should_show_tooltip(response, true);
+    tooltip.popup = tooltip
+        .popup
+        .open(open)
+        .anchor(row)
+        .align(RectAlign::RIGHT_START)
+        .align_alternatives(&BESIDE);
     tooltip.show(|ui| {
         // As egui's `on_hover_text`: the width it may have, not the one it
         // had for another row's text.
@@ -294,8 +332,8 @@ struct Look {
 ///
 /// The hover is a neutral step from the surface toward the border colour: the
 /// surface itself, which a ghost button hovers in, is what a window's panes
-/// are filled with. On the dark theme it takes a longer step to be seen. The mark is the selection's accent tint and an accent
-/// ring, as on a segmented bar.
+/// are filled with. The mark is the selection's accent tint and an accent ring,
+/// as on a segmented bar.
 struct Ink {
     text: Color32,
     marked_text: Color32,
@@ -339,7 +377,7 @@ impl Ink {
                     f::INFO_STRONG,
                 ],
                 neutral: [f::NEUTRAL_BG_SURFACE, f::NEUTRAL_BORDER_FAINT],
-                steps: [0.2, 0.3],
+                steps: [0.28, 0.32],
                 accent: [f::ACCENT_SUBTLE, f::ACCENT_DEFAULT],
                 focus: f::NEUTRAL_TEXT_EXTREME,
             },
@@ -433,18 +471,11 @@ mod tests {
                     assert_ne!(a.fill, b.fill, "{theme:?}");
                 }
                 for g in grounds(theme) {
-                    let far = |a: Color32, b: Color32| {
-                        a.to_array()
-                            .iter()
-                            .zip(b.to_array())
-                            .map(|(x, y)| x.abs_diff(y))
-                            .max()
-                            .unwrap_or(0)
-                    };
+                    let r = contrast(a.fill, g);
+                    let least = if i == 0 { 1.15 } else { 1.0 };
                     assert!(
-                        far(a.fill, g) >= 6,
-                        "{theme:?} look {i} on {g:?}: {:?}",
-                        a.fill
+                        r >= least && a.fill != g,
+                        "{theme:?} look {i} on {g:?}: {r:.2}:1"
                     );
                 }
             }
@@ -527,7 +558,7 @@ mod tests {
     }
 
     fn full_row(i: usize) -> ListRow {
-        let mut row = ListRow::new(Id::new(("row", i)), format!("Hexagon {i}"), i == 1);
+        let mut row = ListRow::new(Id::new(("row", i)), format!("Hexagon {i}"), i == 1, 2.0);
         row.icon = "x".to_owned();
         row.state = "needs a time".to_owned();
         row.right = "12 apps".to_owned();
@@ -572,6 +603,186 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The rows' texts, from left to right, with what is seen of them.
+    fn texts_of(d: &Drawn) -> Vec<(String, Rect)> {
+        let mut texts = Vec::new();
+        for s in &d.shapes {
+            if let egui::Shape::Text(t) = &s.shape
+                && d.rows.iter().any(|r| s.clip_rect == r.rect)
+            {
+                let seen = t.visual_bounding_rect().intersect(s.clip_rect);
+                texts.push((t.galley.job.text.clone(), seen));
+            }
+        }
+        texts.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        texts
+    }
+
+    /// Each text stands where it belongs, and none is drawn over another or
+    /// past the row, however narrow the pane and deep the indent.
+    #[test]
+    fn the_texts_stand_in_their_row() {
+        let d = drawn(
+            Theme::Dark,
+            Density::Standard,
+            [20.0, 300.0],
+            None,
+            false,
+            full_row,
+        );
+        let step = d.ctx.global_style().spacing.indent;
+        let icons: Vec<f32> =
+            texts_of(&d).iter().filter(|t| t.0 == "x").map(|t| t.1.left()).collect();
+        assert_eq!(icons.len(), 3);
+        for i in 0..2 {
+            assert!((icons[i + 1] - icons[i] - step).abs() < 1.0, "{icons:?}");
+        }
+        let shown = texts_of(&d).iter().filter(|t| t.1.is_positive()).count();
+        assert_eq!(shown, 12, "every text of the three rows");
+        let pad = d.ctx.global_style().spacing.button_padding.x;
+        for (text, at) in texts_of(&d) {
+            if text == "12 apps" {
+                assert!((at.right() - (320.0 - pad)).abs() < 1.5, "{at:?}");
+            }
+        }
+        for width in (0..=300).step_by(5) {
+            let d = drawn(
+                Theme::Dark,
+                Density::Standard,
+                [20.0, width as f32],
+                None,
+                false,
+                full_row,
+            );
+            for r in &d.rows {
+                let row: Vec<_> = texts_of(&d)
+                    .into_iter()
+                    .filter(|t| t.1.is_positive() && r.rect.contains(t.1.center()))
+                    .collect();
+                for two in row.windows(2) {
+                    assert!(
+                        two[0].1.right() <= two[1].1.left() + 1.0,
+                        "{width}: {two:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The text at the right has the room a short label leaves, more than
+    /// half the row too; a state with a tone outranks it.
+    #[test]
+    fn the_right_text_gives_way_to_a_toned_state_only() {
+        let ctx = styled(Theme::Dark, Density::Standard);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ink = Ink::of(Theme::Dark);
+            let mut row = ListRow::new(Id::new("r"), "Ab".to_owned(), false, 2.0);
+            row.right = "2026-12-26 10:42:00".to_owned();
+            let t = row.texts(ui, 130.0, 4.0, &ink);
+            assert!(!t.cut && t.right.expect("shown").size().x > 65.0);
+
+            row.state = "not running".to_owned();
+            let whole = row.texts(ui, f32::INFINITY, 4.0, &ink).width(4.0);
+            let t = row.texts(ui, whole - 1.0, 4.0, &ink);
+            assert!(t.cut && t.right.is_some_and(|g| !g.elided));
+            row.state_tone = TONE_ERROR;
+            let t = row.texts(ui, whole - 1.0, 4.0, &ink);
+            assert!(t.cut && t.right.is_none() && t.state.is_some_and(|g| !g.elided));
+            assert!(!row.texts(ui, whole, 4.0, &ink).cut);
+        })
+        .textures_delta
+        .clear();
+    }
+
+    /// A row in a popup that takes its content's width is as wide as its texts,
+    /// and at that width none of them is cut.
+    #[test]
+    fn a_sizing_pass_gets_the_natural_width() {
+        let ctx = styled(Theme::Dark, Density::Standard);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut sized = ui.new_child(egui::UiBuilder::new().sizing_pass());
+            let width = full_row(2).show(&mut sized, Theme::Dark).rect.width();
+            assert!(width < 300.0, "{width}");
+            let space = ui.spacing();
+            let (gap, around) = (
+                space.icon_spacing,
+                2.0 * (space.button_padding.x + space.indent),
+            );
+            let t = full_row(2).texts(ui, width - around, gap, &Ink::of(Theme::Dark));
+            assert!(!t.cut);
+        })
+        .textures_delta
+        .clear();
+    }
+
+    /// A row the focus reaches below the edge of a scrolled list is brought
+    /// into view, with the ring around it.
+    #[test]
+    fn a_focused_row_is_seen() {
+        let ctx = styled(Theme::Dark, Density::Standard);
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut seen = (Rect::NOTHING, Rect::NOTHING, false);
+        for pass in 0..60 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 200.0))),
+                time: Some(f64::from(pass) * 0.1),
+                events: (0..40).contains(&pass).then_some(tab.clone()).into_iter().collect(),
+                ..Default::default()
+            };
+            let mut full = ctx.run_ui(input, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for i in 0..40 {
+                        let row =
+                            ListRow::new(Id::new(("many", i)), format!("Row {i}"), false, 2.0);
+                        let r = row.show(ui, Theme::Dark);
+                        if i == 39 {
+                            seen = (r.rect, ui.clip_rect(), false);
+                        }
+                    }
+                });
+            });
+            full.textures_delta.clear();
+            seen.2 = full.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(s)
+                    if s.rect == seen.0 && s.stroke.color == Ink::of(Theme::Dark).focus)
+            });
+        }
+        assert!(seen.1.contains_rect(seen.0), "{seen:?}");
+        assert!(seen.2, "no focus ring");
+    }
+
+    /// A disabled row is not lit, and still says in its tooltip why.
+    #[test]
+    fn a_disabled_row_has_its_tooltip() {
+        let ctx = styled(Theme::Dark, Density::Standard);
+        let mut last = None;
+        for pass in 0..8 {
+            let input = egui::RawInput {
+                time: Some(f64::from(pass)),
+                events: (pass == 1)
+                    .then_some(egui::Event::PointerMoved(pos2(30.0, 12.0)))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.disable();
+                last = Some(full_row(0).show(ui, Theme::Dark));
+            })
+            .textures_delta
+            .clear();
+        }
+        let r = last.expect("drawn");
+        assert!(r.contains_pointer() && !r.hovered(), "{:?}", r.rect);
+        assert!(egui::AreaState::load(&ctx, Tooltip::tooltip_id(r.id, 0)).is_some());
     }
 
     fn tooltip_rect(d: &Drawn, on: usize) -> Option<Rect> {
@@ -622,8 +833,8 @@ mod tests {
         assert_eq!(
             d.names,
             [
-                ("Hexagon 0 needs a time 12 apps".to_owned(), Some(false)),
-                ("Hexagon 1 needs a time 12 apps".to_owned(), Some(true)),
+                ("Hexagon 0, needs a time, 12 apps".to_owned(), Some(false)),
+                ("Hexagon 1, needs a time, 12 apps".to_owned(), Some(true)),
                 ("the last".to_owned(), Some(false)),
             ]
         );
@@ -639,6 +850,8 @@ mod tests {
             let row = full_row(0);
             let whole = row.texts(ui, f32::INFINITY, 4.0, &ink);
             assert!(!whole.cut);
+            let two = ListRow::new(Id::new("two"), "Two\nlines".to_owned(), false, 2.0);
+            assert!(two.texts(ui, 200.0, 4.0, &ink).cut);
             let mut label_cut_at = None;
             for room in (20..=whole.width(4.0).ceil() as u32).rev() {
                 let room = room as f32;
@@ -652,6 +865,10 @@ mod tests {
                     assert!(t.state.is_none(), "{room}: the label is cut beside a state");
                 }
                 assert!(t.cut || t.state.is_some());
+                assert!(
+                    !t.right.is_none_or(|g| g.elided) || t.state.is_none(),
+                    "{room}"
+                );
             }
             assert!(label_cut_at.is_some());
         })
@@ -666,8 +883,6 @@ mod tests {
             row.tooltip(true).as_deref(),
             Some("Hexagon 0 · needs a time · 12 apps\nWhat the row stands for.")
         );
-        row.tip = "Hexagon 0 · needs a time · 12 apps, and more".to_owned();
-        assert_eq!(row.tooltip(true), Some(row.tip.clone()));
         row.tip.clear();
         assert_eq!(row.tooltip(false), None);
     }

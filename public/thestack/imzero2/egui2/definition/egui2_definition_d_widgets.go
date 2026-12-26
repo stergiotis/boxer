@@ -534,6 +534,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			AddArguments(idl.NewArgumentsBuilder().
 				PlainArg("label", ctabb.S).
 				PlainArg("marked", ctabb.B).
+				PlainArg("padY", ctabb.F32).
 				Build()).
 			AddMethods(idl.NewMethodBuilder().
 				BeginMethod("icon").Arg("glyph", ctabb.S).
@@ -550,7 +551,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 				BeginMethod("accessibleName").Arg("name", ctabb.S).
 				CodeClientRust(rustClientCode("{{Instance}}.name = Some(name);\n")).EndMethod().
 				Build()...).
-			WithConstructionCodeClientRust(rustClientCode("imzero2_egui::style::list_row::ListRow::new({{Id}}, label, marked);\n")).
+			WithConstructionCodeClientRust(rustClientCode("imzero2_egui::style::list_row::ListRow::new({{Id}}, label, marked, pad_y);\n")).
 			WithSettingImmediate(true).
 			WithReturnType(structListRow()).
 			Build())

@@ -36,7 +36,7 @@ FROM values('kind String, name String, size UInt64, ratio Float64',
 {"do":"wait","valueContains":"8.8 GiB total","role":"label"}
 {"do":"hover","name":"events","role":"unknown"}
 {"do":"capture","text":"08_treemap_gloss","settleMs":600}
-{"do":"click","contains":"Icicle fits","role":"button"}
+{"do":"click","contains":"Icicle, fits","role":"button"}
 {"do":"wait","name":"events","role":"unknown"}
 {"do":"capture","text":"08_treemap_gloss_icicle","settleMs":900}
 {"do":"click","name":"Table","role":"button","nth":0}

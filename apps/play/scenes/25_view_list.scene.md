@@ -28,16 +28,16 @@ SELECT engine, count() AS tables FROM system.tables GROUP BY engine ORDER BY tab
 
 ```jsonl trace
 {"do":"wait","name":"Run","comment":"the app has mounted"}
-{"do":"wait","contains":"Chart fits","role":"button","timeoutMs":20000}
-{"do":"wait","contains":"Kanban needs lane, title","role":"button"}
-{"do":"wait","contains":"Sankey needs a CTE flows","role":"button"}
+{"do":"wait","contains":"Chart, fits","role":"button","timeoutMs":20000}
+{"do":"wait","contains":"Kanban, needs lane, title","role":"button"}
+{"do":"wait","contains":"Sankey, needs a CTE flows","role":"button"}
 {"do":"sleep","settleMs":1000}
 {"do":"capture","text":"25_view_list","sidecars":["svg","tree"]}
-{"do":"click","contains":"Chart fits","role":"button"}
+{"do":"click","contains":"Chart, fits","role":"button"}
 {"do":"wait","name":"Close Chart","role":"button"}
 {"do":"sleep","settleMs":1000}
 {"do":"capture","text":"25_view_list_chart"}
-{"do":"click","contains":"Kanban needs","role":"button"}
+{"do":"click","contains":"Kanban, needs","role":"button"}
 {"do":"wait","valueContains":"One row is one card","role":"label","timeoutMs":10000}
 {"do":"capture","text":"25_view_list_guide"}
 {"do":"click","name":"Close Kanban","role":"button","pointer":true}
@@ -45,7 +45,7 @@ SELECT engine, count() AS tables FROM system.tables GROUP BY engine ORDER BY tab
 {"do":"click","name":"Close Chart","role":"button","pointer":true}
 {"do":"sleep","settleMs":600}
 {"do":"capture","text":"25_view_list_none"}
-{"do":"click","contains":"Chart fits","role":"button","comment":"it comes back to its place"}
+{"do":"click","contains":"Chart, fits","role":"button","comment":"it comes back to its place"}
 {"do":"wait","name":"Close Chart","role":"button"}
 {"do":"sleep","settleMs":600}
 {"do":"capture","text":"25_view_list_closed"}

@@ -827,13 +827,14 @@ func LabelWidgetText(widgetText typed.RetainedFffiHolderTyped[WidgetTextS]) (ins
 	return
 }
 
-func ListRow(i WidgetIdCreatorI, label string, marked bool) (inst ListRowFluid) {
+func ListRow(i WidgetIdCreatorI, label string, marked bool, padY float32) (inst ListRowFluid) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteOpCode(uint32(FuncProcIdListRow))
 	v := i.Derive()
 	r.WriteWidgetId(checkId(v))
 	r.WriteString(label)
 	r.WriteBool(marked)
+	r.WriteFloat32(padY)
 
 	inst = ListRowFluid{
 		r: r,

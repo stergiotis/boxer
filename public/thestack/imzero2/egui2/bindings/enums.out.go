@@ -209,7 +209,7 @@ const (
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; generated clients carry the same value.
-const IdlFingerprint uint64 = 0x3e43c4e119769f4f
+const IdlFingerprint uint64 = 0xa9094e7fe1f181fa
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 

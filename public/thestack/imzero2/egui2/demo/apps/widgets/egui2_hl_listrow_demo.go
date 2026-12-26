@@ -76,7 +76,7 @@ func demoListrow(ids *c.WidgetIdStack, st *listrowDemoState) {
 }
 
 func demoListrowGroup(ids *c.WidgetIdStack, st *listrowDemoState, items []listrowDemoItem) {
-	for range listrow.Rows().KeepIter() {
+	for range listrow.Rows() {
 		for _, it := range items {
 			r := listrow.New(ids.PrepareStr(it.key), it.label, st.open[it.key]).
 				Icon(it.icon).State(it.state).StateTone(it.tone).Right(it.right).Indent(it.indent).Tip(it.tip)

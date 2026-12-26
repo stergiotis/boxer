@@ -108,7 +108,7 @@ status: draft
 | LabelAtoms | BuilderFactory | No | 0 | 1 | 5 | Immediate, Retained |
 | LabelAtomsLinked | BuilderFactory | Yes | 3 | 1 | 4 | Immediate, Retained |
 | LabelWidgetText | BuilderFactory | No | 0 | 1 | 0 | Immediate, Retained |
-| ListRow | BuilderFactory | Yes | 2 | 0 | 6 | Immediate |
+| ListRow | BuilderFactory | Yes | 3 | 0 | 6 | Immediate |
 | MeasureText | Procedural | No | 4 | 0 | - | - |
 | MeasureTextSize | Procedural | No | 5 | 0 | - | - |
 | MemoryResetAreas | Procedural | No | 0 | 0 | - | - |
@@ -1264,6 +1264,7 @@ Label
 |------|------|------|
 | label | plain | s |
 | marked | plain | b |
+| padY | plain | f32 |
 
 #### Builder Methods
 

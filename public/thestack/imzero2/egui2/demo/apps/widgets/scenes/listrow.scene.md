@@ -30,21 +30,21 @@ the pictures.
 {"do":"type","role":"text_input","text":"listrow"}
 {"do":"wait","contains":"listrow","settleMs":400}
 {"do":"click","contains":"listrow"}
-{"do":"wait","name":"Timeline needs a time","role":"button","nth":0,"settleMs":600}
+{"do":"wait","name":"Timeline, needs a time","role":"button","nth":0,"settleMs":600}
 {"do":"capture","text":"listrow-rest","sidecars":["svg","tree"]}
-{"do":"hover","name":"Table 1,204","role":"button","nth":0}
+{"do":"hover","name":"Table, 1,204","role":"button","nth":0}
 {"do":"capture","text":"listrow-above","sidecars":["svg","tree"],"settleMs":900}
-{"do":"hover","name":"Timeline needs a time","role":"button","nth":0}
+{"do":"hover","name":"Timeline, needs a time","role":"button","nth":0}
 {"do":"capture","text":"listrow-marked","sidecars":["svg","tree"],"settleMs":900}
-{"do":"hover","name":"Map no tiles 2 layers","role":"button","nth":0}
+{"do":"hover","name":"Map, no tiles, 2 layers","role":"button","nth":0}
 {"do":"capture","text":"listrow-below","sidecars":["svg","tree"],"settleMs":900}
 {"do":"hover","contains":"Distribution of the residuals","role":"button","nth":1}
 {"do":"capture","text":"listrow-cut","sidecars":["svg","tree"],"settleMs":900}
 
 {"do":"note","text":"--- a click marks a second row, and the arrow key moves on from it ---"}
-{"do":"click","name":"Table 1,204","role":"button","nth":0,"pointer":true}
+{"do":"click","name":"Table, 1,204","role":"button","nth":0,"pointer":true}
 {"do":"wait","value":"clicks: 1","role":"label"}
-{"do":"focus","name":"Table 1,204","role":"button","nth":0}
+{"do":"focus","name":"Table, 1,204","role":"button","nth":0}
 {"do":"key","text":"ArrowDown"}
 {"do":"key","text":"Enter"}
 {"do":"wait","value":"clicks: 2","role":"label"}
