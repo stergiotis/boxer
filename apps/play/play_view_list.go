@@ -6,6 +6,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 )
 
 // play_view_list.go is the list of views beside the result (ADR-0436
@@ -192,36 +193,25 @@ func (inst *PlayApp) renderViewList(f *TabFrame) {
 	specs := inst.tabs.all()
 	rows := inst.paneRows(f.Schema)
 	for group := ViewGroupRows; group < viewGroupCount; group++ {
-		first := true
-		for i := range specs {
-			spec := &specs[i]
-			if spec.Group != group || !inst.viewListed(spec) {
-				continue
+		listed := func(spec *TabSpec) bool { return spec.Group == group && inst.viewListed(spec) }
+		if !slices.ContainsFunc(specs, func(spec TabSpec) bool { return listed(&spec) }) {
+			continue
+		}
+		menuWeak(viewGroupTitles[group])
+		for range listrow.Rows().KeepIter() {
+			for i := range specs {
+				if listed(&specs[i]) {
+					inst.renderViewEntry(&specs[i], &rows[i], f)
+				}
 			}
-			if first {
-				menuWeak(viewGroupTitles[group])
-				first = false
-			}
-			inst.renderViewEntry(spec, &rows[i], f)
 		}
 	}
 }
 
 func (inst *PlayApp) renderViewEntry(spec *TabSpec, row *paneRow, f *TabFrame) {
 	state, hover := inst.viewState(spec, row, f)
-	atoms := c.Atoms().Text(spec.Title)
-	if state != "" {
-		atoms = atoms.BeginRichText(state).Small().Weak().End().ShrinkLast()
-	}
-	btn := c.Button(inst.ids.PrepareStr("view-"+spec.ID), atoms.Keep()).
-		Kind(c.ButtonKindGhost).Small().Selected(inst.openViews[spec.ID]).ReserveFrame().Truncate()
-	if hover == "" {
-		hover = state // which a narrow list cuts
-	}
-	if hover != "" {
-		btn = btn.HoverText(hover)
-	}
-	if btn.SendResp().HasPrimaryClicked() {
+	entry := listrow.New(inst.ids.PrepareStr("view-"+spec.ID), spec.Title, inst.openViews[spec.ID]).State(state).Tip(hover)
+	if entry.SendResp().HasPrimaryClicked() {
 		inst.personShowPane(spec.ID)
 	}
 }
