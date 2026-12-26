@@ -22,8 +22,8 @@ itself; ADR-0389 states its tier.
 
 | Section | Packages |
 | --- | ---: |
-| [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 320 |
+| [Stable](#stable) | 78 |
+| [Experimental](#experimental) | 319 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -70,6 +70,10 @@ Covered by the compatibility promise in [VERSIONING.md](../VERSIONING.md): an in
 
 - `public/functional` — Package functional holds small generic helpers over iterators and values: projecting and swapping iter.Seq2 pairs ([IterLeftOnly], [IterRightOnly], [IterInterchanged]), lifting an iter.Seq into an iter.Seq2 ([MakeIter2FromIter1], [MakeIter2FromIter1Indexed]), one-value iterators, [TranslateEmpty], and [NilIteratorValueType], the element type of an iterator used only as a scope (`for range x.KeepIter()`).
 - `public/functional/option` — Package option provides a typed Some/None carrier for fields that may be present or absent.
+
+### hmi
+
+- `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
 
 ### identity
 
@@ -269,7 +273,6 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/hmi/audiotrack` — Package track composes one open recording out of the layers below it (ADR-0208 §SD1): a github.com/stergiotis/boxer/public/science/audio/pcm.SourceI to read frames from, a github.com/stergiotis/boxer/public/science/audio/peaks.Pyramid to draw, a github.com/stergiotis/boxer/public/science/audio/sink.SinkI to play through, and the [TimeBase] every shown time derives from.
 - `public/hmi/gloss` — Package gloss is the core of ADR-0186: a catalog of glosses — named ways of showing a value — that a host such as play resolves per result column and renders in a table cell (the inline face) or a detail pane (a block face the host binds by media type).
 - `public/hmi/gloss/glosssql` — Package glosssql is the gloss(…) constructor macro of ADR-0186 §SD7: a client-side nanopass expansion pass, in the shape of ADR-0181's LwConstructExpand, that turns
-- `public/hmi/humanfmt` — Package humanfmt renders byte counts and other metric quantities as compact human-readable strings for UI and CLI output.
 - `public/hmi/progressbar`
 - `public/hmi/progressest` — Package progressest is boxer's one estimator of how fast a job runs and when it will finish: Holt's double exponential smoothing over the job's counter, with a damping layer on the displayed ETA, plus the duration, ETA, byte and rate spellings every progress readout shares.
 
