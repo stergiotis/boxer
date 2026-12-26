@@ -12,10 +12,11 @@ status: draft
 # Showing an Arrow record as a table
 
 [`widgets/recordtable`](../../public/thestack/imzero2/egui2/widgets/recordtable)'s
-`RenderGrid` draws a record as an egui_table grid: a row-number column,
-sortable headers, cells whose whole rect selects the row, and column widths
-the user drags and keeps. Its package doc has the minimal call. This page is
-the wiring around it and the two choices the call cannot make for you.
+`Render` (also exported as `RenderGrid`) draws a record as an egui_table grid:
+a row-number column, sortable headers, cells whose whole rect selects the row,
+and column widths the user drags and keeps. Its package doc has the minimal
+call. This page is the wiring around it and the two choices the call cannot
+make for you.
 
 ## Keep the state where it survives the frame
 
@@ -27,8 +28,6 @@ type App struct {
     grid     recordtable.State     // the fit, the width read-back, the cell replay
     sort     recordtable.SortState // which column, which way
     selected int64                 // a record row, -1 for none
-    widths   *colwidth.Resolver    // nil until the first frame
-    widthsInit bool
 }
 ```
 
@@ -38,32 +37,33 @@ the sort resets on every frame and the grid fits its columns on every frame.
 ## Acquire the width resolver on the first frame
 
 The store is a mount value the host hands the app (`colwidth.StoreOf`).
-Ask once, and accept that it may be absent — then widths are not kept and
-everything else works:
+An app with a single grid lets `State` acquire and latch its resolver on the
+first frame:
+
+```go
+Widths: inst.grid.Widths(ctx),
+```
+
+When an app surfaces load errors as problems, `inst.grid.AcquireWidths(ctx)`
+returns `(res, err)` with the error non-nil on the first call only (a failed
+load still caches and returns `res` so drags work for the session). When
+several grids in one app share a single resolver, acquire it once on the app
+with `recordtable.AcquireWidths(ctx)` (or `recordtable.AcquireInstanceWidths(ctx)`
+when widths should stay isolated to that window instance):
 
 ```go
 if !inst.widthsInit {
     inst.widthsInit = true
-    if store := colwidth.StoreOf(ctx); store != nil {
-        d := styletokens.ActiveDensity()
-        res, err := colwidth.New(app.ContextOf(ctx), store, colwidth.Opts{
-            AppId: ctx.AppId(), InstanceKey: ctx.InstanceKey(),
-            MinPoints: float64(recordtable.DragMinWidth(d)),
-            MaxPoints: float64(recordtable.MaxColumnWidth),
-        })
-        if err == nil {
-            _ = res.Load() // a failed load only means no stored widths this session
-            inst.widths = res
-        }
-    }
+    inst.widths, _ = recordtable.AcquireWidths(ctx)
 }
 ```
 
-The two bounds are the grid's own drag bounds; a stored floor below the drag
-floor makes a column jump on the next start. One resolver serves every grid
-in the app: give each grid its own `TableTag` (or `ScopeKey`, which the tag
-defaults to) and keep it stable, because stored widths are filed under it.
-[table-column-widths](./table-column-widths.md) explains the tiers and what
+All three helpers supply the grid's own drag bounds (`DragMinWidth` and
+`MaxColumnWidth`, so a stored floor and a live drag floor cannot disagree) and
+return `(nil, nil)` when `ctx` carries no column-width store. When sharing one
+resolver across grids, give each grid its own `TableTag` (or `ScopeKey`, which
+the tag defaults to) and keep it stable, because stored widths are filed under
+it. [table-column-widths](./table-column-widths.md) explains the tiers and what
 the resolver does with a drag. With a resolver, every resizable header also
 carries the reset gesture: a context menu that returns the column, or all of
 them, to its default width.
@@ -78,13 +78,17 @@ for numbers.
 - **A caption that is not the field name** goes in `Header`; small tags
   beside it (a type tag, a unit) in `Sub`. Stored widths stay keyed on the
   field name, so renaming a caption does not lose them.
+- **A column whose alignment differs from its schema default** — centring a
+  numeric code or status column, or right-aligning a computed numeric column
+  once rather than on every cell — sets `Column.Align` (`AlignLeft`,
+  `AlignCenter`, `AlignRight`; zero is `AlignAuto`), which governs its header,
+  group aggregates and leaf cells together.
 - **A cell that needs formatting, a colour or a link** gets a `Cell`
   function. It receives the record row and returns the text and the look;
-  the grid sets selection and truncation itself. It also moves a cell of a
-  numeric column to the right edge unless the function sets `LeftAlign`, and
-  shows a cell's whole text on hover where the column cuts it and the function
-  set no `Hover`. A computed column has no type to go by: set `RightAlign` on
-  its numbers.
+  the grid sets selection and truncation itself. Per-cell `Cell.Align` (or
+  `LeftAlign` / `RightAlign`) overrides `Column.Align` when individual rows
+  differ, and the grid shows a cell's whole text on hover where the column cuts
+  it and the function set no `Hover`.
 - **A computed column** has `Arrow: -1`, a `Header` and a `Cell`. It is
   never sortable.
 - **A column rendered two ways in two grids** needs `WidthView` (one per
@@ -104,7 +108,7 @@ width and say which columns may leave and which ones stretch:
 
 ```go
 w, _, _ := c.CapturePaneSize(paneSeq) // one frame late; 0 at first
-recordtable.RenderGrid(recordtable.Input{
+recordtable.Render(recordtable.Input{
     // …
     PaneWidth: w,
     Columns: []recordtable.Column{
@@ -161,10 +165,10 @@ before "9" — mark such columns `NoSort`, or build a typed record as
 ## Render, then act on what came back
 
 ```go
-order := inst.sort.OrderFor(rec, rec.NumRows())
-res := recordtable.RenderGrid(recordtable.Input{
+res := recordtable.Render(recordtable.Input{
     Ids: ids, ScopeKey: "jobs", Record: rec, Columns: cols,
-    Widths: inst.widths, Sort: &inst.sort, Order: order,
+    Widths: inst.grid.Widths(ctx),
+    Sort: &inst.sort, Order: inst.sort.Order(rec),
     Selected: inst.selected, HasSelection: inst.selected >= 0,
     State: &inst.grid,
 })
@@ -246,7 +250,7 @@ inst.groups.SetLevels([]recordtable.GroupLevel{
     }},
 })
 cols[3].Agg = recordtable.AggSum                  // a built-in, merged upward
-res := recordtable.RenderGrid(recordtable.Input{ /* as above */, Groups: &inst.groups })
+res := recordtable.Render(recordtable.Input{ /* as above */, Groups: &inst.groups })
 inst.sort.Apply(res)
 inst.groups.Apply(res)
 ```
@@ -276,12 +280,12 @@ The gallery's `recordtable` demo
 (`demo/apps/widgets/egui2_hl_recordtable_demo.go`) is the worked example:
 both level kinds, the host's controls, and a readout its scene asserts.
 
-## When not to use RenderGrid
+## When not to use Render
 
-`RenderGrid` draws one grid row per record row, or a group line — exploding
+`Render` draws one grid row per record row, or a group line — exploding
 nested entities into an Arrow record and grouping with `GroupState`
 ([`apps/play/play_table_attr.go`](../../apps/play/play_table_attr.go)) keeps a
-multi-row-per-entity view on `RenderGrid`. A table that does not hold an Arrow
+multi-row-per-entity view on `Render`. A table that does not hold an Arrow
 record at all, or whose row identity cannot map to record rows, can still share
 the lower parts directly: `SortState` for a view permutation, `Chrome` for the
 inset cells and headers, and `DragMinWidth` for the resize floor.
