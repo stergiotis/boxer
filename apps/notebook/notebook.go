@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/apps/play"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
@@ -251,6 +252,11 @@ var _ app.WorkingsetComposerI = (*App)(nil)
 
 func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), phaseMachine: newPhaseMachine(), destination: RunDestination, views: newViews()}
+	inst.open.SetDispose(func(o *opened) {
+		if o != nil && o.store != nil {
+			o.store.close()
+		}
+	})
 	inst.collect.tier = defaultTier()
 	inst.setCells(newCellStack(inst.ids))
 	// A window that is not mounted (a test) still has a board; Mount
@@ -270,7 +276,7 @@ func (inst *App) setCells(cells *cellStack) {
 		if inst.run != nil {
 			return inst.run, inst.rewrite
 		}
-		return runOnServer()
+		return serverSend(chclient.ConfigFromEnv(), string(AppId), inst.runId, inst.instanceKey, LiveMaxBytes)
 	}
 	cells.desk.changed = func(changed map[uint64]bool) {
 		cells.cellsChanged(changed)
@@ -406,6 +412,7 @@ func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.collect.job.Cancel()
 	inst.browse.list.Close()
 	inst.open.Close()
+	inst.pageSeal.Close()
 	inst.cells.close()
 	inst.page.close()
 	if inst.inner != nil {
@@ -562,8 +569,10 @@ func (inst *App) settleTyping() (err error) {
 func (inst *App) show(doc *document) {
 	if inst.doc != nil && inst.doc.id != doc.id {
 		// A text handed to the editor was the other document's, and so was
-		// a recording that plays.
+		// a recording that plays, and any mount the earlier document stored to.
 		inst.externalEdit.End()
+		inst.collect.mount = 0
+		inst.views.changes = changesView{}
 		if inst.player != nil {
 			inst.player.Stop()
 		}
@@ -641,7 +650,10 @@ func (inst *App) ensurePlay() {
 	}
 	if inst.inner != nil && inst.innerOf != inst.textKey {
 		inst.innerOf = inst.textKey
-		if sql, err := mdnotebook.Buffer(inst.nb); err == nil && sql != inst.inner.BufferSql() {
+		sql, err := mdnotebook.Buffer(inst.nb)
+		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
+			Message: "The notebook's queries cannot be read as one buffer, so Queries in play shows the earlier one. Change the query the cause names."})
+		if err == nil && sql != inst.inner.BufferSql() {
 			inst.inner.ReplaceSql(sql)
 		}
 	}
@@ -669,11 +681,12 @@ func (inst *App) poll() (busy bool) {
 			return true
 		case err != nil || o == nil:
 			inst.opening = nil
+			inst.open.Invalidate()
 			if inst.handed != "" {
 				// The text that was handed over is still the document: it
 				// is shown with no stored result.
-				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true})
-				inst.handed = ""
+				inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true, history: inst.handedHistory})
+				inst.handed, inst.handedHistory = "", ""
 			}
 			// What was open stays open.
 			if err != nil {
@@ -682,21 +695,25 @@ func (inst *App) poll() (busy bool) {
 			}
 		default:
 			inst.opening = nil
-			inst.stores = append(inst.stores, o.store)
-			inst.setDocument(o.doc)
+			doc, sc := o.doc, o.store
+			o.store = nil
+			inst.open.Invalidate()
+			if sc != nil {
+				inst.stores = append(inst.stores, sc)
+			}
+			inst.setDocument(doc)
 			inst.releaseStores()
 			if inst.handed != "" {
-				text := inst.handed
-				inst.handed = ""
-				if inst.handedHistory != "" && inst.nb != nil {
+				text, hist := inst.handed, inst.handedHistory
+				inst.handed, inst.handedHistory = "", ""
+				if hist != "" && inst.nb != nil {
 					// The changes are of the text that was handed over: the
 					// document is read as that one, over the snapshot's files.
 					doc := *inst.doc
-					doc.text, doc.edited, doc.history = []byte(text), text != string(doc.base), inst.handedHistory
-					inst.handedHistory = ""
+					doc.text, doc.edited, doc.history = []byte(text), text != string(doc.base), hist
 					inst.show(&doc)
 				} else if changed, tErr := inst.setText(thePerson, []byte(text), "handed over"); tErr != nil {
-					inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(text), fsys: emptyFS{}, handed: true})
+					inst.setDocument(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(text), fsys: emptyFS{}, handed: true, history: hist})
 				} else if changed {
 					inst.setNote("The text that was handed over is shown over the snapshot's stored results.")
 				}
@@ -712,6 +729,32 @@ func (inst *App) poll() (busy bool) {
 	}
 	inst.tellBoard()
 	return busy
+}
+
+// applyExternalSave commits a save returned from an external editor into the
+// notebook text.
+func (inst *App) applyExternalSave(text string) {
+	changed, err := inst.setText(thePerson, []byte(text), "saved in the editor")
+	switch {
+	case err != nil:
+		inst.setNote("The editor's save was not taken: " + errorBrief(err) + ".")
+	case changed:
+		inst.setNote("The editor's save is the notebook's text now.")
+	}
+}
+
+// pollExternalEdit drains saves arriving from an active external editor session
+// every frame, even when the Edit menu is closed.
+func (inst *App) pollExternalEdit() {
+	if inst.doc == nil || !inst.externalEdit.Active() {
+		return
+	}
+	if text, replace := inst.externalEdit.Poll(string(inst.doc.text)); replace {
+		inst.applyExternalSave(text)
+	}
+	if inst.externalEdit.Busy() {
+		c.RequestRepaintAfter(0.5)
+	}
 }
 
 // saidOfNotebook is what the board was told of the notebook, to tell it
@@ -781,14 +824,16 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	defer func() { inst.frame = nil }()
 	inst.landCollect()
 	inst.landHandOver()
+	inst.pollExternalEdit()
 	// Asked before the outcome is taken, so that a door that ends between the
 	// two gets the frame that takes it.
 	door := inst.doorBusy() != ""
 	inst.landDoors()
 	following := inst.drainFollow()
 	inst.landPage(ctx)
+	pollBusy := inst.poll()
 	inst.mirrorPhase()
-	if inst.poll() || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() {
+	if pollBusy || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() || inst.isHandBusy() {
 		c.RequestRepaint()
 	} else if following {
 		// A change on disk arrives with no input to wake the window.

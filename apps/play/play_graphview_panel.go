@@ -277,6 +277,7 @@ func (inst *netIds) known(s string) bool {
 // re-Run can change which columns the same bytes are read through.
 type graphviewModelKey struct {
 	edgesFP, verticesFP uint64
+	executed            time.Time
 	// decl is the part of the settings row that is built INTO the declaration
 	// — the encoding selectors and the undirected reading. The rest of
 	// `graph_opts` (the layout, the spacing, `hide_edges`) is applied to the
@@ -318,6 +319,7 @@ type GraphviewDriver struct {
 	// the freeze budget without settling. Cleared by a rebuild and by the two
 	// buttons that ask for more layout.
 	frozen bool
+	static bool
 
 	// paneW / paneH are the last box the pane probe reported, held across
 	// frames for the Network panel's reason: the probe answers nothing on the
@@ -327,14 +329,17 @@ type GraphviewDriver struct {
 
 	// The cached declaration and what it was built for. Rebuilt only when the
 	// key changes, so a running simulation formats no cells (§SD8).
-	key     graphviewModelKey
-	keyOk   bool
-	nodes   graphview.NodeColumns
-	edges   graphview.EdgeColumns
-	names   *netIds
-	groups  []string
-	capped  bool
-	labeled bool // the label budget's verdict for the cached model
+	key             graphviewModelKey
+	keyOk           bool
+	pendingExecuted time.Time
+	seenEdges       arrow.RecordBatch
+	seenVert        arrow.RecordBatch
+	nodes           graphview.NodeColumns
+	edges           graphview.EdgeColumns
+	names           *netIds
+	groups          []string
+	capped          bool
+	labeled         bool // the label budget's verdict for the cached model
 	// labelsLeft is the number of node labels the last frame found no room
 	// for, and edgeLabelsLeft the same for the edges' labels; both are read
 	// back after the paint for the status line of the next.
@@ -511,6 +516,8 @@ func (inst graphviewPanel) Render(filled map[ChannelID]ChannelResult, emit Signa
 	}
 }
 
+func (inst *GraphviewDriver) noteExecuted(t time.Time) { inst.pendingExecuted = t }
+
 // render rebuilds the declaration when its inputs changed, draws it, and
 // mirrors the widget's selection outward.
 func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesClaim, vertRec arrow.RecordBatch, vc networkVerticesClaim, optsRec arrow.RecordBatch, gc networkGraphOptsClaim, emit SignalEmitterI) {
@@ -522,9 +529,12 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 	key := graphviewModelKey{ec: ec, vc: vc, gc: gc, decl: inst.declKey()}
 	if inst.src != nil {
 		key.edgesFP, key.verticesFP = inst.src.edgesFP, inst.src.verticesFP
+	} else {
+		key.executed = inst.pendingExecuted
 	}
 	key.haveEdges, key.haveVert = edgesRec != nil, vertRec != nil
-	if !inst.keyOk || key != inst.key {
+	recordsChanged := inst.src == nil && (edgesRec != inst.seenEdges || vertRec != inst.seenVert)
+	if !inst.keyOk || key != inst.key || recordsChanged {
 		// The own-signal rule (§SD8): when the lanes re-ran because a signal
 		// THIS panel wrote moved — an expansion on `gv_focus`, a drop read
 		// back through `gv_pin_*` — the picture is the reader's and the
@@ -540,6 +550,7 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 		inst.rebuild(&m)
 		inst.lastModel = &m
 		inst.key, inst.keyOk = key, true
+		inst.seenEdges, inst.seenVert = edgesRec, vertRec
 		if inst.src != nil {
 			inst.served = inst.src.served()
 		}
@@ -565,8 +576,10 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 		inst.syncSeeds()
 	}
 
-	inst.renderControls()
-	c.Label(inst.statusLine()).Send()
+	if !inst.static {
+		inst.renderControls()
+		c.Label(inst.statusLine()).Send()
+	}
 
 	if inst.nodes.Len() == 0 {
 		for rt := range c.RichTextLabel("The `edges` CTE produced no drawable edges, and there are no `vertices` rows.") {
@@ -575,18 +588,20 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 		return
 	}
 
-	// The hint goes ABOVE the canvas, for the Network panel's reason: the pane
-	// probe reports the room left for the NEXT widget, so the canvas has to be
-	// the last thing in the body or it holds a scrollbar open, which narrows
-	// the pane, which resizes the canvas.
-	hint := "click a node to select it; drag pans or moves a node, ctrl+scroll zooms, double-click shows all"
-	if inst.hosted() {
-		hint = "click a node to select it; drag pans the map or moves a node, wheel zooms"
+	if !inst.static {
+		// The hint goes ABOVE the canvas, for the Network panel's reason: the pane
+		// probe reports the room left for the NEXT widget, so the canvas has to be
+		// the last thing in the body or it holds a scrollbar open, which narrows
+		// the pane, which resizes the canvas.
+		hint := "click a node to select it; drag pans or moves a node, ctrl+scroll zooms, double-click shows all"
+		if inst.hosted() {
+			hint = "click a node to select it; drag pans the map or moves a node, wheel zooms"
+		}
+		for rt := range c.RichTextLabel(hint) {
+			rt.Small().Weak()
+		}
+		c.Separator().Horizontal().Send()
 	}
-	for rt := range c.RichTextLabel(hint) {
-		rt.Small().Weak()
-	}
-	c.Separator().Horizontal().Send()
 	if availW, availH, ok := c.CapturePaneSize(graphviewIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}

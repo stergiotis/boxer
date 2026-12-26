@@ -81,11 +81,16 @@ func TestExpandLaunchExpr_SqlExpressionsPassThrough(t *testing.T) {
 	}
 }
 
+func TestExpandLaunchExpr_BareAliasWithHyphen(t *testing.T) {
+	assert.Equal(t, "subject_alias = 'time-range'", expandLaunchExpr("time-range"))
+	assert.Equal(t, "subject_alias = 'slow-queries'", expandLaunchExpr("slow-queries"))
+}
+
 func TestExpandLaunchExpr_NonIdentifierPassesThroughVerbatim(t *testing.T) {
-	// Comma or hyphen disqualifies the shorthand; the value flows
+	// Comma or spaces disqualify the shorthand; the value flows
 	// through unmodified and clickhouse-local will reject it.
 	assert.Equal(t, "play,widgets", expandLaunchExpr("play,widgets"))
-	assert.Equal(t, "time-range", expandLaunchExpr("time-range"))
+	assert.Equal(t, "a - b", expandLaunchExpr("a - b"))
 }
 
 // TestResolveLaunchSql_Shorthand: a bare alias takes the ADR-0128 M3 fast path

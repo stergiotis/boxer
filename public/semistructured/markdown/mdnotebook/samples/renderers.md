@@ -41,6 +41,14 @@ Any record; the columns as the cell names them.
 SELECT t AS hour, region, p99 AS "p99@gloss/duration;unit=ms" FROM readings LIMIT 4
 ```
 
+### kv
+
+Labelled key-value blocks, one per row (up to 24 rows), for a small summary.
+
+```sql kv
+SELECT region, p99 AS "p99@gloss/duration;unit=ms" FROM readings LIMIT 1
+```
+
 ### chart
 
 `x` is the abscissa, `series` splits the rows into groups, and every number
@@ -80,6 +88,15 @@ FROM readings WHERE p99 > 400 ORDER BY t
 
 ```sql timeline
 SELECT begins AS _tl_time, ends AS _tl_time_end, region AS _tl_lane FROM slow_hours
+```
+
+### marks
+
+Numbered marks and intervals on one time axis, grouped into a legend by
+`_tl_label`.
+
+```sql marks
+SELECT begins AS _tl_time, ends AS _tl_time_end, region AS _tl_label FROM slow_hours
 ```
 
 ### dist
@@ -204,6 +221,15 @@ by.
 
 ```sql world
 SELECT * FROM offices
+```
+
+### points
+
+Places in decimal degrees (`lat`, `lon`, and optional `label`) over country
+outlines.
+
+```sql points
+SELECT 47.3769 AS lat, 8.5417 AS lon, 'Zurich' AS label
 ```
 
 ## Work and risk

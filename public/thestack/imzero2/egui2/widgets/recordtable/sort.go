@@ -1,6 +1,8 @@
 package recordtable
 
 import (
+	"bytes"
+	"math"
 	"sort"
 	"strings"
 
@@ -94,6 +96,9 @@ func (inst *SortState) Glyph(col int) (s string) {
 // record does not have). Recomputed only when the record or the sort changes;
 // the slice is the state's own and valid until the next OrderFor.
 func (inst *SortState) OrderFor(rec arrow.RecordBatch, n int64) (order []int64) {
+	if rec != nil {
+		n = min(n, rec.NumRows())
+	}
 	if rec == nil || !inst.Active || inst.Col < 0 || inst.Col >= int(rec.NumCols()) || n <= 0 {
 		return nil
 	}
@@ -142,19 +147,38 @@ func (inst *SortState) DisplayPos(order []int64, row int64) (pos int64) {
 	return inst.inv[row]
 }
 
+// derefCell unwraps any dictionary layers on col at row, reporting isNull when
+// either an index slot or its referenced dictionary value is null.
+func derefCell(col arrow.Array, row int) (arr arrow.Array, idx int, isNull bool) {
+	for {
+		if col == nil || row < 0 || row >= col.Len() || col.IsNull(row) {
+			return nil, 0, true
+		}
+		d, isDict := col.(*array.Dictionary)
+		if !isDict {
+			return col, row, false
+		}
+		row = d.GetValueIndex(row)
+		col = d.Dictionary()
+	}
+}
+
 // compareCells orders two rows of one Arrow column: -1, 0 or +1.
 //
 // Nulls sort last in ascending order (and, since descending negates the
 // comparison, first in descending) — the simple rule, chosen over ClickHouse's
 // NULLS LAST default matching in both directions because this is a view
 // permutation, not a query, and a user re-reading the same list top-to-bottom
-// should see the reverse of what they just saw.
+// should see the reverse of what they just saw. Floating-point NaNs sort
+// immediately before nulls so they tie only with other NaNs and preserve a
+// strict weak ordering.
 //
-// Numeric columns compare numerically and strings lexicographically; anything
-// else falls back to its rendered text, which is what the cell shows.
+// Numeric and decimal columns compare numerically, strings lexicographically,
+// binary slices bytewise (matching their hex rendering), and dictionaries by
+// their unwrapped values; anything else falls back to its rendered text.
 func compareCells(col arrow.Array, a, b int64) (cmp int) {
-	ia, ib := int(a), int(b)
-	an, bn := col.IsNull(ia), col.IsNull(ib)
+	arrA, ia, an := derefCell(col, int(a))
+	_, ib, bn := derefCell(col, int(b))
 	switch {
 	case an && bn:
 		return 0
@@ -162,12 +186,24 @@ func compareCells(col arrow.Array, a, b int64) (cmp int) {
 		return 1
 	case bn:
 		return -1
+	case ia == ib:
+		return 0
 	}
-	switch v := col.(type) {
+	switch v := arrA.(type) {
 	case *array.String:
 		return strings.Compare(v.Value(ia), v.Value(ib))
 	case *array.LargeString:
 		return strings.Compare(v.Value(ia), v.Value(ib))
+	case *array.StringView:
+		return strings.Compare(v.Value(ia), v.Value(ib))
+	case *array.Binary:
+		return bytes.Compare(v.Value(ia), v.Value(ib))
+	case *array.LargeBinary:
+		return bytes.Compare(v.Value(ia), v.Value(ib))
+	case *array.BinaryView:
+		return bytes.Compare(v.Value(ia), v.Value(ib))
+	case *array.FixedSizeBinary:
+		return bytes.Compare(v.Value(ia), v.Value(ib))
 	case *array.Boolean:
 		return compareOrdered(boolOrd(v.Value(ia)), boolOrd(v.Value(ib)))
 	case *array.Int8:
@@ -186,26 +222,59 @@ func compareCells(col arrow.Array, a, b int64) (cmp int) {
 		return compareOrdered(v.Value(ia), v.Value(ib))
 	case *array.Uint64:
 		return compareOrdered(v.Value(ia), v.Value(ib))
+	case *array.Float16:
+		return compareFloat(float64(v.Value(ia).Float32()), float64(v.Value(ib).Float32()))
 	case *array.Float32:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return compareFloat(float64(v.Value(ia)), float64(v.Value(ib)))
 	case *array.Float64:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return compareFloat(v.Value(ia), v.Value(ib))
+	case *array.Decimal32:
+		return v.Value(ia).Cmp(v.Value(ib))
+	case *array.Decimal64:
+		return v.Value(ia).Cmp(v.Value(ib))
+	case *array.Decimal128:
+		return v.Value(ia).Cmp(v.Value(ib))
+	case *array.Decimal256:
+		return v.Value(ia).Cmp(v.Value(ib))
 	case *array.Date32:
+		return compareOrdered(v.Value(ia), v.Value(ib))
+	case *array.Date64:
+		return compareOrdered(v.Value(ia), v.Value(ib))
+	case *array.Time32:
+		return compareOrdered(v.Value(ia), v.Value(ib))
+	case *array.Time64:
 		return compareOrdered(v.Value(ia), v.Value(ib))
 	case *array.Timestamp:
 		return compareOrdered(v.Value(ia), v.Value(ib))
 	case *array.Duration:
 		return compareOrdered(v.Value(ia), v.Value(ib))
 	}
-	return strings.Compare(col.ValueStr(ia), col.ValueStr(ib))
+	return strings.Compare(arrA.ValueStr(ia), arrA.ValueStr(ib))
 }
 
 type ordered interface {
-	~int8 | ~int16 | ~int32 | ~int64 | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~float32 | ~float64
+	~int8 | ~int16 | ~int32 | ~int64 | ~uint8 | ~uint16 | ~uint32 | ~uint64
 }
 
 func compareOrdered[T ordered](a, b T) (cmp int) {
 	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+func compareFloat(a, b float64) (cmp int) {
+	na, nb := math.IsNaN(a), math.IsNaN(b)
+	switch {
+	case na && nb:
+		return 0
+	case na:
+		return 1
+	case nb:
+		return -1
 	case a < b:
 		return -1
 	case a > b:

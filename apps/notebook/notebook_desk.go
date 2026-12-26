@@ -63,20 +63,22 @@ type desk struct {
 	// job is the run; landed is what its groups came to, handed over under
 	// mu. asked is a run that waits for reads. runSeq counts runs asked for,
 	// runDone the ones that ended, and runErr is how the last one failed.
-	job     bgjob.Runner[struct{}]
-	mu      sync.Mutex
-	landed  []groupLanding
-	asked   *askedRun
-	runSeq  uint64
-	runDone uint64
-	runErr  string
+	job       bgjob.Runner[struct{}]
+	mu        sync.Mutex
+	landed    []groupLanding
+	closed    bool
+	activeRun uint64
+	asked     *askedRun
+	runSeq    uint64
+	runDone   uint64
+	runErr    string
 	// runFailed are the queries the last run did not compute, and runAt when
 	// it started.
 	runFailed []RecordFailure
 
 	// draws prepares results that landed; next is what it is preparing,
 	// drawSeq names it.
-	draws   bgjob.Keyed[*notebookview.Prepared]
+	draws   bgjob.Keyed[*preparedBox]
 	next    map[string]heldResult
 	drawSeq uint64
 
@@ -87,6 +89,13 @@ type desk struct {
 
 	// changed is told of the cells a new text changed before it is drawn.
 	changed func(changed map[uint64]bool)
+}
+
+// preparedBox holds a Prepared owned by a Keyed lane until a view takes it.
+// Clearing p on hand-off lets the lane's disposer release superseded or
+// unclaimed results without double-releasing one the view took.
+type preparedBox struct {
+	p *notebookview.Prepared
 }
 
 type askedRun struct {
@@ -127,7 +136,19 @@ type groupLanding struct {
 }
 
 func newDesk(ids *c.WidgetIdStack, opts notebookview.Options) (inst *desk) {
-	return &desk{view: notebookview.New(ids, "cells", opts), tables: &mdnotebook.TableCache{}, board: problems.NewBoard(AppId, 0, zerolog.Nop())}
+	inst = &desk{view: notebookview.New(ids, "cells", opts), tables: &mdnotebook.TableCache{}, board: problems.NewBoard(AppId, 0, zerolog.Nop())}
+	inst.loads.SetDispose(func(l *loadedNotebook) {
+		if l != nil {
+			releaseHeld(l.held)
+			l.prepared.Release()
+		}
+	})
+	inst.draws.SetDispose(func(b *preparedBox) {
+		if b != nil {
+			b.p.Release()
+		}
+	})
+	return inst
 }
 
 // show puts a notebook on the desk, and reads what it stores off the frame.
@@ -151,6 +172,8 @@ func (inst *desk) show(name string, text string, history string, files fs.FS) (e
 func (inst *desk) letGo() {
 	inst.endRun("the notebook was replaced by another")
 	inst.dropLandings()
+	inst.loads.Invalidate()
+	inst.analyses.Cancel()
 	inst.resultSet.release()
 	inst.loading, inst.reading = false, false
 	inst.reads, inst.readsKey = nil, ""
@@ -164,6 +187,10 @@ func (inst *desk) letGo() {
 
 // close releases what the desk holds.
 func (inst *desk) close() {
+	inst.mu.Lock()
+	inst.closed = true
+	inst.activeRun = 0
+	inst.mu.Unlock()
 	inst.letGo()
 	inst.loads.Close()
 	inst.analyses.Close()
@@ -172,6 +199,7 @@ func (inst *desk) close() {
 
 func (inst *desk) dropLandings() {
 	inst.mu.Lock()
+	inst.activeRun = 0
 	landed := inst.landed
 	inst.landed = nil
 	inst.mu.Unlock()
@@ -181,7 +209,7 @@ func (inst *desk) dropLandings() {
 	releaseHeld(inst.next)
 	inst.next = nil
 	inst.drawSeq++
-	inst.draws.Cancel()
+	inst.draws.Invalidate()
 }
 
 func releaseRecords(records map[string]arrow.RecordBatch) {
@@ -201,8 +229,14 @@ func loadNotebook(nb *mdnotebook.Notebook, files fs.FS, tables *mdnotebook.Table
 	ld := mdnotebook.Load(nb, files)
 	defer ld.Release()
 	out = &loadedNotebook{text: string(nb.Src), held: make(map[string]heldResult, len(ld.Records))}
+	definedRecords := make(map[string]bool)
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind == mdnotebook.CellKindRecord && nb.Cells[i].Name != "" {
+			definedRecords[nb.Cells[i].Name] = true
+		}
+	}
 	for _, p := range mdnotebook.Problems(nb, ld) {
-		if p.Record != "" {
+		if p.Record != "" && definedRecords[p.Record] {
 			if _, held := ld.Records[p.Record]; !held {
 				continue // not run, which its cell says
 			}
@@ -257,11 +291,14 @@ func (inst *desk) pollLoad() (busy bool) {
 	}
 	inst.stored = l.check
 	inst.resultSet.take(l.held)
+	l.held = nil
 	if l.text == inst.text() {
 		inst.view.Set(l.prepared)
+		l.prepared = nil
 		inst.refresh()
 	} else {
 		l.prepared.Release()
+		l.prepared = nil
 		inst.redraw()
 	}
 	return false
@@ -323,7 +360,7 @@ func (inst *desk) refresh() {
 	}
 	states := make(map[string]queryState)
 	for _, name := range queriesOf(inst.nb) {
-		qs := inst.stateOf(name, inst.hashes)
+		qs := inst.stateOf(name, inst.stmts)
 		states[name] = qs
 		switch qs.state {
 		case queryNotRun, queryEdited, queryReadsEdited, queryFailed:
@@ -502,6 +539,9 @@ func (inst *desk) pollRun() (busy bool) {
 
 func (inst *desk) start(groups [][]string, reads *mdnotebook.Reads) {
 	nb, seq := inst.nb, inst.runSeq
+	inst.mu.Lock()
+	inst.activeRun = seq
+	inst.mu.Unlock()
 	run, rewrite := inst.send()
 	basis := make(map[string]mdnotebook.Basis)
 	inst.running = make(map[string]bool)
@@ -527,6 +567,10 @@ func (inst *desk) start(groups [][]string, reads *mdnotebook.Reads) {
 				}}, func(res mdnotebook.GroupResult) {
 				inst.mu.Lock()
 				defer inst.mu.Unlock()
+				if inst.closed || inst.activeRun != seq {
+					releaseRecords(res.Records)
+					return
+				}
 				inst.landed = append(inst.landed, groupLanding{run: seq, res: res, basis: basis, at: time.Now().UTC(), took: time.Since(began)})
 			})
 			if ctx.Err() != nil {
@@ -613,15 +657,15 @@ func (inst *desk) pollDraw() (busy bool) {
 	set := resultSet{held: inst.next}
 	records := set.recordsFor(nb)
 	key := itoa(inst.drawSeq) + "\x00" + mdnotebook.BlobHash(nb.Src)
-	p, done, err, running := inst.draws.Demand(key, nil)
+	b, done, err, running := inst.draws.Demand(key, nil)
 	if !done && !running {
 		// Held for the lane: the results may be let go before it is done.
 		for _, r := range records {
 			r.Retain()
 		}
-		_, _, _, _ = inst.draws.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*notebookview.Prepared, error) {
+		_, _, _, _ = inst.draws.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*preparedBox, error) {
 			defer releaseRecords(records)
-			return notebookview.PrepareFrom(nb, notebookview.Source{Files: files, Records: records, Partial: true, Report: report}), nil
+			return &preparedBox{p: notebookview.PrepareFrom(nb, notebookview.Source{Files: files, Records: records, Partial: true, Report: report})}, nil
 		})
 		return true
 	}
@@ -637,11 +681,12 @@ func (inst *desk) pollDraw() (busy bool) {
 	inst.resultSet.take(inst.next)
 	inst.next = nil
 	inst.drawSeq++
-	if err != nil || p == nil {
+	if err != nil || b == nil || b.p == nil {
 		inst.redraw()
 		return false
 	}
-	inst.view.Set(p)
+	inst.view.Set(b.p)
+	b.p = nil
 	inst.refresh()
 	return false
 }

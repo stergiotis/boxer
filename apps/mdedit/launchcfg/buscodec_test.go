@@ -12,12 +12,19 @@ import (
 )
 
 func TestRoundTripAndKindCheck(t *testing.T) {
-	orig := launchcfg.MdeditLaunch{Text: "# Title\n\nbody — with a fence:\n\n```sql\nSELECT 1\n```\n", Name: "chat 2026-10-03"}
+	orig := launchcfg.MdeditLaunch{
+		Text: "# Title\n\nbody — with a fence:\n\n```sql\nSELECT 1\n```\n",
+		Name: "chat 2026-10-03",
+		Book: "boxer",
+		Path: "reports/summary.md",
+	}
 	wire, err := buscodec.Encode(orig)
 	require.NoError(t, err)
 	got, err := buscodec.Decode[launchcfg.MdeditLaunch](wire)
 	require.NoError(t, err)
 	assert.Equal(t, orig.Text, got.Text)
 	assert.Equal(t, orig.Name, got.Name)
+	assert.Equal(t, orig.Book, got.Book)
+	assert.Equal(t, orig.Path, got.Path)
 	assert.NoError(t, kindcheck.Check(launchcfg.Kind, wire))
 }

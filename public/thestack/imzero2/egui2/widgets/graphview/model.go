@@ -370,6 +370,10 @@ type Options struct {
 	NoDragging   bool // a drag on a node is a background drag: a pan, or nothing under NoZoomAndPan
 	NoHover      bool // no hover highlight or hover events
 	NoZoomAndPan bool // wheel and background drag are inert
+	// WheelScrollsPane leaves the plain mouse wheel to a surrounding scroll
+	// pane instead of panning the graph; Ctrl+wheel / pinch zoom and
+	// background dragging still work unless NoZoomAndPan is also set.
+	WheelScrollsPane bool
 	// NodeClicking emits node click and double-click events, NodeSelection
 	// makes a node click toggle the selection. Either makes an unhosted view a
 	// Tab stop that takes the arrows, Space, Home and, with a selection, Escape.

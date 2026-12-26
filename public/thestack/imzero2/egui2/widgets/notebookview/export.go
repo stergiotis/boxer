@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io/fs"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
@@ -146,19 +147,18 @@ func (inst *Export) reset() {
 // exportingActive is true while [Export.Frame] is drawing cells for static
 // export; renderers read [Exporting] to omit interactive workbench chrome
 // that cannot operate in a static HTML page.
-var exportingActive bool
+var exportingActive atomic.Bool
 
 // Exporting reports whether the current frame is drawing a cell for static
 // export rather than an interactive window.
-func Exporting() bool { return exportingActive }
+func Exporting() bool { return exportingActive.Load() }
 
 // Frame draws what the export shows this frame into the current Ui and
 // advances; taken says every picture's stream is held. It asks for the
 // next frame itself.
 func (inst *Export) Frame() (taken bool) {
-	prev := exportingActive
-	exportingActive = true
-	defer func() { exportingActive = prev }()
+	prev := exportingActive.Swap(true)
+	defer exportingActive.Store(prev)
 
 	v := inst.view
 	if v.nb == nil {
@@ -252,8 +252,12 @@ func (inst *Export) Cells(svgs [][]byte) (cells []nbhtml.Cell) {
 			}
 		case mdnotebook.CellKindPresentation:
 			if cv.refusal != nil {
-				_, text := refusalText(cv.refusal)
-				out.Notes = append(out.Notes, nbhtml.Note{Tone: nbhtml.ToneError, Text: text})
+				kind, text := refusalText(cv.refusal)
+				tone := nbhtml.ToneError
+				if kind == kindNotRun {
+					tone = 0
+				}
+				out.Notes = append(out.Notes, nbhtml.Note{Tone: tone, Text: text})
 				continue
 			}
 			if cv.staleRead != "" {
@@ -264,8 +268,12 @@ func (inst *Export) Cells(svgs [][]byte) (cells []nbhtml.Cell) {
 				continue
 			}
 			if !v.isPicture(i) || inst.tables[i] {
-				if cv.fellBack != "" {
-					out.Notes = append(out.Notes, nbhtml.Note{Text: cv.fellBack})
+				note := cv.fellBack
+				if note == "" {
+					note = cv.noRenderer
+				}
+				if note != "" {
+					out.Notes = append(out.Notes, nbhtml.Note{Text: note})
 				}
 				out.Table = exportTable(cv, inst.opts.TableRows)
 				continue
@@ -403,7 +411,9 @@ func exportKV(cv *cellView) (kv *nbhtml.KV) {
 			}
 			row = append(row, nbhtml.KVField{Label: fl.label, Value: face.Text, URL: linkURL})
 		}
-		kv.Rows = append(kv.Rows, row)
+		if len(row) > 0 {
+			kv.Rows = append(kv.Rows, row)
+		}
 	}
 	return
 }
@@ -479,6 +489,8 @@ func (inst *View) ExportStatus() (st nbhtml.Status) {
 		st = nbhtml.Status{Label: "problems", Tone: nbhtml.ToneError}
 	case inst.bound:
 		st = nbhtml.Status{Label: "bound", Detail: count(int64(len(inst.loaded.Records)), "record") + " held by the host"}
+	case inst.unrun:
+		st = nbhtml.Status{Label: "not run"}
 	case len(inst.stale) > 0:
 		st = nbhtml.Status{Label: "stale", Tone: nbhtml.ToneWarning, Detail: pin}
 	case len(inst.problems) > 0:

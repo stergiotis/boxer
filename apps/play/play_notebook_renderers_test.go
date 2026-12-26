@@ -43,9 +43,11 @@ func TestNotebookPlotsLeaveTheWheelToThePage(t *testing.T) {
 	assert.True(t, notebookPanels["chart"](ids).(chartPanel).driver.wheel.scrollsPage)
 	assert.True(t, notebookPanels["dist"](ids).(distPanel).driver.wheel.scrollsPage)
 	assert.True(t, notebookPanels["series"](ids).(seriesPanel).driver.wheel.scrollsPage)
+	assert.True(t, notebookPanels["graphview"](ids).(graphviewPanel).driver.view.Opts.WheelScrollsPane)
 	assert.False(t, NewChartDriver(ids).wheel.scrollsPage)
 	assert.False(t, NewDistDriver(ids).wheel.scrollsPage)
 	assert.False(t, NewSeriesDriver(ids, nil).wheel.scrollsPage)
+	assert.False(t, NewGraphviewDriver(ids, nil).view.Opts.WheelScrollsPane)
 }
 
 // A sealed cell's relations reach a panel as play's own dispatch hands
@@ -117,4 +119,25 @@ func TestNotebookPanelsRefuseWhatTheyDoNotRead(t *testing.T) {
 			renderNotebookCell(panel, res)
 		}, string(id))
 	}
+}
+
+func TestGraphviewNotebookCellRebuildsOnNewResult(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	records := fixtureRecords(t)
+	small := map[string]arrow.RecordBatch{"calls": records["calls"].NewSlice(0, 1)}
+	defer small["calls"].Release()
+	res1, err := mdnotebook.Evaluate("WITH edges AS (SELECT source, target FROM calls) SELECT * FROM edges", small)
+	require.NoError(t, err)
+	defer res1.Release()
+	res2, err := mdnotebook.Evaluate("WITH edges AS (SELECT source, target FROM calls) SELECT * FROM edges", records)
+	require.NoError(t, err)
+	defer res2.Release()
+
+	gp := notebookPanels["graphview"](c.NewWidgetIdStack()).(graphviewPanel)
+	defer c.CurrentApplicationState.StateManager.ScriptReset()
+	require.Empty(t, renderNotebookCell(gp, res1))
+	n1 := gp.driver.nodes.Len()
+	require.Empty(t, renderNotebookCell(gp, res2))
+	n2 := gp.driver.nodes.Len()
+	assert.Greater(t, n2, n1, "graphview with src == nil must rebuild when given a new edges record")
 }

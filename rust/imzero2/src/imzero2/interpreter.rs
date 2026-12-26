@@ -4602,11 +4602,19 @@ self.apply_widget(w,u,f,Some(i));
                     // ScrollArea / Window / CollapsingHeader / AllocateUiAtRect all share —
                     // so a table larger than a tightly bounded parent simply scrolls
                     // internally, which is what egui_table does for any bound anyway.
-                    let avail_x = (ui.max_rect().max.x - ui.cursor().min.x).max(0.0);
-                    let pane_height = ui
-                        .available_rect_before_wrap()
-                        .height()
-                        .max(header_height + default_row_height);
+                    let natural_width: f32 = col_currents.iter().copied().sum();
+                    let raw_avail_x = (ui.max_rect().max.x - ui.cursor().min.x).max(0.0);
+                    let avail_x = if raw_avail_x.is_finite() {
+                        raw_avail_x
+                    } else {
+                        natural_width
+                    };
+                    let raw_pane_height = ui.available_rect_before_wrap().height();
+                    let pane_height = if raw_pane_height.is_finite() {
+                        raw_pane_height.max(header_height + default_row_height)
+                    } else {
+                        natural_height.min(ETABLE_AUTOFIT_CAP_PX)
+                    };
                     let bounded_height = match (fill_pane, max_height_override) {
                         (true, Some(h)) if h > 0.0 => pane_height.min(h),
                         (true, _) => pane_height,
@@ -4614,69 +4622,85 @@ self.apply_widget(w,u,f,Some(i));
                         (false, _) => natural_height.min(ETABLE_AUTOFIT_CAP_PX),
                     };
                     let bound_size = egui::Vec2::new(avail_x, bounded_height);
-                    let layout = *ui.layout();
-                    let table_gid = i.value();
-                    ui.allocate_ui_with_layout(bound_size, layout, |child_ui| {
-                        // The state id must be derived from the SAME ui table.show() will
-                        // receive: TableState::id is ui.make_persistent_id(salt), so
-                        // computing it from the outer ui would address a different slot.
-                        let state_id = egui_table::TableState::id(child_ui, egui::IdSalt::new(i));
+                    // Sizing-pass bail-out: egui_table's column-resize loop (table.rs:901)
+                    // shrinks every column to its content's used_width whenever
+                    // ui.is_sizing_pass() is true — on a newly opened egui::Window's first
+                    // frame or at the start of a window resize drag — and persists those
+                    // shrunken widths into TableState. Skipping the render, epoch apply, and
+                    // r25_et_colwidth read-back on a discarded sizing pass preserves seeded
+                    // and user-dragged widths; the IPC maps and staging vectors have already
+                    // been drained above.
+                    if ui.is_sizing_pass() {
+                        ui.allocate_exact_size(bound_size, egui::Sense::hover());
+                    } else {
+                        let layout = *ui.layout();
+                        let table_gid = i.value();
+                        ui.allocate_ui_with_layout(bound_size, layout, |child_ui| {
+                            // The state id must be derived from the SAME ui table.show() will
+                            // receive: TableState::id is ui.make_persistent_id(salt), so
+                            // computing it from the outer ui would address a different slot.
+                            let state_id =
+                                egui_table::TableState::id(child_ui, egui::IdSalt::new(i));
 
-                        if let Some(epoch) = apply_widths_epoch {
-                            if !delegate.inner.interpreter.width_epoch_matches(table_gid, epoch) {
-                                // Seeding TableState does two things at once, and both are
-                                // wanted. egui_table copies col_widths over each column's
-                                // current width before laying out (table.rs:390), so ours
-                                // win; and because it treats a present state as "not new"
-                                // (is_new = state.is_none(), table.rs:384), storing one also
-                                // suppresses the first-show force-autofit that would
-                                // otherwise overwrite them on the very first frame.
-                                let mut st = egui_table::TableState::load(child_ui, state_id)
-                                    .unwrap_or_default();
-                                for (idx, wpt) in col_currents.iter().enumerate() {
-                                    if *wpt > 0.0 {
-                                        // Key must match Column::id_for(i), which is
-                                        // egui::Id::new(col_idx) over a usize. Taken from the
-                                        // crate rather than from whatever integer is in hand;
-                                        // see etable_widths.rs, which asserts the match.
-                                        st.col_widths.insert(egui::Id::new(idx), *wpt);
-                                    } else {
-                                        // 0.0 means autofit: clear any stale dragged width so
-                                        // egui_table re-derives the column's width.
-                                        st.col_widths.remove(&egui::Id::new(idx));
+                            if let Some(epoch) = apply_widths_epoch {
+                                if !delegate.inner.interpreter.width_epoch_matches(table_gid, epoch)
+                                {
+                                    // Seeding TableState does two things at once, and both are
+                                    // wanted. egui_table copies col_widths over each column's
+                                    // current width before laying out (table.rs:390), so ours
+                                    // win; and because it treats a present state as "not new"
+                                    // (is_new = state.is_none(), table.rs:384), storing one also
+                                    // suppresses the first-show force-autofit that would
+                                    // otherwise overwrite them on the very first frame.
+                                    let mut st = egui_table::TableState::load(child_ui, state_id)
+                                        .unwrap_or_default();
+                                    for (idx, wpt) in col_currents.iter().enumerate() {
+                                        if *wpt > 0.0 {
+                                            // Key must match Column::id_for(i), which is
+                                            // egui::Id::new(col_idx) over a usize. Taken from the
+                                            // crate rather than from whatever integer is in hand;
+                                            // see etable_widths.rs, which asserts the match.
+                                            st.col_widths.insert(egui::Id::new(idx), *wpt);
+                                        } else {
+                                            // 0.0 means autofit: clear any stale dragged width so
+                                            // egui_table re-derives the column's width.
+                                            st.col_widths.remove(&egui::Id::new(idx));
+                                        }
                                     }
+                                    st.store(child_ui.ctx(), state_id);
+                                    delegate.inner.interpreter.set_width_epoch(table_gid, epoch);
                                 }
-                                st.store(child_ui.ctx(), state_id);
-                                delegate.inner.interpreter.set_width_epoch(table_gid, epoch);
                             }
-                        }
 
-                        // Latched wheel: a table in a scrolled page takes only a wheel
-                        // gesture that began over it, so the page's own scrolling runs on
-                        // past it (etable_scroll.rs).
-                        crate::imzero2::etable_scroll::show_latched(
-                            child_ui,
-                            egui::Id::new(("etable", table_gid)),
-                            |ui| table.show(ui, &mut delegate),
-                        );
+                            // Latched wheel: a table in a scrolled page takes only a wheel
+                            // gesture that began over it, so the page's own scrolling runs on
+                            // past it (etable_scroll.rs).
+                            crate::imzero2::etable_scroll::show_latched(
+                                child_ui,
+                                egui::Id::new(("etable", table_gid)),
+                                |ui| table.show(ui, &mut delegate),
+                            );
 
-                        if apply_widths_epoch.is_some() {
-                            // Read back AFTER show: this is the width egui_table settled on
-                            // once it had reconciled stored state, the user's drag, and its
-                            // own grow-to-fit pass.
-                            let after = egui_table::TableState::load(child_ui, state_id);
-                            let interp = &mut delegate.inner.interpreter;
-                            interp.r25_et_colwidth_ids.push(table_gid);
-                            interp.r25_et_colwidth_counts.push(col_currents.len() as u64);
-                            for (idx, fallback) in col_currents.iter().enumerate() {
-                                let wpt = after
-                                    .as_ref()
-                                    .and_then(|st| st.col_widths.get(&egui::Id::new(idx)).copied())
-                                    .unwrap_or(*fallback);
-                                interp.r25_et_colwidth_values.push(wpt);
+                            if apply_widths_epoch.is_some() {
+                                // Read back AFTER show: this is the width egui_table settled on
+                                // once it had reconciled stored state, the user's drag, and its
+                                // own grow-to-fit pass.
+                                let after = egui_table::TableState::load(child_ui, state_id);
+                                let interp = &mut delegate.inner.interpreter;
+                                interp.r25_et_colwidth_ids.push(table_gid);
+                                interp.r25_et_colwidth_counts.push(col_currents.len() as u64);
+                                for (idx, fallback) in col_currents.iter().enumerate() {
+                                    let wpt = after
+                                        .as_ref()
+                                        .and_then(|st| {
+                                            st.col_widths.get(&egui::Id::new(idx)).copied()
+                                        })
+                                        .unwrap_or(*fallback);
+                                    interp.r25_et_colwidth_values.push(wpt);
+                                }
                             }
-                        }
-                    });
+                        });
+                    }
                 } else {
                     self.et_columns.clear();
                     self.et_header_texts.clear();

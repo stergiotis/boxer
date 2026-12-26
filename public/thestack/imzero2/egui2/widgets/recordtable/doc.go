@@ -8,9 +8,10 @@
 //     both sides of every cell, headers that line up with their values, and
 //     body cells whose whole rect selects the row.
 //
-// The grid came out of play's Table pane, whose per-DB-row grid is a
-// [RenderGrid]; its per-attribute grid, which draws several grid rows per
-// record row, is built on [Chrome] directly. Widths persist through a
+// The grid came out of play's Table pane, whose per-DB-row and exploded
+// per-attribute views both use [RenderGrid] (the latter grouped via
+// [GroupState], ADR-0336); a host whose grid rows are not an Arrow record at
+// all can build on [Chrome] directly. Widths persist through a
 // [colwidth.Resolver] (ADR-0151) the host acquires from its frame context.
 //
 // A [GroupState] groups the rows (ADR-0336): an ordered list of levels — a

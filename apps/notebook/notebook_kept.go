@@ -130,10 +130,11 @@ func (inst *App) openKept(doc *document) {
 func (inst *App) dropOpening() {
 	inst.opening = nil
 	if inst.handed == "" {
+		inst.handedHistory = ""
 		return
 	}
-	inst.keep(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true})
-	inst.handed = ""
+	inst.keep(&document{name: inst.handedName, origin: "handed over as " + inst.handedName, text: []byte(inst.handed), fsys: emptyFS{}, handed: true, history: inst.handedHistory})
+	inst.handed, inst.handedHistory = "", ""
 }
 
 // releaseStores closes the store connections no document reads its files

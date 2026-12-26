@@ -145,10 +145,9 @@ run.
   author fixes for a panel (ADR-0371 Open questions Q5, Q6, Q7).
 - Unbuilt and absent from the clauses: notebooks as rows of the facts
   table (ADR-0371 milestone M6); a tier derived from what the records read
-  (Q10); an editor for the text inside the window.
+  (Q10).
 - Narrower than the clauses say: recordings are heard in the notebook
-  window alone, and a statement that relies on a rewrite play applies on
-  the client runs in play and not at collection.
+  window alone.
 
 ## Further reading
 

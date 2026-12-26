@@ -150,22 +150,35 @@ func TestSnapshotLoad_UnbindsTheSaveTarget(t *testing.T) {
 	assert.Equal(t, "docs:b.md @ latest", label)
 }
 
-// A handover's read of its snapshot replaces the text the launch carried,
-// but not edits made while it ran, nor a document opened meanwhile.
+// A handover's read of its snapshot loads the snapshot's text when the launch
+// carried none (or matching text), preserves edits when the launch already
+// carried edited text or the person typed while it ran, and cancels on
+// switching documents.
 func TestAHandedSnapshotReplacesOnlyTheTextItCameWith(t *testing.T) {
 	fsys := fstest.MapFS{"artefact.md": {Data: []byte("# From the snapshot\n")}}
-	start := func() *App {
+	start := func(handedText string) *App {
 		inst := &App{}
-		inst.adoptDocument("# handed\n", "handed")
-		inst.startHandedLoad(fsys, &handedSnapshot{mount: testRef.mount, snap: testRef.snap, name: "handed", path: "artefact.md", text: "# handed\n"})
+		inst.adoptDocument(handedText, "handed")
+		inst.startHandedLoad(fsys, &handedSnapshot{mount: testRef.mount, snap: testRef.snap, name: "handed", path: "artefact.md", text: handedText})
 		return inst
 	}
-	inst := start()
+
+	// Empty launch text: snapshot text loads into the buffer.
+	inst := start("")
 	drainLoadUntil(t, inst)
 	assert.Equal(t, "# From the snapshot\n", inst.src)
 	assert.NotNil(t, inst.snapImages)
 
-	inst = start()
+	// Launch carried edits differing from the snapshot: edits stay, images attach.
+	inst = start("# handed\n")
+	drainLoadUntil(t, inst)
+	assert.Equal(t, "# handed\n", inst.src)
+	assert.NotNil(t, inst.snapImages)
+	assert.NotNil(t, inst.snapRef)
+	assert.Contains(t, inst.status, "kept the handed-over edits")
+
+	// Typed into while the read ran: typed edits stay, images attach.
+	inst = start("# From the snapshot\n")
 	inst.src = "# handed, and typed into\n"
 	drainLoadUntil(t, inst)
 	assert.Equal(t, "# handed, and typed into\n", inst.src)
@@ -174,7 +187,8 @@ func TestAHandedSnapshotReplacesOnlyTheTextItCameWith(t *testing.T) {
 	assert.True(t, ok, "and the snapshot can still be mounted")
 	assert.Contains(t, inst.status, "kept your edits")
 
-	inst = start()
+	// Another document opened meanwhile: cancels the read.
+	inst = start("# handed\n")
 	inst.adoptDocument("# another\n", "another")
 	assert.Empty(t, inst.files.loadKey, "the other document cancelled the read")
 	assert.Nil(t, inst.handedSnap)

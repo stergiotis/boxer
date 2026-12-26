@@ -43,6 +43,10 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/ladingpublish"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowopen"
+
+	// Register notebook-specific cell renderers (kv, marks, points) whenever
+	// the notebook app is linked.
+	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookcells"
 )
 
 // helpFS embeds the help book (apps/notebook/help/*.md): F1 opens it for

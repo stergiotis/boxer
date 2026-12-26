@@ -223,14 +223,24 @@ type Input struct {
 	State *State
 }
 
+type wrapProbe struct {
+	row   int64
+	probe uint64
+}
+
 // State is what a grid keeps between frames. The zero value is ready.
 type State struct {
 	// sig is the column identity the widths were last fitted to; a change
 	// asks egui_table to fit again, once.
 	sig string
 	// paneW is the Input.PaneWidth, in whole points, the columns were last
-	// laid out for.
-	paneW int
+	// laid out for; paneSig, paneOv and paneHas hold the override snapshot
+	// Share columns were sized against so a live drag does not re-seed
+	// neighbour columns mid-gesture.
+	paneW   int
+	paneSig string
+	paneOv  []float64
+	paneHas []bool
 	// again asks for the first fit a second time: egui_table sizes every
 	// column to its content when it is first shown, whatever width it is
 	// given, so a NoFit column can have its own only after the first report.
@@ -240,7 +250,8 @@ type State struct {
 	// widens any column to what its cells take.
 	fits []bool
 	// right says of each of Input.Columns whether its cells stand at the
-	// right edge, as last drawn: the header follows its values.
+	// right edge: derived before headers and group aggregates draw so both
+	// line up from the first frame.
 	right []bool
 	// fitLeaves is how many record rows the last fit measured, drawnLeaves
 	// how many the last frame drew: a fit made over group lines alone, or
@@ -257,11 +268,15 @@ type State struct {
 	// cells is the replay cache Input.CellsKey turns on.
 	cells cellsCache
 	// rowH is each record row's height under Input.WrapText, as last
-	// measured, and rowCut the rows a cell was cut in at the ceiling;
-	// wrapRec is the record they were measured on.
-	rowH    map[int64]float32
-	rowCut  map[int64]bool
-	wrapRec arrow.RecordBatch
+	// measured, rowCut the rows a cell was cut in at the ceiling, rowProbed
+	// the width hash each row was last probed at, wrapProbes the cell rect
+	// probes emitted last frame to drain before EtRowHeight, and wrapRec
+	// the record they were measured on.
+	rowH       map[int64]float32
+	rowCut     map[int64]bool
+	rowProbed  map[int64]uint64
+	wrapProbes []wrapProbe
+	wrapRec    arrow.RecordBatch
 }
 
 // Result is what one frame of the grid produced. Its readbacks — the clicks
@@ -620,16 +635,43 @@ func CellHandle(ids *c.WidgetIdStack, scopeKey string, row int64, position int) 
 	return
 }
 
-// layOutColumns is the columns a pane w wide has room for, with the widths of
-// the sharing ones worked out. lead is the number of columns drawn before them.
-func layOutColumns(columns []Column, w float32, lead int) (out []Column) {
+// visibleColumns returns the columns whose From threshold w reaches, recording
+// each surviving column's original host index in col.at.
+func visibleColumns(columns []Column, w float32) (out []Column) {
 	out = make([]Column, 0, len(columns))
-	rest, shares := w-float32(lead)*RowNumColWidth, float32(0)
 	for i, col := range columns {
 		if col.From > w {
 			continue
 		}
 		col.at = i
+		out = append(out, col)
+	}
+	return out
+}
+
+// sizeSharedColumns works out the widths of sharing columns across a pane w
+// wide, subtracting any user overrides (ov/hasOv, indexed with lead offset)
+// before dividing what remains.
+func sizeSharedColumns(columns []Column, w float32, lead int, ov []float64, hasOv []bool) []Column {
+	anyShare := false
+	for i := range columns {
+		if columns[i].Share > 0 {
+			anyShare = true
+			break
+		}
+	}
+	if !anyShare {
+		return columns
+	}
+	out := slices.Clone(columns)
+	rest, shares := w-float32(lead)*RowNumColWidth, float32(0)
+	for i := range out {
+		col := &out[i]
+		col.NoFit = true
+		if lead+i < len(hasOv) && hasOv[lead+i] {
+			rest -= float32(ov[lead+i])
+			continue
+		}
 		if col.Share > 0 {
 			shares += col.Share
 		} else {
@@ -638,39 +680,52 @@ func layOutColumns(columns []Column, w float32, lead int) (out []Column) {
 			}
 			rest -= col.Width
 		}
-		out = append(out, col)
-	}
-	if shares <= 0 {
-		return out
 	}
 	for i := range out {
 		col := &out[i]
-		col.NoFit = true
-		if col.Share <= 0 {
+		if col.Share <= 0 || (lead+i < len(hasOv) && hasOv[lead+i]) {
 			continue
 		}
-		if col.Width <= 0 {
-			col.Width = MinSharedWidth
+		floor := col.Width
+		if floor <= 0 {
+			floor = MinSharedWidth
 		}
-		col.Width = max(rest*col.Share/shares, col.Width)
+		if shares > 0 {
+			col.Width = max(rest*col.Share/shares, floor)
+		} else {
+			col.Width = floor
+		}
 	}
 	return out
 }
 
-func (in *Input) render(res *Result, scopeKey string) {
-	ids, st := in.Ids, in.State
-	if in.PaneWidth > 0 {
-		in.Columns = layOutColumns(in.Columns, in.PaneWidth, in.lead())
-		if w := int(in.PaneWidth); w != st.paneW {
-			st.paneW, in.Refit = w, true
+// layOutColumns is the columns a pane w wide has room for, with the widths of
+// the sharing ones worked out. lead is the number of columns drawn before them.
+func layOutColumns(columns []Column, w float32, lead int) (out []Column) {
+	return sizeSharedColumns(visibleColumns(columns, w), w, lead, nil, nil)
+}
+
+func overrideCleared(prev, cur []bool) bool {
+	if len(prev) != len(cur) {
+		return false
+	}
+	for i := range prev {
+		if prev[i] && !cur[i] {
+			return true
 		}
 	}
+	return false
+}
+
+func (in *Input) render(res *Result, scopeKey string) {
+	ids, st := in.Ids, in.State
+	hostCols := in.Columns
 	density := styletokens.ActiveDensity()
 	pad := CellPadX(density)
 	floor := DragMinWidth(density)
 	var lay *Layout
 	if in.grouped() {
-		lay, res.Err = in.Groups.LayoutFor(in.Record, in.Order, in.sourceRows(), in.Columns)
+		lay, res.Err = in.Groups.LayoutFor(in.Record, in.Order, in.sourceRows(), hostCols)
 		if res.Err != nil {
 			for rt := range c.RichTextLabel("recordtable: " + res.Err.Error()) {
 				rt.Weak()
@@ -685,9 +740,30 @@ func (in *Input) render(res *Result, scopeKey string) {
 		tag = scopeKey
 	}
 
+	if in.PaneWidth > 0 {
+		in.Columns = visibleColumns(hostCols, in.PaneWidth)
+	}
+	cols := in.WidthColumns()
+	colSig := widthSignature(cols)
+	if in.PaneWidth > 0 {
+		w := int(in.PaneWidth)
+		paneChanged := w != st.paneW
+		if paneChanged {
+			st.paneW, in.Refit = w, true
+		}
+		if in.Widths != nil {
+			curOv, curHas := in.Widths.Lookup(tag, cols, 0)
+			if paneChanged || colSig != st.paneSig || in.Refit || overrideCleared(st.paneHas, curHas) {
+				st.paneSig, st.paneOv, st.paneHas = colSig, curOv, curHas
+			}
+		} else {
+			st.paneSig, st.paneOv, st.paneHas = colSig, nil, nil
+		}
+		in.Columns = sizeSharedColumns(in.Columns, in.PaneWidth, lead, st.paneOv, st.paneHas)
+	}
+
 	// A width the user set outranks the seed (ADR-0151); the seed is the
 	// default for columns they have not touched.
-	cols := in.WidthColumns()
 	seeds := make([]float64, 0, len(cols))
 	if lead > 0 {
 		seeds = append(seeds, float64(RowNumColWidth))
@@ -717,8 +793,8 @@ func (in *Input) render(res *Result, scopeKey string) {
 	if !refit && thinFit(st.fitLeaves, st.drawnLeaves, in.sourceRows()) {
 		refit = true
 	}
-	if sig := widthSignature(cols); sig != st.sig && n > 0 {
-		st.sig, refit = sig, true
+	if colSig != st.sig && n > 0 {
+		st.sig, refit = colSig, true
 	}
 	if refit {
 		if in.Widths != nil {
@@ -758,8 +834,13 @@ func (in *Input) render(res *Result, scopeKey string) {
 	wrap := in.WrapText && lay == nil && n <= WrapMaxRows
 	if wrap {
 		in.sendRowHeights(start, n, rowHeight)
+		if refit && n > 0 {
+			// Wrapping waits out the fit frame; schedule the post-fit frame
+			// so probes are emitted and applied even when idle.
+			c.RequestRepaint()
+		}
 	} else {
-		st.rowH, st.rowCut, st.wrapRec = nil, nil, nil
+		st.rowH, st.rowCut, st.rowProbed, st.wrapProbes, st.wrapRec = nil, nil, nil, nil, nil
 	}
 	// A grouped grid paints its own stripes in its row blocks: egui_table's
 	// stripe is painted per cell over the row block, and would cover a
@@ -806,9 +887,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 		}
 	}
 
-	if n := len(in.Columns); len(st.right) != n {
-		st.right = make([]bool, n)
-	}
+	in.resolveColumnRight(lay, start, n)
 	in.renderHeaders(res, et, cols, tag, pad)
 
 	// Only the rows egui_table will draw (cellRows).
@@ -842,7 +921,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 	chrome := Chrome{Ids: ids}
 	var raw []byte
 	if in.CellsKey != nil && !wrap {
-		key := in.cellsKey(cols, et, lay, start, n, rowLo, rowHi, refit, pad)
+		key := in.cellsKey(cols, hostCols, et, lay, start, n, rowLo, rowHi, refit, pad)
 		key.widths = foldWidths(avail)
 		raw = st.cells.retained(key, c.CurrentApplicationState.StateManager)
 		if raw == nil {
@@ -861,7 +940,7 @@ func (in *Input) render(res *Result, scopeKey string) {
 		in.captureWidths(res, et, cols, tag)
 		return
 	}
-	in.renderCells(res, et, &chrome, lay, pad, avail, start, rowLo, rowHi, refit, wrap, rowHeight)
+	in.renderCells(res, et, &chrome, lay, pad, avail, start, rowLo, rowHi, refit, wrap)
 	if in.CellsKey != nil && !wrap {
 		st.cells.endCapture(et.CellsBytes())
 	}
@@ -869,7 +948,75 @@ func (in *Input) render(res *Result, scopeKey string) {
 	in.captureWidths(res, et, cols, tag)
 }
 
-func (in *Input) cellsKey(cols []colwidth.Column, et c.EndETableFluid, lay *Layout, start, n, rowLo, rowHi int64, refit bool, pad float32) (key cellsKey) {
+// resolveColumnRight derives st.right[i] for each drawn column before headers
+// and group aggregates read it: numeric Arrow columns default to the right
+// edge, and a Column.Cell callback is sampled on up to a handful of rows so
+// computed or custom-aligned columns align from the first frame and while
+// every group is collapsed.
+func (in *Input) resolveColumnRight(lay *Layout, start, n int64) {
+	ncols := len(in.Columns)
+	if cap(in.State.right) >= ncols {
+		in.State.right = in.State.right[:ncols]
+	} else {
+		in.State.right = make([]bool, ncols)
+	}
+	totalRows := int64(0)
+	if in.Record != nil {
+		totalRows = in.Record.NumRows()
+	}
+	const maxProbe = 16
+	for i := range in.Columns {
+		col := &in.Columns[i]
+		defRight := false
+		if f, ok := in.field(col); ok && numberLike(f.Type) {
+			defRight = true
+		}
+		if col.Cell == nil || totalRows <= 0 {
+			in.State.right[i] = defRight
+			continue
+		}
+		right, decided := defRight, false
+		for pos := start; pos < start+n && pos-start < maxProbe; pos++ {
+			r := in.leafAt(lay, pos)
+			if r < 0 {
+				continue
+			}
+			cell := col.Cell(r)
+			if defRight && !cell.LeftAlign {
+				cell.RightAlign = true
+			}
+			rAlign := cell.RightAlign && !cell.LeftAlign
+			if !decided || cell.Text != "" {
+				right, decided = rAlign, true
+				if cell.Text != "" {
+					break
+				}
+			}
+		}
+		if !decided {
+			limit := min(totalRows, maxProbe)
+			for r := range limit {
+				row := r
+				if in.Order != nil && int(r) < len(in.Order) {
+					if or := in.Order[r]; or >= 0 && or < totalRows {
+						row = or
+					}
+				}
+				cell := col.Cell(row)
+				if defRight && !cell.LeftAlign {
+					cell.RightAlign = true
+				}
+				right = cell.RightAlign && !cell.LeftAlign
+				if cell.Text != "" {
+					break
+				}
+			}
+		}
+		in.State.right[i] = right
+	}
+}
+
+func (in *Input) cellsKey(cols []colwidth.Column, hostCols []Column, et c.EndETableFluid, lay *Layout, start, n, rowLo, rowHi int64, refit bool, pad float32) (key cellsKey) {
 	lead := in.lead()
 	key = cellsKey{
 		content: in.CellsKey, pageStart: start, pageN: n, rowLo: rowLo, rowHi: rowHi,
@@ -893,8 +1040,8 @@ func (in *Input) cellsKey(cols []colwidth.Column, et c.EndETableFluid, lay *Layo
 		if in.HasSelectedKeyRow {
 			key.keyRow = in.SelectedKeyRow
 		}
-		for i := range in.Columns {
-			col := &in.Columns[i]
+		for i := range hostCols {
+			col := &hostCols[i]
 			key.aggs = key.aggs*31 + uint64(col.Agg)*2
 			if col.AggCell != nil {
 				key.aggs++
@@ -907,12 +1054,17 @@ func (in *Input) cellsKey(cols []colwidth.Column, et c.EndETableFluid, lay *Layo
 // renderCells emits the cells of display rows [rowLo, rowHi) of the window.
 // Each cell is scoped by its record row and keyed by its column position, so
 // a cell keeps its id across a sort and a page turn.
-func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, avail []float32, start, rowLo, rowHi int64, refit, wrap bool, rowHeight float32) {
+func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, avail []float32, start, rowLo, rowHi int64, refit, wrap bool) {
 	ids := in.Ids
 	lead := in.lead()
 	sel, hasSel := in.selection()
 	wrap = wrap && !refit
-	sm := c.CurrentApplicationState.StateManager
+	var wHash uint64
+	needWrapRead := false
+	if wrap {
+		wHash = foldWidths(avail) | 1
+		in.State.wrapProbes = in.State.wrapProbes[:0]
+	}
 	for local := rowLo; local < rowHi; local++ {
 		var row int64
 		if lay != nil {
@@ -929,7 +1081,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			continue
 		}
 		selected := hasSel && row == sel
-		measured, measuredAny := float32(0), false
+		rowWrapped := false
 		if lead > 0 {
 			if vis, _ := et.ColVisible(0); vis {
 				for range et.Cells(uint64(local), 0) {
@@ -949,7 +1101,9 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			if f, ok := in.field(&in.Columns[i]); ok && !cell.LeftAlign && numberLike(f.Type) {
 				cell.RightAlign = true
 			}
-			in.State.right[i] = cell.RightAlign && !cell.LeftAlign
+			if cell.Text != "" {
+				in.State.right[i] = cell.RightAlign && !cell.LeftAlign
+			}
 			cell.Selected, cell.Untruncated = selected, in.State.fits[i]
 			if cell.Untruncated {
 				cell.Text = FitRunes(cell.Text, FitMaxRunes)
@@ -969,27 +1123,56 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 				for range c.IdScope(ids.PrepareSeq(uint64(row))) {
 					if wrapped {
 						cell.Probe = ids.ProbeSeq("wrap-" + strconv.FormatUint(uint64(pos), 10))
-						if r, ok := sm.GetUiRect(cell.Probe); ok {
-							measured, measuredAny = max(measured, r.MaxY-r.MinY), true
-						}
+						in.State.wrapProbes = append(in.State.wrapProbes, wrapProbe{row: row, probe: cell.Probe})
+						rowWrapped = true
 					}
 					res.readCell(chrome.SelectableCellResp(uint64(pos), pad, cell), row, in.hostColumn(i))
 				}
 			}
 		}
-		if measuredAny {
-			in.noteRowHeight(row, measured, rowHeight)
+		if rowWrapped && in.State.rowProbed[row] != wHash {
+			in.State.rowProbed[row] = wHash
+			needWrapRead = true
 		}
+	}
+	if needWrapRead {
+		c.RequestRepaint()
 	}
 }
 
-// sendRowHeights sends the height of each row of the page, before the
-// table: the one last measured for its record row, else the row height.
-// Heights measured on another record are dropped.
+// sendRowHeights drains any wrapped-cell height probes emitted on the previous
+// frame and sends the height of each row of the page before EndETable: the one
+// last measured for its record row, else the row height. Heights measured on
+// another record are dropped.
 func (in *Input) sendRowHeights(start, n int64, rowHeight float32) {
 	st := in.State
 	if st.rowH == nil || st.wrapRec != in.Record {
-		st.rowH, st.rowCut, st.wrapRec = make(map[int64]float32), make(map[int64]bool), in.Record
+		st.rowH = make(map[int64]float32)
+		st.rowCut = make(map[int64]bool)
+		st.rowProbed = make(map[int64]uint64)
+		st.wrapProbes = st.wrapProbes[:0]
+		st.wrapRec = in.Record
+	}
+	if len(st.wrapProbes) > 0 {
+		sm := c.CurrentApplicationState.StateManager
+		curRow := int64(-1)
+		measured, measuredAny := float32(0), false
+		flush := func() {
+			if measuredAny {
+				in.noteRowHeight(curRow, measured, rowHeight)
+			}
+		}
+		for _, wp := range st.wrapProbes {
+			if wp.row != curRow {
+				flush()
+				curRow, measured, measuredAny = wp.row, 0, false
+			}
+			if r, ok := sm.GetUiRect(wp.probe); ok {
+				measured, measuredAny = max(measured, r.MaxY-r.MinY), true
+			}
+		}
+		flush()
+		st.wrapProbes = st.wrapProbes[:0]
 	}
 	for local := range n {
 		h := rowHeight

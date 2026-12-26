@@ -10,7 +10,6 @@ import (
 	"lukechampine.com/blake3"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
-	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
@@ -57,11 +56,15 @@ func blobStem(p string) string {
 
 // ReadBlob reads a blob and checks its content against its name.
 func ReadBlob(fsys fs.FS, p string) (data []byte, err error) {
-	data, err = fs.ReadFile(fsys, p)
+	if fsys == nil {
+		return nil, eb.Build().Str("path", p).Errorf("the notebook was given no files")
+	}
+	clean := path.Clean(p)
+	data, err = fs.ReadFile(fsys, clean)
 	if err != nil {
 		return nil, eb.Build().Str("path", p).Errorf("read blob: %w", err)
 	}
-	if got, want := BlobHash(data), blobStem(p); got != want {
+	if got, want := BlobHash(data), blobStem(clean); got != want {
 		return nil, eb.Build().Str("path", p).Str("content", got).Errorf("the blob's content does not match its name")
 	}
 	return data, nil
@@ -111,10 +114,13 @@ func UnlistedBlobs(blobDir string, files []string, listed []RecordRef) (unlisted
 // notebook written by hand names its pictures as any markdown does, and is
 // drawn with them.
 func ReadAsset(fsys fs.FS, p string) (data []byte, err error) {
+	if fsys == nil {
+		return nil, eb.Build().Str("path", p).Errorf("the notebook was given no files")
+	}
 	if IsBlobName(p) {
 		return ReadBlob(fsys, p)
 	}
-	data, err = fs.ReadFile(fsys, p)
+	data, err = fs.ReadFile(fsys, path.Clean(p))
 	if err != nil {
 		return nil, eb.Build().Str("path", p).Errorf("read file: %w", err)
 	}
@@ -290,17 +296,18 @@ func staleVia(nb *Notebook, stale map[string]bool) (via map[string]string) {
 		if _, dup := before[c.Name]; dup {
 			continue
 		}
-		if !stale[c.Name] {
+		_, listed := nb.Record(c.Name)
+		if !stale[c.Name] && listed {
 			if pr, err := nanopass.Parse(statementText(c.Body)); err == nil {
-				for _, ref := range analysis.ExtractTables(pr) {
-					if _, earlier := before[ref.Table]; !earlier || ref.Database != "" {
+				for _, t := range tablesOfParse(pr) {
+					if _, earlier := before[t]; !earlier {
 						continue
 					}
-					if stale[ref.Table] {
-						via[c.Name] = ref.Table
+					if stale[t] {
+						via[c.Name] = t
 						break
 					}
-					if edited, derived := via[ref.Table]; derived {
+					if edited, derived := via[t]; derived {
 						via[c.Name] = edited
 						break
 					}

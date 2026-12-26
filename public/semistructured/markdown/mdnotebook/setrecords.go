@@ -43,6 +43,9 @@ func SetRecords(nb *Notebook, sql string, sink string) (text []byte, err error) 
 	}
 	at := make(map[string]int, len(cells))
 	for i, c := range cells {
+		if _, dup := at[c.Name]; dup {
+			return nil, eh.Errorf("the notebook holds more than one record named %s", c.Name) //boxer:lint disable=CS013 reason="SetRecords' error is the notebook's refusal text (app.RefuseOperation(err.Error())); the record name is what the reader acts on"
+		}
 		at[c.Name] = i
 	}
 	held := make(map[string]struct{}, len(parts))
@@ -76,11 +79,18 @@ func SetRecords(nb *Notebook, sql string, sink string) (text []byte, err error) 
 				insert(cells[0].Start, recordCellText(p.name, p.statement)+"\n")
 				continue
 			}
-			sep := "\n"
-			if stop := cells[last].Stop; stop > 0 && nb.Src[stop-1] != '\n' {
-				sep = "\n\n"
+			stop := cells[last].Stop
+			// Cell.Stop excludes the trailing line break when one follows it.
+			after := stop
+			if after < len(nb.Src) && nb.Src[after] == '\r' {
+				after++
 			}
-			insert(cells[last].Stop, sep+recordCellText(p.name, p.statement))
+			if after < len(nb.Src) && nb.Src[after] == '\n' {
+				after++
+				insert(after, "\n"+recordCellText(p.name, p.statement))
+			} else {
+				insert(stop, "\n\n"+recordCellText(p.name, p.statement))
+			}
 			continue
 		}
 		if i < last {
@@ -123,16 +133,15 @@ func bodyEdit(src []byte, c *Cell, statement string) (from, to int, replacement 
 		return 0, 0, "", eh.Errorf("the record %s: its fence could not be found in the text", c.Name) //boxer:lint disable=CS013 reason="SetRecords' error is the notebook's refusal text (app.RefuseOperation(err.Error())); the record name is what the reader acts on"
 	}
 	after := rest[len(c.Body):]
-	closing, _, _ := strings.Cut(after, "\n")
-	closing = strings.TrimRight(closing, " \t\r")
+	rawClosing, _, _ := strings.Cut(after, "\n")
 	ch := open[0]
 	n := len(open) - len(strings.TrimLeft(open, string(ch)))
-	if len(closing) < n || strings.Trim(closing, string(ch)) != "" {
+	if !fenceClose(strings.TrimRight(rawClosing, "\r"), ch, n) {
 		return 0, 0, "", eh.Errorf("the record %s: its fence is not closed", c.Name) //boxer:lint disable=CS013 reason="SetRecords' error is the notebook's refusal text (app.RefuseOperation(err.Error())); the record name is what the reader acts on"
 	}
 	fence := fenceFor(statement, ch, n)
 	from = c.Start
-	to = c.Start + len(open) + 1 + len(c.Body) + len(closing)
-	replacement = fence + open[n:] + "\n" + statement + "\n" + fence
+	to = c.Start + len(open) + 1 + len(c.Body) + len(rawClosing)
+	replacement = fence + strings.TrimRight(open[n:], "\r") + "\n" + statement + "\n" + fence
 	return from, to, replacement, nil
 }

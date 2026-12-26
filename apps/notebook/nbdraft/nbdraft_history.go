@@ -121,15 +121,10 @@ func (inst *Draft) Before(i int) string {
 	return inst.Revs[i-1].Text
 }
 
-// commit makes text the next revision. A text equal to the head's makes
-// none: changed is false and n the head. Whether the writer had read the
-// head is not asked here: the host refuses a command whose writer read an
-// earlier state of what it writes.
-func (inst *Draft) Commit(text string, source SourceE, by string, note string) (n int, changed bool, err error) {
-	return inst.CommitCells(text, source, by, note, nil)
-}
-
-// CommitCells is [Draft.Commit] with the names of the cells the change is in.
+// CommitCells makes text the next revision, noting the names of the cells the
+// change is in. A text equal to the head's makes none: changed is false and n
+// the head. Whether the writer had read the head is not asked here: the host
+// refuses a command whose writer read an earlier state of what it writes.
 func (inst *Draft) CommitCells(text string, source SourceE, by string, note string, cells []string) (n int, changed bool, err error) {
 	head, cur := inst.Head()
 	limit := inst.Limit
@@ -148,19 +143,6 @@ func (inst *Draft) CommitCells(text string, source SourceE, by string, note stri
 	rev := Revision{Text: text, Source: source, By: by, Note: cutNote(note), Cells: cells, AtMs: time.Now().UnixMilli()}
 	rev.First, rev.Last = changedLines(cur, text)
 	return inst.push(rev), true, nil
-}
-
-// revert makes revision to current again, as a new revision.
-func (inst *Draft) Revert(to int, by string) (n int, err error) {
-	text, ok := inst.TextOf(to)
-	if !ok {
-		return 0, eh.Errorf("no revision %d: list_revisions names the ones kept", to)
-	}
-	head, cur := inst.Head()
-	if head == to || text == cur {
-		return head, nil
-	}
-	return inst.push(Revision{Text: text, Source: SourceRevert, By: by, RevertedTo: to, AtMs: time.Now().UnixMilli()}), nil
 }
 
 // push appends rev under the next number and lets go of the oldest
@@ -242,6 +224,7 @@ func decodeHistory(history string) (revs []Revision, err error) {
 		if zErr != nil {
 			return nil, eh.Errorf("decode the draft's history: %w", zErr)
 		}
+		defer zr.Close()
 		// Twice the bound, since JSON escapes what the texts hold.
 		if raw, err = io.ReadAll(io.LimitReader(zr, 2*historyRawMaxBytes+1)); err != nil {
 			return nil, eh.Errorf("decode the draft's history: %w", err)
@@ -388,6 +371,3 @@ func ValidName(name string) bool {
 	}
 	return true
 }
-
-// DefaultName is what a draft is called until it is named.
-const DefaultName = "untitled"

@@ -152,16 +152,19 @@ type saved struct {
 // its bytes, off the frame, and the host's save dialog, offered suggested,
 // names it. No row is drawn while the dialog is open. notWritten is the
 // sentence of a save that failed.
-func saveRun[T any](ioCtx context.Context, bus app.BusI, suggested string, notWritten string, build func(ctx context.Context, report bgjob.Reporter) (saved, error)) tripRun[T] {
+func saveRun[T any](_ context.Context, bus app.BusI, suggested string, notWritten string, build func(ctx context.Context, report bgjob.Reporter) (saved, error)) tripRun[T] {
 	return func(ctx context.Context, report bgjob.Reporter) (landed T, note string, failed string, err error) {
 		s, err := build(ctx, report)
 		if err != nil {
 			return landed, "", notWritten, err
 		}
+		if ctx.Err() != nil {
+			return landed, "", "", nil
+		}
 		report(0, 0, "")
-		name, cancelled, err := pickAndWrite(ioCtx, bus, suggested, s.data)
+		name, cancelled, err := pickAndWrite(ctx, bus, suggested, s.data)
 		switch {
-		case cancelled:
+		case cancelled || ctx.Err() != nil:
 			return landed, "", "", nil
 		case err != nil:
 			return landed, "", notWritten, err

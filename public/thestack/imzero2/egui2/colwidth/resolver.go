@@ -295,6 +295,27 @@ func (inst *Resolver) Resolve(tableTag string, cols []Column, fontSize float64, 
 	return
 }
 
+// Lookup returns any stored or pending override for each of cols without
+// updating the table's applied baseline or bumping its epoch. ok[i] reports
+// whether column i matched an override; when ok[i] is true, widths[i] is the
+// clamped width Resolve would return for it.
+func (inst *Resolver) Lookup(tableTag string, cols []Column, fontSize float64) (widths []float64, ok []bool) {
+	widths = make([]float64, len(cols))
+	ok = make([]bool, len(cols))
+	if inst == nil || len(cols) == 0 {
+		return
+	}
+	shape := ShapeHash(cols)
+	for i, c := range cols {
+		w, found := inst.lookup(tableTag, shape, c.Key(), fontSize)
+		if !found || !isValidPositiveWidth(w) {
+			continue
+		}
+		widths[i], ok[i] = inst.clamp(w), true
+	}
+	return
+}
+
 // lookup walks the tiers most-specific-first.
 func (inst *Resolver) lookup(tableTag, shape, columnKey string, fontSize float64) (points float64, ok bool) {
 	keys := []statestore.ColumnWidthKey{

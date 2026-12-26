@@ -19,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/fsmops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opfsm"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
@@ -89,6 +90,7 @@ const documentMaxBytes = 256 << 10
 type snap struct {
 	open     bool
 	isNb     bool
+	loading  bool
 	docErr   string
 	name     string
 	origin   string
@@ -454,6 +456,7 @@ func (inst *App) opsSnapshot() (sn snap) {
 		return
 	}
 	st := inst.cells
+	sn.loading = st.loading
 	sn.text, sn.revision, sn.revs = st.sheet.text(), st.revision(), st.draft.Revs
 	sn.records = queriesOf(inst.nb)
 	sn.results = inst.resultsNow()
@@ -497,7 +500,8 @@ func checkOf(sn snap) (out CheckReport) {
 		out.Unmatched = nbdraft.Cut(rv.unmatched(), nbdraft.MaxProblemsRead, &out.Truncated)
 		out.Figures = nbdraft.Cut(nbdraft.FigureInfos(rv.figures), nbdraft.MaxProblemsRead, &out.Truncated)
 	}
-	out.Ready = len(out.Problems) == 0 && len(out.NeedsRun) == 0 && len(out.Refused) == 0 && len(out.Unmatched) == 0 && len(out.Stored) == 0 && !rv.reading.Running
+	canRun := len(sn.records) == 0 || out.NotRun == ""
+	out.Ready = !sn.loading && canRun && len(out.Problems) == 0 && len(out.NeedsRun) == 0 && len(out.Refused) == 0 && len(out.Unmatched) == 0 && len(out.Stored) == 0 && !rv.reading.Running
 	return
 }
 
@@ -573,15 +577,27 @@ func (inst *App) startRun(call app.OperationCall, names []string) (err error) {
 	if err = CheckRunDestination(call, inst.destination(), "running the records"); err != nil {
 		return
 	}
-	return inst.cells.desk.ask(names...)
+	if err = inst.cells.desk.ask(names...); err != nil {
+		return
+	}
+	inst.agents.holdRun(call, inst.cells.runSeq)
+	return nil
 }
 
 // settleRun says how a run came out, once its results are drawn and a query
 // asked next is answered over them.
-func (inst *App) settleRun() (out RunOutcome, settled bool, err error) {
+func (inst *App) settleRun(call app.OperationCall) (out RunOutcome, settled bool, err error) {
 	st := inst.cells
-	if st.runDone < st.runSeq || inst.agents.polls <= inst.agents.busyAt {
+	wantSeq, ok := inst.agents.runs[heldKey(call)]
+	if !ok {
+		wantSeq = st.runSeq
+	}
+	if st.runDone < wantSeq || (wantSeq == st.runSeq && inst.agents.polls <= inst.agents.busyAt) {
 		return
+	}
+	delete(inst.agents.runs, heldKey(call))
+	if wantSeq < st.runSeq {
+		return out, true, app.RefuseOperation("the run was superseded by a later run")
 	}
 	switch {
 	case len(st.runFailed) > 0:
@@ -593,11 +609,11 @@ func (inst *App) settleRun() (out RunOutcome, settled bool, err error) {
 	if rv == nil {
 		return out, true, app.RefuseOperation(refuseNone)
 	}
-	out = RunOutcome{ResultId: st.runSeq, Revision: int32(st.revision()), NeedsRun: rv.needsRun(), Refused: rv.check.Refused, Problems: rv.unmatched(),
+	out = RunOutcome{ResultId: wantSeq, Revision: int32(st.revision()), NeedsRun: rv.needsRun(), Refused: rv.check.Refused, Problems: rv.unmatched(),
 		Figures: nbdraft.FigureInfos(rv.figures)}
 	var ran []RecordShape
 	for _, sh := range rv.shapes {
-		if rv.held[sh.Name].run == st.runSeq {
+		if rv.held[sh.Name].run == wantSeq {
 			ran = append(ran, sh)
 		}
 	}
@@ -804,13 +820,17 @@ var ops = func() (s *appops.Set[*App, snap]) {
 	appops.Command(s, cell(opInsertCell, "write a new cell before the cell named, or after the last: prose, a record with its name, or a presentation cell with its renderer; the fence and the id line are written for you. Where no notebook is open it begins one", "",
 		"prose written beside prose reads as one cell with it", marked),
 		func(inst *App, call app.OperationCall, in InsertCellArgs) (out nbdraft.Written, err error) {
-			if _, err = nbdraft.SpecOf(in.Kind, in.Text, in.Name, in.Renderer); err != nil {
+			spec, err := nbdraft.SpecOf(in.Kind, in.Text, in.Name, in.Renderer)
+			if err != nil {
 				return out, err
+			}
+			if in.Before != nil && inst.nb == nil {
+				return out, app.RefuseOperation(refuseEmpty)
 			}
 			if err = inst.writable(); err != nil {
 				return
 			}
-			text, err := inst.insertText(in)
+			text, err := inst.insertSpec(in, spec)
 			if err != nil {
 				return out, err
 			}
@@ -849,6 +869,9 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		"a buffer that drops or reorders the notebook's records is refused, naming the record"),
 		func(inst *App, call app.OperationCall, in SetRecordsArgs) (out nbdraft.Written, err error) {
 			w := writerOf(call)
+			if err = inst.whyNotWhole(w); err != nil {
+				return out, err
+			}
 			changed, err := inst.setRecords(w, in.Sql, in.Sink)
 			err = refusalOf(err)
 			if !w.agent {
@@ -911,7 +934,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		func(inst *App, call app.OperationCall, in RunArgs) (appops.None, error) {
 			return appops.None{}, inst.startRun(call, in.Queries)
 		})
-	appops.Settles(s, opRunLive, func(inst *App, call app.OperationCall) (RunOutcome, bool, error) { return inst.settleRun() })
+	appops.Settles(s, opRunLive, func(inst *App, call app.OperationCall) (RunOutcome, bool, error) { return inst.settleRun(call) })
 	s.Available(opRunLive, func(sn snap) (ok bool, reason string) { return sn.runWhy == "", sn.runWhy })
 	appops.Command(s, app.OperationSpec{Name: opShowStored, Version: 1,
 		Summary: "let the results of this window's runs go and show what the notebook stores",
@@ -940,12 +963,26 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			if err := inst.whyNotWhole(writerOf(call)); err != nil {
 				return appops.None{}, err
 			}
-			return appops.None{}, inst.startCollect(tier)
+			if err := inst.startCollect(tier); err != nil {
+				return appops.None{}, err
+			}
+			inst.agents.holdCollect(call, inst.collect.seq)
+			return appops.None{}, nil
 		})
 	appops.Settles(s, opCollectNotebook, func(inst *App, call app.OperationCall) (out CollectOutcome, settled bool, err error) {
 		cs := &inst.collect
-		if cs.done < cs.seq {
+		hc, ok := inst.agents.collects[heldKey(call)]
+		wantSeq := cs.seq
+		if ok {
+			wantSeq = hc.seq
+		}
+		if cs.done < wantSeq || (ok && inst.agents.polls <= hc.at) {
+			c.RequestRepaint()
 			return
+		}
+		delete(inst.agents.collects, heldKey(call))
+		if wantSeq < cs.seq {
+			return out, true, app.RefuseOperation("not stored: superseded by a later collection")
 		}
 		if cs.last == nil {
 			return out, true, app.RefuseOperation("not stored: " + cs.lastErr)

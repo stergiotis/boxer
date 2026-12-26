@@ -67,15 +67,49 @@ func ReadsOf(nb *Notebook, cache *TableCache) (r *Reads) {
 	return r
 }
 
-// tablesOf are the tables a statement names without a database.
+// tablesOf are the tables a statement names without a database, excluding
+// locally defined WITH CTEs and including names on the right of an IN.
 func tablesOf(text string) (tables []string) {
 	pr, err := nanopass.Parse(text)
 	if err != nil {
 		return nil
 	}
-	for _, ref := range analysis.ExtractTables(pr) {
-		if ref.Database == "" {
-			tables = append(tables, ref.Table)
+	return tablesOfParse(pr)
+}
+
+func tablesOfParse(pr *nanopass.ParseResult) (tables []string) {
+	seen := make(map[string]bool)
+	add := func(name string) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			tables = append(tables, name)
+		}
+	}
+	localCTEs := make(map[string]bool)
+	if roots, err := nanopass.BuildScopes(pr, ""); err == nil && len(roots) > 0 {
+		for _, sc := range nanopass.FlattenScopes(roots) {
+			for _, def := range sc.CTEDefs {
+				if def.Name != "" {
+					localCTEs[def.Name] = true
+				}
+			}
+			for _, ts := range sc.Tables {
+				if ts.IsCTE || ts.IsSubquery || ts.IsFunction || ts.Database != "" {
+					continue
+				}
+				add(ts.Table)
+			}
+		}
+	} else {
+		for _, ref := range analysis.ExtractTables(pr) {
+			if ref.Database == "" {
+				add(ref.Table)
+			}
+		}
+	}
+	for _, ref := range analysis.InOperandTables(pr) {
+		if ref.Database == "" && !localCTEs[ref.Table] {
+			add(ref.Table)
 		}
 	}
 	return
@@ -167,18 +201,26 @@ type Basis struct {
 	Of   string
 	Over map[string]string
 	// tables are the other tables those statements name. A record written
-	// under one of these names later is read in the table's place.
+	// before name under one of these names later is read in the table's place.
 	tables []string
+	// after are names in tables that already existed as records after name
+	// when the basis was built, so unordered map checks do not treat them as
+	// newly shadowing records.
+	after []string
 }
 
 // Basis is what a result of record name, computed from this text, rests on.
 func (inst *Reads) Basis(name string) (b Basis) {
 	b = Basis{Of: inst.hashes[name], Over: make(map[string]string)}
+	nameIdx := slices.Index(inst.names, name)
 	var walk func(n string)
 	walk = func(n string) {
 		for _, t := range inst.tables[n] {
 			if !slices.Contains(inst.direct[n], t) && !slices.Contains(b.tables, t) {
 				b.tables = append(b.tables, t)
+				if tIdx := slices.Index(inst.names, t); tIdx > nameIdx && nameIdx >= 0 {
+					b.after = append(b.after, t)
+				}
 			}
 		}
 		for _, d := range inst.direct[n] {
@@ -188,7 +230,9 @@ func (inst *Reads) Basis(name string) (b Basis) {
 			}
 		}
 	}
-	walk(name)
+	if b.Of != "" {
+		walk(name)
+	}
 	return b
 }
 
@@ -197,7 +241,7 @@ func (inst *Reads) Basis(name string) (b Basis) {
 // reads. It hashes the records' statements and parses none, in time linear
 // in their text.
 func (inst Basis) Outdated(name string, statements map[string]string) (edited string, outdated bool) {
-	if statements[name] != inst.Of {
+	if inst.Of == "" || statements[name] != inst.Of {
 		return name, true
 	}
 	for _, over := range sortedKeys(inst.Over) {
@@ -206,7 +250,52 @@ func (inst Basis) Outdated(name string, statements map[string]string) (edited st
 		}
 	}
 	for _, t := range inst.tables {
-		if _, is := statements[t]; is && t != name {
+		if _, is := statements[t]; is && t != name && !slices.Contains(inst.after, t) {
+			return t, true
+		}
+	}
+	return "", false
+}
+
+// Statements is an ordered snapshot of a notebook's records' statement hashes,
+// for [Basis.OutdatedIn]: unlike [StatementHashes], it also detects record
+// reordering and records shadowing server tables only when they precede the
+// reader.
+type Statements struct {
+	Hashes map[string]string
+	pos    map[string]int
+}
+
+// StatementsOf snapshots nb's records' statement hashes and document order.
+func StatementsOf(nb *Notebook) (st Statements) {
+	st = Statements{Hashes: make(map[string]string), pos: make(map[string]int)}
+	idx := 0
+	for _, c := range nb.recordCells() {
+		if _, dup := st.Hashes[c.Name]; !dup {
+			st.Hashes[c.Name] = StatementHash(statementText(c.Body))
+			st.pos[c.Name] = idx
+			idx++
+		}
+	}
+	return st
+}
+
+// OutdatedIn is [Basis.Outdated] over an ordered [Statements] snapshot: it
+// detects moving a read record past its reader and only flags a shadowing
+// record when it appears before name.
+func (inst Basis) OutdatedIn(name string, st Statements) (edited string, outdated bool) {
+	posOfName, ok := st.pos[name]
+	if !ok || inst.Of == "" || st.Hashes[name] != inst.Of {
+		return name, true
+	}
+	for _, over := range sortedKeys(inst.Over) {
+		p, has := st.pos[over]
+		if !has || p >= posOfName || st.Hashes[over] != inst.Over[over] {
+			return over, true
+		}
+	}
+	for _, t := range inst.tables {
+		if p, has := st.pos[t]; has && p < posOfName {
 			return t, true
 		}
 	}
@@ -216,13 +305,7 @@ func (inst Basis) Outdated(name string, statements map[string]string) (edited st
 // StatementHashes are the hashes of the notebook's records' statements by
 // record name, what [Basis.Outdated] compares with.
 func StatementHashes(nb *Notebook) (hashes map[string]string) {
-	hashes = make(map[string]string)
-	for _, c := range nb.recordCells() {
-		if _, dup := hashes[c.Name]; !dup {
-			hashes[c.Name] = StatementHash(statementText(c.Body))
-		}
-	}
-	return
+	return StatementsOf(nb).Hashes
 }
 
 func sortedKeys(m map[string]string) (keys []string) {

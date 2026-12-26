@@ -125,4 +125,101 @@ mod tests {
             );
         }
     }
+
+    /// Regression test for `EndETable`'s sizing-pass bail-out: an outer
+    /// `ui.is_sizing_pass()` (initial `egui::Window` sizing pass or start of a
+    /// window resize drag) forces `egui_table` (`table.rs:901`) to shrink
+    /// every column to `used_width` and persist the shrunken widths. Skipping
+    /// epoch apply, `Table::show`, and width read-back during a sizing pass
+    /// keeps the epoch pending for the real frame and leaves existing widths
+    /// intact across later sizing passes.
+    #[test]
+    fn sizing_pass_guard_preserves_seeded_widths() {
+        use egui::{Pos2, Rect, UiBuilder, Vec2};
+
+        struct NullDelegate;
+        impl egui_table::TableDelegate for NullDelegate {
+            fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+            fn cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::CellInfo) {}
+        }
+
+        let ctx = egui::Context::default();
+        let salt = egui::Id::new("etable-sizing-pass-test");
+        let supplied = [100.0f32, 100.0, 100.0];
+        let seeded = [137.0f32, 42.0, 211.0];
+        let target_epoch = 1u32;
+        let mut applied_epoch: Option<u32> = None;
+
+        // Frame 1: initial sizing pass, Frame 2: real layout, Frame 3: resize
+        // sizing pass, Frame 4: real layout after resize.
+        for sizing in [true, false, true, false] {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                ..Default::default()
+            };
+            let mut read_back: Vec<f32> = Vec::new();
+            ctx.run_ui(raw, |ui| {
+                let mut builder = UiBuilder::new();
+                if sizing {
+                    builder = builder.sizing_pass();
+                }
+                ui.scope_builder(builder, |ui| {
+                    let bounds = Vec2::new(600.0, 400.0);
+                    if ui.is_sizing_pass() {
+                        ui.allocate_exact_size(bounds, egui::Sense::hover());
+                    } else {
+                        let layout = *ui.layout();
+                        ui.allocate_ui_with_layout(bounds, layout, |child_ui| {
+                            let state_id = table_state_id(child_ui, salt);
+                            if applied_epoch != Some(target_epoch) {
+                                let mut st = egui_table::TableState::load(child_ui, state_id)
+                                    .unwrap_or_default();
+                                for (idx, w) in seeded.iter().enumerate() {
+                                    st.col_widths.insert(column_width_key(idx), *w);
+                                }
+                                st.store(child_ui.ctx(), state_id);
+                                applied_epoch = Some(target_epoch);
+                            }
+
+                            let table = egui_table::Table::new().id_salt(salt).num_rows(4).columns(
+                                supplied
+                                    .iter()
+                                    .map(|w| egui_table::Column::new(*w))
+                                    .collect::<Vec<_>>(),
+                            );
+                            table.show(child_ui, &mut NullDelegate);
+
+                            let after = egui_table::TableState::load(child_ui, state_id);
+                            for (idx, initial) in supplied.iter().enumerate() {
+                                let w = after
+                                    .as_ref()
+                                    .and_then(|s| s.col_widths.get(&column_width_key(idx)).copied())
+                                    .unwrap_or(*initial);
+                                read_back.push(w);
+                            }
+                        });
+                    }
+                });
+            })
+            .textures_delta
+            .clear();
+
+            if sizing {
+                assert!(
+                    read_back.is_empty(),
+                    "sizing pass must not emit colwidth read-back"
+                );
+            } else {
+                assert_eq!(applied_epoch, Some(target_epoch));
+                assert_eq!(read_back.len(), seeded.len());
+                for (idx, want) in seeded.iter().enumerate() {
+                    assert!(
+                        (read_back[idx] - want).abs() < 0.001,
+                        "column {idx}: expected {want}, got {}",
+                        read_back[idx]
+                    );
+                }
+            }
+        }
+    }
 }

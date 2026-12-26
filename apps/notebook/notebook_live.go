@@ -14,7 +14,6 @@ package notebook
 // earlier reading on screen and names the record (§SD4).
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"io/fs"
@@ -91,26 +90,6 @@ type liveReading struct {
 	at      time.Time
 	took    time.Duration
 	records int
-	// shapes are the records as the run computed them, in document order.
-	shapes []RecordShape
-	// figures are the text's figures with the values the run computed.
-	figures []FigureValue
-	// sealed is the notebook sealed over the run's results, for a pane
-	// that keeps them (paneConfig.draft); sealErr is why it is not.
-	sealed  *mdnotebook.Collected
-	sealErr error
-}
-
-// keptRun is the last run that answered in a pane whose text is being
-// written (paneConfig.draft): its results, and the statements they are of.
-// A text whose records are those statements is drawn over them without the
-// server being asked again (pollDrawnOver).
-type keptRun struct {
-	run        uint64
-	statements string
-	sealed     *mdnotebook.Collected
-	at         time.Time
-	took       time.Duration
 }
 
 // liveShown is what the line says about the live reading on screen.
@@ -140,9 +119,6 @@ type paneConfig struct {
 	// catalog says a click goes through the host's catalog as the
 	// window's operations (run_live, show_stored); false acts directly.
 	catalog bool
-	// draft says the text is being written and stores nothing yet: the
-	// line says "not run" where it would say what is stored.
-	draft bool
 }
 
 // Pane is a notebook shown stored or live: the cell stack, a live run and
@@ -192,27 +168,9 @@ type Pane struct {
 	liveRun   uint64
 	live      *liveShown
 	liveCheck notebookview.Check
-	// liveShapes are the records of the live reading on screen, nil while
-	// the stored one is shown.
-	liveShapes []RecordShape
-	// liveSealed is the notebook sealed over the results of the live
-	// reading on screen, what collection would store of it, in a pane that
-	// keeps them: its exports write it. liveSealErr is why there is none.
-	liveSealed  *mdnotebook.Collected
-	liveSealErr error
-	// liveFigures are the figures of the text over the live reading on
-	// screen.
-	liveFigures []FigureValue
 	// statementsKey names the records of the text on hand
-	// (mdnotebook.StatementsKey). kept is the last run that answered, in a
-	// pane that keeps results; over is the lane a text with the same
-	// records is drawn over them on.
+	// (mdnotebook.StatementsKey).
 	statementsKey string
-	// overSeq is bumped when a drawing lands: the view owns what it was
-	// given, so the same text drawn again is drawn anew.
-	kept    *keptRun
-	over    bgjob.Keyed[*liveReading]
-	overSeq uint64
 
 	// problems is the board a run that did not answer is published on, as
 	// the condition of source problemSource (ADR-0413): the next run that
@@ -230,29 +188,6 @@ type Pane struct {
 	statements notebookview.StatementsE
 	recordings notebookview.RecordingsI
 	clicked    bool
-
-	// scrollCell is a cell the host asked to have at the top, kept while
-	// scrollWanted until the view draws the text on hand; scrolledAt is
-	// when the view was last told to scroll.
-	scrollCell   int
-	scrollWanted bool
-	scrolledAt   time.Time
-}
-
-// scrollRest is how long the scroll area takes at most to come to rest
-// after it was told where to go: the host animates a scroll, for up to
-// 0.3 s (egui's ScrollAnimation default), and it starts a frame after the
-// one that asked.
-const scrollRest = 400 * time.Millisecond
-
-// scrollToCell asks for cell i of the text on hand at the top of the cell
-// stack. It is done when the stack next draws that text, which may be some
-// frames off while a reading is prepared.
-func (inst *Pane) scrollToCell(i int) { inst.scrollCell, inst.scrollWanted = i, true }
-
-// scrolling says a scroll was asked for and has not come to rest.
-func (inst *Pane) scrolling() bool {
-	return inst.scrollWanted || time.Since(inst.scrolledAt) < scrollRest
 }
 
 func newPane(cfg paneConfig) (inst *Pane) {
@@ -265,13 +200,15 @@ func newPane(cfg paneConfig) (inst *Pane) {
 	if cfg.scopeKey == "" {
 		cfg.scopeKey = "notebook"
 	}
-	return &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), statements: notebookview.StatementsShown, log: zerolog.Nop(),
+	inst = &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), statements: notebookview.StatementsShown, log: zerolog.Nop(),
 		problems: problems.NewBoard(app.AppIdT(cfg.identity), 0, zerolog.Nop()), ownBoard: true, problemSource: sourceLive}
+	inst.stored.SetDispose(func(r *reading) {
+		if r != nil {
+			r.prepared.Release()
+		}
+	})
+	return inst
 }
-
-// liveBlobDir is the folder, beside the notebook, of the results a pane
-// keeps of a live run.
-const liveBlobDir = "results" + blobDirSuffix
 
 // sourceLive is the board source of a pane's runs.
 const sourceLive = "live"
@@ -393,21 +330,10 @@ func (inst *Pane) mount(ctx app.MountContextI) {
 func (inst *Pane) close() {
 	inst.job.Cancel()
 	inst.stored.Close()
-	inst.over.Close()
-	inst.kept = nil
 	inst.classified.Close()
 	if inst.view != nil {
 		inst.view.Close()
 		inst.view = nil
-	}
-	inst.givenKey = ""
-}
-
-// dropView lets go of what the view draws, for a pane left with no
-// notebook.
-func (inst *Pane) dropView() {
-	if inst.view != nil {
-		inst.view.Close()
 	}
 	inst.givenKey = ""
 }
@@ -430,6 +356,7 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 		inst.statementsKey, inst.runFailed = statements, nil
 		inst.problems.Clear(inst.problemSource)
 	}
+	inst.problems.Clear(inst.problemSource + ":stored")
 	if inst.job.Running() {
 		inst.job.Cancel()
 		inst.runDidNotAnswer(problemTextChanged)
@@ -441,61 +368,14 @@ func (inst *Pane) setDocument(nb *mdnotebook.Notebook, fsys fs.FS, textKey strin
 
 // letLiveGo takes the live reading off the screen.
 func (inst *Pane) letLiveGo() {
-	inst.shown, inst.live, inst.liveCheck, inst.liveShapes, inst.liveRun = readingStored, nil, notebookview.Check{}, nil, 0
-	inst.liveSealed, inst.liveSealErr, inst.liveFigures = nil, nil, nil
-}
-
-// drawnOver says the text on hand has the records of the last run that
-// answered, so it is drawn over that run's results: a change to the prose,
-// a figure or a presentation cell does not cost a run.
-func (inst *Pane) drawnOver() bool {
-	return inst.kept != nil && inst.nb != nil && inst.kept.statements == inst.statementsKey
-}
-
-// pollDrawnOver draws the text over the results of the last run when its
-// records are that run's and the stored reading is on screen; busy says the
-// drawing is under way. The reading it lands is that run's: its time is the
-// run's, and the server is not asked.
-func (inst *Pane) pollDrawnOver() (busy bool) {
-	if inst.shown != readingStored || !inst.drawnOver() || inst.job.Running() {
-		return false
-	}
-	nb, fsys, textKey, kept := inst.nb, inst.fsys, inst.textKey, inst.kept
-	key := textKey + "\x00over\x00" + itoa(kept.run) + "\x00" + itoa(inst.overSeq)
-	r, done, err, running := inst.over.DemandReporting(key, func(ctx context.Context, report bgjob.Reporter) (*liveReading, error) {
-		report(0, 0, "drawing the text over the last run's results")
-		records, dErr := kept.sealed.Decode()
-		if dErr != nil {
-			return nil, dErr
-		}
-		return readingOver(nb, fsys, records, textKey, kept.at, kept.took, true), nil
-	})
-	if running || !done {
-		return true
-	}
-	if err != nil || r == nil {
-		// The results cannot be read back: the text is as one never run.
-		inst.log.Warn().Err(err).Msg("notebook: the last run's results could not be drawn over")
-		inst.kept = nil
-		return false
-	}
-	inst.give(r.prepared, "live\x00"+key)
-	inst.overSeq++
-	inst.landLive(r, kept.run)
-	return true
+	inst.shown, inst.live, inst.liveCheck, inst.liveRun = readingStored, nil, notebookview.Check{}, 0
 }
 
 // readingOver is nb drawn over records, which it releases: the half of a
-// live reading that asks no server. keep seals the notebook over them too.
-func readingOver(nb *mdnotebook.Notebook, fsys fs.FS, records map[string]arrow.RecordBatch, textKey string, at time.Time, took time.Duration, keep bool) (r *liveReading) {
+// live reading that asks no server.
+func readingOver(nb *mdnotebook.Notebook, fsys fs.FS, records map[string]arrow.RecordBatch, textKey string, at time.Time, took time.Duration) (r *liveReading) {
 	p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Records: records})
-	r = &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: at, took: took, records: len(records),
-		shapes: nbdraft.ShapesOf(nb, records), figures: nbdraft.FiguresOf(nb, records)}
-	if keep {
-		// A draft has no results but these: kept as collection would
-		// store them, so the pane's exports can write them.
-		r.sealed, r.sealErr = mdnotebook.Seal(nb, records, liveBlobDir, nil)
-	}
+	r = &liveReading{prepared: p, check: p.Check(), textKey: textKey, at: at, took: took, records: len(records)}
 	for _, rec := range records {
 		rec.Release()
 	}
@@ -506,8 +386,7 @@ func readingOver(nb *mdnotebook.Notebook, fsys fs.FS, records map[string]arrow.R
 func (inst *Pane) landLive(r *liveReading, run uint64) {
 	inst.shown, inst.liveRun = readingLive, run
 	inst.live = &liveShown{at: r.at, took: r.took, records: r.records}
-	inst.liveCheck, inst.liveShapes, inst.liveFigures = r.check, r.shapes, r.figures
-	inst.liveSealed, inst.liveSealErr = r.sealed, r.sealErr
+	inst.liveCheck = r.check
 }
 
 // classification is what classifyRecords answered for a text.
@@ -630,7 +509,6 @@ func (inst *Pane) startRun() (err error) {
 		run, rewrite = serverSend(chclient.ConfigFromEnv(), inst.cfg.identity, inst.runId, inst.instanceKey, inst.cfg.maxBytes)
 	}
 	nb, fsys, textKey := inst.nb, inst.fsys, inst.textKey
-	keep := inst.cfg.draft
 	total := uint64(len(nbdraft.RecordNames(nb)))
 	// Every record is judged: the author mends the text from what the run
 	// reports, and one failure a run is a run a record.
@@ -652,7 +530,7 @@ func (inst *Pane) startRun() (err error) {
 			if cErr != nil {
 				return nil, cErr
 			}
-			r := readingOver(nb, fsys, records, textKey, time.Now(), time.Since(began), keep)
+			r := readingOver(nb, fsys, records, textKey, time.Now(), time.Since(began))
 			if ctx.Err() != nil {
 				r.prepared.Release()
 				return nil, ctx.Err()
@@ -713,9 +591,7 @@ func (inst *Pane) showStored() (err error) {
 	case inst.shown == readingStored:
 		return nil
 	}
-	// Asked for, so the last run's results are let go with the reading.
 	inst.letLiveGo()
-	inst.kept = nil
 	inst.storedSeq++
 	return nil
 }
@@ -731,10 +607,7 @@ func (inst *Pane) landRun() {
 		}
 		inst.give(res.prepared, "live\x00"+itoa(inst.runSeq))
 		inst.landLive(res, inst.runSeq)
-		inst.runFailed, inst.kept = nil, nil
-		if inst.cfg.draft && res.sealed != nil {
-			inst.kept = &keptRun{run: inst.runSeq, statements: inst.statementsKey, sealed: res.sealed, at: res.at, took: res.took}
-		}
+		inst.runFailed = nil
 		inst.problems.Clear(inst.problemSource)
 		return
 	}
@@ -777,23 +650,31 @@ func (inst *Pane) poll() (busy bool) {
 		return
 	}
 	busy = inst.pollClassification() || busy
-	busy = inst.pollDrawnOver() || busy
-	nb, fsys, unrun := inst.nb, inst.fsys, inst.cfg.draft
+	if inst.shown == readingLive {
+		return busy
+	}
+	nb, fsys := inst.nb, inst.fsys
 	key := inst.textKey + "\x00stored\x00" + itoa(inst.storedSeq)
 	r, done, err, preparing := inst.stored.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*reading, error) {
-		// A text that is being written stores nothing: what is drawn
-		// before a run is the text with its cells not run.
-		p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report, Unrun: unrun})
+		p := notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report})
 		return &reading{prepared: p, check: p.Check()}, nil
 	})
-	if preparing || !done || err != nil || r == nil {
-		return busy || preparing || !done
+	if preparing || !done {
+		return true
 	}
+	storedSource := inst.problemSource + ":stored"
+	if err != nil || r == nil {
+		if err != nil {
+			inst.problems.Set(storedSource, problems.Problem{Code: "stored_load_failed", Anchor: inst.problemAnchor, Cause: err,
+				Message: "The notebook's stored results could not be read."})
+		}
+		return busy
+	}
+	inst.problems.Clear(storedSource)
 	inst.storedCheck, inst.storedChecked = r.check, true
-	// A text about to be drawn over the last run's results is not shown
-	// as one never run in between.
-	if inst.shown == readingStored && inst.givenKey != key && (!inst.drawnOver() || inst.job.Running()) {
+	if inst.shown == readingStored && inst.givenKey != key {
 		inst.give(r.prepared, key)
+		r.prepared = nil
 	}
 	return
 }
@@ -819,15 +700,8 @@ type LiveState struct {
 // onScreen names the reading on screen: which, and the run that computed a
 // live one. It is what a host's catalog holds a command on the reading to:
 // a run that did not answer leaves the earlier reading there, so it leaves
-// this as it was; and a text drawn over the last run's results (drawnOver)
-// is that run's live reading from the write on, before the drawing landed.
+// this as it was.
 func (inst *Pane) onScreen() string {
-	switch {
-	case inst.shown == readingLive:
-		return readingLive.String() + "\x00" + itoa(inst.liveRun)
-	case inst.drawnOver():
-		return readingLive.String() + "\x00" + itoa(inst.kept.run)
-	}
 	return inst.shown.String() + "\x00" + itoa(inst.liveRun)
 }
 
@@ -881,9 +755,6 @@ func (inst *Pane) renderReading(ctx app.FrameContextI) {
 			Tooltip("The records were computed on the server when this was run. Nothing of it is stored.").Send()
 		c.Label("computed " + inst.live.at.Format("2006-01-02 15:04:05") + " · " + itoa(uint64(inst.live.records)) +
 			" records in " + inst.live.took.Round(time.Millisecond).String()).Send()
-	case inst.cfg.draft:
-		badge.New(inst.ids.PrepareStr("reading"), "not run").Tone(badge.ToneNeutral).
-			Tooltip("The records of this text have not been computed, so its cells show nothing. Run live computes them on the server; nothing is stored.").Send()
 	default:
 		badge.New(inst.ids.PrepareStr("reading"), "stored").Tone(badge.ToneNeutral).
 			Tooltip("What the notebook stores, computed when it was collected. No server is asked.").Send()
@@ -972,12 +843,6 @@ func (inst *Pane) renderBody() {
 	inst.view.Opts.Recordings = inst.recordings
 	// The view draws into the Ui it is given and scrolls by it; the scroll
 	// area is the host's to provide.
-	if shown := inst.view.Notebook(); inst.scrollWanted && shown != nil && inst.nb != nil && bytes.Equal(shown.Src, inst.nb.Src) {
-		// The cell is one of the text on hand: a reading of an earlier
-		// text, still on screen while this one is prepared, is not scrolled.
-		inst.view.ScrollToCell(inst.scrollCell)
-		inst.scrollWanted, inst.scrolledAt = false, time.Now()
-	}
 	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
 		inst.view.Render()
 	}

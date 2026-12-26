@@ -143,3 +143,50 @@ func TestSealComputedKeepsATimePerRecord(t *testing.T) {
 	b, _ := again.Record("b")
 	assert.True(t, b.At.IsZero())
 }
+
+func TestBasisOutdatedLaterShadowAndReorder(t *testing.T) {
+	// Record a reads server table t; record t is defined AFTER a.
+	text := rec("a", "SELECT * FROM t") + rec("t", "SELECT 1 AS x")
+	nb := readNotebook(t, text)
+	r := mdnotebook.ReadsOf(nb, nil)
+	// Unchanged notebook must not report a outdated in either Outdated or OutdatedIn.
+	edited, stale := r.Basis("a").Outdated("a", mdnotebook.StatementHashes(nb))
+	assert.False(t, stale, "edited=%q", edited)
+	edited, stale = r.Basis("a").OutdatedIn("a", mdnotebook.StatementsOf(nb))
+	assert.False(t, stale, "edited=%q", edited)
+
+	// Moving t BEFORE a now shadows server table t -> OutdatedIn detects it.
+	moved := readNotebook(t, rec("t", "SELECT 1 AS x")+rec("a", "SELECT * FROM t"))
+	edited, stale = r.Basis("a").OutdatedIn("a", mdnotebook.StatementsOf(moved))
+	assert.True(t, stale)
+	assert.Equal(t, "t", edited)
+
+	// Reordering reader before dependency is detected by OutdatedIn.
+	chain := rec("base", "SELECT 1 AS x") + rec("derived", "SELECT x FROM base")
+	rc := mdnotebook.ReadsOf(readNotebook(t, chain), nil)
+	swapped := readNotebook(t, rec("derived", "SELECT x FROM base")+rec("base", "SELECT 1 AS x"))
+	edited, stale = rc.Basis("derived").OutdatedIn("derived", mdnotebook.StatementsOf(swapped))
+	assert.True(t, stale)
+	assert.Equal(t, "base", edited)
+
+	// Unknown / empty basis is always outdated.
+	_, stale = rc.Basis("missing").Outdated("missing", mdnotebook.StatementHashes(swapped))
+	assert.True(t, stale)
+}
+
+func TestReadsIncludesInOperandAndExcludesLocalCTE(t *testing.T) {
+	text := rec("ids", "SELECT 1 AS id") +
+		rec("filtered", "SELECT * FROM src WHERE id IN ids") +
+		rec("local-cte", "WITH ids AS (SELECT 2 AS id) SELECT id FROM ids")
+	r := mdnotebook.ReadsOf(readNotebook(t, text), nil)
+	assert.Equal(t, []string{"ids"}, r.Direct("filtered"), "IN operand table links dependency")
+	assert.Empty(t, r.Direct("local_cte"), "local WITH CTE does not link earlier record of same name")
+	assert.Equal(t, [][]string{{"ids", "filtered"}, {"local_cte"}}, r.Groups())
+}
+
+func TestLoadNilFsysDoesNotPanic(t *testing.T) {
+	nb := readNotebook(t, "---\nnotebook: 1\nrecords:\n  a: {blob: x.blobs/00000000000000000000000000000000.arrow}\n---\n\n```sql\nSELECT 1\n```\n\n^a\n")
+	ld := mdnotebook.Load(nb, nil)
+	defer ld.Release()
+	assert.NotEmpty(t, ld.Problems)
+}

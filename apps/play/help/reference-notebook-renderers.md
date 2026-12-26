@@ -10,10 +10,11 @@ title: Notebook renderers
 # Notebook renderers
 
 A sealed notebook (ADR-0371) is a markdown report that holds its own data. A
-presentation cell in it is a `sql` fence with a renderer as its second word,
-and every renderer but `table` is one of play's result panes under its pane
-id. This page lists them with what each reads. How a pane behaves beyond its
-contract is in its section of the **Features** page.
+presentation cell in it is a `sql` fence with a renderer as its second word;
+every renderer except `table` and `kv` (built into the cell stack) and `marks`
+and `points` (from `notebookcells`) is one of play's result panes under its
+pane id. This page lists them with what each reads. How a pane behaves beyond
+its contract is in its section of the **Features** page.
 
 A cell only picks columns of a stored record and names them, so the names
 are how a record is fitted to a renderer:
@@ -34,10 +35,12 @@ records and nothing else.
 
 | Renderer | Reads | Also reads |
 | --- | --- | --- |
-| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max` |
+| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max`, `height` |
+| `kv` | any columns, one labelled block per row (up to 24 rows) | a gloss in an alias, including `gloss/url` links |
 | `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `tip` to add text to each point's hover; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log`, `step`, `x_title` and `y_title` |
 | `series` | the first time column as the axis and every numeric column as a lane, whatever they are called | members `scores` and `spans` |
 | `timeline` | `_tl_time` | `_tl_time_end`, `_tl_lane`, `_tl_label`; member `bands` |
+| `marks` | `_tl_time` on one time axis, with numbered flags and a legend (up to 64 rows) | `_tl_time_end` for intervals, `_tl_label` to group rows by number and hue |
 | `dist` | `series`, `n`, `ps` and `qs`, one row per distribution | |
 | `graphview` | member `edges` with `source` and `target` | members `vertices` and `graph_opts` |
 | `network` | member `edges` with `source` and `target` | member `vertices` |
@@ -46,6 +49,7 @@ records and nothing else.
 | `icicle` | a `stack` array and a `value`; or `id`, `parent` and `value`, one row per node | |
 | `treemap` | as `icicle` | `color`, a number or a category |
 | `world` | a text column of ISO country codes or country names | a numeric column to fill by |
+| `points` | `lat` and `lon` in decimal degrees over country outlines (up to 512 points) | `label` to name each place |
 | `kanban` | `lane` and `title` | `subtitle`, `dot_<label>` tallies; member `lanes` |
 | `bowtie` | `top_event`, `side` and `path`, one row per barrier of a path | `step`, `barrier`, `status`, `evidence` |
 | `riskmatrix` | `id`, `p_lo`, `p_hi`, `impact_lo` and `impact_hi` | `name`, the four `inherent_*` columns |
@@ -149,9 +153,17 @@ SELECT * FROM edges
   WITH cell_opts AS (SELECT 'wind,blind' AS heat, 0 AS heat_min, 100 AS heat_max)
   SELECT model, wind, blind FROM by_model
   ```
-- **The wheel scrolls the page.** Over a `chart`, `series` or `dist` plot
-  the mouse wheel scrolls the notebook; Ctrl+wheel or a pinch zooms the
-  plot, and a drag still pans it.
+- **A cell can set its height.** Any presentation cell may add a
+  `cell_opts` member with a positive `height` in pixels to raise or lower
+  its box ceiling from the default:
+
+  ```sql chart
+  WITH cell_opts AS (SELECT 240 AS height)
+  SELECT t AS x, region AS series, p99 FROM readings
+  ```
+- **The wheel scrolls the page.** Over a `chart`, `series`, `dist` or
+  `graphview` plot the mouse wheel scrolls the notebook; Ctrl+wheel or a
+  pinch zooms the plot, and a drag still pans it.
 - **The time column must be a `DateTime64` or a `Date` in the record.**
   ClickHouse writes a plain `DateTime` to Arrow as an unsigned integer, and a
   pane then sees a number.

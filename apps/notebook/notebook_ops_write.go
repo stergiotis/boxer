@@ -175,6 +175,13 @@ func (inst *App) insertText(in InsertCellArgs) (text string, err error) {
 	if err != nil {
 		return
 	}
+	return inst.insertSpec(in, spec)
+}
+
+func (inst *App) insertSpec(in InsertCellArgs, spec mdnotebook.CellSpec) (text string, err error) {
+	if err = inst.cells.nameTaken(spec, -1); err != nil {
+		return "", app.RefuseOperation(err.Error())
+	}
 	at := len(inst.nb.Cells)
 	if in.Before != nil {
 		if at, err = inst.cellNamed(*in.Before, in.BeforeWas); err != nil {
@@ -192,6 +199,9 @@ func (inst *App) replaceText(in ReplaceCellArgs) (text string, err error) {
 	at, err := inst.cellNamed(in.Cell, in.Was)
 	if err != nil {
 		return
+	}
+	if err = inst.cells.nameTaken(spec, at); err != nil {
+		return "", app.RefuseOperation(err.Error())
 	}
 	return textOr(mdnotebook.ReplaceCell(inst.nb, at, spec))
 }
@@ -226,7 +236,7 @@ func (inst *App) writable() (err error) {
 // write commits text as w's and answers with what a writer reads next.
 func (inst *App) write(call app.OperationCall, text string, note string) (out nbdraft.Written, err error) {
 	w := writerOf(call)
-	w.accepted = inst.cells.accepted(call)
+	w.accepted = inst.acceptedCall(call)
 	changed, err := inst.setText(w, []byte(text), note)
 	if err != nil {
 		return out, refusalOf(err)
@@ -258,6 +268,13 @@ type agentCalls struct {
 	polls, busyAt uint64
 	held          map[string]heldWrite
 	scrolls       map[string]heldScroll
+	runs          map[string]uint64
+	collects      map[string]heldCollect
+}
+
+type heldCollect struct {
+	seq uint64
+	at  uint64
 }
 
 // heldWrite is a write's answer until it settles, and the frame it was made
@@ -288,12 +305,33 @@ func (inst *agentCalls) hold(call app.OperationCall, out nbdraft.Written) {
 	inst.held[heldKey(call)] = heldWrite{out: out, at: inst.polls}
 }
 
+func (inst *agentCalls) holdRun(call app.OperationCall, seq uint64) {
+	if inst.runs == nil {
+		inst.runs = make(map[string]uint64)
+	}
+	if len(inst.runs) >= maxHeldCalls {
+		clear(inst.runs)
+	}
+	inst.runs[heldKey(call)] = seq
+}
+
+func (inst *agentCalls) holdCollect(call app.OperationCall, seq uint64) {
+	if inst.collects == nil {
+		inst.collects = make(map[string]heldCollect)
+	}
+	if len(inst.collects) >= maxHeldCalls {
+		clear(inst.collects)
+	}
+	inst.collects[heldKey(call)] = heldCollect{seq: seq, at: inst.polls}
+}
+
 // settleWrite says a write is drawn. Queries read a view the host takes
 // before a frame's body: a write that answered in its own frame would have
 // its caller's next read answered as for the text before it.
 func (inst *App) settleWrite(call app.OperationCall) (out nbdraft.Written, settled bool, err error) {
 	h, ok := inst.agents.held[heldKey(call)]
 	if ok && inst.agents.polls <= h.at+1 {
+		c.RequestRepaint()
 		return
 	}
 	if !ok {

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/xml"
 	"html"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"strconv"
@@ -215,7 +217,7 @@ func Render(in Input) (doc []byte, err error) {
 	if in.Theme == (Theme{}) {
 		in.Theme = DarkTheme()
 	}
-	if !(in.WidthPt > 0) {
+	if !(in.WidthPt > 0) || math.IsInf(float64(in.WidthPt), 0) {
 		in.WidthPt = DefaultWidthPt
 	}
 	if err = uniqueIds(in.Cells); err != nil {
@@ -352,18 +354,27 @@ func kvHTML(b *strings.Builder, kv *KV) {
 		b.WriteString("<p class=\"nb-note nb-plain\">no rows</p>\n")
 		return
 	}
+	drawn := 0
 	for _, row := range kv.Rows {
+		if len(row) == 0 {
+			continue
+		}
+		drawn++
 		b.WriteString("<dl class=\"nb-kv\">\n")
 		for _, f := range row {
 			b.WriteString("<div class=\"nb-kv-item\"><dt>" + html.EscapeString(f.Label) + "</dt><dd>")
 			if f.URL != "" && linkKept(f.URL) {
-				b.WriteString("<a href=\"" + html.EscapeString(f.URL) + "\">" + html.EscapeString(f.Value) + "</a>")
+				b.WriteString("<a href=\"" + html.EscapeString(f.URL) + "\" rel=\"noopener noreferrer\">" + html.EscapeString(f.Value) + "</a>")
 			} else {
 				b.WriteString(html.EscapeString(f.Value))
 			}
 			b.WriteString("</dd></div>\n")
 		}
 		b.WriteString("</dl>\n")
+	}
+	if drawn == 0 {
+		b.WriteString("<p class=\"nb-note nb-plain\">no rows</p>\n")
+		return
 	}
 	if shown := int64(len(kv.Rows)); kv.Total > shown {
 		b.WriteString("<p class=\"nb-note nb-plain\">The first " + strconv.FormatInt(shown, 10) + " of " +
@@ -436,8 +447,6 @@ func dataURL(files fs.FS, p string, mediaType string) (url string, ok bool) {
 
 var (
 	xmlDeclRe = regexp.MustCompile(`^\s*<\?xml[^>]*\?>\s*`)
-	svgHrefRe = regexp.MustCompile(`(<a\s[^>]*?href=")([^"]*)(")`)
-	svgIdRe   = regexp.MustCompile(`\sid="([^"]*)"`)
 	svgRootRe = regexp.MustCompile(`<svg\b[^>]*?\swidth="([0-9.]+)"`)
 )
 
@@ -455,17 +464,113 @@ func pictureWidth(svg []byte) (w float64, ok bool) {
 	return w, err == nil
 }
 
+// isBlockedSVGElement names SVG elements that must never survive into a
+// standalone HTML page.
+func isBlockedSVGElement(local string) bool {
+	switch strings.ToLower(local) {
+	case "script", "foreignobject", "style":
+		return true
+	}
+	return false
+}
+
 // inlineSVG is an SVG document as an element of the page: without its XML
-// declaration, and with every link outside [LinkSchemes] pointed nowhere.
+// declaration, without script/style/foreignObject elements, and with every
+// link outside [LinkSchemes] pointed nowhere.
 func inlineSVG(svg []byte) []byte {
 	svg = xmlDeclRe.ReplaceAll(svg, nil)
-	return svgHrefRe.ReplaceAllFunc(svg, func(m []byte) []byte {
-		sub := svgHrefRe.FindSubmatch(m)
-		if linkKept(html.UnescapeString(string(sub[2]))) {
-			return m
+	dec := xml.NewDecoder(bytes.NewReader(svg))
+	dec.Strict = false
+	var out bytes.Buffer
+	out.Grow(len(svg))
+	lastCopied := int64(0)
+	skipDepth := 0
+	for {
+		prevOff := dec.InputOffset()
+		tok, err := dec.RawToken()
+		curOff := dec.InputOffset()
+		if err != nil {
+			if skipDepth == 0 && lastCopied < int64(len(svg)) {
+				out.Write(svg[lastCopied:])
+			}
+			return out.Bytes()
 		}
-		return append(append(append([]byte{}, sub[1]...), '#'), sub[3]...)
-	})
+		if skipDepth > 0 {
+			switch tok.(type) {
+			case xml.StartElement:
+				skipDepth++
+			case xml.EndElement:
+				skipDepth--
+				if skipDepth == 0 {
+					lastCopied = curOff
+				}
+			}
+			continue
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if isBlockedSVGElement(se.Name.Local) {
+			tagStart := bytes.IndexByte(svg[prevOff:curOff], '<')
+			if tagStart >= 0 {
+				out.Write(svg[lastCopied : prevOff+int64(tagStart)])
+			} else {
+				out.Write(svg[lastCopied:prevOff])
+			}
+			skipDepth = 1
+			lastCopied = curOff
+			continue
+		}
+		if strings.EqualFold(se.Name.Local, "a") {
+			unsafe := false
+			for _, a := range se.Attr {
+				if strings.EqualFold(a.Name.Local, "href") && !linkKept(a.Value) {
+					unsafe = true
+					break
+				}
+			}
+			if unsafe {
+				tagStart := bytes.IndexByte(svg[prevOff:curOff], '<')
+				if tagStart >= 0 {
+					out.Write(svg[lastCopied : prevOff+int64(tagStart)])
+				} else {
+					out.Write(svg[lastCopied:prevOff])
+				}
+				writeSafeAnchorStart(&out, se, bytes.HasSuffix(bytes.TrimSpace(svg[prevOff:curOff]), []byte("/>")))
+				lastCopied = curOff
+			}
+		}
+	}
+}
+
+func writeSafeAnchorStart(b *bytes.Buffer, se xml.StartElement, selfClosing bool) {
+	b.WriteByte('<')
+	if se.Name.Space != "" {
+		b.WriteString(se.Name.Space)
+		b.WriteByte(':')
+	}
+	b.WriteString(se.Name.Local)
+	for _, a := range se.Attr {
+		b.WriteByte(' ')
+		if a.Name.Space != "" {
+			b.WriteString(a.Name.Space)
+			b.WriteByte(':')
+		}
+		b.WriteString(a.Name.Local)
+		val := a.Value
+		if strings.EqualFold(a.Name.Local, "href") && !linkKept(val) {
+			val = "#"
+		}
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(val))
+		b.WriteByte('"')
+	}
+	if selfClosing {
+		b.WriteString("/>")
+	} else {
+		b.WriteByte('>')
+	}
 }
 
 // linkKept says whether a link's target is under [LinkSchemes].
@@ -489,13 +594,31 @@ func linkKept(target string) bool {
 func uniqueIds(cells []Cell) error {
 	seen := make(map[string]int)
 	for i := range cells {
-		for _, m := range svgIdRe.FindAllSubmatch(cells[i].Picture, -1) {
-			id := string(m[1])
-			if first, dup := seen[id]; dup {
-				return eb.Build().Str("id", id).Int("cell", i).Int("first", first).
-					Errorf("nbhtml: two pictures define one id; each is written under a prefix of its own")
+		if len(cells[i].Picture) == 0 {
+			continue
+		}
+		dec := xml.NewDecoder(bytes.NewReader(cells[i].Picture))
+		dec.Strict = false
+		for {
+			tok, err := dec.RawToken()
+			if err != nil {
+				break
 			}
-			seen[id] = i
+			se, ok := tok.(xml.StartElement)
+			if !ok {
+				continue
+			}
+			for _, a := range se.Attr {
+				if !strings.EqualFold(a.Name.Local, "id") {
+					continue
+				}
+				id := a.Value
+				if first, dup := seen[id]; dup {
+					return eb.Build().Str("id", id).Int("cell", i).Int("first", first).
+						Errorf("nbhtml: two pictures define one id; each is written under a prefix of its own")
+				}
+				seen[id] = i
+			}
 		}
 	}
 	return nil

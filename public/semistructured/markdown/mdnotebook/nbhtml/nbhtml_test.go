@@ -211,7 +211,32 @@ func TestRenderKV(t *testing.T) {
 	page := string(got)
 	require.Contains(t, page, `<dl class="nb-kv">`)
 	require.Contains(t, page, `<dt>setups</dt><dd>27</dd>`)
-	require.Contains(t, page, `<a href="https://example.org/docs">docs</a>`)
+	require.Contains(t, page, `<a href="https://example.org/docs" rel="noopener noreferrer">docs</a>`)
 	require.Contains(t, page, `<dt>unsafe</dt><dd>click</dd>`)
 	require.NotContains(t, page, "javascript:")
+}
+
+func TestRenderSVGSanitizationAndTextIds(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("---\nnotebook: 1\n---\n\n```sql chart\nSELECT 1\n```\n\n```sql chart\nSELECT 2\n```\n"))
+	require.NoError(t, err)
+	cells := make([]Cell, len(nb.Cells))
+	idx := 0
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind != mdnotebook.CellKindPresentation {
+			continue
+		}
+		if idx == 0 {
+			cells[i] = Cell{Picture: []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"><script>alert(1)</script><style>body{display:none}</style><a HREF='javascript:alert(2)'><text>literal id="same"</text></a></svg>`)}
+		} else {
+			cells[i] = Cell{Picture: []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"><text>literal id="same"</text></svg>`)}
+		}
+		idx++
+	}
+	got, err := Render(Input{Notebook: nb, Cells: cells})
+	require.NoError(t, err, "literal id=\"same\" inside <text> must not fail uniqueIds")
+	page := string(got)
+	require.NotContains(t, page, "<script")
+	require.NotContains(t, page, "display:none")
+	require.NotContains(t, page, "javascript:")
+	require.Contains(t, page, `HREF="#"`)
 }

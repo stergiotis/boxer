@@ -72,6 +72,7 @@ func parseSnapshotRef(s string) (ref snapshotRef, err error) {
 // guard, by way of a Locked view.
 type storeConn struct {
 	guard    ladingview.Guard
+	closed   bool
 	exec     recordstore.ExecutorI
 	stores   lading.Stores
 	policies *ladingpolicy.PolicyStore
@@ -107,6 +108,10 @@ func connectLading(ctx context.Context) (sc *storeConn, err error) {
 func (inst *storeConn) close() {
 	inst.guard.Lock()
 	defer inst.guard.Unlock()
+	if inst.closed {
+		return
+	}
+	inst.closed = true
 	if inst.stores.Meta != nil {
 		inst.stores.Meta.Close()
 	}

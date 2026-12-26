@@ -18,7 +18,7 @@ import (
 func recordStatementsEvery(nb *Notebook) (sts []recordStatement) {
 	seen := make(map[string]struct{})
 	for _, c := range nb.recordCells() {
-		st := recordStatement{name: c.Name, withEnd: -1}
+		st := recordStatement{name: c.Name, onlyKey: c.Name, withEnd: -1}
 		_, dup := seen[c.Name]
 		switch {
 		case !reIdent.MatchString(c.Name):
@@ -33,7 +33,7 @@ func recordStatementsEvery(nb *Notebook) (sts []recordStatement) {
 			if st, sErr = readRecordStatement(c); sErr != nil {
 				st.bad = sErr
 			}
-			st.name = c.Name
+			st.name, st.onlyKey = c.Name, c.Name
 		}
 		sts = append(sts, st)
 	}
@@ -70,7 +70,27 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		}
 	}
 	unsendable := func(j int) bool { return sts[j].bad != nil }
-	asked := func(i int) bool { return len(opts.Only) == 0 || slices.Contains(opts.Only, sts[i].name) }
+	asked := func(i int) bool {
+		return len(opts.Only) == 0 || slices.Contains(opts.Only, sts[i].name) || (sts[i].onlyKey != "" && slices.Contains(opts.Only, sts[i].onlyKey))
+	}
+	// Precompute named bad records so downstream records that read them are not
+	// sent in Round 1 (where omitting the bad record from WITH could silently
+	// resolve against a physical server table of the same name).
+	badByName := make(map[string]int)
+	for i := range sts {
+		if sts[i].bad != nil {
+			if !sts[i].nameless {
+				badByName[sts[i].name] = i
+			}
+			continue
+		}
+		if via, reads := readsFailed(sts[i], badByName); reads {
+			failed[i] = eb.Build().Str("reads", via).Errorf("not computed: it reads the record %s, which failed", via) //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the record; the record it names is the one to mend"
+			if !sts[i].nameless {
+				badByName[sts[i].name] = i
+			}
+		}
+	}
 	for i := range sts {
 		if !asked(i) {
 			continue
@@ -79,7 +99,17 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 			failed[i] = sts[i].bad
 			continue
 		}
-		slots <- struct{}{}
+		if failed[i] != nil {
+			// Already blocked by an earlier bad record it reads.
+			continue
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			release()
+			return nil, ctx.Err()
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -101,7 +131,17 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 	}
 
 	var errs RecordErrors
+	// out records every failed record before i (including bad ones) for readsFailed.
+	// serverOut tracks only records that were sent in Round 1 and failed, so an
+	// earlier bad record (already excluded in Round 1) does not trigger a
+	// redundant Round 2 re-send of identical SQL.
 	out := make(map[string]int, len(sts))
+	serverOut := 0
+	for i := range sts {
+		if sts[i].bad != nil && !sts[i].nameless && !asked(i) {
+			out[sts[i].name] = i
+		}
+	}
 	isOut := func(j int) bool { _, is := out[sts[j].name]; return is || sts[j].bad != nil }
 	// beside says record j is not asked for and i does not read it: it is
 	// left out when i is sent again, since nobody has said whether the
@@ -110,6 +150,9 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		return func(j int) bool { return isOut(j) || (!asked(j) && !over[sts[j].name]) }
 	}
 	for i := range sts {
+		if !asked(i) {
+			continue
+		}
 		if failed[i] == nil {
 			continue
 		}
@@ -121,7 +164,7 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 			more = !asked(j) && sts[j].bad == nil && !over[sts[j].name]
 		}
 		switch via, reads := readsFailed(sts[i], out); {
-		case sts[i].bad != nil || (len(out) == 0 && !more):
+		case sts[i].bad != nil || (serverOut == 0 && !more && !reads):
 			// Its own: refused before it was sent, or sent over records
 			// that all answered.
 		case reads:
@@ -130,6 +173,9 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		default:
 			rec, oErr := send(ctx, composeWithout(sts, i, alone))
 			if ctx.Err() != nil {
+				if rec != nil {
+					rec.Release()
+				}
 				release()
 				return nil, ctx.Err()
 			}
@@ -141,6 +187,9 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		}
 		if !sts[i].nameless {
 			out[sts[i].name] = i
+		}
+		if sts[i].bad == nil {
+			serverOut++
 		}
 		errs = append(errs, rErr)
 	}

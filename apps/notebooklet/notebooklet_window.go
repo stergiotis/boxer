@@ -73,6 +73,46 @@ type window struct {
 	// parsed for it, at its first opening.
 	defOpen bool
 	defDoc  *markdown.Doc
+
+	// runTarget and runSynced bind each async run_live call to the run seq it
+	// started and hold settle by one frame so the ops snapshot refreshes.
+	runTarget map[string]uint64
+	runSynced map[string]bool
+}
+
+func (inst *window) trackRun(call app.OperationCall, seq uint64) {
+	key := callKey(call)
+	if inst.runTarget == nil {
+		inst.runTarget = map[string]uint64{}
+		inst.runSynced = map[string]bool{}
+	}
+	inst.runTarget[key] = seq
+	delete(inst.runSynced, key)
+}
+
+func (inst *window) runTargetFor(call app.OperationCall, fallback uint64) uint64 {
+	if seq, ok := inst.runTarget[callKey(call)]; ok {
+		return seq
+	}
+	return fallback
+}
+
+func (inst *window) runSyncReady(call app.OperationCall) bool {
+	key := callKey(call)
+	if inst.runSynced == nil {
+		inst.runSynced = map[string]bool{}
+	}
+	if !inst.runSynced[key] {
+		inst.runSynced[key] = true
+		return false
+	}
+	return true
+}
+
+func (inst *window) clearRunTrack(call app.OperationCall) {
+	key := callKey(call)
+	delete(inst.runTarget, key)
+	delete(inst.runSynced, key)
 }
 
 var _ app.AppI = (*window)(nil)
@@ -166,6 +206,9 @@ func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 	inst.mu.Lock()
 	note, noteAt, busy := inst.note, inst.noteAt, inst.busy
 	inst.mu.Unlock()
+	if busy {
+		c.RequestRepaint()
+	}
 	// The header every minted window carries (ADR-0415 §SD6). Without a bus
 	// there is no window host to ask, so no hand-over is offered.
 	head := docheader.Input{Ids: inst.ids, ScopeKey: "minted", Provenance: inst.provenance(),
@@ -182,7 +225,11 @@ func (inst *window) Frame(ctx app.FrameContextI) (err error) {
 			inst.defOpen = !inst.defOpen
 		}
 		if hr.Open {
-			if _, gErr := appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{}); gErr != nil {
+			var gErr error
+			if ctx != nil {
+				_, gErr = appops.Gesture[appops.None, appops.None](ctx, opOpenInNotebook, appops.None{})
+			}
+			if ctx == nil || gErr != nil {
 				if oErr := inst.openInNotebook(); oErr != nil {
 					inst.fail(sourceHandOver, problems.Problem{Code: codeHandOverFailed, Cause: oErr, Message: "The notebook window was not opened."})
 				}

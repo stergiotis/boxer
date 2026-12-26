@@ -203,6 +203,23 @@ func TestResolveAndLocate(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoDocument)
 }
 
+func TestLocateSkipsNonDocumentShadowFile(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	// Book "a" sorts before "b" and holds a prose page ("page") with the same
+	// filename as the real document in book "b".
+	require.NoError(t, r.RegisterBook(app.KindNotebooklet, "a", fstest.MapFS{
+		"report.md": file("page prose notes"),
+	}, testTopics))
+	require.NoError(t, r.RegisterBook(app.KindNotebooklet, "b", fstest.MapFS{
+		"sub/report.md": file("doc real report"),
+	}, testTopics))
+
+	doc, err := r.Locate(app.KindNotebooklet, "report")
+	require.NoError(t, err)
+	assert.Equal(t, "b", doc.Book, "prose page in book a must not shadow real document in book b")
+	assert.Equal(t, "sub/report.md", doc.Path)
+}
+
 func TestAStoreRecordsWhatItMinted(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	require.NoError(t, r.Record("example.test/applet/saved", app.KindApplet, "saved"))

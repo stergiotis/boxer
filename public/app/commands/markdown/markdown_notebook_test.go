@@ -141,3 +141,17 @@ func TestNotebookBufferAsSent(t *testing.T) {
 	assert.Contains(t, out, `FROM "spans" GROUP BY "source", "target"`)
 	assert.Zero(t, probes, "a statement with no handle costs no question to the server")
 }
+
+func TestSharingNotebooksIgnoresOtherStems(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "nb.md")
+	// nb.v2.md has stem "nb.v2" (owns nb.v2.blobs, NOT nb.blobs).
+	v2 := "---\nnotebook: 1\nrecords:\n  a: {blob: nb.blobs/00000000000000000000000000000000.arrow}\n---\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nb.v2.md"), []byte(v2), 0o644))
+	// nb.txt has exact stem "nb" and a single extension -> shares nb.blobs.
+	same := "---\nnotebook: 1\nrecords:\n  b: {blob: nb.blobs/11111111111111111111111111111111.arrow}\n---\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "nb.txt"), []byte(same), 0o644))
+	got := sharingNotebooks(dir, file, "nb.blobs")
+	require.Len(t, got, 1)
+	assert.Equal(t, "b", got[0].Name)
+}

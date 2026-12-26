@@ -654,23 +654,39 @@ func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 			inst.optsLog, inst.optsLogSet = false, true
 		default:
 			inst.optsNotes = append(inst.optsNotes,
-				fmt.Sprintf("`chart_opts.log` %q is neither true nor false", name))
+				fmt.Sprintf("`chart_opts.log` %q is not true, false, x, y, xy or none", name))
 		}
 	}
-	readNum := func(col int, dst *float64, set *bool) {
+	readNum := func(col int, name string, dst *float64, set *bool) {
 		if col < 0 {
+			return
+		}
+		if rec.Column(col).IsNull(0) {
 			return
 		}
 		if v, ok := numericCellValue(rec.Column(col), 0); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
 			*dst, *set = v, true
+		} else {
+			inst.optsNotes = append(inst.optsNotes,
+				fmt.Sprintf("`chart_opts.%s` is not a finite number", name))
 		}
 	}
-	readNum(oc.xMinCol, &inst.optsXMin, &inst.optsXMinSet)
-	readNum(oc.xMaxCol, &inst.optsXMax, &inst.optsXMaxSet)
-	readNum(oc.yMinCol, &inst.optsYMin, &inst.optsYMinSet)
-	readNum(oc.yMaxCol, &inst.optsYMax, &inst.optsYMaxSet)
-	readNum(oc.zMinCol, &inst.optsZMin, &inst.optsZMinSet)
-	readNum(oc.zMaxCol, &inst.optsZMax, &inst.optsZMaxSet)
+	readNum(oc.xMinCol, "x_min", &inst.optsXMin, &inst.optsXMinSet)
+	readNum(oc.xMaxCol, "x_max", &inst.optsXMax, &inst.optsXMaxSet)
+	readNum(oc.yMinCol, "y_min", &inst.optsYMin, &inst.optsYMinSet)
+	readNum(oc.yMaxCol, "y_max", &inst.optsYMax, &inst.optsYMaxSet)
+	readNum(oc.zMinCol, "z_min", &inst.optsZMin, &inst.optsZMinSet)
+	readNum(oc.zMaxCol, "z_max", &inst.optsZMax, &inst.optsZMaxSet)
+	checkBounds := func(axis string, lo float64, loSet *bool, hi float64, hiSet *bool) {
+		if *loSet && *hiSet && !(hi > lo) {
+			inst.optsNotes = append(inst.optsNotes,
+				fmt.Sprintf("`chart_opts.%s_max` is not above `%s_min`", axis, axis))
+			*loSet, *hiSet = false, false
+		}
+	}
+	checkBounds("x", inst.optsXMin, &inst.optsXMinSet, inst.optsXMax, &inst.optsXMaxSet)
+	checkBounds("y", inst.optsYMin, &inst.optsYMinSet, inst.optsYMax, &inst.optsYMaxSet)
+	checkBounds("z", inst.optsZMin, &inst.optsZMinSet, inst.optsZMax, &inst.optsZMaxSet)
 	if oc.legendCol >= 0 {
 		name := chartKeyLabel(rec, oc.legendCol, 0)
 		switch strings.ToLower(strings.TrimSpace(name)) {
@@ -1377,7 +1393,14 @@ func chartIntTicks(lo float64, hi float64) (vals []float64, labels []string) {
 	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) || hi < lo {
 		return nil, nil
 	}
+	const maxExactInt = float64(1 << 53)
+	if math.Abs(lo) >= maxExactInt || math.Abs(hi) >= maxExactInt {
+		return nil, nil
+	}
 	span := hi - lo
+	if math.IsInf(span, 0) {
+		return nil, nil
+	}
 	step := 1.0
 	if span > 10 {
 		raw := span / 8.0
@@ -1400,9 +1423,15 @@ func chartIntTicks(lo float64, hi float64) (vals []float64, labels []string) {
 	start := math.Ceil(lo/step) * step
 	end := math.Floor(hi/step) * step
 	for v := start; v <= end+step*1e-6; v += step {
+		if len(vals) >= 64 {
+			break
+		}
 		iv := math.Round(v)
 		vals = append(vals, iv)
 		labels = append(labels, humanize.Comma(int64(iv)))
+		if v+step == v {
+			break
+		}
 	}
 	return vals, labels
 }

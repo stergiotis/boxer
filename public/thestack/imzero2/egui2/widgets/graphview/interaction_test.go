@@ -298,3 +298,14 @@ func TestEventKindClasses(t *testing.T) {
 	require.Equal(t, "BackgroundSecondaryClick", EventKindBackgroundSecondaryClick.String())
 	require.Equal(t, "EdgeHoverEnter", EventKindEdgeHoverEnter.String())
 }
+
+func TestWheelScrollsPaneIgnoresScrollPanButAllowsZoom(t *testing.T) {
+	v := New(c.NewWidgetIdStack(), "wheel", Options{WheelScrollsPane: true})
+	v.reconcileAndPlace([]NodeSpec{{Id: 1}}, nil, 400, 300, ForceParams{}, HierParams{}, RadialParams{})
+	before := v.cam
+	v.applyInput(400, 300, 200, 150, true, true, 0, c.CanvasWheelValue{ScrollX: 25, ScrollY: -40}, c.ModifiersValue{})
+	require.Equal(t, before.PanX, v.cam.PanX, "plain scroll pan must be ignored when WheelScrollsPane is set")
+	require.Equal(t, before.PanY, v.cam.PanY)
+	v.applyInput(400, 300, 200, 150, true, true, 0, c.CanvasWheelValue{Zoom: 1.5, HoverX: 200, HoverY: 150}, c.ModifiersValue{})
+	require.Greater(t, v.cam.Zoom, before.Zoom, "zoom must still work under WheelScrollsPane")
+}

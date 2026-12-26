@@ -700,7 +700,10 @@ func (v *View) renderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float3
 				Background(v.style.Background).
 				Sense(true, true, true)
 			if !v.Opts.NoZoomAndPan {
-				cv = cv.CaptureZoom().CaptureScroll()
+				cv = cv.CaptureZoom()
+				if !v.Opts.WheelScrollsPane {
+					cv = cv.CaptureScroll()
+				}
 			}
 			cv.Send()
 		}
@@ -1113,7 +1116,7 @@ func (v *View) applyInput(w, h, px, py float32, posOk, inside bool,
 			v.cam.ZoomAround(z, ax, ay)
 			v.fitPending = false
 		}
-		if wheel.ScrollX != 0 || wheel.ScrollY != 0 {
+		if !o.WheelScrollsPane && (wheel.ScrollX != 0 || wheel.ScrollY != 0) {
 			v.cam.PanX += wheel.ScrollX
 			v.cam.PanY += wheel.ScrollY
 			v.fitPending = false

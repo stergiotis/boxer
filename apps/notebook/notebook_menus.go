@@ -181,7 +181,9 @@ func (inst *App) renderEditMenu() {
 	} else {
 		for range c.MenuButton(c.Atoms().Text("Add a cell").Keep()).KeepIter() {
 			for range c.IdScope(inst.ids.PrepareStr("add")) {
-				st.addItems(st.after(key))
+				if st.addItems(st.after(key)) {
+					inst.views.show(viewNotebook)
+				}
 			}
 		}
 	}
@@ -200,13 +202,7 @@ func (inst *App) renderEditMenuItem() {
 			Ids: inst.ids, ScopeKey: "editExternally", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.scope.TailContext(),
 			Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(),
 		}); r.Replace {
-			changed, err := inst.setText(thePerson, []byte(r.Text), "saved in the editor")
-			switch {
-			case err != nil:
-				inst.setNote("The editor's save was not taken: " + errorBrief(err) + ".")
-			case changed:
-				inst.setNote("The editor's save is the notebook's text now.")
-			}
+			inst.applyExternalSave(r.Text)
 		}
 		return
 	}

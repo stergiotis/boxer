@@ -184,6 +184,7 @@ type DistDriver struct {
 	// it is resolved through.
 	valueGloss amountGloss
 	glossRes   glossResolution
+	static     bool
 }
 
 func NewDistDriver(ids *c.WidgetIdStack) (inst *DistDriver) {
@@ -452,19 +453,21 @@ func (inst *DistDriver) plotHeight() (h float32) {
 // A click on one publishes the row selection (the baseline follows it).
 func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 	drawn := inst.drawnView()
-	for range c.Horizontal().KeepIter() {
-		view := drawn
-		views := selector.Segmented(inst.ids, "view", &view)
-		for i, opt := range distViewAvailability(len(inst.series), inst.sharedGrid, inst.haveHist) {
-			if opt.Available {
-				views = views.OptionIcon(i, "", distViewLabels[i], distViewCaptions[i])
+	if !inst.static {
+		for range c.Horizontal().KeepIter() {
+			view := drawn
+			views := selector.Segmented(inst.ids, "view", &view)
+			for i, opt := range distViewAvailability(len(inst.series), inst.sharedGrid, inst.haveHist) {
+				if opt.Available {
+					views = views.OptionIcon(i, "", distViewLabels[i], distViewCaptions[i])
+				}
 			}
+			if views.SendResp() {
+				// Through set_dist_options (ADR-0270 §SD6).
+				inst.requestOptions(SetDistOptionsArgs{View: &distViewNames[view]})
+			}
+			c.LabelAtoms(c.Atoms().BeginRichText(inst.caption(drawn)).Small().Weak().End().Keep()).Truncate().Send()
 		}
-		if views.SendResp() {
-			// Through set_dist_options (ADR-0270 §SD6).
-			inst.requestOptions(SetDistOptionsArgs{View: &distViewNames[view]})
-		}
-		c.LabelAtoms(c.Atoms().BeginRichText(inst.caption(drawn)).Small().Weak().End().Keep()).Truncate().Send()
 	}
 	// Wrapped: a row of many series would otherwise widen the pane, and the
 	// plot under it with it.
@@ -481,6 +484,11 @@ func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 		}
 		for i := range inst.series {
 			s := &inst.series[i]
+			if inst.static {
+				c.LabelAtoms(c.Atoms().
+					BeginRichTextColored(distSeriesColor(i), color.Transparent, "● ").Size(10).End().Text(implot.Elide(s.short, chipW, 13)).Keep()).Send()
+				continue
+			}
 			for range c.IdScope(inst.ids.PrepareSeq(uint64(0xd200 + i))) {
 				resp := c.Button(inst.ids.PrepareStr("chip"), c.Atoms().
 					BeginRichTextColored(distSeriesColor(i), color.Transparent, "● ").Size(10).End().Text(implot.Elide(s.short, chipW, 13)).Keep()).

@@ -172,7 +172,7 @@ const FigureLabel = "…"
 // record of one row, shown through the gloss token when one is given. It
 // is "" when the names are not ones a link can hold.
 func Figure(record string, column string, token string) (markdown string) {
-	if !reIdent.MatchString(record) || !reIdent.MatchString(column) || strings.ContainsAny(token, "\"\n") {
+	if !reIdent.MatchString(record) || !reIdent.MatchString(column) || strings.ContainsAny(token, "\"\n\r") || strings.HasSuffix(token, "\\") {
 		return ""
 	}
 	markdown = "[" + FigureLabel + "](" + ValScheme + record + "." + column

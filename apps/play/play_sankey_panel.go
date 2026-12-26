@@ -471,6 +471,7 @@ type SankeyDriver struct {
 	// capture is absent from the drain), and resizing the plot to a fallback on
 	// those frames would flash.
 	paneW, paneH float32
+	static       bool
 
 	// renderer holds the ribbon-sampling scratch across frames — one per pane,
 	// per ADR-0159; the free functions allocate a throwaway per call.
@@ -779,6 +780,9 @@ func (inst *SankeyDriver) selectedNodeID() string {
 // makes the control row that tall, and shoves the diagram off the bottom — the
 // trap the Table pane's options bar hit first.
 func (inst *SankeyDriver) renderControls(stagesGiven bool) {
+	if inst.static {
+		return
+	}
 	gap := styletokens.GapSections(styletokens.ActiveDensity())
 	for range c.HorizontalWrapped().KeepIter() {
 		c.Label("mode").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)

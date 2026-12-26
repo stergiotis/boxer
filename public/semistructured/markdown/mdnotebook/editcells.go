@@ -151,24 +151,40 @@ func cellRangeError(nb *Notebook, i int, insert bool) (err error) {
 // blocks. The frontmatter block is a neighbour like any other.
 func splice(src []byte, from int, to int, cell []byte) (out []byte) {
 	head := strings.TrimRight(string(src[:from]), " \t\r\n")
-	tail := strings.TrimLeft(string(src[to:]), "\r\n")
-	// A tail that starts on an indented line keeps its indent: only whole
-	// blank lines go.
-	if k := strings.IndexFunc(tail, func(r rune) bool { return r != ' ' && r != '\t' }); k > 0 && (tail[k] == '\n' || tail[k] == '\r') {
-		tail = strings.TrimLeft(tail, " \t\r\n")
+	tail := string(src[to:])
+	// Drop leading blank (whitespace-only) lines while preserving indentation
+	// on the first non-blank line.
+	for len(tail) > 0 {
+		nl := strings.IndexByte(tail, '\n')
+		var line string
+		if nl < 0 {
+			line = tail
+		} else {
+			line = tail[:nl]
+		}
+		if strings.Trim(line, " \t\r") != "" {
+			break
+		}
+		if nl < 0 {
+			tail = ""
+			break
+		}
+		tail = tail[nl+1:]
 	}
+	tail = strings.TrimRight(tail, " \t\r\n")
 	mid := strings.Trim(string(cell), "\n")
 	var b strings.Builder
 	b.Grow(len(head) + len(mid) + len(tail) + 4)
 	b.WriteString(head)
 	for _, part := range []string{mid, tail} {
+		part = strings.TrimRight(part, " \t\r\n")
 		if part == "" {
 			continue
 		}
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(strings.TrimRight(part, " \t\r\n"))
+		b.WriteString(part)
 	}
 	if b.Len() > 0 {
 		b.WriteString("\n")

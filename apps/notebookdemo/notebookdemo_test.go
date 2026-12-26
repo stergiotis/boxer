@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
@@ -169,4 +171,64 @@ func TestAFailedPaneRunIsOnTheHostsBoard(t *testing.T) {
 	fail = false
 	runOnce()
 	assert.True(t, inst.problems.Snapshot().Empty())
+}
+
+func TestRunPaneRefusesUngrantedDestination(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	dest := notebook.RunDestination()
+	require.NotEmpty(t, dest)
+	inst := newApp()
+	inst.run = fakeServer(t)
+	h := inst.Operations()
+
+	raw, err := buscodec.Encode(PaneArgs{Key: keyRegistered})
+	require.NoError(t, err)
+	call := app.OperationCall{
+		Writer:     "task:t",
+		OnBehalfOf: &app.OnBehalfOf{Destinations: []string{"clickhouse:other.invalid:8123"}},
+	}
+	_, err = h.ApplyCommand(call, opRunPane, raw)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), dest)
+	require.NotNil(t, manifest.LaunchDestinations)
+	assert.Equal(t, []string{dest}, manifest.LaunchDestinations())
+}
+
+func TestHiddenPanePollsDuringFrame(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	inst.run = fakeServer(t)
+	inst.build()
+	// Show the second pane (squares) while running the hidden first pane (report).
+	inst.shown = 1
+	require.NoError(t, inst.panes[0].pane.Run())
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		require.NoError(t, inst.Frame(nil))
+		c.CurrentApplicationState.StateManager.ScriptReset()
+		if started, ended := inst.panes[0].pane.Runs(); started > 0 && ended == started {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "hidden pane run must land during Frame")
+		time.Sleep(2 * time.Millisecond)
+	}
+	assert.Equal(t, "live", inst.panes[0].pane.State().Reading)
+}
+
+func TestMountReattachesBoardAfterPreMountOperations(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	inst.run = fakeServer(t)
+	// Calling Operations + get_panes before Mount builds panes against the fallback board.
+	h := inst.Operations()
+	_ = query[Panes](t, h, opGetPanes)
+	preBoard := inst.problems
+	require.NotNil(t, preBoard)
+
+	// Mounting replaces inst.problems with problems.Attach(ctx) and re-attaches existing panes.
+	ctx := app.NewStaticMountContext(ManifestId, zerolog.Nop(), nil, nil, nil)
+	require.NoError(t, inst.Mount(ctx))
+	defer func() { _ = inst.Unmount(ctx) }()
+	assert.NotSame(t, preBoard, inst.problems, "Mount must attach the host board even after pre-mount Operations")
 }

@@ -1,6 +1,8 @@
 package play
 
 import (
+	"time"
+
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammarenv"
@@ -63,10 +65,14 @@ var notebookPanels = map[PanelID]func(ids *c.WidgetIdStack) PanelI{
 	"riskmatrix": func(ids *c.WidgetIdStack) PanelI { return riskMatrixPanel{driver: NewRiskMatrixDriver(ids)} },
 	"tolerance":  func(ids *c.WidgetIdStack) PanelI { return tolerancePanel{driver: NewToleranceDriver(ids)} },
 	"files":      func(ids *c.WidgetIdStack) PanelI { return filesPanel{driver: newFilesDriver(ids)} },
-	"graphview":  func(ids *c.WidgetIdStack) PanelI { return graphviewPanel{driver: NewGraphviewDriver(ids, nil)} },
-	"network":    func(ids *c.WidgetIdStack) PanelI { return layeredGraphPanel{driver: NewNetworkDriver(ids, nil)} },
-	"kanban":     func(ids *c.WidgetIdStack) PanelI { return kanbanPanel{driver: NewKanbanDriver(ids, nil)} },
-	"sankey":     func(ids *c.WidgetIdStack) PanelI { return sankeyPanel{driver: NewSankeyDriver(ids, nil)} },
+	"graphview": func(ids *c.WidgetIdStack) PanelI {
+		d := NewGraphviewDriver(ids, nil)
+		d.view.Opts.WheelScrollsPane = true
+		return graphviewPanel{driver: d}
+	},
+	"network": func(ids *c.WidgetIdStack) PanelI { return layeredGraphPanel{driver: NewNetworkDriver(ids, nil)} },
+	"kanban":  func(ids *c.WidgetIdStack) PanelI { return kanbanPanel{driver: NewKanbanDriver(ids, nil)} },
+	"sankey":  func(ids *c.WidgetIdStack) PanelI { return sankeyPanel{driver: NewSankeyDriver(ids, nil)} },
 	"series": func(ids *c.WidgetIdStack) PanelI {
 		d := NewSeriesDriver(ids, nil)
 		d.wheel = pageWheel
@@ -81,10 +87,46 @@ func init() {
 	for id, build := range notebookPanels {
 		notebookview.RegisterRenderer(string(id), func(ids *c.WidgetIdStack) (notebookview.CellRenderer, func()) {
 			panel := build(ids)
+			var lastRes *mdnotebook.Result
+			var seq int64
 			return func(res *mdnotebook.Result) (reason string) {
+				if res != lastRes {
+					seq++
+					lastRes = res
+					noteNotebookExecuted(panel, time.Unix(0, seq))
+				}
 				return renderNotebookCell(panel, res)
 			}, nil
 		})
+	}
+}
+
+func noteNotebookExecuted(panel PanelI, executed time.Time) {
+	switch p := panel.(type) {
+	case chartPanel:
+		p.driver.noteExecuted(executed)
+	case distPanel:
+		p.driver.noteExecuted(executed)
+	case iciclePanel:
+		p.driver.noteExecuted(executed)
+	case treemapPanel:
+		p.driver.noteExecuted(executed)
+	case worldPanel:
+		p.driver.noteExecuted(executed)
+	case bowtiePanel:
+		p.driver.noteExecuted(executed)
+	case riskMatrixPanel:
+		p.driver.noteExecuted(executed)
+	case tolerancePanel:
+		p.driver.noteExecuted(executed)
+	case filesPanel:
+		p.driver.pendingExecuted = executed
+	case graphviewPanel:
+		p.driver.noteExecuted(executed)
+	case kanbanPanel:
+		p.driver.noteExecuted(executed)
+	case seriesPanel:
+		p.driver.noteExecuted(executed)
 	}
 }
 
@@ -112,6 +154,26 @@ func renderNotebookCell(panel PanelI, res *mdnotebook.Result) (reason string) {
 	case chartPanel:
 		p.driver.static = exporting
 	case kanbanPanel:
+		p.driver.static = exporting
+	case distPanel:
+		p.driver.static = exporting
+	case worldPanel:
+		p.driver.static = exporting
+	case graphviewPanel:
+		p.driver.static = exporting
+	case filesPanel:
+		p.driver.static = exporting
+	case sankeyPanel:
+		p.driver.static = exporting
+	case layeredGraphPanel:
+		p.driver.static = exporting
+	case iciclePanel:
+		p.driver.static = exporting
+	case treemapPanel:
+		p.driver.static = exporting
+	case seriesPanel:
+		p.driver.static = exporting
+	case timelinePanel:
 		p.driver.static = exporting
 	}
 	inputs := make(map[ChannelID]channelInput, 2+len(res.Members))

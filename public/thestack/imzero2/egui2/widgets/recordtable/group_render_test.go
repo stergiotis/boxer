@@ -1,6 +1,7 @@
 package recordtable
 
 import (
+	"bytes"
 	"testing"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -114,4 +115,64 @@ func TestFormatAgg(t *testing.T) {
 	third.addLeaf(0, true)
 	third.addLeaf(0, true)
 	assert.Equal(t, "0.333", FormatAgg(AggMean, third))
+}
+
+// Under PaneWidth, hiding an earlier column via Column.From must neither break
+// GroupOrder.AggColumn (indexed in the host's Columns) nor look up the wrong
+// column's aggregate when drawing group cells.
+func TestRenderGridGroupedPaneWidthKeepsHostColumns(t *testing.T) {
+	take, reset := egui2test.InstallRecording()
+	t.Cleanup(reset)
+	rec := groupRec(t, []int64{1, 1, 2}, []string{"/a", "/b", "/a"}, []float64{111, 222, 77})
+	defer rec.Release()
+
+	var groups GroupState
+	groups.SetLevels([]GroupLevel{{
+		Arrow: colEnt,
+		Order: GroupOrder{ByAgg: true, AggColumn: colVal},
+	}})
+
+	cols := []Column{
+		{Arrow: colEnt},
+		{Arrow: colPath, From: 900}, // hidden at PaneWidth 400
+		{Arrow: colVal, Agg: AggSum},
+	}
+	var st State
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "gp", Record: rec, Columns: cols,
+		Groups: &groups, PaneWidth: 400, State: &st,
+	}
+	res := frame(in)
+	require.NoError(t, res.Err)
+	assert.Equal(t, "v2 .2 v1 .0 .1", draw(groups.Layout()), "ordered by host column 2 sums: 77 before 333")
+	recording := take()
+	assert.True(t, bytes.Contains(recording, []byte("333")), "drawn column 1 emits host column 2's built-in sum 333")
+}
+
+// Numeric headers and group aggregates align right on the very first frame,
+// including when every group starts folded so no leaf cells render, and
+// computed columns sample their Cell callback up front.
+func TestRenderGridRightAlignsFromFirstFrameAndWhenCollapsed(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	rec := groupRec(t, []int64{1, 2}, []string{"/a", "/b"}, []float64{10, 20})
+	defer rec.Release()
+
+	var groups GroupState
+	groups.SetLevels([]GroupLevel{{Arrow: colEnt}})
+	groups.CollapseAll()
+
+	cols := []Column{
+		{Arrow: colEnt},
+		{Arrow: colPath},
+		{Arrow: colVal, Agg: AggSum},
+		{Arrow: -1, Header: "calc", Cell: func(row int64) Cell { return Cell{Text: "99", RightAlign: true} }},
+	}
+	var st State
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "ra", Record: rec, Columns: cols,
+		Groups: &groups, State: &st,
+	}
+	res := frame(in)
+	require.NoError(t, res.Err)
+	assert.Equal(t, []bool{true, false, true, true}, st.right)
 }

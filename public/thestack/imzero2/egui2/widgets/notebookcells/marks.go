@@ -2,6 +2,7 @@ package notebookcells
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -20,8 +21,9 @@ const (
 	// RendererMarks draws a relation's rows on one time axis: a row with
 	// [ColTime] is a numbered flag, one with [ColTimeEnd] as well is a bar.
 	// The rows of one [ColLabel] share a number, a hue and a line of the
-	// legend under the axis. The columns are the ones play's timeline
-	// reads, so a record fits both.
+	// legend under the axis. Uses the `_tl_*` column naming convention; unlike
+	// play's timeline panel, accepts both [ColTimeEnd] and [ColLabel] together
+	// and Date32/Date64 timestamps.
 	RendererMarks = "marks"
 	ColTime       = "_tl_time"
 	ColTimeEnd    = "_tl_time_end"
@@ -61,10 +63,13 @@ type marks struct {
 }
 
 func (inst *marks) render(res *mdnotebook.Result) (reason string) {
+	if res == nil || res.Main == nil {
+		return "marks reads a time column named " + ColTime
+	}
 	if res.Main != inst.seen {
 		inst.fill(res.Main)
 	}
-	if inst.reason != "" {
+	if inst.reason != "" || inst.tl == nil {
 		return inst.reason
 	}
 	inst.tl.Render()
@@ -116,7 +121,7 @@ func (inst *marks) fill(rec arrow.RecordBatch) {
 	inst.groups, inst.dropped, inst.reason = inst.groups[:0], 0, ""
 	timeCol, endCol, labelCol := -1, -1, -1
 	for i, f := range rec.Schema().Fields() {
-		switch f.Name {
+		switch colBaseName(f.Name) {
 		case ColTime:
 			timeCol = i
 		case ColTimeEnd:
@@ -143,7 +148,9 @@ func (inst *marks) fill(rec arrow.RecordBatch) {
 		}
 		label := ""
 		if labelCol >= 0 {
-			label, _ = chrows.String(rec.Column(labelCol), row)
+			if raw, ok := chrows.String(rec.Column(labelCol), row); ok {
+				label = strings.Clone(raw)
+			}
 		}
 		gi, known := groupOf[label]
 		if !known {

@@ -1,8 +1,6 @@
 package notebooklet
 
 import (
-	"strconv"
-
 	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -67,8 +65,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 		if inst.pane == nil {
 			return ""
 		}
-		started, ended := inst.pane.Runs()
-		return inst.pane.State().Reading + "\x00" + itoa(started) + "\x00" + itoa(ended)
+		return inst.pane.OnScreen()
 	})
 
 	// Untrusted: the text is whatever its author wrote.
@@ -101,7 +98,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	// record answered or the run ended without them (ADR-0380 §SD4).
 	appops.Command(s, app.OperationSpec{Name: notebook.OperationRunLive, Version: 1,
 		Summary: "compute every record on the server again, read-only, and show the notebook over the results; nothing is stored. Settles with the reading",
-		Effect:  app.OperationEffectRun, Reads: []string{resDocument}, Writes: []string{resReading}, Agents: true, Async: true,
+		Effect:  app.OperationEffectRun, Reads: []string{resDocument}, Writes: []string{resReading}, AnyRevision: true, Agents: true, Async: true,
 		Gesture: "Run live, or Run again",
 		Follows: []string{"a run that fails leaves the earlier reading on screen and names the record"}},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
@@ -111,13 +108,26 @@ var ops = func() (s *appops.Set[*window, snap]) {
 			if err := notebook.CheckRunDestination(call, notebook.RunDestination(), "running the records"); err != nil {
 				return appops.None{}, err
 			}
-			return appops.None{}, inst.pane.Run()
+			if err := inst.pane.Run(); err != nil {
+				return appops.None{}, err
+			}
+			started, _ := inst.pane.Runs()
+			inst.trackRun(call, started)
+			return appops.None{}, nil
 		})
 	appops.Settles(s, notebook.OperationRunLive, func(inst *window, call app.OperationCall) (out notebook.LiveState, settled bool, err error) {
+		if inst.pane == nil {
+			return out, true, app.RefuseOperation("the notebook cannot be read live: " + inst.paneErr)
+		}
 		started, ended := inst.pane.Runs()
-		if ended < started {
+		target := inst.runTargetFor(call, started)
+		if ended < target {
 			return
 		}
+		if !inst.runSyncReady(call) {
+			return
+		}
+		inst.clearRunTrack(call)
 		st := inst.pane.State()
 		if st.Reading != "live" || st.LastErr != "" {
 			return out, true, app.RefuseOperation("the run did not answer: " + st.LastErr)
@@ -135,7 +145,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	})
 	appops.Command(s, app.OperationSpec{Name: notebook.OperationShowStored, Version: 1,
 		Summary: "show what the notebook stores again; the live reading is let go",
-		Effect:  app.OperationEffectView, Writes: []string{resReading}, Agents: true, Gesture: "Show stored"},
+		Effect:  app.OperationEffectView, Writes: []string{resReading}, AnyRevision: true, Agents: true, Gesture: "Show stored"},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			if inst.pane == nil {
 				return appops.None{}, app.RefuseOperation("the notebook cannot be read live: " + inst.paneErr)
@@ -144,7 +154,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opOpenInNotebook, Version: 1,
 		Summary: "open the notebook window on this notebook, where its records are worked on in play and it is collected",
-		Effect:  app.OperationEffectView, Reads: []string{resDocument}, Writes: []string{resHandover}, Agents: true, Gesture: "Open in notebook",
+		Effect:  app.OperationEffectView, Reads: []string{resDocument}, Writes: []string{resHandover}, AnyRevision: true, Agents: true, Gesture: "Open in notebook",
 		Follows: []string{"the new window's get_document reads the text; it shows the results the book stores, and collecting it stores new ones"}},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			return appops.None{}, inst.openInNotebook()
@@ -152,4 +162,4 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	return
 }()
 
-func itoa(n uint64) string { return strconv.FormatUint(n, 10) }
+func callKey(call app.OperationCall) string { return call.Writer + "\x00" + call.Key }

@@ -1031,6 +1031,21 @@ reads as before, and the snapshot's time stands for it. The key says when a
 result was computed. It takes no part in staleness, and the format's number
 does not move.
 
+### 2026-12-26 — Collection drops deleted cell-backed records (SD8)
+
+The 2026-12-04 update noted that collection kept a frontmatter entry with no
+cell because it could not tell a deleted record cell from a relation handed
+in by other means. Those two cases already differ in the frontmatter: a
+record computed from a cell carries an `of` hash (`RecordRef.Of != ""`),
+whereas a relation stored by `Seal` without a statement cell has no `of`.
+
+`seal()` now drops any frontmatter entry whose `of` is non-empty when the
+text no longer holds a record cell of that name, while still keeping entries
+with empty `of` (handed-in relations) untouched. Removing a record cell and
+re-collecting therefore drops its stale frontmatter entry and lets
+`UnlistedBlobs` reclaim its blob on disk instead of leaking it indefinitely.
+The format's number does not move.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its
