@@ -667,6 +667,17 @@ per row whether the column lines run through it, and the etable binding has
 it is pointed at or dragged, so a column can be resized from a group line as
 before. The delta is recorded in the vendored copy's `VENDORING.md`.
 
+### 2026-12-26 — per-group stripe parity, clipped-band hover, and keyboard recovery
+
+Leaf striping resets after every group band so the first leaf under a shaded
+band is never shaded too, and zebra striping runs in Standard density only
+while default row height scales with `ActiveDensity()`. A group band whose
+label and leaf count exceed `bandLabelSpan` (and a group aggregate cell cut
+by its column) shows its full key path and count (or value) on hover. When no
+row on the page is selected, the navigation keys enter at the first or last
+visible leaf; when the selected row is folded inside a closed group, they
+step from that group's drawn band rather than stalling.
+
 ## References
 
 - [data-grid-grouping-design-space-survey](../adr-background-work/data-grid-grouping-design-space-survey.md) — the clean-room survey this decision rests on.

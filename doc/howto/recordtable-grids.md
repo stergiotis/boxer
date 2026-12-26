@@ -75,8 +75,8 @@ plain value: the field name as the caption, `name — type` on hover, the
 un-glossed value as the text, left-aligned for strings and at the right edge
 for numbers.
 
-- **A caption that is not the field name** goes in `Header`; small lines
-  under it (a type tag, a unit) in `Sub`. Stored widths stay keyed on the
+- **A caption that is not the field name** goes in `Header`; small tags
+  beside it (a type tag, a unit) in `Sub`. Stored widths stay keyed on the
   field name, so renaming a caption does not lose them.
 - **A cell that needs formatting, a colour or a link** gets a `Cell`
   function. It receives the record row and returns the text and the look;
@@ -134,8 +134,11 @@ recordtable.RenderGrid(recordtable.Input{
 ### Rows without numbers, and height
 
 Rows that carry their own identity (a path, a PID) can drop the "#" column
-with `NoRowNumbers`. A grid that is not the last thing in its pane caps
-itself with `MaxHeight`; without it the grid fills the rest of the pane.
+with `NoRowNumbers`. When `RowHeight` is zero, the grid takes `RowHeight(d)`
+for the active density (16 / 18 / 22 pt across Tight / Standard / Roomy) and
+stripes rows in Standard density only. A grid that is not the last thing in
+its pane caps itself with `MaxHeight`; without it the grid fills the rest of
+the pane.
 
 ## Rows that are Go values, not a record
 
@@ -176,7 +179,9 @@ that skips `Apply` has headers that show "click to sort" and do nothing.
 The cycle is ascending, descending, back to record order — or, with the
 column's `DescFirst`, descending first. A list with no order of its own
 worth returning to sets `NoUnsorted` on its `SortState` and flips between
-the two directions. A host whose order lives elsewhere (an operation that
+the two directions; `NullsLast` keeps null and `NaN` cells at the trailing
+end on descending sorts too, so top-of-list metrics stay at the top. A host
+whose order lives elsewhere (an operation that
 sets it, a model another panel reads) reads `res.SortClicked`, routes it,
 and sets the `SortState` fields from its own model each frame: imztop sorts
 its processes itself and passes the result as `Order`. Both clicks, like the widths, are read back from the host, so
@@ -193,8 +198,9 @@ After a click in it the grid has the keyboard: the arrow keys, Home, End,
 Page Up and Page Down move from the selected row, stepping over group lines,
 and arrive as `Clicked`. A host needs no code for them, but its handling of
 `Clicked` runs once per key press, so it should be as cheap as a selection.
-The keys stop at the ends of the page, and do nothing while there is no
-selection.
+The keys stop at the ends of the page, enter at the first or last visible
+leaf when nothing on the page is selected, and step from the folded ancestor
+band when the selected row is inside a collapsed group.
 
 A right-click on a cell, or a long touch, arrives as `MenuRow` and
 `MenuColumn`: the record row and the index into the `Columns` you passed, with
