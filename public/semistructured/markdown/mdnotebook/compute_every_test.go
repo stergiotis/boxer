@@ -156,3 +156,52 @@ func TestComputeGroupsLandEachOnItsOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestComputeGroupsInvalidHyphenatedIdAndEmptyGroup(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("```sql\nSELECT 1 AS x\n```\n\n^1-bad\n\n```sql\nSELECT 2 AS y\n```\n\n^ok\n"))
+	require.NoError(t, err)
+	groups := append([][]string{{}}, mdnotebook.ReadsOf(nb, nil).Groups()...)
+	var got []mdnotebook.GroupResult
+	mdnotebook.ComputeGroups(context.Background(), nb, groups, everyServer(t, new([]string)), mdnotebook.ComputeOptions{Parallel: 2}, func(r mdnotebook.GroupResult) {
+		got = append(got, r)
+	})
+	require.Len(t, got, 2, "empty group skipped, both real groups reported")
+	var sawBadErr, sawOk bool
+	for _, r := range got {
+		if r.Group[0] == "1_bad" {
+			require.Error(t, r.Err, "invalid hyphenated id must fail instead of returning empty success")
+			sawBadErr = true
+		}
+		if r.Group[0] == "ok" {
+			require.NoError(t, r.Err)
+			sawOk = true
+		}
+		for _, rec := range r.Records {
+			rec.Release()
+		}
+	}
+	assert.True(t, sawBadErr)
+	assert.True(t, sawOk)
+}
+
+func TestComputeEveryDoesNotShadowBadRecordAgainstPhysicalTable(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("```sql\nSELECT 1; SELECT 2\n```\n\n^split\n\n```sql\nSELECT * FROM split\n```\n\n^after\n"))
+	require.NoError(t, err)
+	schema := arrow.NewSchema([]arrow.Field{{Name: "v", Type: arrow.PrimitiveTypes.Int64}}, nil)
+	var sent []string
+	// Server happily answers SELECT * FROM split as if a physical table `split` existed.
+	srv := func(_ context.Context, stmt string) ([]byte, error) {
+		sent = append(sent, stmt)
+		return stream(t, schema, func(b *array.RecordBuilder) {
+			b.Field(0).(*array.Int64Builder).Append(42)
+		}), nil
+	}
+	recs, err := mdnotebook.Compute(context.Background(), nb, srv, mdnotebook.ComputeOptions{Every: true})
+	assert.Nil(t, recs)
+	assert.Empty(t, sent, "record reading a bad record must not be sent to the server")
+	failed := mdnotebook.Failures(err)
+	require.Len(t, failed, 2)
+	assert.Equal(t, "split", failed[0].Record)
+	assert.Equal(t, "after", failed[1].Record)
+	assert.Equal(t, "split", failed[1].Via)
+}

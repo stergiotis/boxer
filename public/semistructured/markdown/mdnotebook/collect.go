@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antlr4-go/antlr/v4"
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/grammar1"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
-	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/passes"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -53,7 +53,11 @@ func (inst *Notebook) recordCells() (cells []*Cell) {
 // SET before it and no FORMAT after it, and where its own WITH list starts.
 type recordStatement struct {
 	name string
-	text string
+	// onlyKey is the record's SQL-style name (c.Name) even when name was
+	// replaced with c.Id for an invalid block id, so ComputeOptions.Only and
+	// ComputeGroups still match it.
+	onlyKey string
+	text    string
 	// withEnd is the offset in text after the statement's own WITH keyword,
 	// -1 when it has no WITH list.
 	withEnd int
@@ -78,6 +82,9 @@ type recordStatement struct {
 // with every unset is returned as the error.
 func rewriteStatements(ctx context.Context, sts []recordStatement, rewrite RewriteFunc, every bool) (err error) {
 	for i := range sts {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		st := &sts[i]
 		if st.bad != nil {
 			continue
@@ -113,12 +120,29 @@ func recordError(st recordStatement, err error) *RecordError {
 // parsed, sent and hashed, by collection and by the reader alike: a hash of
 // anything else would call a record stale that was never edited.
 func statementText(body string) (text string) {
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(body), ";"))
+	text = strings.TrimSpace(body)
+	if strings.HasSuffix(text, ";") {
+		return strings.TrimSpace(strings.TrimSuffix(text, ";"))
+	}
+	// Strip a trailing semicolon before a trailing line comment (`SELECT 1; -- note`).
+	if nl := strings.LastIndexByte(text, '\n'); true {
+		last := text[nl+1:]
+		if idx := strings.Index(last, "--"); idx >= 0 {
+			before := strings.TrimRight(last[:idx], " \t")
+			if strings.HasSuffix(before, ";") {
+				head := text[:nl+1] + strings.TrimSuffix(before, ";")
+				if strings.TrimSpace(head) != "" {
+					return strings.TrimSpace(head)
+				}
+			}
+		}
+	}
+	return text
 }
 
 func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	text := statementText(c.Body)
-	st = recordStatement{name: c.Name, text: text, withEnd: -1}
+	st = recordStatement{name: c.Name, onlyKey: c.Name, text: text, withEnd: -1}
 	fail := func(what string) (recordStatement, error) {
 		return st, eb.Build().Str("record", c.Name).Errorf("a record is one SELECT: %s", what) //boxer:lint disable=CS013 reason="the refusal reaches the person as text (the notebook app shows Buffer's and Collect's err.Error()); what is the whole reason"
 	}
@@ -149,6 +173,12 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	if !ok || su == nil {
 		return fail("it is another kind of statement")
 	}
+	if slots := nanopass.FindAll(pr.Tree, func(ctx antlr.ParserRuleContext) bool {
+		_, isSlot := ctx.(*grammar1.ParamSlotContext)
+		return isSlot
+	}); len(slots) > 0 {
+		return fail("it reads the parameter " + slots[0].GetText() + ", and a notebook holds no parameters")
+	}
 	if c := su.Ctes(); c != nil {
 		cc := c.(*grammar1.CtesContext)
 		if cc.RECURSIVE() != nil {
@@ -158,11 +188,7 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 		stop := cc.WITH().GetSymbol().GetStop()
 		st.withEnd = len(string([]rune(text)[:stop+1]))
 	}
-	for _, ref := range analysis.ExtractTables(pr) {
-		if ref.Database == "" {
-			st.tables = append(st.tables, ref.Table)
-		}
-	}
+	st.tables = tablesOfParse(pr)
 	return st, nil
 }
 
@@ -469,29 +495,7 @@ func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 			}
 		}
 	}
-	send := func(ctx context.Context, composed string) (rec arrow.RecordBatch, err error) {
-		sql, err := passes.SetFormat("ArrowStream").Run(composed)
-		if err != nil {
-			return nil, eh.Errorf("compose the record's statement: %w", err)
-		}
-		stream, err := run(ctx, sql)
-		if err != nil {
-			return nil, eh.Errorf("collect the record: %w", err)
-		}
-		if opts.MaxBytes > 0 && int64(len(stream)) > opts.MaxBytes {
-			return nil, eh.Errorf("the result is %d bytes, over the bound of %d; it is not cut short", len(stream), opts.MaxBytes) //boxer:lint disable=CS013 reason="the notebook app shows Compute's err.Error() as the reading's failure; the size and the bound are what the reader adjusts"
-		}
-		rec, err = oneBatch(stream)
-		if err != nil {
-			return nil, eh.Errorf("read the record's result: %w", err)
-		}
-		if opts.MaxRows > 0 && rec.NumRows() > opts.MaxRows {
-			n := rec.NumRows()
-			rec.Release()
-			return nil, eh.Errorf("the result is %d rows, over the bound of %d; it is not cut short", n, opts.MaxRows) //boxer:lint disable=CS013 reason="the notebook app shows Compute's err.Error() as the reading's failure; the size and the bound are what the reader adjusts"
-		}
-		return rec, nil
-	}
+	send := makeRecordSend(run, opts)
 	if opts.Every {
 		records, err = computeEvery(ctx, sts, send, opts)
 		return records, sts, err
@@ -545,6 +549,32 @@ func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 		return nil, nil, first
 	}
 	return records, sts, nil
+}
+
+func makeRecordSend(run RunFunc, opts ComputeOptions) func(ctx context.Context, composed string) (arrow.RecordBatch, error) {
+	return func(ctx context.Context, composed string) (rec arrow.RecordBatch, err error) {
+		sql, err := passes.SetFormat("ArrowStream").Run(composed)
+		if err != nil {
+			return nil, eh.Errorf("compose the record's statement: %w", err)
+		}
+		stream, err := run(ctx, sql)
+		if err != nil {
+			return nil, eh.Errorf("collect the record: %w", err)
+		}
+		if opts.MaxBytes > 0 && int64(len(stream)) > opts.MaxBytes {
+			return nil, eh.Errorf("the result is %d bytes, over the bound of %d; it is not cut short", len(stream), opts.MaxBytes) //boxer:lint disable=CS013 reason="the notebook app shows Compute's err.Error() as the reading's failure; the size and the bound are what the reader adjusts"
+		}
+		rec, err = oneBatch(stream)
+		if err != nil {
+			return nil, eh.Errorf("read the record's result: %w", err)
+		}
+		if opts.MaxRows > 0 && rec.NumRows() > opts.MaxRows {
+			n := rec.NumRows()
+			rec.Release()
+			return nil, eh.Errorf("the result is %d rows, over the bound of %d; it is not cut short", n, opts.MaxRows) //boxer:lint disable=CS013 reason="the notebook app shows Compute's err.Error() as the reading's failure; the size and the bound are what the reader adjusts"
+		}
+		return rec, nil
+	}
 }
 
 // Seal is nb sealed over records: the half of [Collect] that stores, for
@@ -629,7 +659,7 @@ func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]st
 	}
 	listed := append([]RecordRef(nil), out.Records...)
 	for _, ref := range nb.Records {
-		if _, redone := records[ref.Name]; !redone {
+		if _, redone := records[ref.Name]; !redone && ref.Of == "" {
 			listed = append(listed, ref)
 			out.Records = append(out.Records, ref)
 		}
@@ -772,9 +802,10 @@ func relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Cata
 				}
 				return nil, false, eb.Build().Int("cell", i).Errorf("the figure %s.%s: %w", record, column, vErr) //boxer:lint disable=CS013 reason="the notebook app shows Collect's err.Error() as why a notebook was not collected; record.column names the figure to fix"
 			}
-			// An empty label would leave a link the reader no longer finds
-			// (reValLink), so the figure would be lost to every later check.
-			if v.Face.Text == "" || strings.ContainsAny(v.Face.Text, "[]\n") {
+			// An empty label, brackets, line breaks, or an odd run of trailing
+			// backslashes (which would escape the closing `]`) would leave a
+			// link the reader no longer finds.
+			if v.Face.Text == "" || strings.ContainsAny(v.Face.Text, "[]\n\r") || escapedAt([]byte(v.Face.Text), len(v.Face.Text)) {
 				if !strict {
 					continue
 				}
@@ -805,6 +836,16 @@ func yamlScalar(s string) (text string) {
 	return strconv.Quote(s)
 }
 
+// yamlTopKey reports whether line starts a top-level YAML mapping key named key
+// (allowing optional horizontal whitespace before `:`).
+func yamlTopKey(line []byte, key string) bool {
+	if !bytes.HasPrefix(line, []byte(key)) {
+		return false
+	}
+	rest := bytes.TrimLeft(line[len(key):], " \t")
+	return len(rest) > 0 && rest[0] == ':'
+}
+
 // writeFrontmatter is the frontmatter block head with its `records` entry
 // replaced by records, in the order given, and the format key
 // (FormatKey) put first when the block has none. head is empty for a
@@ -833,25 +874,39 @@ func writeFrontmatter(head []byte, records []RecordRef) (out []byte) {
 	lines := bytes.SplitAfter(head, []byte("\n"))
 	hasFormat := false
 	for _, l := range lines[1:] {
-		if bytes.HasPrefix(l, []byte(FormatKey+":")) {
+		if yamlTopKey(l, FormatKey) {
 			hasFormat = true
 			break
 		}
 	}
 	var b bytes.Buffer
 	written := false
+	sawClosing := false
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
+		if len(l) == 0 {
+			continue
+		}
 		if i == 1 && !hasFormat {
 			// The format key leads, so an older reader meets it first.
 			b.WriteString(format)
 		}
 		closing := i > 0 && len(bytes.TrimSpace(l)) > 0 && len(bytes.Trim(bytes.TrimSpace(l), "-")) == 0
 		switch {
-		case bytes.HasPrefix(l, []byte("records:")):
-			// The entry runs to the next key in column 0.
-			for i+1 < len(lines) && (len(bytes.TrimSpace(lines[i+1])) == 0 || lines[i+1][0] == ' ' || lines[i+1][0] == '\t') {
-				i++
+		case yamlTopKey(l, "records"):
+			// The entry runs to the next top-level key in column 0 (skipping
+			// indented lines, blank lines, and column-0 comments inside the block).
+			for i+1 < len(lines) {
+				next := lines[i+1]
+				if len(next) == 0 {
+					i++
+					continue
+				}
+				if len(bytes.TrimSpace(next)) == 0 || next[0] == ' ' || next[0] == '\t' || next[0] == '#' {
+					i++
+					continue
+				}
+				break
 			}
 			b.Write(entry.Bytes())
 			written = true
@@ -859,9 +914,22 @@ func writeFrontmatter(head []byte, records []RecordRef) (out []byte) {
 			b.Write(entry.Bytes())
 			b.Write(l)
 			written = true
+			sawClosing = true
+		case closing:
+			b.Write(l)
+			sawClosing = true
 		default:
 			b.Write(l)
 		}
+	}
+	if !sawClosing {
+		if b.Len() > 0 && b.Bytes()[b.Len()-1] != '\n' {
+			b.WriteByte('\n')
+		}
+		if !written {
+			b.Write(entry.Bytes())
+		}
+		b.WriteString("---\n\n")
 	}
 	return b.Bytes()
 }

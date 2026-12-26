@@ -26,8 +26,8 @@ const RendererTable = "table"
 const ValScheme = "val:"
 
 var (
-	// A CommonMark image alone on its line: alt, path, optional title.
-	reMediaCommon = regexp.MustCompile(`^!\[([^\]]*)\]\(([^)\s"]+)(?:\s+"([^"]*)")?\)[ \t]*$`)
+	// A CommonMark image alone on its line: alt, path (or <path with spaces>), optional title.
+	reMediaCommon = regexp.MustCompile(`^!\[([^\]]*)\]\((?:<([^<>\n]+)>|([^)\s"]+))(?:\s+"([^"]*)")?\)[ \t]*$`)
 	// An Obsidian embed alone on its line: target, optional alias.
 	reMediaEmbed = regexp.MustCompile(`^!\[\[([^\]|]+)(?:\|([^\]]*))?\]\][ \t]*$`)
 	// A block id on a line of its own, as the obsidian blockid parser reads it.
@@ -36,16 +36,16 @@ var (
 	// gloss token as the link's title.
 	reValLink = regexp.MustCompile(`\[([^\]]+)\]\(val:([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]+"([^"]*)")?\)`)
 	reIdent   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	// An ATX heading: its text, without the closing run of `#`.
-	reHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$`)
-	// An image's target in prose, in either spelling.
-	reImage = regexp.MustCompile(`!\[[^\]]*\]\(([^)\s"]+)|!\[\[([^\]|]+)`)
+	// An ATX heading: its text, without a CommonMark closing run of `#` preceded by whitespace.
+	reHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
+	// An image's target in prose, in either spelling (including <path with spaces>).
+	reImage = regexp.MustCompile(`!\[[^\]]*\]\((?:<([^<>\n]+)>|([^)\s"]+))(?:\s+"[^"]*")?\)|!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]`)
 )
 
 // imageExts are the extensions of the files a prose cell draws as images:
 // the formats the image decoder reads. An embed of anything else — a note,
 // a document — is the markdown widget's to draw or not.
-var imageExts = map[string]struct{}{".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}}
+var imageExts = map[string]struct{}{".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}, ".webp": {}}
 
 // line is one source line, its newline excluded.
 type line struct {
@@ -160,8 +160,20 @@ func (inst *Notebook) readMeta(meta map[string]any) {
 				continue
 			}
 			ref.Blob, _ = m["blob"].(string)
-			ref.Of, _ = m["of"].(string)
-			ref.Sent, _ = m["sent"].(string)
+			if v, exists := m["of"]; exists && v != nil {
+				if s, ok := v.(string); ok {
+					ref.Of = s
+				} else {
+					inst.Problems = append(inst.Problems, Problem{Cell: -1, Text: "record " + name + " has a non-string `of` hash"})
+				}
+			}
+			if v, exists := m["sent"]; exists && v != nil {
+				if s, ok := v.(string); ok {
+					ref.Sent = s
+				} else {
+					inst.Problems = append(inst.Problems, Problem{Cell: -1, Text: "record " + name + " has a non-string `sent` hash"})
+				}
+			}
 			ref.At = timeOf(m["at"])
 		}
 		if !reIdent.MatchString(name) {
@@ -415,7 +427,11 @@ func classifyFence(c *Cell) (isCell bool) {
 
 func mediaLine(text string) (c Cell, ok bool) {
 	if m := reMediaCommon.FindStringSubmatch(text); m != nil {
-		c = Cell{Kind: CellKindMedia, Alt: m[1], Path: m[2], Title: m[3]}
+		p := m[2]
+		if p == "" {
+			p = m[3]
+		}
+		c = Cell{Kind: CellKindMedia, Alt: m[1], Path: p, Title: m[4]}
 	} else if m := reMediaEmbed.FindStringSubmatch(text); m != nil {
 		c = Cell{Kind: CellKindMedia, Path: strings.TrimSpace(m[1]), Title: strings.TrimSpace(m[2])}
 	} else {
@@ -537,11 +553,17 @@ func escapedAt(text []byte, at int) bool {
 // a URL is not the notebook's to read.
 func images(text []byte) (paths []string) {
 	for _, m := range outsideCode(text, reImage.FindAllSubmatchIndex(text, -1)) {
+		if escapedAt(text, m[0]) {
+			continue
+		}
 		var p string
-		if m[2] >= 0 {
+		switch {
+		case m[2] >= 0:
 			p = string(text[m[2]:m[3]])
-		} else {
-			p = strings.TrimSpace(string(text[m[4]:m[5]]))
+		case m[4] >= 0:
+			p = string(text[m[4]:m[5]])
+		case m[6] >= 0:
+			p = strings.TrimSpace(string(text[m[6]:m[7]]))
 		}
 		if _, isImage := imageExts[strings.ToLower(path.Ext(p))]; !isImage || strings.Contains(p, "://") {
 			continue
@@ -574,8 +596,8 @@ func outsideCode(text []byte, all [][]int) (matches [][]int) {
 }
 
 // codeRanges are the byte ranges of a prose cell's text that are code: its
-// fenced blocks, in a list item or a quote as well, and the code spans of
-// its paragraphs.
+// fenced blocks, in a list item or a quote as well, indented code blocks,
+// and the code spans of its paragraphs.
 func codeRanges(text []byte) (ranges [][2]int) {
 	lines := splitLines(text, 0)
 	// A fence in a list item or a quote is indented or marked; what counts
@@ -591,9 +613,15 @@ func codeRanges(text []byte) (ranges [][2]int) {
 		}
 	}
 	for i := 0; i < len(lines); i++ {
+		raw := string(text[lines[i].start:lines[i].stop])
 		t := bare(i)
 		if strings.TrimSpace(t) == "" {
 			closePara(lines[i].start)
+			continue
+		}
+		// Top-level indented code block (4+ spaces or a leading tab outside a paragraph).
+		if paraStart < 0 && (strings.HasPrefix(raw, "    ") || strings.HasPrefix(raw, "\t")) {
+			ranges = append(ranges, [2]int{lines[i].start, lines[i].stop})
 			continue
 		}
 		if ch, n, _, _, ok := fenceOpen(t); ok {

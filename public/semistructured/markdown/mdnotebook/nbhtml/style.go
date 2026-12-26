@@ -2,6 +2,7 @@ package nbhtml
 
 import (
 	"encoding/base64"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -45,9 +46,13 @@ func stylesheet(in Input) string {
 			base64.StdEncoding.EncodeToString(f.Data) + ") format('" + format + "'); }\n")
 		switch f.Role {
 		case FontRoleProse:
-			prose = append(prose, cssString(f.Family))
+			if fam := cssString(f.Family); !slices.Contains(prose, fam) {
+				prose = append(prose, fam)
+			}
 		case FontRoleMono:
-			mono = append(mono, cssString(f.Family))
+			if fam := cssString(f.Family); !slices.Contains(mono, fam) {
+				mono = append(mono, fam)
+			}
 		}
 	}
 	prose = append(prose, "system-ui", "sans-serif")

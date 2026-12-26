@@ -44,8 +44,10 @@ func Problems(nb *Notebook, ld *Loaded) (problems []Problem) {
 // StaleRecords names, in document order, the records whose statement was
 // edited since collection.
 func StaleRecords(nb *Notebook, ld *Loaded) (names []string) {
+	seen := make(map[string]bool)
 	for _, c := range nb.recordCells() {
-		if ld.Stale[c.Name] {
+		if ld.Stale[c.Name] && !seen[c.Name] {
+			seen[c.Name] = true
 			names = append(names, c.Name)
 		}
 	}
@@ -65,8 +67,10 @@ type DerivedStale struct {
 // edited record: their statements are as collected, and what is stored for
 // them is not what the text would compute.
 func DerivedStaleRecords(nb *Notebook, ld *Loaded) (derived []DerivedStale) {
+	seen := make(map[string]bool)
 	for _, c := range nb.recordCells() {
-		if edited, found := ld.StaleVia[c.Name]; found {
+		if edited, found := ld.StaleVia[c.Name]; found && !seen[c.Name] {
+			seen[c.Name] = true
 			derived = append(derived, DerivedStale{Record: c.Name, Edited: edited})
 		}
 	}
