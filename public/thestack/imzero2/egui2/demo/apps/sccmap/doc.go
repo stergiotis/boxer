@@ -1,30 +1,19 @@
-// Package sccmap is the "Repo code exploration" app — visualises
-// `go tool scc` output over a chosen repository as a frame-based
-// treemap with one or two distsummary widgets reporting the
-// statistical distribution of the currently-selected size / color
-// metrics. Cell area defaults to lines-of-code, cell colour to
-// log-scaled cyclomatic complexity (green → yellow → red).
+// Package sccmap is the "Repo code exploration" app: it counts a repository
+// with scc and draws it as a treemap, a cell per file and folder, sized by one
+// measure and coloured by another. What a reader sees and does is in
+// help/overview.md.
 //
-// The scan target is entered in the header path box — the git worktree the
-// host runs in by default, or the SCCMAP_REPO env var — and resolves to that
-// path's git toplevel (falling back to the path itself for a plain, non-repo
-// directory). Each scan runs on a background job (keelson/runtime/bgjob), so
-// the view shows a scanning placeholder rather than freezing while scc walks a
-// large tree, and a Cancel affordance aborts an in-flight scan.
+// A scan runs on a background job (keelson/runtime/bgjob) and hands over raw
+// counts per file (sccData). The window shows a repoModel built of them: the
+// files the filters keep, the tree the map draws, and the sums per folder. A
+// filter or another measure builds a new model from the same scan. The tabs
+// beside the map read a folderView, which is the model cut to the folder the
+// map shows.
 //
-// Two checkboxes filter what the statistics survey: "Include generated"
-// (scctree.IsGenerated) and "Include tests" (scctree.IsTest); both default
-// off so the view starts focused on hand-written, non-test code. The
-// filter feeds the treemap tree and both distsummary digests from one
-// shared predicate, so toggling either reshapes every surface together. A
-// "Show values" checkbox draws the humanized size- and color-metric value
-// of each tile directly under its name (e.g. "1.2k · 34"); it reads live so
-// toggling it preserves the current drill position.
+// A folder's measure is taken from its sums (sccMetric.Of over a stat), so the
+// complexity per 100 lines of a folder is the ratio of its sums and not a sum
+// of ratios. scc reports a complexity of 0 for prose and data; those have no
+// ratio, and their cells are grey.
 //
-// Migrated out of the gallery demo set (formerly `treemap2-scc`) into
-// a standalone AppI so it can be opened directly from the Apps menu
-// and so its scc-subprocess side effects are not entangled with the
-// gallery demo lifecycle. The display name was changed from
-// "Repo SCC treemap" to "Repo code exploration" once the distsummary
-// row landed — the surface is no longer treemap-only.
+// The initial folder is the git worktree the host runs in, or SCCMAP_REPO.
 package sccmap

@@ -41,13 +41,11 @@ func TestHumanizeBytes(t *testing.T) {
 	}
 }
 
-// TestSccMetricsHaveHumanizers guards against a future metric being added
-// to the registry without a Humanize func — makeCellLabelFn calls it
-// unconditionally, so a nil would panic at render time.
-func TestSccMetricsHaveHumanizers(t *testing.T) {
-	for _, m := range sccMetrics {
-		if m.Humanize == nil {
-			t.Errorf("metric %q has a nil Humanize func", m.Name)
+// Every measure the combo boxes offer names itself and can be written.
+func TestSccMetricsAreComplete(t *testing.T) {
+	for _, m := range append(append([]sccMetric{}, sizeMetrics...), colorMetrics...) {
+		if m.Name == "" || m.Header == "" || m.Hover == "" || m.Of == nil || m.Humanize == nil {
+			t.Errorf("measure %q is incomplete", m.Name)
 		}
 	}
 }

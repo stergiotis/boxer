@@ -1,20 +1,16 @@
 // Demo-registry enrollment for the sccmap "Repo code exploration" app
 // (ADR-0057). sccmap is a stateful AppI, so each scene registers via the
 // Init / RenderStateful pair: Init builds an App bound to the host-supplied
-// WidgetIdStack — pinned to a size/color metric and to the include-tests /
-// show-values toggles the scene means to showcase — runs a synchronous scc
-// scan, and builds the treemap; RenderStateful draws the app body into
-// the host Ui scope each frame via App.Frame (no c.Window — the driver owns
-// the wrapping). The central TestDriver (widgets) captures one PNG per scene.
-//
-// The scenes exercise the two refinements: the in-cell humanized values
-// (size · color, drawn under each tile name) and the test filter — the
-// "bytes-tests" scene flips Include tests on and switches the size metric to
-// Bytes so the byte humanizer ("1.2 MB") shows in the tiles.
+// WidgetIdStack, pins the scene's measures and filters, scans synchronously and
+// builds the map; RenderStateful draws the header, the controls and the map at
+// a fixed size. The dock and the status row need a window to fill and are left
+// to the app's own scene (scenes/sccmap.scene.md).
 
 package sccmap
 
 import (
+	"context"
+
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
@@ -29,19 +25,18 @@ var sccmapScenes = []struct {
 	sizeIdx      int
 	colorIdx     int
 	includeTests bool
-	showValues   bool
 }{
 	{
 		"sccmap-treemap",
 		icons.PhGridNine + " Repo code exploration — treemap",
-		"The scc treemap over this repo: tile area = code lines, colour = log-scaled complexity, with each tile's humanized size · complexity drawn under its name. Tests and generated files are excluded.",
-		defaultSizeMetricIdx, defaultColorMetricIdx, false, true,
+		"This repository as a treemap: a cell is as large as its lines of code and coloured by its complexity per 100 lines, both written under its name. Tests and generated files are left out.",
+		0, 0, false,
 	},
 	{
 		"sccmap-bytes-tests",
 		icons.PhGridNine + " Repo code exploration — bytes, tests included",
-		"The same treemap sized by bytes (tiles show humanized byte sizes like 1.2 MB) with the Include tests toggle on, so test files re-enter the statistics and the distribution summaries below.",
-		2, defaultColorMetricIdx, true, true, // size index 2 == Bytes
+		"The same map sized by bytes and coloured by the sum of the complexity, with the test files in it.",
+		2, 1, true,
 	},
 }
 
@@ -55,50 +50,50 @@ func init() {
 			Flags:          registry.DemoFlagNeedsLargeArea,
 			Kind:           registry.DemoKindMixed,
 			Description:    sc.desc,
-			Init:           makeTourInit(sc.sizeIdx, sc.colorIdx, sc.includeTests, sc.showValues),
+			Init:           makeTourInit(sc.sizeIdx, sc.colorIdx, sc.includeTests),
 			RenderStateful: tourRenderStateful,
 			SourceFunc:     (*App).Frame,
 		})
 	}
 }
 
-// makeTourInit returns an Init that builds an App bound to the host-supplied
-// id stack, pins the scene's metric/toggle state, runs a synchronous scc scan,
-// and builds the treemap + legend against that stack. Where App.Mount kicks
-// off a background scan and lets Frame render a placeholder until it lands, the
-// tour scans inline so the scene's data is ready before the first capture. ids
-// must be set before rebuildTreemap, since the treemap and colorscale derive
-// their widget ids from it.
-func makeTourInit(sizeIdx, colorIdx int, includeTests, showValues bool) func(ids *c.WidgetIdStack) (state any) {
+// makeTourInit returns an Init that scans inline, so that a scene has its data
+// before the first capture; the window scans in the background. ids is set
+// before the map is built, which derives its widget ids from it.
+func makeTourInit(sizeIdx, colorIdx int, includeTests bool) func(ids *c.WidgetIdStack) (state any) {
 	return func(ids *c.WidgetIdStack) (state any) {
 		inst := newApp()
 		inst.ids = ids
 		inst.sizeMetricIdx = sizeIdx
 		inst.colorMetricIdx = colorIdx
 		inst.includeTests = includeTests
-		inst.showValues = showValues
 		// Screenshot harness: scan synchronously so the scene has data at Init
 		// time (the interactive app scans on a background job instead). The
 		// header box shows "." — the current repo — rather than a
 		// machine-specific absolute path that would leak into a committed PNG.
 		inst.repoPath = "."
-		if d, scanErr := scanSccSync(inst.repoPath); scanErr == nil {
+		if d, scanErr := scanScc(context.Background(), inst.repoPath, nil); scanErr == nil {
 			inst.data = d
 		}
-		inst.rebuildTreemap()
+		inst.rebuild()
 		state = inst
 		return
 	}
 }
 
-// tourRenderStateful rebinds the App to the host id stack (it's stable across
-// frames, but cheap to reassert) and draws the app body. App.Frame ignores
-// its FrameContextI, so nil is safe here.
+// tourRenderStateful rebinds the App to the host's id stack and draws it.
 func tourRenderStateful(ids *c.WidgetIdStack, state any) {
 	inst, ok := state.(*App)
 	if !ok || inst == nil {
 		return
 	}
 	inst.ids = ids
-	_ = inst.Frame(nil)
+	inst.renderHeader(tourMapW)
+	inst.renderKnobs()
+	inst.drawMap(tourMapW, tourMapH)
 }
+
+const (
+	tourMapW float32 = 1060
+	tourMapH float32 = 500
+)
