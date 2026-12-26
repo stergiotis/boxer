@@ -12,16 +12,21 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookcells"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
 // sampleRenderers is the sample that holds one cell per renderer.
 const sampleRenderers = "renderers.md"
 
+func allNotebookRenderers() []string {
+	return append(notebookview.RegisteredRenderers(), mdnotebook.RendererTable, notebookview.RendererKV)
+}
+
 // Every presentation cell of every sample names a renderer that exists and
 // is drawn by it: the panel takes the cell's relations and paints. The
-// `renderers` sample has a cell for each panel play registers, so a panel
-// added to the notebook's renderers without a cell there fails here.
+// `renderers` sample has a cell for each renderer (built-in, notebookcells,
+// and Play panels), so a renderer added without a cell there fails here.
 func TestSampleNotebooksAreDrawnByPlaysPanels(t *testing.T) {
 	messages, zero, reset := egui2test.InstallCounting()
 	t.Cleanup(reset)
@@ -41,11 +46,14 @@ func TestSampleNotebooksAreDrawnByPlaysPanels(t *testing.T) {
 				continue
 			}
 			drawn[name][cell.Renderer]++
-			if cell.Renderer == mdnotebook.RendererTable {
+			if cell.Renderer == mdnotebook.RendererTable || cell.Renderer == notebookview.RendererKV {
 				continue
 			}
 			build, registered := notebookPanels[PanelID(cell.Renderer)]
-			if !assert.Truef(t, registered, "%s: no renderer named %s", name, cell.Renderer) {
+			if !registered {
+				// Non-play renderers registered with notebookview (such as marks
+				// and points) are verified via notebookview below.
+				assert.Containsf(t, notebookview.RegisteredRenderers(), cell.Renderer, "%s: no renderer named %s", name, cell.Renderer)
 				continue
 			}
 			res, err := mdnotebook.Evaluate(cell.Body, ld.Records)
@@ -58,8 +66,21 @@ func TestSampleNotebooksAreDrawnByPlaysPanels(t *testing.T) {
 			assert.Emptyf(t, reason, "%s: the %s cell is refused", name, cell.Renderer)
 			assert.Positivef(t, painted, "%s: the %s cell paints nothing", name, cell.Renderer)
 		}
+		// Verify the full sample renders through notebookview with zero refusals
+		// (covering built-in table/kv, notebookcells marks/points, and Play panels).
+		prep := notebookview.Prepare(nb, samples.FS())
+		ck := prep.Check()
+		v := notebookview.New(c.NewWidgetIdStack(), "sample-"+name, notebookview.Options{})
+		v.Set(prep)
+		zero()
+		_ = v.Render()
+		painted := messages()
+		c.CurrentApplicationState.StateManager.ScriptReset()
+		assert.Emptyf(t, ck.Refused, "%s: notebookview refused cells", name)
+		assert.Positivef(t, painted, "%s: notebookview painted nothing", name)
+		v.Close()
 	}
-	for _, id := range append(notebookview.RegisteredRenderers(), mdnotebook.RendererTable) {
+	for _, id := range allNotebookRenderers() {
 		assert.Positivef(t, drawn[sampleRenderers][id], "the %s sample has no %s cell", sampleRenderers, id)
 	}
 }
@@ -82,8 +103,7 @@ func TestHelpCorpusNamesEveryNotebookRenderer(t *testing.T) {
 	for _, m := range helpOperationRow.FindAllStringSubmatch(string(raw), -1) {
 		documented[m[1]]++
 	}
-	// The table is the view's own and is not registered.
-	registered := append(notebookview.RegisteredRenderers(), mdnotebook.RendererTable)
+	registered := allNotebookRenderers()
 	for _, id := range registered {
 		assert.Equalf(t, 1, documented[id], "the renderer %s has one row in help/%s.md", id, helpRenderersDoc)
 	}
