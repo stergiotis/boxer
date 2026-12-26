@@ -10,6 +10,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/functional"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -77,8 +78,10 @@ type Options[T comparable] struct {
 	// red, success green); nil keeps TonePrimary. A pure function.
 	BadgeTone func(T) badge.ToneE
 	// ChipIcon is the glyph before the level-1 badge's label, by state, so
-	// the state is not told by the tone alone; nil or "" draws none. The
-	// popup's badges have none. A pure function.
+	// the state is not told by the tone alone. nil takes [ToneIcon] of the
+	// state's BadgeTone, and none without a BadgeTone; "" draws none. The
+	// popup's badges have none. The accessibility tree reads the label
+	// without the glyph. A pure function.
 	ChipIcon func(T) string
 	// Summary renders a caller-owned addendum (stats / freshness) just right
 	// of the state badge in tethered mode. It runs inside the chip's
@@ -384,6 +387,25 @@ func (inst *View[T]) renderPopupAndTether() {
 	}
 }
 
+// ToneIcon is the glyph a phase chip has for a tone when its host names none:
+// the status icons of the design system, with the primary tone as work under
+// way, which is what a phase of that tone is.
+func ToneIcon(tone badge.ToneE) string {
+	switch tone {
+	case badge.TonePrimary:
+		return icons.PhHourglass
+	case badge.ToneSuccess:
+		return icons.PhCheckCircle
+	case badge.ToneWarning:
+		return icons.PhWarning
+	case badge.ToneError:
+		return icons.PhXCircle
+	case badge.ToneInfo:
+		return icons.PhInfo
+	}
+	return icons.PhCircle
+}
+
 // chipVariant fills the chip in its tone, except for the neutral one: neutral
 // at full strength is the strongest contrast a theme has, and a phase of that
 // tone, "off" or "idle", is the one with the least to say. An outline keeps
@@ -406,8 +428,11 @@ func (inst *View[T]) renderChip() {
 		tone = inst.Opts.BadgeTone(current)
 	}
 	icon := ""
-	if inst.Opts.ChipIcon != nil {
+	switch {
+	case inst.Opts.ChipIcon != nil:
 		icon = inst.Opts.ChipIcon(current)
+	case inst.Opts.BadgeTone != nil:
+		icon = ToneIcon(tone)
 	}
 	tip := inst.Opts.ChipTooltip
 	if tip == "" {

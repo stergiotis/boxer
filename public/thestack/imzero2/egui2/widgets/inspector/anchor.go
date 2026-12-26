@@ -90,9 +90,12 @@ func AnchorToggleNamed(ids c.WidgetIdCreatorI, pinned *bool, name string) (click
 	// anchors to the toggle's full bbox, not just the glyph itself.
 	var tooltip string
 	if *pinned {
-		tooltip = "close inspector window"
+		tooltip = "Close the details"
 	} else {
-		tooltip = "open inspector window"
+		tooltip = "Show the details"
+	}
+	if name != anchorToggleDefaultName {
+		tooltip += ": " + name
 	}
 	for range c.AccessibleRegion(name).KeepIter() {
 		for range c.HoverText(tooltip).KeepIter() {
