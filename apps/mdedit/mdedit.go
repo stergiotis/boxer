@@ -28,11 +28,13 @@ package mdedit
 import (
 	"context"
 	"errors"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/applink"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mddocfacts"
@@ -622,12 +624,18 @@ func (inst *App) handOver(raw []byte) (handed bool, err error) {
 		name = "a handed-over document"
 	}
 	inst.adoptDocument(l.Text, name)
-	// The name a hand-over gave, for handing the text on.
+	// The name and committed book a hand-over gave, for handing the text on.
 	inst.nbHand.name = l.Name
 	if l.Mount != 0 {
 		inst.handedSnap = &handedSnapshot{mount: identifier.TaggedId(l.Mount), snap: time.Unix(0, l.SnapNanos), path: l.Path, name: name, text: l.Text, location: l.Location}
 		// The snapshot exists whether or not this window can read it.
 		inst.snapRef = &snapshotRef{mount: inst.handedSnap.mount, snap: inst.handedSnap.snap, path: l.Path}
+	} else if l.Book != "" && l.Path != "" {
+		clean := path.Clean(l.Path)
+		inst.nbHand.book, inst.nbHand.bookPath = l.Book, clean
+		if resolved, rErr := appbook.Resolve(appbook.Ref{Kind: app.KindNotebooklet, Book: l.Book, Path: clean}); rErr == nil {
+			inst.setSnapshotImages(newSnapshotImages(resolved.Files, path.Base(clean), "book:"+l.Book+":"+clean))
+		}
 	}
 	// The mode now; the location once the text is parsed, and again when
 	// the snapshot's text replaces the handed one (ADR-0347 §SD3).
@@ -645,6 +653,7 @@ func (inst *App) adoptDocument(text string, name string) {
 	inst.cancelSnapshotLoad()
 	inst.setSnapshotImages(nil)
 	inst.snapRef = nil
+	inst.nbHand.name, inst.nbHand.book, inst.nbHand.bookPath = "", "", ""
 	inst.setStatus("opened " + name + " — not autosaved: Save to keep it")
 }
 
@@ -717,7 +726,7 @@ func (inst *App) renderBody() {
 	inst.applyRestore()
 	inst.drainFollow()
 	inst.drainSnapshotLoad()
-	if inst.pollHandedSnapshot() || inst.pollSnapshotImages() {
+	if inst.pollHandedSnapshot() || inst.pollSnapshotImages() || inst.drainNotebookHandover() {
 		c.RequestRepaint()
 	}
 	// The host repaints reactively; while a follow is live, a low-rate tick
@@ -726,7 +735,6 @@ func (inst *App) renderBody() {
 	if inst.followActive {
 		c.RequestRepaintAfter(followTickSecs)
 	}
-	inst.drainNotebookHandover()
 	inst.clearDiscardConfirm()
 	inst.mirrorPhase()
 	inst.refreshDerived()

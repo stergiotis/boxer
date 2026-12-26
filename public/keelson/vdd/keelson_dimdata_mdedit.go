@@ -37,4 +37,9 @@ var (
 				MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 	MembMdeditLaunchLocation = KeelsonHrNkRegistry.MustBegin("mdeditLaunchLocation", 254).
 					MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
+	// MembMdeditLaunchBook names the registered book a committed notebook is
+	// a document of, so editing it in mdedit and handing it back keeps its
+	// book and blobs intact. The ordinal continues after notebookLaunchHistory.
+	MembMdeditLaunchBook = KeelsonHrNkRegistry.MustBegin("mdeditLaunchBook", 293).
+				MustAddRestriction("stringArray", common.MembershipSpecLowCardRef, registry.CardinalityZeroToOne).End()
 )
