@@ -1460,8 +1460,8 @@ func (inst *App) renderContext() {
 	for range c.IdScope(inst.ids.PrepareStr("ctx")) {
 		n := uint64(0)
 		line := func(x *Row, self bool) {
-			text := inst.picker.format(x.Ts(), "15:04:05.000") + "  " + x.Kind + "  " + x.Headline
-			if listrow.New(inst.ids.PrepareSeq(n), text, self).SendResp().HasPrimaryClicked() && !self {
+			if listrow.New(inst.ids.PrepareSeq(n), x.Headline, self).State(x.Kind).
+				Right(inst.picker.format(x.Ts(), "15:04:05.000")).SendResp().HasPrimaryClicked() && !self {
 				inst.selectGesture(x.Id)
 			}
 			n++
