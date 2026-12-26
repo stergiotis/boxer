@@ -24,7 +24,9 @@ type Input struct {
 	// Bus is the window's bus; without one nothing is drawn.
 	Bus app.BusI
 	// BusCtx is what the edit's bus calls run under — the window's
-	// app.ContextOf, kept by the Editing from the edit's start.
+	// app.ContextOf, kept by the Editing from the edit's start. It is
+	// required: without it the button hands nothing over and the status
+	// line says so.
 	BusCtx context.Context
 	// Name is the file name the editor shows; its extension picks the
 	// editor's syntax.
