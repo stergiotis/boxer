@@ -46,9 +46,10 @@ type pageState struct {
 	// prepared is the lane the page's reading is prepared on: the stored
 	// one, apart from the Read face's, which may show a live one. view
 	// owns what landed; givenKey names the text it is of.
-	prepared bgjob.Keyed[*notebookview.Prepared]
-	view     *notebookview.View
-	givenKey string
+	prepared   bgjob.Keyed[*preparedBox]
+	disposeSet bool
+	view       *notebookview.View
+	givenKey   string
 
 	// export takes the pictures' streams, frame by frame; staged is one
 	// whose streams are with the host, and stage the host's job that draws
@@ -119,6 +120,14 @@ func (inst *pageState) wantsFront() (front bool) {
 // render draws the Page tab's body.
 func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 	pg := inst
+	if !pg.disposeSet {
+		pg.prepared.SetDispose(func(b *preparedBox) {
+			if b != nil {
+				b.p.Release()
+			}
+		})
+		pg.disposeSet = true
+	}
 	nb, fsys, key := h.nb, h.fsys, h.key
 	if (pg.export != nil || pg.staged != nil) && pg.exportKey != key {
 		// The text moved under the export: its pictures are of another one.
@@ -134,14 +143,15 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 		c.Label("There is no notebook to show as a page.").Wrap().Send()
 		return
 	}
-	p, done, err, preparing := pg.prepared.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*notebookview.Prepared, error) {
-		return notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report}), nil
+	b, done, err, preparing := pg.prepared.DemandReporting(key, func(_ context.Context, report bgjob.Reporter) (*preparedBox, error) {
+		return &preparedBox{p: notebookview.PrepareFrom(nb, notebookview.Source{Files: fsys, Report: report})}, nil
 	})
-	if done && err == nil && p != nil && pg.givenKey != key {
+	if done && err == nil && b != nil && b.p != nil && pg.givenKey != key {
 		if pg.view == nil {
 			pg.view = notebookview.New(h.ids, "page", notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true})
 		}
-		pg.view.Set(p)
+		pg.view.Set(b.p)
+		b.p = nil
 		pg.givenKey = key
 	}
 	ready := pg.view != nil && pg.givenKey == key
@@ -169,6 +179,10 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 		}
 	}
 	if !ready {
+		if done && err != nil {
+			c.Label("The page could not be prepared: " + err.Error()).Wrap().Send()
+			return
+		}
 		if preparing || !done {
 			c.RequestRepaint()
 		}
@@ -246,8 +260,9 @@ func (inst *pageState) land(ctx app.FrameContextI, h pageHost) {
 	ex := pg.staged
 	pg.stage, pg.staged = "", nil
 	switch {
-	case ex == nil:
+	case ex == nil || (pg.exportKey != "" && pg.exportKey != h.key):
 		// Dropped while the host drew: the tab closed or the text moved.
+		pg.exportKey = ""
 	case res.Phase != app.StagePhaseCompleted:
 		pg.exportKey = ""
 		h.failed("the pictures were not drawn — "+res.Reason, nil)

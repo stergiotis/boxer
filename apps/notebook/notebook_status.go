@@ -13,6 +13,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
 
@@ -65,6 +66,14 @@ func (inst *App) renderStanding(snap problems.Snapshot) {
 		}
 		if detail := inst.phaseDetail(); detail != "" {
 			weakLabel(detail)
+		}
+	}
+	if inst.doc != nil && inst.bus != nil && (inst.externalEdit.Active() || inst.externalEdit.Conflict()) {
+		if r := editexternally.Render(editexternally.Input{
+			Ids: inst.ids, ScopeKey: "editExternallyStatus", Editing: &inst.externalEdit, Bus: inst.bus, BusCtx: inst.scope.TailContext(),
+			Name: inst.doc.name, Text: string(inst.doc.text), Disabled: inst.collect.job.Running(), Small: true,
+		}); r.Replace {
+			inst.applyExternalSave(r.Text)
 		}
 	}
 	inst.renderSuggestedCount()

@@ -156,7 +156,7 @@ func (inst *App) drainFollow() (following bool) {
 	if f := inst.doc.file; f != nil {
 		name = f.name
 	}
-	if inst.doc.edited || inst.keptOfFile(inst.doc.file) {
+	if inst.doc.edited || inst.keptOfFile(inst.doc.file) || inst.cells.openKey() != 0 || inst.views.source.dirty() {
 		inst.setNote(name + " changed on disk; it was not read again, so your edits stay. Open file… takes the version on disk")
 		return true
 	}
@@ -167,10 +167,10 @@ func (inst *App) drainFollow() (following bool) {
 // reload reads the followed file again on the file door's round trip; it
 // lands as a file opened, and the notebook at reopen is shown again.
 func (inst *App) reload(handle string, name string, reopen string) {
-	bus, ioCtx := inst.bus, inst.ioCtx
+	bus := inst.bus
 	inst.startDoor(doorReloading, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
 		report(0, 0, "reading "+name+" again")
-		body, err := readHandle(ioCtx, bus, handle)
+		body, err := readHandle(ctx, bus, handle)
 		if err != nil {
 			return nil, "", "The file changed on disk and could not be read again; the notebook on screen is the earlier one.", err
 		}

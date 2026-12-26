@@ -80,7 +80,6 @@ type EmbeddedPane struct {
 	key        string
 	salt       uint64
 	runOnMount bool
-	exports    *Exports
 }
 
 // NewEmbedded is a pane over the notebook text holds, inside the host cfg
@@ -113,120 +112,10 @@ func NewEmbedded(text []byte, cfg EmbedConfig) (pane *EmbeddedPane, err error) {
 	if p.refusal != "" {
 		return nil, eb.Build().Str("host", string(cfg.Host)).Str("key", cfg.Key).Str("class", p.class.String()).Errorf("not embedded: %s", p.refusal)
 	}
-	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key, runOnMount: cfg.RunOnMount, exports: &Exports{pane: p}}
+	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key, runOnMount: cfg.RunOnMount}
 	pane.salt = splitmix64.Forward(xxh3.HashString(identity) ^ embedSaltTag)
 	return
 }
-
-// NewEmbeddedDraft is a pane for a text that is being written, inside the
-// host cfg names: it starts with no notebook, takes each state of the text
-// through [EmbeddedPane.SetText], and stores nothing. Where [NewEmbedded]
-// refuses a text at construction, a draft pane shows what it is given and
-// says in [EmbeddedPane.State] why a run is refused: a text that is not yet
-// a notebook, or whose records do not classify read, is a state a draft
-// passes through. cfg.Files and cfg.RunOnMount are not read.
-func NewEmbeddedDraft(cfg EmbedConfig) (pane *EmbeddedPane, err error) {
-	if cfg.Host == "" {
-		return nil, eb.Build().Str("key", cfg.Key).Errorf("an embedded notebook needs its host's app id")
-	}
-	if !validEmbedKey(cfg.Key) {
-		return nil, eb.Build().Str("host", string(cfg.Host)).Str("key", cfg.Key).Errorf("an embedded notebook's key is one token of letters, digits, '-' and '_'")
-	}
-	identity := string(cfg.Host) + "#" + cfg.Key
-	if cfg.OwnWindow {
-		identity = string(cfg.Host)
-	}
-	run, rewrite := cfg.Run, cfg.Rewrite
-	p := newPane(paneConfig{identity: identity, scopeKey: "notebook-" + cfg.Key, run: func() mdnotebook.RunFunc { return run },
-		rewrite: func() mdnotebook.RewriteFunc { return rewrite },
-		maxRows: cfg.MaxRows, maxBytes: cfg.MaxBytes, catalog: cfg.Catalog, draft: true})
-	pane = &EmbeddedPane{pane: p, host: cfg.Host, key: cfg.Key, exports: &Exports{pane: p}}
-	pane.salt = splitmix64.Forward(xxh3.HashString(identity) ^ embedSaltTag)
-	return
-}
-
-// SetText makes the notebook text holds the pane's, read with files as its
-// directory (nil for a text that names no file). A live reading of another
-// text is let go and a run of one is dropped, as for any change of the text
-// (ADR-0380 §SD4); a text equal to the one on hand changes nothing. A text
-// that cannot be read as a notebook leaves the pane with none and is the
-// error. The records are classified off the frame, so a run started at once
-// may be refused as not yet checked.
-func (inst *EmbeddedPane) SetText(text []byte, files fs.FS) (err error) {
-	p := inst.pane
-	key := p.cfg.identity + "\x00" + mdnotebook.BlobHash(text)
-	if key == p.textKey && p.nb != nil {
-		return nil
-	}
-	nb, err := mdnotebook.Read(text)
-	if err != nil {
-		p.setDocument(nil, nil, key)
-		p.dropView()
-		return eb.Build().Str("host", string(inst.host)).Str("key", inst.key).Errorf("read the notebook: %w", err)
-	}
-	p.setDocument(nb, files, key)
-	return nil
-}
-
-// Classified says whether the records of the text on hand have been
-// checked for whether they only read. Until then a run is refused as not
-// yet checked; [EmbeddedPane.Poll] lands the check.
-func (inst *EmbeddedPane) Classified() bool { return inst.pane.isClassified() }
-
-// Records are the records of the live reading on screen, in document
-// order: nil while the stored reading is shown.
-func (inst *EmbeddedPane) Records() (shapes []RecordShape) { return inst.pane.liveShapes }
-
-// Figures are the figures of the text over the live reading on screen, in
-// document order, each with the value the run computed: nil while the
-// stored reading is shown.
-func (inst *EmbeddedPane) Figures() (figures []FigureValue) { return inst.pane.liveFigures }
-
-// LiveRun numbers the run whose results are on screen, 0 while the stored
-// reading is: what a claim about those results names. A text drawn over the
-// results of an earlier run has that run's number.
-func (inst *EmbeddedPane) LiveRun() uint64 {
-	if inst.pane.shown != readingLive {
-		return 0
-	}
-	return inst.pane.liveRun
-}
-
-// LiveResults is the notebook sealed over the results on screen, in a pane
-// that keeps them ([NewEmbeddedDraft]): nil otherwise, and while the stored
-// reading is shown. It is not changed once made, so a reader off the frame
-// may hold it.
-func (inst *EmbeddedPane) LiveResults() *mdnotebook.Collected {
-	if inst.pane.shown != readingLive {
-		return nil
-	}
-	return inst.pane.liveSealed
-}
-
-// DrawingOver says the text on hand is being drawn over the results of the
-// last run, which its records still are: the stored reading is on screen
-// for the moment, and [EmbeddedPane.Poll] lands the live one without the
-// server being asked. A host that answers a writer holds its answer until
-// this is false, so what the writer reads next is the text over its results.
-func (inst *EmbeddedPane) DrawingOver() bool {
-	p := inst.pane
-	return p.shown == readingStored && p.drawnOver() && !p.job.Running()
-}
-
-// ScrollToCell asks for cell i of the text on hand, as
-// [mdnotebook.Notebook.Cells] indexes them, at the top of the pane's cell
-// stack. The scroll happens when the pane next draws that text and is
-// animated; [EmbeddedPane.Scrolling] says when it has come to rest.
-func (inst *EmbeddedPane) ScrollToCell(i int) { inst.pane.scrollToCell(i) }
-
-// Scrolling says a scroll asked for with [EmbeddedPane.ScrollToCell] is
-// still to be drawn or still moving. A host keeps its frames coming while
-// it is true.
-func (inst *EmbeddedPane) Scrolling() bool { return inst.pane.scrolling() }
-
-// Exports is how the pane's notebook leaves the host's window as a file
-// the person chooses.
-func (inst *EmbeddedPane) Exports() *Exports { return inst.exports }
 
 // embedSaltTag keeps a pane's widget scope apart from another package's
 // salt of the same string.
@@ -257,7 +146,6 @@ func (inst *EmbeddedPane) Identity() string { return inst.pane.cfg.identity }
 func (inst *EmbeddedPane) Mount(ctx app.MountContextI) (err error) {
 	p := inst.pane
 	p.mount(ctx)
-	inst.exports.mount(ctx)
 	if inst.runOnMount {
 		err = p.startRun()
 	}
@@ -275,7 +163,6 @@ func (inst *EmbeddedPane) Frame(ctx app.FrameContextI) (err error) {
 
 // Unmount cancels a run and lets go of what is shown.
 func (inst *EmbeddedPane) Unmount(ctx app.MountContextI) (err error) {
-	inst.exports.close()
 	inst.pane.close()
 	return
 }

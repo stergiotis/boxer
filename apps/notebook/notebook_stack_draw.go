@@ -581,10 +581,11 @@ func (inst *cellStack) renderAddMenu(label string, next uint64) {
 	}
 }
 
-func (inst *cellStack) addItems(next uint64) {
+func (inst *cellStack) addItems(next uint64) (chosen bool) {
 	item := func(id string, label string, kind mdnotebook.CellKindE, renderer string) {
 		if c.Button(inst.ids.PrepareStr(id), c.Atoms().Text(label).Keep()).Frame(false).SendResp().HasPrimaryClicked() {
 			inst.do = func() { inst.add(next, kind, renderer) }
+			chosen = true
 		}
 	}
 	item("text", icons.PhTextT+" Text", mdnotebook.CellKindProse, "")
@@ -593,6 +594,7 @@ func (inst *cellStack) addItems(next uint64) {
 	for _, r := range nbdraft.KnownRenderers() {
 		item("as-"+r, icons.PhChartLine+" Shown as "+r, mdnotebook.CellKindPresentation, r)
 	}
+	return
 }
 
 // renderMark says what an agent did to a cell, until the person settles it.

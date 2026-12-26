@@ -162,7 +162,7 @@ operation adds.
    the charts, and the records that compute it last, under a heading of
    their own. **These writes cost no run:** a result goes out of date only
    when its record, or one it reads, changes.
-5. `check_notebook`. A notebook is done when it answers `ready`: nothing is
+6. `check_notebook`. A notebook is done when it answers `ready`: nothing is
    listed and every record has a current result. `needs_run` lists the
    others with why.
 

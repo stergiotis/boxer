@@ -102,7 +102,7 @@ type resultSet struct {
 }
 
 // stateOf says where a query of the text with the given statements stands.
-func (inst *resultSet) stateOf(name string, statements map[string]string) (qs queryState) {
+func (inst *resultSet) stateOf(name string, statements mdnotebook.Statements) (qs queryState) {
 	qs.name = name
 	h, shown := inst.held[name]
 	if shown {
@@ -110,10 +110,10 @@ func (inst *resultSet) stateOf(name string, statements map[string]string) (qs qu
 	}
 	f, failed := inst.failed[name]
 	if failed {
-		_, moved := f.basis.Outdated(name, statements)
+		_, moved := f.basis.OutdatedIn(name, statements)
 		failed = !moved
 	}
-	edited, outdated := h.basis.Outdated(name, statements)
+	edited, outdated := h.basis.OutdatedIn(name, statements)
 	switch {
 	case inst.running[name]:
 		qs.state = queryRunning

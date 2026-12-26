@@ -13,7 +13,7 @@ import (
 func TestDraftKeepsItsNewestRevisions(t *testing.T) {
 	var d Draft
 	for i := 0; i < MaxRevisions+5; i++ {
-		_, changed, err := d.Commit(strings.Repeat("x", i+1), SourceAgent, "task:t", "")
+		_, changed, err := d.CommitCells(strings.Repeat("x", i+1), SourceAgent, "task:t", "", nil)
 		require.NoError(t, err)
 		require.True(t, changed)
 	}
@@ -22,15 +22,13 @@ func TestDraftKeepsItsNewestRevisions(t *testing.T) {
 	assert.Equal(t, MaxRevisions+5, head, "a number is not handed out twice")
 	_, kept := d.TextOf(5)
 	assert.False(t, kept, "the oldest were let go")
-	_, err := d.Revert(5, "person")
-	assert.Error(t, err)
 }
 
 func TestDraftRefusesWhatItCannotHold(t *testing.T) {
 	var d Draft
-	_, _, err := d.Commit(strings.Repeat("a", MaxBytes+1), SourceAgent, "", "")
+	_, _, err := d.CommitCells(strings.Repeat("a", MaxBytes+1), SourceAgent, "", "", nil)
 	assert.Error(t, err)
-	_, _, err = d.Commit("a\xffb", SourceAgent, "", "")
+	_, _, err = d.CommitCells("a\xffb", SourceAgent, "", "", nil)
 	assert.Error(t, err)
 	head, _ := d.Head()
 	assert.Equal(t, 0, head)
@@ -50,10 +48,10 @@ func TestHistoryKeepsWhatFits(t *testing.T) {
 		return string(b)
 	}
 	for i := 0; i < 8; i++ {
-		_, _, err := d.Commit(noise(8<<10), SourceAgent, "task:t", "step")
+		_, _, err := d.CommitCells(noise(8<<10), SourceAgent, "task:t", "step", nil)
 		require.NoError(t, err)
 	}
-	_, _, err := d.Commit("head\n", SourceAgent, "", "")
+	_, _, err := d.CommitCells("head\n", SourceAgent, "", "", nil)
 	require.NoError(t, err)
 
 	all, err := d.History(1 << 20)
@@ -87,7 +85,7 @@ func TestHistoryOfSmallStepsIsKeptWhole(t *testing.T) {
 	text := ""
 	for i := 0; i < 60; i++ {
 		text += "A paragraph of the report, number " + strconv.Itoa(i) + ", with a figure and a remark.\n\n"
-		_, _, err := d.Commit(text, SourceAgent, "task:t", "")
+		_, _, err := d.CommitCells(text, SourceAgent, "task:t", "", nil)
 		require.NoError(t, err)
 	}
 	h, err := d.History(KeptMaxBytes - len(text) - 512)

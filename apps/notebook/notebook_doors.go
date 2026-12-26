@@ -404,14 +404,16 @@ func doorCancelled(what string) string {
 // startDoor runs one round trip of the file door off the frame; a second
 // one waits for the first. run reports how far it came through report; a
 // round trip the person cancelled drops what it opened, and says so.
-func (inst *App) startDoor(what string, run tripRun[*fileOpened]) {
+func (inst *App) startDoor(what string, run tripRun[*fileOpened]) (started bool) {
 	if inst.bus == nil || inst.scope == nil {
 		inst.fail(sourceFileDoor, problems.Problem{Code: codeFileNotOpened, Message: whyNoHostFiles})
-		return
+		return false
 	}
 	if !inst.doors.trip.start(inst.scope, what, doorCancelled, run) {
 		inst.setNote("the window is still reading or writing a file; try again when it is done")
+		return false
 	}
+	return true
 }
 
 // landDoors takes what the file door's last round trip came to.
@@ -431,6 +433,15 @@ func (inst *App) landDoors() {
 		return
 	}
 	reloaded := did == doorReloading
+	if reloaded {
+		switch {
+		case inst.doc == nil || inst.doc.handle != landed.handle:
+			return
+		case inst.doc.edited || inst.keptOfFile(inst.doc.file) || inst.cells.openKey() != 0 || inst.views.source.dirty():
+			inst.setNote(landed.name + " changed on disk; it was not read again, so your edits stay. Open file… takes the version on disk")
+			return
+		}
+	}
 	switch {
 	case landed.fsys == nil:
 		inst.dropOpening()
@@ -475,9 +486,12 @@ func (inst *App) landDoors() {
 func (inst *App) openFile() {
 	bus, ioCtx := inst.bus, inst.ioCtx
 	inst.startDoor(doorOpening, func(ctx context.Context, report bgjob.Reporter) (landed *fileOpened, note string, failed string, err error) {
-		name, body, handle, cancelled, err := pickAndRead(ioCtx, bus, func(name string) { report(0, 0, "reading "+name) })
+		name, body, handle, cancelled, err := pickAndRead(ctx, bus, func(name string) { report(0, 0, "reading "+name) })
 		switch {
-		case cancelled:
+		case cancelled || ctx.Err() != nil:
+			if handle != "" {
+				teardownFollow(ioCtx, bus, handle, nil)
+			}
 			return nil, "", "", nil
 		case err != nil:
 			return nil, "", "The file was not read, so nothing was opened.", err
@@ -627,7 +641,7 @@ func (inst *App) exportFile() {
 	missing := len(inst.cells.needed)
 	s := inst.sealing()
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
-	inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
+	if !inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
 		func(ctx context.Context, report bgjob.Reporter) (out saved, err error) {
 			report(0, 0, "writing "+doc.name+" and the files it names")
 			sealed, err := s.seal()
@@ -649,7 +663,9 @@ func (inst *App) exportFile() {
 				return note
 			}
 			return
-		}))
+		})) {
+		s.release()
+	}
 }
 
 // pickAndWrite opens the host's save dialog and writes data to the file the
@@ -670,6 +686,11 @@ func pickAndWrite(ctx context.Context, bus app.BusI, suggested string, data []by
 	if !dr.Granted {
 		return "", true, nil
 	}
+	defer func() {
+		if dr.HandleSubjectPrefix != "" && bus != nil {
+			_, _ = app.RequestWithin(context.WithoutCancel(ctx), bus, followTeardownTimeout, dr.HandleSubjectPrefix+opClose, nil)
+		}
+	}()
 	ack, err := app.RequestWithin(ctx, bus, fsbroker.HandleOpTimeout, dr.HandleSubjectPrefix+".write", data)
 	if err != nil {
 		return "", false, eh.Errorf("write the file: %w", err)
