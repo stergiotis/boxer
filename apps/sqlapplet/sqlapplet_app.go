@@ -109,6 +109,9 @@ type appletApp struct {
 	m   app.Manifest
 
 	inner *play.PlayApp
+	// sqlDef caches the immutable parameter and signal analysis of def.SQL,
+	// built once in Mount for get_definition and filtered set_signal.
+	sqlDef *appletSqlDef
 	// binder keeps the declared dataset aliases bound to live datasets for
 	// the life of the window and carries the notice the window shows while
 	// one is missing (sqlapplet_datasets.go). nil for the dataset-less
@@ -159,6 +162,7 @@ func (inst *appletApp) Mount(ctx app.MountContextI) (err error) {
 	// head of the drawer (ADR-0415 §SD6).
 	inner.SetDefinitionProvenance(appbook.Provenance(inst.m.Id))
 	inst.inner = inner
+	inst.sqlDef = buildAppletSqlDef(inst.def.SQL)
 	inst.binder = binder
 	return
 }
@@ -196,6 +200,7 @@ func (inst *appletApp) Unmount(ctx app.MountContextI) (err error) {
 		inst.inner.Close()
 	}
 	inst.inner = nil
+	inst.sqlDef = nil
 	if inst.binder != nil {
 		inst.binder.Close()
 		inst.binder = nil

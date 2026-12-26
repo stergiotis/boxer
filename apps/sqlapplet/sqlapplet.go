@@ -51,6 +51,17 @@ const (
 	EndpointIntrospection
 )
 
+// String names the endpoint as frontmatter and get_definition spell it.
+func (inst EndpointE) String() (s string) {
+	switch inst {
+	case EndpointIntrospection:
+		s = "introspection"
+	default:
+		s = "default"
+	}
+	return
+}
+
 // TabSel is one entry of an explicit frontmatter `tabs:` list: a result-panel
 // slug, optionally bound to a split node by CTE name (`table:recent`,
 // ADR-0132 §SD4 riding ADR-0097 slice 6c), and optionally placed in a layout

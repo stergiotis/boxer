@@ -1,0 +1,13 @@
+# The scripted model of chat-coordinator-applet.scene.md (ADR-0274 M4): one
+# reply per line, picked by the conversation's position.
+# Turn 1: find the Go packages applet, ask for access, open it, inspect its
+# definition, drive a pinned parameter and a live signal, run and sample rows.
+{"tool":"describe_app","args":{"search":"go packages"}}
+{"tool":"request_access","args":{"plan":"inspect Go packages around sqlapplet","open":[{"app":"github.com/stergiotis/boxer/apps/sqlapplet/go-packages"}],"destinations":["keelson:go_packages","keelson:go_package_props","keelson:go_imports"]}}
+{"tool":"open_window","args":{"app":"github.com/stergiotis/boxer/apps/sqlapplet/go-packages"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"get_definition","args":{},"title":"Inspecting the applet definition"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"set_param","args":{"name":"filter","value":"apps/sqlapplet"},"reason":"narrow the package list to sqlapplet"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"set_signal","args":{"name":"selection_key","value":"github.com/stergiotis/boxer/apps/sqlapplet"},"reason":"focus the sqlapplet import neighbourhood"}}
+{"tool":"call_operation","args":{"window":"$window","operation":"run","args":{}}}
+{"tool":"call_operation","args":{"window":"$window","operation":"sample_rows","args":{"limit":5}}}
+{"content":"Opened Go packages, inspected its definition, filtered to apps/sqlapplet, focused its import neighbourhood, and sampled the result."}
