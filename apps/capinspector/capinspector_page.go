@@ -19,6 +19,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
@@ -41,12 +42,6 @@ const (
 	// listShare is the part of the window the list takes when it opens: its
 	// longest line at the narrowest window, 900 points.
 	listShare = 0.31
-	// listGap is the space between two lines of the list, small so that the
-	// whole list stands in the window at the size it opens with.
-	listGap float32 = 4
-	// listRoomyWidth is the width from which a row has room for the longest
-	// name, state and count beside each other.
-	listRoomyWidth float32 = 280
 
 	rowHeight float32 = 24
 )
@@ -103,44 +98,31 @@ func inkOf(tone badge.ToneE) color.Color {
 }
 
 func (inst *App) renderList() {
-	width, _, _ := c.CapturePaneSize(c.ProbeSeq(inst.schemaScopePrefix(), "list"))
-	roomy := width >= listRoomyWidth
-	c.UiSetItemSpacing(styletokens.GapItems(inst.density), listGap)
 	for _, g := range groups() {
 		sectionhead.New(g.Title).Send()
-		for range c.VerticalCenteredJustified().KeepIter() {
+		for range listrow.Rows() {
 			for _, id := range g.Caps {
-				inst.renderListRow(Registry[id], roomy)
+				inst.renderListRow(Registry[id])
 			}
 		}
 	}
 }
 
 // renderListRow is one capability: its name, its state where it does not run
-// as it should, and how many apps can ask for it. roomy says that the list is
-// wide enough for all three; in a narrower one a row with a state would take
-// a second line, so there it leaves the count to the hover and the
-// capability's page.
-func (inst *App) renderListRow(spec CapSpec, roomy bool) {
+// as it should, and how many apps can ask for it.
+func (inst *App) renderListRow(spec CapSpec) {
 	count := "every app"
 	if spec.Everyone == "" {
 		count = plural(countApps(inst.uses.of[spec.Id]), "app")
 	}
 	state, tone, note := standing(spec)
-	atoms := c.Atoms().Text(spec.Display)
-	name, tip, right := spec.Display+", "+count, spec.Purpose, count
+	warning := ""
 	if note != "" {
-		atoms = atoms.BeginRichTextColored(inkOf(tone), color.Transparent, icons.PhWarning+" "+lowerFirst(state)).Small().End()
-		name = spec.Display + ", " + lowerFirst(state) + ", " + count
-		if !roomy {
-			tip += "\n\nCan be asked for by " + count + "."
-			right = ""
-		}
+		warning = icons.PhWarning + " " + lowerFirst(state)
 	}
 	selected := spec.Id == inst.selectedCap
-	if c.Button(inst.ids.PrepareStr("cap-"+spec.Id), atoms.Keep()).
-		Selected(selected).FrameWhenInactive(false).ReserveFrame().Small().RightText(right).
-		HoverText(tip).AccessibleName(name).SendResp().HasPrimaryClicked() && !selected {
+	if listrow.New(inst.ids.PrepareStr("cap-"+spec.Id), spec.Display, selected).State(warning).StateTone(tone).Right(count).
+		Tip(spec.Purpose).SendResp().HasPrimaryClicked() && !selected {
 		inst.selectCapGesture(spec.Id)
 	}
 }

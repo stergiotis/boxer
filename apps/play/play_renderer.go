@@ -92,7 +92,7 @@ const (
 	// button padding and inset: what a re-fit cell may measure at most.
 	colMaxRunes      = 50
 	colSampleRows    = 64
-	historyLabelChar = 46 // one-line label fit target
+	historyLabelChar = 200 // of a run in the list, which cuts it to its pane and has the rest in the tooltip
 	// previewDebounce is the idle window the editor buffer must sit for before
 	// the nanopass formatting pipeline runs. Parsing is ~1–10 ms so debouncing
 	// keeps the UI from thrashing under continuous keystrokes.

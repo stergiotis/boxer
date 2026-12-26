@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/tree"
 )
@@ -245,9 +246,7 @@ func (inst *HelpHost) renderHit(i int, cur help.RefT) {
 	}
 	// The id is the hit's place: a ref is not unique, since two headings of a
 	// page can have one slug.
-	if c.Button(inst.ids.PrepareStr("hit-"+strconv.Itoa(i)), c.Atoms().Text(title).Keep()).
-		Selected(h.Ref == cur).FrameWhenInactive(false).ReserveFrame().Small().Truncate().
-		HoverText(title + "\n" + detail).SendResp().HasPrimaryClicked() {
+	if listrow.New(inst.ids.PrepareStr("hit-"+strconv.Itoa(i)), title, h.Ref == cur).Tip(detail).SendResp().HasPrimaryClicked() {
 		inst.showDocGesture(h.Ref)
 	}
 	for range c.HorizontalTop().KeepIter() {

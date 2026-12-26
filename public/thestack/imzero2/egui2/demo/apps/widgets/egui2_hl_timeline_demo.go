@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/listrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timerangepicker"
@@ -116,7 +117,7 @@ func laneName(lane *layout.Lane) (name string) {
 }
 
 // renderSiblingAnnotationPanel demonstrates the cross-widget linking
-// pattern. A SelectableLabel per annotation reflects the timeline's
+// pattern. A row per annotation reflects the timeline's
 // current selection (driven by Timeline.Selection() → SelectionAnnotation)
 // and, on click, calls Timeline.SelectAnnotationByNumber to drive
 // selection state in the OTHER direction. In a real app this panel would
@@ -129,12 +130,8 @@ func renderSiblingAnnotationPanel(ids *c.WidgetIdStack, s *timelineDemoState) {
 			continue
 		}
 		isSelected := sel.Kind == timeline.SelectionAnnotation && sel.Annotation == a
-		text := fmt.Sprintf("#%d  %s  %s",
-			a.Number,
-			a.AsTime().Format("01-02 15:04"),
-			a.Label)
-		if c.SelectableLabel(ids.PrepareSeq(uint64(0xA1100+uint64(a.Number))), isSelected, text).
-			SendResp().HasPrimaryClicked() {
+		if listrow.New(ids.PrepareSeq(uint64(0xA1100+uint64(a.Number))), fmt.Sprintf("#%d  %s", a.Number, a.Label), isSelected).
+			Right(a.AsTime().Format("01-02 15:04")).SendResp().HasPrimaryClicked() {
 			s.tl.SelectAnnotationByNumber(a.Number)
 		}
 	}
