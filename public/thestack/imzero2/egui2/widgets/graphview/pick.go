@@ -114,7 +114,7 @@ func (v *View) pickNode(px, py float32) int32 {
 		v.grid.build(&v.g, v.style.NodeRadius)
 	}
 	pg := &v.grid
-	reachPx := max(radiusPx(pg.maxR, v.cam.Zoom)+v.style.DonutWidth, pickMinPx)
+	reachPx := max(radiusPx(pg.maxR, v.markZoom())+v.style.DonutWidth, pickMinPx)
 	reach := reachPx / v.cam.Zoom
 	wx, wy := v.cam.ToWorld(px, py)
 	// Outside the padded bounds no disc can contain the point.

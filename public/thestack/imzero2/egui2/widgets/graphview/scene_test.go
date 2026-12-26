@@ -11,6 +11,8 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/fffi2/typed"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/camera"
 )
 
 // scene is a headless widget under a scripted state manager (package
@@ -289,4 +291,255 @@ func TestSceneHideEdgesPicksNoEdge(t *testing.T) {
 	s.frame(nodes, edges)
 	_, ok = s.v.HoveredEdge()
 	require.True(t, ok)
+}
+
+// pathGraph is the path 1–2–3–4 along the x axis, 100 world units apart.
+func pathGraph() (nodes []NodeSpec, edges []EdgeSpec) {
+	for i := uint64(1); i <= 4; i++ {
+		nodes = append(nodes, NodeSpec{Id: i, Label: string(rune('a' + i - 1)), Pinned: true, PinX: float32(i) * 100})
+		if i > 1 {
+			edges = append(edges, EdgeSpec{From: i - 1, To: i})
+		}
+	}
+	return
+}
+
+func (s *scene) press(nodes []NodeSpec, edges []EdgeSpec, codes ...keycodes.Code) []Event {
+	var h widgethandle.WidgetHandle
+	for range c.IdScope(s.ids.PrepareStr(s.v.key)) {
+		h = widgethandle.Make(s.ids.PrepareStr("graphview-keys").Derive())
+	}
+	var ks []c.CapturedKey
+	for _, k := range codes {
+		ks = append(ks, c.CapturedKey{Code: k})
+	}
+	s.sm.ScriptResponse(h, c.HasFocusResponseFlags)
+	s.sm.ScriptCapturedKeys(h, ks)
+	return s.frame(nodes, edges)
+}
+
+func TestTheArrowsWalkTheGraph(t *testing.T) {
+	s := newScene(t, "keys", Options{NodeClicking: true, NodeSelection: true}, 400, 300)
+	nodes, edges := pathGraph()
+	for range fitMinFrames + 1 {
+		s.frame(nodes, edges)
+	}
+	s.v.SelectNode(1)
+	require.Equal(t, int32(-1), s.v.cursorSlot(), "no cursor without the keyboard")
+	evs := s.press(nodes, edges, keycodes.ArrowRight, keycodes.ArrowRight, keycodes.Space)
+	require.Equal(t, []EventKindE{EventKindNodeClick, EventKindNodeDeselect, EventKindNodeSelect}, kinds(evs))
+	require.Equal(t, uint64(3), evs[0].Node, "from the selected node, two to the right")
+	require.Equal(t, []EventKindE{EventKindNodeDeselect}, kinds(s.press(nodes, edges, keycodes.Escape)))
+	require.False(t, s.v.keyMask().Has(keycodes.Escape), "nothing left to let go of")
+
+	// The picture follows the keyboard to a node out of sight; Home shows all.
+	fit, _, _ := s.v.Camera()
+	s.v.SetCamera(5, -5*300+200, 150)
+	s.press(nodes, edges, keycodes.ArrowRight)
+	x, _, _ := s.v.NodeCanvasPosition(4)
+	require.InDelta(t, 340, x, 1e-2)
+	s.press(nodes, edges, keycodes.Home)
+	z, _, _ := s.v.Camera()
+	require.Equal(t, fit, z)
+}
+
+func TestADoubleClickOnEmptyCanvasShowsTheWholeGraph(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		s := newScene(t, "dbl", Options{NoZoomAndPan: !own}, 400, 300)
+		nodes, edges := pathGraph()
+		s.frame(nodes, edges)
+		fit, _, _ := s.v.Camera()
+		s.v.SetCamera(5, 0, 0)
+		s.pointerAt(5, 290, c.PrimaryClickedResponseFlags|c.DoubleClickedResponseFlags)
+		s.frame(nodes, edges)
+		z, _, _ := s.v.Camera()
+		require.Equal(t, own, z == fit)
+	}
+}
+
+func TestASelectionKeepsItsNeighboursAndTheRestRecedes(t *testing.T) {
+	s := newScene(t, "focus", Options{NodeSelection: true}, 400, 300)
+	nodes, edges := pathGraph()
+	op := func() (out []float32) {
+		s.frame(nodes, edges)
+		for i := range nodes {
+			out = append(out, s.v.nodeOpacity(i))
+		}
+		for i := range edges {
+			out = append(out, s.v.edgeOpacity(i))
+		}
+		return
+	}
+	const q = recedeOpacity
+	require.Equal(t, []float32{1, 1, 1, 1, 1, 1, 1}, op())
+	s.v.SelectNode(1)
+	require.Equal(t, []float32{1, 1, q, q, 1, q, q}, op())
+	require.True(t, s.v.lab.placed[1], "a neighbour is labelled without LabelsAlways")
+	require.False(t, s.v.lab.placed[3])
+	s.v.Opts.NoSelectionFocus = true
+	require.Equal(t, []float32{1, 1, 1, 1, 1, 1, 1}, op())
+
+	// Hovering brings a node's edges out and dims nothing.
+	s.v.ClearSelection()
+	x, y, _ := s.v.NodeCanvasPosition(2)
+	s.pointerAt(x, y, 0)
+	require.Equal(t, []float32{1, 1, 1, 1, 1, 1, 1}, op())
+	require.Equal(t, []uint8{edgeOutHovered, edgeOutHovered, edgeOutNone}, s.v.em.out)
+}
+
+func TestTheHoveredEdgeNamesItsEnds(t *testing.T) {
+	s := newScene(t, "tip", Options{}, 400, 300)
+	nodes, edges := pathGraph()
+	s.frame(nodes, edges)
+	x1, y1, _ := s.v.NodeCanvasPosition(1)
+	x2, _, _ := s.v.NodeCanvasPosition(2)
+	s.pointerAt((x1+x2)/2, y1, 0)
+	s.frame(nodes, edges)
+	require.Equal(t, "a → b", s.v.edgeTip())
+	s.v.Opts.Undirected = true
+	require.Equal(t, "a – b", s.v.edgeTip())
+}
+
+func TestMarksKeepASizeWhereThereIsRoom(t *testing.T) {
+	v := twoNodeView(Options{})
+	v.style = DefaultStyle()
+	v.g.x[0], v.g.x[1] = 0, 9000
+	v.g.radius[1] = 10
+	at := func(w, h, z float32) (small, large float32) {
+		v.lastW, v.lastH, v.cam.Zoom = w, h, z
+		v.markZ = v.markZoomAt(z)
+		return v.nodeRadiusPx(0), v.nodeRadiusPx(1)
+	}
+	small, large := at(1000, 700, 0.1)
+	require.InDelta(t, markRadiusPx, small, 1e-5, "two nodes in a pane")
+	require.InDelta(t, 2*markRadiusPx, large, 1e-5, "sizes stay in proportion")
+	small, _ = at(60, 40, 0.006)
+	require.InDelta(t, nodeMinRadiusPx, small, 1e-5, "crowded: dots")
+	small, _ = at(1000, 700, 0.005)
+	require.InDelta(t, nodeMinRadiusPx, small, 1e-5, "zoomed out from, they shrink")
+	small, _ = at(1000, 700, 3)
+	require.InDelta(t, 15, small, 1e-5, "zoomed in, the camera decides")
+	v.hosted = true
+	small, _ = at(1000, 700, 0.1)
+	require.InDelta(t, nodeMinRadiusPx, small, 1e-5, "a host sized its own")
+}
+
+func TestAFitDoesNotBlowUpASmallGraph(t *testing.T) {
+	s := newScene(t, "one", Options{}, 400, 300)
+	s.frame([]NodeSpec{{Id: 1, Pinned: true, PinX: 70}}, nil)
+	r, _ := s.v.NodeScreenRadius(1)
+	require.InDelta(t, fitMaxRadiusPx, r, 1e-3)
+	x, y, _ := s.v.NodeCanvasPosition(1)
+	require.InDelta(t, 200, x, 1e-2)
+	require.InDelta(t, 150, y, 1e-2)
+}
+
+func TestAFitLeavesALargeDiscItsRoom(t *testing.T) {
+	at := func(id uint64, x, y, r float32) NodeSpec {
+		return NodeSpec{Id: id, Pinned: true, PinX: x, PinY: y, Radius: r}
+	}
+	for _, r := range []float32{5, 44, 100} {
+		s := newScene(t, "big", Options{}, 600, 400)
+		s.frame([]NodeSpec{at(1, 0, 0, r), at(2, -150, 0, 0), at(3, 150, 0, 0), at(4, 0, -110, 0), at(5, 0, 110, 0)}, nil)
+		x1, _, _ := s.v.NodeCanvasPosition(1)
+		x3, _, _ := s.v.NodeCanvasPosition(3)
+		px, _ := s.v.NodeScreenRadius(1)
+		require.Greater(t, x3-x1, px, "radius %v: the neighbour is not under the disc", r)
+		require.GreaterOrEqual(t, x3-x1, float32(149), "radius %v: nor is the graph drawn smaller for it", r)
+	}
+	// A large node elsewhere has no say in what a pair is framed at, and one at
+	// the edge of a wide graph stays on the canvas.
+	s := newScene(t, "far", Options{}, 600, 400)
+	n := []NodeSpec{at(1, 0, 0, 100), at(2, 5900, 0, 0), at(3, 6000, 0, 0)}
+	s.frame(n, nil)
+	x, _, _ := s.v.NodeCanvasPosition(1)
+	px, _ := s.v.NodeScreenRadius(1)
+	require.GreaterOrEqual(t, x-px, float32(0))
+	s.v.FitNodes([]uint64{2, 3})
+	s.frame(n, nil)
+	x2, _, _ := s.v.NodeCanvasPosition(2)
+	x3, _, _ := s.v.NodeCanvasPosition(3)
+	require.Greater(t, x3-x2, float32(300))
+}
+
+func TestWhatIsNotDrawnIsNotBroughtOut(t *testing.T) {
+	s := newScene(t, "unseen", Options{NodeSelection: true}, 400, 300)
+	nodes, _ := pathGraph()
+	s.v.g.declN.fromSpecs(nodes)
+	cols := &EdgeColumns{From: []uint64{1, 2, 3}, To: []uint64{2, 3, 4}, Opacity: []float32{0, 1, 1}}
+	draw := func() {
+		_, err := s.v.RenderColumns(&s.v.g.declN, cols, s.w, s.h)
+		require.NoError(t, err)
+		s.sm.ScriptReset()
+	}
+	draw()
+	s.v.SelectNode(2)
+	draw()
+	require.Equal(t, uint8(edgeOutNone), s.v.edgeOut(0))
+	require.Equal(t, float32(recedeOpacity), s.v.nodeOpacity(0), "nor is its far end a neighbour")
+	require.Equal(t, uint8(edgeOutSelected), s.v.edgeOut(1))
+}
+
+func TestAnEdgePointedAtDoesNotRecede(t *testing.T) {
+	s := newScene(t, "edge", Options{NodeSelection: true}, 400, 300)
+	nodes, edges := pathGraph()
+	s.frame(nodes, edges)
+	s.v.SelectNode(1)
+	x3, y, _ := s.v.NodeCanvasPosition(3)
+	x4, _, _ := s.v.NodeCanvasPosition(4)
+	s.pointerAt((x3+x4)/2, y, 0)
+	s.frame(nodes, edges)
+	require.Equal(t, float32(1), s.v.edgeOpacity(2))
+	s.v.Opts.HideEdges = true
+	s.frame(nodes, edges)
+	require.Equal(t, float32(recedeOpacity), s.v.nodeOpacity(3), "hidden edges still say who the neighbours are")
+}
+
+func TestTheKeyboardEntersAtTheSelection(t *testing.T) {
+	s := newScene(t, "enter", Options{NodeSelection: true}, 400, 300)
+	take, reset := egui2test.InstallTracing()
+	t.Cleanup(reset)
+	s.sm = c.CurrentApplicationState.StateManager
+	nodes, edges := pathGraph()
+	nodes[0].Id, edges[0].From = 0, 0 // an id like any other
+	s.frame(nodes, edges)
+	s.press(nodes, edges)
+	require.Contains(t, []uint64{2, 3}, s.v.cursor, "nothing selected: near the middle")
+	s.frame(nodes, edges)
+	s.v.SelectNode(3)
+	s.press(nodes, edges, keycodes.ArrowRight)
+	require.Equal(t, uint64(4), s.v.cursor)
+	s.frame(nodes, edges) // the keyboard goes elsewhere, and the host selects
+	s.v.ClearSelection()
+	s.v.SelectNode(2)
+	s.press(nodes, edges, keycodes.ArrowLeft)
+	require.Equal(t, uint64(0), s.v.cursor)
+
+	// A click takes the keyboard, and the pointer shows where it is.
+	s.frame(nodes, edges)
+	take()
+	x, y, _ := s.v.NodeCanvasPosition(4)
+	s.pointerAt(x, y, c.PrimaryClickedResponseFlags)
+	s.frame(nodes, edges)
+	sent := take()
+	require.Equal(t, 1, egui2test.CountSent(sent, c.FuncProcIdRequestFocus))
+	require.Equal(t, 4, egui2test.CountSent(sent, c.FuncProcIdPaintHitCircle), "a name per node")
+	s.press(nodes, edges)
+	require.Equal(t, uint64(4), s.v.cursor)
+	require.Equal(t, int32(-1), s.v.cursorSlot())
+	s.press(nodes, edges, keycodes.ArrowLeft)
+	require.Equal(t, int32(2), s.v.cursorSlot())
+}
+
+func TestAHostedPickReadsTheHostsZoomOfThisFrame(t *testing.T) {
+	s := newScene(t, "hosted-marks", Options{NodeClicking: true}, 400, 300)
+	nodes, edges := pathGraph()
+	for _, z := range []float32{2, 4} {
+		s.v.HostedInput(HostCanvas{Canvas: s.canvas, Area: s.area, W: s.w, H: s.h, Camera: camera.Camera{Zoom: z}})
+		if z == 4 { // before the paint, which is when the pointer is read
+			r, _ := s.v.NodeScreenRadius(1)
+			require.InDelta(t, 20, r, 1e-4)
+		}
+		s.v.HostedPaint(nodes, edges)
+	}
 }

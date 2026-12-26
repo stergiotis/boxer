@@ -69,7 +69,7 @@ func TestAuraSingleNodeContourIsACircleAtTheExtent(t *testing.T) {
 	g, set, cm := setupField(t, nodes)
 	p := AuraParams{Enabled: true, CellSize: 2, DrawLimit: 0.5}.withDefaults()
 	var f auraField
-	f.compute(&g, cm, &set, nil, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, nil, 5, 400, 400, p)
 	var out rings
 	f.contours(0, &out)
 	require.Equal(t, 1, out.count())
@@ -100,7 +100,7 @@ func TestAuraUnsetRadiusTakesTheStyleDefault(t *testing.T) {
 	g, set, cm := setupField(t, nodes)
 	p := AuraParams{Enabled: true, CellSize: 2, DrawLimit: 0.5}.withDefaults()
 	var f auraField
-	f.compute(&g, cm, &set, nil, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, nil, 5, 400, 400, p)
 	var out rings
 	f.contours(0, &out)
 	require.Equal(t, 1, out.count(), "the unset radius still draws its aura")
@@ -115,7 +115,7 @@ func TestAuraAccumulationIsAComplementaryProduct(t *testing.T) {
 	g, set, cm := setupField(t, nodes)
 	p := AuraParams{Enabled: true, CellSize: 1}.withDefaults()
 	var f auraField
-	f.compute(&g, cm, &set, nil, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, nil, 5, 400, 400, p)
 	// Cell (200, 200) is sampled at its centre (200.5, 200.5): 50.5 px from
 	// the node at canvas x 150 and 49.5 px from the one at 250, half a
 	// pixel off their axis.
@@ -133,7 +133,7 @@ func TestAuraOwnershipIsArgmaxWithTiesToTheSmallerId(t *testing.T) {
 	g, set, cm := setupField(t, nodes)
 	p := AuraParams{Enabled: true, CellSize: 1, DrawLimit: 0.3}.withDefaults()
 	var f auraField
-	f.compute(&g, cm, &set, nil, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, nil, 5, 400, 400, p)
 	a, b := set.index["A"], set.index["B"]
 	require.Equal(t, b, f.best[200*f.gw+180], "left of the middle the B node is nearer")
 	require.Equal(t, a, f.best[200*f.gw+220])
@@ -141,14 +141,14 @@ func TestAuraOwnershipIsArgmaxWithTiesToTheSmallerId(t *testing.T) {
 	require.False(t, auraIso{&f, a}.inside(180, 200), "a lost cell is outside its aura")
 	// Overlap on: both own the middle.
 	p.Overlap = true
-	f.compute(&g, cm, &set, nil, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, nil, 5, 400, 400, p)
 	require.True(t, auraIso{&f, a}.inside(200, 200))
 	require.True(t, auraIso{&f, b}.inside(200, 200))
 	// Coincident nodes tie everywhere: the smaller id takes every cell.
 	nodes[0].PinX, nodes[1].PinX = 0, 0
 	g, set, cm = setupField(t, nodes)
 	p.Overlap = false
-	f.compute(&g, cm, &set, nil, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, nil, 5, 400, 400, p)
 	var outA, outB rings
 	f.contours(a, &outA)
 	f.contours(b, &outB)
@@ -161,7 +161,7 @@ func TestAuraHiddenContributesNothing(t *testing.T) {
 	g, set, cm := setupField(t, nodes)
 	p := AuraParams{Enabled: true, CellSize: 4}.withDefaults()
 	var f auraField
-	f.compute(&g, cm, &set, map[string]struct{}{"A": {}}, 5, 400, 400, p)
+	f.compute(&g, cm, cm.Zoom, &set, map[string]struct{}{"A": {}}, 5, 400, 400, p)
 	require.True(t, f.box[set.index["A"]].empty())
 	require.False(t, f.box[set.index["B"]].empty())
 	var out rings
@@ -286,7 +286,7 @@ func BenchmarkAuraFieldAndContours(b *testing.B) {
 	var f auraField
 	var out rings
 	for b.Loop() {
-		f.compute(&g, cm, &set, nil, 5, 1200, 800, p)
+		f.compute(&g, cm, cm.Zoom, &set, nil, 5, 1200, 800, p)
 		for k := range set.ids {
 			out.reset()
 			f.contours(int32(k), &out)

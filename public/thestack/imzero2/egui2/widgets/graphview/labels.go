@@ -151,7 +151,7 @@ func (v *View) layoutLabels(w, h float32) {
 		sig = labelMix(sig, uint64(uint32(roundPx(sx)))<<32|uint64(uint32(roundPx(sy))))
 		sig = labelMix(sig, uint64(math.Float32bits(r)))
 		lbl := v.g.label[i]
-		if lbl == "" || !(o.LabelsAlways || v.g.labelAlways[i]) {
+		if lbl == "" || !(o.LabelsAlways || v.g.labelAlways[i] || v.labelNear(i)) {
 			continue
 		}
 		ls.wanted++
@@ -307,7 +307,8 @@ func (v *View) layoutLabels(w, h float32) {
 	}
 }
 
-// labelPriority keeps prio in step with the declaration.
+// labelPriority keeps prio in step with the declaration and the selection,
+// whose neighbours come first: they are what it is there to show.
 func (v *View) labelPriority() {
 	ls := &v.lab
 	n := v.g.n()
@@ -316,6 +317,9 @@ func (v *View) labelPriority() {
 		b := uint64(math.Float32bits(v.nodeRadius(i)))
 		if v.g.labelAlways[i] {
 			b |= 1 << 32
+		}
+		if v.labelNear(i) {
+			b |= 1 << 33
 		}
 		sig = labelMix(sig, b)
 	}
@@ -328,6 +332,12 @@ func (v *View) labelPriority() {
 		ls.prio = append(ls.prio, int32(i))
 	}
 	slices.SortFunc(ls.prio, func(a, b int32) int {
+		if na, nb := v.labelNear(int(a)), v.labelNear(int(b)); na != nb {
+			if na {
+				return -1
+			}
+			return 1
+		}
 		if la, lb := v.g.labelAlways[a], v.g.labelAlways[b]; la != lb {
 			if la {
 				return -1
@@ -429,20 +439,20 @@ func (v *View) paintPlacedLabels() {
 		// Dotted: a solid line from a node is an edge.
 		if k := int(pl.Index); k < nNode {
 			s := ls.slot[ls.order[k]]
-			pl.PaintLeaderDotted(fade(style.LabelColor, labelLeaderAlpha*v.g.opacity[s]))
+			pl.PaintLeaderDotted(fade(style.LabelColor, labelLeaderAlpha*v.nodeOpacity(int(s))))
 		} else {
 			e := ls.eIdx[k-nNode]
-			pl.PaintLeaderDotted(fade(style.EdgeLabelColor, labelLeaderAlpha*v.g.eOpacity[e]))
+			pl.PaintLeaderDotted(fade(style.EdgeLabelColor, labelLeaderAlpha*v.edgeOpacity(int(e))))
 		}
 	}
 	for i := range ls.place {
 		pl := &ls.place[i]
 		if k := int(pl.Index); k < nNode {
 			s := ls.slot[ls.order[k]]
-			v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.label[s], style.LabelFontSize, fade(style.LabelColor, v.g.opacity[s]))
+			v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.label[s], style.LabelFontSize, fade(style.LabelColor, v.nodeOpacity(int(s))))
 		} else {
 			e := ls.eIdx[k-nNode]
-			v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.eLabel[e], style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.g.eOpacity[e]))
+			v.paintLabel(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, v.g.eLabel[e], style.EdgeLabelFontSize, fade(style.EdgeLabelColor, v.edgeOpacity(int(e))))
 		}
 	}
 }

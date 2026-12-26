@@ -52,6 +52,15 @@
 // and otherwise goes the way a node's does. [PaintStats] counts the labels
 // left out, and [LabelParams] turns the placement off.
 //
+// A selection stands out with its edges and neighbours while the rest recedes
+// ([Options.NoSelectionFocus] turns that off), and a hovered node brings out its
+// edges (ADR-0224, update of 2026-12-26). A double-click on empty canvas shows
+// the whole graph. A view whose nodes can be clicked or selected takes the
+// keyboard: the arrows go from node to node, Space clicks one, Escape lets go
+// of the selection and Home shows the whole graph. The nodes of a graph that is
+// not too large carry their labels as accessible names. A hosted view has the
+// emphasis only; the keys, names and tooltips of its canvas are its host's.
+//
 // A node or edge may be faded with Opacity and taken out of the pointer's
 // reach with NoPick (ADR-0224 §SD14). The two are what a caller spends a
 // relevance, a search result or a dimmed background on; the widget's own

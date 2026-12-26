@@ -1415,7 +1415,7 @@ c.PaintHitCircle(ids.PrepareSeq(uint64(i)), x, y, r+2).   // also PaintHitRect, 
 - **Accessibility:** a labelled region is a node (role `unknown`, its label as name, bounds clipped to the canvas), so a scene can `{"do":"hover","name":…,"role":"unknown"}` a mark instead of aiming at pixels. `.Focusable()` makes it a Tab stop that shows its tooltip and a focus ring while focused; it is opt-in because a dot plot would otherwise add dozens of stops.
 - **Hover only.** A region never takes a click or a drag from the canvas or a `PaintSenseRegion` under it; no region wins while anything is being dragged. Inside a `paintAbsoluteOverlay` regions are dropped with a warning.
 - **ImPlot `Custom` items** declare regions from the closure with `d.Ids`, scoped per item: `c.PaintHitCircle(d.Ids.PrepareSeq(uint64(i)), d.T.PxX(x), d.T.PxY(y), r)`. No second `CustomUnclipped` closure redoing the geometry.
-- **When not to use it:** a widget that already picks in Go over its own registers for click and drag (graphview, `layeredgraph/view`, ADR-0228 §SD6) gains nothing for picking; a region still buys it a tooltip and an accessibility node — `layeredgraph/view` takes them per node through `RenderOpts.NodeRegion`, keeping its pick. Each region costs a few bytes on the wire, an r7 entry, and an egui widget when labelled — fine for hundreds of marks, not for a ten-thousand-point scatter.
+- **When not to use it:** a widget that already picks in Go over its own registers for click and drag (graphview, `layeredgraph/view`, ADR-0228 §SD6) gains nothing for picking; a region still buys it a tooltip and an accessibility node — both take them for the names of their nodes, up to a few hundred, keeping their pick (`layeredgraph/view` lets the host declare its own through `RenderOpts.NodeRegion`). Each region costs a few bytes on the wire, an r7 entry, and an egui widget when labelled — fine for hundreds of marks, not for a ten-thousand-point scatter.
 
 ### 14.5 A painted widget, checked
 
@@ -1426,7 +1426,7 @@ What egui does for a button nobody does for a mark that is painted. Before calli
 - **Every mark a person points at has a hit region** with a `Label` (§14.4), at most a few hundred of them, and an id made from what the mark stands for or its ordinal, never from text that changes.
 - **Hover changes nothing about the layout.** A readout has a line of its own that is there when nothing is hovered, and says what to do then.
 - **Data that is replaced while it is looked at** leaves the selection, the zoom and the tooltip where they were, keyed by what they stand for; see V6 in the keelson-ux skill.
-- **Keys, where the widget takes focus** (`Focusable`, `CaptureKeys`): arrows move, Home and End go to the ends, Enter does what a click does, Escape goes back one step (clears the selection, leaves the drill), and is left to the window when there is nothing to go back from.
+- **Keys, where the widget takes focus** (`Focusable`, `CaptureKeys`): arrows move, Home and End go to the ends (on a two-dimensional canvas Home shows everything), Enter does what a click does (Space alone where the app has a chord on Enter: a capture takes a key with any modifier), Escape goes back one step (clears the selection, leaves the drill), and is left to the window when there is nothing to go back from.
 - **Gestures**: a drag moves, Ctrl+scroll zooms, a double-click shows everything again. The plain wheel scrolls the page the widget is on, unless the widget owns its pane.
 - **One hint line** names the gestures that cannot be seen, in the words the other widgets use.
 - **Looked at** in the dark and the light theme, at a third of the width it was made for, with no data, one item and too many.
@@ -1985,9 +1985,9 @@ What to know before using it:
   questions over the adjacency the derivation already builds — over the
   *universe*, so a hidden node is still a neighbour — each with its own
   scratch, so they are safe inside the `Style` hook and safe to combine
-  with `Opacity`: read `HoveredNode`, ask `Neighbours`, fade the rest, and
-  that is the neighbourhood highlight the widget deliberately does not
-  build in. The `scenetest` package beneath graphview is the shared
+  with `Opacity`: read `HoveredNode`, ask `Neighbours` and fade the rest
+  for a highlight on hover. For a selection the widget does it itself, over
+  the drawn edges; `Opts.NoSelectionFocus` turns that off. The `scenetest` package beneath graphview is the shared
   headless harness.
 - **Headless testing.** `Render` runs without a client under a fffi2
   channel that discards paint commands, and the state manager's `Script*`

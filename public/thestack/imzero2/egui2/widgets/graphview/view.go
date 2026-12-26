@@ -52,8 +52,16 @@ type View struct {
 	selEdges    map[EdgeRef]struct{}
 	drag        dragState
 
+	cursor    uint64 // the node the keyboard is on, by id
+	focused   bool   // the view has the keyboard
+	cursorOk  bool   // cursor names a node; 0 is an id like any other
+	byClick   bool   // a click put the cursor there, and no key was pressed since
+	wantFocus bool   // a click on a node asks for it
+	em        emphasis
+
 	grid         pickGrid // world-space cells over the nodes, rebuilt on posVer
 	lastW, lastH float32  // canvas size of the last Render, 0 before it
+	markZ        float32  // scale of the marks in the last paint, 0 for the camera's
 	fitIds       []uint64 // FitNodes request, applied at once or on the next Render
 	fitIdsWait   bool
 	autoPaused   bool // ForceParams.PauseOnSettle hold
@@ -181,8 +189,45 @@ func (v *View) applyFitNodes(w, h float32) {
 	if !ok {
 		return
 	}
-	v.cam.Fit(minX, minY, maxX, maxY, w, h, v.fitPadding())
+	maxR := float32(0)
+	for _, id := range v.fitIds {
+		if s, known := v.g.slot[id]; known {
+			maxR = max(maxR, v.nodeRadius(int(s)))
+		}
+	}
+	v.fitBox(minX, minY, maxX, maxY, maxR, w, h)
 	v.fitPending = false
+}
+
+// fitMaxRadiusPx is the disc radius past which a fit enlarges a graph no
+// further, so that a single node does not fill the canvas.
+const fitMaxRadiusPx = 20
+
+// fitBox frames a world box of nodes with radii up to maxR.
+func (v *View) fitBox(minX, minY, maxX, maxY, maxR, w, h float32) {
+	pad := v.fitPadding()
+	v.cam.Fit(minX, minY, maxX, maxY, w, h, pad)
+	if maxR <= 0 {
+		return
+	}
+	// The cap is on enlarging only: a graph with one large disc keeps the room
+	// the plain fit gives it.
+	z := v.cam.Zoom
+	if limit := max(min(z, 1), fitMaxRadiusPx/maxR); z > limit {
+		v.cam.ZoomAround(limit/z, w/2, h/2)
+		return
+	}
+	// Discs held above the camera's scale reach further than the box says.
+	if m := maxR * (v.markZoomAt(z)/z - 1); m > 0 {
+		v.cam.Fit(minX-m, minY-m, maxX+m, maxY+m, w, h, pad)
+	}
+}
+
+func (v *View) maxRadius() (r float32) {
+	for i := range v.g.ids {
+		r = max(r, v.nodeRadius(i))
+	}
+	return
 }
 
 // Bounds returns the world-space box of the last declaration's nodes, each
@@ -574,7 +619,7 @@ func (v *View) RenderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float3
 
 func (v *View) renderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float32) {
 	v.events = v.events[:0]
-	v.camMoved = false
+	v.camMoved, v.wantFocus = false, false
 	// A view that was hosted last frame owns its camera again; HostedInput
 	// sets the flag before its size check, so a host that skipped its paint
 	// slot leaves it set.
@@ -600,6 +645,7 @@ func (v *View) renderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float3
 		areaFlags := sm.GetResponse(areaH)
 		wheel := sm.GetCanvasWheel(canvasH)
 		mods := sm.GetModifiers()
+		keysID := v.ids.PrepareStr("graphview-keys").Derive()
 
 		// Pointer in canvas pixels: the global pointer against the canvas's
 		// R24 origin, refined by the sense region's own row when it has one
@@ -632,6 +678,7 @@ func (v *View) renderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float3
 		// Input, against the previous frame's geometry. A drag that began
 		// this frame fixes its node before the step below can move it.
 		v.applyInput(w, h, px, py, posOk, inside, areaFlags, wheel, mods)
+		v.applyKeys(widgethandle.Make(keysID), w, h)
 		if s := v.dragSlot(); s >= 0 {
 			v.g.fixed[s] = true
 		}
@@ -645,13 +692,28 @@ func (v *View) renderColumns(nodes *NodeColumns, edges *EdgeColumns, w, h float3
 		// come after the area so they win its clicks.
 		c.PaintSenseRegion(v.ids.PrepareStr("graphview-area"), 0, 0, w, h).Send()
 		v.emitAuraLegend(ap, w, h, true)
-		cv := c.PaintCanvas(v.ids.PrepareStr("graphview-canvas"), w, h).
-			Background(v.style.Background).
-			Sense(true, true, true)
-		if !v.Opts.NoZoomAndPan {
-			cv = cv.CaptureZoom().CaptureScroll()
+		v.declareRegions(w, h)
+		canvas := func() {
+			// By the id derived above, which the Frame around the canvas
+			// would otherwise change.
+			cv := c.PaintCanvas(c.MakeAbsoluteIdHighEntropy(canvasH.Resolve()), w, h).
+				Background(v.style.Background).
+				Sense(true, true, true)
+			if !v.Opts.NoZoomAndPan {
+				cv = cv.CaptureZoom().CaptureScroll()
+			}
+			cv.Send()
 		}
-		cv.Send()
+		if v.takesKeys() {
+			for range c.Frame(v.ids.PrepareStr("graphview-keys")).CaptureKeys(uint64(v.keyMask())).KeepIter() {
+				canvas()
+			}
+			if v.wantFocus {
+				c.RequestFocus(keysID)
+			}
+		} else {
+			canvas()
+		}
 	}
 }
 
@@ -768,14 +830,14 @@ func (v *View) stepAndPaint(w, h float32, fp ForceParams, ap AuraParams, topoCha
 			doFit = true
 		}
 		if doFit {
-			pad := v.fitPadding()
 			if minX, minY, maxX, maxY, ok := v.g.bounds(v.style.NodeRadius); ok {
-				v.cam.Fit(minX, minY, maxX, maxY, w, h, pad)
+				maxR := v.maxRadius()
+				v.fitBox(minX, minY, maxX, maxY, maxR, w, h)
 				// Auras reach past the nodes by a screen-space amount; widen
 				// the box by it, in world units at the zoom just fitted, and
 				// fit again so the blobs stay in frame.
 				if m := v.auraFitMargin(ap); m > 0 {
-					v.cam.Fit(minX-m, minY-m, maxX+m, maxY+m, w, h, pad)
+					v.fitBox(minX-m, minY-m, maxX+m, maxY+m, maxR, w, h)
 				}
 			}
 		}
@@ -789,6 +851,8 @@ func (v *View) stepAndPaint(w, h float32, fp ForceParams, ap AuraParams, topoCha
 		v.fitRequested, v.fitPending, v.fitIdsWait = false, false, false
 	}
 
+	v.markZ = v.markZoomAt(v.cam.Zoom)
+	v.updateEmphasis()
 	v.updateAuras(ap, w, h)
 	v.paint(w, h)
 	if v.wantsFrame() {
@@ -939,12 +1003,10 @@ func (v *View) applyInput(w, h, px, py float32, posOk, inside bool,
 					v.events = append(v.events, v.nodeEvent(EventKindNodeDoubleClick, hitNode))
 				}
 			case prim:
-				if o.NodeClicking {
-					v.events = append(v.events, v.nodeEvent(EventKindNodeClick, hitNode))
-				}
-				if o.NodeSelection {
-					v.toggleNodeSelection(v.g.ids[hitNode], o.NodeSelectionMulti)
-				}
+				v.clickNode(hitNode)
+				// The arrow keys go on from the clicked node.
+				v.setCursor(hitNode)
+				v.byClick, v.wantFocus = true, true
 			}
 			if sec && o.NodeClicking {
 				v.events = append(v.events, v.nodeEvent(EventKindNodeSecondaryClick, hitNode))
@@ -976,6 +1038,9 @@ func (v *View) applyInput(w, h, px, py float32, posOk, inside bool,
 			}
 			switch {
 			case dbl:
+				if !noView {
+					v.FitNow() // back to the whole graph
+				}
 				bg(EventKindBackgroundDoubleClick)
 			case prim:
 				v.deselectAll()
@@ -1069,6 +1134,16 @@ func zoomAnchor(wheel c.CanvasWheelValue, px, py float32, posOk bool, w, h float
 		return px, py
 	}
 	return w / 2, h / 2
+}
+
+// clickNode is a primary click on a node, or Enter on it.
+func (v *View) clickNode(s int32) {
+	if v.Opts.NodeClicking {
+		v.events = append(v.events, v.nodeEvent(EventKindNodeClick, s))
+	}
+	if v.Opts.NodeSelection {
+		v.toggleNodeSelection(v.g.ids[s], v.Opts.NodeSelectionMulti)
+	}
 }
 
 func (v *View) toggleNodeSelection(id uint64, multi bool) {
@@ -1229,15 +1304,15 @@ func (v *View) nodeOuterPx(slot int) float32 {
 // donutMinInnerPx, so a graph zoomed out to dots carries no rings
 // (ADR-0224 §SD9).
 func (v *View) donutDrawable(slot int) bool {
-	return !v.g.donut[slot].IsEmpty() && v.nodeRadius(slot)*v.cam.Zoom >= donutMinInnerPx
+	return !v.g.donut[slot].IsEmpty() && v.nodeRadius(slot)*v.markZoom() >= donutMinInnerPx
 }
 
 // nodeRadiusPx is the node's disc radius on screen: its world radius under
-// the camera, held at nodeMinRadiusPx once the zoom would take it below,
-// so a zoomed-out graph stays dots rather than vanishing under its arrow
-// heads. A declared 0 stays 0 (ADR-0232 §SD4).
+// the scale of the marks (markZoom), held at nodeMinRadiusPx once the zoom
+// would take it below, so a zoomed-out graph stays dots rather than vanishing
+// under its arrow heads. A declared 0 stays 0 (ADR-0232 §SD4).
 func (v *View) nodeRadiusPx(slot int) float32 {
-	return radiusPx(v.nodeRadius(slot), v.cam.Zoom)
+	return radiusPx(v.nodeRadius(slot), v.markZoom())
 }
 
 // radiusPx is nodeRadiusPx for a world radius.
@@ -1249,17 +1324,20 @@ func radiusPx(r, zoom float32) float32 {
 }
 
 // decorScale is the factor the screen-sized decorations — edge stroke,
-// arrow head, node outline — follow the zoom by: the declared size at zoom
-// 1 and above, shrinking with the picture below it down to decorScaleMin,
-// so an arrow head never dwarfs the disc it points at. A hosted view keeps
-// the declared sizes: its camera is the host's, whose zoom is not the
-// graph's scale, and the consumer already sizes its radii against it
+// arrow head, node outline — follow the scale of the marks by: the declared
+// size at scale 1 and above, shrinking with the picture below it down to
+// decorScaleMin, so an arrow head never dwarfs the disc it points at. A hosted
+// view keeps the declared sizes: its camera is the host's, whose zoom is not
+// the graph's scale, and the consumer already sizes its radii against it
 // (ADR-0228 §SD3a).
 func (v *View) decorScale() float32 {
 	if v.hosted {
 		return 1
 	}
-	return min(max(v.cam.Zoom, decorScaleMin), 1)
+	// Between the two scales, so that the heads grow with the discs but do
+	// not close up where many edges meet.
+	z := float32(math.Sqrt(float64(v.cam.Zoom) * float64(v.markZoom())))
+	return min(max(z, decorScaleMin), 1)
 }
 
 // nodeStrokePx is the node outline width on screen this frame.
@@ -1289,7 +1367,7 @@ func (v *View) nodeFill(slot int) color.Color {
 	// Fading here rather than at the paint keeps a faded node one batched
 	// marker: the batch key is the resolved colour, so nodes at one opacity
 	// batch together (ADR-0224 §SD14).
-	return fade(col, v.g.opacity[slot])
+	return fade(col, v.nodeOpacity(slot))
 }
 
 func isNaN32(f float32) bool { return f != f }
@@ -1304,6 +1382,7 @@ const defaultAuraLegendInset = 8
 // depend on; a change recomputes them.
 type auraCacheKey struct {
 	cam       cam.Camera
+	mark      float32
 	w, h      float32
 	params    auraParamsKey
 	hash      uint64
@@ -1326,7 +1405,7 @@ func (v *View) auraFitMargin(ap AuraParams) float32 {
 	if maxR <= 0 {
 		return 0
 	}
-	ext := kernelFor(maxR*v.cam.Zoom, ap).extent(ap.DrawLimit) / v.cam.Zoom
+	ext := kernelFor(maxR*v.markZoomAt(v.cam.Zoom), ap).extent(ap.DrawLimit) / v.cam.Zoom
 	return max(ext-maxR, 0)
 }
 
@@ -1348,13 +1427,14 @@ func (v *View) updateAuras(ap AuraParams, w, h float32) {
 		v.auraKey = auraCacheKey{}
 		return
 	}
-	key := auraCacheKey{cam: v.cam, w: w, h: h, params: ap.key(), hash: v.auraSet.hash, hiddenVer: v.hiddenVer}
+	mark := v.markZoom()
+	key := auraCacheKey{cam: v.cam, mark: mark, w: w, h: h, params: ap.key(), hash: v.auraSet.hash, hiddenVer: v.hiddenVer}
 	drifted := v.auraDrift > 0 && (!v.stepping || v.auraDrift*v.cam.Zoom >= auraDriftCells*ap.CellSize)
 	if !v.auraDirty && !drifted && key == v.auraKey {
 		return
 	}
 	v.auraKey, v.auraDirty, v.auraDrift = key, false, 0
-	v.auraF.compute(&v.g, v.cam, &v.auraSet, v.hiddenAuras, v.style.NodeRadius, w, h, ap)
+	v.auraF.compute(&v.g, v.cam, mark, &v.auraSet, v.hiddenAuras, v.style.NodeRadius, w, h, ap)
 	if cap(v.auraRings) < na {
 		v.auraRings = slices.Grow(v.auraRings, na-len(v.auraRings))
 	}
