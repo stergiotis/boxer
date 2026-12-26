@@ -196,6 +196,14 @@ and arrive as `Clicked`. A host needs no code for them, but its handling of
 The keys stop at the ends of the page, and do nothing while there is no
 selection.
 
+A right-click on a cell, or a long touch, arrives as `MenuRow` and
+`MenuColumn`: the record row and the index into the `Columns` you passed, with
+-1 for the "#" column. The grid does not select the row for it, so a host that
+acts on the cell usually sets its selection too. Do not derive a cell's id to
+read its response yourself: the scopes the grid draws under are its own and
+change. A test that scripts a click takes the id from
+`recordtable.CellHandle`.
+
 ## Two choices the grid cannot make for you
 
 **`Refit` — when the columns should fit their content again.** The grid fits

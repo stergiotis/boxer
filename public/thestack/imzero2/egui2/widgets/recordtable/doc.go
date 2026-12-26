@@ -26,6 +26,8 @@
 // too, and a cell the column cuts shows its whole text on hover. A click
 // gives the grid the keyboard: the arrow keys, Home, End, Page Up and Page
 // Down then move the selection over the leaves and arrive as Result.Clicked.
+// A right-click or a long touch on a cell arrives as Result.MenuRow and
+// Result.MenuColumn.
 //
 // A host that can name everything its cells read passes it as
 // Input.CellsKey, and the grid replays the previous frame's cells instead of

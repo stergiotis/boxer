@@ -350,3 +350,68 @@ func TestRenderGridScrollsToARecordRow(t *testing.T) {
 	assert.True(t, ok)
 	assert.EqualValues(t, 1, local, "record row 1 is drawn third, the second of the page")
 }
+
+// Every cell a grid draws has the handle CellHandle gives it, a right-click
+// and a long touch name the cell and leave the selection to the host, and a
+// primary click names the row alone.
+func TestRenderGridReportsTheCellAskedForAMenu(t *testing.T) {
+	rec := sortRec(t, []string{"pear", "apple"}, []bool{false, false}, []int64{2, 1})
+	defer rec.Release()
+	for _, tc := range []struct {
+		name         string
+		scopeKey     string
+		noRowNumbers bool
+	}{
+		{name: "row numbers", scopeKey: "t"},
+		{name: "no row numbers", scopeKey: "t", noRowNumbers: true},
+		{name: "the default scope"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(egui2test.Install())
+			sm := c.CurrentApplicationState.StateManager
+			var st State
+			in := Input{Ids: c.NewWidgetIdStack(), ScopeKey: tc.scopeKey, Record: rec, Columns: gridColumns(),
+				NoRowNumbers: tc.noRowNumbers, State: &st, CellsKey: "result"}
+			res := frame(in)
+			assert.Equal(t, int64(-1), res.MenuRow, "no gesture, no cell")
+
+			lead := in.lead()
+			drawn := make(map[uint64]struct{})
+			for row := range rec.NumRows() {
+				for pos := range lead + len(in.Columns) {
+					h := CellHandle(in.Ids, in.ScopeKey, row, pos)
+					drawn[h.Resolve()] = struct{}{}
+					for _, gesture := range []c.ResponseFlagsE{c.SecondaryClickedResponseFlags, c.LongTouchedResponseFlags} {
+						sm.ScriptResponse(h, gesture)
+						res = frame(in)
+						assert.Equal(t, row, res.MenuRow, "row %d position %d", row, pos)
+						assert.Equal(t, pos-lead, res.MenuColumn, "row %d position %d", row, pos)
+						assert.Equal(t, int64(-1), res.Clicked)
+					}
+					sm.ScriptResponse(h, c.PrimaryClickedResponseFlags)
+					res = frame(in)
+					assert.Equal(t, row, res.Clicked)
+					assert.Equal(t, int64(-1), res.MenuRow)
+				}
+			}
+			assert.Equal(t, st.cells.ids, drawn, "the handles are those of the buttons drawn, and no others")
+		})
+	}
+}
+
+// Under PaneWidth the column reported is the host's, whichever were left out.
+func TestRenderGridReportsTheHostsColumn(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	sm := c.CurrentApplicationState.StateManager
+	rec := sortRec(t, []string{"pear"}, []bool{false}, []int64{2})
+	defer rec.Release()
+	cols := gridColumns()
+	cols[1].From = 700
+	var st State
+	in := Input{Ids: c.NewWidgetIdStack(), ScopeKey: "t", Record: rec, Columns: cols, PaneWidth: 400, State: &st}
+	frame(in)
+	sm.ScriptResponse(CellHandle(in.Ids, in.ScopeKey, 0, 2), c.SecondaryClickedResponseFlags)
+	res := frame(in)
+	assert.Equal(t, int64(0), res.MenuRow)
+	assert.Equal(t, 2, res.MenuColumn, "the second column drawn is the third the host passed")
+}

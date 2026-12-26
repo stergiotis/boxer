@@ -233,11 +233,18 @@ func (inst *Chrome) headerCellAt(id uint64, padX float32, right bool, body func(
 // unchanged, since VerticalCenteredJustified is exactly this same top-down
 // cross-justified layout with Center rather than Min cross-alignment.
 func (inst *Chrome) SelectableCell(id uint64, padX float32, cell Cell) (clicked bool) {
+	return inst.SelectableCellResp(id, padX, cell).HasPrimaryClicked()
+}
+
+// SelectableCellResp is [Chrome.SelectableCell] with the whole response of
+// the cell's button, for a host that reads more than the primary click. A
+// link cell has no button and reports nothing.
+func (inst *Chrome) SelectableCellResp(id uint64, padX float32, cell Cell) (resp c.ResponseFlagsE) {
 	if cell.Hover != "" {
 		hover := cell.Hover
 		cell.Hover = ""
 		for range c.HoverText(hover).KeepIter() {
-			clicked = inst.SelectableCell(id, padX, cell)
+			resp = inst.SelectableCellResp(id, padX, cell)
 		}
 		return
 	}
@@ -270,7 +277,7 @@ func (inst *Chrome) SelectableCell(id uint64, padX float32, cell Cell) (clicked 
 		case !cell.Untruncated:
 			btn = btn.Truncate()
 		}
-		clicked = btn.SendResp().HasPrimaryClicked()
+		resp = btn.SendResp()
 		if cell.Probe != 0 {
 			c.CaptureUiRect(cell.Probe)
 		}

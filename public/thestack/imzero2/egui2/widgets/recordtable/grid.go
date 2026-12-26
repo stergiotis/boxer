@@ -11,6 +11,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
 )
@@ -47,6 +48,9 @@ const (
 	wrapRowSlack float32 = 4
 	// defaultScopeKey is the scope an empty Input.ScopeKey falls back to.
 	defaultScopeKey = "recordtable"
+	// keysScope is the frame around the table that captures the arrow keys,
+	// one level under the scope key and above every cell.
+	keysScope = "keys"
 )
 
 // Column is one grid column: which record column it shows and how.
@@ -105,6 +109,9 @@ type Column struct {
 	// over Agg; the host computes what the built-ins do not offer. Read by
 	// the renderer (M1 of ADR-0336), not by the layout.
 	AggCell func(g Group) Cell
+	// at is the column's index among those the host passed, set where
+	// Input.PaneWidth leaves columns out.
+	at int
 }
 
 // Input is one frame of a grid over an Arrow record.
@@ -264,6 +271,13 @@ type Result struct {
 	// arrow keys moved to from the selected row, -1 for none. The grid does
 	// not select it; the host does, through Selected.
 	Clicked int64
+	// MenuRow and MenuColumn are the cell that was right-clicked or
+	// long-touched: its record row, -1 for none, and its index into the
+	// Input.Columns the host passed, -1 for the "#" column. MenuColumn is read
+	// only while MenuRow is not -1. The grid neither selects the row nor opens
+	// a menu; the host does what the gesture means there.
+	MenuRow    int64
+	MenuColumn int
 	// SortClicked is the Arrow column whose header was clicked, -1 for none.
 	// The host applies it — Sort.Apply(res) — or routes it first (play sends
 	// it through set_table_options as the person's gesture).
@@ -304,6 +318,7 @@ type Result struct {
 // shows its whole text on hover.
 func RenderGrid(in Input) (res Result) {
 	res.Clicked, res.SortClicked = -1, -1
+	res.MenuRow, res.MenuColumn = -1, -1
 	res.GroupToggled, res.GroupClicked, res.GroupOrderClicked = -1, -1, -1
 	scopeKey := in.ScopeKey
 	if scopeKey == "" {
@@ -324,7 +339,7 @@ func RenderGrid(in Input) (res Result) {
 			}
 			return
 		}
-		kf := c.Frame(in.Ids.PrepareStr("keys")).CaptureKeys(uint64(gridKeyMask))
+		kf := c.Frame(in.Ids.PrepareStr(keysScope)).CaptureKeys(uint64(gridKeyMask))
 		in.State.keyFrame = kf.Id()
 		for range kf.KeepIter() {
 			in.render(&res, scopeKey)
@@ -563,15 +578,58 @@ func (in *Input) lead() (n int) {
 	return 1
 }
 
+// hostColumn is the index column i of in.Columns has among the columns the
+// host passed: i, unless the pane's width left some out.
+func (in *Input) hostColumn(i int) int {
+	if in.PaneWidth > 0 {
+		return in.Columns[i].at
+	}
+	return i
+}
+
+// readCell notes what the button of the cell at a record row and a host's
+// column reported: a primary click, or the gesture that asks for a menu.
+func (inst *Result) readCell(resp c.ResponseFlagsE, row int64, column int) {
+	if resp.HasPrimaryClicked() {
+		inst.Clicked = row
+	}
+	if resp.HasSecondaryClicked() || resp.HasLongTouched() {
+		inst.MenuRow, inst.MenuColumn = row, column
+	}
+}
+
+// CellHandle is the handle of the button [RenderGrid] draws for a cell, for a
+// test that scripts a response to it; a host reads its clicks from [Result].
+// ids stands in the scope RenderGrid is called in and scopeKey is
+// Input.ScopeKey. position counts the columns drawn, from 1 after the "#"
+// column at 0, or from 0 under Input.NoRowNumbers.
+func CellHandle(ids *c.WidgetIdStack, scopeKey string, row int64, position int) (h widgethandle.WidgetHandle) {
+	if scopeKey == "" {
+		scopeKey = defaultScopeKey
+	}
+	pos := uint64(position)
+	for range c.IdScope(ids.PrepareStr(scopeKey)) {
+		for range c.IdScope(ids.PrepareStr(keysScope)) {
+			for range c.IdScope(ids.PrepareSeq(uint64(row))) {
+				for range c.IdScope(ids.PrepareSeq(pos ^ CellFrameSalt)) {
+					h = widgethandle.Make(ids.PrepareSeq(pos).Derive())
+				}
+			}
+		}
+	}
+	return
+}
+
 // layOutColumns is the columns a pane w wide has room for, with the widths of
 // the sharing ones worked out. lead is the number of columns drawn before them.
 func layOutColumns(columns []Column, w float32, lead int) (out []Column) {
 	out = make([]Column, 0, len(columns))
 	rest, shares := w-float32(lead)*RowNumColWidth, float32(0)
-	for _, col := range columns {
+	for i, col := range columns {
 		if col.From > w {
 			continue
 		}
+		col.at = i
 		if col.Share > 0 {
 			shares += col.Share
 		} else {
@@ -876,9 +934,8 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			if vis, _ := et.ColVisible(0); vis {
 				for range et.Cells(uint64(local), 0) {
 					for range c.IdScope(ids.PrepareSeq(uint64(row))) {
-						if chrome.SelectableCell(0, pad, Cell{Text: strconv.FormatInt(row+1, 10), RightAlign: true, Selected: selected, Untruncated: refit}) {
-							res.Clicked = row
-						}
+						resp := chrome.SelectableCellResp(0, pad, Cell{Text: strconv.FormatInt(row+1, 10), RightAlign: true, Selected: selected, Untruncated: refit})
+						res.readCell(resp, row, -1)
 					}
 				}
 			}
@@ -916,9 +973,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 							measured, measuredAny = max(measured, r.MaxY-r.MinY), true
 						}
 					}
-					if chrome.SelectableCell(uint64(pos), pad, cell) {
-						res.Clicked = row
-					}
+					res.readCell(chrome.SelectableCellResp(uint64(pos), pad, cell), row, in.hostColumn(i))
 				}
 			}
 		}
