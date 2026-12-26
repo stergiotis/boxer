@@ -345,12 +345,10 @@ func (inst *Service) describe(msg *app.Msg) (rep wireDescribeReply, req wireDesc
 		if m.Kind == app.KindWorkstatelet {
 			continue
 		}
-		// An applet, a chatlet, a dashboardlet or a notebooklet only when
-		// named or searched for: a build mints dozens of applets, each with
-		// play's operable subset, a chatlet carries the chat's catalog, a
-		// dashboardlet its viewer's, a notebooklet its pane's, and the
-		// whole list is the model's first call.
-		if (m.Kind == app.KindApplet || m.Kind == app.KindChatlet || m.Kind == app.KindDashboardlet || m.Kind == app.KindNotebooklet) && req.App == "" && search == "" {
+		// A demo, applet, chatlet, dashboardlet or notebooklet only when named
+		// or searched for: a build links demo harnesses and mints dozens of
+		// book entries, and the whole list is the model's first call.
+		if (m.Kind == app.KindDemo || m.Kind == app.KindApplet || m.Kind == app.KindChatlet || m.Kind == app.KindDashboardlet || m.Kind == app.KindNotebooklet) && req.App == "" && search == "" {
 			continue
 		}
 		appHit := search == "" || containsFold(string(m.Id), search) || containsFold(m.Display, search) || containsFold(m.Summary, search) || containsFold(m.WhenToUse, search) ||

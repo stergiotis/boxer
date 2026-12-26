@@ -375,18 +375,28 @@ func (inst *Registry) mintDocument(reg *app.Registry, f Family, doc Document) (i
 	}
 	id = m.Manifest.Id
 	inst.mu.Lock()
-	prior, dup := inst.bySlug[slugKey{kind: doc.Kind, slug: doc.Slug}]
-	priorBook := inst.entries[prior].Book
-	inst.mu.Unlock()
-	if dup {
+	if _, already := inst.byRef[doc.Ref]; already {
+		inst.mu.Unlock()
+		return
+	}
+	if prior, dup := inst.bySlug[slugKey{kind: doc.Kind, slug: doc.Slug}]; dup {
+		priorBook := inst.entries[prior].Book
+		inst.mu.Unlock()
 		err = fail().Str("slug", doc.Slug).Str("priorBook", priorBook).Errorf("the slug was already minted from another document of this kind")
 		return
 	}
 	if err = reg.RegisterFactory(m.Manifest, m.Ctor); err != nil {
+		inst.mu.Unlock()
 		err = fail().Errorf("register: %w", err)
 		return
 	}
-	inst.record(Entry{AppId: id, Kind: doc.Kind, Origin: OriginBook, Book: doc.Book, Path: doc.Path, Slug: doc.Slug})
+	e := Entry{AppId: id, Kind: doc.Kind, Origin: OriginBook, Book: doc.Book, Path: doc.Path, Slug: doc.Slug}
+	inst.entries[e.AppId] = e
+	inst.bySlug[slugKey{kind: e.Kind, slug: e.Slug}] = e.AppId
+	if ref := e.Ref(); !ref.IsZero() {
+		inst.byRef[ref] = e.AppId
+	}
+	inst.mu.Unlock()
 	if m.Registered != nil {
 		m.Registered()
 	}
@@ -440,30 +450,45 @@ func (inst *Registry) Check(kind app.KindE, bookId string) (docs []Checked, errs
 }
 
 // Locate is the committed document of kind whose slug is slug, read from
-// its book. It looks at file names and reads the one file, so it needs no
-// mint and parses nothing. The first book in id order that holds the name
-// answers.
+// its book. If the slug was already minted from a book it resolves that entry
+// directly; otherwise it walks the books in id order and skips non-document
+// files (those whose family minter answers [ErrNotADocument]) so a prose file
+// cannot shadow a real document.
 func (inst *Registry) Locate(kind app.KindE, slug string) (doc Document, err error) {
+	if e, ok := inst.Find(kind, slug); ok && e.Origin == OriginBook {
+		return inst.Resolve(e.Ref())
+	}
+	f, hasFamily := inst.family(kind)
 	name := slug + DocSuffix
 	for _, b := range inst.snapshot() {
 		if b.kind != kind {
 			continue
 		}
-		found := ""
+		var matches []string
 		walkErr := fs.WalkDir(b.fsys, ".", func(p string, d fs.DirEntry, werr error) error {
 			if werr != nil || d.IsDir() {
 				return nil
 			}
 			if path.Base(p) == name {
-				found = p
-				return fs.SkipAll
+				matches = append(matches, p)
 			}
 			return nil
 		})
-		if walkErr != nil || found == "" {
+		if walkErr != nil {
 			continue
 		}
-		return readDocument(b, found)
+		for _, p := range matches {
+			candidate, rerr := readDocument(b, p)
+			if rerr != nil {
+				return Document{}, rerr
+			}
+			if hasFamily {
+				if _, merr := f.Minter.Mint(candidate); errors.Is(merr, ErrNotADocument) {
+					continue
+				}
+			}
+			return candidate, nil
+		}
 	}
 	err = eb.Build().Stringer("kind", kind).Str("slug", slug).Errorf("locate: %w", ErrNoDocument)
 	return
@@ -475,16 +500,6 @@ func (inst *Registry) holds(ref Ref) (held bool) {
 	_, held = inst.byRef[ref]
 	inst.mu.Unlock()
 	return
-}
-
-func (inst *Registry) record(e Entry) {
-	inst.mu.Lock()
-	inst.entries[e.AppId] = e
-	inst.bySlug[slugKey{kind: e.Kind, slug: e.Slug}] = e.AppId
-	if ref := e.Ref(); !ref.IsZero() {
-		inst.byRef[ref] = e.AppId
-	}
-	inst.mu.Unlock()
 }
 
 // Record adds a document a store minted to the catalog. The store has

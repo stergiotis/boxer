@@ -62,24 +62,21 @@ var legacyCodeToId = map[uint64]app.AppIdT{
 	7: "github.com/stergiotis/boxer/apps/imztop",
 }
 
-// bareAliasRe matches Go-identifier-shape inputs. The registered
-// subject_alias values are all snake_case identifiers (derived from
-// the last `/`-segment of the AppId), so this is the natural shape
-// for the shorthand. A future hyphenated alias would miss this and
-// fall through to raw SQL — the clickhouse-local parse error points
-// at the unquoted value, which is a usable diagnostic.
-var bareAliasRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// bareAliasRe matches Go-identifier and hyphenated slug inputs (matching
+// appbook.SlugPattern). Registered subject_alias values are either snake_case
+// identifiers or hyphenated slugs of minted applets/notebooklets.
+var bareAliasRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 // expandLaunchExpr rewrites the --launch flag value into the WHERE
-// clause body. A bare identifier (`play`, `regex_explorer`) is the common
-// case and expands to `subject_alias = '<value>'`; anything else
-// (already a SQL expression with operators, an IN list, a LIKE
+// clause body. A bare identifier or slug (`play`, `regex_explorer`,
+// `slow-queries`) is the common case and expands to `subject_alias = '<value>'`;
+// anything else (already a SQL expression with operators, an IN list, a LIKE
 // pattern, …) flows through verbatim. Whitespace-only or empty values
 // stay empty so resolveLaunchSql's early-return covers them.
 //
 // The single-quote interpolation is safe because the regex restricts
-// the value to [A-Za-z_][A-Za-z0-9_]* — no quote characters reach the
-// SQL string.
+// the value to [A-Za-z_][A-Za-z0-9_-]* — no quote characters or whitespace
+// reach the SQL string.
 func expandLaunchExpr(raw string) (whereExpr string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

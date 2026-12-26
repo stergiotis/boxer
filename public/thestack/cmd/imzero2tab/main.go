@@ -38,7 +38,9 @@ import (
 	// the apps a tab may open; each registers itself into app.DefaultRegistry
 	_ "github.com/stergiotis/boxer/apps/fibscope"
 	_ "github.com/stergiotis/boxer/apps/mdedit"
+	_ "github.com/stergiotis/boxer/apps/notebooklet"
 	_ "github.com/stergiotis/boxer/apps/taskdemo"
+	_ "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookcells"
 )
 
 // tab is built at package initialisation, not in main: a wasip1 reactor runs
