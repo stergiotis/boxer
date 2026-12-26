@@ -335,7 +335,7 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		} else if v, ok := lay.Aggregate(group, in.hostColumn(i)); ok {
 			cell = Cell{Text: FormatAgg(col.Agg, v)}
 		}
-		cell.RightAlign = in.State.right[i]
+		cell.Align = cell.resolvedAlign(in.State.align[i])
 		cell.Untruncated = in.State.fits[i]
 		if cell.Untruncated {
 			cell.Text = FitRunes(cell.Text, FitMaxRunes)

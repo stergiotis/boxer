@@ -166,6 +166,7 @@ func TestRenderGridRightAlignsFromFirstFrameAndWhenCollapsed(t *testing.T) {
 		{Arrow: colEnt},
 		{Arrow: colPath},
 		{Arrow: colVal, Agg: AggSum},
+		{Arrow: colVal, Header: "mid", Align: AlignCenter, Agg: AggMean},
 		{Arrow: -1, Header: "calc", Cell: func(row int64) Cell { return Cell{Text: "99", RightAlign: true} }},
 	}
 	var st State
@@ -175,7 +176,7 @@ func TestRenderGridRightAlignsFromFirstFrameAndWhenCollapsed(t *testing.T) {
 	}
 	res := frame(in)
 	require.NoError(t, res.Err)
-	assert.Equal(t, []bool{true, false, true, true}, st.right)
+	assert.Equal(t, []AlignE{AlignRight, AlignLeft, AlignRight, AlignCenter, AlignRight}, st.align)
 }
 
 func TestGroupStripeParityDensityAndBandHover(t *testing.T) {

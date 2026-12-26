@@ -102,12 +102,30 @@ const (
 	ElideStart
 )
 
+// AlignE is the horizontal edge a column's header, aggregate and body cells
+// stand against.
+type AlignE uint8
+
+const (
+	// AlignAuto leaves alignment to the column's schema default or cell flags:
+	// right for numeric columns, left for string-like columns, and centred
+	// where neither applies.
+	AlignAuto AlignE = iota
+	// AlignLeft places text at the cell's leading edge.
+	AlignLeft
+	// AlignCenter centres text across the cell.
+	AlignCenter
+	// AlignRight places text at the cell's trailing edge.
+	AlignRight
+)
+
 // Cell is one body cell's content and look for [Chrome.SelectableCell]. The
-// zero value is an empty, unselected, centred, truncated cell; [RenderGrid]
-// moves a centred cell of a numeric column to the right edge.
+// zero value is an empty, unselected, centred, truncated cell; [Render]
+// moves an auto-aligned cell of a numeric column to the right edge unless
+// [Column.Align] says otherwise.
 type Cell struct {
 	Text string
-	// Elide says which end a [RenderGrid] cell loses where its column is too
+	// Elide says which end a [Render] cell loses where its column is too
 	// narrow. The grid puts the whole text on hover either way.
 	Elide ElideE
 	// Weak dims the text (a placeholder, a gutter).
@@ -119,12 +137,16 @@ type Cell struct {
 	// row (EndETable.SelectedRow); turn it on where one source row spans
 	// several grid rows, which a single SelectedRow index cannot cover.
 	SelectedFill bool
+	// Align sets the cell's horizontal alignment; when non-zero it wins over
+	// LeftAlign, RightAlign and [Column.Align].
+	Align AlignE
 	// LeftAlign moves the text to the cell's left edge instead of centring
 	// it, for free-text columns so their values line up under the
-	// left-aligned header.
+	// left-aligned header. Read when Align is [AlignAuto].
 	LeftAlign bool
 	// RightAlign moves the text to the cell's right edge, for numbers, whose
-	// digits then stand under each other. LeftAlign wins over it.
+	// digits then stand under each other. LeftAlign wins over it; both yield
+	// to a non-zero Align.
 	RightAlign bool
 	// Tone colours the text when Toned is set (a ✓ in success, a ✗ in error).
 	Tone  color.Color
@@ -205,19 +227,27 @@ func (inst *Chrome) HeaderCell(id uint64, padX float32, body func()) {
 	inst.Inset(id^HeaderFrameSalt, padX, color.Transparent, false, body)
 }
 
-// headerCellAt is HeaderCell with the content at the right edge when right is
-// set: over numbers, the caption stands where they do, and what follows it
-// (a type tag) to its left.
-func (inst *Chrome) headerCellAt(id uint64, padX float32, right bool, body func()) {
-	if !right {
+// headerCellAlign is HeaderCell aligned to match the column's values: at the
+// right edge over numbers (with any type tag to the caption's left), centred
+// when the column centres and carries no inline Sub tags, and left-aligned
+// otherwise.
+func (inst *Chrome) headerCellAlign(id uint64, padX float32, align AlignE, hasSub bool, body func()) {
+	switch {
+	case align == AlignRight:
+		inst.HeaderCell(id, padX, func() {
+			for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
+				body()
+			}
+		})
+	case align == AlignCenter && !hasSub:
+		inst.HeaderCell(id, padX, func() {
+			for range c.VerticalCenteredJustified().KeepIter() {
+				body()
+			}
+		})
+	default:
 		inst.HeaderCell(id, padX, body)
-		return
 	}
-	inst.HeaderCell(id, padX, func() {
-		for range c.UiWithLayout().MainDirRightToLeft().CrossAlignCenter().KeepIter() {
-			body()
-		}
-	})
 }
 
 // SelectableCell renders one grid cell as a full-width, cross-justified
@@ -240,11 +270,12 @@ func (inst *Chrome) headerCellAt(id uint64, padX float32, right bool, body func(
 // paints the frame's outer rect, and the text does not shift versus an
 // unselected cell because every cell wears the same Frame either way.
 //
-// [Cell.LeftAlign] and [Cell.RightAlign] only swap the cross-axis alignment
-// of the justifying wrapper (Center → Min, Max); everything else — the full-width justify that grows
-// the hit area, the button id, the height flooring, the selection band — is
-// unchanged, since VerticalCenteredJustified is exactly this same top-down
-// cross-justified layout with Center rather than Min cross-alignment.
+// [Cell.Align], [Cell.LeftAlign] and [Cell.RightAlign] only swap the
+// cross-axis alignment of the justifying wrapper (Center → Min, Max);
+// everything else — the full-width justify that grows the hit area, the button
+// id, the height flooring, the selection band — is unchanged, since
+// VerticalCenteredJustified is this same top-down cross-justified layout with
+// Center rather than Min cross-alignment.
 func (inst *Chrome) SelectableCell(id uint64, padX float32, cell Cell) (clicked bool) {
 	return inst.SelectableCellResp(id, padX, cell).HasPrimaryClicked()
 }
@@ -305,15 +336,30 @@ func (inst *Chrome) SelectableCellResp(id uint64, padX float32, cell Cell) (resp
 	return
 }
 
+func (inst *Cell) resolvedAlign(fallback AlignE) AlignE {
+	switch {
+	case inst.Align != AlignAuto:
+		return inst.Align
+	case inst.LeftAlign:
+		return AlignLeft
+	case inst.RightAlign:
+		return AlignRight
+	case fallback != AlignAuto:
+		return fallback
+	default:
+		return AlignCenter
+	}
+}
+
 // justify runs body in the layout that stretches it across the cell with its
 // text at the edge the cell asks for.
-func (cell *Cell) justify(body func()) {
-	switch {
-	case cell.LeftAlign:
+func (inst *Cell) justify(body func()) {
+	switch inst.resolvedAlign(AlignCenter) {
+	case AlignLeft:
 		for range c.UiWithLayout().MainDirTopDown().CrossAlignMin().CrossJustify(true).KeepIter() {
 			body()
 		}
-	case cell.RightAlign:
+	case AlignRight:
 		for range c.UiWithLayout().MainDirTopDown().CrossAlignMax().CrossJustify(true).KeepIter() {
 			body()
 		}

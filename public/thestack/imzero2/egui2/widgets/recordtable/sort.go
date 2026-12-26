@@ -96,6 +96,15 @@ func (inst *SortState) Glyph(col int) (s string) {
 	return " ▲"
 }
 
+// Order returns the display→record permutation for all rows of rec, or nil
+// when rec is nil or the rows are drawn in record order.
+func (inst *SortState) Order(rec arrow.RecordBatch) (order []int64) {
+	if inst == nil || rec == nil {
+		return nil
+	}
+	return inst.OrderFor(rec, rec.NumRows())
+}
+
 // OrderFor returns the display→record permutation for the first n rows of rec,
 // or nil when the rows are drawn in record order (no sort, or a column the
 // record does not have). Recomputed only when the record or the sort changes;
@@ -104,7 +113,7 @@ func (inst *SortState) OrderFor(rec arrow.RecordBatch, n int64) (order []int64) 
 	if rec != nil {
 		n = min(n, rec.NumRows())
 	}
-	if rec == nil || !inst.Active || inst.Col < 0 || inst.Col >= int(rec.NumCols()) || n <= 0 {
+	if inst == nil || rec == nil || !inst.Active || inst.Col < 0 || inst.Col >= int(rec.NumCols()) || n <= 0 {
 		return nil
 	}
 	if inst.forRec == rec && inst.forActive && inst.forCol == inst.Col &&
@@ -142,13 +151,25 @@ func (inst *SortState) RowAt(order []int64, pos int64) (row int64) {
 }
 
 // DisplayPos maps a record row to where it is drawn, so a selection made
-// before a sort stays highlighted on the right line after it. order must be
-// the one OrderFor last returned.
+// before a sort stays highlighted on the right line after it. When order is
+// the slice Order or OrderFor last returned, the lookup is O(1); any other
+// permutation slice is scanned directly, returning -1 when row is absent.
 func (inst *SortState) DisplayPos(order []int64, row int64) (pos int64) {
-	if order == nil || row < 0 || row >= int64(len(inst.inv)) {
+	if order == nil || row < 0 {
 		return row
 	}
-	return inst.inv[row]
+	if inst != nil && len(order) > 0 && len(inst.order) == len(order) && &order[0] == &inst.order[0] {
+		if row >= int64(len(inst.inv)) {
+			return row
+		}
+		return inst.inv[row]
+	}
+	for i, r := range order {
+		if r == row {
+			return int64(i)
+		}
+	}
+	return -1
 }
 
 // derefCell unwraps any dictionary layers on col at row, reporting isNull when

@@ -99,13 +99,24 @@ func (inst *cellsCache) retained(key cellsKey, sm *c.StateManager) []byte {
 	return inst.raw
 }
 
-// beginCapture starts recording the live path's cell ids for key.
-func (inst *cellsCache) beginCapture(key cellsKey) {
+const (
+	cellsIdsMinCap     = 16
+	cellsIdsMaxInitCap = 4096
+	cellsIdsHighWater  = 1024
+	cellsIdsShrinkAt   = 256
+)
+
+// beginCapture starts recording the live path's cell ids for key, sizing the
+// wire-id map to the emitted row window and shrinking a prior high-water map
+// when the window drops back to a small table.
+func (inst *cellsCache) beginCapture(key cellsKey, colSlots int) {
 	inst.key = key
 	inst.valid = false
 	inst.raw = nil
-	if inst.ids == nil {
-		inst.ids = make(map[uint64]struct{}, 4096)
+	want := int(max(key.rowHi-key.rowLo, 0)) * max(colSlots, 1)
+	hint := min(max(want, cellsIdsMinCap), cellsIdsMaxInitCap)
+	if inst.ids == nil || (len(inst.ids) > cellsIdsHighWater && want <= cellsIdsShrinkAt) {
+		inst.ids = make(map[uint64]struct{}, hint)
 	} else {
 		clear(inst.ids)
 	}
@@ -125,6 +136,11 @@ func (inst *cellsCache) drop() {
 	inst.valid = false
 	inst.raw = nil
 	inst.collect = false
+	if len(inst.ids) > cellsIdsShrinkAt {
+		inst.ids = nil
+	} else if len(inst.ids) > 0 {
+		clear(inst.ids)
+	}
 }
 
 // note records a cell button's wire id while the live path runs.
@@ -135,10 +151,13 @@ func (inst *cellsCache) note(id uint64) {
 }
 
 // foldColumns hashes the column layout a cells capture was made for: each
-// position's identity and Arrow index, for the positions the host draws.
-func foldColumns(cols []colwidth.Column, arrowIdx func(pos int) int, visible func(pos uint32) bool) uint64 {
+// position's identity, Arrow index and alignment, for the positions the host
+// draws.
+func foldColumns(cols []colwidth.Column, colMeta func(pos int) (arrowIdx int, align AlignE), visible func(pos uint32) bool) uint64 {
 	h := fnv.New64a()
 	var b [8]byte
+	var sep [2]byte
+	sep[0] = 1
 	put := func(v uint64) {
 		for i := range b {
 			b[i] = byte(v >> (8 * i))
@@ -149,11 +168,13 @@ func foldColumns(cols []colwidth.Column, arrowIdx func(pos int) int, visible fun
 		if !visible(uint32(pos)) {
 			continue
 		}
-		put(uint64(pos)<<32 | uint64(uint32(arrowIdx(pos))))
+		arrowIdx, align := colMeta(pos)
+		put(uint64(pos)<<32 | uint64(uint32(arrowIdx)))
 		_, _ = h.Write([]byte(col.Name))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(col.Type))
-		_, _ = h.Write([]byte{1})
+		sep[1] = byte(align)
+		_, _ = h.Write(sep[:])
 	}
 	return h.Sum64()
 }
