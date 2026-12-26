@@ -355,4 +355,3 @@ func TestArgAnnotation_ZeroValueIsNone(t *testing.T) {
 		t.Errorf("zero value: got %q want ArgAnnotationNone (%q)", a, ArgAnnotationNone)
 	}
 }
-

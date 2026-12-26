@@ -796,7 +796,7 @@ Illustrative and demonstration code. Outside the promise.
 - `public/thestack/imzero2/egui2/demo/apps/logdemo` — Package logdemo is the companion AppI for the logviewer widget: a small interactive panel that emits zerolog events on demand so the operator can watch them stream into the viewer's tail in real time.
 - `public/thestack/imzero2/egui2/demo/apps/regex_explorer` — Package regex_explorer is an interactive GUI for testing ClickHouse-flavoured regular expressions.
 - `public/thestack/imzero2/egui2/demo/apps/registry` — Package registry is the single source of truth for the ImZero2 demo catalog.
-- `public/thestack/imzero2/egui2/demo/apps/sccmap` — Package sccmap is the "Repo code exploration" app — visualises `go tool scc` output over a chosen repository as a frame-based treemap with one or two distsummary widgets reporting the statistical distribution of the currently-selected size / color metrics.
+- `public/thestack/imzero2/egui2/demo/apps/sccmap` — Package sccmap is the "Repo code exploration" app: it counts a repository with scc and draws it as a treemap, a cell per file and folder, sized by one measure and coloured by another.
 - `public/thestack/imzero2/egui2/demo/apps/widgets`
 - `public/thestack/imzero2/egui2/demo/carousel` — Package demo is the imzero2 demo carousel — the registry shell that resolves demo subcommands to their renderer functions and orchestrates switching between built-in apps under cmd/imzero2's `imzero2 demo` subcommand.
 - `public/thestack/imzero2/egui2/demo/gfsdemo` — Package gfsdemo is one real wind forecast for demos and tests: NOAA GFS 10 m wind at 1.0°, 17 steps over 48 hours, committed so that a build that shows it stays offline.

@@ -1098,11 +1098,15 @@ mod tests {
         wire.extend_from_slice(&2u32.to_le_bytes());
         wire.extend_from_slice(&[0xCC, 0xDD]);
 
-        let map = io_over(wire)
-            .read_deferred_block_map_dense_u64_u32(2, 2)
-            .unwrap();
-        assert!(map.get(1, 0).is_empty(), "row 0 col 2 must not alias row 1 col 0");
-        assert!(map.get(0, 2).is_empty(), "col >= col_count must return empty");
+        let map = io_over(wire).read_deferred_block_map_dense_u64_u32(2, 2).unwrap();
+        assert!(
+            map.get(1, 0).is_empty(),
+            "row 0 col 2 must not alias row 1 col 0"
+        );
+        assert!(
+            map.get(0, 2).is_empty(),
+            "col >= col_count must return empty"
+        );
         assert_eq!(map.get(1, 1), &[0xCC, 0xDD]);
     }
 
