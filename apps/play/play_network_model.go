@@ -11,6 +11,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/dustin/go-humanize"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/colors/contrast"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
@@ -1274,6 +1275,11 @@ func graphviewFrozen(v *graphview.View, steps uint64) bool {
 	return m.Steps >= steps && !v.IsSettled()
 }
 
+// graphCounts is the head of a graph pane's status line.
+func graphCounts(nodes, edges int) string {
+	return fmt.Sprintf("%d %s · %d %s", nodes, plural(nodes, "node", "nodes"), edges, plural(edges, "edge", "edges"))
+}
+
 // graphviewSettleStatus is the simulation readout the live panels share: the
 // hold, the freeze, the rest, or the motion.
 func graphviewSettleStatus(v *graphview.View, paused, frozen bool) string {
@@ -1282,12 +1288,11 @@ func graphviewSettleStatus(v *graphview.View, paused, frozen bool) string {
 	case paused:
 		return " · paused"
 	case frozen:
-		return fmt.Sprintf(" · frozen after %d steps, still moving (%.3f) — settle or re-lay-out",
-			m.Steps, m.LastDisplacement)
+		return " · stopped after " + humanize.Comma(int64(m.Steps)) + " steps, still moving"
 	case v.IsSettled():
 		return " · settled"
 	case m.Steps > 0:
-		return fmt.Sprintf(" · settling (%.3f)", m.LastDisplacement)
+		return " · settling"
 	}
 	return ""
 }

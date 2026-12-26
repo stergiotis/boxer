@@ -317,7 +317,7 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 	// with the hint underneath, taking that room would push it past the fold
 	// and hold a scrollbar open — which narrows the pane, which resizes the
 	// canvas.
-	for rt := range c.RichTextLabel("drag pans, ctrl+scroll zooms; click a node to highlight it") {
+	for rt := range c.RichTextLabel("click a node to select it; " + graphMoveHint) {
 		rt.Small().Weak()
 	}
 
@@ -386,11 +386,14 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 		}
 		return col, true
 	}
-	// Ink follows the fill, and only for the nodes the ramp actually painted:
+	// Ink follows the fill, for the selection and the nodes the ramp painted:
 	// everything else keeps the style default, which the tone and group
 	// palettes were chosen against.
 	nodeInk := func(id string) (col color.Color, ok bool) {
-		if b.maxNodeWeight <= 0 || inst.selectedID == id {
+		if _, declared := b.declaredSel[id]; declared || (inst.selectedID != "" && inst.selectedID == id) {
+			return color.Hex(networkInkOn(styletokens.AccentDefault).AsHex()), true
+		}
+		if b.maxNodeWeight <= 0 {
 			return
 		}
 		if _, toned := b.fillOf[id]; toned {
@@ -403,7 +406,8 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 		return color.Hex(networkInkOn(networkMagnitudeRamp(seqPalette, band, w, b.maxNodeWeight)).AsHex()), true
 	}
 	// Edges carrying a `tone` are stroked with it; the rest keep the style
-	// default. Nothing overrides the selection highlight, which is a fill.
+	// default. A tone stays on the edges of a selected
+	// node, which are widened, and gives way only under the pointer.
 	//
 	// A `weight` adds the magnitude channels over the top (ADR-0167 §SD4):
 	// width from the shared mapping, and a sequential ramp sampled at the SAME
@@ -432,15 +436,20 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 		return color.Hex(networkMagnitudeRamp(seqPalette, band, w, b.maxWeight).AsHex()), true
 	}
 	res := view.Render(networkIDSalt+inst.idSeed, inst.layout, view.RenderOpts{
-		Style:      style,
-		CanvasW:    w,
-		CanvasH:    h,
-		NodeFill:   fill,
-		NodeText:   nodeInk,
-		EdgeStroke: stroke,
-		EdgeWidth:  edgeWidth,
-		State:      &inst.view,
+		Style:       style,
+		CanvasW:     w,
+		CanvasH:     h,
+		NodeFill:    fill,
+		NodeText:    nodeInk,
+		EdgeStroke:  stroke,
+		EdgeWidth:   edgeWidth,
+		Selected:    inst.selectedID,
+		SpreadRanks: true,
+		State:       &inst.view,
 	})
+	if res.Cleared {
+		inst.requestSelect(SelectNetworkNodeArgs{Clear: true}, emit)
+	}
 	// A vertex click highlights it and publishes the id as `selection_key`;
 	// clicking the highlighted node again clears both. The empty string is
 	// the honest "nothing focused" value — a query reading
@@ -453,6 +462,10 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 		inst.requestSelect(in, emit)
 	}
 }
+
+// graphMoveHint ends the hint line of a graph pane, after what a click does. The
+// keys are in the help: a line that wraps takes the room from the graph.
+const graphMoveHint = "drag pans, ctrl+scroll zooms, double-click shows all"
 
 // canvasBox is the drawing's box: the pane, less a margin, with the width
 // capped so an ultrawide leaf does not stretch the drawing across the screen
@@ -471,7 +484,7 @@ func (inst *NetworkDriver) canvasBox(lay *layeredgraph.Layout) (w, h float32) {
 	}
 	// The height at which the fit stops being width-limited — the tallest box
 	// the drawing can use — clamped to the box a layered graph is legible in.
-	full := min(max(w*float32(lay.Height/lay.Width), networkPaneFill.minH), networkCanvasMaxH)
+	full := min(max(view.FullHeight(lay, w), networkPaneFill.minH), networkCanvasMaxH)
 	if full > h+networkAspectMargin {
 		h = full
 	}
@@ -494,7 +507,7 @@ func (inst *NetworkDriver) renderControls() {
 
 func (inst *NetworkDriver) statusLine() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d nodes · %d edges", inst.nodeCount, inst.edgeCount)
+	b.WriteString(graphCounts(inst.nodeCount, inst.edgeCount))
 	if inst.capped {
 		fmt.Fprintf(&b, " · capped at %d nodes / %d edges (add a LIMIT or filter)", networkMaxVertices, networkMaxEdges)
 	}

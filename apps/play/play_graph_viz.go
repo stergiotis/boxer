@@ -269,8 +269,7 @@ func (inst *PlayApp) renderSystemGraph() {
 		return
 	}
 	w := float32(min(max(lw, 480), 880))
-	hRatio := float32(lh / lw)
-	h := min(max(w*hRatio, 160), 440)
+	h := min(max(view.FullHeight(inst.vizLayout, w), 160), 440)
 
 	fill := func(id string) (col color.Color, ok bool) {
 		switch meta[id] {
@@ -312,7 +311,7 @@ func (inst *PlayApp) renderSystemGraph() {
 			inst.observedNode = id
 		}
 	}
-	for rt := range c.RichTextLabel("constants and signals feed queries feed panels; panel writes loop back (accent). drag pans, ctrl+scroll zooms; click a query node to observe it") {
+	for rt := range c.RichTextLabel("click a query node to observe it; " + graphMoveHint) {
 		rt.Small().Weak()
 	}
 }

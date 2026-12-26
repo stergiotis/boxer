@@ -317,6 +317,12 @@ a plain-language notice instead of a relayed parser error — routing is
 working as designed when that fires; only the lens has nothing to ask. The
 panel is documented in the app's help book (`help/features.md`, "Flow").
 
+### 2026-12-26 — the selection's neighbours, and keys
+
+The local selection of SD4 now recedes what is not next to it, is cleared by a
+click on empty canvas or Escape, and can be moved with the arrows and Space
+([ADR-0069](./0069-imzero2-layeredgraph-widget.md), update of this date).
+
 ## References
 
 - [ADR-0069](./0069-imzero2-layeredgraph-widget.md) — the layeredgraph widget stack this renders through.

@@ -770,7 +770,7 @@ an annealing schedule that starts high. **Colour by** fills nodes by any feature
 binned; **auras by cluster** draws a blob per HDBSCAN cluster with a legend, leaving
 low-probability members and noise out; **neighbour edges** shows the edges the layout
 runs on, off by default because they cover the picture. Drag pans and moves a node, ctrl+scroll zooms,
-**Fit** reframes; in the settings, **Re-lay-out** restarts the schedule and
+**Fit** or a double-click on empty canvas reframes; in the settings, **Re-lay-out** restarts the schedule and
 **Settle** runs it ahead.
 Click a node to select that row (it drives the Detail tab). Very large results are
 sampled (10000-row cap) so the exact k-NN stays interactive. HDBSCAN reads each
@@ -1137,9 +1137,13 @@ left-right. It reads **named CTEs, not the final `SELECT`**:
 
 The final `SELECT` is free for whatever the Table should show, often
 `SELECT * FROM edges`. The pane caps at 400 nodes and 1000 edges and says so.
-Clicking a node writes its id to `selection_key`, and clicking it again
-clears it. It does not move the row cursor, because a node is not a row of the
-result. The **Snippets** library shows the contract on two corpora ("Tables
+Clicking a node writes its id to `selection_key` and brings out its edges and
+neighbours; a second click, a click on empty canvas or Escape clears it. After a
+click the arrow keys go from node to node and Space selects. Home shows the
+whole graph; so does a double-click on empty canvas, which also clears the
+selection. The pointer on an edge shows which nodes it joins. Selecting does not move the row cursor, because a
+node is not a row of the result.
+The **Snippets** library shows the contract on two corpora ("Tables
 that share a schema", "Decision graph").
 
 ### Graphview
@@ -1165,7 +1169,9 @@ you can drag, zoom and pin. It honours more of the contract than Network:
   hover only, and `label_always` keeps the ones it marks drawn. An edge's
   `label` is placed the same way, after the nodes': beside the middle of the
   edge where that is free, and shown on hover when it has no room.
-- **Interaction.** `pick` and `selected` preselect a node. `fit` names the nodes
+- **Interaction.** The mouse and the keys work as in Network, and a drag moves
+  a node. On a map the keys and a double-click are the map's, and edges have no
+  tooltip. `pick` and `selected` preselect a node. `fit` names the nodes
   the camera frames. On edges, `id` distinguishes parallel edges, and `opacity`,
   `length` and `strength` tune the spring.
 
@@ -1521,7 +1527,8 @@ The reactive query-graph view (ADR-0097). It opens with the **system graph** —
 a live drawing of the whole reactive surface: constants and signals feed the
 buffer's query nodes, nodes feed the panel tabs, and panel writes loop back to
 the signals they set (accent edges). Unfilled signals tint amber; drag pans,
-ctrl+scroll zooms; clicking a query node observes it in the result panels.
+ctrl+scroll zooms, a double-click on empty canvas shows the whole graph; clicking
+a query node, or Space on it, observes it in the result panels.
 Below it, the **signals** section lists the live parameter values (see
 "Signals" above) and lets you set, add, or discard one; then each node of the
 last-run buffer follows as a collapsible entry — the final `SELECT` is the
@@ -1537,9 +1544,11 @@ draws the inside of one: sources — tables, sibling CTEs, subqueries, table
 functions — feed the join tree, and its output passes through the clause
 stages in evaluation order (`PREWHERE → WHERE → GROUP BY → HAVING → SELECT →
 QUALIFY → DISTINCT → ORDER BY → LIMIT`) into the result. Drag pans,
-ctrl+scroll zooms; the **layout** toggle flips left-right/top-down.
+ctrl+scroll zooms, a double-click on empty canvas shows the whole graph; the
+**layout** toggle flips left-right/top-down.
 
-Clicking a node highlights it and shows its clause text under the canvas; on
+Clicking a node highlights it with its neighbours and shows its clause text under
+the canvas; the arrow keys and Space go on from there, Escape clears it. On
 the statement lens the same click also tints that clause's bytes in the
 editor, for as long as the buffer still contains the statement that ran.
 

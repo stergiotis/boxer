@@ -363,6 +363,13 @@ the nodes it joined. The top of the range is 4. The bottom stays at the
 widget's default stroke, and the mapping stays the square root of the
 weight's share of the heaviest (ADR-0167 §SD4).
 
+### 2026-12-26 — a selection recedes the rest, and the pane takes keys
+
+Both come from the widget (ADR-0224, update of this date): the selection keeps
+its edges and neighbours at strength, a declared `selected` included, and the
+arrows, Space, Escape and Home work once a node was clicked. On a map the
+emphasis stays and the keys are the map's.
+
 ## References
 
 - [ADR-0129](./0129-play-layered-graph-panel.md) — the contract this panel

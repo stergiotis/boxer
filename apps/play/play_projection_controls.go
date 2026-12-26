@@ -18,7 +18,7 @@ import (
 // while looking at the picture (keelson-app L5, keelson-ux V1).
 
 // projectionGestureHint names what the pointer does on the graph.
-const projectionGestureHint = "click a node to select its row; drag pans or moves a node, ctrl+scroll zooms"
+const projectionGestureHint = "click a node to select its row; " + graphMoveHint
 
 // projectionHintMinWidth is the pane width the hint fits beside the readout
 // in; a narrower pane has it on Fit's hover alone.
@@ -165,16 +165,7 @@ func (inst *Projector) readout(res *projectionResult, totalRows int64) string {
 	if inst.show != projectionViewGraph {
 		return b.String()
 	}
-	switch m := inst.view.Metrics(); {
-	case inst.paused:
-		b.WriteString(" · paused")
-	case inst.frozen:
-		fmt.Fprintf(&b, " · stopped after %s steps, still moving", humanize.Comma(int64(m.Steps)))
-	case inst.view.IsSettled():
-		b.WriteString(" · settled")
-	case m.Steps > 0:
-		b.WriteString(" · settling")
-	}
+	b.WriteString(graphviewSettleStatus(inst.view, inst.paused, inst.frozen))
 	return b.String()
 }
 

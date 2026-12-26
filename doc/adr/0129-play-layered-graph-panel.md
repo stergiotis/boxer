@@ -372,6 +372,17 @@ those tones look like. This closes the "explicit per-vertex colour tokens"
 deferral; it is what lets the architecture applet draw forbidden app→app edges
 in the error tone and cycle edges in the warning tone, verified live.
 
+### 2026-12-26 — the selection shows its neighbours, and the ranks fill the pane
+
+The highlight of SD4 now takes the node's edges and neighbours with it while the
+rest of the graph recedes, and the ranks spread to the pane's height
+([ADR-0069](./0069-imzero2-layeredgraph-widget.md), update of this date). A
+click on empty canvas or Escape clears the selection as a second click on the
+node does, through the same operation. The Flow pane does the same. A vertex the
+query declares `selected` is marked as before and makes nothing recede, where
+the Graphview tab treats it as selected: here the emphasis belongs to the one
+vertex behind `selection_key`.
+
 ## References
 
 - [ADR-0069](./0069-imzero2-layeredgraph-widget.md) — the `layeredgraph` widget

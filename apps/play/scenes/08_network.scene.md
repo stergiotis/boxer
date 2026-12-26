@@ -6,6 +6,7 @@ scene:
   launch: play
   size: 1920x1200
   stepSettleMs: 350
+  matrix: {themes: [dark, light]}
   env:
     BOXER_PLAY_WINDOW_SIZE: "1888x1100"
     BOXER_PLAY_AUTORUN: "1"
@@ -17,7 +18,7 @@ scene:
 
 # network
 
-Network — the result as a layered node-link graph (ADR-0129): an edges channel, plus an optional vertices node carrying labels and groups
+Network — the result as a layered node-link graph (ADR-0129): an edges channel, plus an optional vertices node carrying labels and groups. The ranks spread to the height of the pane; a click on a node, or the arrow keys and Space, selects it with its neighbours
 
 ```sql
 WITH
@@ -50,4 +51,11 @@ SELECT * FROM edges
 {"do":"wait","name":"Run","comment":"the app has mounted"}
 {"do":"sleep","settleMs":3000}
 {"do":"capture","text":"08_network"}
+{"do":"click","name":"B738","pointer":true,"comment":"a node is named by its label; the selection keeps its edges and neighbours, the rest recedes"}
+{"do":"hover","x":5,"y":5}
+{"do":"capture","text":"08_network_selected","settleMs":900}
+{"do":"key","text":"ArrowRight","comment":"the click gave the pane the keyboard"}
+{"do":"key","text":"Space"}
+{"do":"capture","text":"08_network_keyboard","settleMs":900}
+{"do":"key","text":"Escape"}
 ```

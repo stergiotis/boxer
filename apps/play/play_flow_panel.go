@@ -668,8 +668,7 @@ func (inst *flowDriver) renderGraph(g flowGraph) {
 		return
 	}
 
-	lw, lh := inst.layout.Width, inst.layout.Height
-	if lw <= 0 || lh <= 0 {
+	if inst.layout.Width <= 0 || inst.layout.Height <= 0 {
 		return
 	}
 	// Fill the pane width via the separator + Seq-keyed UiRect probe (the
@@ -687,14 +686,24 @@ func (inst *flowDriver) renderGraph(g flowGraph) {
 		paneW = r.MaxX - r.MinX
 	}
 	w := min(max(paneW-12, 360), 1600)
-	h := min(max(w*float32(lh/lw), 200), 720)
+	h := min(max(view.FullHeight(inst.layout, w), 200), 720)
 
 	res := view.Render(flowIDSalt+inst.idSeed, inst.layout, view.RenderOpts{
 		Style:    view.DefaultStyle(),
 		CanvasW:  w,
 		CanvasH:  h,
 		NodeFill: func(id string) (color.Color, bool) { return inst.nodeFill(g, id) },
-		State:    &inst.view,
+		NodeText: func(id string) (col color.Color, ok bool) {
+			if inst.selectedID == "" || id != inst.selectedID {
+				return
+			}
+			return color.Hex(networkInkOn(styletokens.AccentDefault).AsHex()), true
+		},
+		Selected: inst.selectedID,
+		// The canvas follows the layout's proportions down to a least height;
+		// a chain wider than that uses it.
+		SpreadRanks: true,
+		State:       &inst.view,
 	})
 	// A click toggles the LOCAL highlight (no shared-signal emit — ADR-0153
 	// §SD4); clicking the highlighted node again clears it.
@@ -705,11 +714,14 @@ func (inst *flowDriver) renderGraph(g flowGraph) {
 			inst.selectedID = res.Clicked
 		}
 	}
+	if res.Cleared {
+		inst.selectedID = ""
+	}
 
 	inst.renderDetailLine(g)
-	hint := "drag pans, ctrl+scroll zooms; click a node for its clause text"
+	hint := "click a node for its clause text; " + graphMoveHint
 	if inst.lens.remote() {
-		hint = "drag pans, ctrl+scroll zooms; click a node for its step text"
+		hint = "click a node for its step text; " + graphMoveHint
 	}
 	for rt := range c.RichTextLabel(hint) {
 		rt.Small().Weak()
@@ -821,7 +833,7 @@ func (inst *flowDriver) renderDetailLine(g flowGraph) {
 
 func (inst *flowDriver) statusLine(g flowGraph) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d nodes · %d edges", len(g.Nodes), len(g.Edges))
+	b.WriteString(graphCounts(len(g.Nodes), len(g.Edges)))
 	if g.Capped {
 		fmt.Fprintf(&b, " · capped (%d-node / depth-%d bound)", flowMaxNodes, flowMaxDepth)
 	}

@@ -579,9 +579,9 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 	// probe reports the room left for the NEXT widget, so the canvas has to be
 	// the last thing in the body or it holds a scrollbar open, which narrows
 	// the pane, which resizes the canvas.
-	hint := "drag pans and moves a node, ctrl+scroll zooms; click a node to select it"
+	hint := "click a node to select it; drag pans or moves a node, ctrl+scroll zooms, double-click shows all"
 	if inst.hosted() {
-		hint = "drag pans the map and moves a node, wheel zooms; click a node to select it"
+		hint = "click a node to select it; drag pans the map or moves a node, wheel zooms"
 	}
 	for rt := range c.RichTextLabel(hint) {
 		rt.Small().Weak()
@@ -1056,7 +1056,7 @@ func (inst *GraphviewDriver) renderControls() {
 			}
 		}
 	}
-	for range c.Horizontal().KeepIter() {
+	for range c.HorizontalWrapped().KeepIter() {
 		if c.Button(ids.PrepareStr("gv-fit"), c.Atoms().Text("Fit").Keep()).SendResp().HasPrimaryClicked() {
 			inst.requestOptions(SetGraphviewOptionsArgs{Fit: true})
 		}
@@ -1085,8 +1085,9 @@ func (inst *GraphviewDriver) renderControls() {
 				cur = networkWeightCol
 			}
 		}
+		c.Label("size by").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
 		for range c.ComboBox(ids.PrepareStr("gv-size-by"),
-			c.WidgetText().Text("size by").Keep(),
+			c.WidgetText().Text("").Keep(),
 			c.WidgetText().Text(cur).Keep()).
 			KeepIter() {
 			// "auto" is the *auto* position §SD1 gives the control: it hands
@@ -1159,7 +1160,7 @@ func autoCheckbox(ids *c.WidgetIdStack, key, label string, ctl, sent, val, set *
 // readout a live layout has and a static one does not.
 func (inst *GraphviewDriver) statusLine() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d nodes · %d edges", inst.nodes.Len(), inst.edges.Len())
+	b.WriteString(graphCounts(inst.nodes.Len(), inst.edges.Len()))
 	if inst.capped {
 		fmt.Fprintf(&b, " · capped at %d nodes / %d edges (add a LIMIT or filter)",
 			graphviewMaxVertices, graphviewMaxEdges)
@@ -1184,7 +1185,7 @@ func (inst *GraphviewDriver) statusLine() string {
 		fmt.Fprintf(&b, " · no room for %d of the labels (hover a node or an edge to read its label, or zoom in)", left)
 	}
 	if len(inst.groups) > 0 {
-		fmt.Fprintf(&b, " · %d group(s)", len(inst.groups))
+		fmt.Fprintf(&b, " · %d %s", len(inst.groups), plural(len(inst.groups), "group", "groups"))
 	}
 	b.WriteString(graphviewSettleStatus(inst.view, inst.paused, inst.frozen))
 	if inst.view != nil {
