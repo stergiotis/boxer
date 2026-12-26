@@ -390,12 +390,18 @@ func (inst GroupFluid[T]) renderJoined() (changed bool) {
 	inset := styletokens.PaddingHair(styletokens.ActiveDensity())
 	flush := func() {
 		c.UiSetItemSpacing(inset, inset)
+		if !inst.vertical {
+			// The outline comes off the segments, so the bar is as high as
+			// the button or the drop-down beside it.
+			c.UiLowerControls(inset + styletokens.StrokeHair)
+		}
 		changed = inst.renderOptions()
 	}
 	for range c.Frame(inst.ids.PrepareStr("outline")).
 		Stroke(styletokens.StrokeHair, color.Hex(styletokens.NeutralBorderDefault.AsHex())).
 		CornerRadius(styletokens.RoundingButton() + inset).
 		InnerMargin(inset).
+		OnLine().
 		KeepIter() {
 		switch {
 		case inst.inline:
