@@ -341,7 +341,7 @@ pass that rewrites changes to reduce the dependency set. `LineDiff`
 neighbours, so it tends to produce near-antique patches when the diff is
 localised — but that is an accidental property of the LCS choice, not a
 guarantee. `changesForResolution`'s `commonAnchors`
-(`pijul_pushout_backend.go`) picks the first live parent and child, which
+(`pijul_pushout_backend.go`) picks one live parent and one live child, which
 can be more conservative than the antique form requires.
 
 **Observed gap.** A patch may declare dependencies on patches it does not
@@ -360,7 +360,7 @@ the dependency-minimisation output antiquing produces; that path is
 not pursued. What remains is the on-its-own-merits correctness story:
 without antiquing, a peer attempting `Apply` may be rejected for "missing
 dependency" where an antiqued version would have applied cleanly, and
-`commonAnchors`'s "first live parent / first live child" pick over-anchors
+`commonAnchors`'s "one live parent / one live child" pick over-anchors
 in conflict-resolution paths. The
 [ADR-0039](../../../../doc/adr/0039-pushout-antiquing.md)
 engineering recommendation (staged B → C) addresses both, independently

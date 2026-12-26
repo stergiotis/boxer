@@ -557,6 +557,10 @@ func (inst *Repo) commitPatchLocked(ctx context.Context, p *patch.Patch, framed 
 // replays the target's kept envelope, so the unrecord rolls back without
 // a full replay. Over a store without snapshots the ledger's purge
 // markers are re-applied after the replay instead (ADR-0220 SD2).
+//
+// The retention ledger is refreshed last. If only that write fails, Unrecord
+// returns its error although the patch is unrecorded; Applied tells the two
+// apart, and the next Open drops the stale ledger entries.
 func (inst *Repo) Unrecord(ctx context.Context, h t.PatchHash) (err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()

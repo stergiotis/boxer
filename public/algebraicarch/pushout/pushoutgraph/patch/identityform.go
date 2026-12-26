@@ -108,13 +108,19 @@ func (inst *Patch) IdentityPreimage() (item []byte, err error) {
 // writing the item, so repeated calls return the same value regardless
 // of fixup state.
 //
-// Writing the item cannot fail in practice — the sink is a bytes.Buffer
-// and every field is a type the form covers — so an error indicates a
-// programmer error in extending Change. Panic rather than produce a
-// silently bogus hash that breaks patch identity downstream.
-// ComputeHashChecked encodes the canonical identity form and computes its
-// keyed BLAKE3 digest in a single pass, returning an error instead of panicking
-// if any change lacks an identity-form encoding.
+// It panics on a change of a kind the identity form does not cover, rather
+// than produce a silently bogus hash that breaks patch identity downstream.
+// Changes from outside go through CheckChangesForm or ComputeHashChecked.
+func (inst *Patch) ComputeHash() (h t.PatchHash) {
+	h, err := inst.ComputeHashChecked()
+	if err != nil {
+		panic(eh.Errorf("write identity item: %w", err))
+	}
+	return
+}
+
+// ComputeHashChecked is ComputeHash returning an error instead of panicking
+// when a change has no identity-form encoding.
 func (inst *Patch) ComputeHashChecked() (h t.PatchHash, err error) {
 	item, err := inst.IdentityPreimage()
 	if err != nil {
@@ -124,14 +130,6 @@ func (inst *Patch) ComputeHashChecked() (h t.PatchHash, err error) {
 	// blake3's Write never returns an error.
 	_, _ = hasher.Write(item)
 	h = t.PatchHash(hasher.Sum(make([]byte, 0, len(h))))
-	return
-}
-
-func (inst *Patch) ComputeHash() (h t.PatchHash) {
-	h, err := inst.ComputeHashChecked()
-	if err != nil {
-		panic(eh.Errorf("write identity item: %w", err))
-	}
 	return
 }
 

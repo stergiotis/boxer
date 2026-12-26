@@ -243,24 +243,24 @@ func (inst *Patch) validateAgainst(g t.GraphReaderI) (err error) {
 			}
 			for _, up := range c.UpContext {
 				if !exists(up) {
-					err = eb.Build().Stringer("nodeID", up).Errorf("up-context node does not exist")
+					err = eb.Build().Stringer("nodeID", up).Errorf("up-context node: %w", t.ErrNodeMissing)
 					return
 				}
 			}
 			for _, down := range c.DownContext {
 				if !exists(down) {
-					err = eb.Build().Stringer("down", down).Errorf("down-context node does not exist")
+					err = eb.Build().Stringer("down", down).Errorf("down-context node: %w", t.ErrNodeMissing)
 					return
 				}
 			}
 			willExist[c.NodeID] = struct{}{}
 		case ChangeKindNewEdge:
 			if !exists(c.Src) {
-				err = eb.Build().Stringer("src", c.Src).Errorf("source node does not exist")
+				err = eb.Build().Stringer("src", c.Src).Errorf("source node: %w", t.ErrNodeMissing)
 				return
 			}
 			if !exists(c.Dest) {
-				err = eb.Build().Stringer("dest", c.Dest).Errorf("dest node does not exist")
+				err = eb.Build().Stringer("dest", c.Dest).Errorf("dest node: %w", t.ErrNodeMissing)
 				return
 			}
 		case ChangeKindDeleteNode:

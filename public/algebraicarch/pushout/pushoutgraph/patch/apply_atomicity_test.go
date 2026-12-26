@@ -211,6 +211,9 @@ func TestPatchApply_RejectedPatchLeavesStoreUntouched(tt *testing.T) {
 			if !bytes.Contains([]byte(err.Error()), []byte(c.want)) {
 				tt.Fatalf("unexpected error: %v", err)
 			}
+			if c.want == "does not exist" && !errors.Is(err, t.ErrNodeMissing) {
+				tt.Fatalf("does not match ErrNodeMissing: %v", err)
+			}
 			assertSameState(tt, g, want, c.name)
 		})
 	}

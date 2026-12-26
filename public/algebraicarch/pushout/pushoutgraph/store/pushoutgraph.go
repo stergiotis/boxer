@@ -860,10 +860,11 @@ func (inst *PushoutGraph) AllLiveNodes() iter.Seq[t.NodeID] {
 }
 
 // RemoveNode removes a node and its content from the live set.
-// Used by Unapply to clean up nodes added by a patch. The caller must
-// ensure the node is not tombstoned (Patch.Unapply pre-flights this);
-// the deleter entry is cleared defensively so misuse surfaces through
-// the tombstone invariants rather than as stale bookkeeping.
+// Used by Unapply to clean up nodes added by a patch. A tombstone is
+// removed too, and the deleted component it was part of is rebuilt from
+// the other members: Unapply removes one that its own patch both added and
+// deleted once a sweep has purged the content. The caller must ensure that
+// no other patch deleted the node (Patch.Unapply pre-flights this).
 func (inst *PushoutGraph) RemoveNode(id t.NodeID) {
 	if inst.IsDeleted(id) {
 		rep := inst.deletedPartition.Find(id)

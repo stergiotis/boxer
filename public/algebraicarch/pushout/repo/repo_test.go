@@ -407,7 +407,7 @@ func TestRepo_StorageFaultsAreCrashEquivalent(tt *testing.T) {
 }
 
 // The compliance property: a sweep's purge markers survive a CRASH (no
-// Close) because Sweep snapshots before acking.
+// Close) because Sweep writes the retention ledger before acking.
 func TestRepo_SweepDurableAcrossCrash(tt *testing.T) {
 	ctx := context.Background()
 	dir := tt.TempDir()

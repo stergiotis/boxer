@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -449,7 +450,14 @@ func changesForLineDiff(v repo.ViewI, cells []KVLine) (changes []patch.Change, e
 	newLines := make([][]byte, 0, len(cells))
 	for _, c := range cells {
 		if c.Conflict != nil {
-			// Should be impossible on the clean path; skip defensively.
+			// The caller read its cells before the conflict was resolved:
+			// keep the row as it is now. Leaving it out would delete it.
+			for _, content := range oldContents {
+				path, _, ok := splitKVLine(strings.TrimSuffix(string(content), "\n"))
+				if ok && path == c.Path {
+					newLines = append(newLines, content)
+				}
+			}
 			continue
 		}
 		newLines = append(newLines, []byte(formatCellLine(c)))
@@ -475,7 +483,9 @@ func changesForLineDiff(v repo.ViewI, cells []KVLine) (changes []patch.Change, e
 // delete all and add a new node carrying the chosen value, anchored via
 // commonAnchors. Per clean single-node path: a value change becomes
 // delete+insert anchored via the replaced node's neighbours; an absent
-// cell becomes a delete. Multi-node clean paths are left untouched.
+// cell becomes a delete, also when the path's only node is unordered against
+// other paths: State reports it as a clean cell. Multi-node clean paths are
+// left untouched.
 func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change, err error) {
 	g := v.Graph()
 	cellByPath := make(map[string]KVLine, len(cells))
@@ -558,6 +568,10 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 		}
 
 		cell, ok := cellByPath[path]
+		if !ok && len(nodes) == 1 {
+			changes = append(changes, patch.Change{Kind: patch.ChangeKindDeleteNode, NodeID: nodes[0]})
+			continue
+		}
 		if !ok || cell.Conflict != nil {
 			// Partial resolution; this conflict stays unresolved
 			// in this patch.
@@ -595,57 +609,80 @@ func changesForResolution(v repo.ViewI, cells []KVLine) (changes []patch.Change,
 	return
 }
 
-// commonAnchors picks a deterministic upContext + downContext for a new node
-// that replaces a set of conflict-sibling live nodes. Every member of
-// conflictNodes is excluded from both candidate sets so cycles among siblings
-// (including self-edges and 2-cycles) never anchor the replacement onto a node
-// being deleted in the same patch; RootNodeID is excluded from downContext and
-// used as fallback upContext when no external live parent exists. Candidates
-// are sorted by CompareNodeID so every replica selects identical anchors
-// regardless of map iteration order.
+// commonAnchors picks the upContext + downContext of a new node that replaces a
+// set of live nodes, the rows of one path. The new node takes the place of one
+// of them, the smallest by CompareNodeID: it goes after a live parent and before
+// a live child of that node. Anchors taken from different rows could contradict
+// each other, since rows of one path can be ordered against each other; taking
+// one row's place adds no order the graph did not have, so neither one new node
+// nor several of a patch close a cycle.
+//
+// A neighbour that is itself in conflictNodes is deleted by the same patch, so
+// the search goes on through it. Of several candidates the smallest is taken,
+// which makes the anchors independent of the order of conflictNodes and of the
+// adjacency lists. upContext falls back to the root. There is no downContext
+// when every candidate also comes before the upContext, which happens when the
+// node replaced was in a cycle with other paths.
 func commonAnchors(g t.GraphReaderI, conflictNodes []t.NodeID) (upContext, downContext []t.NodeID) {
 	if len(conflictNodes) == 0 {
 		return
 	}
-	excluded := make(map[t.NodeID]struct{}, len(conflictNodes))
+	replaced := make(map[t.NodeID]struct{}, len(conflictNodes))
 	for _, n := range conflictNodes {
-		excluded[n] = struct{}{}
+		replaced[n] = struct{}{}
 	}
-	var upCandidates, downCandidates []t.NodeID
-	seenUp := make(map[t.NodeID]struct{})
-	seenDown := make(map[t.NodeID]struct{})
-	for _, n := range conflictNodes {
-		for p := range g.LiveParents(n) {
-			if _, skip := excluded[p]; skip {
-				continue
-			}
-			if _, dup := seenUp[p]; !dup {
-				seenUp[p] = struct{}{}
-				upCandidates = append(upCandidates, p)
+	place := slices.MinFunc(conflictNodes, t.CompareNodeID)
+	outside := func(next func(t.NodeID) iter.Seq[t.NodeID]) (out []t.NodeID) {
+		seen := map[t.NodeID]struct{}{place: {}}
+		stack := []t.NodeID{place}
+		for len(stack) > 0 {
+			n := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for m := range next(n) {
+				if _, dup := seen[m]; dup {
+					continue
+				}
+				seen[m] = struct{}{}
+				if _, gone := replaced[m]; gone {
+					stack = append(stack, m)
+				} else {
+					out = append(out, m)
+				}
 			}
 		}
+		slices.SortFunc(out, t.CompareNodeID)
+		return
+	}
+	upContext = []t.NodeID{t.RootNodeID}
+	if ups := outside(g.LiveParents); len(ups) > 0 {
+		upContext = ups[:1]
+	}
+	for _, down := range outside(g.LiveChildren) {
+		if down == t.RootNodeID {
+			continue
+		}
+		if _, before := liveDescendants(g, down)[upContext[0]]; !before {
+			downContext = []t.NodeID{down}
+			break
+		}
+	}
+	return
+}
+
+// liveDescendants returns from and every node reachable from it through live
+// and pseudo edges.
+func liveDescendants(g t.GraphReaderI, from t.NodeID) (seen map[t.NodeID]struct{}) {
+	seen = map[t.NodeID]struct{}{from: {}}
+	stack := []t.NodeID{from}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
 		for ch := range g.LiveChildren(n) {
-			if ch == t.RootNodeID {
-				continue
-			}
-			if _, skip := excluded[ch]; skip {
-				continue
-			}
-			if _, dup := seenDown[ch]; !dup {
-				seenDown[ch] = struct{}{}
-				downCandidates = append(downCandidates, ch)
+			if _, dup := seen[ch]; !dup {
+				seen[ch] = struct{}{}
+				stack = append(stack, ch)
 			}
 		}
-	}
-	if len(upCandidates) > 0 {
-		slices.SortFunc(upCandidates, t.CompareNodeID)
-		upContext = []t.NodeID{upCandidates[0]}
-	} else {
-		upContext = []t.NodeID{t.RootNodeID}
-	}
-	if len(downCandidates) > 0 {
-		slices.SortFunc(downCandidates, t.CompareNodeID)
-		downContext = []t.NodeID{downCandidates[0]}
 	}
 	return
 }
