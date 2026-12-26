@@ -2492,8 +2492,9 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 let mut ids_kind: u8 = 0;
                 let mut hover_text: Option<String> = None;
                 let mut accessible_name: Option<String> = None;
-                let mut frame_at_rest = true;
-                let mut reserve_frame = false;
+                let mut frame_when_inactive = true;
+                let mut reserve = false;
+                let mut small = false;
                 let mut ids_selected: Option<bool> = None;
                 // methods
                 loop {
@@ -2511,8 +2512,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                         ButtonBuilderMethodId::Small => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match ButtonBuilderMethodId::Small");
-                            // generating location: egui2_definition_d_widgets.go:471 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
-                            w = w.small().min_size(egui::vec2(14.0, 0.0));
+                            small = true;
                         }
                         ButtonBuilderMethodId::Wrap => {
                             #[cfg(feature = "puffin")]
@@ -2544,14 +2544,12 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                                 "match ButtonBuilderMethodId::FrameWhenInactive"
                             );
                             let mut val = self.io.read_plain_b()?;
-                            // generating location: egui2_definition_d_widgets.go:487 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
-                            w = w.frame_when_inactive(val);
-                            frame_at_rest = val;
+                            frame_when_inactive = val;
                         }
                         ButtonBuilderMethodId::ReserveFrame => {
                             #[cfg(feature = "puffin")]
                             puffin::profile_scope!("match ButtonBuilderMethodId::ReserveFrame");
-                            reserve_frame = true;
+                            reserve = true;
                         }
                         ButtonBuilderMethodId::Fill => {
                             #[cfg(feature = "puffin")]
@@ -2608,10 +2606,15 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
                 }
                 // apply
                 // generating location: egui2_definition_d_widgets.go:523 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsWidget(...)
-                let reserve = reserve_frame
-                    && imzero2_egui::style::button::rests_unframed(ids_kind, frame_at_rest);
                 if let Some(r) = self.apply_widget(
-                    imzero2_egui::style::button::IdsButton(w, ids_kind, reserve, ids_selected),
+                    imzero2_egui::style::button::IdsButton {
+                        button: w,
+                        kind: ids_kind,
+                        frame_when_inactive,
+                        reserve,
+                        small,
+                        choice: ids_selected,
+                    },
                     u,
                     f,
                     Some(i),

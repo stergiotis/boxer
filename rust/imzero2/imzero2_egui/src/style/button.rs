@@ -20,7 +20,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::style::WidgetVisuals;
-use egui::{Button, Color32, Response, Ui, Visuals, Widget};
+use egui::{Button, Color32, Response, Ui, Vec2, Visuals, Widget, vec2};
 
 use super::tokens::palette_fresh_generated as f;
 use super::tokens::palette_generated as p;
@@ -43,66 +43,80 @@ pub(super) fn set_tour_neutral() {
     TOUR_NEUTRAL.store(true, Ordering::Relaxed);
 }
 
+pub(super) fn tour_neutral() -> bool {
+    TOUR_NEUTRAL.load(Ordering::Relaxed)
+}
+
 /// Wraps a built [`egui::Button`] with its kind; add it where the button
-/// would be added. [`KIND_SECONDARY`] and unknown kinds add the button as is.
+/// would be added. A [`KIND_SECONDARY`] or unknown kind keeps the theme's
+/// colours.
 ///
-/// The third field reserves the frame: set it only for a button that draws
-/// no frame at rest ([`rests_unframed`]). egui's button frames a hovered or
-/// pressed state with margins that add up to `button_padding` whatever the
+/// The wrapper also holds a button to one size. egui frames a hovered or
+/// pressed button with margins that add up to `button_padding` whatever the
 /// stroke and expansion; at rest without a frame it keeps only the inner
 /// margin, `button_padding + expansion - stroke`, so with the themes' hairline
 /// rest stroke it is a point narrower on every side and hovering it pushes
-/// what follows. Reserving sets the rest state's expansion to its stroke
-/// width for the button's own `ui` call, which brings the unframed margin to
-/// `button_padding`; nothing is drawn with the rest frame, so nothing else
-/// changes.
-///
-/// The fourth field is the button's own `selected`, which egui does not let
-/// a wrapper read; `None` for a button that is not one of several choices. A
-/// selected button is framed at rest whatever its kind and
-/// `frame_when_inactive`, since the frame's fill is all that shows a
-/// selection. For the same reason a choice that is not selected never hovers
-/// in the selection's fill ([`hover_unlike_selection`]).
-pub struct IdsButton<'a>(pub Button<'a>, pub u8, pub bool, pub Option<bool>);
+/// what follows. Setting the rest state's expansion to its stroke width for
+/// the button's own `ui` call brings the unframed margin to `button_padding`.
+/// Nothing is drawn with that expansion: a selected button, which is framed at
+/// rest, does not get it.
+pub struct IdsButton<'a> {
+    /// The button without `small` and `frame_when_inactive`, which egui does
+    /// not let a wrapper read; the wrapper applies both.
+    pub button: Button<'a>,
+    /// One of the `KIND_*` constants.
+    pub kind: u8,
+    /// Whether the button draws its frame at rest; the ghost kinds never do.
+    pub frame_when_inactive: bool,
+    /// Take at rest the width and height of the framed states. Has no effect
+    /// on a button framed at rest.
+    pub reserve: bool,
+    /// As low as its text and never narrower than egui's icon width, so that
+    /// one holding a single glyph, a tree's fold arrow, can still be hit. It
+    /// is the same size in every state, reserving or not ([`small_padding`]).
+    pub small: bool,
+    /// The button's own `selected`, for one of several choices; `None` for any
+    /// other button. A selected button is framed at rest whatever its kind and
+    /// `frame_when_inactive`, since the frame's fill is all that shows a
+    /// selection. For the same reason a choice that is not selected never
+    /// hovers in the selection's fill ([`hover_unlike_selection`]).
+    pub choice: Option<bool>,
+}
+
+/// The least width of a small button: egui's icon width.
+const SMALL_MIN_WIDTH: f32 = 14.0;
 
 /// Whether a button of `kind` with `frame_when_inactive` draws no frame at
 /// rest: the ghost kinds never do.
-pub fn rests_unframed(kind: u8, frame_when_inactive: bool) -> bool {
+fn rests_unframed(kind: u8, frame_when_inactive: bool) -> bool {
     !frame_when_inactive || matches!(kind, KIND_GHOST | KIND_DANGER_GHOST)
 }
 
 impl Widget for IdsButton<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let IdsButton(button, kind, reserve, choice) = self;
+        self.show(ui, tokens::theme::active())
+    }
+}
+
+impl IdsButton<'_> {
+    fn show(self, ui: &mut Ui, theme: Theme) -> Response {
+        let IdsButton {
+            button,
+            kind,
+            frame_when_inactive,
+            reserve,
+            small,
+            choice,
+        } = self;
         let selected = choice == Some(true);
-        let button = if selected {
-            button.frame_when_inactive(true)
-        } else {
-            button
-        };
-        let Some(states) = states(tokens::theme::active(), kind) else {
-            if !reserve && choice != Some(false) {
-                return ui.add(button);
-            }
-            let visuals = ui.visuals_mut();
-            let saved = (visuals.widgets.inactive, visuals.widgets.hovered);
-            if reserve {
-                reserve_rest_frame(&mut visuals.widgets.inactive);
-            }
-            if choice == Some(false) {
-                hover_unlike_selection(visuals);
-            }
-            let response = ui.add(button);
-            let visuals = ui.visuals_mut();
-            visuals.widgets.inactive = saved.0;
-            visuals.widgets.hovered = saved.1;
-            return response;
-        };
-        let button = if matches!(kind, KIND_GHOST | KIND_DANGER_GHOST) && !selected {
-            button.frame_when_inactive(false)
-        } else {
-            button
-        };
+        let quiet = rests_unframed(kind, frame_when_inactive);
+        let button = button.frame_when_inactive(!quiet || selected);
+        let states = states(theme, kind);
+        let reserve_rest = quiet && !selected && (reserve || small);
+        if states.is_none() && !reserve_rest && !small && choice != Some(false) {
+            return ui.add(button);
+        }
+
         let visuals = ui.visuals_mut();
         let saved = (
             visuals.widgets.inactive,
@@ -110,30 +124,65 @@ impl Widget for IdsButton<'_> {
             visuals.widgets.active,
             visuals.override_text_color,
         );
-        // The overlay sets an override text colour, which egui prefers to
-        // the per-state foreground; the kind's text colour needs it gone.
-        visuals.override_text_color = None;
-        paint(&mut visuals.widgets.inactive, states[0]);
-        paint(&mut visuals.widgets.hovered, states[1]);
-        paint(&mut visuals.widgets.active, states[2]);
-        if reserve {
+        let rest = visuals.widgets.inactive;
+        if let Some(states) = states {
+            // The overlay sets an override text colour, which egui prefers to
+            // the per-state foreground; the kind's text colour needs it gone.
+            visuals.override_text_color = None;
+            paint(&mut visuals.widgets.inactive, states[0]);
+            paint(&mut visuals.widgets.hovered, states[1]);
+            paint(&mut visuals.widgets.active, states[2]);
+        }
+        if reserve_rest {
             reserve_rest_frame(&mut visuals.widgets.inactive);
         }
         if choice == Some(false) {
             hover_unlike_selection(visuals);
         }
-        if TOUR_NEUTRAL.load(Ordering::Relaxed) {
+        if states.is_some() && tour_neutral() {
             let rest = visuals.widgets.inactive.bg_stroke;
             visuals.widgets.hovered.bg_stroke = rest;
             visuals.widgets.active.bg_stroke = rest;
         }
-        let response = ui.add(button);
+        let response = if small {
+            // Not egui's `small`: see `small_padding`.
+            let spacing = ui.spacing_mut();
+            let saved = (spacing.button_padding, spacing.interact_size.y);
+            spacing.button_padding = small_padding(spacing.button_padding.x, &rest, quiet, reserve);
+            spacing.interact_size.y = 0.0;
+            let response = ui.add(button.min_size(vec2(SMALL_MIN_WIDTH, 0.0)));
+            let spacing = ui.spacing_mut();
+            spacing.button_padding = saved.0;
+            spacing.interact_size.y = saved.1;
+            response
+        } else {
+            ui.add(button)
+        };
         let visuals = ui.visuals_mut();
         visuals.widgets.inactive = saved.0;
         visuals.widgets.hovered = saved.1;
         visuals.widgets.active = saved.2;
         visuals.override_text_color = saved.3;
         response
+    }
+}
+
+/// The margins of a small button, the same in every state: those egui's own
+/// `Button::small` has at rest.
+///
+/// egui's `small` sets the vertical inner margin to zero in every state. What
+/// is left of the frame's margin there is `stroke - expansion`, which differs
+/// between the states, so on the dark theme a small button without a frame at
+/// rest grew by two points when hovered, and on `fresh` a framed one shrank.
+/// Given as the button's padding instead, egui takes stroke and expansion out
+/// of the margin in every state and the sum stays. `padding_x` is the theme's
+/// button padding and `rest` its rest state.
+fn small_padding(padding_x: f32, rest: &WidgetVisuals, quiet: bool, reserve: bool) -> Vec2 {
+    let frame = rest.bg_stroke.width - rest.expansion;
+    match (quiet, reserve) {
+        (false, _) => vec2(padding_x, frame),
+        (true, true) => vec2(padding_x, 0.0),
+        (true, false) => vec2(padding_x - frame, 0.0),
     }
 }
 
@@ -292,8 +341,10 @@ fn fresh_primary_hover() -> Color32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use egui::Rect;
+    use tokens::density::Density;
 
     /// A filled kind's hover must be visible without its ring: under the
     /// fresh theme the ring is a hairline.
@@ -317,7 +368,7 @@ mod tests {
         0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
     }
 
-    fn contrast(a: Color32, b: Color32) -> f32 {
+    pub(in crate::style) fn contrast(a: Color32, b: Color32) -> f32 {
         let (la, lb) = (luminance(a), luminance(b));
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
     }
@@ -485,8 +536,14 @@ mod tests {
             let ctx = egui::Context::default();
             super::super::apply_style_only(&ctx, tokens::density::Density::Standard);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let button = Button::new("x").selected(selected).frame_when_inactive(false);
-                ui.add(IdsButton(button, kind, true, Some(selected)));
+                ui.add(IdsButton {
+                    button: Button::new("x").selected(selected),
+                    kind,
+                    frame_when_inactive: false,
+                    reserve: true,
+                    small: false,
+                    choice: Some(selected),
+                });
             });
             out.textures_delta.clear();
             out.shapes
@@ -502,26 +559,235 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum At {
+        Rest,
+        Hovered,
+        Pressed,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct Spec {
+        kind: u8,
+        frame_when_inactive: bool,
+        small: bool,
+        reserve: bool,
+        choice: Option<bool>,
+    }
+
+    /// A context in the look of `theme`, whichever this process runs with.
+    pub(in crate::style) fn styled(theme: Theme, density: Density) -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|style| {
+            tokens::apply_spacing(&mut style.spacing, density);
+            match theme {
+                Theme::Dark => {
+                    tokens::apply_visuals(&mut style.visuals);
+                    tokens::apply_rounding(&mut style.visuals);
+                    tokens::apply_stroke(&mut style.visuals);
+                }
+                Theme::Fresh => super::super::fresh::apply(style, density),
+            }
+            tokens::apply_typography(style, density);
+        });
+        ctx
+    }
+
+    /// Draws a button as the interpreter builds it from `spec` and returns the
+    /// rectangle it allocates and the one its frame is painted in, if it has
+    /// one, once the pointer has settled as `at` says.
+    fn drawn(theme: Theme, density: Density, spec: Spec, at: At) -> (Rect, Option<Rect>) {
+        let ctx = styled(theme, density);
+        let mut rect = Rect::NOTHING;
+        let mut painted = None;
+        for pass in 0..4 {
+            let mut input = egui::RawInput::default();
+            if at != At::Rest && pass == 1 {
+                input.events.push(egui::Event::PointerMoved(rect.center()));
+            }
+            if at == At::Pressed && pass == 2 {
+                input.events.push(egui::Event::PointerButton {
+                    pos: rect.center(),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.add_space(20.0);
+                let button = Button::new("Hexagon");
+                let button = match spec.choice {
+                    Some(on) => button.selected(on),
+                    None => button,
+                };
+                let r = IdsButton {
+                    button,
+                    kind: spec.kind,
+                    frame_when_inactive: spec.frame_when_inactive,
+                    reserve: spec.reserve,
+                    small: spec.small,
+                    choice: spec.choice,
+                }
+                .show(ui, theme);
+                rect = r.rect;
+                if pass == 3 {
+                    assert_eq!(r.hovered(), at != At::Rest, "{spec:?} {at:?}");
+                    assert_eq!(
+                        r.is_pointer_button_down_on(),
+                        at == At::Pressed,
+                        "{spec:?} {at:?}"
+                    );
+                }
+            });
+            out.textures_delta.clear();
+            // The panel's own ground is a rectangle too, and larger.
+            painted = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.height() < 100.0 => Some(r.rect),
+                _ => None,
+            });
+        }
+        (rect, painted)
+    }
+
+    fn specs(small: bool) -> Vec<Spec> {
+        let mut out = Vec::new();
+        for kind in std::iter::once(KIND_SECONDARY).chain(KINDS) {
+            for frame_when_inactive in [true, false] {
+                for reserve in [true, false] {
+                    for choice in [None, Some(false), Some(true)] {
+                        out.push(Spec {
+                            kind,
+                            frame_when_inactive,
+                            small,
+                            reserve,
+                            choice,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(in crate::style) const DENSITIES: [Density; 3] =
+        [Density::Tight, Density::Standard, Density::Roomy];
+
+    /// Several buttons of a list stand a point apart, so a selected one must
+    /// not be drawn over its neighbours while nothing points at it.
+    #[test]
+    fn a_selected_reserving_button_is_drawn_inside_its_rect() {
+        let mut bad = Vec::new();
+        for theme in [Theme::Dark, Theme::Fresh] {
+            for density in DENSITIES {
+                for spec in specs(true).into_iter().chain(specs(false)) {
+                    if !spec.reserve || spec.choice != Some(true) {
+                        continue;
+                    }
+                    let (rect, painted) = drawn(theme, density, spec, At::Rest);
+                    let painted = painted.expect("a selected button is framed");
+                    if !rect.contains_rect(painted) {
+                        bad.push(format!(
+                            "{theme:?} {density:?} {spec:?}: {painted:?} of {rect:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} cases\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// A small button has no vertical padding for its frame to come out of,
+    /// and is what lists and rows of text are made of.
+    #[test]
+    fn a_small_button_keeps_its_size_in_every_state() {
+        let mut bad = Vec::new();
+        for theme in [Theme::Dark, Theme::Fresh] {
+            for density in DENSITIES {
+                for spec in specs(true) {
+                    let rest = drawn(theme, density, spec, At::Rest).0.size();
+                    for at in [At::Hovered, At::Pressed] {
+                        let size = drawn(theme, density, spec, at).0.size();
+                        if size != rest {
+                            bad.push(format!(
+                                "{theme:?} {density:?} {spec:?} {at:?}: {size:?}, rest {rest:?}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} cases\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// At rest a small button takes what egui's own does, so holding its size
+    /// moves nothing that is not pointed at. The one exception is a selected
+    /// button of a quiet kind that does not reserve: egui frames it a point
+    /// larger on every side than its unselected neighbours.
+    #[test]
+    fn a_small_button_rests_at_the_size_of_eguis() {
+        for theme in [Theme::Dark, Theme::Fresh] {
+            for density in DENSITIES {
+                for spec in specs(true) {
+                    let quiet = rests_unframed(spec.kind, spec.frame_when_inactive);
+                    if quiet && (spec.reserve || spec.choice == Some(true)) {
+                        continue;
+                    }
+                    let ctx = styled(theme, density);
+                    let mut egui_size = Vec2::ZERO;
+                    ctx.run_ui(egui::RawInput::default(), |ui| {
+                        let button = Button::new("Hexagon").small().frame_when_inactive(!quiet);
+                        egui_size = ui.add(button).rect.size();
+                    })
+                    .textures_delta
+                    .clear();
+                    let ours = drawn(theme, density, spec, At::Rest).0.size();
+                    assert_eq!(ours, egui_size, "{theme:?} {density:?} {spec:?}");
+                }
+            }
+        }
+    }
+
+    /// Taking a choice moves nothing: a small button, or one that reserves its
+    /// frame, is the same size selected and not.
+    #[test]
+    fn a_choice_keeps_its_size_when_taken() {
+        for theme in [Theme::Dark, Theme::Fresh] {
+            for density in DENSITIES {
+                for spec in specs(true).into_iter().chain(specs(false)) {
+                    if spec.choice != Some(false) || !(spec.small || spec.reserve) {
+                        continue;
+                    }
+                    let taken = Spec {
+                        choice: Some(true),
+                        ..spec
+                    };
+                    assert_eq!(
+                        drawn(theme, density, spec, At::Rest).0.size(),
+                        drawn(theme, density, taken, At::Rest).0.size(),
+                        "{theme:?} {density:?} {spec:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_override_does_not_outlive_the_button() {
         let ctx = egui::Context::default();
         super::super::apply_style_only(&ctx, tokens::density::Density::Standard);
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            let before = ui.visuals().clone();
-            ui.add(IdsButton(Button::new("x"), KIND_PRIMARY, false, None));
-            ui.add(IdsButton(
-                Button::new("y"),
-                KIND_DANGER_GHOST,
-                true,
-                Some(false),
-            ));
-            ui.add(IdsButton(
-                Button::new("z"),
-                KIND_SECONDARY,
-                true,
-                Some(false),
-            ));
-            assert_eq!(before, *ui.visuals());
+            let before = ui.style().as_ref().clone();
+            for spec in specs(true).into_iter().chain(specs(false)) {
+                ui.add(IdsButton {
+                    button: Button::new("x"),
+                    kind: spec.kind,
+                    frame_when_inactive: spec.frame_when_inactive,
+                    reserve: spec.reserve,
+                    small: spec.small,
+                    choice: spec.choice,
+                });
+            }
+            assert_eq!(before, **ui.style());
         })
         .textures_delta
         .clear();
