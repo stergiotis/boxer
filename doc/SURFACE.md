@@ -23,11 +23,11 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 77 |
-| [Experimental](#experimental) | 319 |
+| [Experimental](#experimental) | 320 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
-| [Demos and examples](#demos-and-examples) | 40 |
+| [Demos and examples](#demos-and-examples) | 41 |
 | [Unclassified](#unclassified) | 236 |
 
 ## Stable
@@ -507,6 +507,7 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/thestack/imzero2/egui2/widgets/kanban` — Package kanban is an immediate-mode imzero2 widget (ADR-0267) that renders a board of columns and the cards in them, and lets the user move a card between columns (and reorder it within a column) with per-card controls.
 - `public/thestack/imzero2/egui2/widgets/leewaywidgets`
 - `public/thestack/imzero2/egui2/widgets/linediff` — Package linediff computes the line diff of two texts and draws it: what a revision of a document changed, as a person reviews it.
+- `public/thestack/imzero2/egui2/widgets/listrow` — Package listrow draws one row of a navigation list in a side pane: a label that opens, shows or jumps to what it names.
 - `public/thestack/imzero2/egui2/widgets/mappingplanview` — Package mappingplanview is a semi-retained imzero2 widget (ADR-0267) for authoring a leeway mappingplan spec and live-previewing the code it compiles to: a [View] built once with [New] draws a host-owned [Model] every frame.
 - `public/thestack/imzero2/egui2/widgets/metricsoverlay` — Package metricsoverlay is an immediate-mode widget (ADR-0267) rendering frame-timing readouts for embedding in a menu or status bar.
 - `public/thestack/imzero2/egui2/widgets/notebookcells` — Package notebookcells registers renderers of a notebook's presentation cells that are drawn small, for a report read among prose: `marks`, the instants and intervals of a few things on one time axis, and `points`, places on a map.
@@ -744,6 +745,7 @@ Illustrative and demonstration code. Outside the promise.
 ### algebraicarch
 
 - `public/algebraicarch/pushout/pijul` — Package pijul is the domain half of a multi-actor patch-theory event-store demo: four working copies (Server + Alice/Bob/Charlie) backed by a [BackendI] and driven through the [RepoI] interface.
+- `public/algebraicarch/pushout/pijul/textcli` — Package textcli provides the CLI text-file backend for [pijul.BackendI] that serialises [pijul.KVLine] cells to pijul's flat-KV working-copy format and shells out to the `pijul` binary via [RunnerI].
 
 ### app
 

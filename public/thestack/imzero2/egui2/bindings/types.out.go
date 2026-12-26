@@ -258,6 +258,13 @@ type LabelWidgetTextFluid struct {
 	r *typed.RetainedFffiBuilder
 }
 
+type ListRowFluid struct {
+	r     *typed.RetainedFffiBuilder
+	id    uint64
+	idGen WidgetIdCreatorI
+}
+type ListRowMethodIdE uint32
+
 type MenuBarFluid struct {
 	r *typed.RetainedFffiBuilder
 }
@@ -711,6 +718,12 @@ type LabelS struct{}
 func (inst LabelS) DummyInterfaceImplementationMethodWidgetI() {}
 
 var _ WidgetI = LabelS{}
+
+type ListRowS struct{}
+
+func (inst ListRowS) DummyInterfaceImplementationMethodWidgetI() {}
+
+var _ WidgetI = ListRowS{}
 
 type NewTableColumnS struct{}
 

@@ -25,6 +25,9 @@ func structLabelLinked() ir.ConcreteType {
 func structButton() ir.ConcreteType {
 	return ir.NewConcreteType("button", traitWidget())
 }
+func structListRow() ir.ConcreteType {
+	return ir.NewConcreteType("listRow", traitWidget())
+}
 func structDragValue() ir.ConcreteType {
 	return ir.NewConcreteType("dragValue", traitWidget())
 }

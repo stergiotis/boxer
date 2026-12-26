@@ -36,6 +36,10 @@ func (inst ButtonFluid) SendResp() ResponseFlagsE {
 	inst.Send()
 	return CurrentApplicationState.StateManager.GetResponseByIdRaw(inst.id)
 }
+func (inst ListRowFluid) SendResp() ResponseFlagsE {
+	inst.Send()
+	return CurrentApplicationState.StateManager.GetResponseByIdRaw(inst.id)
+}
 func (inst RadioButtonFluid) SendRespVal(val *bool) ResponseFlagsE {
 	inst.Send()
 	s := CurrentApplicationState.StateManager

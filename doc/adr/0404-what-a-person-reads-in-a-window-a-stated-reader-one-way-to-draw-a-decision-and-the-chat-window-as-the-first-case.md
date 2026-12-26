@@ -366,6 +366,12 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 
 Four rules that apps had each solved for themselves moved into the widgets: a phase chip has an icon from its tone; a badge with an icon is read as its word; a scope for a tooltip or a disabled state moves to the next line of a wrapping row as one; a table can leave out columns, and share the rest, by the width of its pane. Text an app shortens on purpose is still excused in the scene, not in the checker.
 
+### 2026-12-26 — A row of a navigation list is a widget
+
+The list of places in a side pane had no widget, so §SD8's rule had nothing to point at, and each app composed the row from a small ghost button. Composed that way the highlight was as wide as the label and reached past the row when hovered, the tooltip opened over the rows below, on the dark theme the hover had the colour of the pane, and a hovered small button grew and pushed the list down. The last was a fault of the button and is fixed there: a small button has one size in every state, and a selected one is drawn inside its rectangle. The rest is [`widgets/listrow`](../../public/thestack/imzero2/egui2/widgets/listrow), drawn by its own node in the client, since only the client knows whether a text was cut and where a tooltip has room.
+
+The row shows a mark and reports a click; it does not hold a choice. Rejected: extending `selector`, which assigns one value of several, while several views can be open or none. A second line under the label is left out until a list needs it inside the click area. That ghost buttons hover in the pane's own colour on the dark theme is not changed here.
+
 ## References
 
 - [ADR-0379](./0379-the-chat-window-one-place-for-a-decision-ids-unique-per-conversation-and-what-the-person-reads.md) — the chat window's earlier pass; SD7 replaces the last paragraph of its §SD5.

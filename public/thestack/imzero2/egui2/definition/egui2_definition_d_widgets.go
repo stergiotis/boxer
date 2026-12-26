@@ -525,6 +525,35 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			WithSettingRetained(true).
 			WithReturnType(structButton()).
 			Build())
+	// listRow: one row of a navigation list, as wide as the ui it is drawn in.
+	// Apps build it through widgets/listrow, which holds the contract; how it
+	// looks and what it cuts first is style::list_row.
+	widgets = append(widgets,
+		idl.NewBuilderFactoryNode("listRow").
+			WithIdentityId(true).
+			AddArguments(idl.NewArgumentsBuilder().
+				PlainArg("label", ctabb.S).
+				PlainArg("marked", ctabb.B).
+				Build()).
+			AddMethods(idl.NewMethodBuilder().
+				BeginMethod("icon").Arg("glyph", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.icon = glyph;\n")).EndMethod().
+				// The tone is a styletokens.Tone.
+				BeginMethod("state").Arg("text", ctabb.S).Arg("tone", ctabb.U8).
+				CodeClientRust(rustClientCode("{{Instance}}.state = text;\n{{Instance}}.state_tone = tone;\n")).EndMethod().
+				BeginMethod("right").Arg("text", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.right = text;\n")).EndMethod().
+				BeginMethod("indent").Arg("level", ctabb.U32).
+				CodeClientRust(rustClientCode("{{Instance}}.indent = level;\n")).EndMethod().
+				BeginMethod("tip").Arg("text", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.tip = text;\n")).EndMethod().
+				BeginMethod("accessibleName").Arg("name", ctabb.S).
+				CodeClientRust(rustClientCode("{{Instance}}.name = Some(name);\n")).EndMethod().
+				Build()...).
+			WithConstructionCodeClientRust(rustClientCode("imzero2_egui::style::list_row::ListRow::new({{Id}}, label, marked);\n")).
+			WithSettingImmediate(true).
+			WithReturnType(structListRow()).
+			Build())
 
 	{
 		p := canonicaltypes.NewParser()

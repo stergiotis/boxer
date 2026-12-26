@@ -2242,6 +2242,60 @@ func (inst LabelWidgetTextFluid) Keep() typed.RetainedFffiHolderTyped[LabelS] {
 
 	return typed.NewRetainedFffiHolderTyped[LabelS](r.BuildRetained())
 }
+func (inst ListRowFluid) Icon(glyph string) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdIcon))
+	r.WriteString(glyph)
+
+	return inst
+}
+
+func (inst ListRowFluid) State(text string, tone uint8) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdState))
+	r.WriteString(text)
+	r.WriteUint8(tone)
+
+	return inst
+}
+
+func (inst ListRowFluid) Right(text string) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdRight))
+	r.WriteString(text)
+
+	return inst
+}
+
+func (inst ListRowFluid) Indent(level uint32) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdIndent))
+	r.WriteUint32(level)
+
+	return inst
+}
+
+func (inst ListRowFluid) Tip(text string) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdTip))
+	r.WriteString(text)
+
+	return inst
+}
+
+func (inst ListRowFluid) AccessibleName(name string) ListRowFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdAccessibleName))
+	r.WriteString(name)
+
+	return inst
+}
+
+func (inst ListRowFluid) Send() {
+	r := inst.r
+	r.WriteOpCode(uint32(ListRowMethodIdBuild))
+	r.SendIntermediate()
+}
 func (inst MenuBarFluid) Send() {
 	r := inst.r
 

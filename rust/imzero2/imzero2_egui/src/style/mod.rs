@@ -14,6 +14,7 @@ pub mod button;
 pub mod data_encoding;
 pub mod fresh;
 pub mod linked;
+pub mod list_row;
 pub mod panel;
 pub mod pill;
 pub mod progress;

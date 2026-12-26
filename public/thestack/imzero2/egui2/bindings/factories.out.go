@@ -827,6 +827,24 @@ func LabelWidgetText(widgetText typed.RetainedFffiHolderTyped[WidgetTextS]) (ins
 	return
 }
 
+func ListRow(i WidgetIdCreatorI, label string, marked bool) (inst ListRowFluid) {
+	r := typed.NewRetainedFffiBuilder()
+	r.WriteOpCode(uint32(FuncProcIdListRow))
+	v := i.Derive()
+	r.WriteWidgetId(checkId(v))
+	r.WriteString(label)
+	r.WriteBool(marked)
+
+	inst = ListRowFluid{
+		r: r,
+	}
+
+	inst.id = v
+	inst.idGen = i
+
+	return
+}
+
 func MeasureText(measureId uint64, text string, fontSize float32, monospace bool) {
 	r := typed.NewRetainedFffiBuilder()
 	r.WriteUint32(uint32(FuncProcIdMeasureText))

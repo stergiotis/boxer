@@ -108,6 +108,7 @@ status: draft
 | LabelAtoms | BuilderFactory | No | 0 | 1 | 5 | Immediate, Retained |
 | LabelAtomsLinked | BuilderFactory | Yes | 3 | 1 | 4 | Immediate, Retained |
 | LabelWidgetText | BuilderFactory | No | 0 | 1 | 0 | Immediate, Retained |
+| ListRow | BuilderFactory | Yes | 2 | 0 | 6 | Immediate |
 | MeasureText | Procedural | No | 4 | 0 | - | - |
 | MeasureTextSize | Procedural | No | 5 | 0 | - | - |
 | MemoryResetAreas | Procedural | No | 0 | 0 | - | - |
@@ -1248,6 +1249,34 @@ LabelLinked
 #### Return Type
 
 Label
+
+---
+
+### ListRow
+
+- **Type:** BuilderFactory
+- **Identity:** Yes
+- **Features:** Immediate
+
+#### Constructor Arguments
+
+| Name | Kind | Type |
+|------|------|------|
+| label | plain | s |
+| marked | plain | b |
+
+#### Builder Methods
+
+- **Icon**(glyph: s)
+- **State**(text: s, tone: u8)
+- **Right**(text: s)
+- **Indent**(level: u32)
+- **Tip**(text: s)
+- **AccessibleName**(name: s)
+
+#### Return Type
+
+ListRow
 
 ---
 

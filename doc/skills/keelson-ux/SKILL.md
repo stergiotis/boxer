@@ -220,6 +220,7 @@ what the thing is:
 | a filter facet | a selectable chip, `badge.New(…).Selected(on)`; text filters per keelson-app F1 | a button per facet |
 | a switch between panes or views | the dock's tabs (`c.DockArea`), at every level of the window; a view the person opens and closes is in the declared layout always, passed to `Tab` only while open, closable from its tab (`Closable`, `CloseRequested`) and a checked item in a *View* menu; a pane alone in its leaf draws no strip (`HideTabBarWhenAlone`) | buttons, or a segmented bar, that swap a body; a pane header of your own |
 | picking an item to look at | selection: `recordtable` (`Result.Clicked`), `tree` and `fsbrowser` (`Activated` for Enter and double-click), with the detail beside it | an *Open* button on every row |
+| a place in a side pane's list: a view to open, a section to jump to | `listrow.New(id, label, marked)` in the caller's loop, inside `listrow.Rows()`; several rows or none can be marked | a small ghost button per row |
 | a command on one item among many | select the item, then act from the detail pane or one bar that says what is selected; or `c.ContextMenu` on the row; at most one `ButtonKindGhost` or `ButtonKindDangerGhost` icon per row for the row's dominant command | the same framed button on every row |
 | a command used rarely | the window's menu bar, which the host draws: implement `app.MenuBarAppI` and draw a `c.MenuButton` per menu in `RenderMenus`, each named for what it holds; the host's Window menu follows them. A menu lists every command of its subject, the ones that also have a button included | a place on the toolbar; a lone *More* button; a menu of the leftovers |
 | a command used constantly | a button and a key, with the key shown (`ButtonFluid.ShortcutText`; capture per [ADR-0177](../../adr/0177-imzero2-focus-scoped-keyboard-capture.md)) | a button only |
@@ -229,6 +230,13 @@ what the thing is:
 | a state | a `badge` with a tone, never framed like a button (keelson-app L2, [ADR-0273](../../adr/0273-imzero2-ids-button-kinds.md) SD5) | a coloured button |
 | an explanation | `c.HoverText`, or a tethered `inspector` | a *?* or *Info* button that opens a paragraph |
 | a question the person settles with a button | `decision.Render` (C7) | a label and two buttons laid out by hand |
+
+A list down the side of a window is one of four widgets. `listrow` is for a
+few dozen places at most, each a label with perhaps a state or a count,
+where other content can stand between the rows. `selector` is for a setting
+that has exactly one of its values and assigns it. `tree` is for a hierarchy
+the person folds. `recordtable` is for rows with columns, for sorting, and
+for more rows than fit a screen or two, since it draws only the visible ones.
 
 Whatever the control, the change goes through the same handler an agent's
 call would (`appops.Gesture`, keelson-app A3); choosing a check box over a
