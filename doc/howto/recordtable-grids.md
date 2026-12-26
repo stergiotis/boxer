@@ -150,9 +150,10 @@ release the old one. `apps/watchbill/watchbill_table.go` is the worked
 example.
 
 Rows that are already formatted text can go through `StringRecord`, which
-makes one string column per header (tally's result tables do). The text is
+makes one string column per header. The text is
 then also what a sort compares, so a column of sizes or counts orders "10"
-before "9" — mark such columns `NoSort`, or keep the typed record.
+before "9" — mark such columns `NoSort`, or build a typed record as
+`apps/tally/tally_table.go` does.
 
 ## Render, then act on what came back
 

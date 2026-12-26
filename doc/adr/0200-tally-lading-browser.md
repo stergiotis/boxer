@@ -843,6 +843,43 @@ asked for it, and in the configured one when that directory is gone. The
 place is kept in the host's memory, so it ends with the process, and no app
 is told it: an app still learns only of the file the person picked.
 
+### 2026-12-26 — one pane, menus, and tabs named for what they answer
+
+The window was laid out again for a reader who keeps snapshots and has not
+read the store's schema. What it can do is unchanged unless said below.
+
+- **One pane until two are asked for.** Pane B is closed on a first open and
+  opens from *View*, from `show_tab` or `set_location`, or from a launch
+  config that gives it a folder or a selection. The A/B target switch is
+  drawn only while both are open. The panes and the tabs about a whole
+  snapshot share the middle of the dock; Preview, Details and History stand
+  beside them, so a preview has the window's height.
+- **The toolbar is gone.** Its commands are in two menus, *Location* and
+  *View* (ADR-0416). An item that is off stays in the menu and says why.
+- **Tabs are named by the question.** Info, Diff, Find, Du and Problems read
+  Details, Compare, Search, Disk usage and Integrity. The operations and
+  `tallyLaunch` keep their names, so recorded launches and agents' calls hold.
+- **Compare opens on the snapshot before.** Pane B's place, on screen or not,
+  is still the other side; until somebody chooses it, it follows pane A as the
+  previous snapshot of the same mount. Such a place is not recorded in the
+  workingset. The older side is always the older snapshot; of two mounts it is
+  pane A's. The comparison covers the snapshot, with the folder as an option,
+  and leaves out entries that differ only in their modification time until
+  they are asked for: a checkout gives every file a new one.
+- **Search says which of its two searches it runs.** The content field used
+  to switch the statement and ignore the others. Enter runs it, sizes take a
+  unit, and the hits name where they were looked for.
+- **Tables carry values.** Sizes, counts and times are typed columns with
+  readable text, so they sort by value; columns leave as the pane narrows.
+
+*Rejected:* keeping both panes and hiding the tabs, since most visits look
+for one file and the second pane took half the width; and a second pane that
+follows pane A visibly, since a pane that moves on its own cannot be browsed.
+
+The layout has been checked at 1400 and 900 points in the light and the dark
+theme by the scene, and has not been tried with a reader of the kind it is
+meant for.
+
 ## References
 
 - [ADR-0198](./0198-fs-snapshot-store.md) and

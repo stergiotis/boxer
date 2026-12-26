@@ -44,8 +44,11 @@ func (l location) scope() ladingsql.Scope {
 
 // diffSQL is the Diff tab's statement: what changed under dir between two
 // snapshots, or two mounts.
-func diffSQL(newer, older location, dir string) string {
-	return ladingquery.Diff(older.scope(), ladingquery.Place{Scope: newer.scope(), Under: dir, Limit: 5000}, ladingquery.DiffBy{})
+//
+// Without times it leaves out an entry whose modification time is all that
+// differs: a checkout or a copy gives every file a new one.
+func diffSQL(newer, older location, dir string, times bool) string {
+	return ladingquery.Diff(older.scope(), ladingquery.Place{Scope: newer.scope(), Under: dir, Limit: diffRowCap}, ladingquery.DiffBy{IgnoreTimes: !times})
 }
 
 // historySQL is one path across every complete snapshot of a mount, oldest

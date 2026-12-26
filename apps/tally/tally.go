@@ -1,8 +1,8 @@
 // Package tally is the browser for the lading store (ADR-0200): mounts and
-// their snapshots on the left, two panes of one snapshot each as a file tree
-// in the middle, and the selected file's preview, its recorded attributes,
-// its history and the diff between the panes below. It reads through the
-// io/fs adapter and the SQL surface and never writes.
+// their snapshots on the left; a snapshot's files in the middle, with what
+// changed, a search, the disk usage and an integrity check beside them; and
+// the selected file's preview, recorded attributes and history on the right.
+// It reads through the io/fs adapter and the SQL surface and never writes.
 package tally
 
 import (
@@ -35,16 +35,13 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
-	"github.com/stergiotis/boxer/public/semistructured/leeway/marshall/clickhouse/componentsql"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/lazypane"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/timeline/layout"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/treemap"
 )
 
@@ -59,9 +56,9 @@ const (
 	dockTabDu       uint64 = 8
 	dockTabProblems uint64 = 9
 	dockTabResults  uint64 = 10
+	dockTabMounts   uint64 = 11
 
-	mountsPaneWidth float32 = 300
-	connectTimeout          = 2 * time.Minute
+	connectTimeout = 2 * time.Minute
 )
 
 // paneIDE names the two browser panes.
@@ -99,11 +96,23 @@ type App struct {
 	mounts    bgjob.Keyed[[]mountRow]
 	mountRows []mountRow
 
-	panes       [paneCount]pane
-	target      paneIDE // which pane the Mounts clicks address (A or B)
-	focus       paneIDE // which pane the lower tabs describe (A, B or R)
-	syncBrowse  bool
-	diffThisDir bool
+	panes      [paneCount]pane
+	target     paneIDE // which pane the Mounts clicks and the snapshot's tabs address (A or B)
+	focus      paneIDE // which pane the file's tabs describe (A, B or R)
+	syncBrowse bool
+	// paneBOpen is whether the second pane is on screen; mountsClosed whether
+	// the person closed the Mounts pane.
+	paneBOpen    bool
+	mountsClosed bool
+	// otherChosen says that somebody chose the second pane's place; until
+	// then it follows the first pane (followOther). compareUnder is the
+	// folder Compare is narrowed to, "." for the whole snapshot.
+	otherChosen  bool
+	compareUnder string
+	// compareTimes lists what differs in its modification time only as well.
+	compareTimes bool
+	// sizes holds the last answer of each tab's probe (paneSize).
+	sizes map[string][2]float32
 
 	// The passed query and what it returned (ADR-0222 §SD3): the buffer a
 	// launch config carried, the label it named the result with, and the
@@ -132,7 +141,7 @@ type App struct {
 	preview bgjob.Keyed[previewContent]
 	info    bgjob.Keyed[[]infoRow]
 	history bgjob.Keyed[tableResult]
-	diff    bgjob.Keyed[tableResult]
+	diff    bgjob.Keyed[diffResult]
 
 	historyTable stringTable
 	diffTable    stringTable
@@ -141,13 +150,11 @@ type App struct {
 
 	find          findState
 	findLane      bgjob.Keyed[tableResult]
-	duLane        bgjob.Keyed[tableResult]
+	duLane        bgjob.Keyed[duResult]
 	duFilesLane   bgjob.Keyed[tableResult]
 	duTable       stringTable
 	duTree        *treemap.Treemap
 	duTreeKey     string
-	duPaneW       float32
-	duPaneH       float32
 	problemsLane  bgjob.Keyed[tableResult]
 	problemsTable stringTable
 	auditLane     bgjob.Keyed[auditResult]
@@ -167,7 +174,7 @@ type App struct {
 	gestures gestureOutcomes
 
 	lazy map[uint64]*lazypane.Pane
-	// status is the toolbar's note: what is in progress, or the last
+	// status is the status row's note: what is in progress, or the last
 	// outcome, and statusAt when setStatus set it. What went wrong is on
 	// the problem board instead (ADR-0413); the board's chip draws the note
 	// after itself while the note is newer than every record.
@@ -175,7 +182,7 @@ type App struct {
 	statusAt     time.Time
 	problems     *problems.Board
 	problemsChip problemview.State
-	// connTone and connLabel are the connection's phase as the toolbar's
+	// connTone and connLabel are the connection's phase as the status row's
 	// badge shows it, set beside status by store().
 	connTone  styletokens.Tone
 	connLabel string
@@ -240,12 +247,13 @@ var _ app.AppI = (*App)(nil)
 
 func newApp() (inst *App) {
 	inst = &App{
-		ids:         c.NewWidgetIdStack(),
-		density:     styletokens.ActiveDensity(),
-		lazy:        map[uint64]*lazypane.Pane{},
-		imgs:        c.NewImageVersionTracker[string](),
-		diffThisDir: true,
-		problems:    problems.NewBoard(ManifestId, 0, zerolog.Nop()),
+		ids:          c.NewWidgetIdStack(),
+		density:      styletokens.ActiveDensity(),
+		lazy:         map[uint64]*lazypane.Pane{},
+		imgs:         c.NewImageVersionTracker[string](),
+		compareUnder: ".",
+		sizes:        map[string][2]float32{},
+		problems:     problems.NewBoard(ManifestId, 0, zerolog.Nop()),
 	}
 	inst.panes[paneIDA].followLatest = true
 	inst.panes[paneIDB].followLatest = true
@@ -265,6 +273,9 @@ func newApp() (inst *App) {
 	})
 	inst.historyTable = stringTable{scopeKey: "history-table", selected: -1}
 	inst.diffTable = stringTable{scopeKey: "diff-table", selected: -1}
+	// A search looks through the whole snapshot: opening a hit moves the
+	// pane, and must not narrow the next search to where the hit was.
+	inst.find.scope = findScopeMount
 	inst.find.table = stringTable{scopeKey: "find-table", selected: -1}
 	inst.duTable = stringTable{scopeKey: "du-table", selected: -1}
 	inst.problemsTable = stringTable{scopeKey: "problems-table", selected: -1}
@@ -411,107 +422,10 @@ func (inst *App) store() *storeConn {
 	return sc
 }
 
-func (inst *App) renderBody() {
-	sc := inst.store()
-	if sc != nil {
-		inst.pollMounts(sc)
-	}
-	inst.syncWorkingsetDirty()
-	inst.panes[paneIDA].navigated, inst.panes[paneIDB].navigated = false, false
-	for range c.PanelTopInside(inst.ids.PrepareStr("tally-top")).Resizable(false).KeepIter() {
-		inst.renderToolbar(sc)
-	}
-	for range c.PanelLeftInside(inst.ids.PrepareStr("tally-mounts")).ExactSize(mountsPaneWidth).KeepIter() {
-		for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-			inst.renderMounts(sc)
-		}
-	}
-	for range c.PanelCentralInside().KeepIter() {
-		if sc == nil {
-			c.Label(inst.offlineLine()).Send()
-			continue
-		}
-		for dock := range c.DockArea(inst.ids.PrepareStr("tally-dock")) {
-			if inst.pendingDockActivate != 0 {
-				dock.ActivateTab(inst.pendingDockActivate)
-				inst.pendingDockActivate = 0
-			}
-			// Bottom leaf first so it spans the window, then pane B to the
-			// right of pane A in what is left above it (the imztop shape).
-			// A window carrying a query gets its Results tab beside pane A:
-			// it is a browser over a tree, not a report under one.
-			rootTabs := []uint64{dockTabBrowseA}
-			if inst.querySql != "" {
-				rootTabs = append(rootTabs, dockTabResults)
-			}
-			root := dock.InitRoot(rootTabs...)
-			_ = dock.Split(root, c.DockBelow, 0.6, dockTabPreview, dockTabInfo, dockTabHistory, dockTabDiff, dockTabFind, dockTabDu, dockTabProblems)
-			_ = dock.Split(root, c.DockRight, 0.5, dockTabBrowseB)
-			for range dock.Tab(dockTabBrowseA, "Pane A") {
-				inst.renderPane(sc, paneIDA)
-			}
-			for range dock.Tab(dockTabBrowseB, "Pane B") {
-				inst.renderPane(sc, paneIDB)
-			}
-			// The Results tab exists only while the window carries a query:
-			// an empty pane offering nothing is chrome, and the window that
-			// was opened without one never asked for it.
-			if inst.querySql != "" {
-				for range dock.Tab(dockTabResults, "Results") {
-					inst.renderResults(sc)
-				}
-			}
-			for range dock.Tab(dockTabPreview, "Preview") {
-				if inst.lazyBody(dockTabPreview, "Preview") {
-					continue
-				}
-				inst.renderPreview(sc)
-			}
-			for range dock.Tab(dockTabInfo, "Info") {
-				if inst.lazyBody(dockTabInfo, "Info") {
-					continue
-				}
-				inst.renderInfo(sc)
-			}
-			for range dock.Tab(dockTabHistory, "History") {
-				if inst.lazyBody(dockTabHistory, "History") {
-					continue
-				}
-				inst.renderHistory(sc)
-			}
-			for range dock.Tab(dockTabDiff, "Diff") {
-				if inst.lazyBody(dockTabDiff, "Diff") {
-					continue
-				}
-				inst.renderDiff(sc)
-			}
-			for range dock.Tab(dockTabFind, "Find") {
-				if inst.lazyBody(dockTabFind, "Find") {
-					continue
-				}
-				inst.renderFind(sc)
-			}
-			for range dock.Tab(dockTabDu, "Du") {
-				if inst.lazyBody(dockTabDu, "Du") {
-					continue
-				}
-				inst.renderDu(sc)
-			}
-			for range dock.Tab(dockTabProblems, "Problems") {
-				if inst.lazyBody(dockTabProblems, "Problems") {
-					continue
-				}
-				inst.renderProblems(sc)
-			}
-		}
-	}
-	inst.applySyncBrowsing()
-}
-
 // applySyncBrowsing keeps the two panes on one path when asked: whichever
 // pane navigated this frame leads, the other follows (ADR-0200 §SD3).
 func (inst *App) applySyncBrowsing() {
-	if !inst.syncBrowse {
+	if !inst.syncBrowse || !inst.paneBOpen {
 		return
 	}
 	a, b := &inst.panes[paneIDA], &inst.panes[paneIDB]
@@ -544,7 +458,7 @@ func (inst *App) pollMounts(sc *storeConn) {
 	}
 	if done {
 		inst.problems.Check(srcMounts, merr, problems.Problem{Code: "mounts_failed", Anchor: "mounts",
-			Message: "The mount list could not be read; Refresh tries again."})
+			Message: "The mount list could not be read; Refresh the mounts in the Location menu tries again."})
 		if merr != nil {
 			return
 		}
@@ -554,99 +468,24 @@ func (inst *App) pollMounts(sc *storeConn) {
 			if inst.panes[paneIDA].mount == 0 {
 				inst.panes[paneIDA].mount = rows[0].id
 			}
-			if inst.panes[paneIDB].mount == 0 {
-				inst.panes[paneIDB].mount = rows[0].id
+			if inst.paneBOpen && inst.panes[paneIDB].mount == 0 {
+				inst.panes[paneIDB].mount = inst.panes[paneIDA].mount
 			}
 		}
-		inst.keepStatus(fmt.Sprintf("%d mounts", len(rows)))
+		inst.keepStatus(counted(len(rows), "mount", "mounts"))
 	}
 }
 
+// activePane is the browse pane the Mounts clicks and the tabs about a whole
+// snapshot address.
 func (inst *App) activePane() *pane { return &inst.panes[inst.target] }
 
-func (inst *App) renderToolbar(sc *storeConn) {
-	p := inst.activePane()
-	for range c.HorizontalTop().KeepIter() {
-		c.LabelAtoms(c.Atoms().BeginRichText(icons.PhFolderOpen + " tally").Strong().End().Keep()).Selectable(false).Send()
-		c.AddSpace(styletokens.GapInline(inst.density) * 3)
-		c.Label("Target").Selectable(false).Send()
-		if c.Button(inst.ids.PrepareStr("tb-target-a"), c.Atoms().Text("A").Keep()).
-			Selected(inst.target == paneIDA).SendResp().HasPrimaryClicked() {
-			inst.focus, inst.target = paneIDA, paneIDA
-		}
-		if c.Button(inst.ids.PrepareStr("tb-target-b"), c.Atoms().Text("B").Keep()).
-			Selected(inst.target == paneIDB).SendResp().HasPrimaryClicked() {
-			inst.focus, inst.target = paneIDB, paneIDB
-		}
-		c.AddSpace(styletokens.GapInline(inst.density) * 2)
-		if c.Button(inst.ids.PrepareStr("tb-list"), c.Atoms().Text(icons.PhListBullets+" List").Keep()).
-			Selected(p.mode == fsbrowser.ModeList).SendResp().HasPrimaryClicked() {
-			p.mode = fsbrowser.ModeList
-		}
-		if c.Button(inst.ids.PrepareStr("tb-outline"), c.Atoms().Text(icons.PhTreeStructure+" Outline").Keep()).
-			Selected(p.mode == fsbrowser.ModeOutline).SendResp().HasPrimaryClicked() {
-			p.mode = fsbrowser.ModeOutline
-		}
-		c.AddSpace(styletokens.GapInline(inst.density))
-		c.Checkbox(inst.ids.PrepareStr("tb-hidden"), p.showHidden, "Hidden files").SendRespVal(&p.showHidden)
-		c.AddSpace(styletokens.GapInline(inst.density))
-		if c.Checkbox(inst.ids.PrepareStr("tb-sync"), inst.syncBrowse, "Sync browsing").SendRespVal(&inst.syncBrowse).HasChanged() && inst.syncBrowse {
-			inst.panes[paneIDB].st.SetDir(inst.panes[paneIDA].st.Dir())
-		}
-		c.AddSpace(styletokens.GapInline(inst.density))
-		if c.Button(inst.ids.PrepareStr("tb-refresh"), c.Atoms().Text(icons.PhArrowsClockwise+" Refresh").Keep()).
-			SendResp().HasPrimaryClicked() && sc != nil {
-			inst.mounts.Invalidate()
-		}
-		c.AddSpace(styletokens.GapInline(inst.density))
-		// The handover is the view's main action (D4, L2): primary, saying
-		// Opening… while its request is out, and disabled with the copies
-		// on a host with no bus, which the sentence after them explains.
-		openBusy, copyBusy := inst.gestures.busy()
-		for range c.EnabledUi(inst.bus != nil && !openBusy).KeepIter() {
-			openLabel := icons.PhArrowSquareOut + " Open in play"
-			if openBusy {
-				openLabel = icons.PhArrowSquareOut + " Opening…"
-			}
-			if c.Button(inst.ids.PrepareStr("tb-open-play"), c.Atoms().Text(openLabel).Keep()).
-				Kind(c.ButtonKindPrimary).SendResp().HasPrimaryClicked() {
-				inst.openInPlay(sc, p)
-			}
-		}
-		for range c.EnabledUi(inst.bus != nil && !copyBusy).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("tb-copy-path"), c.Atoms().Text(icons.PhLinkSimple+" Copy SFTP path").Keep()).
-				SendResp().HasPrimaryClicked() {
-				inst.copyToClipboard("the SFTP path", inst.sftpPath(p))
-			}
-			if c.Button(inst.ids.PrepareStr("tb-copy-rclone"), c.Atoms().Text(icons.PhTerminal+" Copy rclone mount").Keep()).
-				SendResp().HasPrimaryClicked() {
-				if loc, ok := inst.locationOf(p); ok {
-					inst.copyToClipboard("the rclone mount command", rcloneMountCommand(loc, p.followLatest))
-				}
-			}
-		}
-		if inst.bus == nil {
-			c.Label(noBusNote).Selectable(false).Send()
-		}
-		c.AddSpace(styletokens.GapInline(inst.density) * 3)
-		if inst.connLabel != "" {
-			badge.New(inst.ids.PrepareStr("tb-conn"), inst.connLabel).Tone(inst.connTone).Send()
-		}
-		r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems", Problems: inst.problems.Snapshot(), State: &inst.problemsChip,
-			Note: inst.status, NoteAt: inst.statusAt})
-		if r.Dismiss != 0 {
-			inst.problems.Dismiss(r.Dismiss)
-		}
+// connected is the store connection when there is one, without asking for it.
+func (inst *App) connected() (sc *storeConn) {
+	if got, done, _, _ := inst.conn.Demand("connect", nil); done {
+		sc = got
 	}
-}
-
-// offlineLine is what the central and the mounts pane say while there is no
-// connection: the toolbar's chip carries why.
-func (inst *App) offlineLine() (s string) {
-	if _, _, _, busy := inst.conn.Demand("connect", nil); busy {
-		return "connecting…"
-	}
-	return "Not connected; the problem in the toolbar says why."
+	return
 }
 
 // The sources the window publishes problems under (ADR-0413 §SD2): the
@@ -662,7 +501,7 @@ const (
 	srcOpen        = "open"
 )
 
-// setStatus sets the toolbar's note and when it was set.
+// setStatus sets the status row's note and when it was set.
 func (inst *App) setStatus(note string) {
 	inst.status, inst.statusAt = note, time.Now()
 }
@@ -676,9 +515,9 @@ func (inst *App) keepStatus(note string) {
 	}
 }
 
-// statusLine is the toolbar's status as the catalog reports it: the most
+// statusLine is the status row as the catalog reports it: the most
 // severe problem while the board holds one, the note otherwise, so an
-// agent reads what the toolbar shows.
+// agent reads what the row shows.
 func (inst *App) statusLine() (s string) {
 	if e, ok := inst.problems.Snapshot().Worst(); ok {
 		return e.Severity.Word() + ": " + e.Message
@@ -689,7 +528,7 @@ func (inst *App) statusLine() (s string) {
 // noBusNote says why Open in play and the copies are disabled on a host
 // that wired no bus (L4): they are requests to the window host and the
 // clipboard broker, which need the app runtime.
-const noBusNote = "No bus wired — Open in play and the copies need the app runtime"
+const noBusNote = "Open in play and the copies need the app runtime, and this host has none"
 
 // gestureOutcomes is what the open-in-play and copy tasks leave for the
 // frame: whether each is out, and the note its reply gave, taken once.
@@ -890,9 +729,9 @@ func (inst *App) openInPlay(sc *storeConn, p *pane) {
 	}
 	// What the note names: the directory, its mount and the snapshot
 	// instant the query pins.
-	where := hexID(loc.mount) + " at " + loc.snap.UTC().Format(time.RFC3339)
+	where := inst.mountLabel(loc.mount) + " of " + snapLabel(loc.snap) + " UTC"
 	if dir := p.st.Dir(); dir != "." {
-		where = dir + " of " + where
+		where = dir + "/ in " + where
 	}
 	bus, tasks := inst.bus, inst.tasks
 	started := inst.spawn(func(context.Context) {
@@ -900,7 +739,7 @@ func (inst *App) openInPlay(sc *storeConn, p *pane) {
 			_, err = playground.Open(inst.ioCtx, bus, cfg)
 			return
 		})
-		note := "opened in play — " + where
+		note := "opened in play: " + where
 		if err != nil {
 			note = ""
 			inst.problems.Report(srcOpen, problems.Problem{Code: "open_refused", Cause: err, Values: []problems.Value{{Key: "where", Value: where}},
@@ -910,66 +749,6 @@ func (inst *App) openInPlay(sc *storeConn, p *pane) {
 	})
 	if !started {
 		inst.gestures.land(true, "")
-	}
-}
-
-// renderMounts is the Mounts pane: every mount, and the target pane's mount
-// with its snapshots and the follow-latest toggle.
-func (inst *App) renderMounts(sc *storeConn) {
-	c.LabelAtoms(c.Atoms().BeginRichText("Mounts").Strong().End().Keep()).Selectable(false).Send()
-	if inst.layout.Database != "" {
-		// Which store: only said when it is not the default one, because
-		// that is when a reader could be surprised by what is listed.
-		c.Label("store " + inst.layout.DatabaseName()).Selectable(false).Send()
-	}
-	if sc == nil {
-		c.Label(inst.offlineLine()).Selectable(false).Send()
-		return
-	}
-	if len(inst.mountRows) == 0 {
-		c.Label("No mounts in the store yet — take one with `boxer fs snapshot`.").Send()
-		return
-	}
-	p := inst.activePane()
-	c.Label(fmt.Sprintf("Clicks set pane %s", inst.target.String())).Selectable(false).Send()
-	for range c.IdScope(inst.ids.PrepareStr("mounts")) {
-		for i := range inst.mountRows {
-			m := inst.mountRows[i]
-			sel := m.id == p.mount
-			label := m.label()
-			if n := len(m.snapshots); n > 0 {
-				label += fmt.Sprintf("  ·  %d", n)
-			}
-			if c.Button(inst.ids.PrepareSeq(uint64(i)), c.Atoms().Text(icons.PhFolder+" "+label).Keep()).
-				Selected(sel).SendResp().HasPrimaryClicked() && !sel {
-				inst.selectMountGesture(inst.target, m.id)
-			}
-			if !sel {
-				continue
-			}
-			for range c.IdScope(inst.ids.PrepareStr("snaps")) {
-				c.AddSpace(styletokens.GapInline(inst.density))
-				c.Label("id " + hexID(m.id)).Selectable(false).Send()
-				if m.store != "" {
-					c.Label("store " + m.store).Selectable(false).Send()
-				}
-				c.Checkbox(inst.ids.PrepareStr("follow"), p.followLatest, "Follow latest").SendRespVal(&p.followLatest)
-				for j, s := range m.snapshots {
-					pinned := !p.followLatest && p.snap.Equal(s.Snap)
-					isLatest := j == 0
-					text := s.Snap.UTC().Format("2006-01-02 15:04:05")
-					if isLatest {
-						text += "  (latest)"
-					}
-					text += fmt.Sprintf("\n%d entries · %s · expires %s", s.Entries, humanSize(int64(s.Bytes)), s.ExpiresAt.UTC().Format("2006-01-02"))
-					if c.Button(inst.ids.PrepareSeq(uint64(j)), c.Atoms().Text(text).Keep()).
-						Selected(pinned || (p.followLatest && isLatest)).
-						SendResp().HasPrimaryClicked() {
-						inst.pinSnapshotGesture(inst.target, s.Snap)
-					}
-				}
-			}
-		}
 	}
 }
 
@@ -989,7 +768,6 @@ func (inst *App) selectMount(p *pane, id identifier.TaggedId) {
 	p.followLatest = true
 	p.selected = ""
 	p.st.SetDir(".")
-	c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&p.followLatest)
 }
 
 // pinSnapshot points a pane at one snapshot and stops it following latest.
@@ -997,7 +775,6 @@ func (inst *App) selectMount(p *pane, id identifier.TaggedId) {
 func (inst *App) pinSnapshot(p *pane, snap time.Time) {
 	p.followLatest = false
 	p.snap = snap
-	c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&p.followLatest)
 }
 
 // paneSnapshot resolves the pane's snapshot: the pinned one, or the mount's
@@ -1052,18 +829,16 @@ func (inst *App) renderPane(sc *storeConn, id paneIDE) {
 	if !ok {
 		switch {
 		case p.mount == 0:
-			c.Label("Pick a mount on the left.").Send()
+			c.Label("Choose a mount.").Send()
 		case p.fsErr != nil:
-			c.Label("Cannot open the snapshot: " + p.fsErr.Error()).Send()
+			c.Label("The snapshot could not be opened: " + p.fsErr.Error()).Wrap().Send()
 		default:
-			c.Label("This mount has no complete snapshot.").Send()
+			c.Label("This mount has no complete snapshot.").Wrap().Send()
 		}
 		return
 	}
-	snapText := "latest"
-	if !p.followLatest {
-		snapText = time.Unix(0, key.snap).UTC().Format("2006-01-02 15:04:05")
-	}
+	w, _ := inst.paneSize("pane-" + id.String())
+	inst.renderPaneHead(id, p, key, w)
 	// The browser is the whole tab, so the tab's height is its ceiling: a long
 	// listing fills the pane, a short one stays short. Probed before it,
 	// because the rect a probe reports is the room left for the NEXT widget;
@@ -1080,7 +855,7 @@ func (inst *App) renderPane(sc *storeConn, id paneIDE) {
 		Ids:        inst.ids,
 		ScopeKey:   "pane-" + id.String(),
 		FS:         fsys,
-		RootLabel:  inst.mountLabel(p.mount) + " @ " + snapText,
+		RootLabel:  inst.mountLabel(p.mount),
 		CacheKey:   fmt.Sprintf("%x@%d", key.mount.Value(), key.snap),
 		State:      &p.st,
 		Mode:       p.mode,
@@ -1089,9 +864,10 @@ func (inst *App) renderPane(sc *storeConn, id paneIDE) {
 		Widths:     inst.colWidths,
 		WidthTag:   "pane-" + id.String(),
 		MaxHeight:  p.paneH,
+		FillWidth:  true,
 	})
 	inst.problems.Check("pane-"+id.String(), res.Err, problems.Problem{Code: "listing_failed", Anchor: "pane " + id.String(),
-		Message: "Pane " + id.String() + " could not list its directory; the listing shows what it last read."})
+		Message: "Pane " + id.String() + " could not list its folder; the listing shows what it last read."})
 	p.rows = res.Rows
 	p.navigated = res.Navigated
 	if res.Clicked >= 0 || res.Activated >= 0 || res.Navigated {
@@ -1129,6 +905,56 @@ func (inst *App) applyPendingSelection(p *pane, res fsbrowser.Result) {
 	p.pendingSel = ""
 }
 
+// renderPaneHead is the row over a pane's files: which snapshot they are of,
+// how they are drawn, and the way to ask play about them.
+func (inst *App) renderPaneHead(id paneIDE, p *pane, key viewKey, w float32) {
+	for range c.HorizontalWrapped().KeepIter() {
+		selector.Segmented(inst.ids, "mode-"+id.String(), &p.mode).
+			OptionIcon(fsbrowser.ModeList, icons.PhListBullets, "List", "One folder at a time, with sizes and times").
+			OptionIcon(fsbrowser.ModeOutline, icons.PhTreeStructure, "Outline", "The tree below the folder").
+			SendResp()
+		c.AddSpace(styletokens.GapInline(inst.density))
+		text := snapLabel(time.Unix(0, key.snap)) + " UTC"
+		tip := "The snapshot these files are of, chosen under Mounts"
+		if p.followLatest {
+			tip = "The newest snapshot, chosen under Mounts"
+			if w >= paneHeadWide {
+				text = "Newest, " + text
+			}
+		}
+		for range c.HoverText(tip).KeepIter() {
+			c.Label(text).Selectable(false).Extend().Send()
+		}
+		// Greyed or in a narrow pane it is in the Location menu, which says why.
+		if w < paneHeadWide || inst.whyNoOpenInPlay(p) != "" {
+			continue
+		}
+		if c.Button(inst.ids.PrepareStr("open-play-"+id.String()), c.Atoms().Text(icons.PhArrowSquareOut).Keep()).Kind(c.ButtonKindGhost).
+			AccessibleName("Open in play").HoverText("Open in play: " + tipOpenPlay).SendResp().HasPrimaryClicked() {
+			inst.openInPlay(inst.connected(), p)
+		}
+	}
+}
+
+// paneHeadWide is the width from which a pane's first row has room for all of
+// what it says.
+const paneHeadWide float32 = 440
+
+// whereText is which snapshot of which mount a pane shows.
+func (inst *App) whereText(p *pane) string {
+	snap, ok := inst.paneSnapshot(p)
+	if !ok {
+		return inst.mountLabel(p.mount)
+	}
+	return inst.mountLabel(p.mount) + ", " + snapLabel(snap) + " UTC"
+}
+
+// renderSubject heads a tab about one file: its path, and a line on it.
+func (inst *App) renderSubject(name, line string) {
+	c.LabelAtoms(c.Atoms().BeginRichText(name).Strong().End().Keep()).Wrap().Send()
+	c.LabelAtoms(c.Atoms().BeginRichText(line).Weak().End().Keep()).Selectable(false).Wrap().Send()
+}
+
 func entryOf(rows []fsbrowser.Entry, p string) (e fsbrowser.Entry, ok bool) {
 	for i := range rows {
 		if rows[i].Path == p {
@@ -1138,16 +964,16 @@ func entryOf(rows []fsbrowser.Entry, p string) (e fsbrowser.Entry, ok bool) {
 	return
 }
 
-// focusPane is the pane the lower tabs describe. It follows whichever pane
-// was last interacted with or picked by the Target buttons, including the
-// Results pane — where target, which the Mounts pane addresses, only ever
-// names a browse pane.
+// focusPane is the pane the file's tabs describe. It follows whichever pane
+// was last interacted with, including the Results pane — where target, which
+// the Mounts pane and the snapshot's tabs address, only ever names a browse
+// pane.
 func (inst *App) focusPane() *pane { return &inst.panes[inst.focus] }
 
 func (inst *App) renderPreview(sc *storeConn) {
 	p := inst.focusPane()
 	if p.selected == "" {
-		c.Label("Select a file to preview it.").Send()
+		c.Label("Select a file to read it here.").Send()
 		return
 	}
 	fsys, key, ok := inst.paneFS(sc, p)
@@ -1171,10 +997,9 @@ func (inst *App) renderPreview(sc *storeConn) {
 		inst.laneFailed(&inst.preview, "preview", "Previewing "+path, perr)
 		return
 	}
-	header := fmt.Sprintf("%s  ·  %s", path, humanSize(content.size))
-	c.LabelAtoms(c.Atoms().BeginRichText(header).Strong().End().Keep()).Selectable(false).Send()
+	inst.renderSubject(path, humanSize(content.size)+" · "+inst.whereText(p))
 	if content.note != "" {
-		c.Label(content.note).Send()
+		c.Label(content.note).Wrap().Send()
 	}
 	if content.kind == previewKindAudio {
 		// The player captures the wheel and owns its own drag, so it draws
@@ -1213,267 +1038,6 @@ func (inst *App) renderImage(key string, content previewContent) {
 		uint8(c.FilterLinearE), c.TintNoneRgba, pixels).
 		Send()
 	c.Label(fmt.Sprintf("%d × %d px", content.imgW, content.imgH)).Selectable(false).Send()
-}
-
-func (inst *App) renderInfo(sc *storeConn) {
-	p := inst.focusPane()
-	if p.selected == "" {
-		c.Label("Select a file to see its recorded attributes.").Send()
-		return
-	}
-	snap, has := inst.paneSnapshot(p)
-	if !has {
-		return
-	}
-	laneKey := fmt.Sprintf("%x@%d:%s", p.mount.Value(), snap.UnixNano(), p.selected)
-	mount, path := p.mount, p.selected
-	rows, done, ierr, busy := inst.info.Demand(laneKey, func(ctx context.Context) ([]infoRow, error) {
-		return loadInfo(ctx, sc.exec, sc.sql, mount, snap, path)
-	})
-	if busy {
-		inst.waiting(&inst.info, "info", "Reading "+path+"…")
-		return
-	}
-	if !done {
-		return
-	}
-	if ierr != nil {
-		inst.laneFailed(&inst.info, "info", "Reading the entry", ierr)
-		return
-	}
-	c.LabelAtoms(c.Atoms().BeginRichText(path).Strong().End().Keep()).Selectable(false).Send()
-	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
-		for range c.Grid(inst.ids.PrepareStr("info-grid")).NumColumns(2).KeepIter() {
-			c.Label("mount").Selectable(false).Send() // designlint:ignore=L1 (a field caption, like the column names beside it)
-			c.Label(hexID(p.mount)).Send()
-			c.EndRow()
-			for _, r := range rows {
-				c.Label(r.name).Selectable(false).Send()
-				c.Label(r.value).Send()
-				c.EndRow()
-			}
-		}
-		inst.renderComponents(sc, mount, snap, path, laneKey)
-	}
-}
-
-// renderComponents is the Info pane's "Components" section (ADR-0200 M5):
-// which registered kinds carry this entry — the store's own on the entry row
-// (a root row is an entry and a snapshot), and any kind another domain
-// formulated over the same key in its own table.
-func (inst *App) renderComponents(sc *storeConn, mount identifier.TaggedId, snap time.Time, path, laneKey string) {
-	c.AddSpace(styletokens.GapInline(inst.density) * 2)
-	c.LabelAtoms(c.Atoms().BeginRichText("Components").Strong().End().Keep()).Selectable(false).Send()
-	hits, done, herr, busy := inst.components.Demand(laneKey, func(ctx context.Context) ([]componentHit, error) {
-		return loadComponents(ctx, sc, componentsql.Default, mount, snap, path)
-	})
-	switch {
-	case busy:
-		c.RequestRepaint()
-		c.Label("Looking up registered kinds…").Selectable(false).Send()
-	case done && herr != nil:
-		c.Label("Cannot look up components: " + herr.Error()).Send()
-	case done && len(hits) == 0:
-		c.Label("No registered kind names this entry.").Selectable(false).Send()
-	case done:
-		for _, h := range hits {
-			c.Label(fmt.Sprintf("%s  ·  %s  ·  %d row(s)", h.kind, h.table, h.rows)).Selectable(false).Send()
-		}
-		c.Label(fmt.Sprintf("%d of %d registered kinds", len(hits), len(componentProbes(sc.layout, componentsql.Default, mount, snap, path)))).Selectable(false).Send()
-	}
-}
-
-// renderHistory is the selected path across every complete snapshot of the
-// target pane's mount (ADR-0198 §7 history): a timeline of its versions and
-// a table; a click on a row pins the pane to that snapshot.
-func (inst *App) renderHistory(sc *storeConn) {
-	p := inst.focusPane()
-	if p.mount == 0 {
-		c.Label("Pick a mount on the left.").Send()
-		return
-	}
-	target := p.selected
-	if target == "" {
-		target = p.st.Dir()
-	}
-	laneKey := fmt.Sprintf("%x:%s", p.mount.Value(), target)
-	mount := p.mount
-	res, done, herr, busy := inst.history.Demand(laneKey, func(ctx context.Context) (tableResult, error) {
-		return runTable(ctx, sc.exec, sc.sql, historySQL(mount, target))
-	})
-	if busy {
-		inst.waiting(&inst.history, "history", "Reading the history of "+target+"…")
-		return
-	}
-	if !done {
-		return
-	}
-	if herr != nil {
-		inst.laneFailed(&inst.history, "history", "Reading the history", herr)
-		return
-	}
-	header := fmt.Sprintf("%s across %d snapshot(s) of %s", target, len(res.rows), inst.mountLabel(mount))
-	c.LabelAtoms(c.Atoms().BeginRichText(header).Strong().End().Keep()).Selectable(false).Send()
-	if len(res.rows) == 0 {
-		c.Label("No snapshot of this mount carries that path.").Send()
-		return
-	}
-	inst.renderHistoryTimeline(laneKey, res)
-	inst.historyTable.resetFor(laneKey)
-	inst.historyTable.headers = res.headers
-	inst.historyTable.rows = res.rows
-	inst.historyTable.widths = []float32{200, 80, 110, 170, 300, 90, 170}
-	inst.historyTable.tone = nil
-	if clicked := inst.historyTable.render(inst.ids); clicked >= 0 {
-		if snap, ok := snapOfRow(res, clicked); ok {
-			inst.pinSnapshot(p, snap)
-		}
-	}
-}
-
-// renderHistoryTimeline paints one flag per snapshot carrying the path.
-func (inst *App) renderHistoryTimeline(key string, res tableResult) {
-	if inst.historyTL == nil {
-		inst.historyTL = timeline.New(inst.ids, "tally-history-timeline", nil, timeline.Options{NotInteractive: true})
-	}
-	if inst.historyTLKey != key {
-		inst.historyTLKey = key
-		anns := make([]*layout.Annotation, 0, len(res.rows))
-		lo, hi := time.Time{}, time.Time{}
-		sizeCol := columnIndex(res.headers, "size")
-		for i := range res.rows {
-			snap, ok := snapOfRow(res, i)
-			if !ok {
-				continue
-			}
-			label := snap.UTC().Format("2006-01-02 15:04:05")
-			if sizeCol >= 0 {
-				label += " · " + res.rows[i][sizeCol] + " B"
-			}
-			anns = append(anns, &layout.Annotation{TMS: snap.UnixMilli(), Number: int32(i + 1), Label: label})
-			if lo.IsZero() || snap.Before(lo) {
-				lo = snap
-			}
-			if hi.IsZero() || snap.After(hi) {
-				hi = snap
-			}
-		}
-		inst.historyTL.SetAnnotations(anns)
-		if !lo.IsZero() {
-			span := hi.Sub(lo)
-			if span < 24*time.Hour {
-				span = 24 * time.Hour
-			}
-			margin := span / 10
-			inst.historyTL.SetRange(lo.Add(-margin), hi.Add(margin))
-		}
-	}
-	inst.historyTL.Render()
-}
-
-// snapOfRow parses the `snap` column of a history row.
-func snapOfRow(res tableResult, row int) (snap time.Time, ok bool) {
-	col := columnIndex(res.headers, "snap")
-	if col < 0 || row < 0 || row >= len(res.rows) || col >= len(res.rows[row]) {
-		return
-	}
-	return parseSnapText(res.rows[row][col])
-}
-
-// parseSnapText reads the formats gloss renders a DateTime64 in.
-func parseSnapText(s string) (t time.Time, ok bool) {
-	for _, f := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999", "2006-01-02T15:04:05.999999999Z07:00", "2006-01-02 15:04:05"} {
-		if v, err := time.Parse(f, s); err == nil {
-			return v, true
-		}
-	}
-	return
-}
-
-// renderDiff compares pane A (older side) with pane B (newer side): the
-// ADR-0198 §7 diff as a coloured checklist; a click travels pane B to the
-// path.
-func (inst *App) renderDiff(sc *storeConn) {
-	a, b := &inst.panes[paneIDA], &inst.panes[paneIDB]
-	locA, okA := inst.locationOf(a)
-	locB, okB := inst.locationOf(b)
-	if !okA || !okB {
-		c.Label("Both panes need a snapshot to compare.").Send()
-		return
-	}
-	for range c.HorizontalTop().KeepIter() {
-		c.Checkbox(inst.ids.PrepareStr("diff-this-dir"), inst.diffThisDir, "Pane A's directory only").SendRespVal(&inst.diffThisDir)
-		c.AddSpace(styletokens.GapInline(inst.density))
-		c.Label(fmt.Sprintf("A = %s @ %s  →  B = %s @ %s", inst.mountLabel(locA.mount), locA.snap.UTC().Format("2006-01-02 15:04:05"),
-			inst.mountLabel(locB.mount), locB.snap.UTC().Format("2006-01-02 15:04:05"))).Selectable(false).Send()
-	}
-	if locA == locB {
-		c.Label("The panes show the same snapshot — pin another snapshot, or another mount, in one of them.").Send()
-		return
-	}
-	dir := "."
-	if inst.diffThisDir {
-		dir = a.st.Dir()
-	}
-	laneKey := locB.key() + "|" + locA.key() + "|" + dir
-	res, done, derr, busy := inst.diff.Demand(laneKey, func(ctx context.Context) (tableResult, error) {
-		return runTable(ctx, sc.exec, sc.sql, diffSQL(locB, locA, dir))
-	})
-	if busy {
-		inst.waiting(&inst.diff, "diff", "Comparing…")
-		return
-	}
-	if !done {
-		return
-	}
-	if derr != nil {
-		inst.laneFailed(&inst.diff, "diff", "Comparing", derr)
-		return
-	}
-	if len(res.rows) == 0 {
-		c.Label("No difference" + scopeNote(dir)).Send()
-		return
-	}
-	added, removed, modified := 0, 0, 0
-	changeCol := columnIndex(res.headers, "change")
-	tone := make([]color.Color, len(res.rows))
-	for i, row := range res.rows {
-		ch := ""
-		if changeCol >= 0 && changeCol < len(row) {
-			ch = row[changeCol]
-		}
-		switch ch {
-		case "added":
-			added++
-			tone[i] = color.Hex(styletokens.SuccessDefault.AsHex())
-		case "removed":
-			removed++
-			tone[i] = color.Hex(styletokens.ErrorDefault.AsHex())
-		case "modified":
-			modified++
-			tone[i] = color.Hex(styletokens.WarningDefault.AsHex())
-		default:
-			tone[i] = color.Transparent
-		}
-	}
-	c.Label(fmt.Sprintf("%d added · %d removed · %d modified%s", added, removed, modified, scopeNote(dir))).Selectable(false).Send()
-	inst.diffTable.resetFor(laneKey)
-	inst.diffTable.headers = res.headers
-	inst.diffTable.rows = res.rows
-	inst.diffTable.tone = tone
-	inst.diffTable.widths = []float32{360, 90, 100, 100, 170, 170, 200, 200}
-	if clicked := inst.diffTable.render(inst.ids); clicked >= 0 {
-		if pc := columnIndex(res.headers, "path"); pc >= 0 && pc < len(res.rows[clicked]) {
-			inst.travelTo(b, res.rows[clicked][pc])
-		}
-	}
-}
-
-func scopeNote(dir string) string {
-	if dir == "" || dir == "." {
-		return " (whole snapshot)"
-	}
-	return " under " + dir + "/"
 }
 
 // travelTo puts a pane on a path: its directory opened, the entry selected.

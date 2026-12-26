@@ -26,10 +26,10 @@ var manifest = app.Manifest{
 	Version:  "0.1.0",
 	Display:  "tally",
 	Title:    "tally — lading browser",
-	Summary:  "Browse lading file-tree snapshots and open files from them",
+	Summary:  "Browse stored folder snapshots, compare them and search their files",
 	Icon:     icons.PhFolderOpen,
 	Topics:   []app.TopicT{app.TopicData},
-	Keywords: []string{"lading", "snapshot", "browser", "files", "fs", "mount"},
+	Keywords: []string{"lading", "snapshot", "browser", "files", "folders", "fs", "mount", "compare", "diff", "search", "history", "disk usage"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturitySupported,
 	SurfaceHints: app.SurfaceHints{
