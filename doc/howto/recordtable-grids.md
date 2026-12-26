@@ -272,12 +272,13 @@ both level kinds, the host's controls, and a readout its scene asserts.
 
 ## When not to use RenderGrid
 
-`RenderGrid` draws one grid row per record row, or a group line. A grid
-that breaks that — play's per-attribute view, which draws several rows per
-entity from a walk, not a record — builds on
-the same parts directly: `SortState` for the sort, `Chrome` for the inset
-cells and headers, `DragMinWidth` for the floor. Play's
-`play_table_attr.go` is the worked example.
+`RenderGrid` draws one grid row per record row, or a group line — exploding
+nested entities into an Arrow record and grouping with `GroupState`
+([`apps/play/play_table_attr.go`](../../apps/play/play_table_attr.go)) keeps a
+multi-row-per-entity view on `RenderGrid`. A table that does not hold an Arrow
+record at all, or whose row identity cannot map to record rows, can still share
+the lower parts directly: `SortState` for a view permutation, `Chrome` for the
+inset cells and headers, and `DragMinWidth` for the resize floor.
 
 ## See also
 
