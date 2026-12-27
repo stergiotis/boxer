@@ -20,7 +20,7 @@ The two notebooks are embedded the two ways a host has:
 
 - **The report sample, by its slug.** A notebook of a registered book,
   the one the launcher also lists as a notebooklet. It shows what it stores
-  until **Run live**.
+  until **Run**.
 - **A notebook of the host's own.** A document the app wrote in its code,
   which no launcher lists. It stores nothing, so it runs when the window
   opens.

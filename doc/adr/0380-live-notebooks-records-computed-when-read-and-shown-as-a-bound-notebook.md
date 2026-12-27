@@ -179,6 +179,23 @@ Accepted 2026-12-26. Fully implemented across [`public/semistructured/markdown/m
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place, Tier 2 dated `## Updates` entry, Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-27 — The pane reads as a report (SD4, SD7, Q2)
+
+SD4 has the header name the reading as sealed or live. It now does so in the
+words of the notebook window ([ADR-0433](./0433-one-notebook-window.md) §SD9):
+*Stored results*, and whether a query was edited or has none, or *Computed* with
+the time of the run. It is one row above the page, beside **Run** and **Show
+stored results**. The page is drawn as a report: prose at reading width, pictures
+without their controls, and the queries behind **Show queries**. When a reading
+replaces another is unchanged.
+
+[ADR-0442](./0442-notebook-values-to-set.md) (proposed) answers Q2 for the
+notebook window with a query of constants, and needs nothing of this ADR. The
+pane shows the committed values and does not edit them, so SD7's deferral stands
+for `Pane` and notebooklets. How a pane would take a reader's value is open.
+
 ## References
 
 - [ADR-0371](./0371-sealed-notebooks-a-report-as-a-markdown-document-of-typed-cells.md): notebook text format, §SD6 bound rendering, collection, and §SD9 exclusions.

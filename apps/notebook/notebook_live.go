@@ -32,11 +32,11 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/keelson/runtime/bgjob"
+	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
-	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
@@ -184,10 +184,10 @@ type Pane struct {
 	problemAnchor string
 	chip          problemview.State
 
-	view       *notebookview.View
-	statements notebookview.StatementsE
-	recordings notebookview.RecordingsI
-	clicked    bool
+	view *notebookview.View
+	// queriesShown draws the statements; without them the pane is a report.
+	queriesShown bool
+	recordings   notebookview.RecordingsI
 }
 
 func newPane(cfg paneConfig) (inst *Pane) {
@@ -200,7 +200,7 @@ func newPane(cfg paneConfig) (inst *Pane) {
 	if cfg.scopeKey == "" {
 		cfg.scopeKey = "notebook"
 	}
-	inst = &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), statements: notebookview.StatementsShown, log: zerolog.Nop(),
+	inst = &Pane{cfg: cfg, ids: c.NewWidgetIdStack(), log: zerolog.Nop(),
 		problems: problems.NewBoard(app.AppIdT(cfg.identity), 0, zerolog.Nop()), ownBoard: true, problemSource: sourceLive}
 	inst.stored.SetDispose(func(r *reading) {
 		if r != nil {
@@ -635,7 +635,7 @@ var problemTextChanged = problems.Problem{Code: codeTextChanged, Severity: probl
 // give hands the view a prepared notebook, which it owns from here.
 func (inst *Pane) give(p *notebookview.Prepared, key string) {
 	if inst.view == nil {
-		inst.view = notebookview.New(inst.ids, inst.cfg.scopeKey, notebookview.Options{Statements: inst.statements, Recordings: inst.recordings})
+		inst.view = notebookview.New(inst.ids, inst.cfg.scopeKey, notebookview.Options{})
 	}
 	inst.view.Set(p)
 	inst.givenKey = key
@@ -721,11 +721,13 @@ func (inst *Pane) State() (st LiveState) {
 }
 
 const (
-	labelRunLive    = "Run live"
-	labelRunAgain   = "Run again"
-	labelShowStored = "Show stored"
-	tipRunLive      = "Compute every record on the server now and show the notebook over the results. Nothing is stored, and the reading on screen stays until every record has answered."
-	tipShowStored   = "Show what the notebook stores again. The live reading is let go; running again computes it anew."
+	labelPaneRun     = icons.PhPlay + " Run"
+	labelPaneRerun   = icons.PhPlay + " Run again"
+	labelPaneStored  = "Show stored results"
+	labelPaneQueries = "Show queries"
+	tipPaneRun       = "Compute every query on the server now. Nothing is stored, and what is on screen stays until all of them have answered."
+	tipPaneStored    = "Show the results the notebook stores again. The ones on screen are let go; Run computes them anew."
+	tipPaneQueries   = "Draw each query and each chart's statement where it stands. Off, the notebook reads as a report."
 )
 
 // paneGesture is a click on the pane: through the host's catalog where the
@@ -742,58 +744,60 @@ func (inst *Pane) paneGesture(ctx app.FrameContextI, op string, direct func()) {
 // runs.
 func (inst *Pane) renderRunRow() {
 	if inst.job.Running() {
-		bgjobrow.Render(bgjobrow.Input{Job: &inst.job, Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-run", Cancel: true, Title: "Running the notebook live", RateUnit: "records"})
+		bgjobrow.Render(bgjobrow.Input{Job: &inst.job, Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-run", Cancel: true, Title: "Running the queries", RateUnit: "queries"})
 	}
 }
 
-// renderReading draws, into the row the caller has open, which reading is
-// on screen and the gestures that change it (ADR-0380 §SD4).
+// renderReading draws, into the row the caller has open, the run command,
+// what the results on screen are and the gestures that change them
+// (ADR-0380 §SD4), in the words of the notebook window (ADR-0433 §SD9).
 func (inst *Pane) renderReading(ctx app.FrameContextI) {
-	switch {
-	case inst.shown == readingLive && inst.live != nil:
-		badge.New(inst.ids.PrepareStr("reading"), "live").Tone(badge.TonePrimary).
-			Tooltip("The records were computed on the server when this was run. Nothing of it is stored.").Send()
-		c.Label("computed " + inst.live.at.Format("2006-01-02 15:04:05") + " · " + itoa(uint64(inst.live.records)) +
-			" records in " + inst.live.took.Round(time.Millisecond).String()).Send()
-	default:
-		badge.New(inst.ids.PrepareStr("reading"), "stored").Tone(badge.ToneNeutral).
-			Tooltip("What the notebook stores, computed when it was collected. No server is asked.").Send()
-		if inst.storedChecked {
-			c.Label(storedLine(inst.storedCheck)).Send()
-		}
-	}
-	reason := inst.runnable()
-	label := labelRunLive
-	if inst.shown == readingLive {
-		label = labelRunAgain
-	}
-	tip := tipRunLive
-	if reason != "" && !inst.job.Running() {
-		tip = "Not run live: " + reason + "."
-	}
+	live := inst.shown == readingLive && inst.live != nil
 	if !inst.job.Running() {
+		reason := inst.runnable()
+		label, tip := labelPaneRun, tipPaneRun
+		if live {
+			label = labelPaneRerun
+		}
+		if reason != "" {
+			tip = "Not run: " + reason + "."
+		}
 		for range c.EnabledUi(reason == "").KeepIter() {
 			if c.Button(inst.ids.PrepareStr("runLive"), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() {
 				inst.paneGesture(ctx, opRunLive, func() {
 					if sErr := inst.startRun(); sErr != nil {
-						inst.runDidNotAnswer(problems.Problem{Code: codeRunRefused, Message: "Not run live: " + sErr.Error() + "."})
+						inst.runDidNotAnswer(problems.Problem{Code: codeRunRefused, Message: "Not run: " + sErr.Error() + "."})
 					}
 				})
 			}
 		}
 	}
-	if inst.shown == readingLive {
-		if c.Button(inst.ids.PrepareStr("showStored"), c.Atoms().Text(labelShowStored).Keep()).HoverText(tipShowStored).SendResp().HasPrimaryClicked() {
+	switch {
+	case live:
+		c.Label(computedLine(inst.live)).Send()
+	case inst.storedChecked:
+		c.Label(storedLine(inst.storedCheck)).Send()
+	}
+	if live {
+		if c.Button(inst.ids.PrepareStr("showStored"), c.Atoms().Text(labelPaneStored).Keep()).Kind(c.ButtonKindGhost).HoverText(tipPaneStored).SendResp().HasPrimaryClicked() {
 			inst.paneGesture(ctx, opShowStored, func() { _ = inst.showStored() })
 		}
 	}
+	for range c.HoverText(tipPaneQueries).KeepIter() {
+		c.Checkbox(inst.ids.PrepareStr("queries"), inst.queriesShown, labelPaneQueries).SendRespVal(&inst.queriesShown)
+	}
+}
+
+// computedLine says when the results on screen were computed.
+func computedLine(l *liveShown) string {
+	return "Computed " + clock(l.at) + " · " + countOf(l.records, "query", "queries") + " in " + l.took.Round(time.Millisecond).String()
 }
 
 // renderLine draws the line that says which reading is on screen, with
 // the gestures that change it (ADR-0380 §SD4).
 func (inst *Pane) renderLine(ctx app.FrameContextI) {
 	inst.renderRunRow()
-	for range c.HorizontalTop().KeepIter() {
+	for range c.Horizontal().KeepIter() {
 		inst.renderReading(ctx)
 		if !inst.ownBoard && inst.problemAnchor != "" {
 			inst.problemResult(problemview.RenderBadge(problemview.Input{Ids: inst.ids, ScopeKey: inst.cfg.scopeKey + "-problems",
@@ -818,15 +822,15 @@ func (inst *Pane) problemResult(r problemview.Result) {
 	}
 }
 
-// storedLine is the stored reading's state in a few words.
+// storedLine says what the stored results are of.
 func storedLine(ck notebookview.Check) string {
 	switch {
 	case ck.Sealed():
-		return "sealed"
+		return "Stored results"
 	case len(ck.Problems) == 0 && len(ck.Refused) == 0:
-		return "stale: a record was edited since collection"
+		return "Stored results, and a query was edited since"
 	}
-	return "not sealed"
+	return "Not every result is stored"
 }
 
 // renderBody draws the cell stack and its controls.
@@ -838,9 +842,7 @@ func (inst *Pane) renderBody() {
 		}
 		return
 	}
-	inst.renderStatementsRow()
-	inst.view.Opts.Statements = inst.statements
-	inst.view.Opts.Recordings = inst.recordings
+	inst.view.Opts = inst.viewOptions()
 	// The view draws into the Ui it is given and scrolls by it; the scroll
 	// area is the host's to provide.
 	for range c.ScrollArea().Vscroll(true).AutoShrink(false, false).KeepIter() {
@@ -848,32 +850,29 @@ func (inst *Pane) renderBody() {
 	}
 }
 
-const (
-	labelFoldAll   = "Fold all"
-	labelUnfoldAll = "Unfold all"
-)
+// viewOptions draws the notebook as a report: its content, at the widths the
+// notebook window has it, and what is wrong with it. With the queries, each
+// cell says its name.
+func (inst *Pane) viewOptions() (opts notebookview.Options) {
+	opts = notebookview.Options{Statements: notebookview.StatementsHidden, Plain: true, StatusHidden: true, Recordings: inst.recordings, Cell: inst.renderCell}
+	if inst.queriesShown {
+		opts.Statements, opts.Plain = notebookview.StatementsShown, false
+	}
+	return
+}
 
-// renderStatementsRow is the statements choice and the fold commands.
-func (inst *Pane) renderStatementsRow() {
-	for range c.HorizontalTop().KeepIter() {
-		c.Label("statements").Send() // designlint:ignore=L1 (field caption; lowercase matches its control's own options)
-		for i, mode := range statementModes {
-			for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-				if c.RadioButton(inst.ids.PrepareStr("statements"), c.Atoms().Text(mode.label).Keep(), inst.statements == mode.value).SendRespVal(&inst.clicked).HasPrimaryClicked() {
-					inst.statements = mode.value
-				}
-			}
-		}
-		if c.Button(inst.ids.PrepareStr("foldAll"), c.Atoms().Text(labelFoldAll).Keep()).SendResp().HasPrimaryClicked() {
-			inst.view.FoldAll(true)
-		}
-		if c.Button(inst.ids.PrepareStr("unfoldAll"), c.Atoms().Text(labelUnfoldAll).Keep()).SendResp().HasPrimaryClicked() {
-			inst.view.FoldAll(false)
-		}
+func (inst *Pane) renderCell(i int, draw func()) {
+	width := float32(docWidth)
+	if inst.view.Notebook().Cells[i].Kind == mdnotebook.CellKindProse {
+		width = proseWidth
+	}
+	for range c.Vertical().KeepIter() {
+		c.UiSetMaxWidth(width)
+		draw()
 	}
 }
 
-// frame draws the pane: the line, then the cell stack.
+// frame draws the pane: the line, then the notebook.
 func (inst *Pane) frame(ctx app.FrameContextI) {
 	if inst.poll() {
 		c.RequestRepaint()
@@ -886,14 +885,4 @@ func (inst *Pane) frame(ctx app.FrameContextI) {
 type reading struct {
 	prepared *notebookview.Prepared
 	check    notebookview.Check
-}
-
-// statementModes are whether the Read face shows a cell's statement: the
-// notebook, or the report.
-var statementModes = []struct {
-	label string
-	value notebookview.StatementsE
-}{
-	{"shown", notebookview.StatementsShown},
-	{"hidden", notebookview.StatementsHidden},
 }

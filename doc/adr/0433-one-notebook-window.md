@@ -414,6 +414,21 @@ The open query and the open chart are written with the completion play has
 the columns of their results, beside what the server has; a chart is offered
 queries only, since it reads nothing else.
 
+### 2026-12-27 — Values to set, drafts, and the pane's words
+
+- **SD10, a draft store.** Built as
+  [ADR-0441](./0441-notebook-drafts.md) (proposed). What a closed window keeps
+  is no longer bounded at 48 KiB, and the notebooks set aside for *Open edited*
+  outlive the window.
+- **A query of constants is a line of fields** when it is folded
+  ([ADR-0442](./0442-notebook-values-to-set.md), proposed). This adds to SD2: a
+  field of a cell that is only selected can have the keyboard, and selecting the
+  cell leaves it there.
+- **SD9, the words.** The embedded pane and the notebooklets use them too:
+  **Run**, **Run again**, **Show stored results**, and queries for records. The
+  pane reads as a report, in one row above the page, and **Show queries** shows
+  the statements.
+
 ## References
 
 - [The notebook window, a UX plan](../adr-background-work/notebook-window-ux-plan.md):

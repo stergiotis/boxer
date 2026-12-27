@@ -82,7 +82,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 		})
 	appops.Command(s, app.OperationSpec{Name: opRunPane, Version: 1,
 		Summary: "compute a pane's records on the server now, read-only, and show the notebook over them; get_panes says when it answered",
-		Effect:  app.OperationEffectRun, Reads: []string{resPanes}, Writes: []string{resPanes}, AnyRevision: true, Agents: true, Gesture: "Run live, in the pane"},
+		Effect:  app.OperationEffectRun, Reads: []string{resPanes}, Writes: []string{resPanes}, AnyRevision: true, Agents: true, Gesture: "Run, in the pane"},
 		func(inst *App, call app.OperationCall, in PaneArgs) (appops.None, error) {
 			i, err := inst.find(in.Key)
 			if err != nil {

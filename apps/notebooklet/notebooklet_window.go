@@ -173,7 +173,7 @@ func (inst *window) Mount(ctx app.MountContextI) (err error) {
 	}
 	if mErr := inst.pane.Mount(ctx); mErr != nil {
 		// A run that was refused is shown, not a window that fails to open.
-		inst.fail(sourceRun, problems.Problem{Code: codeRunRefused, Message: "Not run live: " + mErr.Error() + "."})
+		inst.fail(sourceRun, problems.Problem{Code: codeRunRefused, Message: "Not run: " + mErr.Error() + "."})
 	}
 	return nil
 }

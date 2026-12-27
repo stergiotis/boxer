@@ -63,9 +63,9 @@ type EmbedConfig struct {
 // The operations a host that sets EmbedConfig.Catalog serves under these
 // names, as the notebook window does.
 const (
-	// OperationRunLive starts a run; the pane's Run live and Run again.
+	// OperationRunLive starts a run; the pane's Run and Run again.
 	OperationRunLive = opRunLive
-	// OperationShowStored shows the stored reading; the pane's Show stored.
+	// OperationShowStored shows the stored reading; the pane's Show stored results.
 	OperationShowStored = opShowStored
 	// OperationGetReading reads the pane's LiveState.
 	OperationGetReading = opGetReading
@@ -167,7 +167,7 @@ func (inst *EmbeddedPane) Unmount(ctx app.MountContextI) (err error) {
 	return
 }
 
-// Run starts a run, as the pane's Run live does. A refusal says what
+// Run starts a run, as the pane's Run does. A refusal says what
 // stands in the way.
 func (inst *EmbeddedPane) Run() (err error) { return inst.pane.startRun() }
 
@@ -175,7 +175,7 @@ func (inst *EmbeddedPane) Run() (err error) { return inst.pane.startRun() }
 func (inst *EmbeddedPane) State() LiveState { return inst.pane.State() }
 
 // ShowStored returns the pane to what the notebook stores, as its Show
-// stored does; the live reading is let go.
+// stored results does; the live reading is let go.
 func (inst *EmbeddedPane) ShowStored() (err error) { return inst.pane.showStored() }
 
 // OnScreen names the reading on screen — which, and the run that computed

@@ -99,7 +99,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	appops.Command(s, app.OperationSpec{Name: notebook.OperationRunLive, Version: 1,
 		Summary: "compute every record on the server again, read-only, and show the notebook over the results; nothing is stored. Settles with the reading",
 		Effect:  app.OperationEffectRun, Reads: []string{resDocument}, Writes: []string{resReading}, AnyRevision: true, Agents: true, Async: true,
-		Gesture: "Run live, or Run again",
+		Gesture: "Run, or Run again",
 		Follows: []string{"a run that fails leaves the earlier reading on screen and names the record"}},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			if inst.pane == nil {
@@ -145,7 +145,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	})
 	appops.Command(s, app.OperationSpec{Name: notebook.OperationShowStored, Version: 1,
 		Summary: "show what the notebook stores again; the live reading is let go",
-		Effect:  app.OperationEffectView, Writes: []string{resReading}, AnyRevision: true, Agents: true, Gesture: "Show stored"},
+		Effect:  app.OperationEffectView, Writes: []string{resReading}, AnyRevision: true, Agents: true, Gesture: "Show stored results"},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			if inst.pane == nil {
 				return appops.None{}, app.RefuseOperation("the notebook cannot be read live: " + inst.paneErr)

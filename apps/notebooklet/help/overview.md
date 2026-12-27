@@ -9,43 +9,47 @@ title: A notebooklet
 
 # A notebooklet
 
-A notebooklet is one committed notebook (ADR-0371) opened from the
-launcher to be **read live** (ADR-0380). When the window opens, every
-record of the notebook is computed on the server the `CLICKHOUSE_*`
-variables name, read-only, and the notebook is shown over the results:
-its prose, its figures and its presentation cells. Nothing is stored and
-nothing is published.
+A notebooklet is one committed notebook opened from the launcher as a report
+that is **up to date**. When the window opens, every query of the notebook is
+computed on the server the `CLICKHOUSE_*` variables name, read-only, and the
+notebook is shown over the results: its text, the figures in it, its charts
+and tables. Nothing is stored and nothing is published.
 
-The window is the notebook and nothing else. It has no Records face, no
-collection and no store. **Open in notebook** opens the notebook window on
-the same document, where its records are worked on in play and it is
-collected; that window reads the results the book stores beside the text.
-**Definition** shows the notebook's text beside the reading, read-only, and
-the label after the two says where the notebook is committed: its book and
-its file. Every window made from a document has the same three in its first
-row.
+The window shows the notebook and does not change it. **Open in notebook**
+opens the notebook window on the same document, where it is edited and its
+results are stored; that window reads the results committed beside the text.
+**Definition** shows the notebook's text beside the page, read-only, and the
+label after the two says where the notebook is committed: its book and its
+file. Every window made from a document has the same three in its first row.
 
-## The reading on screen
+## The results on screen
 
-The line above the cells says which reading is shown: **live**, with when
-it was computed and how long it took, or **stored**, with whether the
-stored results are sealed. A notebook committed with its stored results
-shows them while the first run is under way and when no server answers.
+The row above the page has the run command and says what the results are:
+**Computed**, with the time and how long it took, or **Stored results**, the
+ones committed with the notebook, with a word where one is missing or a query
+was edited since. A notebook with stored results shows them while the first
+run is under way and when no server answers.
 
-What is on screen is replaced only when every record answered. A run that
-fails or is cancelled leaves the earlier reading in place, and the row
-under the bar names the record and its error until a run answers; a click
-on it shows the error whole. **Run again** repeats a run; nothing runs
-on a timer. **Show stored** returns to what the notebook stores.
+What is on screen is replaced only when every query answered. A run that
+fails or is cancelled leaves the earlier results in place, and the row under
+the bar names the query and its error until a run answers; a click on it shows
+the error whole. **Run again** repeats a run; nothing runs on a timer. **Show
+stored results** goes back to the committed ones.
 
-Only a notebook whose records read is committed as a notebooklet: one
-whose records reach outside the server or change it is kept out by a test.
-One record's result is bounded at 1,048,576 rows and 256 MiB; a record
-over either fails the run rather than being cut short. The records are
-separate requests, each over the tables as it finds them, so two cells
-over a table that is being written to can disagree.
+**Show queries** draws each query, and each chart's statement, where it
+stands. It is off at first: the page is for reading.
+
+Only a notebook whose queries read is committed as a notebooklet: one whose
+queries reach outside the server or change it is kept out by a test. One
+result is bounded at 1,048,576 rows and 256 MiB; a query over either fails the
+run and is not cut short. The queries are separate requests, each over the
+tables as it finds them, so two charts over a table that is being written to
+can disagree.
 
 ## Operating the window as an agent
+
+The operations use the format's words (ADR-0371): a *record* is a query, the
+*reading* the results on screen, *live* the ones a run computed.
 
 | Operation | Kind | What it does | Refused when |
 | --- | --- | --- | --- |

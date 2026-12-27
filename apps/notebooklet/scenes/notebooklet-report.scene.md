@@ -21,7 +21,7 @@ one is not to be asked.
 
 ```jsonl trace
 {"do":"note","text":"ADR-0380 §SD6 — a notebooklet opens and runs live"}
-{"do":"wait","valueContains":"5 records in","role":"label","settleMs":600,"comment":"the run on open answered"}
+{"do":"wait","valueContains":"5 queries in","role":"label","settleMs":600,"comment":"the run on open answered"}
 {"do":"wait","valueContains":"519.5 ms","role":"label","comment":"the figure in the sentence, as the run computed it"}
 {"do":"wait","name":"Open in notebook","role":"button"}
 {"do":"capture","text":"notebooklet-report-live","settleMs":800}
@@ -32,8 +32,12 @@ one is not to be asked.
 {"do":"capture","text":"notebooklet-report-definition","settleMs":500}
 {"do":"click","name":"×","role":"button","settleMs":300}
 
-{"do":"click","name":"Show stored","role":"button","settleMs":600}
-{"do":"wait","value":"stored","role":"label"}
-{"do":"click","name":"Run live","role":"button","settleMs":300}
-{"do":"wait","valueContains":"5 records in","role":"label","comment":"run again by the gesture"}
+{"do":"click","name":"Show stored results","role":"button","settleMs":600}
+{"do":"wait","value":"Stored results","role":"label"}
+{"do":"click","contains":"Run","role":"button","settleMs":300}
+{"do":"wait","valueContains":"5 queries in","role":"label","comment":"run again by the gesture"}
+
+{"do":"note","text":"--- the queries are there for who asks ---"}
+{"do":"click","name":"Show queries","role":"check_box","settleMs":600}
+{"do":"capture","text":"notebooklet-report-queries","settleMs":600}
 ```
