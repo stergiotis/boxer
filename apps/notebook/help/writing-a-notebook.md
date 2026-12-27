@@ -41,8 +41,16 @@ read with `_` for `-`, so the record above is `p99_by_hour`. An
 underscore after `^` makes no name: the query stays prose, and
 `check_notebook` says so. A record may read a record written before it in
 the text by that name, as it would a table; a presentation cell and a
-figure may name any record, wherever it stands. A record is one `SELECT` and only reads; no `SET`, no parameters,
+figure may name any record, wherever it stands. A record is one `SELECT` and only reads; no `SET`, no parameter slots,
 no statement that writes.
+
+**What a notebook is asked about is a record of constants**, not a value
+repeated in every statement: `SELECT 'emea' AS region, toDate('2026-11-01') AS
+since`, named `settings`, and in the others `WHERE region = (SELECT region FROM
+settings)`. The window shows such a record as a field for each value, so the
+person changes one and what reads it runs. Every column is a text, a number,
+`true` or `false`, or a `toDate` or `toDateTime` of a text, with a name; one
+that computes is shown as a statement.
 
 **A record's statement is sent as a play window sends it.** The short
 column names play accepts (`opaque:kind`) and its macros (`LW_…`,

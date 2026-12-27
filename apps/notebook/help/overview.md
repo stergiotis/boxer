@@ -70,6 +70,12 @@ A filter, an order or a sum belongs in a query. What each renderer reads is
 in play's help under **Notebook renderers**; how to write a figure is on the
 page **Writing a notebook**.
 
+**Values to set**, in the same menus, adds a query that is one row of named
+values, such as `SELECT 'emea' AS region, toDate('2026-11-01') AS since`. It is
+shown as a field for each. Change one and leave the field, and the query runs
+with the ones that read it, written as `WHERE region = (SELECT region FROM
+settings)`. Its name unfolds the statement, where a value is added or removed.
+
 The **Source** view holds the whole text as markdown. What you change there
 becomes the notebook's with **Apply**, and **Discard** drops it. The
 **Queries in play** view is a play window over the notebook's queries, to try

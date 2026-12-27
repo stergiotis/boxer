@@ -54,11 +54,16 @@ type cellStack struct {
 	// query's name; bufWas and nameWas are what they were when it was opened,
 	// and queryView names one opening, so that the undo of an earlier one
 	// cannot bring its text back.
-	query           *sqleditor.Editor
-	assist          *play.SqlAssist
-	assistFor       assistKey
-	assistGen       uint64
-	form            cellForm
+	query     *sqleditor.Editor
+	assist    *play.SqlAssist
+	assistFor assistKey
+	assistGen uint64
+	form      cellForm
+	// constants are the queries drawn as fields, by cell.
+	constants map[uint64]*constantsShown
+	// typing says the keyboard is in a field of a cell that is not open, for
+	// the frame: selecting that cell leaves it there.
+	typing          bool
 	buf, bufWas     string
 	name, nameWas   string
 	queryView       string
@@ -143,7 +148,7 @@ func (inst *cellStack) reset() {
 	inst.selected, inst.textKey, inst.comparing = 0, 0, 0
 	inst.adding, inst.clash, inst.do = nil, nil, nil
 	inst.want = wantedGesture{}
-	inst.unfolded = nil
+	inst.unfolded, inst.constants = nil, nil
 	inst.hadFocus = false
 	inst.place = placeKeeper{}
 }
@@ -299,7 +304,9 @@ func (inst *cellStack) closeCell() (closed bool) {
 		inst.selected = inst.adding.next // nothing was typed
 	}
 	inst.adding, inst.hadFocus = nil, false
+	was := inst.openKey()
 	inst.setOpen(0)
+	inst.foldConstants(was)
 	inst.text.Leave()
 	inst.place.release()
 	return true
@@ -376,6 +383,11 @@ func (inst *cellStack) add(next uint64, kind mdnotebook.CellKindE, renderer stri
 		inst.text.SetSource("")
 		inst.text.FocusAt(0)
 	case mdnotebook.CellKindRecord:
+		if renderer == addedConstants {
+			// Left as it is, it is dropped as an empty cell is.
+			inst.openQuery(inst.freeNameOf("settings"), constantsStarter)
+			break
+		}
 		inst.openQuery(inst.freeName(), "")
 	default:
 		inst.openQuery("", inst.chartOf(at, renderer))
@@ -392,6 +404,17 @@ func (inst *cellStack) add(next uint64, kind mdnotebook.CellKindE, renderer stri
 		inst.want = wantedGesture{}
 	}
 	c.RequestRepaint()
+}
+
+// freeNameOf is name, or name with a number after it where a query has it.
+func (inst *cellStack) freeNameOf(name string) string {
+	have := queriesOf(inst.nb)
+	for free, n := name, 2; ; n++ {
+		if !slices.Contains(have, free) {
+			return free
+		}
+		free = name + "_" + strconv.Itoa(n)
+	}
 }
 
 // freeName is a name no query has.
@@ -638,6 +661,7 @@ func (inst *cellStack) apply() {
 	if w.kind != gestureNone {
 		inst.gesture(w)
 	}
+	inst.typing = false
 	if do != nil {
 		c.RequestRepaint()
 		do()
@@ -668,7 +692,7 @@ func (inst *cellStack) gesture(w wantedGesture) {
 	if w.kind == gestureOpen {
 		inst.openCell(w.key)
 	}
-	if inst.openKey() == 0 && inst.keysFrame != 0 {
+	if inst.openKey() == 0 && inst.keysFrame != 0 && !inst.typing {
 		c.RequestFocus(inst.keysFrame)
 	}
 }

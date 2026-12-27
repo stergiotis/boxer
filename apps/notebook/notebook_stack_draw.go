@@ -334,22 +334,14 @@ func (inst *cellStack) renderText(key uint64) {
 func (inst *cellStack) renderQuery(i int, key uint64, cell *mdnotebook.Cell) {
 	open := key == inst.open
 	unfolded := open || inst.queriesUnfolded || inst.unfolded[key]
+	constants := inst.constantsOf(key, cell)
+	if constants.row != nil && !unfolded {
+		inst.renderConstantsLine(key, cell, constants)
+		inst.renderFailure(i, key)
+		return
+	}
 	for range c.HorizontalTop().KeepIter() {
-		caret, tip := icons.PhCaretRight, "Show the query"
-		if unfolded {
-			caret, tip = icons.PhCaretDown, "Fold the query to one line"
-		}
-		for range c.EnabledUi(!open && !inst.queriesUnfolded).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("fold"), c.Atoms().Text(caret+" "+cell.Name).Keep()).Frame(false).HoverText(tip).SendResp().HasPrimaryClicked() {
-				inst.taken = true
-				inst.want = wantedGesture{kind: gestureSelect, key: key}
-				if unfolded {
-					delete(inst.unfolded, key)
-				} else {
-					inst.unfold(key)
-				}
-			}
-		}
+		inst.renderFold(key, cell, open, unfolded)
 		if !unfolded {
 			c.LabelAtoms(c.Atoms().BeginRichText(statementLine(cell.Body)).Monospace().Small().Weak().End().Keep()).Truncate().Selectable(false).Send()
 		}
@@ -365,6 +357,33 @@ func (inst *cellStack) renderQuery(i int, key uint64, cell *mdnotebook.Cell) {
 	}
 	inst.renderFailure(i, key)
 	inst.renderResult(i)
+}
+
+// renderFold is the query's name, which folds and unfolds it.
+func (inst *cellStack) renderFold(key uint64, cell *mdnotebook.Cell, open bool, unfolded bool) {
+	caret, tip := icons.PhCaretRight, "Show the query"
+	if unfolded {
+		caret, tip = icons.PhCaretDown, "Fold the query to one line"
+	}
+	for range c.EnabledUi(!open && !inst.queriesUnfolded).KeepIter() {
+		if c.Button(inst.ids.PrepareStr("fold"), c.Atoms().Text(caret+" "+cell.Name).Keep()).Frame(false).HoverText(tip).SendResp().HasPrimaryClicked() {
+			inst.taken = true
+			inst.want = wantedGesture{kind: gestureSelect, key: key}
+			if unfolded {
+				delete(inst.unfolded, key)
+			} else {
+				inst.unfold(key)
+			}
+		}
+	}
+}
+
+// renderConstantsLine is a folded query of constants.
+func (inst *cellStack) renderConstantsLine(key uint64, cell *mdnotebook.Cell, constants *constantsShown) {
+	for range c.HorizontalWrapped().KeepIter() {
+		inst.renderFold(key, cell, false, false)
+		inst.renderConstants(key, constants)
+	}
 }
 
 func statementLine(body string) string {
@@ -592,6 +611,7 @@ func (inst *cellStack) addItems(next uint64) (chosen bool) {
 	}
 	item("text", icons.PhTextT+" Text", mdnotebook.CellKindProse, "")
 	item("query", icons.PhDatabase+" Query", mdnotebook.CellKindRecord, "")
+	item("values", icons.PhSliders+" Values to set", mdnotebook.CellKindRecord, addedConstants)
 	c.Separator().Send()
 	for _, r := range nbdraft.KnownRenderers() {
 		item("as-"+r, icons.PhChartLine+" Shown as "+r, mdnotebook.CellKindPresentation, r)

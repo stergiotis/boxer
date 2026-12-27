@@ -1075,6 +1075,13 @@ what keeps the committed samples the same however often they are generated;
   coarsest step that loses nothing, and a gloss's media type is in the
   header's hover, no longer under the header.
 
+### 2026-12-27 — Parameters are a record of constants (Q3)
+
+A record that is one row of named constants holds what the others are asked
+about, and they read it by name
+([ADR-0442](./0442-notebook-values-to-set.md), proposed). The format and the
+hash SD8 keeps are unchanged. Q3 is closed if that ADR is accepted.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

@@ -297,6 +297,9 @@ same rules as steps 1 and 2 above, which is what an agent is taught.
 - **The menu also exports** the notebook with its results as one file or one
   HTML page, or its text alone.
 - **What a closed window keeps** is bounded at 48 KiB of text.
+- **A value the queries share** is set in one place: a query of constants, such
+  as `SELECT 'emea' AS region`, is shown as a field, and the others read it with
+  `(SELECT region FROM settings)`.
 
 ## What a cell refuses, and where it belongs
 

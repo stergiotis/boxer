@@ -114,3 +114,45 @@ func TestATypedSetting(t *testing.T) {
 	assert.Equal(t, "By hand", st.form.fields["caption"].text, "a statement half written leaves the form as it was")
 	assert.Equal(t, "WITH cell_opts AS (SELECT 'By hand", st.buf)
 }
+
+// A query of constants is changed in its fields: the statement has the value,
+// and the query is run, which computes the ones that read it too.
+func TestAConstantIsSet(t *testing.T) {
+	st := editingOf(t, "minimal")
+	require.NoError(t, agentInserts(st, 1, mdnotebook.CellSpec{Kind: mdnotebook.CellKindRecord, Name: "settings", Text: "SELECT 'emea' AS region, 3 AS n, true AS weekdays"}))
+	i := firstOf(st, mdnotebook.CellKindRecord, 0)
+	key := st.keys[i]
+	var asked []string
+	st.ask = func(names ...string) { asked = append(asked, names...) }
+	frame := func() {
+		st.Render(1000, 600)
+		st.apply()
+	}
+	frame()
+	shown := st.constants[key]
+	require.NotNil(t, shown.row)
+	require.Contains(t, shown.fields, "region")
+
+	// The keyboard was in the field, and is not any more.
+	shown.fields["region"].text, shown.typing = "apac", "region"
+	frame()
+	assert.Contains(t, string(st.nb.Src), "SELECT 'apac' AS region, 3 AS n, true AS weekdays")
+	assert.Equal(t, []string{"settings"}, asked)
+	assert.Equal(t, key, st.keys[i])
+
+	shown.fields["n"].text, shown.typing = "three", "n"
+	frame()
+	assert.Contains(t, string(st.nb.Src), "3 AS n", "what is no number is not written")
+	assert.Equal(t, "3", shown.fields["n"].text)
+	assert.Len(t, asked, 1)
+
+	require.True(t, st.setConstant(key, "weekdays", "false"))
+	assert.Contains(t, string(st.nb.Src), "false AS weekdays")
+	st.step(false)
+	assert.Contains(t, string(st.nb.Src), "true AS weekdays", "undone as any change")
+
+	st.add(0, mdnotebook.CellKindRecord, addedConstants)
+	assert.Equal(t, "settings_2", st.name)
+	require.True(t, st.closeCell())
+	assert.NotContains(t, string(st.nb.Src), "settings_2", "left as it was put in, it is dropped")
+}
