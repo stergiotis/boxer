@@ -71,7 +71,7 @@ func ReadConstants(statement string) (row *Constants, ok bool) {
 	}
 	sel := scopes[0].Node
 	items := projected(sel)
-	if len(items) == 0 || sel.WhereClause() != nil || sel.LimitClause() != nil || len(sel.AllArrayJoinClause()) > 0 {
+	if len(items) == 0 || !onlyProjects(sel) {
 		return
 	}
 	row = &Constants{text: statement, Values: make([]Constant, 0, len(items))}

@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -154,5 +155,30 @@ func TestAConstantIsSet(t *testing.T) {
 	st.add(0, mdnotebook.CellKindRecord, addedConstants)
 	assert.Equal(t, "settings_2", st.name)
 	require.True(t, st.closeCell())
-	assert.NotContains(t, string(st.nb.Src), "settings_2", "left as it was put in, it is dropped")
+	at := cellOfRecord(st.nb, "settings_2")
+	require.GreaterOrEqual(t, at, 0, "it is there to be changed, untouched as it is")
+	assert.False(t, st.unfolded[st.keys[at]], "and shows its fields")
+	st.step(false)
+	assert.NotContains(t, string(st.nb.Src), "settings_2", "one step takes it back")
+}
+
+// A command takes the value that is being typed with it: a run, and a file
+// that is written, are of what the fields show.
+func TestAValueBeingTypedIsTakenByACommand(t *testing.T) {
+	inst, server := windowAsking(t, "```sql\nSELECT 'emea' AS region, 3 AS n\n```\n\n^settings\n\n```sql\nSELECT (SELECT region FROM settings) AS r FROM src\n```\n\n^q\n")
+	st := inst.cells
+	shown := st.constantsOf(st.keyAt(0), &inst.nb.Cells[0])
+	shown.field("region", "emea").text, shown.typing = "apac", "region"
+	require.NoError(t, inst.settleTyping())
+	require.NoError(t, st.desk.ask())
+	ran(t, inst)
+	assert.Contains(t, strings.Join(server.asked, "\n"), "'apac'")
+	assert.NotContains(t, strings.Join(server.asked, "\n"), "'emea'")
+	assert.Empty(t, shown.typing)
+
+	shown = st.constantsOf(st.keyAt(0), &inst.nb.Cells[0])
+	shown.field("n", "3").text, shown.typing = "three", "n"
+	require.ErrorContains(t, inst.settleTyping(), "n is not a number")
+	assert.Equal(t, "3", shown.fields["n"].text)
+	require.NoError(t, inst.settleTyping(), "said once")
 }

@@ -572,6 +572,11 @@ func (inst *App) settleTyping() (err error) {
 			err = cErr
 		}
 	}
+	if inst.nb != nil {
+		if cErr := inst.cells.settleConstant(); err == nil {
+			err = cErr
+		}
+	}
 	return
 }
 

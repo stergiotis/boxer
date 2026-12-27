@@ -384,8 +384,10 @@ func (inst *cellStack) add(next uint64, kind mdnotebook.CellKindE, renderer stri
 		inst.text.FocusAt(0)
 	case mdnotebook.CellKindRecord:
 		if renderer == addedConstants {
-			// Left as it is, it is dropped as an empty cell is.
+			// The two values are there to be changed: the cell is in the
+			// notebook at once, and shows them as fields when it is left.
 			inst.openQuery(inst.freeNameOf("settings"), constantsStarter)
+			inst.addAtOnce()
 			break
 		}
 		inst.openQuery(inst.freeName(), "")
@@ -394,16 +396,21 @@ func (inst *cellStack) add(next uint64, kind mdnotebook.CellKindE, renderer stri
 		if inst.buf != "" {
 			// There is something to show: the cell is in the notebook at
 			// once, with its picture under what is changed about it.
-			inst.bufWas = ""
-			if err := inst.commit(); err != nil {
-				inst.say("Nothing was added: " + errorBrief(err))
-			}
+			inst.addAtOnce()
 		}
 	}
 	if !inst.place.inView(next) {
 		inst.want = wantedGesture{}
 	}
 	c.RequestRepaint()
+}
+
+// addAtOnce puts the cell that is being added into the notebook as it stands.
+func (inst *cellStack) addAtOnce() {
+	inst.bufWas = ""
+	if err := inst.commit(); err != nil {
+		inst.say("Nothing was added: " + errorBrief(err))
+	}
 }
 
 // freeNameOf is name, or name with a number after it where a query has it.

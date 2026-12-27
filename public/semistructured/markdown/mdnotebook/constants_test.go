@@ -45,6 +45,8 @@ func TestOtherStatementsAreNoConstants(t *testing.T) {
 		"SELECT 1", "SELECT 1 AS a FROM t", "SELECT now() AS t", "SELECT 1 + 1 AS a", "SELECT 'a' || 'b' AS s", "SELECT a AS b",
 		"WITH x AS (SELECT 1 AS a) SELECT 1 AS a", "SELECT 1 AS a UNION ALL SELECT 2 AS a", "SELECT toDate(now()) AS d",
 		"SELECT toDate(concat('2026-', '11-02')) AS d", "SELECT NULL AS n", "SELECT", "SELECT [1] AS a",
+		"SELECT DISTINCT 1 AS a", "SELECT 1 AS a WHERE 0", "SELECT 1 AS a LIMIT 0", "SELECT 1 AS a HAVING 0", "SELECT 1 AS a ORDER BY a",
+		"SELECT 1 AS a GROUP BY a", "SELECT 1 AS a ARRAY JOIN [1, 2] AS b", "SELECT 1 AS a SETTINGS max_threads = 1",
 	} {
 		_, ok := ReadConstants(s)
 		assert.False(t, ok, s)

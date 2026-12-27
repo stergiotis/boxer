@@ -101,8 +101,7 @@ func (inst *CellForm) readPicks(pr *nanopass.ParseResult, scopes []*nanopass.Sel
 		return
 	}
 	src, sel := main.Tables[0], main.Node
-	if src.IsSubquery || src.IsFunction || src.IsCTE || src.Database != "" || src.Alias != "" ||
-		sel.WhereClause() != nil || sel.OrderByClause() != nil || sel.GroupByClause() != nil || sel.LimitClause() != nil {
+	if src.IsSubquery || src.IsFunction || src.IsCTE || src.Database != "" || src.Alias != "" || !onlyProjects(sel) {
 		return
 	}
 	list := projected(sel)
@@ -132,6 +131,23 @@ func (inst *CellForm) readPicks(pr *nanopass.ParseResult, scopes []*nanopass.Sel
 	if !inst.Simple {
 		inst.From = ""
 	}
+}
+
+// onlyProjects says sel is a list of items, over a table or none, and nothing
+// else: no DISTINCT, and no clause after FROM.
+func onlyProjects(sel *grammar1.SelectStmtContext) bool {
+	for _, ch := range sel.GetChildren() {
+		switch ch := ch.(type) {
+		case *grammar1.FromClauseContext:
+		case *grammar1.ProjectionClauseContext:
+			if ch.DISTINCT() != nil || ch.TopClause() != nil {
+				return false
+			}
+		case antlr.ParserRuleContext:
+			return false
+		}
+	}
+	return true
 }
 
 // projected are the items of a SELECT list.

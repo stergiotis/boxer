@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
@@ -126,32 +127,63 @@ func (inst *cellStack) renderConstants(key uint64, shown *constantsShown) {
 // setConstant writes one value into the query of key as the person's change,
 // and runs what it is a change to.
 func (inst *cellStack) setConstant(key uint64, name string, text string) (set bool) {
-	i := inst.indexOf(key)
-	if i < 0 || !inst.closeCell() {
+	if !inst.closeCell() {
 		return
+	}
+	query, err := inst.writeConstant(key, name, text)
+	switch {
+	case err != nil:
+		inst.say("Nothing was changed: " + errorBrief(err))
+		return false
+	case inst.runBusy():
+		inst.say(name + " is changed. A run is under way; run again when it is done.")
+	default:
+		inst.ask(query)
+	}
+	return true
+}
+
+// writeConstant writes one value into the query of key as the person's
+// change, and gives the query's name.
+func (inst *cellStack) writeConstant(key uint64, name string, text string) (query string, err error) {
+	i := inst.indexOf(key)
+	if i < 0 {
+		return "", eh.Errorf("the query is gone")
 	}
 	cell := &inst.nb.Cells[i]
 	row, ok := mdnotebook.ReadConstants(cell.Body)
 	if !ok {
-		return
+		return "", eh.Errorf("the query is no longer a row of values")
 	}
-	query := cell.Name
 	statement, err := row.With(name, text)
-	if err == nil {
-		var out []byte
-		out, err = mdnotebook.ReplaceCell(inst.nb, i, mdnotebook.CellSpec{Kind: mdnotebook.CellKindRecord, Name: query, Text: statement})
-		if err == nil {
-			_, err = inst.changeText(thePerson, string(out), "")
-		}
-	}
 	if err != nil {
-		inst.say("Nothing was changed: " + errorBrief(err))
-		return
+		return "", err
 	}
-	if inst.runBusy() {
-		inst.say(name + " is changed. A run is under way; run again when it is done.")
-		return true
+	out, err := mdnotebook.ReplaceCell(inst.nb, i, mdnotebook.CellSpec{Kind: mdnotebook.CellKindRecord, Name: cell.Name, Text: statement})
+	if err != nil {
+		return "", err
 	}
-	inst.ask(query)
-	return true
+	query = cell.Name
+	_, err = inst.changeText(thePerson, string(out), "")
+	return
+}
+
+// settleConstant writes the value of the field that has the keyboard, for a
+// command that is of the notebook as the person sees it. It runs nothing.
+func (inst *cellStack) settleConstant() (err error) {
+	for key, shown := range inst.constants {
+		f := shown.fields[shown.typing]
+		if f == nil || f.text == f.of {
+			continue
+		}
+		name := shown.typing
+		// Not written again when the field is left.
+		shown.typing = ""
+		if _, err = inst.writeConstant(key, name, f.text); err != nil {
+			f.text = f.of
+			return
+		}
+		f.of = f.text
+	}
+	return
 }
