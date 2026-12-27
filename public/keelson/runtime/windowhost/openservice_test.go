@@ -96,6 +96,8 @@ func TestOpenService_OpenWithConfigEndToEnd(t *testing.T) {
 	lifecycles := fx.facts.Lifecycles()
 	require.Len(t, lifecycles, 1)
 	assert.Equal(t, launches[0].TileKey, lifecycles[0].TileKey, "launch row joins its started row on TileKey")
+	assert.Equal(t, factsstore.OpenerApp, lifecycles[0].Opener)
+	assert.Equal(t, launches[0].CallerAppId, lifecycles[0].OpenerApp)
 }
 
 func TestOpenService_PlainOpenEndToEnd(t *testing.T) {

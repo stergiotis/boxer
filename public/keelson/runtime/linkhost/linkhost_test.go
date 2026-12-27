@@ -97,7 +97,7 @@ type fakeHost struct {
 	cancelled []string
 }
 
-func (inst *fakeHost) OpsOpen(appId app.AppIdT, kind string, cfg []byte) (key uint64, err error) {
+func (inst *fakeHost) OpsOpenFrom(surface app.AppIdT, appId app.AppIdT, kind string, cfg []byte) (key uint64, err error) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
 	inst.nextKey++

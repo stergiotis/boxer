@@ -563,7 +563,7 @@ func Boot(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			ModulePath:   runInst.ModulePath,
 			Ts:           runInst.StartedAt,
 		}
-		stampDriver(&row, take)
+		stampDriver(&row, take, sceneOf())
 		_, wErr := rt.Facts.WriteRuntimeStart(ctx, row)
 		if wErr != nil {
 			logger.Warn().Err(wErr).Msg("runtime-start audit write failed")
@@ -1225,6 +1225,10 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		host.SetOpsBracket(rt.CoverageTrail.Bracket)
 	}
 	rt.Host = host
+	if rec := rt.Trail; rec != nil && windowhost.UseEnv.Get() {
+		// What the person did with each window, as it leaves (ADR-0443).
+		host.SetUseAudit(func(u windowhost.WindowUse) { recordWindowUse(rec, u, logger) })
+	}
 	// The model service orders its queue by window state (ADR-0300 §SD6).
 	if rt.LLM != nil {
 		rt.LLM.SetWindows(llmWindowClass{host: host})
@@ -1683,6 +1687,14 @@ var sceneLinkKey = applink.Key{'s', 'c', 'e', 'n', 'e'}
 // served appliance is headless too.
 func sceneLaunched() (yes bool) {
 	return imzero2env.HeadlessListen.Get() != "" && strings.HasPrefix(topo.Self(), sceneComponentPrefix)
+}
+
+// sceneOf is the scene that launched this host, "" when none did.
+func sceneOf() (name string) {
+	if !sceneLaunched() {
+		return ""
+	}
+	return strings.TrimPrefix(topo.Self(), sceneComponentPrefix)
 }
 
 // bootIntrospect starts the introspection HTTP host when the service is on;
@@ -2604,6 +2616,31 @@ func recordPause(rec *trail.Recorder, ev windowhost.PauseEvent, log zerolog.Logg
 	rec.FlushSoon()
 }
 
+// recordWindowUse writes what the person did with a window on the trail, its
+// origin the window.
+func recordWindowUse(rec *trail.Recorder, u windowhost.WindowUse, log zerolog.Logger) {
+	if !keeps(rec) {
+		return
+	}
+	c := trail.Context{Origin: rec.OriginOf(u.AppId, uint64(u.Key))}
+	if err := rec.WindowUse(context.Background(), u.At.UTC(), c, windowUseRow(u)); err != nil {
+		log.Warn().Err(err).Str("app", string(u.AppId)).Msg("windowhost: write what the person did with a window")
+	}
+	rec.FlushSoon()
+}
+
+func windowUseRow(u windowhost.WindowUse) (row trail.WindowUse) {
+	row.ActiveMs = uint64(max(u.Active.Milliseconds(), 0))
+	if !u.LastInput.IsZero() {
+		row.LastInputMs = uint64(u.LastInput.UnixMilli())
+	}
+	for _, cu := range u.Commands {
+		row.Commands = append(row.Commands, cu.Name)
+		row.CommandCounts = append(row.CommandCounts, cu.Count)
+	}
+	return
+}
+
 // pauseRow is a pause's or a resume's audit event: the window and its app,
 // that the person did it and from where, and on a resume for how long.
 func pauseRow(ev windowhost.PauseEvent) (row trail.AuditEvent) {
@@ -2633,10 +2670,14 @@ func connectLading(ctx context.Context) (exec recordstore.ExecutorI, err error) 
 }
 
 // stampDriver writes the driver stamp of a window host's run row (ADR-0344
-// §SD5): the host, or the benchmark take the run was started for.
-func stampDriver(row *factsstore.RuntimeStartRow, take runinfo.BenchTake) {
+// §SD5): the host, the benchmark take the run was started for, or the scene
+// that launched it (ADR-0443 §SD2). A take a scene drives is the take's.
+func stampDriver(row *factsstore.RuntimeStartRow, take runinfo.BenchTake, scene string) {
 	if take.IsZero() {
 		row.Driver = factsstore.DriverHost
+		if scene != "" {
+			row.Driver, row.DriverJob = factsstore.DriverScene, scene
+		}
 		return
 	}
 	row.Driver, row.DriverJob, row.DriverAttempt, row.DriverJobKind = factsstore.DriverBench, take.Job, take.Attempt, take.Kind

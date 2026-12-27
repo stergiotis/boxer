@@ -82,6 +82,8 @@ type WindowKeyT uint64
 type window struct {
 	key      WindowKeyT
 	manifest app.Manifest
+	// use is what the person did with the window (ADR-0443).
+	use      useMeter
 	appInst  app.AppI
 	mountCtx *app.StaticMountContext
 	frameCtx *app.StaticFrameContext
@@ -418,6 +420,11 @@ type Inst struct {
 	opsListener func(key uint64, e opengine.LogEntry)
 	// pauseAudit hears every pause and resume (ADR-0354 §SD5).
 	pauseAudit func(PauseEvent)
+	// useAudit hears what the person did with each window as it leaves
+	// (ADR-0443); lastUse is where their latest input went, render
+	// goroutine only.
+	useAudit func(WindowUse)
+	lastUse  lastUse
 	// serviceClaims is where a window's needed services are claimed
 	// (ADR-0414 §SD3); nil on a host without a service host.
 	serviceClaims ServiceClaimsI
@@ -442,6 +449,8 @@ type Inst struct {
 	// (windowhost_input.go).
 	onInput   func(now time.Time)
 	lastInput inputSeen
+	// inputSeenOnce says lastInput holds a frame's input.
+	inputSeenOnce bool
 	// lastInputKey is the window that was active at the person's last input.
 	lastInputKey atomic.Uint64
 
@@ -665,6 +674,11 @@ const maxLaunchConfigBytes = 64 << 10
 // config in Mount either way, and reads MountContextI.LaunchReason to
 // tell the two tiers apart.
 func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key WindowKeyT, err error) {
+	return inst.openBy(inst.defaultOpener(), appId, kind, cfg)
+}
+
+// openBy is OpenWithConfig with who asks for the window.
+func (inst *Inst) openBy(by Opener, appId app.AppIdT, kind string, cfg []byte) (key WindowKeyT, err error) {
 	if len(cfg) == 0 {
 		// The wire cannot distinguish nil from empty; normalise so a
 		// plain open always delivers nil through LaunchConfig (§SD4).
@@ -874,6 +888,7 @@ func (inst *Inst) OpenWithConfig(appId app.AppIdT, kind string, cfg []byte) (key
 			AppId:   m.Id,
 			TileKey: uint64(key),
 			Phase:   factsstore.AppLifecyclePhaseStarted,
+			Opener:  by.By, OpenerApp: by.App,
 		})
 		if wErr != nil {
 			inst.logger.Warn().Err(wErr).
@@ -1049,6 +1064,7 @@ func (w *window) unload(logger zerolog.Logger) {
 // close now.
 func (inst *Inst) reapWindow(ctx context.Context, w *window, reason string, unmountMsg string) (cl closing) {
 	cl = closing{w: w, reason: reason}
+	inst.reportUse(w)
 	inst.frameTimes.forget(w.key)
 	inst.releaseServices(w)
 	inst.releaseStages(w.key)

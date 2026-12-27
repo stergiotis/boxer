@@ -3200,6 +3200,18 @@
       }
     },
     {
+      "name": "BOXER_WINDOW_USE",
+      "type": "bool",
+      "default": "true",
+      "description": "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0443); totals only, with no keys, positions or content; false records nothing about the person's use",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
+      }
+    },
+    {
       "name": "BOXER_WRITINGSTYLESCOPE_DOCS",
       "type": "string",
       "description": "two markdown documents for a new writingstylescope window to compare, as a JSON object {\"DocA\": ..., \"DocB\": ...}; the window neither restores nor persists the drafts; for scenes and demos",

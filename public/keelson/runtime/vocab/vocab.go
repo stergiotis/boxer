@@ -938,6 +938,20 @@ var (
 	MembEngineExpertsWeight     = NkRegistry.MustBegin("engineExpertsWeight", 629).End()
 	MembEngineExpertsRowsPhase  = NkRegistry.MustBegin("engineExpertsRowsPhase", 630).End()
 	MembEngineExpertsRows       = NkRegistry.MustBegin("engineExpertsRows", 631).End()
+
+	// What the person did with a window (ADR-0443, proposed): totals the
+	// window host writes as the window leaves. The commands and their
+	// counts are two lists in one order.
+	MembKindWindowUse          = NkRegistry.MustBegin("runtimeKindWindowUse", 636).End()
+	MembWindowUseActiveMs      = NkRegistry.MustBegin("windowUseActiveMs", 637).End()
+	MembWindowUseLastInputMs   = NkRegistry.MustBegin("windowUseLastInputMs", 638).End()
+	MembWindowUseCommands      = NkRegistry.MustBegin("windowUseCommands", 639).End()
+	MembWindowUseCommandCounts = NkRegistry.MustBegin("windowUseCommandCounts", 640).End()
+
+	// Who opened a window (ADR-0443, proposed), on its app-lifecycle
+	// "started" row: the kind of opener, and the app that asked for it.
+	MembLifecycleOpener    = NkRegistry.MustBegin("runtimeLifecycleOpener", 641).End()
+	MembLifecycleOpenerApp = NkRegistry.MustBegin("runtimeLifecycleOpenerApp", 642).End()
 )
 
 // AllMembs is the enumerated set of registered runtime memberships. Tests
@@ -1095,4 +1109,6 @@ var AllMembs = []registry.RegisteredNaturalKey{
 	MembEngineExpertsExperts, MembEngineExpertsK, MembEngineExpertsUseKind, MembEngineExpertsPhase,
 	MembEngineExpertsSite, MembEngineExpertsExpert, MembEngineExpertsSelections, MembEngineExpertsWeight,
 	MembEngineExpertsRowsPhase, MembEngineExpertsRows,
+	MembKindWindowUse, MembWindowUseActiveMs, MembWindowUseLastInputMs, MembWindowUseCommands, MembWindowUseCommandCounts,
+	MembLifecycleOpener, MembLifecycleOpenerApp,
 }

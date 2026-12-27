@@ -113,6 +113,9 @@ const (
 	// names the take, DriverAttempt its attempt and DriverJobKind the
 	// suite's version.
 	DriverBench = "bench"
+	// DriverScene is a window host a scene launched: its input is the
+	// scene's and not a person's. DriverJob names the scene.
+	DriverScene = "scene"
 )
 
 // HeartbeatRow records one runtime liveness tick. Maps to a
@@ -177,8 +180,33 @@ type AppLifecycleRow struct {
 	TileKey    uint64
 	Phase      AppLifecyclePhaseE
 	StopReason string
-	Ts         time.Time
+	// Opener is who opened the window, on "started" rows, and OpenerApp the
+	// app that asked for it, for [OpenerApp]. Empty on a service's row, which
+	// is no window's, and on rows from before it was recorded.
+	Opener    OpenerE
+	OpenerApp app.AppIdT
+	Ts        time.Time
 }
+
+// OpenerE is who opened a window (ADR-0443 §SD4).
+type OpenerE string
+
+const (
+	// OpenerPerson opened it themselves: from the launcher, a menu or a key.
+	OpenerPerson OpenerE = "person"
+	// OpenerAgent opened it for a task, under its grant.
+	OpenerAgent OpenerE = "agent"
+	// OpenerApp asked for it: a button or a link in another app's window.
+	OpenerApp OpenerE = "app"
+	// OpenerHost opened it before the first frame: what the desktop was
+	// started with.
+	OpenerHost OpenerE = "host"
+	// OpenerTest is any window of a run that drove itself, or opened under a
+	// test grant, as the reads report it; no row carries it.
+	OpenerTest OpenerE = "test"
+)
+
+var AllOpeners = []OpenerE{OpenerPerson, OpenerAgent, OpenerApp, OpenerHost, OpenerTest}
 
 // LaunchRow records one accepted `runtime.windowhost.open` request (ADR-0135
 // §SD6): which app asked which app to open, with which typed config.
@@ -487,6 +515,108 @@ type AppAuditRow struct {
 	LastAt        time.Time
 	MeanLatencyMs float64
 	MaxLatencyMs  uint32
+}
+
+// AppUseRow is one app's windows over the look-back and who used them
+// (ADR-0443, proposed): the person, by the use record a window leaves as it
+// closes, and agents, by the action record. A window both used counts for
+// both. Windows and calls of test runs — a scene's or a benchmark's — are in
+// TestWindows alone, and calls under a test grant are nowhere.
+type AppUseRow struct {
+	AppId app.AppIdT
+	// Windows opened outside test runs; Unrecorded are those of them without
+	// a use record: open still, ended with their process, or from before
+	// there was one. Whether a person used those is not known.
+	Windows     uint64
+	Unrecorded  uint64
+	TestWindows uint64
+	// PersonWindows took input from the person, PersonActive of it all told,
+	// PersonLast the latest; PersonCommands is how often they ran a command
+	// of the app's catalog.
+	PersonWindows  uint64
+	PersonActive   time.Duration
+	PersonCommands uint64
+	PersonLast     time.Time
+	// AgentWindows were called by an agent or opened by one, AgentOpened the
+	// latter; AgentCalls are the calls that came to an end, AgentUndone those
+	// of them that were not carried out, AgentTasks the tasks they were
+	// made under.
+	AgentWindows uint64
+	AgentOpened  uint64
+	AgentCalls   uint64
+	AgentUndone  uint64
+	AgentTasks   uint64
+	AgentLast    time.Time
+}
+
+// AppCommandRow is one operation of one app and how often it was used by the
+// person and by agents over the look-back, test runs left out (ADR-0443,
+// proposed). The person's side has commands only: a query is an agent's way
+// of reading what the person sees.
+type AppCommandRow struct {
+	AppId     app.AppIdT
+	Operation string
+	// Effect is the operation's effect as the agents' calls record it; empty
+	// when no agent called it.
+	Effect        string
+	PersonRuns    uint64
+	PersonWindows uint64
+	AgentCalls    uint64
+	AgentUndone   uint64
+	AgentTasks    uint64
+	AgentLast     time.Time
+}
+
+// WorkingsetCallerAppId is the caller a restored open's launch row names: the
+// host itself, which is no app (ADR-0148 §SD6).
+const WorkingsetCallerAppId app.AppIdT = "runtime.workingset"
+
+// AppLaunchRow counts the windows of one app opened on one day by one kind of
+// opener (ADR-0443 §SD4).
+type AppLaunchRow struct {
+	AppId app.AppIdT
+	// Day is the start of the day in UTC.
+	Day time.Time
+	// Opener is empty when it is not known: the row is from before it was
+	// recorded and no agent's call or app's request names the window.
+	Opener    OpenerE
+	OpenerApp app.AppIdT
+	Launches  uint64
+	LastAt    time.Time
+}
+
+// AppPairRow counts the sessions in which one kind of operator used two apps
+// (ADR-0443 §SD5). The person's session is a run of the host, from start to
+// exit; an agent's is a conversation, or a task that belongs to none. Test
+// runs are left out.
+type AppPairRow struct {
+	// Operator is [OpenerPerson] or [OpenerAgent].
+	Operator OpenerE
+	AppId    app.AppIdT
+	// WithAppId sorts at or after AppId, so a pair is one row; the row where
+	// they are equal counts the sessions that used the app at all.
+	WithAppId app.AppIdT
+	Sessions  uint64
+	LastAt    time.Time
+}
+
+// OperationOpenWindow is the operation an agent's opening of a window is
+// recorded under in the action record.
+const OperationOpenWindow = "open_window"
+
+// AppUseReaderI is the optional capability behind the app center's account of
+// who uses an app (ADR-0443, proposed); consumers type-assert, as they do for
+// [AppTrailReaderI], and read absence as nothing recorded.
+type AppUseReaderI interface {
+	// AppUse returns one row per app with a window or an agent's call.
+	AppUse(ctx context.Context, filter AppTrailFilter) (rows []AppUseRow, err error)
+	// AppCommands returns one row per app and operation, most used first.
+	AppCommands(ctx context.Context, filter AppTrailFilter) (rows []AppCommandRow, err error)
+	// AppLaunches returns one row per app, day and opener, newest day first.
+	AppLaunches(ctx context.Context, filter AppTrailFilter) (rows []AppLaunchRow, err error)
+	// AppPairs returns the apps used in one session, the rows of single apps
+	// first and then the pairs most often used together.
+	AppPairs(ctx context.Context, filter AppTrailFilter) (rows []AppPairRow, err error)
 }
 
 // AppTrailReaderI is the optional capability behind the app center's

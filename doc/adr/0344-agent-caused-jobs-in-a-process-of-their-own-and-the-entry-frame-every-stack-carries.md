@@ -525,6 +525,13 @@ its stamp is lost to scoring, and one with a wrong stamp passes for another.
 No vocabulary, schema or view changes: `dm_trail_runs` reads the four
 columns as it does for a job child.
 
+## Update (2026-12-27) — a window host a scene launched stamps `scene`
+
+§SD5 named `scene` and left it to its own ADR, which is
+[ADR-0443](./0443-who-uses-an-app.md) §SD2: driver `scene`, the scene's name as
+the job. A benchmark take that a scene drives keeps the stamp of the take.
+`driver = 'host'` no longer counts scenes; rows written before this do.
+
 ## Status
 
 Accepted 2026-10-29. M0 to M3 built alongside the proposal.

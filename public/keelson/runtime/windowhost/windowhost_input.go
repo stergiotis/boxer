@@ -26,7 +26,10 @@ func (inst *Inst) SetInputListener(f func(now time.Time)) { inst.onInput = f }
 
 // noteInput tells the listener when this frame shows input.
 func (inst *Inst) noteInput(sm *c.StateManager, now time.Time) {
-	if inst.onInput == nil || sm == nil {
+	inst.mu.Lock()
+	metered := inst.useAudit != nil
+	inst.mu.Unlock()
+	if (inst.onInput == nil && !metered) || sm == nil {
 		return
 	}
 	cur := inputSeen{pointer: sm.GetPointer(), modifiers: sm.GetModifiers(), active: inst.activeKey}
@@ -42,10 +45,19 @@ func (inst *Inst) noteInput(sm *c.StateManager, now time.Time) {
 	if moved || scroll.X != 0 || scroll.Y != 0 || cmdEnter {
 		inst.lastInputKey.Store(uint64(cur.active))
 	}
-	inst.lastInput = cur
+	// The first frame compares against nothing, so what it shows is where
+	// the pointer rests and not an input.
+	first := !inst.inputSeenOnce
+	byPointer := cur.pointer != inst.lastInput.pointer || scroll.X != 0 || scroll.Y != 0
+	inst.lastInput, inst.inputSeenOnce = cur, true
 	if moved || scroll.X != 0 || scroll.Y != 0 || (zoom.Zoom != 0 && zoom.Zoom != 1) ||
 		sm.GetF1KeyPressed() || sm.GetF2KeyPressed() || sm.GetF8KeyPressed() || cmdEnter {
-		inst.onInput(now)
+		if inst.onInput != nil {
+			inst.onInput(now)
+		}
+		if metered && !first {
+			inst.noteUse(inst.usedWindow(sm, cur.pointer, byPointer), now)
+		}
 	}
 }
 

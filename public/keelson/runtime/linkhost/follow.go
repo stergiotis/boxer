@@ -143,7 +143,7 @@ func (inst *Service) followAuthorless(ctx context.Context, r resolved, surface a
 		}
 	} else if fresh {
 		var err error
-		if key, err = inst.cfg.Host.OpsOpen(r.appId, r.rec.Kind, r.rec.Config); err != nil {
+		if key, err = inst.cfg.Host.OpsOpenFrom(surface, r.appId, r.rec.Kind, r.rec.Config); err != nil {
 			rep.Decision, rep.Reason = applink.DecisionRefused, joinReason(why, "the host did not open the window: "+err.Error())
 			return
 		}

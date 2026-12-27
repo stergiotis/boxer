@@ -454,3 +454,4 @@ withdrawn, deferred — is described in the
 | [0440](./0440-recordtable-activation-selection-footer-and-inline-cells.md) | recordtable activation, multi-row selection, sticky footer, and inline cell faces | proposed | 2026-12-26 |  |
 | [0441](./0441-notebook-drafts.md) | A closed notebook window leaves its unsaved notebooks as drafts | proposed | 2026-12-27 |  |
 | [0442](./0442-notebook-values-to-set.md) | A notebook's parameters are a query of constants, drawn as fields | proposed | 2026-12-27 |  |
+| [0443](./0443-who-uses-an-app.md) | Who uses an app — the person's use beside the agents', who opens it, and what it is used with | proposed | 2026-12-27 |  |

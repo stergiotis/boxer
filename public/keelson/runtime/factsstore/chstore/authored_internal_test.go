@@ -30,6 +30,10 @@ func authoredReadsAt(since time.Time, run string) (reads map[string]string) {
 		"app runs":     composeAppRunsSql(table, trail, b),
 		"app log tail": composeAppLogTailSql(table, trail, 3, b),
 		"app audit":    composeAppAuditSql(table, trail, b),
+		"app use":      composeAppUseSql(table, trail, b),
+		"app commands": composeAppCommandsSql(table, trail, b),
+		"app launches": composeAppLaunchesSql(table, trail, b),
+		"app pairs":    composeAppPairsSql(table, trail, b),
 		"log rows": composeLogRowsSql(table, factsstore.LogRowsFilter{
 			Since: since, Until: since.Add(time.Hour), Levels: []string{"error"}, AppContains: "a",
 			MessageContains: "m", AppMatches: []string{"(?i)a"}, MessageMatches: []string{"(?i)m", "(?i)" + run}, RunId: run, InstanceKey: 7, Limit: 10,

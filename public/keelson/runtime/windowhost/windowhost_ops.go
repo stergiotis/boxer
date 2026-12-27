@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opengine"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/keelson/runtime/capture"
+	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/inprocbus"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -53,10 +54,13 @@ func (w *window) startOps(logger zerolog.Logger, listener func(key uint64, e ope
 		return
 	}
 	eng := opengine.New(app.ContextOf(w.mountCtx), w.manifest.Operations, h)
-	if listener != nil {
-		key := uint64(w.key)
-		eng.SetListener(func(e opengine.LogEntry) { listener(key, e) })
-	}
+	key := uint64(w.key)
+	eng.SetListener(func(e opengine.LogEntry) {
+		w.noteCommand(e, time.Now())
+		if listener != nil {
+			listener(key, e)
+		}
+	})
 	if bracket != nil {
 		if b := bracket(w.manifest.Id, uint64(w.key)); b != nil {
 			eng.SetApplyBracket(b)
@@ -286,7 +290,7 @@ func (inst *Inst) OpsLogSince(key uint64, seq uint64) (entries []opengine.LogEnt
 // OpsOpen opens a window for a task's launch (ADR-0269 §SD3), with an
 // optional launch config (ADR-0135).
 func (inst *Inst) OpsOpen(appId app.AppIdT, kind string, cfg []byte) (key uint64, err error) {
-	k, err := inst.OpenWithConfig(appId, kind, cfg)
+	k, err := inst.openBy(Opener{By: factsstore.OpenerAgent}, appId, kind, cfg)
 	key = uint64(k)
 	return
 }

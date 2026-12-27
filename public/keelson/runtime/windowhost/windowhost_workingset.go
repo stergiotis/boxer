@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/codec/kindcheck"
+	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
 	"github.com/stergiotis/boxer/public/observability/ph"
 )
@@ -26,7 +27,7 @@ const WorkingsetDefaultName = "default"
 // answers "which app asked for this window". Nothing registers under it —
 // the restore has no requesting app; the host is acting on the user's
 // plain open. Mirrors OpenServiceAppId's shape.
-const WorkingsetCallerAppId app.AppIdT = "runtime.workingset"
+const WorkingsetCallerAppId = factsstore.WorkingsetCallerAppId
 
 // restoreWorkingset resolves the stored record a plain open of a
 // participating app should carry (ADR-0148 §SD5). Returns nil for every

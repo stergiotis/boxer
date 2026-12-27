@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
+	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
@@ -331,7 +332,7 @@ func launchReplyOf(prev *callRec) (rep wireLaunchReply) {
 
 // launchOperation is the operation name a launch's action row carries: the
 // coordinator's tool, since a launch is the dispatcher's own and no app's.
-const launchOperation = "open_window"
+const launchOperation = factsstore.OperationOpenWindow
 
 // launchSettle bounds how long launch waits for a new window to load.
 const launchSettle = 3 * time.Second

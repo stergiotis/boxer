@@ -893,6 +893,12 @@ func (inst *Store) WriteAppLifecycle(ctx context.Context, row factsstore.AppLife
 	stampApp(sym, row.AppId)
 	inst.stampRun(sym, row.RunId)
 	sym.BeginAttribute(phase).AddMembershipLowCardRef(vocab.MembLifecyclePhase.GetId().Value()).EndAttribute()
+	if row.Opener != "" {
+		sym.BeginAttribute(string(row.Opener)).AddMembershipLowCardRef(vocab.MembLifecycleOpener.GetId().Value()).EndAttribute()
+	}
+	if row.OpenerApp != "" {
+		sym.BeginAttribute(string(row.OpenerApp)).AddMembershipLowCardRef(vocab.MembLifecycleOpenerApp.GetId().Value()).EndAttribute()
+	}
 	sym.EndSection()
 
 	if row.StopReason != "" {

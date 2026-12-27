@@ -549,6 +549,15 @@ func (inst *Recorder) LadingPublish(ctx context.Context, at time.Time, c Context
 	})
 }
 
+// WindowUse buffers what the person did with one window (ADR-0443, proposed).
+func (inst *Recorder) WindowUse(ctx context.Context, at time.Time, c Context, row WindowUse) (err error) {
+	key := "windowuse|" + inst.unique(at)
+	return inst.write(ctx, key, at, c, func(b *TrailEntityBuilder, id uint64) {
+		row.Id, row.Kind = id, "windowUse"
+		b.AddWindowUse(row)
+	})
+}
+
 // HttpFetch buffers one egress fetch's row.
 func (inst *Recorder) HttpFetch(ctx context.Context, at time.Time, c Context, row HttpFetch) (err error) {
 	key := "fetch|" + inst.unique(at)
