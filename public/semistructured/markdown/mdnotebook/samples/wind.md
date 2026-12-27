@@ -13,30 +13,31 @@ records:
 
 # Forty-eight hours of global wind
 
-This report reads the NOAA Global Forecast System (GFS) 10 m wind forecast
-for the run of 2026-10-07 00 UTC: [17](val:totals.steps) steps three hours
-apart on a 1° global grid, [1107720](val:totals.rows) wind vectors in all (the same
-forecast drawn as particles in *Wind forecast in play*).
+This report summarises the NOAA Global Forecast System (GFS) 10 m wind forecast
+for the 2026-10-07 00 UTC run: [17](val:totals.steps) steps three hours apart
+on a 1° global grid, totalling [1107720](val:totals.rows) wind vectors (the
+same forecast animated in *Wind forecast in play*).
 
 Over those two days, the strongest wind on Earth reaches
 [40.1 m/s](val:totals.peak_ms "gloss/velocity;unit=mps")
 ([78.0 kn](val:totals.peak_ms "gloss/velocity;unit=mps;show=kn")) in the Western
-Pacific tropics, while a system in the Gulf of Mexico climbs from
+Pacific tropics. Over the same period, a system in the Gulf of Mexico
+intensifies from
 [13.9 m/s](val:totals.gulf_start_ms "gloss/velocity;unit=mps") to
 [34.9 m/s](val:totals.gulf_peak_ms "gloss/velocity;unit=mps")
-([67.9 kn](val:totals.gulf_peak_ms "gloss/velocity;unit=mps;show=kn")) and an autumn
-cyclone races northeast from Japan across the International Date Line into
-the Bering Sea.
+([67.9 kn](val:totals.gulf_peak_ms "gloss/velocity;unit=mps;show=kn")), while an
+autumn cyclone tracks northeast from Japan across the International Date Line
+into the Bering Sea.
 
 ## Two days, five basins
 
 At hour zero, the North Pacific cyclone off Japan is the strongest storm on
-the map at [35.1 m/s](val:totals.npac_start_ms "gloss/velocity;unit=mps") and slowly
-weakens as it tracks poleward. In the second half of the forecast, two
-compact tropical systems — one east of the Marianas and one in the Gulf of
-Mexico — overtake it and cross hurricane force (32.7 m/s). Meanwhile, the
-North Atlantic peaks at [26.0 m/s](val:totals.natl_peak_ms "gloss/velocity;unit=mps")
-off southern Greenland (Cape Farewell), and the Southern Ocean stays windy
+the map at [35.1 m/s](val:totals.npac_start_ms "gloss/velocity;unit=mps") and
+slowly weakens as it moves poleward. In the second half of the forecast, two
+compact tropical systems (one east of the Marianas and one in the Gulf of
+Mexico) overtake it and pass hurricane force (32.7 m/s). The North Atlantic
+peaks at [26.0 m/s](val:totals.natl_peak_ms "gloss/velocity;unit=mps") off
+southern Greenland (Cape Farewell), and the Southern Ocean stays windy
 throughout.
 
 ```sql chart
@@ -47,9 +48,9 @@ SELECT t AS x, basin AS series, peak_ms FROM chart_steps
 
 ## Where the peaks are
 
-Each mark below is either a basin's 48-hour peak position or a 12-hour
-waypoint of the North Pacific cyclone as it moves from east of Japan across
-the Date Line into the Bering Sea. Hover a mark to read its coordinates.
+Each mark shows either a basin's 48-hour peak position or a 12-hour waypoint of
+the North Pacific cyclone as it moves from east of Japan across the Date Line
+into the Bering Sea.
 
 ```sql points
 WITH cell_opts AS (SELECT 'Regional wind peaks and 12-hour waypoints of the North Pacific cyclone.' AS caption, 380 AS height)
@@ -58,19 +59,20 @@ SELECT lat, lon, label FROM storm_places
 
 ## Broad belts versus compact storms
 
-Peak speed and typical wind tell opposite stories. The Southern Ocean carries
-the highest median ([10.3 m/s](val:totals.so_median_ms "gloss/velocity;unit=mps"))
-and accounts for [62.4%](val:totals.so_gale_share "gloss/percent;unit=share") of
-all gale-force grid-hours across these six basins, yet peaks at
-[26.4 m/s](val:totals.so_peak_ms "gloss/velocity;unit=mps"). The Gulf of Mexico and
-Western Pacific tropics have calm medians
+Peak speed and typical wind diverge sharply across basins. The Southern Ocean
+has the highest median
+([10.3 m/s](val:totals.so_median_ms "gloss/velocity;unit=mps")) and accounts for
+[62.4%](val:totals.so_gale_share "gloss/percent;unit=share") of all gale-force
+grid-hours across these six basins, but peaks at
+[26.4 m/s](val:totals.so_peak_ms "gloss/velocity;unit=mps"). The Gulf of Mexico
+and Western Pacific tropics have calm medians
 ([4.2 m/s](val:totals.gulf_median_ms "gloss/velocity;unit=mps") and
-[6.3 m/s](val:totals.wpac_median_ms "gloss/velocity;unit=mps")), yet hold the two
-fiercest peaks on Earth inside compact tropical cores.
+[6.3 m/s](val:totals.wpac_median_ms "gloss/velocity;unit=mps")), with the two
+highest peaks concentrated in compact tropical cores.
 
 ```sql chart
 WITH chart_opts AS (SELECT 'scatter' AS mark, '95th-percentile wind (m/s)' AS x_title, 'peak wind (m/s)' AS y_title, 'none' AS legend, 0 AS y_min),
-     cell_opts AS (SELECT 'Typical strong winds (p95) against the 48-hour peak in each basin; hover a point for details.' AS caption, 280 AS height)
+     cell_opts AS (SELECT '95th-percentile wind speed against the 48-hour peak in each basin.' AS caption, 280 AS height)
 SELECT p95_ms AS x, peak_ms AS peak, basin AS label, tip FROM basins
 ```
 
@@ -88,15 +90,14 @@ FROM basins
 
 ## Latitude bands
 
-Across the whole globe, wind is asymmetric between hemispheres. Between
-30°S and 60°S, median 10 m wind is
-[9.6 m/s](val:totals.south_mid_p50 "gloss/velocity;unit=mps") — more than double
+Global wind speeds differ sharply between hemispheres. Between 30°S and 60°S,
+median 10 m wind is
+[9.6 m/s](val:totals.south_mid_p50 "gloss/velocity;unit=mps"), more than double
 the Northern mid-latitudes
-([4.7 m/s](val:totals.north_mid_p50 "gloss/velocity;unit=mps")) — because the
-Southern Ocean circles the Earth with almost no continental friction. The
-tropics (30°S to 30°N) are calmest at the 95th percentile
-([9.7 m/s](val:totals.tropics_p95 "gloss/velocity;unit=mps")) outside isolated
-cyclones.
+([4.7 m/s](val:totals.north_mid_p50 "gloss/velocity;unit=mps")), because the
+Southern Ocean circles the Earth with almost no continental friction. Outside
+isolated cyclones, the tropics (30°S to 30°N) are calmest at the 95th
+percentile ([9.7 m/s](val:totals.tropics_p95 "gloss/velocity;unit=mps")).
 
 ```sql dist
 WITH cell_opts AS (SELECT '10 m wind speed quantiles (p05, p25, p50, p75, p95) by latitude band, in m/s.' AS caption, 300 AS height)
@@ -105,9 +106,10 @@ SELECT series, n, ps, qs, estimator FROM latitude_bands
 
 ## Storm-force windows
 
-Beaufort 10 storm force begins at 24.5 m/s and Beaufort 12 hurricane force
-at 32.7 m/s. The bars below mark the 3-hour forecast windows in which each
-basin crosses those thresholds.
+Beaufort 10 storm force begins at 24.5 m/s and Beaufort 12 hurricane force at
+32.7 m/s. The timeline marks every 3-hour window at hurricane force alongside
+the intermittent storm-force spells in the Gulf, North Atlantic, and Eastern
+Pacific.
 
 ```sql marks
 WITH cell_opts AS (SELECT 'Forecast windows at storm force (≥ 24.5 m/s) and hurricane force (≥ 32.7 m/s).' AS caption)
@@ -119,9 +121,9 @@ SELECT begins AS _tl_time, ends AS _tl_time_end, label AS _tl_label FROM storm_w
 `boxer grib vectorfield` decodes the committed NOAA GFS file
 (`gfs-10m-wind-2026100700.grib2`, US Government public domain) into a
 ClickHouse table `gfs_wind (t, lat, lon, u, v)`. The queries below ran once
-against all 1,107,720 rows; only their small aggregated results are stored
-beside this text, so the notebook opens offline in a desktop window or
-browser tab and every figure above links back to the statement that made it.
+against all 1,107,720 rows. Only their aggregated results are bundled with this
+document, so it opens offline in a desktop window or browser tab and every
+figure above links back to the statement that produced it.
 
 ```sql
 SELECT t, basin,
