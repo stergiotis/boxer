@@ -244,17 +244,9 @@ func loadNotebook(nb *mdnotebook.Notebook, files fs.FS, tables *mdnotebook.Table
 	ld := mdnotebook.Load(nb, files)
 	defer ld.Release()
 	out = &loadedNotebook{text: string(nb.Src), held: make(map[string]heldResult, len(ld.Records))}
-	definedRecords := make(map[string]bool)
-	for i := range nb.Cells {
-		if nb.Cells[i].Kind == mdnotebook.CellKindRecord && nb.Cells[i].Name != "" {
-			definedRecords[nb.Cells[i].Name] = true
-		}
-	}
 	for _, p := range mdnotebook.Problems(nb, ld) {
-		if p.Record != "" && definedRecords[p.Record] {
-			if _, held := ld.Records[p.Record]; !held {
-				continue // not run, which its cell says
-			}
+		if p.NotRun(nb, ld) {
+			continue // its cell says so
 		}
 		text := p.Text
 		if p.Cell >= 0 && p.Cell < len(nb.Cells) {

@@ -236,31 +236,8 @@ func (inst *Reads) Basis(name string) (b Basis) {
 	return b
 }
 
-// Outdated says whether a result of record name that rests on b is not what
-// nb would compute, and which record makes it so: name itself, or one it
-// reads. It hashes the records' statements and parses none, in time linear
-// in their text.
-func (inst Basis) Outdated(name string, statements map[string]string) (edited string, outdated bool) {
-	if inst.Of == "" || statements[name] != inst.Of {
-		return name, true
-	}
-	for _, over := range sortedKeys(inst.Over) {
-		if statements[over] != inst.Over[over] {
-			return over, true
-		}
-	}
-	for _, t := range inst.tables {
-		if _, is := statements[t]; is && t != name && !slices.Contains(inst.after, t) {
-			return t, true
-		}
-	}
-	return "", false
-}
-
 // Statements is an ordered snapshot of a notebook's records' statement hashes,
-// for [Basis.OutdatedIn]: unlike [StatementHashes], it also detects record
-// reordering and records shadowing server tables only when they precede the
-// reader.
+// what [Basis.OutdatedIn] compares with.
 type Statements struct {
 	Hashes map[string]string
 	pos    map[string]int
@@ -280,9 +257,11 @@ func StatementsOf(nb *Notebook) (st Statements) {
 	return st
 }
 
-// OutdatedIn is [Basis.Outdated] over an ordered [Statements] snapshot: it
-// detects moving a read record past its reader and only flags a shadowing
-// record when it appears before name.
+// OutdatedIn says whether a result of record name that rests on b is not what
+// the notebook st is of would compute, and which record makes it so: name
+// itself, one it reads whose statement changed or that no longer stands
+// before it, or one that now takes the name of a table it reads. No statement
+// is parsed.
 func (inst Basis) OutdatedIn(name string, st Statements) (edited string, outdated bool) {
 	posOfName, ok := st.pos[name]
 	if !ok || inst.Of == "" || st.Hashes[name] != inst.Of {
@@ -300,12 +279,6 @@ func (inst Basis) OutdatedIn(name string, st Statements) (edited string, outdate
 		}
 	}
 	return "", false
-}
-
-// StatementHashes are the hashes of the notebook's records' statements by
-// record name, what [Basis.Outdated] compares with.
-func StatementHashes(nb *Notebook) (hashes map[string]string) {
-	return StatementsOf(nb).Hashes
 }
 
 func sortedKeys(m map[string]string) (keys []string) {

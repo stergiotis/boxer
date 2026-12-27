@@ -433,9 +433,6 @@ func (inst *App) notExported(reason string, cause error) {
 // renderPage draws the Page tab's body.
 func (inst *App) renderPage(ctx app.FrameContextI) { inst.page.render(ctx, inst.pageHost()) }
 
-// takePage starts taking the pictures of the page on screen.
-func (inst *App) takePage() { inst.page.take() }
-
 // landPage takes a stage the host finished and writes the page.
 func (inst *App) landPage(ctx app.FrameContextI) {
 	if inst.page.busy() {

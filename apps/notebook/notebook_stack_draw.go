@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stergiotis/boxer/apps/notebook/nbdraft"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -434,15 +433,15 @@ func (inst *cellStack) renderResult(i int) {
 func (inst *cellStack) renderChart(i int, key uint64, cell *mdnotebook.Cell) {
 	switch {
 	case key == inst.open:
-		small(cell.Renderer)
+		small(rendererNoun(cell.Renderer))
 		inst.renderForm(cell.Renderer)
 		inst.renderEditor(false)
 	case key == inst.selected:
-		c.LabelAtoms(c.Atoms().BeginRichText(cell.Renderer + " · ").Small().Weak().End().
+		c.LabelAtoms(c.Atoms().BeginRichText(rendererNoun(cell.Renderer) + " · ").Small().Weak().End().
 			BeginRichText(statementLine(cell.Body)).Monospace().Small().Weak().End().Keep()).Truncate().Selectable(false).Send()
 	}
 	if _, waits := inst.view.Refusal(i); waits {
-		c.LabelAtoms(c.Atoms().BeginRichText("The " + cell.Renderer + " shows here once " + strings.Join(inst.view.Reads(i), ", ") + " has run.").Weak().End().Keep()).Wrap().Send()
+		c.LabelAtoms(c.Atoms().BeginRichText("The " + rendererNoun(cell.Renderer) + " shows here once " + strings.Join(inst.view.Reads(i), ", ") + " has run.").Weak().End().Keep()).Wrap().Send()
 		return
 	}
 	inst.renderResult(i)
@@ -485,7 +484,7 @@ func (inst *cellStack) renderAdded() {
 				inst.renderEditor(true)
 				inst.renderRunButton(addedKey)
 			default:
-				small(inst.adding.renderer)
+				small(rendererNoun(inst.adding.renderer))
 				inst.renderForm(inst.adding.renderer)
 				inst.renderEditor(false)
 			}
@@ -564,7 +563,7 @@ func (inst *cellStack) renderMargin(i int, key uint64) {
 		inst.renderRunButton(key)
 	}
 	if cell.Kind == mdnotebook.CellKindPresentation && key != inst.open {
-		if inst.ghost("edit", icons.PhPencilSimple+" Edit", "Change the statement of this "+cell.Renderer+" (Enter)") {
+		if inst.ghost("edit", icons.PhPencilSimple+" Edit", "Change the statement of this "+rendererNoun(cell.Renderer)+" (Enter)") {
 			inst.want = wantedGesture{kind: gestureOpen, key: key}
 		}
 	}
@@ -622,8 +621,16 @@ func (inst *cellStack) addItems(next uint64) (chosen bool) {
 	item("query", icons.PhDatabase+" Query", mdnotebook.CellKindRecord, "")
 	item("values", icons.PhSliders+" Values to set", mdnotebook.CellKindRecord, addedConstants)
 	c.Separator().Send()
-	for _, r := range nbdraft.KnownRenderers() {
-		item("as-"+r, icons.PhChartLine+" Shown as "+r, mdnotebook.CellKindPresentation, r)
+	usual, others := offeredRenderers()
+	for _, s := range usual {
+		item("as-"+s.renderer, icons.PhChartLine+" "+s.label, mdnotebook.CellKindPresentation, s.renderer)
+	}
+	if len(others) > 0 {
+		for range c.MenuButton(c.Atoms().Text(icons.PhChartLine + " Other views").Keep()).KeepIter() {
+			for _, s := range others {
+				item("as-"+s.renderer, s.label, mdnotebook.CellKindPresentation, s.renderer)
+			}
+		}
 	}
 	return
 }

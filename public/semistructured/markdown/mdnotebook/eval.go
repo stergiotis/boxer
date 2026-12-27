@@ -81,7 +81,9 @@ func (inst *Result) Release() {
 		inst.Main = nil
 	}
 	for i := range inst.Members {
-		inst.Members[i].Record.Release()
+		if inst.Members[i].Record != nil {
+			inst.Members[i].Record.Release()
+		}
 	}
 	inst.Members = nil
 }

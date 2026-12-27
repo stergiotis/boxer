@@ -377,14 +377,8 @@ func PrepareFrom(nb *mdnotebook.Notebook, src Source) (p *Prepared) {
 	}
 	p.nb = nb
 	p.loaded.Glosses = cat
-	definedRecords := make(map[string]bool)
-	for i := range nb.Cells {
-		if nb.Cells[i].Kind == mdnotebook.CellKindRecord && nb.Cells[i].Name != "" {
-			definedRecords[nb.Cells[i].Name] = true
-		}
-	}
 	for _, prob := range mdnotebook.Problems(nb, p.loaded) {
-		if (p.unrun || p.partial) && prob.Record != "" && definedRecords[prob.Record] {
+		if (p.unrun || p.partial) && prob.NotRun(nb, p.loaded) {
 			// A defined record cell nothing is stored/bound for yet.
 			continue
 		}
@@ -866,7 +860,7 @@ func (inst *View) Set(p *Prepared) {
 			}
 		case mdnotebook.CellKindRecord:
 			cv.foldKey = unique("record:" + cell.Name)
-			cv.title = "record " + cell.Id
+			cv.title = "query " + cell.Id
 			cv.unrun = inst.unrun
 			if rec, found := inst.loaded.Records[cell.Name]; found {
 				cv.title += " — " + shape(rec)
@@ -883,9 +877,9 @@ func (inst *View) Set(p *Prepared) {
 			}
 			if edited, stale := inst.loaded.StaleSource(cell.Name); stale {
 				if edited == cell.Name {
-					cv.stale = "edited since collection; what is stored was computed from an earlier statement"
+					cv.stale = "edited since its result was stored; what is stored was computed from an earlier statement"
 				} else {
-					cv.stale = "reads " + edited + ", which was edited since collection; what is stored was computed from its earlier statement"
+					cv.stale = "reads " + edited + ", which was edited since its result was stored; what is stored was computed from its earlier statement"
 				}
 			}
 		case mdnotebook.CellKindPresentation:
@@ -904,9 +898,9 @@ func (inst *View) Set(p *Prepared) {
 					if !stale {
 						continue
 					}
-					cv.staleRead = "reads " + name + ", which was edited since collection"
+					cv.staleRead = "reads " + name + ", which was edited since the results were stored"
 					if edited != name {
-						cv.staleRead = "reads " + name + ", computed from " + edited + ", which was edited since collection"
+						cv.staleRead = "reads " + name + ", computed from " + edited + ", which was edited since the results were stored"
 					}
 					break
 				}
@@ -1091,7 +1085,7 @@ func overviewOf(a mdnotebook.Asset) (overview *peaks.Overview, duration time.Dur
 
 // errNotRun is the refusal of a presentation cell whose notebook's records
 // were not computed ([Source.Unrun]).
-var errNotRun = errors.New("the records were not run, so the cell has nothing to draw yet")
+var errNotRun = errors.New("the queries were not run, so the cell has nothing to draw yet")
 
 // waitsError is the refusal of a cell that reads a record without a result
 // ([Source.Partial]).
@@ -1113,7 +1107,7 @@ const kindNotRun = "not run"
 // refusalText is what a cell shows in place of a result it has not got.
 func refusalText(err error) (kind string, text string) {
 	if errors.Is(err, errNotRun) {
-		return kindNotRun, "The records were not run, so the cell has nothing to draw yet."
+		return kindNotRun, "The queries were not run, so the cell has nothing to draw yet."
 	}
 	var w *waitsError
 	if errors.As(err, &w) {

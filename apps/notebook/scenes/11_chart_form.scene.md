@@ -19,7 +19,7 @@ picture, is written into the cell's statement.
 ```jsonl trace
 {"do":"wait","value":"stored","role":"label","settleMs":600}
 {"do":"click","contains":"Add a cell","role":"button","settleMs":400}
-{"do":"click","contains":"Shown as chart","role":"button","settleMs":900}
+{"do":"click","contains":"Chart","role":"button","settleMs":900}
 {"do":"wait","valueContains":"SELECT hours, mean_ms FROM totals","role":"multiline_text_input","comment":"it starts from the columns the query above has"}
 {"do":"capture","text":"notebook-chart-form-start","settleMs":300,"sidecars":["tree"]}
 {"do":"click","value":"totals","role":"combo_box","settleMs":500}

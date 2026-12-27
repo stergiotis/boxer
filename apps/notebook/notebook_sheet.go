@@ -31,10 +31,8 @@ type sheet struct {
 	// keys are the cells' identities, one per cell of nb; 0 is no cell.
 	keys    []uint64
 	lastKey uint64
-	// hashes are nb's statements by record, and stmts their order, to tell an
-	// outdated result by.
-	hashes map[string]string
-	stmts  mdnotebook.Statements
+	// stmts are nb's statements in order, to tell an outdated result by.
+	stmts mdnotebook.Statements
 
 	// open is the cell the person is editing, 0 for none: no other writer
 	// changes it.
@@ -133,7 +131,6 @@ func (inst *sheet) load(name string, text string, history string) (err error) {
 	}
 	inst.nb = nb
 	inst.keys = carryKeys(nil, nil, nb, &inst.lastKey)
-	inst.hashes = mdnotebook.StatementHashes(nb)
 	inst.stmts = mdnotebook.StatementsOf(nb)
 	return nil
 }
@@ -347,9 +344,9 @@ func cellTitle(nb *mdnotebook.Notebook, i int) string {
 		return "the query " + cell.Name
 	case mdnotebook.CellKindPresentation:
 		if cell.Section != "" {
-			return "the " + cell.Renderer + " under “" + cell.Section + "”"
+			return "the " + rendererNoun(cell.Renderer) + " under “" + cell.Section + "”"
 		}
-		return "the " + cell.Renderer
+		return "the " + rendererNoun(cell.Renderer)
 	case mdnotebook.CellKindMedia:
 		return "the recording " + cell.Path
 	}
@@ -412,7 +409,7 @@ func (inst *sheet) adopt(w writer, nb *mdnotebook.Notebook, keys []uint64, note 
 	if _, _, err = inst.draft.CommitCells(string(nb.Src), source, w.by, note, names); err != nil {
 		return
 	}
-	inst.nb, inst.keys, inst.hashes, inst.stmts = nb, keys, mdnotebook.StatementHashes(nb), mdnotebook.StatementsOf(nb)
+	inst.nb, inst.keys, inst.stmts = nb, keys, mdnotebook.StatementsOf(nb)
 	if w.agent && !w.accepted {
 		for _, ch := range changes {
 			inst.mark(w, note, ch)

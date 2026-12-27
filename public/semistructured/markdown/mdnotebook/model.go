@@ -1,6 +1,9 @@
 package mdnotebook
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // CellKindE is what a cell is, decided from its spelling alone.
 type CellKindE uint8
@@ -121,6 +124,18 @@ type Problem struct {
 	// other problem. A notebook whose records its host binds lists none, so
 	// [Problems] drops these for the records that are bound.
 	Record string
+}
+
+// NotRun says the problem is only that a record nb defines is without a
+// result in ld, for a window that says so at the record.
+func (inst Problem) NotRun(nb *Notebook, ld *Loaded) bool {
+	if inst.Record == "" {
+		return false
+	}
+	if _, held := ld.Records[inst.Record]; held {
+		return false
+	}
+	return slices.ContainsFunc(nb.Cells, func(c Cell) bool { return c.Kind == CellKindRecord && c.Name == inst.Record })
 }
 
 // Notebook is a notebook's text taken apart.

@@ -65,7 +65,7 @@ func TestThePageIsSavedAsOneHTMLFile(t *testing.T) {
 	pageFrames(t, inst, ctx, func() bool { return pg.view != nil && pg.givenKey == inst.textKey })
 	require.False(t, pg.busy())
 
-	inst.takePage()
+	inst.page.take()
 	require.True(t, pg.busy())
 	pageFrames(t, inst, ctx, func() bool { return !pg.busy() })
 	require.Len(t, host.stages, 1)
@@ -96,7 +96,7 @@ func TestThePageIsSavedAsOneHTMLFile(t *testing.T) {
 
 	// Left out, the page holds no statement.
 	pg.noQueries = true
-	inst.takePage()
+	inst.page.take()
 	pageFrames(t, inst, ctx, func() bool { return !pg.busy() })
 	settle(t, inst)
 	bus.mu.Lock()
@@ -139,7 +139,7 @@ func TestThePageNeedsAHostThatDrawsOffTheWindow(t *testing.T) {
 	inst.showPage()
 	pg := &inst.page
 	pageFrames(t, inst, ctx, func() bool { return pg.view != nil && pg.givenKey == inst.textKey })
-	inst.takePage()
+	inst.page.take()
 	pageFrames(t, inst, ctx, func() bool { return !pg.busy() })
 	assert.Contains(t, inst.problemText(sourceFileDoor), "this host draws nothing off the window")
 	bus.mu.Lock()
