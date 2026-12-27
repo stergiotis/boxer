@@ -65,76 +65,75 @@
 <body>
 <header>
 <h1>boxer</h1>
-<p>Build artifacts of <a href="https://github.com/stergiotis/boxer">boxer</a>, addressed by content, and a demo of
-its apps running in a browser tab.</p>
+<p>Browser demos of <a href="https://github.com/stergiotis/boxer">boxer</a> apps, standalone notebook exports, and
+content-addressed WebAssembly host builds.</p>
 </header>
 
 <!-- demo -->
 <h2>Demo</h2>
-<p>boxer apps compiled to WebAssembly and running in this tab, beside the Rust browser host (ADR-0263). The first visit
-downloads about 27 MB; the page loads nothing from any other site. Each app also opens in <code>fresh</code>, the
-light theme of ADR-0258; the theme is chosen when an app starts, so switching opens the app afresh. The notebook cards
-also link directly to self-contained, script-free HTML exports (ADR-0417) that open immediately without WebAssembly.</p>
+<p>Interactive apps compiled to WebAssembly and rendered locally in your browser, with no server calls and no
+third-party requests. The first app launch downloads the WebAssembly bundle once (a few dozen MB, cached by the
+browser). Click a card to open it in dark mode, or choose <strong>light theme</strong> for the light palette. The two
+notebooks also link to script-free HTML exports that open immediately without WebAssembly.</p>
 <ul class="apps">
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%2520SELECT%2520%252A%2520FROM%2520vector_field%2520LIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1"><strong>Wind forecast in play</strong>
-    <span>A real GFS 10 m wind forecast, 17 steps over two days, read with SQL in play and drawn as particles. The SQL
-    is answered in this tab by Go, with no database: <code>SELECT * FROM keelson('gfs_wind')</code> (ADR-0290 to
-    ADR-0292). Data: NOAA GFS, a work of the US Government.</span></a>
+    <span>NOAA GFS 10 m wind forecast (48 hours, 17 steps) queried with SQL in <code>play</code> and animated as
+    particles. Queries run locally inside the tab against embedded data, with no database server. Data: NOAA GFS, a work
+    of the US Government.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%2520SELECT%2520%252A%2520FROM%2520vector_field%2520LIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fwind.lading.arrow"><strong>Notebook: forty-eight hours of global wind</strong>
-    <span>A sealed report over the same NOAA GFS 10 m wind forecast (1.1M vectors, 17 steps): peak curves, storm map,
-    scatter plot, heat-shaded table, latitude quantiles and storm windows. Opens offline in the notebook window or
-    directly as static HTML below. Data: NOAA GFS, a work of the US Government.</span></a>
+    <span>Report on the same NOAA GFS forecast (1.1M vectors across 17 steps): peak curves, storm map, scatter plot,
+    heat-shaded table, latitude quantiles, and storm windows. Includes stored query results for offline reading in the
+    app or as static HTML. Data: NOAA GFS, a work of the US Government.</span></a>
     <div class="links">
       <a class="theme" href="demo/notebooks/wind.html">static HTML</a>
       <a class="theme" href="demo/notebooks/wind-fresh.html">HTML (light)</a>
       <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fwind.lading.arrow%26env%3DIMZERO2_THEME%3Dfresh">WASM (light)</a>
     </div></li>
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fdecisions.lading.arrow"><strong>Notebook: what boxer decided, and when</strong>
-    <span>A report over boxer's own architecture decision records, read as facts from a ClickHouse table. The text,
-    the SQL and the stored results travel in one file, so it opens here with no database; each number leads to the query
-    it came from (ADR-0371, ADR-0417).</span></a>
+    <span>Report on boxer's own architecture decision records, queried from ClickHouse. Prose, SQL, and stored query
+    results are bundled in one file so it opens without a database, and every inline figure links back to the query that
+    produced it.</span></a>
     <div class="links">
       <a class="theme" href="demo/notebooks/decisions.html">static HTML</a>
       <a class="theme" href="demo/notebooks/decisions-fresh.html">HTML (light)</a>
       <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fdecisions.lading.arrow%26env%3DIMZERO2_THEME%3Dfresh">WASM (light)</a>
     </div></li>
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_SQLAPPLET_TAB_DOC%3Dapplets%252Frepo-complexity.md"><strong>Repository complexity map</strong>
-    <span>This repository's code, one cell per directory: area is lines of code, colour is cyclomatic complexity per
-    100 lines, counted by scc at the published commit when the demo was built. The rows are literals in one
-    <code>SELECT … FROM values(…)</code>, an applet document served beside this page and answered in this tab with
-    no database (ADR-0299).</span></a>
+    <span>Treemap of this repository by directory: tile area is lines of code, and colour is cyclomatic complexity per
+    100 lines, measured by <code>scc</code> at build time. Data is stored as SQL literals in a Markdown applet and
+    evaluated locally with no database.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_SQLAPPLET_TAB_DOC%3Dapplets%252Frepo-complexity.md%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fwidgets"><strong>Widget gallery</strong>
-    <span>The widget demos with their source. The map demos are left out, since they load tiles from a third-party
-    server, and so are a few that do not run in a tab.</span></a>
+    <span>Interactive UI widgets alongside their Go source code. Map-tile demos and desktop-only widgets are omitted so
+    the page makes no third-party requests.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fwidgets%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fidsshowcase"><strong>IDS token catalogue</strong>
-    <span>The design-system tokens: neutral spine, semantic palette, type scale, colormaps.</span></a>
+    <span>Boxer's design-system tokens: neutral and semantic palettes, type scale, spacing, and data colourmaps.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fidsshowcase%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fleewaywidgets"><strong>leeway widgets</strong>
-    <span>The leeway widgets over built-in fixtures.</span></a>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fleewaywidgets"><strong>Leeway widgets</strong>
+    <span>Schema and columnar data-mapping widgets (<code>leeway</code>) shown on built-in sample datasets.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fleewaywidgets%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Ffibscope"><strong>fibscope</strong>
-    <span>Fibonacci-tagged identifiers.</span></a>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Ffibscope"><strong>Fibscope</strong>
+    <span>Bit-level explorer for 64-bit Fibonacci-tagged identifiers.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Ffibscope%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fsplashscreen"><strong>splashscreen</strong>
-    <span>Build, version and licence notices.</span></a>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fsplashscreen"><strong>Splash screen</strong>
+    <span>Build metadata, version info, and third-party licence notices.</span></a>
     <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fsplashscreen%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
 </ul>
 <!-- /demo -->
 
 <h2>How a tab runs an app</h2>
 <figure>
-<div class="arch" role="img" aria-label="The page's main thread paints meshes and sends input; a Web Worker runs the Go module and the Rust browser host, joined by a synchronous byte shim; all files come from one static origin.">
+<div class="arch" role="img" aria-label="The main thread renders draw meshes with WebGL and sends input events to a Web Worker. The worker runs the Go app module and the Rust browser host synchronously over a stdin/stdout bridge. Every file comes from one static origin.">
   <div class="zone">
     <h3>Main thread</h3>
     <div class="box page"><b>Viewer page</b>
-      <p>Paints each frame's mesh with WebGL. Encodes pointer and keyboard events as the carrier's protobuf.</p></div>
+      <p>Renders each frame's triangle mesh with WebGL and encodes pointer and keyboard input as protobuf messages.</p></div>
   </div>
   <div class="link">
     <span class="arrow"><span class="h">◀──</span><span class="v">▲</span></span>
-    <span>mesh, the ADR-0128 wire</span>
+    <span>draw meshes</span>
     <span>input events</span>
     <span class="arrow"><span class="h">──▶</span><span class="v">▼</span></span>
     <span>postMessage</span>
@@ -142,24 +141,25 @@ also link directly to self-contained, script-free HTML exports (ADR-0417) that o
   <div class="zone">
     <h3>Web Worker</h3>
     <div class="box go"><b>Go module <code>imzero2tab.wasm</code></b>
-      <p>A wasip1 reactor holding the apps. The worker calls its frame export per tick, at a reactive cadence. Each
-      frame becomes FFFI2 bytes on fd 1.</p></div>
-    <div class="shim"><span class="arrow">▼ frame bytes · ▲ fetch replies</span><br>fd 0/1 shim, synchronous, in <code>bridge.mjs</code></div>
+      <p>A WASI reactor containing the apps. The worker invokes its frame export on demand and reads UI commands from
+      <code>stdout</code>.</p></div>
+    <div class="shim"><span class="arrow">▼ frame bytes · ▲ fetch replies</span><br>synchronous stdin/stdout bridge in <code>bridge.mjs</code></div>
     <div class="box rust"><b>Rust browser host <code>imzero2_browser.wasm</code></b>
-      <p>A C-ABI module: the FFFI2 interpreter, egui layout and tessellation into the mesh wire. Fonts arrive as bytes.</p></div>
+      <p>Interprets UI commands, runs <code>egui</code> layout, and tessellates draw meshes for WebGL. Receives font
+      files as raw bytes.</p></div>
   </div>
   <div class="box origin"><b>One static origin</b>
-    <p>The page, <code>worker.mjs</code>, <code>bridge.mjs</code>, the two modules and the fonts. Nothing runs on the
+    <p>The viewer page, worker scripts, both WebAssembly modules, and fonts are static files. Nothing runs on the
     server.</p></div>
 </div>
-<figcaption>Both modules share one worker thread, so they can alternate synchronously without blocking the page; the
-page keeps only painting and input (ADR-0263).</figcaption>
+<figcaption>Both WebAssembly modules share one worker thread and exchange frames synchronously, leaving the main thread
+free for input and WebGL rendering.</figcaption>
 </figure>
 
-<h2>Browser hosts by digest</h2>
-<p><code>tabhost/&lt;sha256&gt;.wasm</code> is the Rust browser host a tab runs (ADR-0278). A module consuming boxer
-bundles its own apps and fetches the host its boxer pin records in <code>browserhost.sum</code>, without a Rust
-toolchain. <a href="tabhost/index.txt">tabhost/index.txt</a> lists the published digests; nothing published is
-removed.</p>
+<h2>Prebuilt browser hosts</h2>
+<p>Each <code>tabhost/&lt;sha256&gt;.wasm</code> file is a prebuilt copy of the Rust browser host, keyed by its SHA-256
+digest. Downstream Go modules that bundle boxer apps download the exact host pinned in <code>browserhost.sum</code>
+without needing a Rust toolchain. Published digests are listed in <a href="tabhost/index.txt">tabhost/index.txt</a>
+and kept permanently.</p>
 </body>
 </html>
