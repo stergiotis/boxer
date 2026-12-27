@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -54,6 +55,10 @@ type cellStack struct {
 	// and queryView names one opening, so that the undo of an earlier one
 	// cannot bring its text back.
 	query           *sqleditor.Editor
+	assist          *play.SqlAssist
+	assistFor       assistKey
+	assistGen       uint64
+	form            cellForm
 	buf, bufWas     string
 	name, nameWas   string
 	queryView       string
@@ -113,16 +118,23 @@ type wantedGesture struct {
 	scroll bool
 }
 
-func newCellStack(ids *c.WidgetIdStack) (inst *cellStack) {
+// newCellStack takes the client the open query's completion asks, nil for none.
+func newCellStack(ids *c.WidgetIdStack, client *play.Client) (inst *cellStack) {
 	inst = &cellStack{ids: ids, ask: func(...string) {}, say: func(string) {}, answer: func(string, bool) {}}
 	inst.desk = newDesk(ids, notebookview.Options{
 		Statements: notebookview.StatementsShown, StatusHidden: true, ProblemsHidden: true, Plain: true,
-		Cell: inst.renderCell, LinkHover: inst.figureHover, Controls: inst.isOpen,
+		Cell: inst.renderCell, LinkHover: inst.figureHover, Controls: inst.isOpen, Picked: inst.picked,
 	})
 	inst.desk.changed = inst.cellsChanged
 	inst.text = mdblocks.New(ids, "text", mdblocks.Opts{HintText: "Write text…", Flush: true})
 	inst.query = sqleditor.New(ids, "query")
+	inst.assist = play.NewSqlAssist(ids, "query-completion", client)
 	return
+}
+
+func (inst *cellStack) close() {
+	inst.assist.Close()
+	inst.desk.close()
 }
 
 // reset drops what is selected and open, for another notebook.
@@ -366,7 +378,15 @@ func (inst *cellStack) add(next uint64, kind mdnotebook.CellKindE, renderer stri
 	case mdnotebook.CellKindRecord:
 		inst.openQuery(inst.freeName(), "")
 	default:
-		inst.openQuery("", inst.chartOf(at))
+		inst.openQuery("", inst.chartOf(at, renderer))
+		if inst.buf != "" {
+			// There is something to show: the cell is in the notebook at
+			// once, with its picture under what is changed about it.
+			inst.bufWas = ""
+			if err := inst.commit(); err != nil {
+				inst.say("Nothing was added: " + errorBrief(err))
+			}
+		}
 	}
 	if !inst.place.inView(next) {
 		inst.want = wantedGesture{}
@@ -386,10 +406,20 @@ func (inst *cellStack) freeName() string {
 
 // chartOf is the statement a chart put in before cell at starts from: all of
 // the query above it.
-func (inst *cellStack) chartOf(at int) string {
+func (inst *cellStack) chartOf(at int, renderer string) string {
 	for i := min(at, len(inst.nb.Cells)) - 1; i >= 0; i-- {
 		if cell := &inst.nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord {
-			return "SELECT * FROM " + cell.Name
+			all := "SELECT * FROM " + cell.Name
+			schema := inst.columnsOf(cell.Name)
+			if renderer != chartRenderer || schema == nil {
+				return all
+			}
+			if form, err := mdnotebook.ReadCellForm(all); err == nil {
+				if picked, err := form.ReadFrom(cell.Name, chartPicks(schema)); err == nil {
+					return picked
+				}
+			}
+			return all
 		}
 	}
 	return ""

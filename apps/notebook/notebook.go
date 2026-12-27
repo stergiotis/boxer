@@ -258,7 +258,7 @@ func newApp() (inst *App) {
 		}
 	})
 	inst.collect.tier = defaultTier()
-	inst.setCells(newCellStack(inst.ids))
+	inst.setCells(newCellStack(inst.ids, nil))
 	// A window that is not mounted (a test) still has a board; Mount
 	// replaces it with the instance's.
 	inst.setBoard(problems.NewBoard(AppId, 0, zerolog.Nop()))
@@ -368,7 +368,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.instanceKey = ctx.InstanceKey()
 	inst.tasks = task.ForApp(ctx)
 	// The cells draw with the host's id stack.
-	inst.setCells(newCellStack(inst.ids))
+	inst.setCells(newCellStack(inst.ids, inst.newClient()))
 	inst.setBoard(problems.Attach(ctx))
 	inst.suggestedTo = suggestions.Attach(ctx)
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
@@ -615,6 +615,18 @@ func (inst *App) setRecords(w writer, sql string, sink string) (changed bool, er
 	return inst.setText(w, text, "")
 }
 
+// newClient is a client of the window's server, its statements marked as the
+// window's.
+func (inst *App) newClient() (client *play.Client) {
+	client = play.NewClient(play.ClientConfig{
+		URL:      clickhouseenv.URL.Get(),
+		User:     clickhouseenv.User.Get(),
+		Password: clickhouseenv.Password.Get(),
+	}, nil)
+	client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
+	return
+}
+
 // ensurePlay builds the embedded play at its first use and gives it the
 // notebook's records as its buffer whenever the text changed.
 func (inst *App) ensurePlay() {
@@ -622,12 +634,7 @@ func (inst *App) ensurePlay() {
 		return
 	}
 	if inst.inner == nil && inst.innerFailedOf != inst.textKey {
-		client := play.NewClient(play.ClientConfig{
-			URL:      clickhouseenv.URL.Get(),
-			User:     clickhouseenv.User.Get(),
-			Password: clickhouseenv.Password.Get(),
-		}, nil)
-		client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
+		client := inst.newClient()
 		sql, err := mdnotebook.Buffer(inst.nb)
 		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
 			Message: "The notebook's queries cannot be read as one buffer, so Queries in play has nothing to show. Change the query the cause names."})
@@ -833,7 +840,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.landPage(ctx)
 	pollBusy := inst.poll()
 	inst.mirrorPhase()
-	if pollBusy || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() || inst.isHandBusy() {
+	if pollBusy || inst.cells.assist.Busy() || inst.collect.job.Running() || door || inst.doorBusy() != "" || inst.page.busy() || inst.isHandBusy() {
 		c.RequestRepaint()
 	} else if following {
 		// A change on disk arrives with no input to wake the window.

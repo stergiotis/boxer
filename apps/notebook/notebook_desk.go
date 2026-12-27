@@ -86,6 +86,8 @@ type desk struct {
 	// queries that have no current result; both are made by refresh.
 	cells  []queryState
 	needed []string
+	// statesGen counts refreshes.
+	statesGen uint64
 
 	// changed is told of the cells a new text changed before it is drawn.
 	changed func(changed map[uint64]bool)
@@ -355,6 +357,7 @@ func (inst *desk) redraw() {
 // query and is called when a text or a result changed, not per frame.
 func (inst *desk) refresh() {
 	inst.cells, inst.needed = nil, nil
+	inst.statesGen++
 	if inst.nb == nil {
 		return
 	}

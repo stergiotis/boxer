@@ -410,6 +410,7 @@ func (inst *cellStack) renderChart(i int, key uint64, cell *mdnotebook.Cell) {
 	switch {
 	case key == inst.open:
 		small(cell.Renderer)
+		inst.renderForm(cell.Renderer)
 		inst.renderEditor(false)
 	case key == inst.selected:
 		c.LabelAtoms(c.Atoms().BeginRichText(cell.Renderer + " · ").Small().Weak().End().
@@ -430,13 +431,13 @@ func (inst *cellStack) renderEditor(named bool) {
 			c.TextEdit(inst.ids.PrepareStr("name"), inst.name, false).AccessibleName("Query name").DesiredWidth(180).SendRespVal(&inst.name)
 		}
 	}
-	res := inst.query.Bind(sqleditor.Frame{
+	inst.readTables()
+	_, keys := inst.assist.Edit(inst.query, sqleditor.Frame{
 		View: inst.queryView, Value: &inst.buf, CaptureKeys: openQueryKeyMask, CaptureChords: openQueryChordMask,
 		Rows: uint32(max(strings.Count(inst.buf, "\n")+1, 3)), Hint: "SELECT …",
 	})
-	inst.query.Render(sqleditor.Decoration{})
 	key := inst.openKey()
-	for _, k := range res.Keys {
+	for _, k := range keys {
 		switch {
 		case k.Code == keycodes.Escape:
 			inst.want = wantedGesture{kind: gestureClose, key: key}
@@ -460,6 +461,7 @@ func (inst *cellStack) renderAdded() {
 				inst.renderRunButton(addedKey)
 			default:
 				small(inst.adding.renderer)
+				inst.renderForm(inst.adding.renderer)
 				inst.renderEditor(false)
 			}
 		}

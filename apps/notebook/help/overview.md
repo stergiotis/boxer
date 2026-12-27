@@ -52,6 +52,19 @@ with the question begun for you; the others open what exists.
 - **Ctrl+Z** takes back your own last change, never an agent's. Inside an
   open cell it undoes typing.
 
+While you write a query, a list at the caret offers functions, tables and
+columns, and the queries above it with the columns of their results. Tab takes
+the first; Escape closes the list, and the next Escape the cell.
+
+An open **chart** has a form above its statement: the query it reads, what runs
+along x, which values are drawn, one line or bar for each value of a column,
+the titles and a caption. What you pick there, or with the buttons above the
+picture, is written into the statement, so the two never disagree and Ctrl+Z
+takes a pick back. A chart you add starts from the columns of the query above
+it. A statement the form cannot show in full keeps what it has; change that
+part by hand. A graph's own controls are the exception: what you pick with them
+lasts until the notebook is closed.
+
 A chart or a table only picks columns of one query's result and names them.
 A filter, an order or a sum belongs in a query. What each renderer reads is
 in play's help under **Notebook renderers**; how to write a figure is on the
