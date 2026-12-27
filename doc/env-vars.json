@@ -3130,6 +3130,28 @@
       }
     },
     {
+      "name": "BOXER_TRAILVIEWER_PRINCIPAL_KEY",
+      "type": "string",
+      "description": "optional deployment secret key mixed into the trail viewer's pseudonymous reviewer principal hash; without it, the principal is unkeyed and confirmable by guessing the OS user and host name",
+      "category": "observability",
+      "sensitive": true,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/trailviewer"
+      }
+    },
+    {
+      "name": "BOXER_TRAILVIEWER_PRINCIPAL_KEY_FILE",
+      "type": "path",
+      "description": "path of a file whose contents are BOXER_TRAILVIEWER_PRINCIPAL_KEY's value (one trailing newline is dropped); read when BOXER_TRAILVIEWER_PRINCIPAL_KEY is unset, so the secret stays out of the environment children inherit",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/trailviewer"
+      }
+    },
+    {
       "name": "BOXER_TRAILVIEWER_REFRESH",
       "type": "duration",
       "default": "5s",
