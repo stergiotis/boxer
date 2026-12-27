@@ -2248,7 +2248,7 @@
     {
       "name": "BOXER_NOTEBOOK_SAMPLE",
       "type": "string",
-      "description": "the sample notebook a new notebook window opens: minimal, report, decisions or renderers; for scenes and demos",
+      "description": "the sample notebook a new notebook window opens: minimal, report, decisions, wind or renderers; for scenes and demos",
       "category": "boxer-notebook",
       "sensitive": false,
       "origin": {

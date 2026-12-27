@@ -26,9 +26,10 @@ an order or an aggregate belongs in a record.
 holds notebooks with their blobs: `minimal.md`, of two records; `report.md`, a
 report that leads with its figures and ends with how they were computed;
 `renderers.md`, one cell per renderer over the smallest record that satisfies
-it; and `decisions.md`, over a table of facts. The records of the first three
-make their own rows, so a copy collects against any ClickHouse. The widget
-gallery's **notebook samples** demo draws them.
+it; `decisions.md`, over a table of facts; and `wind.md`, over a 48-hour NOAA
+GFS 10 m wind forecast. The records of the first three make their own rows, so
+a copy collects against any ClickHouse. The widget gallery's **notebook
+samples** demo draws them.
 
 ## 1. Write the text
 

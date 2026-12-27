@@ -93,6 +93,7 @@ var sampleTips = map[string]string{
 	"minimal":   "Two queries, their results and a sentence with a figure from them.",
 	"report":    "A report that leads with its figures.",
 	"decisions": "What boxer's own decision records say about its history, read from the facts table.",
+	"wind":      "Forty-eight hours of global 10 m wind from a NOAA GFS forecast.",
 	"renderers": "Every way a result can be drawn.",
 }
 

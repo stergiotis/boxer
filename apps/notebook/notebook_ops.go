@@ -318,7 +318,7 @@ type OpenEditedArgs struct {
 
 // OpenSampleArgs is open_sample's argument.
 type OpenSampleArgs struct {
-	Name string `desc:"minimal, report, decisions or renderers"`
+	Name string `desc:"minimal, report, decisions, wind or renderers"`
 }
 
 // readingNow reads the text on hand as a draft, once, for whoever asks first:

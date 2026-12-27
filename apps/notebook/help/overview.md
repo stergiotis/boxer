@@ -186,8 +186,9 @@ greyed and says why.
   and the ones closed windows left, as they were, without the results of their
   runs. The last thirty of closed windows are kept; store or export the ones
   that matter.
-- **Open sample** has `minimal`, `report`, `renderers` and `decisions`, a
-  report over boxer's own decision records.
+- **Open sample** has `minimal`, `report`, `renderers`, `decisions` (a
+  report over boxer's own decision records) and `wind` (forty-eight hours of
+  global 10 m wind from a NOAA GFS forecast).
 
 A window that is closed remembers its notebook and your edits, and the next
 one opens on it. It does not remember the results of your runs: store or
