@@ -44,16 +44,11 @@ import (
 // wins.
 const completionPaneProbeSalt uint64 = 0x704ab1e5a1700002
 
-// completionState is the tab's cross-frame state plus this frame's answer.
+// completionState is the tab's cross-frame state over the editor's assist,
+// which holds this frame's answer.
 type completionState struct {
-	pane   sqleditor.PaneState
-	engine *sqlcomplete.Engine
-	// result is recomputed every frame from the editor's published site, so
-	// the tint, the list at the caret and the pane never disagree about which
-	// caret they describe.
-	result sqlcomplete.Result
-	// list is the list at the caret and the signature hint (ADR-0432).
-	list *sqleditor.Completion
+	SqlAssist
+	pane sqleditor.PaneState
 	// paneEdit is a candidate clicked in the pane, applied by the next editor
 	// render: the pane draws after the editor, and an edit made then would be
 	// overwritten by the editor's own write-back. paneEditFor is the buffer
@@ -61,51 +56,16 @@ type completionState struct {
 	paneEdit    sqlcomplete.Edit
 	paneEditFor string
 	paneEditOk  bool
-	// vocabAsked says a provider has asked the vocabulary probe, so the
-	// frames that follow look for its answer ([PlayApp.pollCompletionProbes]).
-	vocabAsked bool
-
-	// catalog is the endpoint half of the providers, one probe per question.
-	catalog *catalogProbe
-
-	// findings is the off-caret validation of the buffer's literals (§SD9),
-	// memoised by the buffer it describes. Recomputed only when the buffer
-	// changes, because it walks every literal in the statement while the site
-	// walk is per caret.
-	findings    []sqlcomplete.Finding
-	findingsFor string
-
-	// result is memoised by the request it answers: the engine resolves its
-	// providers on every Complete, and the editor asks once a frame whether
-	// or not the caret moved. resultValid is separate from a zero key because
-	// an empty buffer at caret 0 is a real request with a real (silent)
-	// answer.
-	resultKey   completionKey
-	resultValid bool
-
-	// exprItems is the composed expression-position answer — the source's
-	// columns, this build's declared vocabulary, and every function the
-	// endpoint carries — memoised by the table it is for. Composing it walks
-	// and sorts a few thousand names, which is not a per-frame cost.
-	exprItems []sqlcomplete.Item
-	exprTable string
-	exprGen   uint64
-	exprValid bool
 
 	paneW, paneH float32
 }
 
-// completionKey identifies the request a memoised answer belongs to.
-//
-// The site is not in here because it does not need to be: the lex-tier walk
-// derives it from the buffer and the caret alone (ADR-0147 §SD2), so those two
-// fields pin it. scope is compared by identity — a new sentinel parse
-// publishes a new one. gen catches the remaining input, a probe answering.
-type completionKey struct {
-	buffer string
-	caret  int
-	scope  *sqlcomplete.Scope
-	gen    uint64
+// sqlAssist is the editor's assist, bound to the window's client and
+// vocabulary listing.
+func (inst *PlayApp) sqlAssist() *SqlAssist {
+	st := &inst.completion.SqlAssist
+	st.client, st.vocab = inst.client, inst.vocab
+	return st
 }
 
 // refreshCompletion recomputes this frame's answer from the editor's site.
@@ -113,95 +73,16 @@ type completionKey struct {
 // Called from renderSqlEditor right after Bind, for the reason every other
 // caret-derived producer is: one caret per frame, or the overlays and the pane
 // describe different buffers.
-func (inst *PlayApp) refreshCompletion(res sqleditor.Result) {
-	st := &inst.completion
-	if st.engine == nil {
-		st.catalog = newCatalogProbe(inst.client)
-		st.engine = &sqlcomplete.Engine{
-			Vocab:     sqlvocab.Default,
-			Providers: inst.completionProviders(),
-			// grammar1 takes `expr.name` on a named tuple since ADR-0190
-			// §SD11, so the fields of a call receiver are a spelling that
-			// parses, canonicalises and runs — which is the condition §SD7
-			// gates that receiver on.
-			NamedTupleAccess: true,
-		}
-	}
-	// The off-caret validation walks every literal, so it is keyed on the
-	// buffer rather than on the caret. The caret is passed anyway: the token
-	// being typed is excluded, because a name half written is not a wrong one.
-	if st.findingsFor != res.Buffer {
-		st.findings = st.engine.Validate(res.Buffer, res.Scope, res.Caret)
-		st.findingsFor = res.Buffer
-	}
-	inst.pollCompletionProbes()
-	key := completionKey{
-		buffer: res.Buffer,
-		caret:  res.Caret,
-		scope:  res.Scope,
-		gen:    inst.completionProbeGen(),
-	}
-	if st.resultValid && st.resultKey == key {
-		return
-	}
-	st.result = st.engine.Complete(sqlcomplete.Request{
-		Site:      res.Site,
-		Scope:     res.Scope,
-		Statement: res.Buffer,
-		Caret:     res.Caret,
-	})
-	st.resultKey = key
-	st.resultValid = true
-}
-
-// pollCompletionProbes asks the questions still open once more.
-//
-// A probe's answer is banked by the demand that finds it landed, and while
-// the buffer and the caret hold still nothing demands: the memo in
-// [PlayApp.refreshCompletion] answers before any provider runs. Without this
-// an answer that arrives after the person stopped typing would wait for their
-// next key, and a list that was armed for it would not open.
-func (inst *PlayApp) pollCompletionProbes() {
-	st := &inst.completion
-	st.catalog.poll()
-	if st.vocabAsked {
-		if _, ready := inst.vocab.demand(); ready {
-			st.vocabAsked = false
-		}
-	}
-}
+func (inst *PlayApp) refreshCompletion(res sqleditor.Result) { inst.sqlAssist().refresh(res) }
 
 // completionProbeGen counts what the completion's probes have banked.
-//
-// Every probe behind these providers is write-once per session: the catalog
-// memoises one entry per question it has asked and never evicts, and the
-// vocabulary probe fills its container once and short-circuits after. So this
-// only ever increases, and an answer stamped with it is stale exactly when a
-// probe has landed since — which is the one thing that can change a
-// provider's reply for an unchanged buffer and caret.
-func (inst *PlayApp) completionProbeGen() (gen uint64) {
-	if c := inst.completion.catalog; c != nil {
-		gen = uint64(len(c.memo)) + uint64(len(c.types))
-	}
-	if v := inst.vocab; v != nil && v.installed != nil {
-		gen++
-	}
-	return
-}
+func (inst *PlayApp) completionProbeGen() uint64 { return inst.sqlAssist().probeGen() }
 
-// completionProviders wires the in-process registries this build can answer
-// from (ADR-0190 §SD12's A rows).
-//
-// A domain with no provider here is silent, and the pane says so — that is
-// §SD1's posture, not an omission to fill in with a guess. What is missing
-// today is what needs a source this build does not have in process: the leeway
-// sections of the bound table (ADR-0147 §SD9's schema reader), the membership
-// registry, the identity tag registry, and everything under `system.*`.
-func (inst *PlayApp) completionProviders() (p sqlcomplete.Providers) {
-	p = inProcessCompletionProviders(inst.datasetAliases)
-	inst.addEndpointCompletionProviders(&p)
-	return
-}
+// completionProviders are the providers of the editor's engine.
+func (inst *PlayApp) completionProviders() sqlcomplete.Providers { return inst.sqlAssist().providers() }
+
+// completionList is the list at the caret.
+func (inst *PlayApp) completionList() *sqleditor.Completion { return inst.sqlAssist().completionList() }
 
 // inProcessCompletionProviders are the providers this build answers without
 // asking an endpoint: pure functions of in-process registries, plus the
@@ -306,91 +187,6 @@ func inProcessCompletionProviders(aliases func() []string) (p sqlcomplete.Provid
 	return
 }
 
-// addEndpointCompletionProviders wires the endpoint half (§SD12's B rows)
-// and the expression position, which mixes both halves. Render-goroutine
-// only: every catalog provider demands its probe.
-func (inst *PlayApp) addEndpointCompletionProviders(p *sqlcomplete.Providers) {
-	// The endpoint half (§SD12's B rows). Every one is a probe: off the frame
-	// thread, cached, and "not yet" until it answers.
-	p.Catalog = sqlcomplete.Catalog{
-		Databases: func() ([]sqlcomplete.Item, bool) { return inst.completion.catalog.databases() },
-		Tables:    func(db string) ([]sqlcomplete.Item, bool) { return inst.completion.catalog.tables(db) },
-		Columns:   func(table string) ([]sqlcomplete.Item, bool) { return inst.completion.catalog.columns(table) },
-		ColumnType: func(table string, column string) (chtype.Type, bool) {
-			return inst.completion.catalog.columnType(table, column)
-		},
-		Settings:  func() ([]sqlcomplete.Item, bool) { return inst.completion.catalog.settings() },
-		TypeNames: func() ([]sqlcomplete.Item, bool) { return inst.completion.catalog.typeNames() },
-		TimeZones: func() ([]sqlcomplete.Item, bool) { return inst.completion.catalog.timeZones() },
-		Formats:   func() ([]sqlcomplete.Item, bool) { return inst.completion.catalog.formats() },
-		Dictionaries: func() ([]sqlcomplete.Item, bool) {
-			return inst.completion.catalog.dictionaries()
-		},
-	}
-	// A free expression position is not one catalogue: a column of the
-	// statement's source and a callable name are both valid there, and
-	// offering only one of them would be exactly as wrong as offering neither.
-	//
-	// The vocabulary half is this build's own declared set, which needs no
-	// probe; the endpoint's function list rides the Vocabulary tab's lane
-	// (§SD12 B5) — one lane, two readers.
-	//
-	// Memoised on the table it is for, because it is the one provider here
-	// whose population is large: the endpoint's function list runs to a few
-	// thousand names, and composing plus sorting them is not something a
-	// frame should repeat for an answer that cannot have changed. The
-	// returned slice is shared with the memo — [sqlcomplete.Engine.Complete]
-	// copies before it stamps kinds and insert texts, so no caller writes to
-	// it.
-	p.Expressions = func(table string) (items []sqlcomplete.Item, ready bool) {
-		st := &inst.completion
-		// Asked before the memo check, so that a question this position has
-		// is asked even where the items below are served from the memo. The
-		// answer is banked by a later demand — the next call here, or the
-		// frame's poll (pollCompletionProbes) — and banking it moves gen.
-		pairs, pairsReady := st.catalog.combinators()
-		// A listing that has not landed — a slow endpoint, a table it does
-		// not have — leaves the columns out rather than the answer: the
-		// functions and the vocabulary do not depend on it, and a list that
-		// stayed shut until the probe answered would stay shut for good where
-		// it never does (ADR-0432 §SD6). Demanded here for the reason the
-		// pairs are: landing moves gen, so the memo does not outlive the gap.
-		var cols []sqlcomplete.Item
-		if table != "" {
-			cols, _ = st.catalog.columns(table)
-		}
-		gen := inst.completionProbeGen()
-		if st.exprValid && st.exprTable == table && st.exprGen == gen {
-			return st.exprItems, true
-		}
-		items = appendNear(items, cols, sqlcomplete.NearStatement)
-		items = append(items, inst.completionVocabularyItems()...)
-		installed, probeReady := inst.vocab.demandAll()
-		st.vocabAsked = !probeReady
-		if probeReady {
-			// Sorted iteration, not a map range: the order a map hands these
-			// back is randomised per range, so the sort below used to get a
-			// freshly shuffled few-thousand-element input every time it ran
-			// and could never recognise one it had already ordered.
-			for name := range installed.IterateKeys() {
-				items = append(items, sqlcomplete.Item{
-					Text: name, Kind: sqlcomplete.ItemFunction, Source: "on this endpoint",
-					Near: sqlcomplete.NearEndpoint,
-				})
-			}
-		}
-		if pairsReady {
-			items = appendNear(items, pairs, sqlcomplete.NearEndpoint)
-		}
-		sortCompletionItems(items)
-		st.exprItems = items
-		st.exprTable = table
-		st.exprGen = gen
-		st.exprValid = true
-		return items, true
-	}
-}
-
 // appendNear appends src to dst with the candidates placed at near
 // (ADR-0432 §SD2): the same listing is the statement's own in one position
 // and the endpoint's at large in another, so the place is the caller's to say.
@@ -402,14 +198,6 @@ func appendNear(dst []sqlcomplete.Item, src []sqlcomplete.Item, near sqlcomplete
 		dst = append(dst, it)
 	}
 	return dst
-}
-
-// datasetAliases are the ad-hoc dataset aliases bound in this session.
-func (inst *PlayApp) datasetAliases() (out []string) {
-	if inst.client == nil {
-		return
-	}
-	return inst.client.DatasetAliases()
 }
 
 // membershipChannelItems renders the authorable membership channels — the
@@ -484,19 +272,7 @@ func (inst *PlayApp) renderCompletionTab() {
 	}
 }
 
-// completionVocabularyItems are the names this build declares, with the marks
-// the Vocabulary tab shows.
-//
-// The marks travel WITH the row rather than filtering it: a function this
-// endpoint is missing is still a name the buffer may use — the expansion may
-// be client-side, or the endpoint may be about to be provisioned — and hiding
-// it would hide the provisioning fact the tab exists to report (§SD8).
-func (inst *PlayApp) completionVocabularyItems() (items []sqlcomplete.Item) {
-	installed, ready := inst.vocab.demand()
-	return vocabularyCompletionItems(installed, ready)
-}
-
-// vocabularyCompletionItems is completionVocabularyItems over an installed
+// vocabularyCompletionItems is [SqlAssist.vocabularyItems] over an installed
 // set already in hand, which complete_sql reads from the snapshot.
 func vocabularyCompletionItems(installed map[string]string, ready bool) (items []sqlcomplete.Item) {
 	entries := vocabDeclared(sqlvocab.Default)
@@ -610,16 +386,6 @@ func compareLen(a string, b string) int {
 	return 0
 }
 
-// completionList is the list at the caret, made on first use for an instance
-// built without one; such a list has no ids and draws nothing.
-func (inst *PlayApp) completionList() *sqleditor.Completion {
-	st := &inst.completion
-	if st.list == nil {
-		st.list = sqleditor.NewCompletion(nil, "")
-	}
-	return st.list
-}
-
 // advanceCompletion runs the list at the caret for this frame: this frame's
 // answer, and last frame's keys and click (ADR-0432). ok says the buffer was
 // edited — a candidate accepted, or a line break handed back — so the caller
@@ -636,19 +402,13 @@ func (inst *PlayApp) advanceCompletion(res sqleditor.Result) (ok bool) {
 			return true
 		}
 	}
-	ev := inst.completionList().Update(sqleditor.CompletionInput{
-		Editor:  res,
-		Result:  st.result,
-		Focused: inst.editor.Focused(),
-	})
-	for _, k := range ev.Unhandled {
+	unhandled, edited := st.advance(inst.editor, res)
+	for _, k := range unhandled {
 		// The list takes Enter while it is open, and with it the run chord,
 		// which the editor would otherwise have left for the poll.
 		if k.Code == keycodes.Enter && (k.Command() || k.Ctrl()) {
 			inst.claimRunChord(!k.Shift(), k.Shift())
 		}
 	}
-	// A line break the list took from the editor and did not use is applied
-	// the way a candidate is.
-	return (ev.Accepted || ev.LineBreak) && inst.editor.Replace(ev.Edit)
+	return edited
 }

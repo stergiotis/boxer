@@ -42,14 +42,14 @@ WITH flows AS (SELECT source, target, calls AS value FROM calls)
 SELECT * FROM flows
 ```
 
-## How the figures were collected
+## How the figures were computed
 
 A reader who wants the picture stops above. What follows is how it was
-made: each statement ran once, on the server, when the notebook was
-collected, and its result is stored beside this file.
+made: each statement ran once, on the server, and its result is stored
+beside this file.
 
-The readings. This record makes its own rows so that the sample collects
-against any ClickHouse; a report reads the table it is about here.
+The readings. This query makes its own rows so that the sample runs against
+any ClickHouse; a report reads the table it is about here.
 
 ```sql
 SELECT toDateTime64(toDateTime('2026-11-02 00:00:00', 'UTC') + intDiv(number, 2) * 3600, 3, 'UTC') AS t,
@@ -60,7 +60,7 @@ FROM numbers(96)
 
 ^p99-by-hour
 
-Everything a cell may not do is done in a record: the aggregate, the
+Everything a chart or a table may not do is done in a query: the aggregate, the
 order, the filter.
 
 ```sql

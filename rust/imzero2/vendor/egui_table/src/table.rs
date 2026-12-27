@@ -123,6 +123,9 @@ pub struct Table {
     ///
     /// Useful for log views or terminal emulation.
     stick_to_bottom: bool,
+
+    /// boxer delta: height of an optional non-scrolling footer row at the bottom.
+    footer_height: f32,
 }
 
 impl Default for Table {
@@ -137,6 +140,7 @@ impl Default for Table {
             scroll_to_columns: None,
             scroll_to_rows: None,
             stick_to_bottom: false,
+            footer_height: 0.0,
         }
     }
 }
@@ -162,6 +166,16 @@ pub struct HeaderCellInfo {
 
     /// Header row
     pub row_nr: usize,
+
+    /// The unique [`Id`] of this table.
+    pub table_id: Id,
+}
+
+/// boxer delta: column address for [`TableDelegate::footer_cell_ui`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FooterCellInfo {
+    pub col_nr: usize,
 
     /// The unique [`Id`] of this table.
     pub table_id: Id,
@@ -210,6 +224,9 @@ pub trait TableDelegate {
     ///
     /// The [`CellInfo::row_nr`] is ignoring header rows.
     fn cell_ui(&mut self, ui: &mut Ui, cell: &CellInfo);
+
+    /// boxer delta: the contents of a cell in the optional non-scrolling footer row.
+    fn footer_cell_ui(&mut self, _ui: &mut Ui, _cell: &FooterCellInfo) {}
 
     /// Compute the offset for the top of the given row.
     ///
@@ -279,6 +296,13 @@ impl Table {
     #[inline]
     pub fn headers(mut self, headers: impl Into<Vec<HeaderRow>>) -> Self {
         self.headers = headers.into();
+        self
+    }
+
+    /// boxer delta: height of an optional non-scrolling footer row pinned below the body.
+    #[inline]
+    pub fn footer_height(mut self, height: f32) -> Self {
+        self.footer_height = height;
         self
     }
 
@@ -474,10 +498,14 @@ impl Table {
                     }
                 }
 
+                let footer_height = self.footer_height.max(0.0);
                 SplitScroll {
                     scroll_enabled: Vec2b::new(true, true),
                     fixed_size: sticky_size,
-                    scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
+                    scroll_outer_size: (ui.available_size()
+                        - sticky_size
+                        - vec2(0.0, footer_height))
+                    .at_least(Vec2::ZERO),
                     scroll_content_size: Vec2::new(
                         self.columns[self.num_sticky_cols..]
                             .iter()
@@ -486,6 +514,7 @@ impl Table {
                         self.get_row_top_offset(ui, id, table_delegate, self.num_rows),
                     ),
                     stick_to_bottom: self.stick_to_bottom,
+                    footer_height,
                 }
                 .show(
                     ui,
@@ -805,6 +834,57 @@ impl TableSplitScrollDelegate<'_> {
             }
         }
     }
+
+    /// boxer delta: lay out cells in the optional non-scrolling bottom footer row.
+    fn footer_ui(&mut self, ui: &mut Ui, scroll_offset: Vec2) {
+        if self.table.footer_height <= 0.0 {
+            return;
+        }
+        let y_range = ui.max_rect().y_range();
+        for col_nr in 0..self.table.columns.len() {
+            let mut cell_rect =
+                Rect::from_x_y_ranges(self.col_x[col_nr]..=self.col_x[col_nr + 1], y_range)
+                    .translate(-scroll_offset);
+            let clip_rect = cell_rect;
+            let auto_size_this_frame = self.table.columns[col_nr].auto_size_this_frame;
+            if auto_size_this_frame {
+                cell_rect.max.x = cell_rect.min.x + self.table.columns[col_nr].range.min;
+            }
+            let mut ui_builder = UiBuilder::new()
+                .max_rect(cell_rect)
+                .id_salt(("footer", col_nr))
+                .layout(egui::Layout::left_to_right(egui::Align::Center));
+            if auto_size_this_frame {
+                ui_builder = ui_builder.sizing_pass();
+            }
+            let mut cell_ui = ui.new_child(ui_builder);
+            cell_ui.shrink_clip_rect(clip_rect);
+
+            self.table_delegate.footer_cell_ui(
+                &mut cell_ui,
+                &FooterCellInfo {
+                    col_nr,
+                    table_id: self.id,
+                },
+            );
+
+            let width = &mut self.max_column_widths[col_nr];
+            *width = width.max(cell_ui.min_size().x);
+
+            if self.table.columns[col_nr].resizable
+                && ui.clip_rect().x_range().contains(clip_rect.right())
+            {
+                update(
+                    &mut self.visible_column_lines,
+                    col_nr,
+                    ColumnResizer {
+                        scroll_offset,
+                        top: *self.header_row_y.last(),
+                    },
+                );
+            }
+        }
+    }
 }
 
 impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
@@ -873,6 +953,15 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
             vec2(0.0, self.scroll_origin().y - ui.min_rect().min.y),
             false,
         );
+    }
+
+    fn left_footer_ui(&mut self, ui: &mut Ui) {
+        self.footer_ui(ui, Vec2::ZERO);
+    }
+
+    fn right_footer_ui(&mut self, ui: &mut Ui) {
+        let scroll_offset = vec2(self.scroll_origin().x - ui.min_rect().min.x, 0.0);
+        self.footer_ui(ui, scroll_offset);
     }
 
     fn finish(&mut self, ui: &mut Ui) {

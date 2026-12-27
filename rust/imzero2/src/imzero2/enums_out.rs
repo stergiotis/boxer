@@ -210,7 +210,7 @@ pub enum FuncProcId {
 
 /// The IDL this client was generated from, as ir.Fingerprint digests it; the
 /// Go server's generated enums carry the same value from the same generation.
-pub const IDL_FINGERPRINT: u64 = 0xa9094e7fe1f181fa;
+pub const IDL_FINGERPRINT: u64 = 0xb3c18b10f8b827c1;
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AtomsBuilderMethodId {
@@ -441,6 +441,7 @@ pub enum EndETableBuilderMethodId {
     MaxHeight = 9,
     FillPane = 10,
     ApplyWidths = 11,
+    FooterHeight = 12,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]
@@ -474,15 +475,16 @@ pub enum FrameBuilderMethodId {
     CaptureKeyEdges = 16,
     HoverCursorPointer = 17,
     EdgeBarLeft = 18,
-    OnLine = 19,
-    PresetGroup = 20,
-    PresetWindow = 21,
-    PresetPopup = 22,
-    PresetMenu = 23,
-    PresetCanvas = 24,
-    PresetDarkCanvas = 25,
-    PresetSideTopPanel = 26,
-    PresetCentralPanel = 27,
+    FillBarLeft = 19,
+    OnLine = 20,
+    PresetGroup = 21,
+    PresetWindow = 22,
+    PresetPopup = 23,
+    PresetMenu = 24,
+    PresetCanvas = 25,
+    PresetDarkCanvas = 26,
+    PresetSideTopPanel = 27,
+    PresetCentralPanel = 28,
 }
 
 #[derive(strum::FromRepr, Debug, PartialEq, Eq)]

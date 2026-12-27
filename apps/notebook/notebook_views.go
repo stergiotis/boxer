@@ -80,7 +80,7 @@ func (inst viewE) tip() string {
 	case viewSource:
 		return "The notebook's markdown as one text, to read or to edit. Charts, tables and recordings are changed here."
 	case viewQueries:
-		return "The queries as one buffer in play, to work on their results. Use these queries writes them back."
+		return "The queries together in play, to work on their results. Use these queries writes them back."
 	case viewPage:
 		return tipExportHTML
 	}
@@ -240,14 +240,14 @@ func (inst *App) renderNotebook() {
 
 const (
 	labelUseQueries = "Use these queries"
-	tipUseQueries   = "Write the buffer's statements into the notebook's queries. Text, charts and queries you left alone stay as they are."
-	whySameQueries  = "The buffer holds the notebook's queries as they are."
+	tipUseQueries   = "Write the statements below into the notebook's queries. Text, charts and queries you left alone stay as they are."
+	whySameQueries  = "These are the notebook's queries as they are."
 )
 
 func (inst *App) renderQueries(ctx app.FrameContextI) (err error) {
 	inst.ensurePlay()
 	if inst.inner == nil {
-		c.Label("The notebook's queries cannot be read as one buffer; the row above says why.").Wrap().Send()
+		c.Label("Every query of the notebook has to be readable to be shown here. The badge above names the one that is not, and its cell says what is wrong.").Wrap().Send()
 		return
 	}
 	sql := inst.inner.BufferSql()
@@ -292,11 +292,11 @@ func (inst *App) noteUsedQueries(changed bool, err error) {
 	switch {
 	case err != nil:
 		inst.fail(sourceTakeBack, problems.Problem{Code: codeNotTakenBack, Cause: err,
-			Message: "The notebook's queries were not changed. Change the query the cause names and use the buffer again."})
+			Message: "The notebook's queries were not changed. Mend the query the cause names and press Use these queries again."})
 	case changed:
-		inst.setNote("The notebook has the buffer's queries now.")
+		inst.setNote("The notebook has these queries now.")
 	default:
-		inst.setNote("The buffer holds the notebook's queries as they are; nothing changed.")
+		inst.setNote("These are the notebook's queries as they are; nothing changed.")
 	}
 }
 

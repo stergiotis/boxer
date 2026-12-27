@@ -711,9 +711,13 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 	// the room left for the next widget, so anything drawn underneath would be
 	// pushed past the fold and hold a scrollbar open — which narrows the pane,
 	// which resizes the plot.
-	renderAreaReadout(inst.pointerLine(inst.hover), "Hover a bar or a ribbon for its value and shares, click to pin it. "+
-		"Drag pans, the wheel zooms, a double-click shows the whole diagram. Away from the diagram the wheel "+
-		"scrolls the pane.")
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		renderAreaReadout(inst.pointerLine(inst.hover), "Hover a bar or a ribbon for its value and shares, click to pin it. "+
+			"Drag pans, the wheel zooms, a double-click shows the whole diagram. Away from the diagram the wheel "+
+			"scrolls the pane.")
+	}
 
 	// Fill the pane: a full-width separator, then a seq-keyed probe of the free
 	// rect that reads back next frame (a per-seq r21 slot, so it contends with
@@ -726,7 +730,9 @@ func (inst *SankeyDriver) render(flowsRec arrow.RecordBatch, fc sankeyFlowsClaim
 	// available answer while the pane's height was unreadable, and one that left
 	// any other leaf either scrolling or part empty. captureUiAvailableRect
 	// carries the height, so the leaf can simply say.
-	c.Separator().Horizontal().Send()
+	if !inst.static {
+		c.Separator().Horizontal().Send()
+	}
 	if availW, availH, ok := c.CapturePaneSize(sankeyIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}
@@ -877,6 +883,11 @@ func (inst *SankeyDriver) pointerLine(hover sankeyview.Hit) string {
 // noticed but could not decide: folded duplicates, dropped rows, flows too thin
 // to see, and quantities that do not balance.
 func (inst *SankeyDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *SankeyDriver) statusCounts() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d nodes · %d flows", inst.stats.nodes, inst.stats.links)
 	if inst.layout != nil {
@@ -884,7 +895,17 @@ func (inst *SankeyDriver) statusLine() string {
 		if inst.modeUsed == sankey.ModeAlluvial {
 			b.WriteString(" · alluvial")
 		}
+		if n := sankeyview.PaletteRepeats(inst.layout, sankeyview.Opts{}); n > 0 {
+			fmt.Fprintf(&b, " · %d bar(s) reuse a hue", n)
+		}
 	}
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *SankeyDriver) statusNotes() string {
+	var b strings.Builder
 	if inst.modeFallback != "" {
 		fmt.Fprintf(&b, " · not alluvial: %s", inst.modeFallback)
 	}
@@ -903,9 +924,6 @@ func (inst *SankeyDriver) statusLine() string {
 	if inst.layout != nil {
 		if n := inst.layout.Report.ThinLinks; n > 0 {
 			fmt.Fprintf(&b, " · %d flow(s) too thin to read", n)
-		}
-		if n := sankeyview.PaletteRepeats(inst.layout, sankeyview.Opts{}); n > 0 {
-			fmt.Fprintf(&b, " · %d bar(s) reuse a hue", n)
 		}
 		if nc := inst.layout.Report.NonConserving; len(nc) > 0 {
 			fmt.Fprintf(&b, " · unbalanced: %s", truncateRunes(strings.Join(nc, ", "), 60))

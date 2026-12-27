@@ -43,7 +43,7 @@ func (inst *PlayLauncher) SyncForTest() {
 // SetMainResultForTest seats rec as the window's main result, as a run of
 // sql that finished whole; the window takes ownership of rec.
 func (inst *PlayLauncher) SetMainResultForTest(rec arrow.RecordBatch, sql string) {
-	inst.inner.graph.mainLane.finish(sql, nil, time.Now(), rec, rec.Schema(), rec.NumRows(), Summary{}, nil, runstream.Terminal{})
+	inst.inner.SetMainResultForTest(rec, sql)
 }
 
 // DatasetBindingsForTest is the window's bound names and their handles.
@@ -56,6 +56,12 @@ func (inst *PlayLauncher) LastPublishForTest() (last LastPublish) { return inst.
 
 // BufferForTest is the window's SQL buffer.
 func (inst *PlayLauncher) BufferForTest() (sql string) { return inst.inner.sql }
+
+// SetMainResultForTest seats rec as this instance's main result, as a run of
+// sql that finished whole; the instance takes ownership of rec.
+func (inst *PlayApp) SetMainResultForTest(rec arrow.RecordBatch, sql string) {
+	inst.graph.mainLane.finish(sql, nil, time.Now(), rec, rec.Schema(), rec.NumRows(), Summary{}, nil, runstream.Terminal{})
+}
 
 // DatasetBindingsForTest is an instance's bound names and their handles.
 func (inst *PlayApp) DatasetBindingsForTest() (bindings map[string]string) {

@@ -187,10 +187,11 @@ trial, not this page.
    ```
 
    `/tmp/report.html` then opens the notebook from disk with what it
-   stores, and reaches no server; **Run live** needs a ClickHouse, as in
+   stores, and reaches no server; **Run** needs a ClickHouse, as in
    step 5. The same link opens it from a served bundle. The binary has to
-   link the notebook app and join the two in its prepare step, as boxer's
-   `imzero2tab` does (`tabhost.ReadPageFile`, `notebook.SeedFile`).
+   link the notebook app, call `notebook.LoadTabFile` in its prepare step,
+   and admit the variable from a link (`tabhost.Options.LinkEnv`), as
+   boxer's `imzero2tab` and `imzero2tabdemo` do.
 
 ## Verification
 

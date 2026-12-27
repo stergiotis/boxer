@@ -54,7 +54,7 @@ func TestAGroupIsClosedUnderReading(t *testing.T) {
 func TestABasisSaysWhatMadeAResultOld(t *testing.T) {
 	r := mdnotebook.ReadsOf(readNotebook(t, grouped), nil)
 	outdated := func(name string, text string) string {
-		edited, _ := r.Basis(name).Outdated(name, mdnotebook.StatementHashes(readNotebook(t, text)))
+		edited, _ := r.Basis(name).OutdatedIn(name, mdnotebook.StatementsOf(readNotebook(t, text)))
 		return edited
 	}
 	assert.Empty(t, outdated("right", grouped))
@@ -150,7 +150,7 @@ func TestBasisOutdatedLaterShadowAndReorder(t *testing.T) {
 	nb := readNotebook(t, text)
 	r := mdnotebook.ReadsOf(nb, nil)
 	// Unchanged notebook must not report a outdated in either Outdated or OutdatedIn.
-	edited, stale := r.Basis("a").Outdated("a", mdnotebook.StatementHashes(nb))
+	edited, stale := r.Basis("a").OutdatedIn("a", mdnotebook.StatementsOf(nb))
 	assert.False(t, stale, "edited=%q", edited)
 	edited, stale = r.Basis("a").OutdatedIn("a", mdnotebook.StatementsOf(nb))
 	assert.False(t, stale, "edited=%q", edited)
@@ -170,7 +170,7 @@ func TestBasisOutdatedLaterShadowAndReorder(t *testing.T) {
 	assert.Equal(t, "base", edited)
 
 	// Unknown / empty basis is always outdated.
-	_, stale = rc.Basis("missing").Outdated("missing", mdnotebook.StatementHashes(swapped))
+	_, stale = rc.Basis("missing").OutdatedIn("missing", mdnotebook.StatementsOf(swapped))
 	assert.True(t, stale)
 }
 

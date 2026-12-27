@@ -75,7 +75,7 @@ func ParseDoc(doc appbook.Document) (def *Def, err error) {
 		Version: "0.1.0",
 		Display: title,
 		Title:   title,
-		Summary: "A committed notebook, its records computed when it opens",
+		Summary: "A committed notebook, its queries run when it opens",
 		Icon:    icons.PhNotebook,
 		Topics:  doc.Topics,
 		Kind:    app.KindNotebooklet,

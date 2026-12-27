@@ -299,8 +299,13 @@ func (inst *SeriesDriver) renderSeriesSpans(p *implot.Plot) {
 // share one pane and clip together.
 func (inst *SeriesDriver) renderSeriesScorePlot(w float32, h float32) {
 	sc := &inst.scores
+	refit := inst.refitScores
+	inst.refitScores = false
 	for p := range implot.Scoped(inst.ids, "##play-series-scores", w, h) {
 		inst.wheel.apply(p)
+		if refit {
+			p.FitNext()
+		}
 		p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
 		p.SetupAxisLinks(implot.AxisX1, &inst.xLinkMin, &inst.xLinkMax)
 		p.SetupAxes("", "score", implot.AxisFlagsNone, implot.AxisFlagsNone)

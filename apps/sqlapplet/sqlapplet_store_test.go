@@ -67,6 +67,10 @@ func TestStoreSaveMints(t *testing.T) {
 	assert.Equal(t, "My tables", m.Display)
 	assert.Equal(t, app.KindApplet, m.Kind, "provenance is a column, not a section (ADR-0158 §SD5)")
 	assert.Equal(t, storeDefaultTopics, m.Topics, "a stored applet inherits no book (ADR-0158 §SD7)")
+	require.NotNil(t, m.Operations)
+	defSpec, hasDef := m.Operations.Lookup(opGetDefinition)
+	require.True(t, hasDef)
+	assert.True(t, defSpec.Untrusted, "user-saved store applets delimit get_definition as untrusted content (ADR-0274 §SD2)")
 
 	a, err := reg.Open(m.Id)
 	require.NoError(t, err)

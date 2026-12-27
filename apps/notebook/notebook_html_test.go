@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
 // stageHost draws every picture of a stage as a small SVG that names it.
@@ -64,7 +65,7 @@ func TestThePageIsSavedAsOneHTMLFile(t *testing.T) {
 	pageFrames(t, inst, ctx, func() bool { return pg.view != nil && pg.givenKey == inst.textKey })
 	require.False(t, pg.busy())
 
-	inst.takePage()
+	inst.page.take()
 	require.True(t, pg.busy())
 	pageFrames(t, inst, ctx, func() bool { return !pg.busy() })
 	require.Len(t, host.stages, 1)
@@ -90,6 +91,38 @@ func TestThePageIsSavedAsOneHTMLFile(t *testing.T) {
 	assert.Contains(t, page, "<table>")
 	assert.Contains(t, page, "<audio controls")
 	assert.NotContains(t, page, "<script")
+	assert.Contains(t, page, `id="query:stats"`, "the page has the queries")
+	assert.Contains(t, page, `href="#query:stats"`, "and its figures lead to them")
+
+	// Left out, the page holds no statement.
+	pg.noQueries = true
+	inst.page.take()
+	pageFrames(t, inst, ctx, func() bool { return !pg.busy() })
+	settle(t, inst)
+	bus.mu.Lock()
+	page = string(bus.wrote)
+	bus.mu.Unlock()
+	assert.NotContains(t, page, "SELECT")
+	assert.NotContains(t, page, "#query:")
+	require.NoError(t, inst.Unmount(nil))
+}
+
+// A click on a figure in the preview opens the query it was read from, as
+// the page's link does.
+func TestAFigureOfThePreviewLeadsToItsQuery(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	inst := newApp()
+	require.NoError(t, inst.openSample("report"))
+	read(t, inst)
+	ctx := app.NewStaticFrameContext(nil)
+	inst.showPage()
+	pg := &inst.page
+	pageFrames(t, inst, ctx, func() bool { return pg.view != nil && pg.givenKey == inst.textKey })
+	pg.follow([]notebookview.ValClick{{Record: "stats", Column: "worst_ms"}})
+	assert.True(t, pg.unfolded["stats"])
+	pg.noQueries = true
+	pg.follow([]notebookview.ValClick{{Record: "slowest", Column: "region"}})
+	assert.False(t, pg.unfolded["slowest"], "a page without the queries leads nowhere")
 	require.NoError(t, inst.Unmount(nil))
 }
 
@@ -106,7 +139,7 @@ func TestThePageNeedsAHostThatDrawsOffTheWindow(t *testing.T) {
 	inst.showPage()
 	pg := &inst.page
 	pageFrames(t, inst, ctx, func() bool { return pg.view != nil && pg.givenKey == inst.textKey })
-	inst.takePage()
+	inst.page.take()
 	pageFrames(t, inst, ctx, func() bool { return !pg.busy() })
 	assert.Contains(t, inst.problemText(sourceFileDoor), "this host draws nothing off the window")
 	bus.mu.Lock()

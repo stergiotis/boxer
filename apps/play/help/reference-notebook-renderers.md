@@ -35,7 +35,7 @@ records and nothing else.
 
 | Renderer | Reads | Also reads |
 | --- | --- | --- |
-| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max`, `height` |
+| `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max`, `height`, `caption` |
 | `kv` | any columns, one labelled block per row (up to 24 rows) | a gloss in an alias, including `gloss/url` links |
 | `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `tip` to add text to each point's hover; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log`, `step`, `x_title` and `y_title` |
 | `series` | the first time column as the axis and every numeric column as a lane, whatever they are called | members `scores` and `spans` |
@@ -71,9 +71,13 @@ SELECT * FROM edges
 
 - **Nothing is selected.** A click that would write a signal in play writes
   nothing, and a pane that reads a signal reads none.
-- **Controls last as long as the view.** A chart switched to bars is not
-  written into the notebook. The mark a chart starts with is the cell's to
-  name, in a `chart_opts` row: `bar`, `stacked`, `line`, `scatter` or
+- **A page shows the picture alone.** The row of controls above a pane, and
+  the line that counts what it drew, are there while the cell is open for
+  change and gone when it is read. What a picture leaves out, rows past a
+  cap or a label without room, is still said above it. What is
+  picked for a chart there, its mark, its direction or a log scale, is written
+  into its `chart_opts`; what is picked for another pane lasts until the
+  notebook is closed. `chart_opts` is one row, whose `mark` is `bar`, `stacked`, `line`, `scatter` or
   `range`, and `orientation` `horizontal` lays a bar, stacked or range
   chart on its side, `log` `true` starts the value axis on a log scale,
   and `step` names the series a line or scatter draws as step lines. A mark the result does not offer,
@@ -105,9 +109,9 @@ SELECT * FROM edges
   WITH chart_opts AS (SELECT 'scatter' AS mark)
   SELECT size AS x, score, model AS label, tip FROM sized
   ```
-- **`x_title` and `y_title` name the axes.** Without them the x axis is
-  titled `x`, after its column, and the value axis by its lane when there
-  is one lane, else not at all. The titles name the data's axes, so a
+- **`x_title` and `y_title` name the axes.** Without them the x axis has
+  no title, and the value axis is titled by its lane when there is one lane,
+  else not at all. The titles name the data's axes, so a
   horizontal chart draws `x_title` down the left, and the hover names the
   values by them:
 
@@ -161,6 +165,18 @@ SELECT * FROM edges
   WITH cell_opts AS (SELECT 240 AS height)
   SELECT t AS x, region AS series, p99 FROM readings
   ```
+- **A cell can have a caption.** `cell_opts.caption` is a line of text under
+  the result. In the exported page it is also what a screen reader says of
+  the picture:
+
+  ```sql chart
+  WITH cell_opts AS (SELECT 'Lag at the 99th percentile, by region.' AS caption)
+  SELECT t AS x, region AS series, p99 FROM readings
+  ```
+- **A table writes a UTC time as briefly as it can.** A column of whole
+  hours reads `2026-11-02 14:00`, one of whole days `2026-11-02`, with `UTC`
+  under the header where there is a time of day. A time in another zone
+  keeps its offset.
 - **The wheel scrolls the page.** Over a `chart`, `series`, `dist` or
   `graphview` plot the mouse wheel scrolls the notebook; Ctrl+wheel or a
   pinch zooms the plot, and a drag still pans it.

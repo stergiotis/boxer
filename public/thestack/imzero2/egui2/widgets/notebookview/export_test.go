@@ -1,6 +1,7 @@
 package notebookview_test
 
 import (
+	"html"
 	"io/fs"
 	"strings"
 	"testing"
@@ -115,13 +116,43 @@ func TestExportTakesAPicturePerDrawnCell(t *testing.T) {
 
 	// The page is put together from it.
 	st := v.ExportStatus()
-	assert.Equal(t, "sealed", st.Label)
+	assert.Equal(t, "results match their queries", st.Label)
 	assert.Equal(t, nbhtml.ToneSuccess, st.Tone)
 	page, err := nbhtml.Render(ex.Page(svgs, fixture.Name, fixture.FS(), nil))
 	require.NoError(t, err)
 	assert.Contains(t, string(page), "<svg")
 	assert.Contains(t, string(page), "<table>")
 	assert.Contains(t, string(page), `<audio controls`)
+
+	// Every record cell is in the page with its statement, and every cell
+	// that was answered says from what; a page without the queries has none.
+	asText := html.EscapeString(strings.TrimRight(firstRecord(t, nb).Body, "\n"))
+	assert.Contains(t, string(page), asText)
+	for i := range cells {
+		switch {
+		case nb.Cells[i].Kind == mdnotebook.CellKindRecord:
+			require.NotNil(t, cells[i].Query)
+			assert.GreaterOrEqual(t, cells[i].Query.Rows, int64(0), nb.Cells[i].Name)
+		case drawn[i]:
+			assert.NotEmpty(t, cells[i].Sources)
+		}
+	}
+	bare := v.NewExport(notebookview.ExportOptions{NoQueries: true})
+	take(t, bare)
+	page, err = nbhtml.Render(bare.Page(svgs, fixture.Name, fixture.FS(), nil))
+	require.NoError(t, err)
+	assert.NotContains(t, string(page), asText)
+}
+
+func firstRecord(t *testing.T, nb *mdnotebook.Notebook) *mdnotebook.Cell {
+	t.Helper()
+	for i := range nb.Cells {
+		if nb.Cells[i].Kind == mdnotebook.CellKindRecord {
+			return &nb.Cells[i]
+		}
+	}
+	require.Fail(t, "the notebook holds no record")
+	return nil
 }
 
 // A view that holds no notebook has nothing to take.

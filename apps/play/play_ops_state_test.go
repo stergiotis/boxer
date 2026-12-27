@@ -242,3 +242,93 @@ func TestListHistoryReadsTheSessionNewestFirst(t *testing.T) {
 	assert.Equal(t, "SELECT 1", page.Runs[0].Sql)
 	assert.Equal(t, int32(1), page.Runs[0].Index)
 }
+
+// DescribeSqlDefinition extracts parameter slots and unpinned live signals
+// purely from fixed SQL text (ADR-0274 §SD2): static and dynamic CTE enums,
+// datetime pairs, pinned defaults, seeded and pane-output signals.
+func TestDescribeSqlDefinitionExtractsParamsAndSignals(t *testing.T) {
+	const sql = "SET param_level = 2;\n" +
+		"SET param_catalog = '';\n" +
+		"-- play: enum level 1=Macro,2=Micro,3\n" +
+		"-- play: enum catalog =All catalogs from catalogs\n" +
+		"-- play: expr cond = x > 0\n" +
+		"WITH catalogs AS (SELECT 'main' AS value)\n" +
+		"SELECT {level:UInt8}, {catalog:String}, {cond:Expr}, {from:DateTime64(3)}, {to:DateTime64(3)}, " +
+		"{selection_key:String}, {threshold:Int64}, {tl_from:DateTime64(3, 'UTC')}"
+
+	params, signals, note := DescribeSqlDefinition(sql)
+	assert.Empty(t, note)
+
+	byParam := make(map[string]ParamDef, len(params))
+	for _, p := range params {
+		byParam[p.Name] = p
+	}
+	level := byParam["level"]
+	assert.Equal(t, "pinned", level.Tier)
+	assert.Equal(t, "enum", level.Widget)
+	require.NotNil(t, level.Default)
+	assert.Equal(t, "2", *level.Default)
+	assert.Equal(t, []ParamOption{{Value: "1", Label: "Macro"}, {Value: "2", Label: "Micro"}, {Value: "3"}}, level.Options)
+	assert.Empty(t, level.OptionsCte)
+
+	cat := byParam["catalog"]
+	assert.Equal(t, "pinned", cat.Tier)
+	assert.Equal(t, "enum", cat.Widget)
+	assert.Equal(t, []ParamOption{{Value: "", Label: "All catalogs"}}, cat.Options)
+	assert.Equal(t, "catalogs", cat.OptionsCte, "dynamic CTE options are named without querying the database")
+
+	cond := byParam["cond"]
+	assert.Equal(t, "pinned", cond.Tier)
+	assert.Equal(t, "expr", cond.Widget)
+	require.NotNil(t, cond.Default)
+	assert.Equal(t, "x > 0", *cond.Default)
+
+	assert.Equal(t, "datetime pair", byParam["from"].Widget)
+	assert.Equal(t, "to", byParam["from"].With)
+	assert.Equal(t, "from", byParam["to"].With)
+	assert.Equal(t, "live", byParam["threshold"].Tier)
+	assert.Nil(t, byParam["threshold"].Default)
+
+	bySig := make(map[string]SignalDef, len(signals))
+	for _, s := range signals {
+		bySig[s.Name] = s
+	}
+	assert.NotContains(t, bySig, "level", "pinned SET parameters are excluded from live signals")
+	assert.NotContains(t, bySig, "cond", "pinned -- play: expr slots are excluded from live signals")
+
+	selKey := bySig["selection_key"]
+	assert.True(t, selKey.Seeded)
+	assert.Empty(t, selKey.Refused)
+	assert.Equal(t, []string{"String"}, selKey.Types)
+
+	thresh := bySig["threshold"]
+	assert.False(t, thresh.Seeded)
+	assert.Empty(t, thresh.Refused)
+	assert.Equal(t, []string{"Int64"}, thresh.Types)
+
+	tl := bySig["tl_from"]
+	assert.True(t, tl.Seeded)
+	assert.Equal(t, "timeline", tl.Pane)
+	assert.Contains(t, tl.Refused, "set_timeline_window")
+}
+
+// PrimeBuffer populates parameter slots and signal types immediately without
+// waiting for the editor's typing debounce, so fixed-SQL embedders serve
+// get_state and set_param from the first frame.
+func TestPrimeBufferPopulatesSlotsWithoutDebounce(t *testing.T) {
+	inner := NewPlayApp(nil, newLiveQueryGraph(nil, memory.NewGoAllocator(), 4), stateTestSql, nil)
+	inner.PrimeBuffer()
+	l := &PlayLauncher{inner: inner}
+	h := l.Operations()
+
+	st := queryOp[PlayState](t, h, opGetState, nil)
+	level := paramByName(st, "level")
+	assert.Equal(t, "enum", level.Widget)
+	assert.Equal(t, "2", level.Value)
+	qs, ok := signalByName(st, "q")
+	require.True(t, ok)
+	assert.Equal(t, []string{"String"}, qs.Types)
+
+	require.NoError(t, applyOp(t, h, opSetParam, SetParamArgs{Name: "level", Value: "3"}))
+	assert.Equal(t, "3", *inner.paramDrafts["level"])
+}

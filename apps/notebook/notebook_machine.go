@@ -71,7 +71,7 @@ func (inst *App) observePhase() (ph phaseE) {
 		return phaseUnreadable
 	case inst.cells.loading:
 		return phaseReading
-	case len(inst.cells.needed) > 0:
+	case len(inst.cells.needed)+len(inst.cells.blocked) > 0:
 		return phaseNeedsRun
 	case inst.doc.unsaved() || inst.cells.hasRunResults():
 		return phaseUnstored

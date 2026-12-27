@@ -111,7 +111,7 @@ func (inst *App) build() {
 		return
 	}
 	registered := &paneEntry{key: keyRegistered, label: "The report sample, by its slug",
-		how: "notebooklet.Embed(\"report\", …): a notebook of a registered book, the same document the launcher lists as a notebooklet. It shows what it stores until Run live."}
+		how: "notebooklet.Embed(\"report\", …): a notebook of a registered book, the same document the launcher lists as a notebooklet. It shows what it stores until Run."}
 	own := &paneEntry{key: keyOwn, label: "A notebook of the host's own",
 		how: "notebook.NewEmbedded(text, …): a document this app wrote, which no launcher lists. It stores nothing, so it runs when the window opens."}
 	inst.panes = []*paneEntry{registered, own}
@@ -215,7 +215,7 @@ func (inst *App) renderHostRead(e *paneEntry) {
 		row("runs attributed to", e.pane.Identity())
 		row("reading", st.Reading)
 		if !st.RunAt.IsZero() {
-			row("computed", st.RunAt.Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" records in "+strconv.FormatInt(st.TookMs, 10)+" ms")
+			row("computed", st.RunAt.Local().Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" queries in "+strconv.FormatInt(st.TookMs, 10)+" ms")
 		}
 		if st.LastErr != "" {
 			// The verbatim error is the board's, in the row above.

@@ -66,6 +66,8 @@ type filesDriver struct {
 	density         styletokens.DensityE
 	widths          *colwidth.Resolver
 	static          bool
+	// noFilter leaves out the filter field, for a picture nobody can type in.
+	noFilter bool
 
 	// emitted is the path last published, so a cursor that lands where it
 	// already was does not re-emit every frame.
@@ -178,6 +180,7 @@ func (inst *filesDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k p
 		Widths:     inst.widths,
 		WidthTag:   "files",
 		MaxHeight:  inst.paneH,
+		HideFilter: inst.noFilter,
 	})
 	inst.flushWidths()
 	inst.routeBrowser(res, dirBefore, byBefore, descBefore)

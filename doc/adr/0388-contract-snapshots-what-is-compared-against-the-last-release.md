@@ -1,106 +1,111 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-20
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-26
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0388: Contract snapshots — what is compared against the last release
 
 ## Context
 
-The tree's goldens (DDL, codecs, vocabularies) are rewritten by their own
-tests, and CI checks only that the tree is clean afterwards. A golden that
-changes in a commit is therefore accepted as soon as it is regenerated: the
-check says the generated text matches the generator, not that it still
-matches what a deployment or another build holds. Nothing compared any
-stored, wire or command-line shape with the shape at the last release, so a
-column rename, a membership id that moved, a removed CLI flag or a bumped
-wire version reached `main` looking like any other regeneration.
+The repository's golden files (DDL schemas, codecs, vocabularies) are rewritten
+by their own tests, and CI checks only that the working tree is clean
+afterwards. A golden file modified in a commit is therefore accepted as soon as
+it is regenerated: the check proves that generated output matches its generator,
+not that it stays compatible with an existing deployment or another build.
+
+Nothing previously compared stored schemas, wire formats, or command-line
+definitions against the last release. As a result, a column rename, a shifted
+membership id, a removed CLI flag, or a bumped wire version could reach `main`
+looking like an ordinary regeneration.
 
 ## Decision
 
-We keep a **contract snapshot** of the tree in `contracts/<commit>/`,
-named for the commit it was taken at and pointed to by `contracts/BASELINE`,
-and compare the tree against it with `boxer gov contracts diff`
-(`scripts/ci/contracts.sh`). The baseline moves when the owner takes a
-release; between releases it stays fixed, so every difference accumulated
-since is in view.
+The repository keeps a **contract snapshot** in `contracts/<commit>/`, named for
+the commit's 9-character short hash and pointed to by
+[`contracts/BASELINE`](../../contracts/BASELINE). Running
+`boxer gov contracts diff` via
+[`scripts/ci/contracts.sh`](../../scripts/ci/contracts.sh) compares the working
+tree against that snapshot. The maintainer moves the baseline when cutting a
+release; between releases it stays fixed so every accumulated change remains in
+view.
 
-**What is in a snapshot** (`public/gov/contracts`), with the rule that
-decides whether a difference is **additive**:
+**Snapshot contents** ([`public/gov/contracts`](../../public/gov/contracts)) and
+the rule deciding when a difference is **additive**:
 
 | Kind | What | Additive when |
 | --- | --- | --- |
-| `ddl` | the DDL golden of every production table (`*_ddl_clickhouse.out.sql`, not examples, demos, fixtures, the leeway documentation anchor or the shared-section demonstration store) | every line of the baseline is still there, compared as trimmed lines with a trailing comma dropped; a new table |
-| `membership` | the membership-assignment golden of every vocabulary | every line of the baseline is still there; a new vocabulary |
-| `lwsurface` | the leeway SQL surface's generation, digest and function roster (ADR-0171) | functions only added; a changed digest only with a higher generation, because an older build leaves a newer surface in place (ADR-0171, update of 2026-11-20) |
-| `env` | the registered environment variable names (ADR-0009) | names only added, or removed with a tombstone (`env.RetiredVars`) |
-| `idl` | the imzero2 IDL fingerprint | never: the fingerprint cannot say what changed |
-| `version` | the wire and format version constants — the bus `wireVersion`s, `capture.TreeVersion`, `jackstay.PlanFormatVersion`, the canonical wire's `Version`, the notebook, workstatelet and scene `FormatVersion`s | only added: a version moves exactly when an older reader cannot read the newer form |
-| `cli` | every command path and flag under the boxer CLI | commands and flags only added |
+| `ddl` | the DDL golden of every production table (`*_ddl_clickhouse.out.sql`, excluding examples, demos, fixtures, the leeway documentation anchor, and the shared-section demonstration store) | every line of the baseline remains present (compared as trimmed lines with any trailing comma dropped), or a new table is added |
+| `membership` | the membership-assignment golden of every vocabulary | every line of the baseline remains present, or a new vocabulary is added |
+| `lwsurface` | the leeway SQL surface's generation, digest, and function roster (ADR-0171) | functions are only added; a digest change is paired with a higher generation, because an older build leaves a newer surface in place (ADR-0171, update of 2026-11-20) |
+| `env` | the registered environment variable names (ADR-0009) | names are only added, or removed with a tombstone (`env.RetiredVars`) |
+| `idl` | the imzero2 IDL fingerprint | never: the fingerprint alone cannot describe what changed |
+| `version` | wire and format version constants (`wireVersion`, `WireVersion`, `capture.TreeVersion`, `jackstay.PlanFormatVersion`, `canonwire/runtime` `Version`, and the notebook, workstatelet, and scene `FormatVersion` constants) | only added: a version changes only when an older reader cannot parse the newer format |
+| `cli` | every command path and flag under the `boxer` CLI | commands and flags are only added |
 
-A removed item is never additive, except a tombstoned environment variable.
+A removed item is never additive, except for a tombstoned environment variable.
 
-**Acknowledging a non-additive change.** A note under `doc/migration/`
-names the change on a line `contract: <kind>/<item>` (the key `diff`
-prints). The note is the place a reader upgrading a deployment finds what to
-do, so writing it is what makes the change pass; `diff` reports the change
-as acknowledged and names the note. The baseline is not regenerated to make
-a change pass.
+**Acknowledging a non-additive change.** A migration note under
+[`doc/migration/`](../migration/) names the change with
+`contract: <kind>/<item>` (the key `diff` prints), either on a plain line or
+inside backticks in a Markdown bullet. Because that note is where an operator
+upgrading a deployment learns what to do, writing it makes the check pass:
+`diff` reports the change as acknowledged and cites the note. The baseline is
+never regenerated just to silence a diff.
 
 ## Alternatives
 
-- **Regenerate the baseline with the change.** Every commit would carry its
-  own baseline, and the comparison would be against the previous commit
-  rather than the release; a change and its acknowledgment would be the same
-  diff to a reviewer. Killed: it compares against the wrong thing.
-- **Compare against a git tag.** Needs the tag to exist and a build of the
-  tagged tree in CI. Tagging is the owner's act, and a committed snapshot
-  makes the comparison an offline file read. Kept as a possible later source
-  for the snapshot, not the comparison.
-- **Byte-compare the goldens.** Every added column would need an
-  acknowledgment; the line rule lets additions through and stops at the
-  first line of the baseline that moved.
-- **Classify the IDL by parsing it.** The fingerprint is what the client
-  and the host already agree on; a structural IDL diff is the IDL
-  handshake's to own. Deferred.
+- **Regenerate the baseline with each change.** Rejected: every commit would
+  replace its own baseline, comparing against the previous commit instead of
+  the last release, and hiding the breaking change inside the baseline diff.
+- **Compare directly against a git tag.** Deferred as a future snapshot source,
+  rejected as the comparison method: it requires an existing tag and a clean
+  build of the tagged tree in CI, whereas a committed snapshot lets `diff` run
+  offline from disk.
+- **Byte-compare golden files.** Rejected: every appended column would require
+  an acknowledgment. The line rule admits additions and stops at the first
+  baseline line that changed or disappeared.
+- **Parse and structurally diff the IDL.** Deferred: the fingerprint is already
+  what the client and host check during handshake, so structural IDL diffing
+  belongs to the IDL handshake layer.
 
 ## Consequences
 
 ### Positive
 
-- A shape change that a deployment or another build depends on is seen in
-  the commit that makes it, and passes only with a migration note.
-- The snapshot is plain text; reviewing a baseline move reads as a diff.
+- Breaking changes to contracts that deployments or other builds depend on
+  appear in the commit that introduces them and pass only with a migration note.
+- Snapshots are plain text, so moving the baseline at release time reads as a
+  standard diff in review.
 
 ### Negative
 
-- A snapshot is only as complete as its kinds. Codec goldens and the
-  canonical-wire field layout are not in it; their version constants are.
-- The line rule is a heuristic: a DDL change that keeps every line and
-  changes meaning (a new `TTL` line, say) passes as additive.
-- The `cli` kind covers the boxer CLI's tree as linked into it, not other
-  binaries' flags.
-- Any branch that changes a contract will see the baseline as stale until
-  the baseline is retaken after integration.
+- Coverage is limited to the seven snapshot kinds. Codec goldens and
+  canonical-wire field layouts are tracked through their version constants, not
+  snapshotted directly.
+- The line rule is a heuristic: a DDL edit that keeps every existing line while
+  changing semantics (for example, appending a `TTL` clause) passes as additive.
+- The `cli` kind covers the `boxer` CLI command tree as linked into it, not
+  flags on separate binaries.
+- Between releases, non-additive changes stay flagged against the last release
+  baseline and require migration-note acknowledgments until the maintainer
+  re-baselines after cutting a release.
 
 ### Neutral
 
-- The snapshot is taken by the boxer CLI, which links every package; the
-  roster, the registry and the IDL fingerprint are read in-process, the
-  goldens and version constants from the tree.
+- The `boxer` CLI takes the snapshot because it links every package. The SQL
+  roster, environment registry, command tree, and IDL fingerprint are read
+  in-process, while goldens and version constants are scanned from disk.
 
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
-| `contracts/<commit>/`, `contracts/BASELINE` | added | retaken at a release |
-| `boxer gov contracts snapshot` / `diff` | added | `scripts/ci/contracts.sh` |
-| `doc/migration/*.md` | gains `contract: <kind>/<item>` lines | — |
+| `contracts/<commit>/`, [`contracts/BASELINE`](../../contracts/BASELINE) | added | retaken when cutting a release |
+| `boxer gov contracts snapshot` / `diff` | added | [`scripts/ci/contracts.sh`](../../scripts/ci/contracts.sh) |
+| `doc/migration/*.md` | gains `contract: <kind>/<item>` entries | none |
 
 ## Migration — Tier 1
 
@@ -108,41 +113,51 @@ Nothing to migrate: the change is additive.
 
 ## Verification plan — Tier 1
 
-- **Lane.** `scripts/ci/contracts.sh` against the committed baseline; the
-  diff rules are unit-tested in `public/gov/contracts`.
-- **What would fail.** A non-additive difference without a note naming it
-  exits non-zero and lists `NOT ADDITIVE <kind>/<item>`.
-- **Where it runs.** A step of `scripts/ci/lint.sh`, and so of the nightly
-  and release runs.
-- **Gap.** A baseline
-  taken on a branch goes stale when other branches land; it is retaken
-  after integration.
+- **Lane.** [`scripts/ci/contracts.sh`](../../scripts/ci/contracts.sh) compares
+  the tree against the committed baseline; diff rules and acknowledgment parsing
+  are unit-tested in [`public/gov/contracts`](../../public/gov/contracts).
+- **What would fail.** Any unacknowledged non-additive difference exits
+  non-zero and prints `NOT ADDITIVE <kind>/<item>`.
+- **Where it runs.** As a blocking step of
+  [`scripts/ci/lint.sh`](../../scripts/ci/lint.sh), which both
+  [`scripts/ci/nightly.sh`](../../scripts/ci/nightly.sh) and
+  [`scripts/ci/release.sh`](../../scripts/ci/release.sh) invoke.
+- **Gap.** The line-based DDL heuristic misses semantic changes that leave all
+  baseline lines intact (such as a new `TTL` clause), and re-baselining after a
+  release remains an explicit maintainer step.
 
 ## Choices for review
 
-- Snapshot directory named by the commit's 9-character short hash, with a
-  `BASELINE` pointer file, rather than a tag name.
-- Acknowledgment by a migration-note line rather than a regenerated
-  snapshot or a separate allowlist file.
-- The production/non-production split of DDL goldens, including treating
-  the shared-section store as a demonstration.
-- A version-constant increase counted as non-additive.
-- The `cli` kind leaves out urfave/cli's `help` command and `--help` flag.
+- Snapshot directories are named by the commit's 9-character short hash with a
+  `BASELINE` pointer file, independent of git tag names.
+- Non-additive changes are acknowledged inside migration notes instead of by
+  regenerating the snapshot or maintaining a separate allowlist file.
+- Production/non-production DDL filtering treats the shared-section store as a
+  demonstration store.
+- Version-constant increments count as non-additive.
+- The `cli` kind omits `urfave/cli`'s built-in `help` command and `--help` flag.
 
 ## Status
 
-Proposed — awaiting review by the maintainer.
+Accepted 2026-12-26. Implemented in
+[`public/gov/contracts`](../../public/gov/contracts),
+[`contracts/BASELINE`](../../contracts/BASELINE), and
+[`scripts/ci/contracts.sh`](../../scripts/ci/contracts.sh), and active as a
+blocking step in [`scripts/ci/lint.sh`](../../scripts/ci/lint.sh),
+[`scripts/ci/nightly.sh`](../../scripts/ci/nightly.sh), and
+[`scripts/ci/release.sh`](../../scripts/ci/release.sh).
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
 ## References
 
-- [ADR-0009](./0009-environment-variable-registry.md) — the environment
+- [ADR-0009](./0009-environment-variable-registry.md): the environment
   variable registry and its tombstones.
-- [ADR-0106](./0106-identity-fibonacci-tags-build-tag-retirement.md) — a
+- [ADR-0106](./0106-identity-fibonacci-tags-build-tag-retirement.md): a
   golden that locks two implementations to one another, which a snapshot
   does not replace.
-- [ADR-0171](./0171-leeway-sql-read-surface.md) — the SQL read surface and
-  its stamp.
-- [doc/migration/](../migration/) — the notes that acknowledge a change.
+- [ADR-0171](./0171-leeway-sql-read-surface.md): the SQL read surface and
+  its generation stamp.
+- [`doc/migration/`](../migration/): the migration notes that acknowledge
+  non-additive changes.

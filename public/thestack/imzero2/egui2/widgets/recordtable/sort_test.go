@@ -310,3 +310,44 @@ func TestSortDictionaryDecimalBinaryAndViews(t *testing.T) {
 	s.Clicked(3)
 	assert.Equal(t, []int64{1, 3, 2, 0}, s.OrderFor(rec, 4), "StringView: apple, banana, fig, pear")
 }
+
+func TestSortNullsLastPinning(t *testing.T) {
+	rec := sortRec(t,
+		[]string{"b", "", "a"}, []bool{false, true, false},
+		[]int64{1, 2, 3})
+	defer rec.Release()
+
+	s := SortState{NullsLast: true}
+	s.Clicked(0)
+	assert.Equal(t, []int64{2, 0, 1}, s.OrderFor(rec, 3), "ascending: a, b, null")
+	s.Clicked(0)
+	assert.Equal(t, []int64{0, 2, 1}, s.OrderFor(rec, 3), "descending with NullsLast: b, a, null")
+
+	// Flipping NullsLast invalidates the cached permutation.
+	s.NullsLast = false
+	assert.Equal(t, []int64{1, 0, 2}, s.OrderFor(rec, 3), "descending without NullsLast: null, b, a")
+
+	// Float64 with NaN + Inf + NULL: under NullsLast, both NaNs and NULL stay at
+	// the bottom when descending while finite/infinite values reverse.
+	mem := memory.NewGoAllocator()
+	fb := array.NewFloat64Builder(mem)
+	defer fb.Release()
+	// 0:NaN, 1:10.0, 2:NULL, 3:-5.0, 4:math.Inf(1), 5:NaN
+	fb.Append(math.NaN())
+	fb.Append(10.0)
+	fb.AppendNull()
+	fb.Append(-5.0)
+	fb.Append(math.Inf(1))
+	fb.Append(math.NaN())
+	farr := fb.NewArray()
+	defer farr.Release()
+	frec := array.NewRecordBatch(
+		arrow.NewSchema([]arrow.Field{{Name: "f", Type: arrow.PrimitiveTypes.Float64, Nullable: true}}, nil),
+		[]arrow.Array{farr}, 6,
+	)
+	defer frec.Release()
+
+	sf := SortState{NullsLast: true}
+	sf.ClickedFrom(0, true) // descending first
+	assert.Equal(t, []int64{4, 1, 3, 0, 5, 2}, sf.OrderFor(frec, 6), "+Inf, 10, -5, NaN(0), NaN(5), NULL(2)")
+}

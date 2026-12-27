@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/stergiotis/boxer/apps/notebook/nbdraft"
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -109,6 +108,11 @@ func stateLine(qs queryState, own bool) (text string, tone styletokens.RGBA8, wa
 			return "Failed." + before, styletokens.ErrorDefault, true
 		}
 		return qs.name + " failed." + before, styletokens.ErrorDefault, true
+	case queryRefused:
+		if own {
+			return "Cannot run." + before, styletokens.ErrorDefault, true
+		}
+		return qs.name + " cannot run." + before, styletokens.ErrorDefault, true
 	}
 	return
 }
@@ -334,22 +338,14 @@ func (inst *cellStack) renderText(key uint64) {
 func (inst *cellStack) renderQuery(i int, key uint64, cell *mdnotebook.Cell) {
 	open := key == inst.open
 	unfolded := open || inst.queriesUnfolded || inst.unfolded[key]
+	constants := inst.constantsOf(key, cell)
+	if constants.row != nil && !unfolded {
+		inst.renderConstantsLine(key, cell, constants)
+		inst.renderFailure(i, key)
+		return
+	}
 	for range c.HorizontalTop().KeepIter() {
-		caret, tip := icons.PhCaretRight, "Show the query"
-		if unfolded {
-			caret, tip = icons.PhCaretDown, "Fold the query to one line"
-		}
-		for range c.EnabledUi(!open && !inst.queriesUnfolded).KeepIter() {
-			if c.Button(inst.ids.PrepareStr("fold"), c.Atoms().Text(caret+" "+cell.Name).Keep()).Frame(false).HoverText(tip).SendResp().HasPrimaryClicked() {
-				inst.taken = true
-				inst.want = wantedGesture{kind: gestureSelect, key: key}
-				if unfolded {
-					delete(inst.unfolded, key)
-				} else {
-					inst.unfold(key)
-				}
-			}
-		}
+		inst.renderFold(key, cell, open, unfolded)
 		if !unfolded {
 			c.LabelAtoms(c.Atoms().BeginRichText(statementLine(cell.Body)).Monospace().Small().Weak().End().Keep()).Truncate().Selectable(false).Send()
 		}
@@ -367,19 +363,47 @@ func (inst *cellStack) renderQuery(i int, key uint64, cell *mdnotebook.Cell) {
 	inst.renderResult(i)
 }
 
+// renderFold is the query's name, which folds and unfolds it.
+func (inst *cellStack) renderFold(key uint64, cell *mdnotebook.Cell, open bool, unfolded bool) {
+	caret, tip := icons.PhCaretRight, "Show the query"
+	if unfolded {
+		caret, tip = icons.PhCaretDown, "Fold the query to one line"
+	}
+	for range c.EnabledUi(!open && !inst.queriesUnfolded).KeepIter() {
+		if c.Button(inst.ids.PrepareStr("fold"), c.Atoms().Text(caret+" "+cell.Name).Keep()).Frame(false).HoverText(tip).SendResp().HasPrimaryClicked() {
+			inst.taken = true
+			inst.want = wantedGesture{kind: gestureSelect, key: key}
+			if unfolded {
+				delete(inst.unfolded, key)
+			} else {
+				inst.unfold(key)
+			}
+		}
+	}
+}
+
+// renderConstantsLine is a folded query of constants.
+func (inst *cellStack) renderConstantsLine(key uint64, cell *mdnotebook.Cell, constants *constantsShown) {
+	for range c.HorizontalWrapped().KeepIter() {
+		inst.renderFold(key, cell, false, false)
+		inst.renderConstants(key, constants)
+	}
+}
+
 func statementLine(body string) string {
 	return firstLine(strings.Join(strings.Fields(body), " "), statementPreview)
 }
 
-// renderFailure is what the server said of a query that failed.
+// renderFailure is what the server said of a query that failed, or why one is
+// not sent.
 func (inst *cellStack) renderFailure(i int, key uint64) {
-	if i >= len(inst.cells) || inst.cells[i].state != queryFailed {
+	if i >= len(inst.cells) || inst.cells[i].state != queryFailed && inst.cells[i].state != queryRefused {
 		return
 	}
 	text := inst.cells[i].failure.Error
-	c.Label(firstLine(text, 300)).Wrap().Send()
+	c.Label(capital(firstLine(text, 300))).Wrap().Send()
 	if strings.TrimSpace(text) != firstLine(text, 300) {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("failure"), c.WidgetText().Text("What the server said").Keep()).KeepIter() {
+		for range c.CollapsingHeader(inst.ids.PrepareStr("failure"), c.WidgetText().Text("All of it").Keep()).KeepIter() {
 			c.LabelAtoms(c.Atoms().BeginRichText(text).Monospace().Small().End().Keep()).Wrap().Send()
 		}
 	}
@@ -409,14 +433,15 @@ func (inst *cellStack) renderResult(i int) {
 func (inst *cellStack) renderChart(i int, key uint64, cell *mdnotebook.Cell) {
 	switch {
 	case key == inst.open:
-		small(cell.Renderer)
+		small(rendererNoun(cell.Renderer))
+		inst.renderForm(cell.Renderer)
 		inst.renderEditor(false)
 	case key == inst.selected:
-		c.LabelAtoms(c.Atoms().BeginRichText(cell.Renderer + " · ").Small().Weak().End().
+		c.LabelAtoms(c.Atoms().BeginRichText(rendererNoun(cell.Renderer) + " · ").Small().Weak().End().
 			BeginRichText(statementLine(cell.Body)).Monospace().Small().Weak().End().Keep()).Truncate().Selectable(false).Send()
 	}
 	if _, waits := inst.view.Refusal(i); waits {
-		c.LabelAtoms(c.Atoms().BeginRichText("The " + cell.Renderer + " shows here once " + strings.Join(inst.view.Reads(i), ", ") + " has run.").Weak().End().Keep()).Wrap().Send()
+		c.LabelAtoms(c.Atoms().BeginRichText("The " + rendererNoun(cell.Renderer) + " shows here once " + strings.Join(inst.view.Reads(i), ", ") + " has run.").Weak().End().Keep()).Wrap().Send()
 		return
 	}
 	inst.renderResult(i)
@@ -430,13 +455,13 @@ func (inst *cellStack) renderEditor(named bool) {
 			c.TextEdit(inst.ids.PrepareStr("name"), inst.name, false).AccessibleName("Query name").DesiredWidth(180).SendRespVal(&inst.name)
 		}
 	}
-	res := inst.query.Bind(sqleditor.Frame{
+	inst.readTables()
+	_, keys := inst.assist.Edit(inst.query, sqleditor.Frame{
 		View: inst.queryView, Value: &inst.buf, CaptureKeys: openQueryKeyMask, CaptureChords: openQueryChordMask,
 		Rows: uint32(max(strings.Count(inst.buf, "\n")+1, 3)), Hint: "SELECT …",
 	})
-	inst.query.Render(sqleditor.Decoration{})
 	key := inst.openKey()
-	for _, k := range res.Keys {
+	for _, k := range keys {
 		switch {
 		case k.Code == keycodes.Escape:
 			inst.want = wantedGesture{kind: gestureClose, key: key}
@@ -459,7 +484,8 @@ func (inst *cellStack) renderAdded() {
 				inst.renderEditor(true)
 				inst.renderRunButton(addedKey)
 			default:
-				small(inst.adding.renderer)
+				small(rendererNoun(inst.adding.renderer))
+				inst.renderForm(inst.adding.renderer)
 				inst.renderEditor(false)
 			}
 		}
@@ -537,7 +563,7 @@ func (inst *cellStack) renderMargin(i int, key uint64) {
 		inst.renderRunButton(key)
 	}
 	if cell.Kind == mdnotebook.CellKindPresentation && key != inst.open {
-		if inst.ghost("edit", icons.PhPencilSimple+" Edit", "Change the statement of this "+cell.Renderer+" (Enter)") {
+		if inst.ghost("edit", icons.PhPencilSimple+" Edit", "Change the statement of this "+rendererNoun(cell.Renderer)+" (Enter)") {
 			inst.want = wantedGesture{kind: gestureOpen, key: key}
 		}
 	}
@@ -554,6 +580,9 @@ func (inst *cellStack) ghost(id string, label string, tip string) (clicked bool)
 
 func (inst *cellStack) renderRunButton(key uint64) {
 	why := inst.whyNoRun()
+	if i := inst.indexOf(key); why == "" && i >= 0 && inst.nb.Cells[i].Kind == mdnotebook.CellKindRecord {
+		why = inst.whyNotRun([]string{inst.nb.Cells[i].Name})
+	}
 	if key == addedKey || key == inst.open {
 		// What is typed may be the first query there is, or a better one.
 		why = ""
@@ -590,9 +619,18 @@ func (inst *cellStack) addItems(next uint64) (chosen bool) {
 	}
 	item("text", icons.PhTextT+" Text", mdnotebook.CellKindProse, "")
 	item("query", icons.PhDatabase+" Query", mdnotebook.CellKindRecord, "")
+	item("values", icons.PhSliders+" Values to set", mdnotebook.CellKindRecord, addedConstants)
 	c.Separator().Send()
-	for _, r := range nbdraft.KnownRenderers() {
-		item("as-"+r, icons.PhChartLine+" Shown as "+r, mdnotebook.CellKindPresentation, r)
+	usual, others := offeredRenderers()
+	for _, s := range usual {
+		item("as-"+s.renderer, icons.PhChartLine+" "+s.label, mdnotebook.CellKindPresentation, s.renderer)
+	}
+	if len(others) > 0 {
+		for range c.MenuButton(c.Atoms().Text(icons.PhChartLine + " Other views").Keep()).KeepIter() {
+			for _, s := range others {
+				item("as-"+s.renderer, s.label, mdnotebook.CellKindPresentation, s.renderer)
+			}
+		}
 	}
 	return
 }

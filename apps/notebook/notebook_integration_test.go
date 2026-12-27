@@ -21,7 +21,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/stergiotis/boxer/apps/notebook/launchcfg"
+	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
+	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/fs/lading"
 	"github.com/stergiotis/boxer/public/fs/lading/ladingschema"
 	"github.com/stergiotis/boxer/public/keelson/data/storeexec"
@@ -105,10 +107,13 @@ func scratchServer(t *testing.T) (url string) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Setenv("CLICKHOUSE_URL", url)
-	t.Setenv("CLICKHOUSE_ENDPOINT", "")
-	t.Setenv("CLICKHOUSE_USER", "")
-	t.Setenv("CLICKHOUSE_PASSWORD", "")
+	// The registry keeps the first value it resolved, so a variable set here
+	// is not seen when an earlier test asked for the server.
+	for v, value := range map[*env.StringVar]string{clickhouseenv.Endpoint: url, clickhouseenv.URL: url, clickhouseenv.User: "", clickhouseenv.Password: ""} {
+		v.Override(value)
+		t.Cleanup(v.ClearOverride)
+	}
+	require.Equal(t, url, chclient.ConfigFromEnv().URL, "nothing is written to a server that is not the test's own")
 	return url
 }
 
@@ -267,7 +272,7 @@ func TestRunLiveAgainstAServer(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
 	h := inst.Operations()
-	inst.run = serverRun(chclient.Config{URL: url, User: "default"}, string(AppId), "run-live", 1, LiveMaxBytes)
+	inst.run, _ = serverSend(chclient.Config{URL: url, User: "default"}, string(AppId), "run-live", 1, LiveMaxBytes)
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "report"}))
 	read(t, inst)
 	require.NoError(t, command(t, h, opRunLive, RunArgs{}))

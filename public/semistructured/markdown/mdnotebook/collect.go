@@ -3,6 +3,7 @@ package mdnotebook
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"sort"
@@ -55,12 +56,15 @@ type recordStatement struct {
 	name string
 	// onlyKey is the record's SQL-style name (c.Name) even when name was
 	// replaced with c.Id for an invalid block id, so ComputeOptions.Only and
-	// ComputeGroups still match it.
+	// ComputeGroups still match it. It is "" for a record whose name another
+	// one has.
 	onlyKey string
 	text    string
 	// withEnd is the offset in text after the statement's own WITH keyword,
 	// -1 when it has no WITH list.
 	withEnd int
+	// parsed is the statement's tree.
+	parsed *nanopass.ParseResult
 	// tables are the tables the statement names without a database, the
 	// records it reads among them.
 	tables []string
@@ -124,27 +128,60 @@ func statementText(body string) (text string) {
 	if strings.HasSuffix(text, ";") {
 		return strings.TrimSpace(strings.TrimSuffix(text, ";"))
 	}
-	// Strip a trailing semicolon before a trailing line comment (`SELECT 1; -- note`).
-	if nl := strings.LastIndexByte(text, '\n'); true {
-		last := text[nl+1:]
-		if idx := strings.Index(last, "--"); idx >= 0 {
-			before := strings.TrimRight(last[:idx], " \t")
-			if strings.HasSuffix(before, ";") {
-				head := text[:nl+1] + strings.TrimSuffix(before, ";")
-				if strings.TrimSpace(head) != "" {
-					return strings.TrimSpace(head)
-				}
-			}
+	// A `;` with nothing but comments after it (`SELECT 1; -- note`).
+	if end := endingSemicolon(text); end >= 0 {
+		if head := strings.TrimSpace(text[:end]); head != "" {
+			return head
 		}
 	}
 	return text
+}
+
+// endingSemicolon is the offset of the last `;` of sql that stands outside
+// its literals, quoted names and comments when only comments follow it, -1
+// otherwise.
+func endingSemicolon(sql string) (at int) {
+	at = -1
+	for i := 0; i < len(sql); {
+		switch ch := sql[i]; {
+		case ch == '\'' || ch == '"' || ch == '`':
+			at = -1
+			for i++; i < len(sql) && sql[i] != ch; i++ {
+				if sql[i] == '\\' {
+					i++
+				}
+			}
+			i++
+		case ch == '-' && strings.HasPrefix(sql[i:], "--"):
+			n := strings.IndexByte(sql[i:], '\n')
+			if n < 0 {
+				return at
+			}
+			i += n + 1
+		case ch == '/' && strings.HasPrefix(sql[i:], "/*"):
+			n := strings.Index(sql[i+2:], "*/")
+			if n < 0 {
+				return at
+			}
+			i += n + 4
+		case ch == ';':
+			at = i
+			i++
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			i++
+		default:
+			at = -1
+			i++
+		}
+	}
+	return at
 }
 
 func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	text := statementText(c.Body)
 	st = recordStatement{name: c.Name, onlyKey: c.Name, text: text, withEnd: -1}
 	fail := func(what string) (recordStatement, error) {
-		return st, eb.Build().Str("record", c.Name).Errorf("a record is one SELECT: %s", what) //boxer:lint disable=CS013 reason="the refusal reaches the person as text (the notebook app shows Buffer's and Collect's err.Error()); what is the whole reason"
+		return st, eb.Build().Str("record", c.Name).Errorf("it has to be one SELECT: %s", what) //boxer:lint disable=CS013 reason="the refusal reaches the person as text (the notebook app shows it beside the query); what is the whole reason"
 	}
 	if text == "" {
 		return fail("the fence is empty")
@@ -153,17 +190,18 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	if pErr != nil {
 		if at := nanopass.SyntaxErrorDiagnostics(pErr); len(at) > 0 {
 			// The parser's line:column lines are what the author mends
-			// the statement from; the wrapped error's text leaves them out.
-			return st, eb.Build().Str("record", c.Name).Errorf("the record's statement does not parse, at line:column of the statement: %s: %w", strings.Join(at, "; "), pErr) //boxer:lint disable=CS013 reason="the refusal reaches the notebook's author as text (a run's failure, Buffer's and Collect's err.Error()); the positions are what the statement is mended from"
+			// the statement from; the parser's own error says only that there
+			// are some.
+			return st, eb.Build().Str("record", c.Name).Errorf("the statement does not parse, at line:column %s", strings.Join(at, "; ")) //boxer:lint disable=CS013 reason="the refusal reaches the notebook's author as text (a run's failure, Buffer's and Collect's err.Error()); the positions are what the statement is mended from"
 		}
-		return st, eb.Build().Str("record", c.Name).Errorf("the record's statement does not parse: %w", pErr)
+		return st, eb.Build().Str("record", c.Name).Errorf("the statement does not parse: %w", pErr)
 	}
 	qs, ok := pr.Tree.(*grammar1.QueryStmtContext)
 	if !ok || qs.Query() == nil {
 		return fail("it is another kind of statement")
 	}
 	if qs.FORMAT() != nil {
-		return fail("it names a FORMAT, which collection chooses")
+		return fail("it names a FORMAT, which the notebook chooses")
 	}
 	q := qs.Query().(*grammar1.QueryContext)
 	if len(q.AllSetStmt()) > 0 {
@@ -177,18 +215,18 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 		_, isSlot := ctx.(*grammar1.ParamSlotContext)
 		return isSlot
 	}); len(slots) > 0 {
-		return fail("it reads the parameter " + slots[0].GetText() + ", and a notebook holds no parameters")
+		return fail("it reads the parameter " + slots[0].GetText() + ", and a notebook has none; a query of one row of constants holds such values")
 	}
 	if c := su.Ctes(); c != nil {
 		cc := c.(*grammar1.CtesContext)
 		if cc.RECURSIVE() != nil {
-			return fail("WITH RECURSIVE cannot follow the records before it in one WITH list")
+			return fail("WITH RECURSIVE cannot follow the queries before it in one WITH list")
 		}
 		// Token offsets count runes.
 		stop := cc.WITH().GetSymbol().GetStop()
 		st.withEnd = len(string([]rune(text)[:stop+1]))
 	}
-	st.tables = tablesOfParse(pr)
+	st.parsed, st.tables = pr, tablesOfParse(pr)
 	return st, nil
 }
 
@@ -273,19 +311,25 @@ func BufferSent(ctx context.Context, nb *Notebook, rewrite RewriteFunc) (sql str
 	return compose(sts, len(sts)-1), nil
 }
 
+// Why a record's name is none a statement can read.
+var (
+	errNoSQLName = errors.New("its id does not make a SQL name: letters, digits and - or _, and no digit first")
+	errNameTaken = errors.New("another one before it has this name")
+)
+
 func recordStatements(nb *Notebook) (sts []recordStatement, err error) {
 	seen := make(map[string]struct{})
 	for _, c := range nb.recordCells() {
 		if !reIdent.MatchString(c.Name) {
-			return nil, eb.Build().Str("id", c.Id).Errorf("the record's id does not make a SQL name")
+			return nil, recordError(recordStatement{name: c.Id}, errNoSQLName)
 		}
 		if _, dup := seen[c.Name]; dup {
-			return nil, eb.Build().Str("record", c.Name).Errorf("two records of one name")
+			return nil, recordError(recordStatement{name: c.Name}, errNameTaken)
 		}
 		seen[c.Name] = struct{}{}
 		st, sErr := readRecordStatement(c)
 		if sErr != nil {
-			return nil, sErr
+			return nil, recordError(st, sErr)
 		}
 		sts = append(sts, st)
 	}
@@ -348,14 +392,37 @@ func StatementsKey(nb *Notebook) (key string) {
 // the blobs, then the text.
 //
 // Each result is stored as an Arrow stream of one batch, whatever the
-// server streamed it in. A frontmatter entry with no cell — a relation
-// stored by other means — is kept as it is.
+// server streamed it in. A frontmatter entry without an `of`, a relation
+// stored by other means, is kept as it is; one whose cell is gone goes.
 //
 // rewrite, when not nil, is applied to each record's statement before it
 // is sent, and a record whose sent statement is not the written one keeps
 // the hash of what was sent (ADR-0425).
 func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, rewrite RewriteFunc) (out *Collected, err error) {
-	records, sts, err := compute(ctx, nb, run, ComputeOptions{Rewrite: rewrite})
+	return CollectWith(ctx, nb, blobDir, run, CollectOptions{Rewrite: rewrite})
+}
+
+// CollectOptions are how [CollectWith] collects.
+type CollectOptions struct {
+	// Rewrite is as for [Collect].
+	Rewrite RewriteFunc
+	// Now, when not nil, is read as each record's result is there, and the
+	// record's entry says so ([RecordRef.At]). Nil writes no time, for a
+	// text that is the same however often it is collected.
+	Now func() time.Time
+}
+
+// CollectWith is [Collect] with options.
+func CollectWith(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, opts CollectOptions) (out *Collected, err error) {
+	var at map[string]time.Time
+	copts := ComputeOptions{Rewrite: opts.Rewrite}
+	if opts.Now != nil {
+		// Records are asked for one after another, so this is not written
+		// from two goroutines.
+		at = make(map[string]time.Time)
+		copts.Done = func(record string) { at[record] = opts.Now() }
+	}
+	records, sts, err := compute(ctx, nb, run, copts)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +437,7 @@ func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, rew
 			sent[st.name] = StatementHash(st.text)
 		}
 	}
-	return seal(nb, records, sent, nil, blobDir, nil)
+	return seal(nb, records, sent, at, blobDir, nil)
 }
 
 // ComputeOptions are how [Compute] sends a notebook's records. The zero
@@ -404,6 +471,10 @@ type ComputeOptions struct {
 	// is computed as in a run of all. A caller that puts the results beside
 	// earlier ones names a whole group ([Reads.Group]).
 	Only []string
+	// Refused, with Every set, are records that are not to be sent, each with
+	// why: such a record fails with it, its statement is in no other's, and
+	// what reads it is not computed ([Refusals]).
+	Refused map[string]error
 }
 
 // RecordError is a record [Compute] failed on, and why.
@@ -477,11 +548,15 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 // compute is [Compute], returning beside the results the statements as
 // they were sent.
 func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions) (records map[string]arrow.RecordBatch, sts []recordStatement, err error) {
+	if len(opts.Refused) > 0 && !opts.Every {
+		return nil, nil, eh.Errorf("a run that passes over records is a run with Every set")
+	}
 	if len(opts.Only) > 0 && !opts.Every {
 		return nil, nil, eh.Errorf("a run of some records is a run with Every set")
 	}
 	if opts.Every {
 		sts = recordStatementsEvery(nb)
+		refuse(sts, opts.Refused)
 	} else if sts, err = recordStatements(nb); err != nil {
 		return nil, nil, err
 	}
@@ -497,7 +572,12 @@ func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 	}
 	send := makeRecordSend(run, opts)
 	if opts.Every {
-		records, err = computeEvery(ctx, sts, send, opts)
+		if records, err = computeEvery(ctx, sts, send, opts); err != nil {
+			for _, r := range records {
+				r.Release()
+			}
+			records = nil
+		}
 		return records, sts, err
 	}
 	one := func(ctx context.Context, i int) (arrow.RecordBatch, error) { return send(ctx, compose(sts, i)) }
@@ -583,8 +663,8 @@ func makeRecordSend(run RunFunc, opts ComputeOptions) func(ctx context.Context, 
 // the notebook, and an entry of the frontmatter, with the hash of its
 // cell's statement when it has a cell; every figure's label is the
 // rendering of its value in cat, nil for [gloss.Default]. A frontmatter
-// entry records does not name is kept as it is. Nothing is written: the
-// caller writes the blobs, then the text.
+// entry records does not name is kept as it is, unless it is of a cell that
+// is gone. Nothing is written: the caller writes the blobs, then the text.
 //
 // A record is stored as an Arrow stream of one batch without schema
 // metadata, so the same rows are the same blob whoever stores them.
@@ -658,8 +738,15 @@ func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]st
 		out.Records = append(out.Records, ref)
 	}
 	listed := append([]RecordRef(nil), out.Records...)
+	// A record that has a cell keeps the result it had when this seals only
+	// some of them; so does one that never had a cell (no Of). What is dropped
+	// is the entry of a cell that is gone.
+	cells := make(map[string]bool)
+	for _, c := range nb.recordCells() {
+		cells[c.Name] = true
+	}
 	for _, ref := range nb.Records {
-		if _, redone := records[ref.Name]; !redone && ref.Of == "" {
+		if _, redone := records[ref.Name]; !redone && (ref.Of == "" || cells[ref.Name]) {
 			listed = append(listed, ref)
 			out.Records = append(out.Records, ref)
 		}
@@ -684,8 +771,8 @@ func storedTime(at time.Time) time.Time {
 // Relabel is nb's text with every figure's label the rendering of its value
 // in records: what a reader of a bound notebook draws, where the label as
 // written is a placeholder ([Bind]). cat is the catalog the glosses are
-// resolved in, nil for [gloss.Default]. A figure whose value cannot be read,
-// or reads as text a link's label cannot hold, keeps its label. changed is
+// resolved in, nil for [gloss.Default]. A figure whose value cannot be read
+// keeps its label. changed is
 // false, and text is nb's own, when no label differs.
 func Relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Catalog) (text []byte, changed bool) {
 	if len(nb.Vals) == 0 {
@@ -772,8 +859,8 @@ func encodeRecord(rec arrow.RecordBatch) (blob []byte, err error) {
 
 // relabel is the notebook's body with every figure's label the rendering
 // of its value in records. A figure of a record that is not among them
-// keeps its label. strict fails on a figure whose value cannot be read or
-// held by a label; otherwise such a figure keeps its label too.
+// keeps its label. strict fails on a figure whose value cannot be read;
+// otherwise such a figure keeps its label too.
 func relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Catalog, strict bool) (body []byte, changed bool, err error) {
 	if cat == nil && len(nb.Vals) > 0 {
 		cat = gloss.Default()
@@ -802,18 +889,10 @@ func relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Cata
 				}
 				return nil, false, eb.Build().Int("cell", i).Errorf("the figure %s.%s: %w", record, column, vErr) //boxer:lint disable=CS013 reason="the notebook app shows Collect's err.Error() as why a notebook was not collected; record.column names the figure to fix"
 			}
-			// An empty label, brackets, line breaks, or an odd run of trailing
-			// backslashes (which would escape the closing `]`) would leave a
-			// link the reader no longer finds.
-			if v.Face.Text == "" || strings.ContainsAny(v.Face.Text, "[]\n\r") || escapedAt([]byte(v.Face.Text), len(v.Face.Text)) {
-				if !strict {
-					continue
-				}
-				return nil, false, eb.Build().Int("cell", i).Str("value", v.Face.Text).Errorf("the figure %s.%s reads as text a link's label cannot hold", record, column) //boxer:lint disable=CS013 reason="the notebook app shows Collect's err.Error() as why a notebook was not collected; record.column names the figure to fix"
-			}
-			changed = changed || v.Face.Text != string(text[m[2]:m[3]])
+			label := figureLabel(v.FigureText())
+			changed = changed || label != string(text[m[2]:m[3]])
 			b.Write(nb.Src[at : c.Start+m[2]])
-			b.WriteString(v.Face.Text)
+			b.WriteString(label)
 			at = c.Start + m[3]
 		}
 	}

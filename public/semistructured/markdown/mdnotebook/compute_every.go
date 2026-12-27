@@ -8,7 +8,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 
-	"github.com/stergiotis/boxer/public/observability/eh"
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
@@ -23,10 +23,11 @@ func recordStatementsEvery(nb *Notebook) (sts []recordStatement) {
 		switch {
 		case !reIdent.MatchString(c.Name):
 			st.name, st.nameless = c.Id, true
-			st.bad = eh.Errorf("the record's id does not make a SQL name")
+			st.bad = errNoSQLName
 		case dup:
-			st.nameless = true
-			st.bad = eh.Errorf("another record before it has this name")
+			// Who names it to a run means the first.
+			st.onlyKey, st.nameless = "", true
+			st.bad = errNameTaken
 		default:
 			seen[c.Name] = struct{}{}
 			var sErr error
@@ -36,6 +37,43 @@ func recordStatementsEvery(nb *Notebook) (sts []recordStatement) {
 			st.name, st.onlyKey = c.Name, c.Name
 		}
 		sts = append(sts, st)
+	}
+	return
+}
+
+// refuse marks the records that are not to be sent.
+func refuse(sts []recordStatement, refused map[string]error) {
+	for i := range sts {
+		if why := refused[sts[i].name]; why != nil && sts[i].bad == nil {
+			sts[i].bad = why
+		}
+	}
+}
+
+// Refusals are the records of nb that cannot be computed, by name, each with
+// why: the statement is not one SELECT, allow, when not nil, says no to it, or
+// it reads a record that cannot be computed, which Via names then. A record
+// whose name another before it has is not among them, since the name is the
+// other's. It parses each statement once.
+func Refusals(nb *Notebook, allow func(statement *nanopass.ParseResult) error) (refused map[string]*RecordError) {
+	refused = make(map[string]*RecordError)
+	out := make(map[string]int)
+	for i, st := range recordStatementsEvery(nb) {
+		if st.bad == nil && allow != nil {
+			st.bad = allow(st.parsed)
+		}
+		if st.onlyKey == "" {
+			continue
+		}
+		switch via, reads := readsFailed(st, out); {
+		case st.bad != nil:
+			refused[st.onlyKey] = recordError(st, st.bad)
+		case reads:
+			refused[st.onlyKey] = &RecordError{Record: st.name, Via: via, Err: eb.Build().Str("reads", via).Errorf("it reads %s, which cannot run", via)} //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the query; the one it names is the one to mend"
+		default:
+			continue
+		}
+		out[st.onlyKey] = i
 	}
 	return
 }
@@ -50,6 +88,9 @@ func recordStatementsEvery(nb *Notebook) (sts []recordStatement) {
 // that failed after another did is either one that reads a failed record
 // — not computed, and said so — or is sent again without the failed ones,
 // which leaves the server nothing to object to but the record's own text.
+//
+// Beside [RecordErrors] the records are those that answered; beside any other
+// error there are none.
 func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx context.Context, composed string) (arrow.RecordBatch, error), opts ComputeOptions) (records map[string]arrow.RecordBatch, err error) {
 	var (
 		mu     sync.Mutex
@@ -71,7 +112,7 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 	}
 	unsendable := func(j int) bool { return sts[j].bad != nil }
 	asked := func(i int) bool {
-		return len(opts.Only) == 0 || slices.Contains(opts.Only, sts[i].name) || (sts[i].onlyKey != "" && slices.Contains(opts.Only, sts[i].onlyKey))
+		return len(opts.Only) == 0 || sts[i].onlyKey != "" && (slices.Contains(opts.Only, sts[i].name) || slices.Contains(opts.Only, sts[i].onlyKey))
 	}
 	// Precompute named bad records so downstream records that read them are not
 	// sent in Round 1 (where omitting the bad record from WITH could silently
@@ -85,7 +126,7 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 			continue
 		}
 		if via, reads := readsFailed(sts[i], badByName); reads {
-			failed[i] = eb.Build().Str("reads", via).Errorf("not computed: it reads the record %s, which failed", via) //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the record; the record it names is the one to mend"
+			failed[i] = eb.Build().Str("reads", via).Errorf("not computed: it reads %s, which failed", via) //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the query; the one it names is the one to mend"
 			if !sts[i].nameless {
 				badByName[sts[i].name] = i
 			}
@@ -169,7 +210,7 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 			// that all answered.
 		case reads:
 			rErr.Via = via
-			rErr.Err = eb.Build().Str("reads", via).Errorf("not computed: it reads the record %s, which failed", via) //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the record; the record it names is the one to mend"
+			rErr.Err = eb.Build().Str("reads", via).Errorf("not computed: it reads %s, which failed", via) //boxer:lint disable=CS013 reason="the sentence is what the author of the notebook reads beside the query; the one it names is the one to mend"
 		default:
 			rec, oErr := send(ctx, composeWithout(sts, i, alone))
 			if ctx.Err() != nil {
@@ -194,8 +235,7 @@ func computeEvery(ctx context.Context, sts []recordStatement, send func(ctx cont
 		errs = append(errs, rErr)
 	}
 	if len(errs) > 0 {
-		release()
-		return nil, errs
+		return records, errs
 	}
 	return records, nil
 }

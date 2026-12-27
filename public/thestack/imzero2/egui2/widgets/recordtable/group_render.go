@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/textmetrics"
 )
 
 // A group line (ADR-0336 §SD5) is one etable row drawn in two layers. Its
@@ -31,6 +32,10 @@ const scrollAlignNone uint8 = 0
 
 // GroupIndent is the band's inset per depth.
 const GroupIndent float32 = 14
+
+// bandChevronAllowance is the horizontal room the disclosure button and the
+// inline item spacing around the label and leaf count consume inside a band.
+const bandChevronAllowance float32 = 22
 
 // The disclosure glyphs, from the Phosphor font the client loads — the
 // pair widgets/tree settled on after the solid triangles fell through to
@@ -98,10 +103,10 @@ func (in *Input) bandLabelSpan(et c.EndETableFluid, resolved []float64) (leadW, 
 }
 
 // renderRowBlocks emits the row block of every line in [rowLo, rowHi): a
-// band for a group line, a stripe for an odd leaf line. The band's
-// responses are read here, so a click is seen on a frame that replays its
-// cells too.
-func (in *Input) renderRowBlocks(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, start, rowLo, rowHi int64, pad, rowHeight, leadW, labelW float32) {
+// band for a group line, a stripe for an odd leaf line within its group in
+// Standard density. The band's responses are read here, so a click is seen on
+// a frame that replays its cells too.
+func (in *Input) renderRowBlocks(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, start, rowLo, rowHi int64, pad, rowHeight, leadW, labelW float32, density styletokens.DensityE, striped bool) {
 	ids := in.Ids
 	for local := rowLo; local < rowHi; local++ {
 		ln := lay.Lines[start+local]
@@ -109,9 +114,9 @@ func (in *Input) renderRowBlocks(res *Result, et c.EndETableFluid, chrome *Chrom
 		case ln.IsGroup():
 			et = et.BareRow(uint64(local)) // no column line through its label
 			for range et.Rows(uint64(local)) {
-				in.renderBand(res, chrome, lay, ln.Group, pad, rowHeight, leadW, labelW)
+				in.renderBand(res, chrome, lay, ln.Group, pad, rowHeight, leadW, labelW, density)
 			}
-		case local%2 == 1:
+		case striped && ln.striped:
 			for range et.Rows(uint64(local)) {
 				for range c.IdScope(ids.PrepareStr("stripe")) {
 					for range c.Frame(ids.PrepareSeq(uint64(ln.Row))).
@@ -128,10 +133,56 @@ func (in *Input) renderRowBlocks(res *Result, et c.EndETableFluid, chrome *Chrom
 	}
 }
 
+func keyLabelOf(k Key) (label string, weak bool) {
+	label = k.Label
+	if label == "" {
+		label = k.Value
+	}
+	switch {
+	case k.Null:
+		return "(null)", true
+	case label == "":
+		return "(empty)", true
+	default:
+		return label, false
+	}
+}
+
+func isBandCut(g *Group, label string, weak bool, countText string, labelW, pad float32, density styletokens.DensityE) bool {
+	avail := labelW - 2*pad - float32(g.Depth)*GroupIndent - bandChevronAllowance
+	if avail <= 0 {
+		return true
+	}
+	bodyPt := styletokens.ScaledPt(styletokens.BodyPt, density)
+	labelFont := textmetrics.Bold(bodyPt)
+	if weak {
+		labelFont = textmetrics.Proportional(bodyPt)
+	}
+	countFont := textmetrics.Proportional(styletokens.ScaledPt(styletokens.CaptionPt, density))
+	need := textmetrics.Width(label, labelFont) + textmetrics.Width(countText, countFont)
+	return need > avail+0.5
+}
+
+func bandHoverText(lay *Layout, group int32, countText string) string {
+	path := lay.PathOf(group)
+	if len(path) == 0 {
+		return countText
+	}
+	var sb strings.Builder
+	for i, k := range path {
+		if i > 0 {
+			sb.WriteString(" / ")
+		}
+		lbl, _ := keyLabelOf(k)
+		sb.WriteString(lbl)
+	}
+	return FitRunes(sb.String(), hoverMaxRunes) + " " + countText
+}
+
 // renderBand draws one group line's band and reads its clicks. The band is
 // keyed by the group's path, so a click made on the previous frame lands
 // on the same group after a sort or a new record.
-func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int32, pad, rowHeight, leadW, labelW float32) {
+func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int32, pad, rowHeight, leadW, labelW float32, density styletokens.DensityE) {
 	ids := in.Ids
 	g := &lay.Groups[group]
 	lvl := in.Groups.Levels()[g.Level]
@@ -142,6 +193,12 @@ func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int3
 	fill := groupBandFill
 	if isRow && in.HasSelectedKeyRow && keyRow == in.SelectedKeyRow {
 		fill = SelectionFill
+	}
+	label, weak := keyLabelOf(g.Key)
+	countText := "(" + strconv.FormatInt(g.Leaves, 10) + ")"
+	var hover string
+	if isBandCut(g, label, weak, countText, labelW, pad, density) {
+		hover = bandHoverText(lay, group, countText)
 	}
 	for range c.IdScope(ids.PrepareStr(g.Path)) {
 		// The row block is live on every frame, so its ids are not noted
@@ -154,58 +211,56 @@ func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int3
 			SenseClick().
 			HoverCursorPointer()
 		chevron := false
-		for range fr.KeepIter() {
-			c.UiSetMinWidthAvailable()
-			c.UiSetMinHeight(rowHeight)
-			if leadW > 0 {
-				c.AddSpace(leadW)
-			}
-			for range c.Frame(ids.PrepareStr("label")).
-				OuterMargin(0).
-				InnerMarginSides(pad, pad, 0, 0).
-				KeepIter() {
-				c.UiSetMaxWidth(max(labelW-2*pad, 0))
-				c.UiClipToMaxRect()
-				if d := float32(g.Depth) * GroupIndent; d > 0 {
-					c.AddSpace(d)
+		emitBand := func() {
+			for range fr.KeepIter() {
+				c.UiSetMinWidthAvailable()
+				c.UiSetMinHeight(rowHeight)
+				if leadW > 0 {
+					c.AddSpace(leadW)
 				}
-				glyph, act := glyphCollapsed, "Expand "
-				if g.Open {
-					glyph, act = glyphExpanded, "Collapse "
-				}
-				label := g.Key.Label
-				if label == "" {
-					label = g.Key.Value
-				}
-				weak := false
-				switch {
-				case g.Key.Null:
-					label, weak = "(null)", true
-				case label == "":
-					label, weak = "(empty)", true
-				}
-				// Frameless, so the band shows through; still a Button, so
-				// it wins the pointer over the band's sense behind it.
-				wire := ids.PrepareStr("disc").Derive()
-				chevron = c.Button(c.MakeAbsoluteIdHighEntropy(wire), c.Atoms().Text(glyph).Keep()).
-					AccessibleName(act + label).
-					Frame(false).
-					Small().
-					SendResp().
-					HasPrimaryClicked()
-				rt := c.Atoms().BeginRichText(label)
-				if weak {
-					rt = rt.Weak()
-				} else {
-					rt = rt.Strong()
-				}
-				// Selectable(false): a selectable label senses drags and
-				// would eat the band's click on its own rect.
-				c.LabelAtoms(rt.End().Keep()).Selectable(false).Truncate().Send()
-				for rt := range c.RichTextLabel("(" + strconv.FormatInt(g.Leaves, 10) + ")") {
-					rt.Weak().Small()
+				for range c.Frame(ids.PrepareStr("label")).
+					OuterMargin(0).
+					InnerMarginSides(pad, pad, 0, 0).
+					KeepIter() {
+					c.UiSetMaxWidth(max(labelW-2*pad, 0))
+					c.UiClipToMaxRect()
+					if d := float32(g.Depth) * GroupIndent; d > 0 {
+						c.AddSpace(d)
+					}
+					glyph, act := glyphCollapsed, "Expand "
+					if g.Open {
+						glyph, act = glyphExpanded, "Collapse "
+					}
+					// Frameless, so the band shows through; still a Button, so
+					// it wins the pointer over the band's sense behind it.
+					wire := ids.PrepareStr("disc").Derive()
+					chevron = c.Button(c.MakeAbsoluteIdHighEntropy(wire), c.Atoms().Text(glyph).Keep()).
+						AccessibleName(act + label).
+						Frame(false).
+						Small().
+						SendResp().
+						HasPrimaryClicked()
+					rt := c.Atoms().BeginRichText(label)
+					if weak {
+						rt = rt.Weak()
+					} else {
+						rt = rt.Strong()
+					}
+					// Selectable(false): a selectable label senses drags and
+					// would eat the band's click on its own rect.
+					c.LabelAtoms(rt.End().Keep()).Selectable(false).Truncate().Send()
+					for rt := range c.RichTextLabel(countText) {
+						rt.Weak().Small()
+					}
 				}
 			}
+		}
+		if hover != "" {
+			for range c.HoverText(hover).KeepIter() {
+				emitBand()
+			}
+		} else {
+			emitBand()
 		}
 		switch {
 		case chevron:
@@ -222,30 +277,45 @@ func (in *Input) renderBand(res *Result, chrome *Chrome, lay *Layout, group int3
 
 // renderGroupCells emits a group line's cells: the aggregates under their
 // columns, and the key row in the gutter of a KeyIsRow level.
-func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layout, group int32, local int64, pad float32) {
+func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layout, group int32, local int64, pad float32, avail []float32) {
 	ids := in.Ids
 	lead := in.lead()
 	g := &lay.Groups[group]
 	cellLabel := func(pos uint32, cell Cell) {
 		for range et.Cells(uint64(local), pos) {
 			for range c.IdScope(ids.PrepareStr(g.Path)) {
-				chrome.Inset(uint64(pos)^CellFrameSalt, pad, cell.Fill, cell.Filled, func() {
-					rt := c.Atoms().BeginRichText(cell.Text).Monospace()
-					if cell.Weak {
-						rt = rt.Weak()
-					}
-					if cell.Toned {
-						rt = c.Atoms().BeginRichTextColored(cell.Tone, color.Transparent, cell.Text).Monospace()
-					}
-					emit := func() {
-						lb := c.LabelAtoms(rt.End().Keep()).Selectable(false)
-						if !cell.Untruncated {
-							lb = lb.Truncate()
+				drawCell := func() {
+					barW, barCol := cell.barSpec()
+					chrome.InsetBar(uint64(pos)^CellFrameSalt, pad, cell.Fill, cell.Filled, barW, barCol, func() {
+						var rt c.RichTextScope
+						if cell.Toned {
+							rt = c.Atoms().BeginRichTextColored(cell.Tone, color.Transparent, cell.Text)
+						} else {
+							rt = c.Atoms().BeginRichText(cell.Text)
 						}
-						lb.Send()
+						if !cell.Proportional {
+							rt = rt.Monospace()
+						}
+						if cell.Weak {
+							rt = rt.Weak()
+						}
+						emit := func() {
+							lb := c.LabelAtoms(rt.End().Keep()).Selectable(false)
+							if !cell.Untruncated {
+								lb = lb.Truncate()
+							}
+							lb.Send()
+						}
+						cell.justify(emit)
+					})
+				}
+				if cell.Hover != "" {
+					for range c.HoverText(cell.Hover).KeepIter() {
+						drawCell()
 					}
-					cell.justify(emit)
-				})
+				} else {
+					drawCell()
+				}
 			}
 		}
 	}
@@ -271,10 +341,22 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		} else if v, ok := lay.Aggregate(group, in.hostColumn(i)); ok {
 			cell = Cell{Text: FormatAgg(col.Agg, v)}
 		}
-		cell.RightAlign = in.State.right[i]
+		if col.Proportional {
+			cell.Proportional = true
+		}
+		if int(pos) < len(avail) {
+			cell.colWidth = avail[pos] + 2*pad
+		}
+		cell.Align = cell.resolvedAlign(in.State.align[i])
 		cell.Untruncated = in.State.fits[i]
 		if cell.Untruncated {
 			cell.Text = FitRunes(cell.Text, FitMaxRunes)
+		}
+		if !cell.Untruncated && int(pos) < len(avail) {
+			if cell.Hover == "" && isCutFace(cell.Text, avail[pos], cell.Proportional) {
+				cell.Hover = FitRunes(cell.Text, hoverMaxRunes)
+			}
+			cell.Text = elideFace(cell.Text, avail[pos], cell.Elide, cell.Proportional)
 		}
 		cellLabel(pos, cell)
 	}

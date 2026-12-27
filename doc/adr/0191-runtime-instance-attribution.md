@@ -444,6 +444,14 @@ reads are authored with `LW_GET`
 ([ADR-0367](0367-sql-statements-leave-through-one-fairlead-and-each-is-placed-in-a-stratum.md),
 update of 2026-11-11).
 
+### 2026-12-27 — the document vocabularies are nameable too (SD6)
+
+`MembershipLookup` and `keelson('memberships')` now also answer for the
+vocabulary of ingested markdown (ADR-0218) and of the lading store's facts
+(ADR-0198). Both write to `boxer.facts` and both were missing, so
+`LW_GET(…, 'mdFrontmatterPath', …)`, which the documentation shows, was
+refused. A test names one membership of each vocabulary.
+
 ## References
 
 - [ADR-0026 — app runtime and capability subjects](0026-app-runtime-and-capability-subjects.md) — §SD6 defines the facts vocabulary this extends, §SD4 the NATS swap the deferral waits on.

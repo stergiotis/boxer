@@ -190,7 +190,7 @@ type CheckReport struct {
 // RecordState is where one record stands against its result.
 type RecordState struct {
 	Record     string    `desc:"the record's name"`
-	State      string    `desc:"current; not run; edited, when its statement was changed since its result was computed; reads an edited query; running; failed; or reading, while the stored results are read. A result that is not current stays on screen, dimmed"`
+	State      string    `desc:"current; not run; edited, when its statement was changed since its result was computed; reads an edited query; running; failed; cannot run, when it is not a statement that reads or reads one that is not; or reading, while the stored results are read. A result that is not current stays on screen, dimmed"`
 	ReadsStale string    `json:",omitzero" desc:"the record whose edit put the result out of date, where it is another one"`
 	ResultId   uint64    `json:",omitzero" desc:"the run that computed the result on screen: what a cited claim about the record rests on. 0 for a result the notebook was opened with"`
 	RunAt      time.Time `json:",omitzero" desc:"when it was computed, where that is known"`
@@ -298,7 +298,7 @@ type InFile struct {
 
 // Edited is list_edited's result.
 type Edited struct {
-	Notebooks []EditedNotebook `json:",omitzero" desc:"the notebooks with work in them that another one took the place of, the one left last at the end; not the one on screen"`
+	Notebooks []EditedNotebook `json:",omitzero" desc:"the notebooks with work in them that another one took the place of in this window, then the ones closed windows left, each with the one left last at the end; not the one on screen"`
 }
 
 // EditedNotebook is one notebook the window keeps.
@@ -306,7 +306,9 @@ type EditedNotebook struct {
 	Id         uint64 `desc:"names the notebook in this window, for open_edited"`
 	Name       string `desc:"the notebook's file name"`
 	Origin     string `desc:"where it was opened from, as get_document gives it"`
-	HandedOver bool   `json:",omitzero" desc:"the text was handed over by another window and not edited here; this window holds the only copy"`
+	HandedOver bool   `json:",omitzero" desc:"the text was handed over by another window and not edited here; this is the only copy"`
+	// ClosedWindow is a draft (ADR-0441).
+	ClosedWindow bool `json:",omitzero" desc:"it was left by a window that is closed; bringing it back moves it into this one"`
 }
 
 // OpenEditedArgs is open_edited's argument.
@@ -316,7 +318,7 @@ type OpenEditedArgs struct {
 
 // OpenSampleArgs is open_sample's argument.
 type OpenSampleArgs struct {
-	Name string `desc:"minimal, report or renderers"`
+	Name string `desc:"minimal, report, decisions or renderers"`
 }
 
 // readingNow reads the text on hand as a draft, once, for whoever asks first:
@@ -384,7 +386,7 @@ func recordState(qs queryState) (out RecordState) {
 	if qs.state == queryReadsEdited {
 		out.ReadsStale = qs.edited
 	}
-	if qs.state == queryFailed {
+	if qs.state == queryFailed || qs.state == queryRefused {
 		out.Error = qs.failure.Error
 	}
 	return
@@ -398,8 +400,10 @@ func (inst *resultView) needsRun() (out []string) {
 			continue
 		case queryFailed.String():
 			out = append(out, r.Record+": failed: "+r.Error)
+		case queryRefused.String():
+			out = append(out, r.Record+": cannot run as it is written: "+r.Error)
 		case queryReadsEdited.String():
-			out = append(out, r.Record+": reads "+r.ReadsStale+", which was edited since")
+			out = append(out, r.Record+": reads "+r.ReadsStale+", which changed since")
 		default:
 			out = append(out, r.Record+": "+r.State)
 		}
@@ -442,6 +446,9 @@ func (inst *App) opsSnapshot() (sn snap) {
 	}
 	for _, d := range inst.kept.docs {
 		sn.kept = append(sn.kept, EditedNotebook{Id: d.keptId, Name: d.name, Origin: d.origin, HandedOver: !d.edited})
+	}
+	for _, e := range inst.drafts.list() {
+		sn.kept = append(sn.kept, EditedNotebook{Id: e.Id, Name: e.Name, Origin: e.Origin, HandedOver: e.Handed, ClosedWindow: true})
 	}
 	sn.read = inst.readingNow()
 	sn.runWhy, sn.storeWhy = inst.cells.whyNoRun(), inst.storable()
@@ -1052,7 +1059,7 @@ var ops = func() (s *appops.Set[*App, snap]) {
 			return appops.None{}, nil
 		})
 	appops.Query(s, app.OperationSpec{Name: opListEdited, Version: 1, Fork: app.OperationForkReadShared,
-		Summary: "list the edited notebooks another one took the place of; the window keeps them as they were left while it is open",
+		Summary: "list the edited notebooks another one took the place of, and the ones closed windows left; each is kept as it was left",
 		Reads:   []string{resDocument}, Agents: true,
 		Follows: []string{"open_edited brings one back"}},
 		func(sn snap, in appops.None) (out Edited, err error) { return Edited{Notebooks: sn.kept}, nil })

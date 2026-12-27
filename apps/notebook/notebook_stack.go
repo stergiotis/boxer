@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
@@ -53,7 +54,16 @@ type cellStack struct {
 	// query's name; bufWas and nameWas are what they were when it was opened,
 	// and queryView names one opening, so that the undo of an earlier one
 	// cannot bring its text back.
-	query           *sqleditor.Editor
+	query     *sqleditor.Editor
+	assist    *play.SqlAssist
+	assistFor assistKey
+	assistGen uint64
+	form      cellForm
+	// constants are the queries drawn as fields, by cell.
+	constants map[uint64]*constantsShown
+	// typing says the keyboard is in a field of a cell that is not open, for
+	// the frame: selecting that cell leaves it there.
+	typing          bool
 	buf, bufWas     string
 	name, nameWas   string
 	queryView       string
@@ -113,16 +123,23 @@ type wantedGesture struct {
 	scroll bool
 }
 
-func newCellStack(ids *c.WidgetIdStack) (inst *cellStack) {
+// newCellStack takes the client the open query's completion asks, nil for none.
+func newCellStack(ids *c.WidgetIdStack, client *play.Client) (inst *cellStack) {
 	inst = &cellStack{ids: ids, ask: func(...string) {}, say: func(string) {}, answer: func(string, bool) {}}
 	inst.desk = newDesk(ids, notebookview.Options{
 		Statements: notebookview.StatementsShown, StatusHidden: true, ProblemsHidden: true, Plain: true,
-		Cell: inst.renderCell, LinkHover: inst.figureHover,
+		Cell: inst.renderCell, LinkHover: inst.figureHover, Controls: inst.isOpen, Picked: inst.picked,
 	})
 	inst.desk.changed = inst.cellsChanged
 	inst.text = mdblocks.New(ids, "text", mdblocks.Opts{HintText: "Write text…", Flush: true})
 	inst.query = sqleditor.New(ids, "query")
+	inst.assist = play.NewSqlAssist(ids, "query-completion", client)
 	return
+}
+
+func (inst *cellStack) close() {
+	inst.assist.Close()
+	inst.desk.close()
 }
 
 // reset drops what is selected and open, for another notebook.
@@ -131,9 +148,15 @@ func (inst *cellStack) reset() {
 	inst.selected, inst.textKey, inst.comparing = 0, 0, 0
 	inst.adding, inst.clash, inst.do = nil, nil, nil
 	inst.want = wantedGesture{}
-	inst.unfolded = nil
+	inst.unfolded, inst.constants = nil, nil
 	inst.hadFocus = false
 	inst.place = placeKeeper{}
+}
+
+// isOpen says the person has cell i open, and so may want its chart's
+// controls.
+func (inst *cellStack) isOpen(i int) bool {
+	return i < len(inst.keys) && inst.open != 0 && inst.keys[i] == inst.open
 }
 
 // openKey is the cell the person types into, 0 for none.
@@ -281,7 +304,9 @@ func (inst *cellStack) closeCell() (closed bool) {
 		inst.selected = inst.adding.next // nothing was typed
 	}
 	inst.adding, inst.hadFocus = nil, false
+	was := inst.openKey()
 	inst.setOpen(0)
+	inst.foldConstants(was)
 	inst.text.Leave()
 	inst.place.release()
 	return true
@@ -358,14 +383,45 @@ func (inst *cellStack) add(next uint64, kind mdnotebook.CellKindE, renderer stri
 		inst.text.SetSource("")
 		inst.text.FocusAt(0)
 	case mdnotebook.CellKindRecord:
+		if renderer == addedConstants {
+			// The two values are there to be changed: the cell is in the
+			// notebook at once, and shows them as fields when it is left.
+			inst.openQuery(inst.freeNameOf("settings"), constantsStarter)
+			inst.addAtOnce()
+			break
+		}
 		inst.openQuery(inst.freeName(), "")
 	default:
-		inst.openQuery("", inst.chartOf(at))
+		inst.openQuery("", inst.chartOf(at, renderer))
+		if inst.buf != "" {
+			// There is something to show: the cell is in the notebook at
+			// once, with its picture under what is changed about it.
+			inst.addAtOnce()
+		}
 	}
 	if !inst.place.inView(next) {
 		inst.want = wantedGesture{}
 	}
 	c.RequestRepaint()
+}
+
+// addAtOnce puts the cell that is being added into the notebook as it stands.
+func (inst *cellStack) addAtOnce() {
+	inst.bufWas = ""
+	if err := inst.commit(); err != nil {
+		inst.say("Nothing was added: " + errorBrief(err))
+	}
+}
+
+// freeNameOf is name, or name with a number after it where a query has it.
+func (inst *cellStack) freeNameOf(name string) string {
+	have := queriesOf(inst.nb)
+	for free, n := name, 2; ; n++ {
+		if !slices.Contains(have, free) {
+			return free
+		}
+		free = name + "_" + strconv.Itoa(n)
+	}
 }
 
 // freeName is a name no query has.
@@ -380,10 +436,20 @@ func (inst *cellStack) freeName() string {
 
 // chartOf is the statement a chart put in before cell at starts from: all of
 // the query above it.
-func (inst *cellStack) chartOf(at int) string {
+func (inst *cellStack) chartOf(at int, renderer string) string {
 	for i := min(at, len(inst.nb.Cells)) - 1; i >= 0; i-- {
 		if cell := &inst.nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord {
-			return "SELECT * FROM " + cell.Name
+			all := "SELECT * FROM " + cell.Name
+			schema := inst.columnsOf(cell.Name)
+			if renderer != chartRenderer || schema == nil {
+				return all
+			}
+			if form, err := mdnotebook.ReadCellForm(all); err == nil {
+				if picked, err := form.ReadFrom(cell.Name, chartPicks(schema)); err == nil {
+					return picked
+				}
+			}
+			return all
 		}
 	}
 	return ""
@@ -602,6 +668,7 @@ func (inst *cellStack) apply() {
 	if w.kind != gestureNone {
 		inst.gesture(w)
 	}
+	inst.typing = false
 	if do != nil {
 		c.RequestRepaint()
 		do()
@@ -632,7 +699,7 @@ func (inst *cellStack) gesture(w wantedGesture) {
 	if w.kind == gestureOpen {
 		inst.openCell(w.key)
 	}
-	if inst.openKey() == 0 && inst.keysFrame != 0 {
+	if inst.openKey() == 0 && inst.keysFrame != 0 && !inst.typing {
 		c.RequestFocus(inst.keysFrame)
 	}
 }

@@ -631,6 +631,14 @@ text pasted with Ctrl+V, served, and in Chromium also from disk. No lane
 clicks a Copy button: the integration test hands the page a text as the
 worker would and reads the browser's clipboard.
 
+### 2026-12-26 — ADR-0418 accepted; `imzero2tabdemo` keeps `Files` off
+
+[ADR-0418](./0418-a-tabs-files-a-tree-in-the-worker-kept-in-the-browsers-storage-behind-the-file-broker.md)
+was accepted with its open questions settled as built. For Q4,
+[`public/thestack/cmd/imzero2tabdemo`](../../public/thestack/cmd/imzero2tabdemo)
+keeps `Services.Files` disabled so the public GitHub Pages demo stays lean
+without a file bar, while `imzero2tab` keeps `Services.Files` enabled.
+
 ## References
 
 - [ADR-0263](./0263-imzero2-browser-both-modules-in-one-worker-mesh-to-the-painter.md) — the tab this makes reusable.

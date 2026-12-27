@@ -75,7 +75,7 @@ func bufferRecords(sql string, sink string) (records []bufferRecord, err error) 
 	pr, pErr := nanopass.Parse(src)
 	if pErr != nil {
 		if at := nanopass.SyntaxErrorDiagnostics(pErr); len(at) > 0 {
-			return nil, eh.Errorf("the buffer does not parse, at line:column of the statement: %s: %w", strings.Join(at, "; "), pErr)
+			return nil, eh.Errorf("the buffer does not parse, at line:column of the statement: %s: %w", strings.Join(at, "; "), pErr) //boxer:lint disable=CS013 reason="FromBuffer's error is play's refusal text; the positions are what to mend"
 		}
 		return nil, eh.Errorf("the buffer does not parse: %w", pErr)
 	}

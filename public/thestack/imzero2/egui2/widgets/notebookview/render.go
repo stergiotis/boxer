@@ -106,12 +106,12 @@ func (inst *View) renderStatus() {
 	}
 	if inst.pinLabel == "" {
 		if inst.bound {
-			inst.pinLabel = count(int64(len(inst.loaded.Records)), "record") + " held by the host"
+			inst.pinLabel = count(int64(len(inst.loaded.Records)), "result") + " of a run, not stored"
 		} else {
 			inst.pinLabel = "data " + mdnotebook.PinOf(inst.nb.Records)
 		}
 		if len(inst.stale) > 0 {
-			inst.staleLabel = "edited since collection: " + strings.Join(inst.stale, ", ")
+			inst.staleLabel = "edited since their results were stored: " + strings.Join(inst.stale, ", ")
 		}
 	}
 	// The pin is the builder's word: a bound notebook's line says whose its
@@ -280,7 +280,7 @@ func (inst *View) renderCellBody(i int, cell *mdnotebook.Cell, cv *cellView) {
 		inst.statement(cell, cv)
 	case mdnotebook.CellKindPresentation:
 		inst.statement(cell, cv)
-		inst.renderResult(cell, cv)
+		inst.renderResult(i, cell, cv)
 	case mdnotebook.CellKindMedia:
 		if cv.mediaErr != "" {
 			c.Label(cv.mediaErr).Send()
@@ -402,7 +402,7 @@ func (inst *View) statementOf(cell *mdnotebook.Cell, cv *cellView) {
 	inst.markdown(cv.doc, nil)
 }
 
-func (inst *View) renderResult(cell *mdnotebook.Cell, cv *cellView) {
+func (inst *View) renderResult(i int, cell *mdnotebook.Cell, cv *cellView) {
 	// The header carries the badge; here is what it stands for.
 	if cv.refusal != nil {
 		kind, text := refusalText(cv.refusal)
@@ -416,24 +416,34 @@ func (inst *View) renderResult(cell *mdnotebook.Cell, cv *cellView) {
 	if cv.staleRead != "" {
 		weakLabel(cv.staleRead)
 	}
-	inst.renderAnswer(cell, cv)
+	inst.renderAnswer(i, cell, cv)
 }
 
 // renderAnswer draws a presentation cell's answer.
-func (inst *View) renderAnswer(cell *mdnotebook.Cell, cv *cellView) {
-	if inst.renderDrawn(cell, cv) {
-		return
+func (inst *View) renderAnswer(i int, cell *mdnotebook.Cell, cv *cellView) {
+	bare := inst.Opts.Controls == nil || !inst.Opts.Controls(i)
+	if inst.Opts.Picked != nil && !bare {
+		take := func(member string, name string, value any) { inst.Opts.Picked(i, member, name, value) }
+		pickActive.Store(&take)
+		defer pickActive.Store(nil)
 	}
-	if cv.fellBack != "" {
-		weakLabel(cv.fellBack)
+	if !inst.renderDrawn(cell, cv, bare) {
+		if cv.fellBack != "" {
+			weakLabel(cv.fellBack)
+		}
+		inst.renderGrid(cv, cv.result.Main)
 	}
-	inst.renderGrid(cv, cv.result.Main)
+	if cv.caption != "" {
+		c.LabelAtoms(c.Atoms().BeginRichText(cv.caption).Small().Weak().End().Keep()).Wrap().Send()
+	}
 }
 
 // renderDrawn draws what a cell's renderer draws of its result, and says
-// whether it did. A cell that is not drawn is a table: the built-in one, or
+// whether it did; bare asks for the picture without its controls. A cell that is not drawn is a table: the built-in one, or
 // one whose renderer did not take the result, and cv.fellBack is then why.
-func (inst *View) renderDrawn(cell *mdnotebook.Cell, cv *cellView) (drawn bool) {
+func (inst *View) renderDrawn(cell *mdnotebook.Cell, cv *cellView, bare bool) (drawn bool) {
+	prev := bareActive.Swap(bare)
+	defer bareActive.Store(prev)
 	cv.fellBack = ""
 	if cell.Renderer == RendererKV {
 		inst.renderFields(cv)

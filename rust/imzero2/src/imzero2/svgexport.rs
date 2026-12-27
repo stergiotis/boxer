@@ -16,8 +16,8 @@
 //!   `PLACEHOLDER` resolves via `TextShape::fallback_color`. Mixed sections
 //!   are routed by a byte cursor over `job.text` (`Glyph::section_index` is
 //!   `pub(crate)`).
-//! - `Mesh` (untextured) — one `<polygon>` per triangle, `fill =
-//!   vertex[0].color`. Gradient triangles flat-shade; documented limitation.
+//! - `Mesh` (untextured) — one `<path>` per run of triangles of one colour,
+//!   `fill = vertex[0].color`. Gradient triangles flat-shade; documented limitation.
 //! - `Mesh` (textured) — emits an HTML comment and reserves no geometry;
 //!   real `egui::Image` widgets need a separate strategy.
 //! - `Rect / Circle / Ellipse / LineSegment / Path / *Bezier` — direct
@@ -2115,6 +2115,10 @@ impl SvgBuilder {
             );
             return;
         }
+        // Neighbouring triangles of one colour are one path. Drawn apart,
+        // each edge two of them share is anti-aliased twice, and what lies
+        // behind shows through as a hairline; one path is covered once.
+        let mut run: Option<(Color32, String)> = None;
         for [i0, i1, i2] in mesh.triangles() {
             let v0 = &mesh.vertices[i0 as usize];
             let v1 = &mesh.vertices[i1 as usize];
@@ -2122,20 +2126,38 @@ impl SvgBuilder {
             if v0.color != v1.color || v1.color != v2.color {
                 self.counts.triangles_with_gradient += 1;
             }
-            let alpha = (v0.color.a() as f32) / 255.0;
-            let _ = writeln!(
-                self.body,
-                "  <polygon points=\"{x0:.2},{y0:.2} {x1:.2},{y1:.2} {x2:.2},{y2:.2}\" fill=\"{fill}\" fill-opacity=\"{alpha:.3}\"/>",
-                x0 = v0.pos.x,
-                y0 = v0.pos.y,
-                x1 = v1.pos.x,
-                y1 = v1.pos.y,
-                x2 = v2.pos.x,
-                y2 = v2.pos.y,
-                fill = color_hex(v0.color),
-            );
             self.counts.triangles_emitted += 1;
+            if run.as_ref().is_some_and(|(color, _)| *color != v0.color) {
+                self.flush_mesh_run(run.take());
+            }
+            // One winding for all: under the nonzero rule two triangles that
+            // overlap and wind against each other would leave a hole.
+            let (a, b) = (v1.pos - v0.pos, v2.pos - v0.pos);
+            let (p1, p2) = if a.x * b.y - a.y * b.x < 0.0 {
+                (v2.pos, v1.pos)
+            } else {
+                (v1.pos, v2.pos)
+            };
+            let d = &mut run.get_or_insert_with(|| (v0.color, String::new())).1;
+            let _ = write!(
+                d,
+                "M{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}Z",
+                v0.pos.x, v0.pos.y, p1.x, p1.y, p2.x, p2.y,
+            );
         }
+        self.flush_mesh_run(run);
+    }
+
+    fn flush_mesh_run(&mut self, run: Option<(Color32, String)>) {
+        let Some((color, d)) = run else {
+            return;
+        };
+        let _ = writeln!(
+            self.body,
+            "  <path d=\"{d}\" fill=\"{fill}\" fill-opacity=\"{alpha:.3}\"/>",
+            fill = color_hex(color),
+            alpha = f32::from(color.a()) / 255.0,
+        );
     }
 
     /// Returns `true` if the textured mesh was embedded as an `<image>`.
@@ -2670,6 +2692,31 @@ mod tests {
 
     fn matrix_close(actual: [f32; 6], expected: [f32; 6], tol: f32) -> bool {
         actual.iter().zip(expected.iter()).all(|(a, e)| (a - e).abs() < tol)
+    }
+
+    #[test]
+    fn mesh_triangles_of_one_colour_are_one_path() {
+        // A quad whose two triangles wind against each other, then a
+        // triangle of another colour.
+        let mut mesh = Mesh::default();
+        for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+            mesh.colored_vertex(Pos2::new(x, y), Color32::RED);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 3, 2);
+        for (x, y) in [(20.0, 0.0), (30.0, 0.0), (30.0, 10.0)] {
+            mesh.colored_vertex(Pos2::new(x, y), Color32::BLUE);
+        }
+        mesh.add_triangle(4, 5, 6);
+        let mut b = test_builder(None);
+        b.emit_mesh(&mesh);
+        let svg = b.finish();
+        assert_eq!(svg.matches("<path ").count(), 2, "{svg}");
+        // The second triangle was turned, so that both wind alike.
+        assert!(
+            svg.contains("M0.00,0.00 10.00,0.00 10.00,10.00ZM0.00,0.00 10.00,10.00 0.00,10.00Z"),
+            "{svg}"
+        );
     }
 
     #[test]

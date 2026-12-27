@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -47,8 +48,24 @@ type Status struct {
 	// Label is the badge: sealed, stale, not sealed, live, bound.
 	Label string
 	Tone  ToneE
-	// Detail follows the badge: the pin, when the records were computed.
+	// Detail follows the badge: when the results were computed.
 	Detail string
+}
+
+// Query is what the page says of a record: the statement behind the figures
+// and pictures that name it. It stands folded where the record's cell does,
+// and what was read from it links there.
+type Query struct {
+	// Name is the record's name in SQL.
+	Name string
+	// Statement is the SQL as the notebook holds it.
+	Statement string
+	// Rows is how many rows the result has, negative when it is not known.
+	Rows int64
+	// At is when the result was computed, the zero time when it is not known.
+	At time.Time
+	// Reads are the records the statement reads.
+	Reads []string
 }
 
 // Note is a line a cell says about itself: that it is stale, what was
@@ -98,9 +115,18 @@ type KV struct {
 }
 
 // Cell is what the page shows for one cell of the notebook that is not
-// prose. The zero value shows nothing, which is what a record cell is in a
-// report.
+// prose. The zero value shows nothing, which is what a record cell is on a
+// page that leaves the queries out.
 type Cell struct {
+	// Query is a record cell's statement; nil leaves it out of the page.
+	Query *Query
+	// Sources are the records a presentation cell was answered from.
+	Sources []string
+	// Caption is the line under a presentation cell, "" for none.
+	Caption string
+	// Alt says what a picture is to a reader who does not see it, where
+	// there is no caption that does.
+	Alt string
 	// Title stands above a presentation cell, "" for none.
 	Title string
 	Notes []Note
@@ -187,6 +213,9 @@ type Input struct {
 	// Problems are what stands between the notebook and being sealed, as
 	// the view lists them under the cells.
 	Problems []string
+	// Origin is the foot of the page: which notebook it was written from and
+	// what names its stored results, "" for none.
+	Origin string
 	// Files is the notebook's directory: its images and recordings. Nil
 	// is a notebook that names no file.
 	Files fs.FS
@@ -238,7 +267,8 @@ func Render(in Input) (doc []byte, err error) {
 		}
 		md.WriteString("\n\n" + mark + strconv.Itoa(i) + "\n\n")
 	}
-	prose, err := renderProse(md.Bytes(), in.Files)
+	queries := queriesOf(in.Cells)
+	prose, err := renderProse(md.Bytes(), in.Files, queries)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +286,7 @@ func Render(in Input) (doc []byte, err error) {
 		if !strings.Contains(body, stand) {
 			return nil, eb.Build().Int("cell", i).Errorf("nbhtml: the cell's place was lost in the prose around it")
 		}
-		body = strings.Replace(body, stand, cellHTML(cell, out, in.Files, in.WidthPt), 1)
+		body = strings.Replace(body, stand, cellHTML(cell, out, queries, in.Files, in.WidthPt), 1)
 	}
 
 	title := nb.Title
@@ -288,12 +318,15 @@ func Render(in Input) (doc []byte, err error) {
 			b.WriteString("<p class=\"nb-note nb-err\">" + html.EscapeString(p) + "</p>\n")
 		}
 	}
+	if in.Origin != "" {
+		b.WriteString("<footer class=\"nb-origin\">" + html.EscapeString(in.Origin) + "</footer>\n")
+	}
 	b.WriteString("</main>\n</body>\n</html>\n")
 	return []byte(b.String()), nil
 }
 
 // cellHTML is a cell that is not prose, as the page shows it.
-func cellHTML(cell *mdnotebook.Cell, out Cell, files fs.FS, widthPt float32) string {
+func cellHTML(cell *mdnotebook.Cell, out Cell, queries map[string]*Query, files fs.FS, widthPt float32) string {
 	var b strings.Builder
 	notes := func() {
 		for _, n := range out.Notes {
@@ -317,6 +350,19 @@ func cellHTML(cell *mdnotebook.Cell, out Cell, files fs.FS, widthPt float32) str
 			b.WriteString("<p class=\"nb-note nb-err\">" + html.EscapeString("The recording "+cell.Path+" could not be read.") + "</p>\n")
 		}
 		b.WriteString("</figure>")
+	case mdnotebook.CellKindRecord:
+		if out.Query == nil && len(out.Notes) == 0 {
+			return ""
+		}
+		b.WriteString("<div class=\"nb-cell\">\n")
+		if out.Query == nil && out.Title != "" {
+			b.WriteString("<p class=\"nb-note nb-plain\">" + html.EscapeString(out.Title) + "</p>\n")
+		}
+		notes()
+		if out.Query != nil {
+			queryHTML(&b, out.Query, queries)
+		}
+		b.WriteString("</div>")
 	default:
 		if out.Title == "" && len(out.Notes) == 0 && out.Picture == nil && out.Table == nil && out.KV == nil {
 			return ""
@@ -332,11 +378,20 @@ func cellHTML(cell *mdnotebook.Cell, out Cell, files fs.FS, widthPt float32) str
 			// the page's width. A little wider, it is scaled to the page
 			// with the others; past wideRatio it keeps its size and
 			// scrolls sideways.
+			class := "nb-picture"
 			if w, ok := pictureWidth(out.Picture); ok && w > float64(widthPt)*wideRatio {
-				b.WriteString("<div class=\"nb-picture nb-wide\">\n")
-			} else {
-				b.WriteString("<div class=\"nb-picture\">\n")
+				class = "nb-picture nb-wide"
 			}
+			alt := out.Caption
+			if alt == "" {
+				alt = out.Alt
+			}
+			// A group with a name: the words inside a picture stay readable.
+			b.WriteString("<div class=\"" + class + "\"")
+			if alt != "" {
+				b.WriteString(" role=\"group\" aria-label=\"" + html.EscapeString(alt) + "\"")
+			}
+			b.WriteString(">\n")
 			b.Write(inlineSVG(out.Picture))
 			b.WriteString("</div>\n")
 		case out.KV != nil:
@@ -344,6 +399,10 @@ func cellHTML(cell *mdnotebook.Cell, out Cell, files fs.FS, widthPt float32) str
 		case out.Table != nil:
 			tableHTML(&b, out.Table)
 		}
+		if out.Caption != "" {
+			b.WriteString("<p class=\"nb-caption\">" + html.EscapeString(out.Caption) + "</p>\n")
+		}
+		sourcesHTML(&b, out.Sources, queries)
 		b.WriteString("</figure>")
 	}
 	return b.String()

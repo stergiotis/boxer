@@ -18,7 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
-const tipOpenNotebook = "Open the notebook window on this text: work on its records in play and collect it. The text is handed over as it stands, with the snapshot it was read from; what was changed here is not stored until the notebook is collected."
+const tipOpenNotebook = "Open the notebook window on this text: work on its queries and store their results. The text is handed over as it stands, with the snapshot it was read from; what was changed here is not stored until the results are."
 
 // notebookHandover is the hand-over's state: what name/book the document was
 // handed over with, and what the last request came to, written off the render

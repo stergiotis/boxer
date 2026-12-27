@@ -92,6 +92,7 @@ type fileOpened struct {
 var sampleTips = map[string]string{
 	"minimal":   "Two queries, their results and a sentence with a figure from them.",
 	"report":    "A report that leads with its figures.",
+	"decisions": "What boxer's own decision records say about its history, read from the facts table.",
 	"renderers": "Every way a result can be drawn.",
 }
 
@@ -350,7 +351,7 @@ func (inst *App) openInFile(p string) (err error) {
 	case f == nil:
 		return eh.Errorf("no file that holds several notebooks was opened")
 	case inst.collect.job.Running():
-		return eh.Errorf("a collection is running; switch when it has ended")
+		return eh.Errorf("the results are being stored; switch when that is done")
 	}
 	for _, have := range f.paths {
 		if have == p {
@@ -556,7 +557,7 @@ func readNotebookFile(ctx context.Context, name string, body []byte, report bgjo
 			return nil, eh.Errorf("read the text as a notebook: %w", rErr)
 		}
 		if !nb.HoldsRecord() {
-			return nil, eb.Build().Str("file", name).Errorf("the text holds no record, so it is not a notebook")
+			return nil, eb.Build().Str("file", name).Errorf("the text holds no query with a name, so it is not a notebook")
 		}
 		return &fileOpened{name: name, text: body}, nil
 	}
@@ -614,6 +615,27 @@ func SeedFile(ctx context.Context, name string, body []byte) (id app.AppIdT, err
 	return AppId, nil
 }
 
+// maxTabFileBytes bounds the notebook file a tab reads, at what the
+// desktop's file dialog hands a window in one read.
+const maxTabFileBytes = 64 << 20
+
+// LoadTabFile is a tab binary's prepare step for a notebook: it reads the
+// file [TabFile] names beside the page, with the tab host's read (such as
+// tabhost.ReadPageFile), and has the window open it. A tab has no file
+// dialog, so the file a notebook is opened from is one the bundle holds. The
+// id is empty when [TabFile] is unset.
+func LoadTabFile(ctx context.Context, base string, read func(ctx context.Context, base string, filePath string, maxBytes int64) (body []byte, err error)) (id app.AppIdT, err error) {
+	p := TabFile.Get()
+	if p == "" {
+		return
+	}
+	body, err := read(ctx, base, p, maxTabFileBytes)
+	if err != nil {
+		return
+	}
+	return SeedFile(ctx, path.Base(p), body)
+}
+
 // exportable says whether the notebook can be written to a file, and why
 // not.
 func (inst *App) exportable() (reason string) {
@@ -638,7 +660,7 @@ func (inst *App) exportFile() {
 		return
 	}
 	doc := inst.doc
-	missing := len(inst.cells.needed)
+	missing := len(inst.cells.needed) + len(inst.cells.blocked)
 	s := inst.sealing()
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
 	if !inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",
@@ -656,7 +678,7 @@ func (inst *App) exportFile() {
 			}
 			out.data, err = writeDump(ctx, files, mount)
 			out.note = func(name string) string {
-				note := "Exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + ". Open file… opens it."
+				note := "Exported " + doc.name + " and " + countOf(len(files)-1, "file", "files") + " beside it to " + name + ". Open file… opens it."
 				if missing > 0 {
 					note += " " + countOf(missing, "query was", "queries were") + " exported without a current result."
 				}

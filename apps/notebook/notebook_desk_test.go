@@ -77,7 +77,7 @@ func settled(t *testing.T, inst *desk) {
 func (inst *desk) states() (out map[string]string) {
 	out = make(map[string]string)
 	for _, n := range queriesOf(inst.nb) {
-		out[n] = inst.stateOf(n, inst.stmts).state.String()
+		out[n] = inst.cells[cellOfRecord(inst.nb, n)].state.String()
 	}
 	return
 }
@@ -135,7 +135,7 @@ func TestDeskRunsWhatIsNeededByGroups(t *testing.T) {
 	assert.NotEqual(t, aloneRun, d.held["base"].run)
 }
 
-func TestDeskKeepsResultsOfAGroupThatFails(t *testing.T) {
+func TestDeskShowsWhatAnsweredOfAGroupThatFails(t *testing.T) {
 	server := newDeskServer(t)
 	d := testDesk(t, server, deskText)
 	require.NoError(t, d.ask())
@@ -147,18 +147,18 @@ func TestDeskKeepsResultsOfAGroupThatFails(t *testing.T) {
 	edited(t, d, "SELECT 2 AS b", "SELECT 3 AS b")
 	require.NoError(t, d.ask())
 	settled(t, d)
-	assert.Equal(t, map[string]string{"base": "failed", "derived": "failed", "alone": "current"}, d.states())
-	assert.Equal(t, was, d.held["base"].run, "the group keeps what it showed")
+	assert.Equal(t, map[string]string{"base": "current", "derived": "failed", "alone": "current"}, d.states())
+	assert.Greater(t, d.held["base"].run, was, "what answered is shown")
+	assert.Equal(t, was, d.held["derived"].run, "what failed keeps what it had")
 	qs := d.stateOf("derived", d.stmts)
 	assert.True(t, qs.shown)
 	assert.Contains(t, qs.failure.Error, "nope")
-	assert.Equal(t, "derived", d.stateOf("base", d.stmts).failure.Reads)
 	assert.NotEmpty(t, d.board.Snapshot().Entries)
 
 	// The failure goes with the text that failed.
 	server.failOn = ""
 	edited(t, d, "SELECT nope FROM base", "SELECT a FROM base")
-	assert.Equal(t, "current", d.states()["derived"], "the text that was run before")
+	assert.Equal(t, "reads an edited query", d.states()["derived"], "the text is the one that was run, over an earlier result of base")
 	require.NoError(t, d.ask("derived"))
 	settled(t, d)
 	assert.Empty(t, d.needed)
@@ -253,4 +253,15 @@ func TestDeskDetectsRecordReorder(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 	assert.Equal(t, "reads an edited query", d.states()["derived"], "reordering derived above base must invalidate derived")
+}
+
+// A query that is gone by the time its run starts is said to be.
+func TestARunOfAQueryThatWasTakenOutSaysSo(t *testing.T) {
+	inst, server := windowAsking(t, deskText)
+	d := inst.cells.desk
+	require.NoError(t, d.ask("alone"))
+	edited(t, d, "```sql\nSELECT 2 AS b FROM src\n```\n\n^alone\n\n", "")
+	ran(t, inst)
+	assert.Empty(t, server.asked)
+	assert.Equal(t, "the query was taken out of the notebook", d.runErr)
 }

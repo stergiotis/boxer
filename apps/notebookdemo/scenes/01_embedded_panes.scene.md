@@ -23,16 +23,16 @@ the scene if the default one is not to be asked.
 ```jsonl trace
 {"do":"note","text":"ADR-0380 M4 — the registered notebook, by its slug, read stored"}
 {"do":"wait","valueContains":"#report","role":"label","settleMs":600,"comment":"the runs are attributed to the host's id and the pane's key"}
-{"do":"wait","value":"stored","role":"label","nth":0}
-{"do":"click","name":"Run live","role":"button","settleMs":300}
-{"do":"wait","valueContains":"5 records in","role":"label","nth":0,"comment":"the host's own row, reading the pane's state"}
-{"do":"wait","valueContains":"5 records in","role":"label","nth":1,"comment":"and the pane's line"}
+{"do":"wait","value":"Stored results","role":"label","nth":0}
+{"do":"click","contains":"Run","role":"button","settleMs":300}
+{"do":"wait","valueContains":"5 queries in","role":"label","nth":0,"comment":"the host's own row, reading the pane's state"}
+{"do":"wait","valueContains":"5 queries in","role":"label","nth":1,"comment":"and the pane's line"}
 {"do":"capture","text":"notebookdemo-report-live","settleMs":800}
 
 {"do":"note","text":"--- the host's own notebook, run when the window opened ---"}
 {"do":"click","contains":"of the host's own","role":"radio_button","settleMs":600}
 {"do":"wait","valueContains":"#squares","role":"label"}
-{"do":"wait","valueContains":"2 records in","role":"label","nth":0}
+{"do":"wait","valueContains":"2 queries in","role":"label","nth":0}
 {"do":"wait","valueContains":"285","role":"label","comment":"the figure in the sentence, as the run computed it"}
 {"do":"capture","text":"notebookdemo-own-live","settleMs":800}
 ```

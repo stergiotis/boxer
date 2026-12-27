@@ -20,7 +20,7 @@ The two notebooks are embedded the two ways a host has:
 
 - **The report sample, by its slug.** A notebook of a registered book,
   the one the launcher also lists as a notebooklet. It shows what it stores
-  until **Run live**.
+  until **Run**.
 - **A notebook of the host's own.** A document the app wrote in its code,
   which no launcher lists. It stores nothing, so it runs when the window
   opens.
@@ -28,7 +28,7 @@ The two notebooks are embedded the two ways a host has:
 A run computes every record on the server the `CLICKHOUSE_*` variables
 name, read-only, and stores nothing; both notebooks make their own rows, so
 any ClickHouse answers them. The pane's line says which reading is on
-screen, and a run that fails keeps the earlier one. The host's
+screen, and a query that fails keeps the result it had. The host's
 capabilities are what a pane needs and nothing of collection.
 
 ## Operating the window as an agent

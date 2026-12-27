@@ -209,6 +209,10 @@ type Line struct {
 	// Group indexes Layout.Groups: the group itself on a group line, the
 	// parent group of a leaf (0, the root, for a leaf under no group).
 	Group int32
+	// striped marks odd leaf positions within a run of leaves under a group,
+	// resetting after each group band so the first leaf beneath a shaded band
+	// is never shaded too.
+	striped bool
 }
 
 // IsGroup reports whether the line is a group line.
@@ -286,8 +290,10 @@ type Layout struct {
 	leafSeen []int64
 	// fill is orderItems' scratch.
 	fill []int32
-	// rowLine maps a record row to its line, -1 while folded away or absent.
+	// rowLine maps a record row to its line, -1 while folded away or absent;
+	// rowNode maps a record row to its leaf parent group (-1 when absent).
 	rowLine []int64
+	rowNode []int32
 	// aggregates: aggCols are the column indices with an Agg; aggs is
 	// [group*len(aggCols)+k].
 	aggCols []int
@@ -307,6 +313,20 @@ func (inst *Layout) PosOf(row int64) (line int64) {
 		return -1
 	}
 	return inst.rowLine[row]
+}
+
+// foldedLineOf is the drawn line of the outermost closed ancestor group hiding
+// row, -1 when row is not in the layout or no ancestor is drawn.
+func (inst *Layout) foldedLineOf(row int64) int64 {
+	if row < 0 || row >= int64(len(inst.rowNode)) {
+		return -1
+	}
+	for g := inst.rowNode[row]; g > 0 && int(g) < len(inst.Groups); g = inst.Groups[g].Parent {
+		if inst.Groups[g].Line >= 0 {
+			return inst.Groups[g].Line
+		}
+	}
+	return -1
 }
 
 // PathOf is the keys of a group's ancestors and its own, root-level first:
@@ -343,6 +363,36 @@ func (inst *Layout) Aggregate(group int32, col int) (v AggValue, ok bool) {
 // over every leaf the layout holds.
 func (inst *Layout) Total(col int) (v AggValue, ok bool) {
 	return inst.Aggregate(0, col)
+}
+
+// walkOrderedLeaves visits every leaf record row in the layout's hierarchical
+// display order starting from group node (0 for the root), including leaves
+// beneath currently collapsed subgroups.
+func (inst *Layout) walkOrderedLeaves(node int32, fn func(row int64)) {
+	if node < 0 || int(node)+1 >= len(inst.itemStart) {
+		return
+	}
+	for _, it := range inst.items[inst.itemStart[node]:inst.itemStart[node+1]] {
+		if it.group < 0 {
+			fn(inst.leafRow[it.leaf])
+			continue
+		}
+		inst.walkOrderedLeaves(it.group, fn)
+	}
+}
+
+// drawnClosedAncestorOf returns the outermost closed ancestor group hiding
+// row that is currently drawn on a line, or -1 when row is visible or absent.
+func (inst *Layout) drawnClosedAncestorOf(row int64) int32 {
+	if row < 0 || row >= int64(len(inst.rowNode)) {
+		return -1
+	}
+	for g := inst.rowNode[row]; g > 0 && int(g) < len(inst.Groups); g = inst.Groups[g].Parent {
+		if inst.Groups[g].Line >= 0 && !inst.Groups[g].Open {
+			return g
+		}
+	}
+	return -1
 }
 
 func (inst *Layout) aggSlot(col int) int {
@@ -575,7 +625,8 @@ func (inst *GroupState) LayoutFor(rec arrow.RecordBatch, order []int64, n int64,
 		if err != nil {
 			// Nothing of the previous layout answers for this one: no lines,
 			// no groups, no line for any row, and the reveal is dropped.
-			lay.Lines, lay.Groups, lay.rowLine = lay.Lines[:0], lay.Groups[:0], lay.rowLine[:0]
+			lay.Lines, lay.Groups = lay.Lines[:0], lay.Groups[:0]
+			lay.rowLine, lay.rowNode = lay.rowLine[:0], lay.rowNode[:0]
 			lay.Revealed = -1
 			inst.revealP1 = 0
 			return
@@ -592,18 +643,20 @@ func (inst *GroupState) LayoutFor(rec arrow.RecordBatch, order []int64, n int64,
 }
 
 // aggDecl is what the partition reads of a column: its source and its
-// aggregate. The identity the cache keeps covers both, so a column set that
-// keeps its aggregates but moves their sources is repartitioned.
+// aggregate (plus whether a FooterCell needs the root accumulator). The
+// identity the cache keeps covers all three, so a column set that keeps its
+// aggregates but moves their sources is repartitioned.
 type aggDecl struct {
-	arrow int
-	agg   AggE
+	arrow      int
+	agg        AggE
+	footerFold bool
 }
 
 func aggDeclOf(col *Column) aggDecl {
-	if col.Agg == AggNone {
+	if col.Agg == AggNone && col.FooterCell == nil {
 		return aggDecl{arrow: -1}
 	}
-	return aggDecl{arrow: col.Arrow, agg: col.Agg}
+	return aggDecl{arrow: col.Arrow, agg: col.Agg, footerFold: col.FooterCell != nil}
 }
 
 func (inst *GroupState) validate(rec arrow.RecordBatch, cols []Column) (err error) {
@@ -643,6 +696,14 @@ func (inst *GroupState) partition(rec arrow.RecordBatch, order []int64, n int64,
 	}
 	lay.Groups = append(lay.Groups[:0], Group{Level: -1, Depth: -1, Parent: -1, Line: -1, rep: -1, seen: -1})
 	lay.leafNode, lay.leafRow, lay.leafName, lay.leafSeen = lay.leafNode[:0], lay.leafRow[:0], lay.leafName[:0], lay.leafSeen[:0]
+	nrows := 0
+	if rec != nil {
+		nrows = int(rec.NumRows())
+	}
+	lay.rowNode = growZero(lay.rowNode, nrows)
+	for i := range lay.rowNode {
+		lay.rowNode[i] = -1
+	}
 	if lay.byKey == nil {
 		lay.byKey = make(map[groupKey]int32, 64)
 	} else {
@@ -650,7 +711,7 @@ func (inst *GroupState) partition(rec arrow.RecordBatch, order []int64, n int64,
 	}
 	lay.aggCols = lay.aggCols[:0]
 	for i := range cols {
-		if cols[i].Agg != AggNone {
+		if cols[i].Agg != AggNone || cols[i].FooterCell != nil {
 			lay.aggCols = append(lay.aggCols, i)
 		}
 	}
@@ -684,6 +745,7 @@ func (inst *GroupState) partition(rec arrow.RecordBatch, order []int64, n int64,
 			}
 			name = segs[len(segs)-1].Value
 		}
+		lay.rowNode[row] = node
 		lay.leafNode = append(lay.leafNode, node)
 		lay.leafRow = append(lay.leafRow, row)
 		lay.leafName = append(lay.leafName, name)
@@ -698,7 +760,7 @@ func (inst *GroupState) partition(rec arrow.RecordBatch, order []int64, n int64,
 			for k, col := range lay.aggCols {
 				var v float64
 				ok := false
-				if a := cols[col].Arrow; a >= 0 && cols[col].Agg != AggCount {
+				if a := cols[col].Arrow; a >= 0 && a < int(rec.NumCols()) && (cols[col].Agg != AggCount || cols[col].FooterCell != nil) {
 					v, ok = chrows.Float64(rec.Column(a), int(row))
 				}
 				lay.aggs[base+k].addLeaf(v, ok)
@@ -994,13 +1056,16 @@ func (inst *GroupState) flatten(rec arrow.RecordBatch) {
 
 func (inst *GroupState) emit(node int32) {
 	lay := &inst.layout
+	leafOrd := 0
 	for _, it := range lay.items[lay.itemStart[node]:lay.itemStart[node+1]] {
 		if it.group < 0 {
 			row := lay.leafRow[it.leaf]
 			lay.rowLine[row] = int64(len(lay.Lines))
-			lay.Lines = append(lay.Lines, Line{Row: row, Group: node})
+			lay.Lines = append(lay.Lines, Line{Row: row, Group: node, striped: leafOrd%2 == 1})
+			leafOrd++
 			continue
 		}
+		leafOrd = 0
 		g := &lay.Groups[it.group]
 		g.Line = int64(len(lay.Lines))
 		lay.Lines = append(lay.Lines, Line{Row: -1, Group: it.group})

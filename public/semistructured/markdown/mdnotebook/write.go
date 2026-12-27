@@ -155,6 +155,65 @@ func appendEscaped(b []byte, text string) []byte {
 	return b
 }
 
+// figureLabel is text as the label of a figure: drawn as it is, and escaped
+// no more than that takes, since it is read in the notebook's source too.
+func figureLabel(text string) (markdown string) {
+	if !strings.ContainsAny(text, "\\`*_[]<>|~$&=%^{}#'\"-.") {
+		return text
+	}
+	b := make([]byte, 0, len(text)+8)
+	word := func(i int) bool {
+		return i >= 0 && i < len(text) && (text[i] >= 0x80 || text[i] >= '0' && text[i] <= '9' || text[i] >= 'a' && text[i] <= 'z' || text[i] >= 'A' && text[i] <= 'Z')
+	}
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		doubled := i+1 < len(text) && text[i+1] == ch || i > 0 && text[i-1] == ch
+		switch ch {
+		case '=', '%', '-', '.':
+			// Alone they are themselves; in a run, a highlight, a comment or a
+			// dash.
+			if doubled {
+				b = append(b, '\\')
+			}
+		case '_':
+			if !word(i-1) || !word(i+1) {
+				b = append(b, '\\')
+			}
+		case '&':
+			if i+1 < len(text) && (word(i+1) || text[i+1] == '#') {
+				b = append(b, '\\')
+			}
+		default:
+			if ch < 128 && ch != '!' && escaped[ch] {
+				b = append(b, '\\')
+			}
+		}
+		b = append(b, ch)
+	}
+	return string(b)
+}
+
+// unescaped is the text a label written as markdown draws where its escapes
+// are all it holds of markdown: figureLabel undone.
+func unescaped(label string) (text string) {
+	if strings.IndexByte(label, '\\') < 0 {
+		return label
+	}
+	b := make([]byte, 0, len(label))
+	for i := 0; i < len(label); i++ {
+		if label[i] == '\\' && i+1 < len(label) && isPunct(label[i+1]) {
+			i++
+		}
+		b = append(b, label[i])
+	}
+	return string(b)
+}
+
+// isPunct is CommonMark's ASCII punctuation, what a backslash escapes.
+func isPunct(ch byte) bool {
+	return ch > ' ' && ch < 0x7f && !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z')
+}
+
 func digits(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {

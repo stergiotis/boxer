@@ -34,8 +34,8 @@ func Problems(nb *Notebook, ld *Loaded) (problems []Problem) {
 		case err != nil:
 			problems = append(problems, Problem{Cell: ref.Cell, Text: "val:" + ref.Record + "." + ref.Column + ": " + err.Error()})
 		case ld.Bound:
-		case v.Face.Text != ref.Label:
-			problems = append(problems, Problem{Cell: ref.Cell, Text: "val:" + ref.Record + "." + ref.Column + " reads “" + ref.Label + "” in the text and “" + v.Face.Text + "” in the record"})
+		case v.FigureText() != ref.Label:
+			problems = append(problems, Problem{Cell: ref.Cell, Text: "val:" + ref.Record + "." + ref.Column + " reads “" + ref.Label + "” in the text and “" + v.FigureText() + "” in the record"})
 		}
 	}
 	return

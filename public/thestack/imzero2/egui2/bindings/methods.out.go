@@ -1443,15 +1443,25 @@ func (inst EndETableFluid) ApplyWidths(epoch uint32) EndETableFluid {
 	return inst
 }
 
+func (inst EndETableFluid) FooterHeight(height float32) EndETableFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(EndETableMethodIdFooterHeight))
+	r.WriteFloat32(height)
+
+	return inst
+}
+
 func (inst EndETableFluid) Send() {
 	r := inst.r
 	r.WriteOpCode(uint32(EndETableMethodIdBuild))
 	r.SpliceDeferredBlockMap(inst.deferredCells)
 	r.SpliceDeferredBlockMap(inst.deferredHeaders)
 	r.SpliceDeferredBlockMap(inst.deferredRows)
+	r.SpliceDeferredBlockMap(inst.deferredFooters)
 	inst.deferredCells.ReleaseWithHint()
 	inst.deferredHeaders.ReleaseWithHint()
 	inst.deferredRows.ReleaseWithHint()
+	inst.deferredFooters.ReleaseWithHint()
 	r.SendIntermediate()
 }
 func (inst EndETableFluid) BeginCells(key0 uint64, key1 uint32) EndETableFluid {
@@ -1481,6 +1491,16 @@ func (inst EndETableFluid) BeginRows(key0 uint64) EndETableFluid {
 
 func (inst EndETableFluid) EndRows() EndETableFluid {
 	inst.deferredRows.End()
+	return inst
+}
+
+func (inst EndETableFluid) BeginFooters(key0 uint32) EndETableFluid {
+	inst.deferredFooters.Begin(key0)
+	return inst
+}
+
+func (inst EndETableFluid) EndFooters() EndETableFluid {
+	inst.deferredFooters.End()
 	return inst
 }
 
@@ -1683,6 +1703,15 @@ func (inst FrameFluid) HoverCursorPointer() FrameFluid {
 func (inst FrameFluid) EdgeBarLeft(width float32, col color.Color) FrameFluid {
 	r := inst.r
 	r.WriteOpCode(uint32(FrameMethodIdEdgeBarLeft))
+	r.WriteFloat32(width)
+	PutColorAsRetainedColor32(r, col)
+
+	return inst
+}
+
+func (inst FrameFluid) FillBarLeft(width float32, col color.Color) FrameFluid {
+	r := inst.r
+	r.WriteOpCode(uint32(FrameMethodIdFillBarLeft))
 	r.WriteFloat32(width)
 	PutColorAsRetainedColor32(r, col)
 

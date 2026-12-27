@@ -52,7 +52,7 @@ func TestMintedManifestsHoldToThePanesCaps(t *testing.T) {
 	reg := app.NewRegistry()
 	report := bookOf(t, "samples", samples.FS()).Mint(reg, zerolog.Nop())
 	require.Empty(t, report.Errs)
-	require.Equal(t, 3, report.Total(), "the three samples")
+	require.Equal(t, len(samples.Names()), report.Total(), "every sample")
 	allowed := map[string]bool{windowopen.OpenSubject: true}
 	for _, cp := range notebook.EmbedCaps() {
 		allowed[cp.Pattern] = true
@@ -237,7 +237,8 @@ func TestAFailedRunIsOnTheWindowsBoard(t *testing.T) {
 	e, ok := w.board().Snapshot().Source(w.pane.ProblemSource()).Worst()
 	require.True(t, ok)
 	assert.Equal(t, "run_failed", e.Code)
-	assert.Contains(t, e.CauseText, "the server is gone")
+	require.Len(t, e.Items, 5, "each query says why")
+	assert.Contains(t, e.Items[0], "the server is gone")
 	assert.Contains(t, w.pane.State().LastErr, "the server is gone")
 
 	fail = false

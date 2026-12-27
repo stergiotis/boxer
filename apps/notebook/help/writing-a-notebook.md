@@ -41,8 +41,16 @@ read with `_` for `-`, so the record above is `p99_by_hour`. An
 underscore after `^` makes no name: the query stays prose, and
 `check_notebook` says so. A record may read a record written before it in
 the text by that name, as it would a table; a presentation cell and a
-figure may name any record, wherever it stands. A record is one `SELECT` and only reads; no `SET`, no parameters,
+figure may name any record, wherever it stands. A record is one `SELECT` and only reads; no `SET`, no parameter slots,
 no statement that writes.
+
+**What a notebook is asked about is a record of constants**, not a value
+repeated in every statement: `SELECT 'emea' AS region, toDate('2026-11-01') AS
+since`, named `settings`, and in the others `WHERE region = (SELECT region FROM
+settings)`. The window shows such a record as a field for each value, so the
+person changes one and what reads it runs. Every column is a text, a number,
+`true` or `false`, or a `toDate` or `toDateTime` of a text, with a name; one
+that computes is shown as a statement.
 
 **A record's statement is sent as a play window sends it.** The short
 column names play accepts (`opaque:kind`) and its macros (`LW_…`,
@@ -247,13 +255,13 @@ grant. A run refused for it says which destination to ask for.
 | conflict: a resource moved since it was read | for operations that replace the whole text: `get_document`, then redo the change |
 | the server does not know a column or a function | read the end of the failure: a step of the rewrite that was passed over names the macro or the short name it could not take. A `keelson('…')` or `session('…')` table is play's own and is not there for a record |
 | a figure or a column asks for a format that cannot be applied | `list_formats`; there is no format for a percentage |
-| a record is not computed: it reads a record that failed | mend the record it names; this one is judged on the next run |
+| a record was not computed: it reads one that failed | mend the record it names; this one is judged on the next run |
 | a check asks for more than a value the notebook holds | pick the row with `WHERE column = value`, or compute the number in a record of one row and cite that column |
 | a cell names a column its record lacks | the refusal lists the record's columns, and says which cell (`cell N`, as `list_cells` numbers them) |
 | `old_text` does not occur, or occurs several times | quote the text exactly as `get_document` returned it, with more of its surroundings. Of several `edits` the refusal says which, and none was written |
 | a record's name is an identifier | in an operation's `name`: letters, digits and `_`, not starting with a digit. In the text, after `^`, the same name is written with `-` for `_` |
 | the line `^…_…` names no record | write `-` for `_` in that line |
-| the records do not classify read | a statement writes, sets a setting or takes a parameter; a record is one `SELECT` |
+| a record cannot run | it does not parse, is not one `SELECT`, reads from outside the server, has the name of another, or reads a record that cannot run. The answer says which; the other records run without it |
 | no record has a result on screen | `run_live` |
 | queries need running first | `run_live`, then `collect_notebook` |
 | a presentation cell is listed as refused | move its filter, order or expression into a record and have the cell pick that record's columns |

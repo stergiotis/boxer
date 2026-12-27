@@ -8,11 +8,15 @@
 package main
 
 import (
+	"context"
+
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
 
+	"github.com/stergiotis/boxer/apps/notebook"
 	"github.com/stergiotis/boxer/apps/splashscreen"
 	"github.com/stergiotis/boxer/apps/sqlapplet"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonfield"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
@@ -95,10 +99,23 @@ func newTab() (inst *tabhost.Program) {
 		// nothing the demo runs needs them — keelson reads and literal rows —
 		// and each pass re-parses the statement, which on the complexity
 		// map's 86 KB of rows came to about 4 s natively and stalled the tab.
-		Prepare: sqlapplet.LoadTabApplet,
+		//
+		// A notebook published beside the page opens with its stored results
+		// by BOXER_NOTEBOOK_TAB_FILE. The tab has no database to run it again.
+		Prepare: prepare,
+		// The page's link names the notebook, a file of the page's own origin.
+		LinkEnv: []string{notebook.TabFile.Spec().Name},
 	},
 		&cli.Command{Name: "imzero2tabdemo", Version: vcs.BuildVersionInfo(), Before: logging.Apply})
 	return
+}
+
+// prepare opens what the page's link names: an applet document or a notebook.
+func prepare(ctx context.Context, base string) (id app.AppIdT, err error) {
+	if id, err = sqlapplet.LoadTabApplet(ctx, base); id != "" || err != nil {
+		return
+	}
+	return notebook.LoadTabFile(ctx, base, tabhost.ReadPageFile)
 }
 
 func main() {

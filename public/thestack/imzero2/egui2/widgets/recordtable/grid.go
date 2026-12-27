@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/colwidth"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 )
 
 const (
@@ -62,7 +63,7 @@ type Column struct {
 	// column's Header is also its width identity, so two computed columns
 	// with the same Header share a stored width.
 	Header string
-	// Sub are small, weak lines under the caption — a type tag, a unit.
+	// Sub are small, weak tags beside the caption — a type tag, a unit.
 	Sub []string
 	// Hover is the caption's hover text; empty means "name — type".
 	Hover string
@@ -74,6 +75,9 @@ type Column struct {
 	// that of its longest paragraph on one line. A changed Width is applied
 	// with the next fit (Input.Refit); a stored override wins over it.
 	NoFit bool
+	// NoResize disables user drag-resizing of the column (ADR-0440 (proposed)
+	// §SD2) and omits the single-column width-reset item on its header menu.
+	NoResize bool
 	// Share, under Input.PaneWidth, gives the column a part of what the
 	// others leave of the pane, in proportion to the other shares; Width is
 	// then the least it gets, [MinSharedWidth] when zero.
@@ -87,6 +91,15 @@ type Column struct {
 	// this, with Input.WidthView appended. Empty means the Arrow type's
 	// String(), or "computed".
 	WidthType string
+	// Align sets the horizontal alignment of the column's header, group
+	// aggregates, footer and leaf cells; [AlignAuto], the default,
+	// right-aligns numeric columns and left-aligns string-like ones. A cell's
+	// own [Cell.Align], [Cell.LeftAlign] or [Cell.RightAlign] overrides it.
+	Align AlignE
+	// Proportional renders the column's body, aggregate and footer cells in
+	// the proportional Body face instead of Body.Mono (ADR-0440 (proposed)
+	// §SD6), switching Go-side truncation and elision metrics to match.
+	Proportional bool
 	// Cell renders one record row's cell; nil means the un-glossed value
 	// (gloss.FormatArrowElem), left-aligned when [StringLike]. Cell sets
 	// Text and the look; the grid owns Selected and Untruncated.
@@ -97,18 +110,18 @@ type Column struct {
 	// a CPU or memory column, whose interesting end is the top. See
 	// SortState.Apply.
 	DescFirst bool
-	// Agg is the built-in aggregate a grouped grid (ADR-0336) computes for
-	// this column at every group: a fold over the leaves the layout holds,
-	// merged upward, so a parent's mean is never an average of averages.
-	// Read by GroupState.LayoutFor; AggNone, the default, computes nothing.
-	// The band's label is clipped at the first column that aggregates, so
-	// an aggregate on the first drawn column leaves the band no room for
-	// its chevron and key.
+	// Agg is the built-in aggregate a grouped grid (ADR-0336) or summary
+	// footer (ADR-0440 (proposed) §SD4) computes for this column: a fold over
+	// the leaves, merged upward, so a parent's mean is never an average of
+	// averages. AggNone, the default, computes nothing.
 	Agg AggE
 	// AggCell, when set, draws the column's cell on a group line and wins
 	// over Agg; the host computes what the built-ins do not offer. Read by
 	// the renderer (M1 of ADR-0336), not by the layout.
 	AggCell func(g Group) Cell
+	// FooterCell, when set, draws the column's cell in the non-scrolling
+	// summary footer row and wins over Agg (ADR-0440 (proposed) §SD4).
+	FooterCell func(v AggValue, count int64) Cell
 	// at is the column's index among those the host passed, set where
 	// Input.PaneWidth leaves columns out.
 	at int
@@ -125,9 +138,9 @@ type Input struct {
 	// Columns are drawn in order after the "#" column.
 	Columns []Column
 	// Widths, when set, resolves each column's width from the user's stored
-	// overrides and captures their drags (ADR-0151). The host acquires it from
-	// the frame context's colwidth.StoreOf, with Opts.MinPoints = DragMinWidth
-	// and Opts.MaxPoints = MaxColumnWidth, and may share one across grids.
+	// overrides and captures their drags (ADR-0151). Acquire one per grid with
+	// [State.Widths] (or [State.AcquireWidths]), or share one across grids
+	// with [AcquireWidths].
 	Widths *colwidth.Resolver
 	// TableTag is the instance-tier scope of the stored widths; empty means
 	// ScopeKey, then the package default. Keep it stable: changing it orphans
@@ -142,20 +155,30 @@ type Input struct {
 	// The grid does not apply a click to it — see Result.SortClicked.
 	Sort *SortState
 	// Order is the display→record permutation, nil for record order —
-	// typically Sort.OrderFor(Record, Record.NumRows()), or a filter's rows.
-	// A row listed twice is drawn twice under the same widget ids, which
-	// egui reports as a clash; list each record row at most once.
+	// typically Sort.Order(Record), or a filter's rows. A changed permutation
+	// must be a new slice or length (as Sort.Order returns), since both
+	// GroupState and State key their caches on the slice's identity. A row
+	// listed twice is drawn twice under the same widget ids, which egui reports
+	// as a clash; list each record row at most once.
 	Order []int64
 	// PageStart and PageEnd window the display positions drawn, end
 	// exclusive; a zero PageEnd draws to the end.
 	PageStart int64
 	PageEnd   int64
 	// Selected is the selected record row, read only while HasSelection is
-	// set — so the zero Input selects nothing rather than row 0. It is
-	// highlighted where it is drawn, so it survives a sort. A negative
-	// Selected is none too.
+	// set — so the zero Input selects nothing rather than row 0. Ignored when
+	// Selection is non-nil.
 	Selected     int64
 	HasSelection bool
+	// Selection, when non-nil, manages single- or multi-row selection
+	// (ADR-0440 (proposed) §SD5) and takes precedence over Selected /
+	// HasSelection. Apply gestures each frame with [SelectionState.Apply].
+	Selection *SelectionState
+	// RowKey, when non-nil, scopes per-row cell widget IDs by domain key
+	// instead of row ordinal ([CellHandleForKey]) and rebinds Selection across
+	// replaced RecordBatch values (ADR-0440 (proposed) §SD5). Use
+	// [RowKeyColumn] to derive keys from an Arrow column.
+	RowKey func(row int64) string
 	// ScrollTo is a record row to bring into view this frame, read only while
 	// HasScrollTo is set. It is applied on every frame that asks, over the
 	// person's own scrolling, so a host asks for the few frames it needs — a
@@ -176,6 +199,23 @@ type Input struct {
 	// — read only while HasSelectedKeyRow is set.
 	SelectedKeyRow    int64
 	HasSelectedKeyRow bool
+	// StickyColumns pins the first N drawn data columns after "#" on flat
+	// grids (ADR-0440 (proposed) §SD2). Grouped grids keep only the "#" gutter
+	// pinned so full-width group bands are not split.
+	StickyColumns int
+	// NoHeader omits the header row while still resolving column alignments
+	// upfront (ADR-0440 (proposed) §SD2).
+	NoHeader bool
+	// NoCopy disables the focused Command+C TSV clipboard shortcut (ADR-0440
+	// (proposed) §SD1).
+	NoCopy bool
+	// ShowFooter renders a non-scrolling summary footer row pinned below the
+	// body and synced horizontally with the columns (ADR-0440 (proposed)
+	// §SD4). Setting any Column.FooterCell also enables the footer.
+	ShowFooter bool
+	// FooterLabel labels the first non-aggregating column of the summary
+	// footer row when no Column.FooterCell occupies it.
+	FooterLabel string
 	// Refit asks egui_table to fit the columns to their content this frame,
 	// on top of the fit the grid asks for itself when its column set changes.
 	// Play asks on every new result, so the widths belong to the result on
@@ -189,8 +229,6 @@ type Input struct {
 	// name everything the grid cannot see — the record, the order, whatever
 	// a Column.Cell reads — and be comparable with ==. A key that misses an
 	// input shows stale cells; nil, the default, rebuilds every frame.
-	// A Column.Cell or Column.AggCell closure reads what only the host
-	// knows; a key that misses it shows stale cells.
 	CellsKey any
 	// PaneWidth, when positive, lays the columns out for a pane that wide in
 	// points (c.CapturePaneSize): one with a Column.From above it is left
@@ -249,10 +287,10 @@ type State struct {
 	// content. The others draw their text cut on that frame too: egui_table
 	// widens any column to what its cells take.
 	fits []bool
-	// right says of each of Input.Columns whether its cells stand at the
-	// right edge: derived before headers and group aggregates draw so both
-	// line up from the first frame.
-	right []bool
+	// align is the resolved alignment of each of Input.Columns, derived
+	// before headers and group aggregates draw so both line up from the first
+	// frame.
+	align []AlignE
 	// fitLeaves is how many record rows the last fit measured, drawnLeaves
 	// how many the last frame drew: a fit made over group lines alone, or
 	// over the row or two that were in view, is made again once more show.
@@ -262,9 +300,32 @@ type State struct {
 	// widthsSeen is set after the first width report: that report is the
 	// crate's first-show fit, not a drag.
 	widthsSeen bool
+	// widthsInit and widths latch a single-grid resolver acquired via
+	// State.AcquireWidths or State.Widths.
+	widthsInit bool
+	widths     *colwidth.Resolver
 	// applyGen moves the epoch the binding applies widths under, so the fit
 	// frame re-applies stored overrides egui_table's first show replaced.
 	applyGen uint32
+	// orderPtr, orderLen, orderRows, orderSample and orderInv cache the
+	// record-row → display-position inverse for a caller-supplied Input.Order
+	// slice so localOf stays O(1) across frames.
+	orderPtr    *int64
+	orderLen    int
+	orderRows   int64
+	orderSample [3]int64
+	orderInv    []int64
+	// footer* caches the flat-table summary footer accumulators over
+	// (Record, Order, column Agg declarations).
+	footerValid       bool
+	footerRec         arrow.RecordBatch
+	footerOrderPtr    *int64
+	footerOrderLen    int
+	footerOrderSample [3]int64
+	footerN           int64
+	footerCount       int64
+	footerDecls       []footerAggDecl
+	footerVals        []AggValue
 	// cells is the replay cache Input.CellsKey turns on.
 	cells cellsCache
 	// rowH is each record row's height under Input.WrapText, as last
@@ -284,8 +345,20 @@ type State struct {
 type Result struct {
 	// Clicked is the record row whose cell was primary-clicked, or the one the
 	// arrow keys moved to from the selected row, -1 for none. The grid does
-	// not select it; the host does, through Selected.
+	// not select it; the host does, through Selected or Selection.Apply.
 	Clicked int64
+	// Activated is the record row whose cell was double-clicked, or activated
+	// with Enter while selected and visible, -1 for none (ADR-0440 (proposed)
+	// §SD1).
+	Activated int64
+	// CopyRequest is the TSV text the person asked to copy with Command+C on
+	// the selected row(s) this frame, empty when no copy fired (ADR-0440
+	// (proposed) §SD1). The widget holds no clipboard capability; the host
+	// writes CopyRequest through clipboardbroker.Write.
+	CopyRequest string
+	// Copied is the number of selected rows formatted into CopyRequest this
+	// frame, 0 when no copy fired (ADR-0440 (proposed) §SD1).
+	Copied int
 	// MenuRow and MenuColumn are the cell that was right-clicked or
 	// long-touched: its record row, -1 for none, and its index into the
 	// Input.Columns the host passed, -1 for the "#" column. MenuColumn is read
@@ -300,7 +373,8 @@ type Result struct {
 	// sortDescFirst is the clicked column's DescFirst, for Apply.
 	sortDescFirst bool
 	// GroupToggled is the group — an index into Groups.Layout().Groups —
-	// whose band or chevron was clicked to fold or unfold it, -1 for none.
+	// whose band, chevron or keyboard disclosure key folded or unfolded it,
+	// -1 for none.
 	GroupToggled int32
 	// GroupClicked is the key row of a KeyIsRow group line whose band was
 	// clicked, -1 for none; the host selects it, and the chevron still
@@ -320,21 +394,31 @@ type Result struct {
 	// WidthsErr is a failed write of captured widths; the resolver keeps
 	// them and the next frame retries.
 	WidthsErr error
+
+	// Selection gesture details consumed by SelectionState.Apply.
+	selToggle bool
+	selExtend bool
+	selAll    bool
+	selRange  []int64
+	selLeaves []int64
+	selRec    arrow.RecordBatch
+	selRowKey func(row int64) string
 }
 
-// RenderGrid draws in.Record as an egui_table grid: a "#" column of record
-// row numbers, then in.Columns with their resolved widths, sortable headers
-// and inset, full-cell click targets ([Chrome]). Widths come from the user's
+// Render draws in.Record as an egui_table grid: a "#" column of record row
+// numbers, then in.Columns with their resolved widths, sortable headers and
+// inset, full-cell click targets ([Chrome]). Widths come from the user's
 // stored overrides, else egui_table's fit to the content on the first frame
 // with rows, on any frame the column set changes, and on any frame the host
 // asks (Input.Refit); a drag is captured back to the resolver. After a click
 // in it the grid has the keyboard, and the arrow keys, Home, End and the page
 // keys move the selection (Result.Clicked). A cell cut at its column's edge
 // shows its whole text on hover.
-func RenderGrid(in Input) (res Result) {
-	res.Clicked, res.SortClicked = -1, -1
+func Render(in Input) (res Result) {
+	res.Clicked, res.Activated, res.SortClicked = -1, -1, -1
 	res.MenuRow, res.MenuColumn = -1, -1
 	res.GroupToggled, res.GroupClicked, res.GroupOrderClicked = -1, -1, -1
+	res.selRec, res.selRowKey = in.Record, in.RowKey
 	scopeKey := in.ScopeKey
 	if scopeKey == "" {
 		scopeKey = defaultScopeKey
@@ -354,17 +438,32 @@ func RenderGrid(in Input) (res Result) {
 			}
 			return
 		}
-		kf := c.Frame(in.Ids.PrepareStr(keysScope)).CaptureKeys(uint64(gridKeyMask))
+		if in.Selection != nil {
+			in.Selection.bind(in.Record, in.RowKey)
+		}
+		km := flatKeyMask
+		if in.grouped() {
+			km = groupedKeyMask
+		}
+		kf := c.Frame(in.Ids.PrepareStr(keysScope)).CaptureKeys(uint64(km))
+		if cm := in.keyChordMask(); cm != 0 {
+			kf = kf.CaptureKeyChords(uint64(cm), uint8(keycodes.ModCommand))
+		}
 		in.State.keyFrame = kf.Id()
 		for range kf.KeepIter() {
 			in.render(&res, scopeKey)
 		}
 		// The frame senses no click, so a click on a cell asks for the focus.
-		if res.Clicked >= 0 {
+		if res.Clicked >= 0 || res.Activated >= 0 {
 			c.RequestFocus(in.State.keyFrame)
 		}
 	}
 	return
+}
+
+// RenderGrid is [Render], kept under its original name for existing callers.
+func RenderGrid(in Input) (res Result) {
+	return Render(in)
 }
 
 func (in *Input) validate() (err error) {
@@ -425,12 +524,97 @@ func (in *Input) displayRows(lay *Layout) (start int64, n int64) {
 	return
 }
 
-// selection is the selected record row, ok false when there is none.
+// selection is the legacy single-row selection, ok false when there is none.
 func (in *Input) selection() (row int64, ok bool) {
 	if !in.HasSelection || in.Selected < 0 {
 		return -1, false
 	}
 	return in.Selected, true
+}
+
+func (in *Input) primarySelection() (row int64, ok bool) {
+	if in.Selection != nil {
+		return in.Selection.Primary()
+	}
+	return in.selection()
+}
+
+func (in *Input) isRowSelected(row int64) bool {
+	if row < 0 {
+		return false
+	}
+	if in.Selection != nil {
+		return in.Selection.Has(row)
+	}
+	sel, ok := in.selection()
+	return ok && row == sel
+}
+
+func (in *Input) multiSelectionPaint() bool {
+	return in.Selection != nil && in.Selection.Count() > 1
+}
+
+func (in *Input) activeViewLeaves(lay *Layout) (out []int64) {
+	if in.Record == nil {
+		return nil
+	}
+	numRows := in.Record.NumRows()
+	if lay != nil {
+		out = make([]int64, 0, len(lay.leafRow))
+		lay.walkOrderedLeaves(0, func(r int64) {
+			if r >= 0 && r < numRows {
+				out = append(out, r)
+			}
+		})
+		return out
+	}
+	total := in.sourceRows()
+	out = make([]int64, 0, total)
+	for pos := range total {
+		if r := in.recordRow(pos); r >= 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (in *Input) rangeLeaves(lay *Layout, target int64) (out []int64) {
+	if in.Selection == nil || !in.Selection.Multi || target < 0 || in.Record == nil {
+		return nil
+	}
+	anchor, ok := in.Selection.Anchor()
+	if !ok {
+		return nil
+	}
+	if lay != nil {
+		aLine := lay.PosOf(anchor)
+		tLine := lay.PosOf(target)
+		if aLine < 0 || tLine < 0 {
+			return nil
+		}
+		lo, hi := min(aLine, tLine), max(aLine, tLine)
+		out = make([]int64, 0, hi-lo+1)
+		for pos := lo; pos <= hi; pos++ {
+			if !lay.Lines[pos].IsGroup() && lay.Lines[pos].Row >= 0 {
+				out = append(out, lay.Lines[pos].Row)
+			}
+		}
+		return out
+	}
+	total := in.sourceRows()
+	aPos, aOk := in.localOf(anchor, 0, total)
+	tPos, tOk := in.localOf(target, 0, total)
+	if !aOk || !tOk {
+		return nil
+	}
+	lo, hi := min(aPos, tPos), max(aPos, tPos)
+	out = make([]int64, 0, hi-lo+1)
+	for pos := lo; pos <= hi; pos++ {
+		if r := in.recordRow(pos); r >= 0 {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // cellRows is the display rows [lo, hi) of an n-row window whose cells are
@@ -498,16 +682,78 @@ func (in *Input) cellRoom(et c.EndETableFluid, resolved []float64, pad float32) 
 	return
 }
 
+func orderSampleOf(order []int64) [3]int64 {
+	n := len(order)
+	if n == 0 {
+		return [3]int64{-1, -1, -1}
+	}
+	return [3]int64{order[0], order[n/2], order[n-1]}
+}
+
+func (inst *State) rebuildOrderInv(order []int64, numRows int64) {
+	const highWater, shrinkAt = 4096, 256
+	if int64(cap(inst.orderInv)) >= numRows && !(cap(inst.orderInv) > highWater && numRows <= shrinkAt) {
+		inst.orderInv = inst.orderInv[:numRows]
+	} else {
+		inst.orderInv = make([]int64, numRows)
+	}
+	for i := range inst.orderInv {
+		inst.orderInv[i] = -1
+	}
+	for pos := len(order) - 1; pos >= 0; pos-- {
+		if r := order[pos]; r >= 0 && r < numRows {
+			inst.orderInv[r] = int64(pos)
+		}
+	}
+	if len(order) > 0 {
+		inst.orderPtr = &order[0]
+	} else {
+		inst.orderPtr = nil
+	}
+	inst.orderLen = len(order)
+	inst.orderRows = numRows
+	inst.orderSample = orderSampleOf(order)
+}
+
 // localOf is where in the window of n positions from start a record row is
 // drawn, ok false when it is not in it.
 func (in *Input) localOf(row, start, n int64) (local int64, ok bool) {
+	if in.Record == nil || row < 0 || row >= in.Record.NumRows() || n <= 0 {
+		return -1, false
+	}
 	if in.Order == nil {
 		local = row - start
 		return local, local >= 0 && local < n
 	}
-	for local = range n {
-		if in.recordRow(start+local) == row {
-			return local, true
+	if len(in.Order) == 0 {
+		return -1, false
+	}
+	end := min(start+n, int64(len(in.Order)))
+	if in.Sort != nil && len(in.Sort.order) == len(in.Order) && &in.Sort.order[0] == &in.Order[0] &&
+		row < int64(len(in.Sort.inv)) {
+		if pos := in.Sort.inv[row]; pos >= 0 && int(pos) < len(in.Order) && in.Order[pos] == row {
+			return pos - start, pos >= start && pos < end
+		}
+	}
+	if st := in.State; st != nil {
+		numRows := in.Record.NumRows()
+		if st.orderPtr != &in.Order[0] || st.orderLen != len(in.Order) ||
+			st.orderRows != numRows || st.orderSample != orderSampleOf(in.Order) {
+			st.rebuildOrderInv(in.Order, numRows)
+		}
+		pos := st.orderInv[row]
+		if pos >= 0 && (int(pos) >= len(in.Order) || in.Order[pos] != row) {
+			st.rebuildOrderInv(in.Order, numRows)
+			pos = st.orderInv[row]
+		}
+		if pos < 0 {
+			return -1, false
+		}
+		return pos - start, pos >= start && pos < end
+	}
+	for pos := max(start, 0); pos < end; pos++ {
+		if in.recordRow(pos) == row {
+			return pos - start, true
 		}
 	}
 	return -1, false
@@ -602,15 +848,23 @@ func (in *Input) hostColumn(i int) int {
 	return i
 }
 
-// readCell notes what the button of the cell at a record row and a host's
-// column reported: a primary click, or the gesture that asks for a menu.
-func (inst *Result) readCell(resp c.ResponseFlagsE, row int64, column int) {
+// readCell notes what the button or sparkline canvas of the cell at a record
+// row and a host's column reported: a primary click, a double-click
+// activation, or the gesture that asks for a menu.
+func (inst *Result) readCell(resp c.ResponseFlagsE, row int64, column int) (clicked bool) {
 	if resp.HasPrimaryClicked() {
 		inst.Clicked = row
+		clicked = true
+	}
+	if resp.HasDoubleClicked() {
+		inst.Clicked = row
+		inst.Activated = row
+		clicked = true
 	}
 	if resp.HasSecondaryClicked() || resp.HasLongTouched() {
 		inst.MenuRow, inst.MenuColumn = row, column
 	}
+	return clicked
 }
 
 // CellHandle is the handle of the button [RenderGrid] draws for a cell, for a
@@ -668,8 +922,8 @@ func sizeSharedColumns(columns []Column, w float32, lead int, ov []float64, hasO
 	for i := range out {
 		col := &out[i]
 		col.NoFit = true
-		if lead+i < len(hasOv) && hasOv[lead+i] {
-			rest -= float32(ov[lead+i])
+		if idx := lead + i; idx < len(hasOv) && idx < len(ov) && hasOv[idx] {
+			rest -= float32(ov[idx])
 			continue
 		}
 		if col.Share > 0 {
@@ -683,7 +937,7 @@ func sizeSharedColumns(columns []Column, w float32, lead int, ov []float64, hasO
 	}
 	for i := range out {
 		col := &out[i]
-		if col.Share <= 0 || (lead+i < len(hasOv) && hasOv[lead+i]) {
+		if idx := lead + i; col.Share <= 0 || (idx < len(hasOv) && idx < len(ov) && hasOv[idx]) {
 			continue
 		}
 		floor := col.Width
@@ -814,12 +1068,15 @@ func (in *Input) render(res *Result, scopeKey string) {
 	}
 	st.fits = st.fits[:0]
 	for i := range in.Columns {
+		resizable := !in.Columns[i].NoResize
 		col := c.EtColumn(float32(resolved[lead+i])).
-			Resizable(true).
-			RangeMinMax(floor, MaxColumnWidth)
-		// A column carrying an override sits the fit out, or every stored
-		// drag would be measured away.
-		fit := refit && !in.Columns[i].NoFit && resolved[lead+i] == seeds[lead+i]
+			Resizable(resizable)
+		if resizable {
+			col = col.RangeMinMax(floor, MaxColumnWidth)
+		}
+		// A column carrying an override or NoResize sits the fit out, or every
+		// stored drag would be measured away.
+		fit := refit && resizable && !in.Columns[i].NoFit && resolved[lead+i] == seeds[lead+i]
 		st.fits = append(st.fits, fit)
 		if fit {
 			col = col.AutoSizeThisFrame(true)
@@ -829,8 +1086,9 @@ func (in *Input) render(res *Result, scopeKey string) {
 
 	rowHeight := in.RowHeight
 	if rowHeight <= 0 {
-		rowHeight = DefaultRowHeight
+		rowHeight = RowHeight(density)
 	}
+	striped := density == styletokens.DensityStandard
 	wrap := in.WrapText && lay == nil && n <= WrapMaxRows
 	if wrap {
 		in.sendRowHeights(start, n, rowHeight)
@@ -842,11 +1100,19 @@ func (in *Input) render(res *Result, scopeKey string) {
 	} else {
 		st.rowH, st.rowCut, st.rowProbed, st.wrapProbes, st.wrapRec = nil, nil, nil, nil, nil
 	}
-	// A grouped grid paints its own stripes in its row blocks: egui_table's
-	// stripe is painted per cell over the row block, and would cover a
-	// group line's band and label.
-	et := c.EndETable(ids.PrepareStr("table"), uint64(n), rowHeight, 1, uint32(lead)).
-		Striped(lay == nil)
+	sticky := lead
+	if lay == nil && in.StickyColumns > 0 {
+		sticky = lead + min(in.StickyColumns, len(in.Columns))
+	}
+	numHeaders := uint32(1)
+	if in.NoHeader {
+		numHeaders = 0
+	}
+	// Zebra striping runs in Standard density only (IDS tables pattern); a
+	// grouped grid paints its own stripes in its row blocks so egui_table's
+	// per-cell stripe does not cover a group line's band and label.
+	et := c.EndETable(ids.PrepareStr("table"), uint64(n), rowHeight, numHeaders, uint32(sticky)).
+		Striped(lay == nil && striped)
 	if in.MaxHeight > 0 {
 		et = et.MaxHeight(in.MaxHeight)
 	} else {
@@ -861,14 +1127,16 @@ func (in *Input) render(res *Result, scopeKey string) {
 		epoch += in.Widths.Epoch(tag)
 	}
 	et = et.ApplyWidths(epoch)
-	if sel, ok := in.selection(); ok {
-		if lay != nil {
-			if pos := lay.PosOf(sel); pos >= start && pos < start+n {
-				et = et.SelectedRow(uint64(pos - start))
-			}
-		} else {
-			if local, ok := in.localOf(sel, start, n); ok {
-				et = et.SelectedRow(uint64(local))
+	if !in.multiSelectionPaint() {
+		if sel, ok := in.primarySelection(); ok {
+			if lay != nil {
+				if pos := lay.PosOf(sel); pos >= start && pos < start+n {
+					et = et.SelectedRow(uint64(pos - start))
+				}
+			} else {
+				if local, ok := in.localOf(sel, start, n); ok {
+					et = et.SelectedRow(uint64(local))
+				}
 			}
 		}
 	}
@@ -887,13 +1155,14 @@ func (in *Input) render(res *Result, scopeKey string) {
 		}
 	}
 
-	in.resolveColumnRight(lay, start, n)
-	in.renderHeaders(res, et, cols, tag, pad)
+	in.resolveColumnAlign(lay, start, n)
+	if !in.NoHeader {
+		in.renderHeaders(res, et, cols, tag, pad)
+	}
 
 	// Only the rows egui_table will draw (cellRows).
 	rb, re, _, _, _, ok := et.VisibleRange()
-	if to, moved := in.keyMove(lay, start, n, int64(re)-int64(rb)); moved {
-		res.Clicked = in.leafAt(lay, start+to)
+	if to, moved := in.handleKeys(res, lay, start, n, int64(re)-int64(rb)); moved {
 		et = et.ScrollToRow(uint64(to), scrollAlignNone)
 	}
 	if ok {
@@ -915,17 +1184,17 @@ func (in *Input) render(res *Result, scopeKey string) {
 	// Nothing on a page changes between most frames, so with a CellsKey the
 	// cells are captured once and replayed until one of their inputs moves
 	// or a cell has a response the live path would read. The host sees the
-	// same bytes either way. The row blocks are not in the capture — the
-	// replay carries this frame's — so they are emitted on both paths, and
-	// their responses read, before the paths part.
+	// same bytes either way. The row blocks and footers are not in the capture
+	// — the replay carries this frame's — so they are emitted on both paths,
+	// and their responses read, before the paths part.
 	chrome := Chrome{Ids: ids}
 	var raw []byte
 	if in.CellsKey != nil && !wrap {
-		key := in.cellsKey(cols, hostCols, et, lay, start, n, rowLo, rowHi, refit, pad)
+		key := in.cellsKey(cols, hostCols, et, lay, start, n, rowLo, rowHi, sticky, refit, pad)
 		key.widths = foldWidths(avail)
 		raw = st.cells.retained(key, c.CurrentApplicationState.StateManager)
 		if raw == nil {
-			st.cells.beginCapture(key)
+			st.cells.beginCapture(key, lead+len(in.Columns))
 			chrome.Note = st.cells.note
 		}
 	} else {
@@ -933,14 +1202,26 @@ func (in *Input) render(res *Result, scopeKey string) {
 	}
 	if lay != nil {
 		leadW, labelW := in.bandLabelSpan(et, resolved)
-		in.renderRowBlocks(res, et, &chrome, lay, start, rowLo, rowHi, pad, rowHeight, leadW, labelW)
+		in.renderRowBlocks(res, et, &chrome, lay, start, rowLo, rowHi, pad, rowHeight, leadW, labelW, density, striped)
 	}
+	in.renderFooters(et, hostCols, lay, pad, avail)
 	if raw != nil {
 		et.SendWithRawCells(raw)
 		in.captureWidths(res, et, cols, tag)
 		return
 	}
-	in.renderCells(res, et, &chrome, lay, pad, avail, start, rowLo, rowHi, refit, wrap)
+	if in.renderCells(res, et, &chrome, lay, pad, rowHeight, avail, start, rowLo, rowHi, refit, wrap) &&
+		in.Selection != nil && in.Selection.Multi {
+		mods := c.CurrentApplicationState.StateManager.GetModifiers()
+		switch {
+		case mods.Command || mods.Ctrl:
+			res.selToggle, res.selExtend, res.selRange = true, false, nil
+		case mods.Shift:
+			res.selToggle, res.selExtend, res.selRange = false, true, in.rangeLeaves(lay, res.Clicked)
+		default:
+			res.selToggle, res.selExtend, res.selRange = false, false, nil
+		}
+	}
 	if in.CellsKey != nil && !wrap {
 		st.cells.endCapture(et.CellsBytes())
 	}
@@ -948,17 +1229,55 @@ func (in *Input) render(res *Result, scopeKey string) {
 	in.captureWidths(res, et, cols, tag)
 }
 
-// resolveColumnRight derives st.right[i] for each drawn column before headers
-// and group aggregates read it: numeric Arrow columns default to the right
-// edge, and a Column.Cell callback is sampled on up to a handful of rows so
-// computed or custom-aligned columns align from the first frame and while
-// every group is collapsed.
-func (in *Input) resolveColumnRight(lay *Layout, start, n int64) {
+func (in *Input) columnHeaderDefault(col *Column) AlignE {
+	if col.Align != AlignAuto {
+		return col.Align
+	}
+	if f, ok := in.field(col); ok && numberLike(f.Type) {
+		return AlignRight
+	}
+	return AlignLeft
+}
+
+func (in *Input) columnCellDefault(col *Column) AlignE {
+	if col.Align != AlignAuto {
+		return col.Align
+	}
+	if f, ok := in.field(col); ok {
+		if numberLike(f.Type) {
+			return AlignRight
+		}
+		if col.Cell == nil && StringLike(f.Type) {
+			return AlignLeft
+		}
+	}
+	return AlignCenter
+}
+
+func sampleColAlign(cell Cell, def AlignE) AlignE {
+	switch {
+	case cell.Align != AlignAuto:
+		return cell.Align
+	case cell.LeftAlign:
+		return AlignLeft
+	case cell.RightAlign:
+		return AlignRight
+	default:
+		return def
+	}
+}
+
+// resolveColumnAlign derives st.align[i] for each drawn column before headers
+// and group aggregates read it: Column.Align wins when set, numeric Arrow
+// columns default to the right edge, and a Column.Cell callback is sampled on
+// up to a handful of rows so computed or custom-aligned columns align from the
+// first frame and while every group is collapsed.
+func (in *Input) resolveColumnAlign(lay *Layout, start, n int64) {
 	ncols := len(in.Columns)
-	if cap(in.State.right) >= ncols {
-		in.State.right = in.State.right[:ncols]
+	if cap(in.State.align) >= ncols {
+		in.State.align = in.State.align[:ncols]
 	} else {
-		in.State.right = make([]bool, ncols)
+		in.State.align = make([]AlignE, ncols)
 	}
 	totalRows := int64(0)
 	if in.Record != nil {
@@ -967,27 +1286,21 @@ func (in *Input) resolveColumnRight(lay *Layout, start, n int64) {
 	const maxProbe = 16
 	for i := range in.Columns {
 		col := &in.Columns[i]
-		defRight := false
-		if f, ok := in.field(col); ok && numberLike(f.Type) {
-			defRight = true
-		}
-		if col.Cell == nil || totalRows <= 0 {
-			in.State.right[i] = defRight
+		def := in.columnHeaderDefault(col)
+		if col.Align != AlignAuto || col.Cell == nil || totalRows <= 0 {
+			in.State.align[i] = def
 			continue
 		}
-		right, decided := defRight, false
+		align, decided := def, false
 		for pos := start; pos < start+n && pos-start < maxProbe; pos++ {
 			r := in.leafAt(lay, pos)
 			if r < 0 {
 				continue
 			}
 			cell := col.Cell(r)
-			if defRight && !cell.LeftAlign {
-				cell.RightAlign = true
-			}
-			rAlign := cell.RightAlign && !cell.LeftAlign
+			a := sampleColAlign(cell, def)
 			if !decided || cell.Text != "" {
-				right, decided = rAlign, true
+				align, decided = a, true
 				if cell.Text != "" {
 					break
 				}
@@ -1003,37 +1316,41 @@ func (in *Input) resolveColumnRight(lay *Layout, start, n int64) {
 					}
 				}
 				cell := col.Cell(row)
-				if defRight && !cell.LeftAlign {
-					cell.RightAlign = true
-				}
-				right = cell.RightAlign && !cell.LeftAlign
+				align = sampleColAlign(cell, def)
 				if cell.Text != "" {
 					break
 				}
 			}
 		}
-		in.State.right[i] = right
+		in.State.align[i] = align
 	}
 }
 
-func (in *Input) cellsKey(cols []colwidth.Column, hostCols []Column, et c.EndETableFluid, lay *Layout, start, n, rowLo, rowHi int64, refit bool, pad float32) (key cellsKey) {
+func (in *Input) cellsKey(cols []colwidth.Column, hostCols []Column, et c.EndETableFluid, lay *Layout, start, n, rowLo, rowHi int64, sticky int, refit bool, pad float32) (key cellsKey) {
 	lead := in.lead()
 	key = cellsKey{
 		content: in.CellsKey, pageStart: start, pageN: n, rowLo: rowLo, rowHi: rowHi,
-		refit: refit, pad: pad, keyRow: -1,
-		columns: foldColumns(cols, func(pos int) int {
+		hasRowKey: in.RowKey != nil, sticky: sticky, refit: refit, pad: pad, keyRow: -1,
+		columns: foldColumns(cols, func(pos int) (int, AlignE, bool) {
 			if pos < lead {
-				return -1
+				return -1, AlignRight, false
 			}
-			return in.Columns[pos-lead].Arrow
+			col := &in.Columns[pos-lead]
+			return col.Arrow, col.Align, col.Proportional
 		}, func(pos uint32) bool {
 			vis, _ := et.ColVisible(pos)
 			return vis
 		}),
 	}
-	key.selected, _ = in.selection()
+	if in.Selection != nil {
+		key.selected, _ = in.Selection.Primary()
+		key.selGen = in.Selection.Gen()
+		key.multiPaint = in.multiSelectionPaint()
+	} else {
+		key.selected, _ = in.selection()
+	}
 	if in.Sort != nil {
-		key.sortActive, key.sortCol, key.sortDesc = in.Sort.Active, in.Sort.Col, in.Sort.Desc
+		key.sortActive, key.sortCol, key.sortDesc, key.sortNullsLast = in.Sort.Active, in.Sort.Col, in.Sort.Desc, in.Sort.NullsLast
 	}
 	if lay != nil {
 		key.groupGen, key.lines = in.Groups.Gen(), lay.Len()
@@ -1052,12 +1369,12 @@ func (in *Input) cellsKey(cols []colwidth.Column, hostCols []Column, et c.EndETa
 }
 
 // renderCells emits the cells of display rows [rowLo, rowHi) of the window.
-// Each cell is scoped by its record row and keyed by its column position, so
-// a cell keeps its id across a sort and a page turn.
-func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad float32, avail []float32, start, rowLo, rowHi int64, refit, wrap bool) {
+// Each cell is scoped by its record row (or Input.RowKey when set) and keyed by
+// its column position, so a cell keeps its id across a sort and a page turn.
+func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, lay *Layout, pad, rowHeight float32, avail []float32, start, rowLo, rowHi int64, refit, wrap bool) (cellClicked bool) {
 	ids := in.Ids
 	lead := in.lead()
-	sel, hasSel := in.selection()
+	multiPaint := in.multiSelectionPaint()
 	wrap = wrap && !refit
 	var wHash uint64
 	needWrapRead := false
@@ -1065,12 +1382,23 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 		wHash = foldWidths(avail) | 1
 		in.State.wrapProbes = in.State.wrapProbes[:0]
 	}
+	withRowScope := func(row int64, fn func()) {
+		if in.RowKey != nil {
+			for range c.IdScope(ids.PrepareStr(in.RowKey(row))) {
+				fn()
+			}
+			return
+		}
+		for range c.IdScope(ids.PrepareSeq(uint64(row))) {
+			fn()
+		}
+	}
 	for local := rowLo; local < rowHi; local++ {
 		var row int64
 		if lay != nil {
 			ln := lay.Lines[start+local]
 			if ln.IsGroup() {
-				in.renderGroupCells(et, chrome, lay, ln.Group, local, pad)
+				in.renderGroupCells(et, chrome, lay, ln.Group, local, pad, avail)
 				continue
 			}
 			row = ln.Row
@@ -1080,15 +1408,25 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 		if row < 0 {
 			continue
 		}
-		selected := hasSel && row == sel
+		selected := in.isRowSelected(row)
 		rowWrapped := false
 		if lead > 0 {
 			if vis, _ := et.ColVisible(0); vis {
 				for range et.Cells(uint64(local), 0) {
-					for range c.IdScope(ids.PrepareSeq(uint64(row))) {
-						resp := chrome.SelectableCellResp(0, pad, Cell{Text: strconv.FormatInt(row+1, 10), RightAlign: true, Selected: selected, Untruncated: refit})
-						res.readCell(resp, row, -1)
-					}
+					withRowScope(row, func() {
+						resp := chrome.SelectableCellResp(0, pad, Cell{
+							Text:         strconv.FormatInt(row+1, 10),
+							Align:        AlignRight,
+							Selected:     selected,
+							SelectedFill: multiPaint && selected,
+							Untruncated:  refit,
+							colWidth:     avail[0] + 2*pad,
+							rowHeight:    rowHeight,
+						})
+						if res.readCell(resp, row, -1) {
+							cellClicked = true
+						}
+					})
 				}
 			}
 		}
@@ -1097,37 +1435,46 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 			if vis, _ := et.ColVisible(pos); !vis {
 				continue
 			}
-			cell := in.cell(&in.Columns[i], row)
-			if f, ok := in.field(&in.Columns[i]); ok && !cell.LeftAlign && numberLike(f.Type) {
-				cell.RightAlign = true
+			col := &in.Columns[i]
+			cell := in.cell(col, row)
+			if col.Proportional {
+				cell.Proportional = true
 			}
-			if cell.Text != "" {
-				in.State.right[i] = cell.RightAlign && !cell.LeftAlign
+			if cell.Text != "" && col.Align == AlignAuto && col.Cell != nil {
+				in.State.align[i] = sampleColAlign(cell, in.columnHeaderDefault(col))
 			}
+			cell.Align = cell.resolvedAlign(in.columnCellDefault(col))
 			cell.Selected, cell.Untruncated = selected, in.State.fits[i]
+			if multiPaint && selected {
+				cell.SelectedFill = true
+			}
+			cell.colWidth = avail[lead+i] + 2*pad
+			cell.rowHeight = rowHeight
 			if cell.Untruncated {
 				cell.Text = FitRunes(cell.Text, FitMaxRunes)
 			}
-			wrapped := wrap && cell.LeftAlign && cell.Link == ""
+			wrapped := wrap && cell.Align == AlignLeft && cell.Link == "" && len(cell.Sparkline) == 0
 			cell.Wrap = wrapped
 			if wrapped && cell.Hover == "" && in.State.rowCut[row] {
 				cell.Hover = cell.Text
 			}
-			if !wrapped && !cell.Untruncated && cell.Hover == "" && isCut(cell.Text, avail[lead+i]) {
+			if !wrapped && !cell.Untruncated && cell.Hover == "" && isCutFace(cell.Text, avail[lead+i], cell.Proportional) {
 				cell.Hover = FitRunes(cell.Text, hoverMaxRunes)
 			}
 			if !wrapped && !cell.Untruncated {
-				cell.Text = elide(cell.Text, avail[lead+i], cell.Elide)
+				cell.Text = elideFace(cell.Text, avail[lead+i], cell.Elide, cell.Proportional)
 			}
 			for range et.Cells(uint64(local), pos) {
-				for range c.IdScope(ids.PrepareSeq(uint64(row))) {
+				withRowScope(row, func() {
 					if wrapped {
 						cell.Probe = ids.ProbeSeq("wrap-" + strconv.FormatUint(uint64(pos), 10))
 						in.State.wrapProbes = append(in.State.wrapProbes, wrapProbe{row: row, probe: cell.Probe})
 						rowWrapped = true
 					}
-					res.readCell(chrome.SelectableCellResp(uint64(pos), pad, cell), row, in.hostColumn(i))
-				}
+					if res.readCell(chrome.SelectableCellResp(uint64(pos), pad, cell), row, in.hostColumn(i)) {
+						cellClicked = true
+					}
+				})
 			}
 		}
 		if rowWrapped && in.State.rowProbed[row] != wHash {
@@ -1138,6 +1485,7 @@ func (in *Input) renderCells(res *Result, et c.EndETableFluid, chrome *Chrome, l
 	if needWrapRead {
 		c.RequestRepaint()
 	}
+	return cellClicked
 }
 
 // sendRowHeights drains any wrapped-cell height probes emitted on the previous
@@ -1206,7 +1554,7 @@ func (in *Input) cell(col *Column, row int64) (cell Cell) {
 		return col.Cell(row)
 	}
 	arr := in.Record.Column(col.Arrow)
-	return Cell{Text: gloss.FormatArrowElem(arr, row), LeftAlign: StringLike(arr.DataType())}
+	return Cell{Text: gloss.FormatArrowElem(arr, row)}
 }
 
 // renderHeaders draws the "#" gutter and one header per column: a frameless
@@ -1256,8 +1604,10 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 				level = in.groupLevelOf(col.Arrow)
 			}
 			sortable := hasField && !col.NoSort && (in.Sort != nil || level >= 0)
+			colAlign := in.State.align[i]
+			hasSub := len(col.Sub) > 0
 			header := func() {
-				chrome.headerCellAt(uint64(pos), pad, in.State.right[i], func() {
+				chrome.headerCellAlign(uint64(pos), pad, colAlign, hasSub, func() {
 					if sortable {
 						glyph, hint := "", " — click to sort"
 						if level >= 0 {
@@ -1273,9 +1623,13 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 						// then ends where they do.
 						text := name + glyph
 						if glyph == "" {
-							text = name + "\u00a0\u00a0"
-							if in.State.right[i] {
+							switch {
+							case colAlign == AlignRight:
 								text = "\u00a0\u00a0" + name
+							case colAlign == AlignCenter && !hasSub:
+								text = "\u00a0" + name + "\u00a0"
+							default:
+								text = name + "\u00a0\u00a0"
 							}
 						}
 						for range c.HoverText(hover + hint).KeepIter() {
@@ -1321,9 +1675,11 @@ func (in *Input) renderHeaders(res *Result, et c.EndETableFluid, cols []colwidth
 				c.ContextMenu().Render(func() {
 					for range c.IdScope(ids.PrepareStr("reset")) {
 						for range c.IdScope(ids.PrepareSeq(uint64(pos))) {
-							if c.Button(ids.PrepareStr("column"), c.Atoms().Text("Reset column width").Keep()).
-								SendResp().HasPrimaryClicked() {
-								_ = in.Widths.Clear(tag, cols[pos])
+							if !col.NoResize {
+								if c.Button(ids.PrepareStr("column"), c.Atoms().Text("Reset column width").Keep()).
+									SendResp().HasPrimaryClicked() {
+									_ = in.Widths.Clear(tag, cols[pos])
+								}
 							}
 							if c.Button(ids.PrepareStr("all"), c.Atoms().Text("Reset all column widths").Keep()).
 								SendResp().HasPrimaryClicked() {

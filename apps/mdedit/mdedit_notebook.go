@@ -177,7 +177,7 @@ func (inst *App) renderNotebook() (drawn bool) {
 		}
 	}
 	for _, v := range ev.Vals {
-		inst.setStatus("the figure " + v.Label + " is " + v.Column + " of the record " + v.Record)
+		inst.setStatus("the figure " + v.Label + " is " + v.Column + " of the query " + v.Record)
 	}
 	return true
 }

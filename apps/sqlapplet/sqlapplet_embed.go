@@ -72,6 +72,10 @@ func NewEmbedded(ctx context.Context, def *AppletDef, cfg EmbedConfig) (inner *p
 	client.SetStampIdentity(cfg.RunId, cfg.StampAppId, cfg.InstanceKey)
 
 	inner = play.NewLivePlayApp(client, def.SQL, appletMaxHistory, cfg.Rules)
+	// An applet's buffer is fixed at mount with no editor typing to debounce:
+	// prime parameter slots and signal types immediately so get_state,
+	// set_param and set_signal see the document's inputs from the first frame.
+	inner.PrimeBuffer()
 	// AutoRun only for the read class (ADR-0132 §SD3/§SD5): a mutating or
 	// egress-reaching applet always waits for an explicit Run. Ad-hoc data
 	// flows into the engine and widens no egress, so a dataset applet stays

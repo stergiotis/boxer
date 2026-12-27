@@ -91,7 +91,7 @@ const (
 	whyFileBusy   = "A file is being chosen, read or written."
 	whySending    = "The document is on its way to boxer.facts."
 	whyCopying    = "A copy is under way."
-	whyNotebook   = "This document is not a notebook: it holds no record."
+	whyNotebook   = "This document is not a notebook: it holds no query with a name."
 	whyNoSnapshot = "This document was not loaded from a snapshot."
 	whyNoLink     = "A link names a document in a snapshot, and this one was not loaded from there."
 )

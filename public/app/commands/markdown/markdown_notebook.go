@@ -145,7 +145,7 @@ func runNotebookCollect(parent context.Context, cmd *cli.Command) (err error) {
 	}
 	dir := filepath.Dir(file)
 	blobDir := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)) + ".blobs"
-	out, err := mdnotebook.Collect(ctx, nb, blobDir, run, stageOver(client))
+	out, err := mdnotebook.CollectWith(ctx, nb, blobDir, run, mdnotebook.CollectOptions{Rewrite: stageOver(client), Now: time.Now})
 	if err != nil {
 		return
 	}

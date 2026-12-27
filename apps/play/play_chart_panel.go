@@ -387,6 +387,10 @@ type ChartDriver struct {
 	// drawn with: the binding lands a frame later, so a difference between
 	// the two is the person's click.
 	hzBox, hzShown bool
+	// refit fits the axes to the data once, for a host in which another
+	// result is another picture, and the range a person zoomed the last one
+	// to says nothing of it. Play keeps the range over a rerun.
+	refit bool
 	// drawnShape is the shape the plot last drew; a change refits the axes.
 	drawnShape   chartShape
 	drawnShapeOk bool
@@ -425,8 +429,8 @@ type ChartDriver struct {
 	optsLegendSet  bool
 	// optsYInt restricts the linear value axis to whole-number ticks.
 	optsYInt bool
-	// static omits interactive-workbench toolbar chips and diagnostic status
-	// text when drawing a cell for static export (notebook HTML).
+	// static omits the toolbar chips and the diagnostic status text: the
+	// chart alone, as a notebook's page and its HTML export have it.
 	static bool
 	// tipsTitles are the axis titles the hover texts were last built with.
 	tipsTitles [2]string
@@ -728,6 +732,20 @@ func (inst *ChartDriver) axisTitles() (x string, y string) {
 	}
 	if inst.optsYTitle != "" {
 		y = inst.optsYTitle
+	}
+	return
+}
+
+// drawnAxisTitles are [ChartDriver.axisTitles] as the plot shows them: a
+// column named for its channel (`t AS x`) says nothing of what is on the
+// axis, so it is no title there.
+func (inst *ChartDriver) drawnAxisTitles() (x string, y string) {
+	x, y = inst.axisTitles()
+	if x == "x" {
+		x = ""
+	}
+	if y == "y" {
+		y = ""
 	}
 	return
 }
@@ -1150,7 +1168,7 @@ func (inst *ChartDriver) withStacked(marks []chartMarkE) []chartMarkE {
 // even while it worked, which is the report that moved it.
 func (inst *ChartDriver) renderChips() {
 	active := inst.activeMark()
-	for range c.HorizontalTop().KeepIter() {
+	for range c.Horizontal().KeepIter() {
 		for i, m := range inst.availableMarks() {
 			if c.Button(inst.ids.PrepareSeq(uint64(0xc4a0+i)), c.Atoms().Text(m.String()).Keep()).
 				Selected(m == active).FrameWhenInactive(false).Frame(true).SendResp().HasPrimaryClicked() {
@@ -1381,10 +1399,14 @@ func (inst *ChartDriver) plotHeight() (h float32) {
 // Bar's shape, so switching among them keeps the reader's zoom.
 type chartShape struct {
 	stacked, horizontal, log, logX bool
-	xMinSet, xMaxSet               bool
-	xMin, xMax                     float64
-	yMinSet, yMaxSet               bool
-	yMin, yMax                     float64
+	// bars says the marks take room of their own along the positions, and
+	// start at zero; xAxis is what the positions are counted in.
+	bars             bool
+	xAxis            chartAxisE
+	xMinSet, xMaxSet bool
+	xMin, xMax       float64
+	yMinSet, yMaxSet bool
+	yMin, yMax       float64
 }
 
 // chartIntTicks builds clean whole-number tick positions and labels covering
@@ -1448,11 +1470,12 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 		posAxis, valAxis = implot.AxisY1, implot.AxisX1
 	}
 	shape := chartShape{
-		stacked: mark == chartMarkStacked, horizontal: hz, log: inst.logActive(), logX: inst.logXActive(),
+		stacked: mark == chartMarkStacked, bars: mark == chartMarkBar || mark == chartMarkStacked, xAxis: inst.xAxis, horizontal: hz, log: inst.logActive(), logX: inst.logXActive(),
 		xMinSet: inst.optsXMinSet, xMaxSet: inst.optsXMaxSet, xMin: inst.optsXMin, xMax: inst.optsXMax,
 		yMinSet: inst.optsYMinSet, yMaxSet: inst.optsYMaxSet, yMin: inst.optsYMin, yMax: inst.optsYMax,
 	}
-	refit := inst.drawnShapeOk && shape != inst.drawnShape
+	refit := inst.drawnShapeOk && shape != inst.drawnShape || inst.refit
+	inst.refit = false
 	inst.drawnShape, inst.drawnShapeOk = shape, true
 	var plot *implot.Plot
 	labelled := false
@@ -1490,7 +1513,7 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 				p.SetupAxisTicks(valAxis, vals, labels)
 			}
 		}
-		xTitle, yTitle := inst.axisTitles()
+		xTitle, yTitle := inst.drawnAxisTitles()
 		if hz {
 			p.SetupAxes(yTitle, xTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		} else {
@@ -1828,8 +1851,13 @@ func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit Sig
 	// The colorbar comes out of the same budget as the plot, so the pair
 	// occupies exactly what the lanes reading does and the legend never lands
 	// under the pane's fold.
+	refit := inst.refit
+	inst.refit = false
 	for p := range implot.Scoped(inst.ids, "##play-chart-grid", w, max(h-chartColorbarH, chartPlotMinH)) {
 		inst.wheel.apply(p)
+		if refit {
+			p.FitNext()
+		}
 		p.NoLegend()
 		if len(g.xLabels) <= chartMaxTickLabels {
 			p.SetupAxisTicks(implot.AxisX1, chartCellCenters(len(g.xLabels)), g.xLabels)
@@ -1837,7 +1865,7 @@ func (inst *ChartDriver) renderGrid(w float32, h float32, k chartClaim, emit Sig
 		if len(g.yLabels) <= chartMaxTickLabels {
 			p.SetupAxisTicks(implot.AxisY1, chartCellCenters(len(g.yLabels)), g.yLabels)
 		}
-		xTitle, yTitle := inst.axisTitles()
+		xTitle, yTitle := inst.drawnAxisTitles()
 		p.SetupAxes(xTitle, yTitle, implot.AxisFlagsNone, implot.AxisFlagsNone)
 		p.Heatmap(inst.zName, g.values, g.nRows, g.nCols, inst.cm,
 			0, 0, float64(g.nCols), float64(g.nRows))

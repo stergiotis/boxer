@@ -19,14 +19,21 @@ book; the applet's own page beside it says what the SQL reads, and
 
 ## What a minted applet serves
 
-The subset is the one ADR-0288 §SD8 declares for an operable bundle view,
-and play declares it beside its catalog (`play.OperableOperations`), so
-what is offered here and in a bundle view is one list.
+A minted applet serves play's operable subset (`play.OperableOperations`, shared
+with bundle views under ADR-0288 §SD8), plus two applet operations:
+`get_definition` and a filtered `set_signal`.
 
 Reading the window:
 
-- `get_state` reads the buffer, the parameters, the signals, Live and the
-  main result's phase.
+- `get_definition` reads the applet's metadata without running it: slug, book,
+  origin (`book`, `store` or `origin`), title, summary, security class,
+  endpoint, declared tabs and visible panes, declared datasets, fixed SQL,
+  parameter slots (control kinds, defaults, static enum options and dynamic CTE
+  sources) and unpinned live signals. For built-in book applets it returns
+  trusted build text; for user-saved store and origin-fetched applets its output
+  is delimited as untrusted content.
+- `get_state` reads the buffer, live parameter values (including runtime CTE
+  enum options), signals, Live and the main result's phase.
 - `describe_result` describes a result's columns, handles, types and row
   count; `sample_rows` reads up to 50 of its rows as cell text.
 - `list_panes` lists the panes with whether each can draw what it is fed
@@ -40,6 +47,13 @@ Driving the window:
   `cancel_run` stops the run the task started while it is in flight.
 - `set_param` sets one parameter in its tier; a change re-runs when the
   applet is Live.
+- `set_signal` sets one unpinned live signal read by the applet's SQL, with the
+  task as its writer. When the SQL reads `selection` or one of its companions
+  (`selection_key`, `selection_id`, `selection_node`), setting `selection` picks
+  a row of a visible result and stamps its companions. Pinned parameters are
+  refused in favour of `set_param`, pane-owned outputs (`tl_from`, `vp_min_x`,
+  `gv_selection` and peers) are refused naming the pane's command, and applets
+  whose SQL reads no settable live signals report `set_signal` unavailable.
 - `show_pane` raises a pane.
 
 Per pane, when the document shows it: the pane's reading, its options and
@@ -86,12 +100,11 @@ window's side panel. Of play's diagnostics only `list_panes`' verdicts and
 the last run's error travel.
 
 A pane the document's `tabs:` pruned is declared and reported unavailable
-rather than left out, since the catalog is one static value every minted
-manifest shares; the refusal names the pane and says the document's tabs
-do not name it. Before the window mounts, every operation is unavailable
-with that one reason. A `run` is judged by play's agent limits, which fail
-a run and never change it, and the agent's run is stamped as the task's in
-the window's history.
+rather than left out, since the catalog is shared across minted manifests; the
+refusal names the pane and says the document's tabs do not name it. Before the
+window mounts, every operation is unavailable with that one reason. A `run` is
+judged by play's agent limits, which fail a run and never change it, and the
+agent's run is stamped as the task's in the window's history.
 
 ## How a bundle binds datasets
 
@@ -108,7 +121,7 @@ name, and the service mints the global alias as `<bundle>__<local>`, so
 the document is never rewritten. play opens a bundle by launch config or
 `open_bundle`, binds the datasets under their local names on the
 introspection endpoint, and follows the bundle through republish and
-retract; a receiver embeds one as a bundle view, which offers this same
+retract; a receiver embeds one as a bundle view, which offers play's operable
 subset under a `bundle_` prefix with a `bundle_view` argument
 (`bundle_list_views` lists the views). A grant names the bundle or the
 global alias, never a local name: two windows' `keelson('stats')` are two

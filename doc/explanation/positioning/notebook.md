@@ -82,7 +82,7 @@ the server, results stored whole, and charts that need boxer to draw.
 | unlike | a kernel session: an output depends on the order cells were run | ADR-0371 Context (the Wolfram notebook as the model followed, with outputs beside inputs), Alternatives (a kernel with session state) |
 | notebook | what shows only selects from what is stored; a filter or an order is a record | ADR-0371 §SD6, §SD7, §SD9 |
 | trade | SQL as the only language | ADR-0371 Decision (SQL is the expression language) |
-| trade | no parameters, no reader's filter, no cell reacting to another | ADR-0371 §SD9, Consequences, Open question Q3 |
+| trade | nothing for the reader to set or filter by; a value the queries share is a query of the text, set by whoever writes it | ADR-0371 §SD9, Consequences; ADR-0442 |
 | trade | a collection step against the server; a notebook in the store is collected as a new snapshot under a tier the person states | ADR-0371 §SD8, §SD10; [ADR-0341 §SD3](../../adr/0341-lading-publish-a-write-only-capability-with-the-placement-check-at-the-door.md) |
 | trade | results stored whole; a filtered view is one more stored result | ADR-0371 Consequences |
 | trade | boxer draws the pictures; elsewhere the prose and its figures read as markdown, and the charts are SQL | ADR-0371 §SD3, §SD4, §SD8 |
@@ -115,9 +115,9 @@ Where the others are ahead:
 - **Readers without the tool.** Quarto, Evidence and Framework emit HTML
   any browser opens, and forges render a Jupyter notebook's saved outputs.
   A sealed notebook's prose and figures read as markdown anywhere; its
-  charts are drawn by boxer. An export to one HTML file (ADR-0417,
-  proposed) writes them as pictures of what the window draws, with the
-  panels' controls in the picture and nothing a reader can move.
+  charts are drawn by boxer. An export to one HTML file (ADR-0417)
+  writes them as pictures of what the window draws, each linked to
+  its query, with nothing a reader can move.
 
 The difference the clauses rest on is in the last row: presentation cannot
 compute, so a result is either stored and named by its statement or not
@@ -126,17 +126,17 @@ run.
 
 ## Boundary
 
-- **The live reading is not what is handed over** (ADR-0380, proposed).
+- **The live reading is not what is handed over** (ADR-0380).
   The same text can be read with its records computed, read-only, when it
   is read — in the notebook window, in a notebooklet listed in the
   launcher, or in a pane another app embeds. That reading is not sealed,
   has no pin and is not stored, and it is how a reader sees data that has
   changed since collection.
-- **Without a query is not without the server.** The notebook window
-  opens a notebook from a lading snapshot, which is in ClickHouse. A
-  notebook that is a file and its folder is checked and printed by the
-  command line with no connection, and a notebooklet's book is compiled
-  into the binary.
+- **Where a server is still needed.** A notebook in the lading store is
+  read from ClickHouse, though no statement of its own runs. One exported as
+  a file opens in the notebook window with no server; the command line checks
+  and prints one that is a file and its folder without a connection; and a
+  notebooklet's book is compiled into the binary.
 - **The store is a sibling's.** Where a notebook is kept, for how long,
   and who reads it there are [lading](./lading.md)'s: a notebook in the
   store lasts as long as its snapshot is kept.
@@ -157,8 +157,7 @@ run.
   the samples in
   [`mdnotebook/samples`](../../../public/semistructured/markdown/mdnotebook/samples).
 - Decisions: [ADR-0371](../../adr/0371-sealed-notebooks-a-report-as-a-markdown-document-of-typed-cells.md),
-  [ADR-0380](../../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md)
-  (proposed),
+  [ADR-0380](../../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
   [ADR-0290](../../adr/0290-keelson-named-arguments-and-a-trivial-sql-endpoint.md),
   [ADR-0341](../../adr/0341-lading-publish-a-write-only-capability-with-the-placement-check-at-the-door.md).
 - The tools compared: [Quarto, managing execution](https://quarto.org/docs/projects/code-execution),

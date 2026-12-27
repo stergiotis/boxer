@@ -276,6 +276,8 @@ type SeriesDriver struct {
 	// score plot below it. A score is read AGAINST its series, so the two
 	// panning independently would be a picture of nothing.
 	xLinkMin, xLinkMax float64
+	// refit and refitScores fit the plots to the data once.
+	refit, refitScores bool
 
 	// paneW/paneH is the last good answer from the pane probe. The probe
 	// reports nothing on the frame a hidden tab comes back — and this tab is
@@ -310,6 +312,9 @@ func (inst *SeriesDriver) noteSeriesLabels(hash string, labels map[tsLabelKey]ts
 	inst.writing = writing
 	inst.labelsErr = err
 }
+
+// refitAxes fits the axes to the data once; see ChartDriver.refit.
+func (inst *SeriesDriver) refitAxes() { inst.refit, inst.refitScores = true, true }
 
 func (inst *SeriesDriver) noteExecuted(t time.Time) { inst.pendingExecuted = t }
 
@@ -652,8 +657,12 @@ func (inst *SeriesDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 	inst.smooth.BeginFrame()
 
 	dens := styletokens.ActiveDensity()
-	c.Label(inst.statusLine()).Send()
-	c.AddSpace(styletokens.GapInline(dens))
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		c.Label(inst.statusLine()).Send()
+		c.AddSpace(styletokens.GapInline(dens))
+	}
 	inst.renderControls()
 	inst.renderGridFinding()
 	inst.renderSeriesOverlayChrome()
@@ -825,8 +834,13 @@ func (inst *SeriesDriver) gridFinding() (hint string, action string, sql string)
 // renderPlot draws the lanes over a UTC time axis, decimating per pixel.
 func (inst *SeriesDriver) renderPlot(w float32, h float32, k seriesClaim, emit SignalEmitterI) {
 	inst.drawn, inst.sourced = 0, 0
+	refit := inst.refit
+	inst.refit = false
 	for p := range implot.Scoped(inst.ids, "##play-series", w, h) {
 		inst.wheel.apply(p)
+		if refit {
+			p.FitNext()
+		}
 		p.SetupAxisScale(implot.AxisX1, implot.ScaleTime)
 		if !inst.decimate {
 			p.SetupLineResampling(implot.ResampleModeOff)
@@ -994,6 +1008,11 @@ func (inst *SeriesDriver) yLabel() (label string) {
 }
 
 func (inst *SeriesDriver) statusLine() (line string) {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *SeriesDriver) statusCounts() string {
 	var b strings.Builder
 	// The readout register: this line is read AFTER the fact, where the digits
 	// are the point (ADR-0097 Update 2026-08-05). The lane, column and
@@ -1009,6 +1028,17 @@ func (inst *SeriesDriver) statusLine() (line string) {
 	if inst.grid.medianSec > 0 {
 		fmt.Fprintf(&b, " at %s", formatSeriesStep(inst.grid.medianSec))
 	}
+	if inst.decimate && inst.sourced > inst.drawn && inst.drawn > 0 {
+		fmt.Fprintf(&b, " · drawing %s of %s (per-pixel min/max envelope; extremes kept)",
+			humanize.Comma(int64(inst.drawn)), humanize.Comma(int64(inst.sourced)))
+	}
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *SeriesDriver) statusNotes() string {
+	var b strings.Builder
 	var nulls int
 	for i := range inst.lanes {
 		nulls += inst.lanes[i].nulls
@@ -1021,10 +1051,6 @@ func (inst *SeriesDriver) statusLine() (line string) {
 	}
 	if inst.droppedLane > 0 {
 		fmt.Fprintf(&b, " · %d more numeric column(s) not drawn (cap %d)", inst.droppedLane, seriesMaxLanes)
-	}
-	if inst.decimate && inst.sourced > inst.drawn && inst.drawn > 0 {
-		fmt.Fprintf(&b, " · drawing %s of %s (per-pixel min/max envelope; extremes kept)",
-			humanize.Comma(int64(inst.drawn)), humanize.Comma(int64(inst.sourced)))
 	}
 	if inst.smooth.On {
 		fmt.Fprintf(&b, " · smoothed ±%d, faded tail is extrapolated", inst.smooth.HalfWidth())

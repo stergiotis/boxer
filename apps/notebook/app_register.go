@@ -16,7 +16,7 @@
 // it.
 //
 // Pane is the read-only notebook another app embeds by NewEmbedded
-// (notebook_embed.go, notebook_live.go): the document over its stored results
+// (notebook_embed.go, notebook_pane.go): the document over its stored results
 // or over one run of all its records (ADR-0380). It does not edit.
 //
 // The text can also be edited elsewhere and come back: in the editor app the
@@ -76,7 +76,9 @@ var manifest = app.Manifest{
 	// The open notebook is kept across a close (ADR-0148): by its snapshot,
 	// with its text when that was edited here.
 	Workingset: true,
-	Operations: ops.Catalog(),
+	// The notebooks with work in them that a closed window had (ADR-0441).
+	PersistedKeys: []string{draftIndexKey, draftKeyPrefix},
+	Operations:    ops.Catalog(),
 	// An agent opens the window to write a notebook and run its records on
 	// the environment's server, so the request that opens it asks for that
 	// server too.
@@ -110,7 +112,7 @@ var manifest = app.Manifest{
 // variable): what a scene drives, with no store behind it.
 var SampleSeed = env.NewString(env.Spec{
 	Name:        "BOXER_NOTEBOOK_SAMPLE",
-	Description: "the sample notebook a new notebook window opens: minimal, report or renderers; for scenes and demos",
+	Description: "the sample notebook a new notebook window opens: minimal, report, decisions or renderers; for scenes and demos",
 	Category:    env.CategoryE("boxer-notebook"),
 })
 

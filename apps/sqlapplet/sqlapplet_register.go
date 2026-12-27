@@ -351,9 +351,10 @@ func manifestFor(def *AppletDef, bookFsys fs.FS) (m app.Manifest) {
 		// default is the right window for an applet opened by a person.
 		SurfaceHints: appletSurfaceHints(),
 		Help:         appletHelp(bookFsys),
-		// The operable subset of play's catalog, served by the window's
-		// attenuated play (sqlapplet_app_ops.go).
-		Operations: appletOps.Catalog(),
+		// The operable subset of play's catalog plus get_definition and
+		// filtered set_signal (sqlapplet_app_ops.go); store and origin
+		// applets mark get_definition untrusted (ADR-0274 §SD2).
+		Operations: appletOpsFor(def).Catalog(),
 		Caps: []app.SubjectFilter{
 			clipboardbroker.WriteCap("Copy a fenced block out of the Definition drawer (ADR-0132 §SD3): the document is the artifact"),
 			windowopen.OpenCap("Open in Playground (ADR-0135 §SD7): the §SD3 escape-hatch upgrade"),

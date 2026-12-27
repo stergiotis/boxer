@@ -145,6 +145,7 @@ type EndETableFluid struct {
 	deferredCells   *runtime.DeferredBlockScope
 	deferredHeaders *runtime.DeferredBlockScope
 	deferredRows    *runtime.DeferredBlockScope
+	deferredFooters *runtime.DeferredBlockScope
 }
 type EndETableMethodIdE uint32
 

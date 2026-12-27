@@ -2,6 +2,7 @@ package recordtable
 
 import (
 	"bytes"
+	"cmp"
 	"math"
 	"sort"
 	"strings"
@@ -39,11 +40,15 @@ type SortState struct {
 	// NoUnsorted drops the cycle's third state: a click on the sorted
 	// column flips its direction rather than returning to record order.
 	NoUnsorted bool
+	// NullsLast keeps null and NaN cells at the trailing edge in both
+	// directions, rather than reversing them to the top on a descending sort.
+	NullsLast bool
 
-	forRec    arrow.RecordBatch
-	forActive bool
-	forCol    int
-	forDesc   bool
+	forRec       arrow.RecordBatch
+	forActive    bool
+	forCol       int
+	forDesc      bool
+	forNullsLast bool
 	// order maps display position → record row; inv is its inverse, so the
 	// selected record row can be highlighted at its displayed position.
 	order []int64
@@ -91,6 +96,15 @@ func (inst *SortState) Glyph(col int) (s string) {
 	return " ▲"
 }
 
+// Order returns the display→record permutation for all rows of rec, or nil
+// when rec is nil or the rows are drawn in record order.
+func (inst *SortState) Order(rec arrow.RecordBatch) (order []int64) {
+	if inst == nil || rec == nil {
+		return nil
+	}
+	return inst.OrderFor(rec, rec.NumRows())
+}
+
 // OrderFor returns the display→record permutation for the first n rows of rec,
 // or nil when the rows are drawn in record order (no sort, or a column the
 // record does not have). Recomputed only when the record or the sort changes;
@@ -99,11 +113,12 @@ func (inst *SortState) OrderFor(rec arrow.RecordBatch, n int64) (order []int64) 
 	if rec != nil {
 		n = min(n, rec.NumRows())
 	}
-	if rec == nil || !inst.Active || inst.Col < 0 || inst.Col >= int(rec.NumCols()) || n <= 0 {
+	if inst == nil || rec == nil || !inst.Active || inst.Col < 0 || inst.Col >= int(rec.NumCols()) || n <= 0 {
 		return nil
 	}
 	if inst.forRec == rec && inst.forActive && inst.forCol == inst.Col &&
-		inst.forDesc == inst.Desc && int64(len(inst.order)) == n {
+		inst.forDesc == inst.Desc && inst.forNullsLast == inst.NullsLast &&
+		int64(len(inst.order)) == n {
 		return inst.order
 	}
 	order = make([]int64, n)
@@ -111,20 +126,18 @@ func (inst *SortState) OrderFor(rec arrow.RecordBatch, n int64) (order []int64) 
 		order[i] = int64(i)
 	}
 	col := rec.Column(inst.Col)
+	desc, nullsLast := inst.Desc, inst.NullsLast
 	// Stable, so rows that tie keep the order the query gave them — the
 	// sort refines the result's order rather than replacing it.
 	sort.SliceStable(order, func(a, b int) bool {
-		cmp := compareCells(col, order[a], order[b])
-		if inst.Desc {
-			return cmp > 0
-		}
-		return cmp < 0
+		return compareOrder(col, order[a], order[b], desc, nullsLast) < 0
 	})
 	inv := make([]int64, n)
 	for pos, row := range order {
 		inv[row] = int64(pos)
 	}
-	inst.forRec, inst.forActive, inst.forCol, inst.forDesc = rec, true, inst.Col, inst.Desc
+	inst.forRec, inst.forActive, inst.forCol = rec, true, inst.Col
+	inst.forDesc, inst.forNullsLast = desc, nullsLast
 	inst.order, inst.inv = order, inv
 	return order
 }
@@ -138,13 +151,25 @@ func (inst *SortState) RowAt(order []int64, pos int64) (row int64) {
 }
 
 // DisplayPos maps a record row to where it is drawn, so a selection made
-// before a sort stays highlighted on the right line after it. order must be
-// the one OrderFor last returned.
+// before a sort stays highlighted on the right line after it. When order is
+// the slice Order or OrderFor last returned, the lookup is O(1); any other
+// permutation slice is scanned directly, returning -1 when row is absent.
 func (inst *SortState) DisplayPos(order []int64, row int64) (pos int64) {
-	if order == nil || row < 0 || row >= int64(len(inst.inv)) {
+	if order == nil || row < 0 {
 		return row
 	}
-	return inst.inv[row]
+	if inst != nil && len(order) > 0 && len(inst.order) == len(order) && &order[0] == &inst.order[0] {
+		if row >= int64(len(inst.inv)) {
+			return row
+		}
+		return inst.inv[row]
+	}
+	for i, r := range order {
+		if r == row {
+			return int64(i)
+		}
+	}
+	return -1
 }
 
 // derefCell unwraps any dictionary layers on col at row, reporting isNull when
@@ -163,13 +188,42 @@ func derefCell(col arrow.Array, row int) (arr arrow.Array, idx int, isNull bool)
 	}
 }
 
-// compareCells orders two rows of one Arrow column: -1, 0 or +1.
+func compareOrder(col arrow.Array, a, b int64, desc, nullsLast bool) int {
+	if !desc {
+		return compareCells(col, a, b)
+	}
+	if !nullsLast {
+		return -compareCells(col, a, b)
+	}
+	arrA, ia, an := derefCell(col, int(a))
+	_, ib, bn := derefCell(col, int(b))
+	switch {
+	case an && bn:
+		return 0
+	case an:
+		return 1
+	case bn:
+		return -1
+	case ia == ib:
+		return 0
+	}
+	switch v := arrA.(type) {
+	case *array.Float16:
+		return compareFloatDir(float64(v.Value(ia).Float32()), float64(v.Value(ib).Float32()), true)
+	case *array.Float32:
+		return compareFloatDir(float64(v.Value(ia)), float64(v.Value(ib)), true)
+	case *array.Float64:
+		return compareFloatDir(v.Value(ia), v.Value(ib), true)
+	default:
+		return -compareNonNullValues(arrA, ia, ib)
+	}
+}
+
+// compareCells orders two rows of one Arrow column ascending: -1, 0 or +1.
 //
-// Nulls sort last in ascending order (and, since descending negates the
-// comparison, first in descending) — the simple rule, chosen over ClickHouse's
-// NULLS LAST default matching in both directions because this is a view
-// permutation, not a query, and a user re-reading the same list top-to-bottom
-// should see the reverse of what they just saw. Floating-point NaNs sort
+// Nulls sort last in ascending order (and, when descending simply negates the
+// comparison, first in descending; [SortState.NullsLast] pins nulls and NaNs
+// at the trailing edge in both directions). Floating-point NaNs sort
 // immediately before nulls so they tie only with other NaNs and preserve a
 // strict weak ordering.
 //
@@ -189,6 +243,10 @@ func compareCells(col arrow.Array, a, b int64) (cmp int) {
 	case ia == ib:
 		return 0
 	}
+	return compareNonNullValues(arrA, ia, ib)
+}
+
+func compareNonNullValues(arrA arrow.Array, ia, ib int) int {
 	switch v := arrA.(type) {
 	case *array.String:
 		return strings.Compare(v.Value(ia), v.Value(ib))
@@ -205,29 +263,29 @@ func compareCells(col arrow.Array, a, b int64) (cmp int) {
 	case *array.FixedSizeBinary:
 		return bytes.Compare(v.Value(ia), v.Value(ib))
 	case *array.Boolean:
-		return compareOrdered(boolOrd(v.Value(ia)), boolOrd(v.Value(ib)))
+		return cmp.Compare(boolOrd(v.Value(ia)), boolOrd(v.Value(ib)))
 	case *array.Int8:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Int16:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Int32:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Int64:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Uint8:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Uint16:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Uint32:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Uint64:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Float16:
-		return compareFloat(float64(v.Value(ia).Float32()), float64(v.Value(ib).Float32()))
+		return compareFloatDir(float64(v.Value(ia).Float32()), float64(v.Value(ib).Float32()), false)
 	case *array.Float32:
-		return compareFloat(float64(v.Value(ia)), float64(v.Value(ib)))
+		return compareFloatDir(float64(v.Value(ia)), float64(v.Value(ib)), false)
 	case *array.Float64:
-		return compareFloat(v.Value(ia), v.Value(ib))
+		return compareFloatDir(v.Value(ia), v.Value(ib), false)
 	case *array.Decimal32:
 		return v.Value(ia).Cmp(v.Value(ib))
 	case *array.Decimal64:
@@ -237,36 +295,22 @@ func compareCells(col arrow.Array, a, b int64) (cmp int) {
 	case *array.Decimal256:
 		return v.Value(ia).Cmp(v.Value(ib))
 	case *array.Date32:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Date64:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Time32:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Time64:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Timestamp:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	case *array.Duration:
-		return compareOrdered(v.Value(ia), v.Value(ib))
+		return cmp.Compare(v.Value(ia), v.Value(ib))
 	}
 	return strings.Compare(arrA.ValueStr(ia), arrA.ValueStr(ib))
 }
 
-type ordered interface {
-	~int8 | ~int16 | ~int32 | ~int64 | ~uint8 | ~uint16 | ~uint32 | ~uint64
-}
-
-func compareOrdered[T ordered](a, b T) (cmp int) {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
-}
-
-func compareFloat(a, b float64) (cmp int) {
+func compareFloatDir(a, b float64, descValues bool) int {
 	na, nb := math.IsNaN(a), math.IsNaN(b)
 	switch {
 	case na && nb:
@@ -276,8 +320,14 @@ func compareFloat(a, b float64) (cmp int) {
 	case nb:
 		return -1
 	case a < b:
+		if descValues {
+			return 1
+		}
 		return -1
 	case a > b:
+		if descValues {
+			return -1
+		}
 		return 1
 	}
 	return 0

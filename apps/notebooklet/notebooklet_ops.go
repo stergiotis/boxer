@@ -94,13 +94,13 @@ var ops = func() (s *appops.Set[*window, snap]) {
 			}
 			return sn.live, nil
 		})
-	// A run reads the server and stores nothing; it settles when every
-	// record answered or the run ended without them (ADR-0380 §SD4).
+	// A run reads the server and stores nothing; it settles when every record
+	// answered or failed (ADR-0380 §SD4).
 	appops.Command(s, app.OperationSpec{Name: notebook.OperationRunLive, Version: 1,
 		Summary: "compute every record on the server again, read-only, and show the notebook over the results; nothing is stored. Settles with the reading",
 		Effect:  app.OperationEffectRun, Reads: []string{resDocument}, Writes: []string{resReading}, AnyRevision: true, Agents: true, Async: true,
-		Gesture: "Run live, or Run again",
-		Follows: []string{"a run that fails leaves the earlier reading on screen and names the record"}},
+		Gesture: "Run, or Run again",
+		Follows: []string{"a record that fails is named and keeps the result it had; the others show their new ones"}},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			if inst.pane == nil {
 				return appops.None{}, app.RefuseOperation("the notebook cannot be read live: " + inst.paneErr)
@@ -130,7 +130,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 		inst.clearRunTrack(call)
 		st := inst.pane.State()
 		if st.Reading != "live" || st.LastErr != "" {
-			return out, true, app.RefuseOperation("the run did not answer: " + st.LastErr)
+			return out, true, app.RefuseOperation("not every record answered: " + st.LastErr)
 		}
 		return st, true, nil
 	})
@@ -145,7 +145,7 @@ var ops = func() (s *appops.Set[*window, snap]) {
 	})
 	appops.Command(s, app.OperationSpec{Name: notebook.OperationShowStored, Version: 1,
 		Summary: "show what the notebook stores again; the live reading is let go",
-		Effect:  app.OperationEffectView, Writes: []string{resReading}, AnyRevision: true, Agents: true, Gesture: "Show stored"},
+		Effect:  app.OperationEffectView, Writes: []string{resReading}, AnyRevision: true, Agents: true, Gesture: "Show stored results"},
 		func(inst *window, call app.OperationCall, in appops.None) (appops.None, error) {
 			if inst.pane == nil {
 				return appops.None{}, app.RefuseOperation("the notebook cannot be read live: " + inst.paneErr)

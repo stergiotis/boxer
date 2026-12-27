@@ -123,8 +123,8 @@ func (inst EndETableFluid) CellsBytes() []byte {
 }
 
 // SendWithRawCells is Send with the cells map taken from raw — a CellsBytes
-// result of an earlier frame — instead of this frame's captures; the headers
-// and rows maps are this frame's. The host cannot tell the difference, so
+// result of an earlier frame — instead of this frame's captures; the headers,
+// rows and footers maps are this frame's. The host cannot tell the difference, so
 // the caller must have checked that every input to those cells is unchanged,
 // and that no cell carries a response it would act on: a cell widget the
 // host reports as clicked or hovered needs the live path, which reads the
@@ -135,9 +135,11 @@ func (inst EndETableFluid) SendWithRawCells(raw []byte) {
 	r.SpliceRaw(raw)
 	r.SpliceDeferredBlockMap(inst.deferredHeaders)
 	r.SpliceDeferredBlockMap(inst.deferredRows)
+	r.SpliceDeferredBlockMap(inst.deferredFooters)
 	inst.deferredCells.ReleaseWithHint()
 	inst.deferredHeaders.ReleaseWithHint()
 	inst.deferredRows.ReleaseWithHint()
+	inst.deferredFooters.ReleaseWithHint()
 	r.SendIntermediate()
 }
 
@@ -168,6 +170,21 @@ func (inst EndETableFluid) Rows(key0 uint64) iter.Seq[functional.NilIteratorValu
 	return func(yield func(functional.NilIteratorValueType) bool) {
 		inst.BeginRows(key0)
 		defer func() { inst.EndRows() }()
+		yield(functional.NilIteratorValue)
+	}
+}
+
+// Footers opens a deferred footer cell capture scope as an iterator
+// (ADR-0440 (proposed) §SD4), keyed by column index. Replaces the
+// BeginFooters/EndFooters pair.
+//
+//	for range et.Footers(col) {
+//	    c.Label(total).Send()
+//	}
+func (inst EndETableFluid) Footers(key0 uint32) iter.Seq[functional.NilIteratorValueType] {
+	return func(yield func(functional.NilIteratorValueType) bool) {
+		inst.BeginFooters(key0)
+		defer func() { inst.EndFooters() }()
 		yield(functional.NilIteratorValue)
 	}
 }

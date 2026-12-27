@@ -133,6 +133,8 @@ type KanbanDriver struct {
 	// static omits interactive-workbench status chrome when drawing for a
 	// static export (notebook HTML).
 	static bool
+	// bare omits the status line alone (a notebook's page).
+	bare bool
 }
 
 // NewKanbanDriver builds the driver. client may be nil (tests, an unwired
@@ -360,12 +362,12 @@ func (inst *KanbanDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 	inst.lastSel = k.selRow
 
 	dens := styletokens.ActiveDensity()
-	if !inst.static || inst.truncated > 0 {
+	if !inst.bare || inst.truncated > 0 {
 		c.Label(inst.statusLine()).Send()
 		c.AddSpace(styletokens.GapInline(dens))
 	}
 	kanban.RenderLegend(m.DotLegend) // no-op when the board carries no dots
-	if len(m.DotLegend) > 0 || !inst.static || inst.truncated > 0 {
+	if len(m.DotLegend) > 0 || !inst.bare || inst.truncated > 0 {
 		c.AddSpace(styletokens.GapItems(dens))
 	}
 	res := kanban.Render(kanban.Input{

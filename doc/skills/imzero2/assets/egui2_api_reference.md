@@ -50,7 +50,7 @@ status: draft
 | DragValueU64 | BuilderFactory | Yes | 1 | 0 | 10 | Immediate, Retained |
 | EnabledUi | BuilderFactory | No | 1 | 0 | 0 | Immediate, BlockIterator |
 | End | Procedural | No | 0 | 0 | - | - |
-| EndETable | BuilderFactory | Yes | 4 | 0 | 11 | Immediate |
+| EndETable | BuilderFactory | Yes | 4 | 0 | 12 | Immediate |
 | EndRow | Procedural | No | 0 | 0 | - | - |
 | EtColumn | BuilderFactory | No | 1 | 0 | 3 | Immediate, Retained |
 | EtHeaderText | BuilderFactory | No | 1 | 0 | 0 | Immediate, Retained |
@@ -88,7 +88,7 @@ status: draft
 | FetchShellChords | Fetcher | No | 0 | 0 | - | - |
 | FetchVideoCapabilities | Fetcher | No | 0 | 0 | - | - |
 | FetchVideoStreamInfo | Fetcher | No | 0 | 0 | - | - |
-| Frame | BuilderFactory | Yes | 0 | 0 | 27 | Immediate, Retained, BlockIterator |
+| Frame | BuilderFactory | Yes | 0 | 0 | 28 | Immediate, Retained, BlockIterator |
 | Grid | BuilderFactory | Yes | 0 | 0 | 6 | Immediate, BlockIterator |
 | Group | BuilderFactory | No | 0 | 0 | 0 | Immediate, BlockIterator |
 | GuiZoomZoomMenuButtons | Procedural | No | 0 | 0 | - | - |
@@ -817,12 +817,14 @@ Block
 - **MaxHeight**(height: f32)
 - **FillPane**(val: b)
 - **ApplyWidths**(epoch: u32)
+- **FooterHeight**(height: f32)
 
 #### Deferred Block Maps
 
 - **Cells** — keys: (u64, u32)
 - **Headers** — keys: (u32, u32)
 - **Rows** — keys: (u64)
+- **Footers** — keys: (u32)
 
 #### Return Type
 
@@ -916,6 +918,7 @@ EtHeaderText
 - **CaptureKeyEdges**()
 - **HoverCursorPointer**()
 - **EdgeBarLeft**(width: f32, col: Color32 [@color])
+- **FillBarLeft**(width: f32, col: Color32 [@color])
 - **OnLine**()
 - **PresetGroup**()
 - **PresetWindow**()

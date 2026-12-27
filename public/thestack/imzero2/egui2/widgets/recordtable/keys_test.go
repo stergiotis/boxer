@@ -6,7 +6,11 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 )
 
@@ -56,4 +60,56 @@ func TestIsCutAndNumberLike(t *testing.T) {
 	assert.True(t, numberLike(&arrow.Decimal128Type{Precision: 10, Scale: 2}))
 	assert.False(t, numberLike(arrow.FixedWidthTypes.Boolean))
 	assert.False(t, numberLike(arrow.BinaryTypes.String))
+}
+
+func TestKeyMoveRecoversFromUnselectedAndFoldedSelection(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	sm := c.CurrentApplicationState.StateManager
+
+	// Groups: ent 1 -> rows 0, 1; ent 2 -> row 2; ent 3 -> row 3.
+	rec := groupRec(t, []int64{1, 1, 2, 3}, []string{"/a", "/b", "/c", "/d"}, []float64{1, 2, 3, 4})
+	defer rec.Release()
+
+	var groups GroupState
+	groups.SetLevels([]GroupLevel{{Arrow: colEnt}})
+	var st State
+	in := Input{
+		Ids: c.NewWidgetIdStack(), ScopeKey: "km", Record: rec,
+		Columns: aggCols(AggNone), Groups: &groups, State: &st,
+	}
+
+	// Render once to establish st.keyFrame.
+	require.NoError(t, frame(in).Err)
+	kh := widgethandle.Make(st.keyFrame)
+
+	// 1. No selection: ArrowDown enters at the first visible leaf (row 0);
+	// End enters at the last visible leaf (row 3).
+	sm.ScriptCapturedKeys(kh, []c.CapturedKey{{Code: keycodes.ArrowDown}})
+	assert.Equal(t, int64(0), frame(in).Clicked)
+
+	sm.ScriptCapturedKeys(kh, []c.CapturedKey{{Code: keycodes.End}})
+	assert.Equal(t, int64(3), frame(in).Clicked)
+
+	// 2. Select row 2 (under ent 2), then fold ent 2 so row 2 is hidden.
+	in.HasSelection, in.Selected = true, 2
+	lay := groups.Layout()
+	ent2Group := lay.GroupAt(lay.PosOf(2) - 1)
+	require.Greater(t, ent2Group, int32(0))
+	groups.Apply(Result{GroupToggled: ent2Group, GroupOrderClicked: -1})
+	require.NoError(t, frame(in).Err)
+	assert.Equal(t, int64(-1), groups.Layout().PosOf(2), "row 2 is folded away")
+
+	// ArrowDown from folded ent 2 lands on ent 3's leaf (row 3).
+	sm.ScriptCapturedKeys(kh, []c.CapturedKey{{Code: keycodes.ArrowDown}})
+	assert.Equal(t, int64(3), frame(in).Clicked)
+
+	// ArrowUp from folded ent 2 lands on ent 1's last visible leaf (row 1).
+	sm.ScriptCapturedKeys(kh, []c.CapturedKey{{Code: keycodes.ArrowUp}})
+	assert.Equal(t, int64(1), frame(in).Clicked)
+
+	// 3. When every group is collapsed, no leaf is visible so key presses never
+	// emit a group line index as Clicked.
+	groups.CollapseAll()
+	sm.ScriptCapturedKeys(kh, []c.CapturedKey{{Code: keycodes.ArrowDown}})
+	assert.Equal(t, int64(-1), frame(in).Clicked)
 }
