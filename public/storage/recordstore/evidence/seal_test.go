@@ -14,14 +14,12 @@ import (
 // the seal before it.
 func TestSealItemAndDigest(t *testing.T) {
 	scheme := evidence.NewScheme("seal-test/v1")
-	legacy := evidence.NewBlake3Scheme("seal-test/v1")
 	rows := []evidence.SealedRow{{Id: 9, Digest: "b"}, {Id: 3, Digest: "a"}, {Id: 9, Digest: "b"}}
 	assert.Equal(t, "3 a\n9 b\n", string(evidence.SealItem(rows)))
 	assert.Equal(t, evidence.SealItem(rows), evidence.SealItem(rows[1:]))
 	first := scheme.SealDigest("", rows)
 	assert.NotEqual(t, first, scheme.SealDigest(first, rows), "the predecessor is in the digest")
 	assert.NotEqual(t, scheme.ChainDigest("", evidence.SealItem(rows)), first, "cSHAKE256 separates seal and chain domains")
-	assert.Equal(t, legacy.ChainDigest("", evidence.SealItem(rows)), legacy.SealDigest("", rows), "legacy BLAKE3 preserves historical digest construction")
 }
 
 // Law L34 over a stream: it holds when every seal chains and every row is
@@ -80,9 +78,9 @@ func TestVerifySeals(t *testing.T) {
 }
 
 // VerifySealItemsLineage verifies a seal stream that transitions from a
-// retired BLAKE3 scheme to a current cSHAKE256 scheme as one unbroken stream.
+// retired scheme to the current one as one unbroken stream.
 func TestVerifySealItemsLineage(t *testing.T) {
-	v1 := evidence.NewBlake3Scheme("seal-cut/v1")
+	v1 := evidence.NewCShake256Scheme("seal-cut/v1")
 	v2 := evidence.NewCShake256Scheme("seal-cut/v2")
 	lineage := evidence.NewLineage(v2, evidence.Retired{Scheme: v1})
 

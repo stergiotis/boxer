@@ -51,7 +51,7 @@ func TestTheMemoryStoreKeysByScopeOrdinalAndScheme(t *testing.T) {
 
 func TestHeadsOfLineageIncludesRetiredAndExcludesForeign(t *testing.T) {
 	ctx := context.Background()
-	v1 := evidence.NewBlake3Scheme("anchor-cut/v1")
+	v1 := evidence.NewCShake256Scheme("anchor-cut/v1")
 	v2 := evidence.NewCShake256Scheme("anchor-cut/v2")
 	other := evidence.NewCShake256Scheme("unrelated/v1")
 	lineage := evidence.NewLineage(v2, evidence.Retired{Scheme: v1})

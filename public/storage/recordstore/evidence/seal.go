@@ -54,10 +54,7 @@ func SealItem(rows []SealedRow) (item []byte) {
 // SealDigest is the digest of a seal that follows the seal at prevDigest
 // — the seed for a stream's first — and names rows.
 func (inst Scheme) SealDigest(prevDigest string, rows []SealedRow) string {
-	if inst.kind == schemeKindCShake256 {
-		return cshake256Hex(inst.sealCustom, []byte(prevDigest), []byte{0}, SealItem(rows))
-	}
-	return inst.ChainDigest(prevDigest, SealItem(rows))
+	return cshake256Hex(inst.sealCustom, []byte(prevDigest), []byte{0}, SealItem(rows))
 }
 
 // SealBreakE says why a seal stream breaks.

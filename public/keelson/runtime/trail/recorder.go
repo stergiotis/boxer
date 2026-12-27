@@ -235,19 +235,6 @@ const DefaultForwardQueue = auditrec.DefaultForwardQueue
 // under (cSHAKE256, ADR-0443 §SD5, proposed).
 var TrailSealScheme = evidence.NewCShake256Scheme("trail-seal/v2")
 
-// TrailSealSchemeV1 is the retired first version of the trail seal scheme
-// (keyed BLAKE3-256), kept as verify-only code so historical v1 trail runs
-// and their anchored seals continue to verify.
-var TrailSealSchemeV1 = evidence.NewBlake3Scheme("trail-seal/v1")
-
-// TrailSealLineage is the schemes a trail seal row may record and still
-// verify: v2, which new runs write under, and retired v1.
-var TrailSealLineage = evidence.NewLineage(TrailSealScheme, evidence.Retired{Scheme: TrailSealSchemeV1})
-
-func init() {
-	evidence.RegisterLineage(TrailSealLineage)
-}
-
 // SealScope is the anchor scope of a run's seal stream (ADR-0327 §SD7):
 // the n-th durable seal is the scope's head at ordinal n.
 func SealScope(run string) uint64 { return xxh3.HashString("trail-seal|" + run) }

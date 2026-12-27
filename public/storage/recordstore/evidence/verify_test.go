@@ -195,17 +195,13 @@ func TestAPresentComponentWithoutACommitmentBreaks(t *testing.T) {
 
 func TestTwoSchemesDoNotOpenEachOthersCommitments(t *testing.T) {
 	other := NewScheme("evidence-test/v2")
-	legacy := NewBlake3Scheme("evidence-test/v1")
 	opening := NewOpening()
 	item := []byte("item")
 	c := testScheme.Commit(opening, item)
 	require.True(t, testScheme.Opens(opening, item, c))
 	require.False(t, other.Opens(opening, item, c))
-	require.False(t, legacy.Opens(opening, item, c))
 	require.NotEqual(t, testScheme.Name(), other.Name())
-	require.NotEqual(t, testScheme.Name(), legacy.Name())
 	require.True(t, strings.HasPrefix(testScheme.Name(), "cshake256/v1/"))
-	require.True(t, strings.HasPrefix(legacy.Name(), "keyed-blake3-256/v1/"))
 
 	// Per-operation and per-scheme domain separation on cSHAKE256 schemes.
 	rows := []SealedRow{{Id: 1, Digest: "d1"}}
