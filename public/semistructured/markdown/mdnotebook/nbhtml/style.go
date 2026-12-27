@@ -96,6 +96,19 @@ func stylesheet(in Input) string {
 	b.WriteString(".nb-kv-item { padding: 10px 12px; border: 1px solid " + t.Rule + "; border-radius: 4px; background: " + t.Code + "; }\n")
 	b.WriteString(".nb-kv-item dt { margin: 0 0 4px; color: " + t.Weak + "; font-size: 0.84em; line-height: 1.3; }\n")
 	b.WriteString(".nb-kv-item dd { margin: 0; font-size: 1.3em; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.25; }\n")
+	b.WriteString("a.nb-val { color: inherit; text-decoration: underline dotted " + t.Weak + "; text-underline-offset: 3px; }\n")
+	b.WriteString("a.nb-val:hover { color: " + t.Link + "; }\n")
+	b.WriteString(".nb-source { margin: 4px 0; color: " + t.Weak + "; font-size: 0.85em; }\n.nb-source a { color: inherit; }\n")
+	b.WriteString(".nb-query { border-left: 3px solid " + t.Rule + "; padding: 2px 0 2px 12px; scroll-margin-top: 16px; }\n")
+	b.WriteString(".nb-query summary { cursor: pointer; }\n")
+	// The query a link led to: marked, and open where the browser can.
+	b.WriteString(".nb-query:target { border-left-color: " + t.Link + "; }\n")
+	b.WriteString(".nb-caption { margin: 0.4em 0 0; }\n")
+	b.WriteString(".nb-query:target summary { list-style-type: disclosure-open; }\n")
+	b.WriteString(".nb-query:target::details-content { content-visibility: visible; block-size: auto; }\n")
+	b.WriteString(".nb-origin { margin-top: 48px; padding-top: 8px; border-top: 1px solid " + t.Rule + "; color: " + t.Weak +
+		"; font-size: 0.85em; overflow-wrap: anywhere; }\n")
+	b.WriteString("@media print { .nb-query::details-content { content-visibility: visible; block-size: auto; } }\n")
 	b.WriteString("@media print { main { max-width: none; padding: 0; } .nb-cell, pre, tr { break-inside: avoid; } .nb-wide { overflow-x: visible; } .nb-wide svg { max-width: 100%; } }\n")
 	return b.String()
 }

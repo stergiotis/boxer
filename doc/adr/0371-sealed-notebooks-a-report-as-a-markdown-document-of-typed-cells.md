@@ -1046,6 +1046,18 @@ re-collecting therefore drops its stale frontmatter entry and lets
 `UnlistedBlobs` reclaim its blob on disk instead of leaking it indefinitely.
 The format's number does not move.
 
+### 2026-12-27 — Collection from the command line writes the time (SD8)
+
+`boxer markdown notebook collect` now writes `at` for each record too. A
+notebook that is a file has no snapshot whose time could stand for it, so a
+reader could not say when its numbers were computed, and the exported page
+([ADR-0417](./0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)
+§SD9) names that time. The cost is that collecting an unchanged notebook
+again changes its text. `mdnotebook.Collect` still writes none, which is
+what keeps the committed samples the same however often they are generated;
+`CollectWith` takes the clock.
+
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

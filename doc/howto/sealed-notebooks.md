@@ -140,7 +140,7 @@ writes each result into `report.blobs/` under the hash of its bytes, lists
 the blobs in the notebook's frontmatter and rewrites every figure's label to
 its stored value. Beside a record's blob the frontmatter keeps `of`, the
 hash of the statement as written, which is what makes a record stale when
-its text changes, and `sent`, the hash of the statement as it was sent,
+its text changes, `at`, the time its result was computed, and `sent`, the hash of the statement as it was sent,
 where the two differ. It also writes `notebook: 1` at the top of the
 frontmatter: the format the text is in. A notebook without the key reads as
 format 1, and a build refuses a notebook in a format newer than it reads

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -361,4 +362,26 @@ func TestReadRefusesANewerFormat(t *testing.T) {
 	require.ErrorContains(t, err, "written by a newer boxer")
 	_, err = mdnotebook.Read([]byte("---\nnotebook: two\n---\n\n# T\n"))
 	require.Error(t, err)
+}
+
+// With a clock each record's entry says when its result was there; without
+// one the text says nothing of time.
+func TestCollectWithAClockSaysWhen(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte(draft))
+	require.NoError(t, err)
+	var asked []string
+	run := draftServer(t, &asked)
+	at := time.Date(2026, 12, 27, 9, 30, 0, 0, time.UTC)
+	out, err := mdnotebook.CollectWith(context.Background(), nb, "t.blobs", run, mdnotebook.CollectOptions{Now: func() time.Time { return at }})
+	require.NoError(t, err)
+	sealed, err := mdnotebook.Read(out.Text)
+	require.NoError(t, err)
+	require.Len(t, sealed.Records, 2)
+	for _, ref := range sealed.Records {
+		require.Equal(t, at, ref.At, ref.Name)
+	}
+
+	out, err = mdnotebook.Collect(context.Background(), nb, "t.blobs", run, nil)
+	require.NoError(t, err)
+	require.NotContains(t, string(out.Text), "at:")
 }

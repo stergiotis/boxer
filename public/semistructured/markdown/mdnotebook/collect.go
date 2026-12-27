@@ -355,7 +355,30 @@ func StatementsKey(nb *Notebook) (key string) {
 // is sent, and a record whose sent statement is not the written one keeps
 // the hash of what was sent (ADR-0425).
 func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, rewrite RewriteFunc) (out *Collected, err error) {
-	records, sts, err := compute(ctx, nb, run, ComputeOptions{Rewrite: rewrite})
+	return CollectWith(ctx, nb, blobDir, run, CollectOptions{Rewrite: rewrite})
+}
+
+// CollectOptions are how [CollectWith] collects.
+type CollectOptions struct {
+	// Rewrite is as for [Collect].
+	Rewrite RewriteFunc
+	// Now, when not nil, is read as each record's result is there, and the
+	// record's entry says so ([RecordRef.At]). Nil writes no time, for a
+	// text that is the same however often it is collected.
+	Now func() time.Time
+}
+
+// CollectWith is [Collect] with options.
+func CollectWith(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, opts CollectOptions) (out *Collected, err error) {
+	var at map[string]time.Time
+	copts := ComputeOptions{Rewrite: opts.Rewrite}
+	if opts.Now != nil {
+		// Records are asked for one after another, so this is not written
+		// from two goroutines.
+		at = make(map[string]time.Time)
+		copts.Done = func(record string) { at[record] = opts.Now() }
+	}
+	records, sts, err := compute(ctx, nb, run, copts)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +393,7 @@ func Collect(ctx context.Context, nb *Notebook, blobDir string, run RunFunc, rew
 			sent[st.name] = StatementHash(st.text)
 		}
 	}
-	return seal(nb, records, sent, nil, blobDir, nil)
+	return seal(nb, records, sent, at, blobDir, nil)
 }
 
 // ComputeOptions are how [Compute] sends a notebook's records. The zero
