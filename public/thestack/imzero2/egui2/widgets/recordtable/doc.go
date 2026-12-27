@@ -26,12 +26,31 @@
 // its clicks for the host's [GroupState.Apply].
 //
 // Numbers stand at the right edge of their column, under a header that does
-// too ([Column.Align] overrides the alignment of a column's header, aggregates
-// and cells), and a cell the column cuts shows its whole text on hover. A
-// click gives the grid the keyboard: the arrow keys, Home, End, Page Up and
-// Page Down then move the selection over the leaves and arrive as
-// Result.Clicked. A right-click or a long touch on a cell arrives as
-// Result.MenuRow and Result.MenuColumn.
+// too ([Column.Align] overrides the alignment of a column's header, aggregates,
+// footer and cells; [Column.Proportional] switches prose columns from monospace
+// to the proportional Body face), and a cell the column cuts shows its whole
+// text on hover. Cells can also paint an inline magnitude bar ([Cell.Bar],
+// [Cell.HasBar]) or a miniature series ([Cell.Sparkline]).
+//
+// A click gives the grid the keyboard: the arrow keys, Home, End, Page Up and
+// Page Down move the selection over the leaves (Result.Clicked), ArrowLeft and
+// ArrowRight fold and unfold groups while [Input.Groups] is active
+// (Result.GroupToggled), Enter or a double-click activates the row
+// (Result.Activated), and Command+C formats the selected row(s) as TSV into
+// Result.CopyRequest (with row count in Result.Copied) for the host to write
+// via clipboardbroker.Write ([FormatTSV]; [Input.NoCopy] opts out) (ADR-0440
+// (proposed)).
+// A right-click or a long touch on a cell arrives as Result.MenuRow and
+// Result.MenuColumn.
+//
+// Multi-row selection (Command+Click toggle, Shift+Click and Shift+arrow range
+// extension, Command+A select-all) is held in an optional [SelectionState]
+// ([Input.Selection], applied via [SelectionState.Apply]); [Input.RowKey]
+// ([RowKeyColumn]) keeps row widget ids and selections bound to domain keys
+// across replaced records. [Input.ShowFooter] (or [Column.FooterCell]) pins a
+// horizontally synced summary footer below the body, [Input.StickyColumns]
+// pins leading data columns on flat grids, [Input.NoHeader] omits the header
+// row, and [Column.NoResize] fixes a column's width.
 //
 // A host that can name everything its cells read passes it as
 // Input.CellsKey, and the grid replays the previous frame's cells instead of

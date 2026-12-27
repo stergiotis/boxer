@@ -97,8 +97,16 @@ for numbers.
 - **A column whose interesting end is the top** (CPU, memory, a count)
   sets `DescFirst`, so its first click sorts descending; one that should
   not sort sets `NoSort`.
-- **A cell that carries a heat tint** sets `Fill`/`Filled` from its
-  `Cell` function — imztop tints the CPU column the list is ordered by.
+- **A column of descriptive prose** sets `Proportional: true` so its cells,
+  aggregates and footer use the proportional `Body` face instead of monospace
+  tabular figures
+  ([ADR-0440](../adr/0440-recordtable-activation-selection-footer-and-inline-cells.md) (proposed)).
+- **A fixed-width column** (an icon, a short status badge) sets `NoResize: true`
+  to disable drag-resizing and omit the single-column reset menu item.
+- **A cell that carries a heat tint, magnitude bar or sparkline** sets
+  `Fill`/`Filled` (imztop tints the CPU column the list is ordered by),
+  `Bar`/`HasBar` (`[0, 1]`, with optional `BarColor` painted behind the text),
+  or `Sparkline` (`[]float32`, drawn alone or beside `Text`).
 
 ### Fit the columns to the pane
 
@@ -135,14 +143,19 @@ recordtable.Render(recordtable.Input{
 - What a left-out column says should be reachable elsewhere: in the row's
   hover, or in the detail pane.
 
-### Rows without numbers, and height
+### Pin columns, omit headers or row numbers, and bound height
 
-Rows that carry their own identity (a path, a PID) can drop the "#" column
-with `NoRowNumbers`. When `RowHeight` is zero, the grid takes `RowHeight(d)`
-for the active density (16 / 18 / 22 pt across Tight / Standard / Roomy) and
-stripes rows in Standard density only. A grid that is not the last thing in
-its pane caps itself with `MaxHeight`; without it the grid fills the rest of
-the pane.
+- `StickyColumns` pins the first `N` drawn data columns after `#` on flat grids
+  so key columns stay visible during horizontal scrolling (grouped grids keep
+  only `#` pinned so group bands are not split).
+- `NoHeader` omits the header row (for compact inspector or key-value strips)
+  while still resolving column alignments upfront.
+- Rows that carry their own identity (a path, a PID) can drop the `#` column
+  with `NoRowNumbers`. When `RowHeight` is zero, the grid takes `RowHeight(d)`
+  for the active density (16 / 18 / 22 pt across Tight / Standard / Roomy) and
+  stripes rows in Standard density only. A grid that is not the last thing in
+  its pane caps itself with `MaxHeight`; without it the grid fills the rest of
+  the pane.
 
 ## Rows that are Go values, not a record
 
@@ -198,13 +211,47 @@ nothing rather than row 0. `Order` can be a
 filter's rows instead of the sort's; `PageStart` and `PageEnd` window it for
 a pager.
 
-After a click in it the grid has the keyboard: the arrow keys, Home, End,
-Page Up and Page Down move from the selected row, stepping over group lines,
-and arrive as `Clicked`. A host needs no code for them, but its handling of
-`Clicked` runs once per key press, so it should be as cheap as a selection.
-The keys stop at the ends of the page, enter at the first or last visible
-leaf when nothing on the page is selected, and step from the folded ancestor
-band when the selected row is inside a collapsed group.
+### Multi-row selection and stable row keys
+
+When a grid needs `Command+Click` toggle, `Shift+Click` / `Shift+arrow`
+display-order range extension, or `Command+A` select-all — or when a polled
+snapshot replaces `Record` and should preserve selection by domain identity
+without manual host rescans — keep a `SelectionState` on the app instead of
+`Selected` / `HasSelection`:
+
+```go
+// On the app struct: sel recordtable.SelectionState (with sel.Multi = true for multi-select)
+res := recordtable.Render(recordtable.Input{
+    Ids: ids, ScopeKey: "procs", Record: rec, Columns: cols,
+    Sort: &inst.sort, Order: inst.sort.Order(rec),
+    Selection: &inst.sel, RowKey: recordtable.RowKeyColumn(rec, pidCol),
+    State: &inst.grid,
+})
+inst.sort.Apply(res)
+inst.sel.Apply(res)
+```
+
+`RowKey` also scopes per-row cell widget IDs by domain key rather than ordinal
+(scripted tests use `CellHandleForKey` in place of `CellHandle`), so clicks
+in flight across a refreshed batch land on the intended entity.
+
+### Activation, clipboard copy, and keyboard navigation
+
+After a click in it the grid has the keyboard:
+
+- Arrow keys, Home, End, Page Up and Page Down move from the selected row,
+  stepping over group lines, and arrive as `Clicked` (or extend the range when
+  `Shift` is held under `SelectionState{Multi: true}`). They enter at the first
+  or last visible leaf when nothing on the page is selected, and step from the
+  folded ancestor band when the selected row is inside a collapsed group.
+- Double-clicking a cell or pressing `Enter` on a selected visible leaf reports
+  the record row in `Result.Activated` (`-1` when none).
+- Pressing `Command+C` (`Ctrl+C` on Linux/Windows, `Cmd+C` on macOS) formats the
+  selected row(s) in current display order as tab-separated values across the
+  drawn data columns into `Result.CopyRequest` (with the row count in
+  `Result.Copied`) for the host to write via `clipboardbroker.Write` (`NoCopy:
+  true` disables the shortcut; `FormatTSV` exposes the same formatting for
+  context menus).
 
 A right-click on a cell, or a long touch, arrives as `MenuRow` and
 `MenuColumn`: the record row and the index into the `Columns` you passed, with
@@ -212,7 +259,17 @@ A right-click on a cell, or a long touch, arrives as `MenuRow` and
 acts on the cell usually sets its selection too. Do not derive a cell's id to
 read its response yourself: the scopes the grid draws under are its own and
 change. A test that scripts a click takes the id from
-`recordtable.CellHandle`.
+`recordtable.CellHandle` (or `recordtable.CellHandleForKey`).
+
+### Add a summary footer
+
+Set `ShowFooter: true` on `Input` (and optionally `FooterLabel: "Total"`, or
+`Column.FooterCell` on individual columns) to pin a non-scrolling summary strip
+below the body that scrolls horizontally in lockstep with the columns. Columns
+with `Column.Agg` format their grand total automatically (`Layout.Total` when
+grouped, or a cached pass on `State` when flat); `Column.FooterCell` overrides
+a column's footer cell with custom formatting while still receiving the folded
+`AggValue` and total leaf count.
 
 ## Two choices the grid cannot make for you
 
@@ -259,8 +316,9 @@ What the grid then draws: a band per group with a chevron, the key and a
 leaf count, inset by depth; the aggregates of the columns that declare one,
 under their headers on the band's line; the leaves beneath, in the sort's
 order within their group. The sort still sorts the leaves; the header of a
-grouped column reverses that level's groups instead. A click on a band or
-its chevron reports `GroupToggled`, and `Apply` folds the group; nothing is
+grouped column reverses that level's groups instead. Clicking a band or its
+chevron — or pressing `ArrowLeft` / `ArrowRight` while focused — reports
+`GroupToggled`, and `Apply` folds or unfolds the group; nothing is
 applied by the grid itself, so a host that routes gestures reads the
 `Result` as it does the sort's. Expansion is keyed by the group's key path,
 so it survives a new record with the same keys; `Reveal(row)` opens a
@@ -300,3 +358,5 @@ inset cells and headers, and `DragMinWidth` for the resize floor.
   Go's and how they are keyed.
 - [ADR-0267](../adr/0267-imzero2-go-widget-api-contract-immediate-and-semi-retained.md)
   — the immediate-mode widget contract the grid follows.
+- [ADR-0440](../adr/0440-recordtable-activation-selection-footer-and-inline-cells.md) (proposed)
+  — row activation, TSV copy, multi-selection, summary footer, and inline cell faces.
