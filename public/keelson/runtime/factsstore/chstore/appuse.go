@@ -20,10 +20,11 @@ import (
 var _ factsstore.AppUseReaderI = (*Store)(nil)
 
 // testRunsSql selects the runs that drove their windows themselves, whose
-// input is nobody's: a scene's host and a benchmark's.
-func testRunsSql(table string, filter factsstore.AppTrailFilter, b binds) string {
+// input is nobody's: a scene's host and a benchmark's. No look-back applies:
+// a run that started before it still has windows within it.
+func testRunsSql(table string) string {
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s AND %s IN (%s, %s)",
-		sym(vocab.MembRuntimeRun), table, appTrailWhere(vocab.MembKindRuntimeRun.GetId().Value(), filter.Since, b),
+		sym(vocab.MembRuntimeRun), table, appTrailWhere(vocab.MembKindRuntimeRun.GetId().Value(), time.Time{}, nil),
 		sym(vocab.MembRunDriver), quoteSqlString(factsstore.DriverScene), quoteSqlString(factsstore.DriverBench))
 }
 
@@ -36,6 +37,14 @@ func notDoneSql() string {
 		q = append(q, quoteSqlString(p.String()))
 	}
 	return strings.Join(q, ", ")
+}
+
+// startedWhere selects the rows of windows that opened. A service leaves the
+// same row and is no window.
+func startedWhere(filter factsstore.AppTrailFilter, b binds) string {
+	return appTrailWhere(vocab.MembKindAppLifecycle.GetId().Value(), filter.Since, b) +
+		" AND " + buildLifecycleColumnExprs().phase + " = 'started'" +
+		" AND " + sym(vocab.MembLifecycleOpener) + " != " + quoteSqlString(string(factsstore.OpenerService))
 }
 
 // agentFinalWhere keeps one row per call, that of its end, and drops the
@@ -70,16 +79,16 @@ func (inst *Store) AppUse(ctx context.Context, filter factsstore.AppTrailFilter)
 // calls under one another, folds them per window — (run, app, instance),
 // since the instance key restarts in every process — and the windows per app.
 // A call on no window, such as reading an app's help, has instance zero: it
-// counts as a call and not as a window.
+// counts as a call and not as a window. A window opened under a test grant is a
+// test's, though what the person did in it is still theirs.
 func composeAppUseSql(table string, filter factsstore.AppTrailFilter, b binds) string {
 	e := buildAppTrailExprs()
-	l := buildLifecycleColumnExprs()
 	return fmt.Sprintf(`
 SELECT
   app_id,
-  countIf(opened > 0 AND NOT test) AS windows,
-  countIf(opened > 0 AND recorded = 0 AND NOT test) AS unrecorded,
-  countIf(opened > 0 AND test) AS test_windows,
+  countIf(opened > 0 AND NOT (test OR test_opened > 0)) AS windows,
+  countIf(opened > 0 AND recorded = 0 AND NOT (test OR test_opened > 0)) AS unrecorded,
+  countIf(opened > 0 AND (test OR test_opened > 0)) AS test_windows,
   countIf(input_at > 0 AND NOT test) AS person_windows,
   sumIf(active_ms, NOT test) AS person_active_ms,
   sumIf(commands, NOT test) AS person_commands,
@@ -94,20 +103,20 @@ FROM (
   SELECT
     app_id, run_id, instance_key,
     run_id IN (%[1]s) AS test,
-    sum(opened) AS opened, sum(recorded) AS recorded,
+    sum(opened) AS opened, sum(recorded) AS recorded, sum(test_grant) AS test_opened,
     sum(active_ms) AS active_ms, max(input_at) AS input_at, sum(commands) AS commands,
     sum(agent_opened) AS agent_opened, sum(calls) AS calls, sum(undone) AS undone,
     groupUniqArrayIf(task, task != '') AS tasks, max(called_at) AS called_at
   FROM (
     SELECT %[2]s AS app_id, %[3]s AS run_id, %[4]s AS instance_key,
       toUInt64(1) AS opened, toUInt64(0) AS recorded, toUInt64(0) AS active_ms, toInt64(0) AS input_at, toUInt64(0) AS commands,
-      toUInt64(0) AS agent_opened, toUInt64(0) AS calls, toUInt64(0) AS undone, '' AS task, toInt64(0) AS called_at
+      toUInt64(0) AS agent_opened, toUInt64(0) AS calls, toUInt64(0) AS undone, '' AS task, toInt64(0) AS called_at, toUInt64(0) AS test_grant
     FROM %[5]s
-    WHERE %[6]s AND %[7]s = 'started'
+    WHERE %[6]s
     UNION ALL
     SELECT %[2]s AS app_id, %[3]s AS run_id, %[4]s AS instance_key,
       toUInt64(0) AS opened, toUInt64(1) AS recorded, %[8]s AS active_ms, toInt64(intDiv(%[9]s, 1000)) AS input_at, arraySum(%[10]s) AS commands,
-      toUInt64(0) AS agent_opened, toUInt64(0) AS calls, toUInt64(0) AS undone, '' AS task, toInt64(0) AS called_at
+      toUInt64(0) AS agent_opened, toUInt64(0) AS calls, toUInt64(0) AS undone, '' AS task, toInt64(0) AS called_at, toUInt64(0) AS test_grant
     FROM %[5]s
     WHERE %[11]s
     UNION ALL
@@ -116,9 +125,15 @@ FROM (
       toUInt64(%[14]s = %[15]s AND %[13]s != 0) AS agent_opened,
       toUInt64(%[14]s != %[15]s) AS calls,
       toUInt64(%[14]s != %[15]s AND %[16]s IN (%[17]s)) AS undone,
-      %[18]s AS task, toInt64(%[19]s) AS called_at
+      %[18]s AS task, toInt64(%[19]s) AS called_at, toUInt64(0) AS test_grant
     FROM %[5]s
     WHERE %[20]s
+    UNION ALL
+    SELECT %[12]s AS app_id, %[3]s AS run_id, %[13]s AS instance_key,
+      toUInt64(0) AS opened, toUInt64(0) AS recorded, toUInt64(0) AS active_ms, toInt64(0) AS input_at, toUInt64(0) AS commands,
+      toUInt64(0) AS agent_opened, toUInt64(0) AS calls, toUInt64(0) AS undone, '' AS task, toInt64(0) AS called_at, toUInt64(1) AS test_grant
+    FROM %[5]s
+    WHERE %[22]s AND %[14]s = %[15]s AND %[13]s != 0 AND %[7]s
   )
   WHERE app_id != '' AND run_id != ''
   GROUP BY app_id, run_id, instance_key
@@ -126,10 +141,10 @@ FROM (
 GROUP BY app_id
 ORDER BY app_id ASC
 LIMIT %[21]d`,
-		testRunsSql(table, filter, b),
+		testRunsSql(table),
 		e.appId, e.runId, e.instanceKey,
 		table,
-		appTrailWhere(vocab.MembKindAppLifecycle.GetId().Value(), filter.Since, b), l.phase,
+		startedWhere(filter, b), factsread.Scalar("bool", vocab.MembAgentActionTest),
 		u64(vocab.MembWindowUseActiveMs), u64(vocab.MembWindowUseLastInputMs), factsread.List("u64Array", vocab.MembWindowUseCommandCounts),
 		appTrailWhere(vocab.MembKindWindowUse.GetId().Value(), filter.Since, b),
 		sym(vocab.MembAgentActionApp), u64(vocab.MembAgentActionInstance),
@@ -137,7 +152,7 @@ LIMIT %[21]d`,
 		sym(vocab.MembAgentActionPhase), notDoneSql(),
 		str(vocab.MembTrailTask), e.tsSec,
 		agentFinalWhere(filter, b),
-		appTrailLimit(filter.Limit))
+		appTrailLimit(filter.Limit), agentEndWhere(filter, b))
 }
 
 // AppCommands implements [factsstore.AppUseReaderI].
@@ -196,7 +211,7 @@ LIMIT %[17]d`,
 		sym(vocab.MembAgentActionPhase), notDoneSql(),
 		str(vocab.MembTrailTask), e.tsSec,
 		agentFinalWhere(filter, b), quoteSqlString(factsstore.OperationOpenWindow),
-		testRunsSql(table, filter, b),
+		testRunsSql(table),
 		appTrailLimit(filter.Limit))
 }
 
@@ -221,7 +236,6 @@ func (inst *Store) AppLaunches(ctx context.Context, filter factsstore.AppTrailFi
 // is a test's, whatever the run.
 func composeAppLaunchesSql(table string, filter factsstore.AppTrailFilter, b binds) string {
 	e := buildAppTrailExprs()
-	l := buildLifecycleColumnExprs()
 	return fmt.Sprintf(`
 SELECT
   app_id,
@@ -240,10 +254,10 @@ FROM (
     SELECT %[2]s AS app_id, %[3]s AS run_id, %[4]s AS instance_key,
       toInt64(%[5]s) AS opened, %[6]s AS opener, %[7]s AS opener_app_id, toUInt64(0) AS agent, toUInt64(0) AS test_grant, '' AS caller
     FROM %[8]s
-    WHERE %[9]s AND %[10]s = 'started'
+    WHERE %[9]s
     UNION ALL
     SELECT %[11]s AS app_id, %[3]s AS run_id, %[12]s AS instance_key,
-      toInt64(0) AS opened, '' AS opener, '' AS opener_app_id, toUInt64(1) AS agent, toUInt64(%[20]s) AS test_grant, '' AS caller
+      toInt64(0) AS opened, '' AS opener, '' AS opener_app_id, toUInt64(1) AS agent, toUInt64(%[10]s) AS test_grant, '' AS caller
     FROM %[8]s
     WHERE %[13]s AND %[14]s = %[15]s AND %[12]s != 0
     UNION ALL
@@ -259,16 +273,16 @@ WHERE opened_at > 0
 GROUP BY app_id, day_start, opened_by, opener_app
 ORDER BY day_start DESC, app_id ASC, opened_by ASC, opener_app ASC
 LIMIT %[19]d`,
-		testRunsSql(table, filter, b),
+		testRunsSql(table),
 		e.appId, e.runId, e.instanceKey, e.tsSec,
 		sym(vocab.MembLifecycleOpener), sym(vocab.MembLifecycleOpenerApp),
 		table,
-		appTrailWhere(vocab.MembKindAppLifecycle.GetId().Value(), filter.Since, b), l.phase,
+		startedWhere(filter, b), factsread.Scalar("bool", vocab.MembAgentActionTest),
 		sym(vocab.MembAgentActionApp), u64(vocab.MembAgentActionInstance),
 		agentEndWhere(filter, b), sym(vocab.MembAgentActionOperation), quoteSqlString(factsstore.OperationOpenWindow),
 		sym(vocab.MembLaunchCaller),
 		appTrailWhere(vocab.MembKindLaunch.GetId().Value(), filter.Since, b), quoteSqlString(string(factsstore.WorkingsetCallerAppId)),
-		appTrailLimit(filter.Limit), factsread.Scalar("bool", vocab.MembAgentActionTest))
+		appTrailLimit(filter.Limit))
 }
 
 // AppPairs implements [factsstore.AppUseReaderI].
@@ -322,6 +336,6 @@ LIMIT %[15]d`,
 		appTrailWhere(vocab.MembKindWindowUse.GetId().Value(), filter.Since, b),
 		str(vocab.MembTrailConversation), str(vocab.MembTrailTask), sym(vocab.MembAgentActionApp), e.tsSec,
 		agentFinalWhere(filter, b), sym(vocab.MembAgentActionPhase), notDoneSql(), u64(vocab.MembAgentActionInstance),
-		testRunsSql(table, filter, b),
+		testRunsSql(table),
 		appTrailLimit(filter.Limit))
 }

@@ -625,9 +625,12 @@ func (inst *Inst) writeLifecycle(ctx context.Context, s *service, key uint64, ph
 	if inst.cfg.Facts == nil {
 		return
 	}
-	_, err := inst.cfg.Facts.WriteAppLifecycle(ctx, factsstore.AppLifecycleRow{
-		RunId: inst.cfg.RunId, AppId: s.manifest.Id, TileKey: key, Phase: phase, StopReason: reason, Ts: ts,
-	})
+	row := factsstore.AppLifecycleRow{RunId: inst.cfg.RunId, AppId: s.manifest.Id, TileKey: key, Phase: phase, StopReason: reason, Ts: ts}
+	if phase == factsstore.AppLifecyclePhaseStarted {
+		// Windows leave the same row; this tells them apart (ADR-0443 §SD4).
+		row.Opener = factsstore.OpenerService
+	}
+	_, err := inst.cfg.Facts.WriteAppLifecycle(ctx, row)
 	if err != nil {
 		inst.cfg.Log.Warn().Err(err).Str("id", string(s.manifest.Id)).Str("phase", phase.String()).Msg("servicehost: write app-lifecycle row failed")
 	}

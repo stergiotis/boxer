@@ -37,7 +37,7 @@ The window host writes one `windowUse` fact per window as it leaves:
   runs its command per letter typed. A command also counts as the latest input,
   so a window worked by keyboard alone does not read as unused.
 
-No key, position, argument, text or time of a single input is kept. A window
+No key, position, argument or text is kept, and no time of an input but the last. A window
 nobody touched leaves a row too, so that "not used" and "not recorded" differ.
 `BOXER_WINDOW_USE=false` turns the record off.
 
@@ -72,6 +72,9 @@ when nobody can have pressed anything. A link counts for the app that showed it.
 opener is taken from the agent's `open_window` call or the app's launch row
 where there is one, and is `unknown` otherwise. "How many launches by people and
 by agents in the past N days" is a filter on the day and a sum.
+
+A service leaves the same `started` row and has no window. The service host marks
+it `service`, and the reads leave it out.
 
 ### SD5 — Apps used in one session
 
@@ -123,7 +126,10 @@ The app center shows it as a matrix in a tab of its own, *Used together*, for th
   count as used together.
 - A process that is killed writes no totals. Its windows count as not known.
 - Runs written before this carry no scene stamp. Until they leave the look-back,
-  windows of old scenes count among those not known.
+  windows of old scenes count among those not known. The same goes for the opener,
+  and for services, whose older rows read as windows not known.
+- A use is dated by the window's end and carries its whole total. A window opened
+  before the look-back and closed within it counts as used and not as opened.
 
 ## Verification
 

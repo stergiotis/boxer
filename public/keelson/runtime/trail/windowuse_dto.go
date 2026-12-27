@@ -2,7 +2,7 @@ package trail
 
 // WindowUse is what the person did with one window, written as the window
 // leaves (ADR-0443 (proposed) §SD1). The window is the row's [Origin]. It
-// holds totals: no key, position, argument or time of a single input. A
+// holds totals and the time of the last input: no key, position or argument. A
 // window nobody touched has a row too, so no use and no record differ.
 type WindowUse struct {
 	_ struct{} `kind:"windowUse"`

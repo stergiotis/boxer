@@ -170,6 +170,7 @@ func TestStart_MountsSelectedOnlyAndKnowsTheRest(t *testing.T) {
 	assert.Equal(t, factsstore.AppLifecyclePhaseStarted, lc[0].Phase)
 	assert.Equal(t, ra.InstanceKey, lc[0].TileKey)
 	assert.Equal(t, "run-1", lc[0].RunId)
+	assert.Equal(t, factsstore.OpenerService, lc[0].Opener, "told apart from a window's row")
 }
 
 func TestReapAll_LeaveUnmountDrainUnload(t *testing.T) {

@@ -89,6 +89,9 @@ func TestStore_AppUse_TellsPersonAgentAndTestApart_LiveCH(t *testing.T) {
 	open("old", 1)  // from before the record: not known
 	open("sc", 1)
 	open("be", 1)
+	open("desk", 4) // opened under a test grant
+	_, err := s.WriteAppLifecycle(t.Context(), factsstore.AppLifecycleRow{RunId: "desk", AppId: "svc", TileKey: 5, Phase: factsstore.AppLifecyclePhaseStarted, Opener: factsstore.OpenerService, Ts: t0})
+	require.NoError(t, err)
 
 	f := newUseFixture(t)
 	last := t0.Add(50 * time.Second)
@@ -104,14 +107,15 @@ func TestStore_AppUse_TellsPersonAgentAndTestApart_LiveCH(t *testing.T) {
 	f.call("desk", "t2", "play", 2, factsstore.OperationOpenWindow, "completed", t0.Add(30*time.Second), nil)
 	f.call("desk", "t2", "play", 0, "help", "completed", t0.Add(40*time.Second), nil)
 	f.call("desk", "t9", "play", 3, "run", "completed", t0.Add(45*time.Second), func(a *trail.AgentAction) { a.Test = true })
+	f.call("desk", "t9", "play", 4, factsstore.OperationOpenWindow, "completed", t0.Add(time.Second), func(a *trail.AgentAction) { a.Test = true })
 	f.call("sc", "t3", "play", 1, "run", "completed", t0.Add(45*time.Second), nil)
-	_, err := f.st.Flush(context.Background())
+	_, err = f.st.Flush(context.Background())
 	require.NoError(t, err)
 
 	rows, err := s.AppUse(context.Background(), factsstore.AppTrailFilter{Since: t0.Add(-time.Minute)})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.Equal(t, factsstore.AppUseRow{AppId: "play", Windows: 4, Unrecorded: 1, TestWindows: 2,
+	assert.Equal(t, factsstore.AppUseRow{AppId: "play", Windows: 4, Unrecorded: 1, TestWindows: 3,
 		PersonWindows: 1, PersonActive: 61500 * time.Millisecond, PersonCommands: 5, PersonLast: last,
 		AgentWindows: 2, AgentOpened: 1, AgentCalls: 3, AgentUndone: 1, AgentTasks: 2, AgentLast: t0.Add(40 * time.Second)}, rows[0])
 
@@ -122,6 +126,15 @@ func TestStore_AppUse_TellsPersonAgentAndTestApart_LiveCH(t *testing.T) {
 		{AppId: "play", Operation: "set_sql", PersonRuns: 2, PersonWindows: 1},
 		{AppId: "play", Operation: "help", Effect: "view", AgentCalls: 1, AgentTasks: 1, AgentLast: t0.Add(40 * time.Second)},
 	}, cmds)
+
+	// What reaches over the look-back's edge: a scene that started before it is
+	// a scene still, and a window that was opened before it was used since.
+	late, err := s.AppUse(context.Background(), factsstore.AppTrailFilter{Since: t0.Add(30 * time.Second)})
+	require.NoError(t, err)
+	require.Len(t, late, 1)
+	assert.Zero(t, late[0].Windows)
+	assert.EqualValues(t, 1, late[0].PersonWindows, "the desk's, and neither the scene's nor the benchmark's")
+	assert.EqualValues(t, 5, late[0].PersonCommands)
 
 	none, err := s.AppUse(context.Background(), factsstore.AppTrailFilter{Since: time.Now().Add(time.Hour)})
 	require.NoError(t, err)
@@ -160,6 +173,7 @@ func TestStore_AppLaunches_LiveCH(t *testing.T) {
 	byAgent := open("desk", "", "", today)
 	asked(open("desk", "", "", today), "notes")
 	asked(open("desk", "", "", today), factsstore.WorkingsetCallerAppId)
+	open("desk", factsstore.OpenerService, "", today) // no window
 	f := newUseFixture(t)
 	f.call("desk", "t", "play", byAgent, factsstore.OperationOpenWindow, "completed", today, nil)
 	underTest := open("desk", factsstore.OpenerAgent, "", today)

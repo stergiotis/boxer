@@ -92,8 +92,8 @@ func useLines(u *useCols) (lines []useLine) {
 			"left no record of a person's use", 0, 0})
 	}
 	if n := u.TestWindows[0]; n > 0 {
-		lines = append(lines, useLine{"test runs", "Windows a scene or a benchmark opened. They count for neither the person nor agents", n,
-			"driven by a scene or a benchmark", 0, 0})
+		lines = append(lines, useLine{"test runs", "Windows a scene, a benchmark or an agent under test opened", n,
+			"opened by a scene, a benchmark or an agent under test", 0, 0})
 	}
 	return
 }
@@ -261,7 +261,7 @@ func openerWords(by string, from string) (who, hover string) {
 	case "host":
 		return "the desktop's start", "Opened with the desktop, before anybody could press anything"
 	case "test":
-		return "test runs", "A scene's or a benchmark's"
+		return "test runs", "A scene's, a benchmark's, or an agent's under test"
 	}
 	return "not known", "From before it was recorded who opens a window"
 }

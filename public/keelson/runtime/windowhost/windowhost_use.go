@@ -16,8 +16,8 @@ import (
 // What the person did with a window, for the app's use over time (ADR-0443).
 // The host keeps two totals per window and reports them once, as the window
 // leaves: how long the person was giving it input, and how often they ran
-// each of the app's commands. No key, position, argument or time of a single
-// input is kept.
+// each of the app's commands. No key, position or argument is kept, and of
+// the times of the inputs only the last.
 
 const (
 	// useGap is the longest pause between two inputs in one window that
@@ -32,7 +32,7 @@ const (
 var UseEnv = env.NewBool(env.Spec{
 	Name:        "BOXER_WINDOW_USE",
 	Default:     "true",
-	Description: "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0443); totals only, with no keys, positions or content; false records nothing about the person's use",
+	Description: "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0443); totals and the time of the last input, with no keys, positions or content; false records nothing about the person's use",
 	Category:    env.CategoryObservability,
 })
 
@@ -65,6 +65,9 @@ type useMeter struct {
 	active    time.Duration
 	lastInput time.Time
 	commands  map[string]commandMeter
+	// calls are the ids of the person's calls counted: one whose work ends
+	// later is logged again.
+	calls map[string]struct{}
 }
 
 type commandMeter struct {
@@ -137,6 +140,16 @@ func (w *window) noteCommand(e opengine.LogEntry, now time.Time) {
 	if _, ok := w.manifest.Operations.Lookup(e.Op); !ok {
 		// An undo is logged under a name of its own.
 		return
+	}
+	if e.CallId != "" {
+		// A link's call; a control of the app has no id.
+		if _, counted := w.use.calls[e.CallId]; counted {
+			return
+		}
+		if w.use.calls == nil {
+			w.use.calls = make(map[string]struct{})
+		}
+		w.use.calls[e.CallId] = struct{}{}
 	}
 	// Input the host does not see, a key or an assistive tool's click, shows
 	// in the command it runs.

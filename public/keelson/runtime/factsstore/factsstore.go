@@ -181,8 +181,8 @@ type AppLifecycleRow struct {
 	Phase      AppLifecyclePhaseE
 	StopReason string
 	// Opener is who opened the window, on "started" rows, and OpenerApp the
-	// app that asked for it, for [OpenerApp]. Empty on a service's row, which
-	// is no window's, and on rows from before it was recorded.
+	// app that asked for it, for [OpenerApp]. [OpenerService] on a service's
+	// row, which is no window's; empty on rows from before it was recorded.
 	Opener    OpenerE
 	OpenerApp app.AppIdT
 	Ts        time.Time
@@ -204,9 +204,12 @@ const (
 	// OpenerTest is any window of a run that drove itself, or opened under a
 	// test grant, as the reads report it; no row carries it.
 	OpenerTest OpenerE = "test"
+	// OpenerService marks the row of a service, which has no window. The reads
+	// over windows leave it out, so none reports it.
+	OpenerService OpenerE = "service"
 )
 
-var AllOpeners = []OpenerE{OpenerPerson, OpenerAgent, OpenerApp, OpenerHost, OpenerTest}
+var AllOpeners = []OpenerE{OpenerPerson, OpenerAgent, OpenerApp, OpenerHost, OpenerTest, OpenerService}
 
 // LaunchRow records one accepted `runtime.windowhost.open` request (ADR-0135
 // §SD6): which app asked which app to open, with which typed config.
@@ -524,7 +527,8 @@ type AppAuditRow struct {
 // TestWindows alone, and calls under a test grant are nowhere.
 type AppUseRow struct {
 	AppId app.AppIdT
-	// Windows opened outside test runs; Unrecorded are those of them without
+	// Windows opened outside tests, a run's or a grant's, which are in
+	// TestWindows; Unrecorded are those of them without
 	// a use record: open still, ended with their process, or from before
 	// there was one. Whether a person used those is not known.
 	Windows     uint64
@@ -532,7 +536,8 @@ type AppUseRow struct {
 	TestWindows uint64
 	// PersonWindows took input from the person, PersonActive of it all told,
 	// PersonLast the latest; PersonCommands is how often they ran a command
-	// of the app's catalog.
+	// of the app's catalog. A use is dated by the window's end, so a window
+	// opened before the look-back is among these and not among Windows.
 	PersonWindows  uint64
 	PersonActive   time.Duration
 	PersonCommands uint64

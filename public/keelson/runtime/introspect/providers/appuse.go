@@ -29,8 +29,10 @@ const (
 	// TableAppPairs is how many sessions of the person and of agents used
 	// two apps together.
 	TableAppPairs = "app_pairs"
-	// appUseLimit caps the tables.
-	appUseLimit = 5000
+	// appUseLimit caps the tables, and appLaunchesLimit the one with a row per
+	// app, day and opener: the store reads no more.
+	appUseLimit      = 5000
+	appLaunchesLimit = 10000
 )
 
 type appUseProvider struct {
@@ -57,8 +59,8 @@ func (p appUseProvider) Snapshot(ctx context.Context, proj introspect.Projection
 func appUseTable(rows []factsstore.AppUseRow) *introspect.Table {
 	return introspect.NewTable().
 		String("app_id", func(i int) string { return string(rows[i].AppId) }).
-		// Windows opened outside test runs; a scene's and a benchmark's are
-		// in test_windows and in no other column.
+		// Windows opened outside tests; those of a scene, a benchmark or a test
+		// grant are in test_windows.
 		Uint64("windows", func(i int) uint64 { return rows[i].Windows }).
 		// Those of them without a use record, so whether a person used them
 		// is not known.
@@ -131,7 +133,7 @@ func (p appLaunchesProvider) Snapshot(ctx context.Context, proj introspect.Proje
 		ctx, cancel := introspect.BoundRead(ctx, appTrailTimeout)
 		defer cancel()
 		var err error
-		if rows, err = p.reader.AppLaunches(ctx, appTrailFilter(appUseLimit)); err != nil {
+		if rows, err = p.reader.AppLaunches(ctx, appTrailFilter(appLaunchesLimit)); err != nil {
 			return nil, eb.Build().Str("table", TableAppLaunches).Errorf("app trail read: %w", err)
 		}
 	}

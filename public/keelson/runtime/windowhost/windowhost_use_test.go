@@ -76,6 +76,18 @@ func TestCommandsThePersonRan(t *testing.T) {
 	assert.EqualValues(t, 1, w.use.commands["set_filter"].count, "a text being typed is one command")
 }
 
+// A link's call is logged again when its work ends, which is no second run
+// and no input.
+func TestALinksCallCountsOnce(t *testing.T) {
+	w := &window{manifest: app.Manifest{Operations: &app.OperationsCatalog{Operations: []app.OperationSpec{{Name: "run"}}}}}
+	t0 := time.Now()
+	for i, id := range []string{"c1", "c2", "c1", "c2"} {
+		w.noteCommand(opengine.LogEntry{Op: "run", CallId: id, Writer: opwire.WriterPerson, Phase: opwire.PhaseApplied}, t0.Add(time.Duration(i)*time.Minute))
+	}
+	assert.EqualValues(t, 2, w.use.commands["run"].count)
+	assert.Equal(t, t0.Add(time.Minute), w.use.lastInput)
+}
+
 // Every window is reported once as it leaves, one nobody touched too.
 func TestAWindowReportsItsUseAsItLeaves(t *testing.T) {
 	reg, _ := mkRegistryWithSingleton(t, "test.a")
