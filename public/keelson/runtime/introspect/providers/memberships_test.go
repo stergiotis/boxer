@@ -199,3 +199,14 @@ func TestMembershipsRegistered(t *testing.T) {
 	require.Subset(t, got, []string{"name", "id", "virtual", "parents"},
 		"the columns a reader joins on must be present")
 }
+
+// Every vocabulary written to boxer.facts resolves by name, the markdown
+// ingestor's and the mount policy's included: the queries of
+// doc/howto/markdown-facts-obsidian-queries.md name the first.
+func TestMembershipLookupKnowsEachFactsVocabulary(t *testing.T) {
+	for _, name := range []string{"mdFrontmatterPath", "mdFrontmatterDoc", "mdFrontmatterKind", "mdLinkTarget", "ladingKindMount", "runtimeKindAppLifecycle"} {
+		id, err := MembershipLookup{}.LookupMembership(name)
+		require.NoError(t, err, name)
+		require.NotZero(t, id, name)
+	}
+}

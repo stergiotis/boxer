@@ -7,6 +7,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 
+	"github.com/stergiotis/boxer/public/fs/lading/ladingvocab"
 	"github.com/stergiotis/boxer/public/gov/capmapvocab"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmvocab"
@@ -17,6 +18,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/contract"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/namemint/registry"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/naming"
+	"github.com/stergiotis/boxer/public/semistructured/markdown/mddocvocab"
 )
 
 // memberships (ADR-0171 §SD4) publishes the membership vocabulary this
@@ -109,7 +111,7 @@ type membershipRow struct {
 // checked for collision by the provider's own test, since a duplicate would
 // make the lookup order load-bearing.
 //
-// It is a declared list rather than a registration seam because these four are
+// It is a declared list rather than a registration seam because these are
 // the vocabularies this repository writes to `boxer.facts`, and the whole point
 // of the table is that a reader holding a result column full of uint64s can ask
 // what they are. A list that a package had to opt into would leave exactly the
@@ -130,6 +132,8 @@ func membershipRegistries() (regs []*registry.HumanReadableNaturalKeyRegistry[*c
 		vocab.NkRegistry,
 		sysmvocab.NkRegistry,
 		capmapvocab.NkRegistry,
+		mddocvocab.NkRegistry,
+		ladingvocab.NkRegistry,
 	}
 	return
 }
