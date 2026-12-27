@@ -165,18 +165,6 @@ func TestAValLinkInCodeIsNoFigure(t *testing.T) {
 	assert.Empty(t, sealed.Problems, "a sample that names no record is not a problem")
 }
 
-// A value that reads as no text at all cannot be a link's label: the link
-// would no longer be found as a figure.
-func TestCollectFailsOnAFigureWithNoText(t *testing.T) {
-	nb, err := mdnotebook.Read([]byte("Named [?](val:who.name).\n\n```sql\nSELECT '' AS name\n```\n\n^who\n"))
-	require.NoError(t, err)
-	schema := arrow.NewSchema([]arrow.Field{{Name: "name", Type: arrow.BinaryTypes.String}}, nil)
-	_, err = mdnotebook.Collect(context.Background(), nb, "b", func(context.Context, string) ([]byte, error) {
-		return stream(t, schema, func(b *array.RecordBuilder) { b.Field(0).(*array.StringBuilder).Append("") }), nil
-	}, nil)
-	assert.ErrorContains(t, err, "label cannot hold")
-}
-
 func TestCollectWritesFrontmatterWhereThereIsNone(t *testing.T) {
 	nb, err := mdnotebook.Read([]byte("# T\n\n```sql\nSELECT k, v FROM src\n```\n\n^by-key\n"))
 	require.NoError(t, err)
@@ -384,4 +372,31 @@ func TestCollectWithAClockSaysWhen(t *testing.T) {
 	out, err = mdnotebook.Collect(context.Background(), nb, "t.blobs", run, nil)
 	require.NoError(t, err)
 	require.NotContains(t, string(out.Text), "at:")
+}
+
+// Sealing the records that were computed again keeps what is stored for the
+// others: their entries, and so their blobs. Only the entry of a cell that is
+// gone goes.
+func TestSealingSomeRecordsKeepsTheOthers(t *testing.T) {
+	const cells = "```sql\nSELECT 1 AS v\n```\n\n^a\n\n```sql\nSELECT 2 AS v\n```\n\n^b\n"
+	nb, err := mdnotebook.Read([]byte(cells + "\n```sql\nSELECT 3 AS v\n```\n\n^c\n"))
+	require.NoError(t, err)
+	one, two := oneText(t, "1"), oneText(t, "2")
+	defer one.Release()
+	defer two.Release()
+	full, err := mdnotebook.Seal(nb, map[string]arrow.RecordBatch{"a": one, "b": one, "c": one}, "x.blobs", nil)
+	require.NoError(t, err)
+
+	text, _, _ := strings.Cut(string(full.Text), "\n```sql\nSELECT 3")
+	edited, err := mdnotebook.Read([]byte(text))
+	require.NoError(t, err)
+	part, err := mdnotebook.SealComputed(edited, map[string]mdnotebook.ComputedRecord{"b": {Record: two}}, "x.blobs", nil)
+	require.NoError(t, err)
+	require.Len(t, part.Records, 2, "c has no cell any more")
+	assert.Equal(t, full.Records[0], part.Records[0])
+	assert.NotEqual(t, full.Records[1].Blob, part.Records[1].Blob)
+	sealed, err := mdnotebook.Read(part.Text)
+	require.NoError(t, err)
+	assert.Empty(t, sealed.Problems)
+	assert.Len(t, sealed.Records, 2)
 }

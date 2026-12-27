@@ -1082,6 +1082,23 @@ about, and they read it by name
 ([ADR-0442](./0442-notebook-values-to-set.md), proposed). The format and the
 hash SD8 keeps are unchanged. Q3 is closed if that ADR is accepted.
 
+### 2026-12-27 — What collection drops, and what a figure's label holds (SD5, SD8)
+
+- **Storing some results keeps the others.** The rule of 2026-12-26 was
+  built as "drop every entry with an `of` that was not computed now". The
+  window stores the results it ran ([ADR-0433](./0433-one-notebook-window.md)
+  SD8), often some of them, so running one query again and storing took the
+  other queries' entries out of the text. The rule is as it was written
+  there: an entry goes when its cell is gone.
+- **A label is escaped.** A figure's label is the rendering of its value as
+  markdown that draws it, so a `|` no longer ends a table's cell and `*` sets
+  nothing in italics. It is compared with the value unescaped. A value of
+  several lines is put on one, and an empty one reads "(empty)"; before,
+  either refused the collection.
+- **A link that means a figure and is none is a problem.** A `val:` link
+  without a column, with a `-` in a name, or in a spelling the reader does
+  not take was drawn as a link and said nothing.
+
 ## References
 
 - [ADR-0097](./0097-play-reactive-query-graph.md) — the buffer and its

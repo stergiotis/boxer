@@ -33,9 +33,12 @@ var (
 	// A block id on a line of its own, as the obsidian blockid parser reads it.
 	reBlockId = regexp.MustCompile(`^\^([A-Za-z0-9-]+)[ \t]*$`)
 	// A link to a stored value: label, record, column, and optionally a
-	// gloss token as the link's title.
-	reValLink = regexp.MustCompile(`\[([^\]]+)\]\(val:([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]+"([^"]*)")?\)`)
-	reIdent   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// gloss token as the link's title. A bracket in the label is escaped.
+	reValLink = regexp.MustCompile(`\[((?s:\\.|[^\[\]\\])+)\]\(val:([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]+"([^"]*)")?\)`)
+	// Anything that points at a stored value, read by reValLink or not: the
+	// end of a link's label and its target, or a reference's definition.
+	reValTarget = regexp.MustCompile(`(\])\([ \t]*<?(val:[^)>\s"']*)|(?m:^ {0,3}\[[^\]\n]+(\]):[ \t]*<?(val:[^>\s]*))`)
+	reIdent     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// An ATX heading: its text, without a CommonMark closing run of `#` preceded by whitespace.
 	reHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
 	// An image's target in prose, in either spelling (including <path with spaces>).
@@ -467,7 +470,7 @@ func (inst *Notebook) check() {
 				section = h
 			}
 			for _, m := range figures(text) {
-				ref := ValRef{Cell: i, Label: string(text[m[2]:m[3]]), Record: string(text[m[4]:m[5]]), Column: string(text[m[6]:m[7]])}
+				ref := ValRef{Cell: i, Label: unescaped(string(text[m[2]:m[3]])), Record: string(text[m[4]:m[5]]), Column: string(text[m[6]:m[7]])}
 				if m[8] >= 0 {
 					ref.Gloss = string(text[m[8]:m[9]])
 				}
@@ -475,6 +478,9 @@ func (inst *Notebook) check() {
 				if _, found := inst.Record(ref.Record); !found {
 					inst.Problems = append(inst.Problems, Problem{Cell: i, Text: "the value " + ref.Record + "." + ref.Column + " names a record the frontmatter does not list", Record: ref.Record})
 				}
+			}
+			for _, target := range unreadFigures(text) {
+				inst.Problems = append(inst.Problems, Problem{Cell: i, Text: whyNoFigure(target)})
 			}
 			for _, p := range images(text) {
 				inst.Images = append(inst.Images, ImageRef{Cell: i, Path: p})
@@ -536,6 +542,46 @@ func figures(text []byte) (matches [][]int) {
 		}
 	}
 	return
+}
+
+// unreadFigures are the targets of the links a prose cell's text means as
+// figures and [figures] does not read. The parse draws each as a link whose
+// label stays what it was written as, so nobody would say that the number in
+// the sentence is no value of the notebook.
+func unreadFigures(text []byte) (targets []string) {
+	if !bytes.Contains(text, []byte(ValScheme)) {
+		return nil
+	}
+	read := make(map[int]bool)
+	for _, m := range reValLink.FindAllSubmatchIndex(text, -1) {
+		// One that is escaped is text, and is read as such.
+		read[m[3]] = true
+	}
+	for _, m := range outsideCode(text, reValTarget.FindAllSubmatchIndex(text, -1)) {
+		end, from, to := m[2], m[4], m[5]
+		if end < 0 {
+			end, from, to = m[6], m[8], m[9]
+		}
+		if !read[end] && !escapedAt(text, end) {
+			targets = append(targets, string(text[from:to]))
+		}
+	}
+	return
+}
+
+// whyNoFigure says what is wrong with a link that means a figure.
+func whyNoFigure(target string) string {
+	const form = "a figure is written [" + FigureLabel + "](val:query.column)"
+	record, column, dot := strings.Cut(strings.TrimPrefix(target, ValScheme), ".")
+	switch {
+	case !dot:
+		return "the figure " + target + " names no column: " + form
+	case strings.Contains(record, "-") || strings.Contains(column, "-"):
+		return "the figure " + target + " holds a -, which a name in SQL does not; write it _: " + form
+	case !reIdent.MatchString(record) || !reIdent.MatchString(column):
+		return "the figure " + target + " does not name a query and a column: " + form
+	}
+	return "the link to " + target + " is not read as a figure: " + form + ", with a format in double quotes after the column if it needs one, and \\[ for a [ in its label"
 }
 
 // escapedAt reports a character a backslash escapes: one after an odd run

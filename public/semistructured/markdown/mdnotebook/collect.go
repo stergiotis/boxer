@@ -606,8 +606,8 @@ func makeRecordSend(run RunFunc, opts ComputeOptions) func(ctx context.Context, 
 // the notebook, and an entry of the frontmatter, with the hash of its
 // cell's statement when it has a cell; every figure's label is the
 // rendering of its value in cat, nil for [gloss.Default]. A frontmatter
-// entry records does not name is kept as it is. Nothing is written: the
-// caller writes the blobs, then the text.
+// entry records does not name is kept as it is, unless it is of a cell that
+// is gone. Nothing is written: the caller writes the blobs, then the text.
 //
 // A record is stored as an Arrow stream of one batch without schema
 // metadata, so the same rows are the same blob whoever stores them.
@@ -681,8 +681,15 @@ func seal(nb *Notebook, records map[string]arrow.RecordBatch, sent map[string]st
 		out.Records = append(out.Records, ref)
 	}
 	listed := append([]RecordRef(nil), out.Records...)
+	// A record that has a cell keeps the result it had when this seals only
+	// some of them; so does one that never had a cell (no Of). What is dropped
+	// is the entry of a cell that is gone.
+	cells := make(map[string]bool)
+	for _, c := range nb.recordCells() {
+		cells[c.Name] = true
+	}
 	for _, ref := range nb.Records {
-		if _, redone := records[ref.Name]; !redone && ref.Of == "" {
+		if _, redone := records[ref.Name]; !redone && (ref.Of == "" || cells[ref.Name]) {
 			listed = append(listed, ref)
 			out.Records = append(out.Records, ref)
 		}
@@ -707,8 +714,8 @@ func storedTime(at time.Time) time.Time {
 // Relabel is nb's text with every figure's label the rendering of its value
 // in records: what a reader of a bound notebook draws, where the label as
 // written is a placeholder ([Bind]). cat is the catalog the glosses are
-// resolved in, nil for [gloss.Default]. A figure whose value cannot be read,
-// or reads as text a link's label cannot hold, keeps its label. changed is
+// resolved in, nil for [gloss.Default]. A figure whose value cannot be read
+// keeps its label. changed is
 // false, and text is nb's own, when no label differs.
 func Relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Catalog) (text []byte, changed bool) {
 	if len(nb.Vals) == 0 {
@@ -795,8 +802,8 @@ func encodeRecord(rec arrow.RecordBatch) (blob []byte, err error) {
 
 // relabel is the notebook's body with every figure's label the rendering
 // of its value in records. A figure of a record that is not among them
-// keeps its label. strict fails on a figure whose value cannot be read or
-// held by a label; otherwise such a figure keeps its label too.
+// keeps its label. strict fails on a figure whose value cannot be read;
+// otherwise such a figure keeps its label too.
 func relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Catalog, strict bool) (body []byte, changed bool, err error) {
 	if cat == nil && len(nb.Vals) > 0 {
 		cat = gloss.Default()
@@ -825,18 +832,10 @@ func relabel(nb *Notebook, records map[string]arrow.RecordBatch, cat *gloss.Cata
 				}
 				return nil, false, eb.Build().Int("cell", i).Errorf("the figure %s.%s: %w", record, column, vErr) //boxer:lint disable=CS013 reason="the notebook app shows Collect's err.Error() as why a notebook was not collected; record.column names the figure to fix"
 			}
-			// An empty label, brackets, line breaks, or an odd run of trailing
-			// backslashes (which would escape the closing `]`) would leave a
-			// link the reader no longer finds.
-			if v.Face.Text == "" || strings.ContainsAny(v.Face.Text, "[]\n\r") || escapedAt([]byte(v.Face.Text), len(v.Face.Text)) {
-				if !strict {
-					continue
-				}
-				return nil, false, eb.Build().Int("cell", i).Str("value", v.Face.Text).Errorf("the figure %s.%s reads as text a link's label cannot hold", record, column) //boxer:lint disable=CS013 reason="the notebook app shows Collect's err.Error() as why a notebook was not collected; record.column names the figure to fix"
-			}
-			changed = changed || v.Face.Text != string(text[m[2]:m[3]])
+			label := figureLabel(v.FigureText())
+			changed = changed || label != string(text[m[2]:m[3]])
 			b.Write(nb.Src[at : c.Start+m[2]])
-			b.WriteString(v.Face.Text)
+			b.WriteString(label)
 			at = c.Start + m[3]
 		}
 	}
