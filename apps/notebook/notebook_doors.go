@@ -351,7 +351,7 @@ func (inst *App) openInFile(p string) (err error) {
 	case f == nil:
 		return eh.Errorf("no file that holds several notebooks was opened")
 	case inst.collect.job.Running():
-		return eh.Errorf("a collection is running; switch when it has ended")
+		return eh.Errorf("the results are being stored; switch when that is done")
 	}
 	for _, have := range f.paths {
 		if have == p {
@@ -557,7 +557,7 @@ func readNotebookFile(ctx context.Context, name string, body []byte, report bgjo
 			return nil, eh.Errorf("read the text as a notebook: %w", rErr)
 		}
 		if !nb.HoldsRecord() {
-			return nil, eb.Build().Str("file", name).Errorf("the text holds no record, so it is not a notebook")
+			return nil, eb.Build().Str("file", name).Errorf("the text holds no query with a name, so it is not a notebook")
 		}
 		return &fileOpened{name: name, text: body}, nil
 	}
@@ -678,7 +678,7 @@ func (inst *App) exportFile() {
 			}
 			out.data, err = writeDump(ctx, files, mount)
 			out.note = func(name string) string {
-				note := "Exported " + doc.name + " and " + itoa(uint64(len(files)-1)) + " files beside it to " + name + ". Open file… opens it."
+				note := "Exported " + doc.name + " and " + countOf(len(files)-1, "file", "files") + " beside it to " + name + ". Open file… opens it."
 				if missing > 0 {
 					note += " " + countOf(missing, "query was", "queries were") + " exported without a current result."
 				}

@@ -190,8 +190,8 @@ func (inst *window) Unmount(ctx app.MountContextI) (err error) {
 
 const (
 	baseTool        = "notebook"
-	tipOpenNotebook = "Open the notebook window on this document: its records in play, its stored results and collection."
-	tipDefinition   = "The notebook this window was made from: its prose, its records and cells, and what its frontmatter stores."
+	tipOpenNotebook = "Open the notebook window on this document: where it is changed, run and stored."
+	tipDefinition   = "The notebook this window was made from: its text and its queries, and what it stores."
 )
 
 // provenance is where the document came from, as the catalog words it.

@@ -106,12 +106,12 @@ func (inst *View) renderStatus() {
 	}
 	if inst.pinLabel == "" {
 		if inst.bound {
-			inst.pinLabel = count(int64(len(inst.loaded.Records)), "record") + " held by the host"
+			inst.pinLabel = count(int64(len(inst.loaded.Records)), "result") + " of a run, not stored"
 		} else {
 			inst.pinLabel = "data " + mdnotebook.PinOf(inst.nb.Records)
 		}
 		if len(inst.stale) > 0 {
-			inst.staleLabel = "edited since collection: " + strings.Join(inst.stale, ", ")
+			inst.staleLabel = "edited since their results were stored: " + strings.Join(inst.stale, ", ")
 		}
 	}
 	// The pin is the builder's word: a bound notebook's line says whose its

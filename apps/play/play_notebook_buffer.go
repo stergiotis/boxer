@@ -108,7 +108,7 @@ func (inst *PlayApp) personCopyNotebook() {
 	out, err := notebookOfBuffer(inst.sql, "")
 	if err != nil {
 		inst.reportProblem(problemSourceCopy, problems.Problem{Code: "notebook_failed", Cause: err,
-			Message: "Nothing was copied: the buffer does not make a notebook's records."})
+			Message: "Nothing was copied: the buffer does not make a notebook's queries."})
 		return
 	}
 	inst.copyToClipboard("notebook", out.Markdown)

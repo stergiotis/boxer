@@ -652,7 +652,7 @@ func (inst *App) ensurePlay() {
 		client := inst.newClient()
 		sql, err := mdnotebook.Buffer(inst.nb)
 		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
-			Message: "The notebook's queries cannot be read as one buffer, so Queries in play has nothing to show. Change the query the cause names."})
+			Message: "Queries in play has nothing to show: it needs every query of the notebook to be readable. Mend the query the cause names."})
 		if err != nil {
 			inst.innerFailedOf = inst.textKey
 			return
@@ -674,7 +674,7 @@ func (inst *App) ensurePlay() {
 		inst.innerOf = inst.textKey
 		sql, err := mdnotebook.Buffer(inst.nb)
 		inst.problems.Check(sourceRecords, err, problems.Problem{Code: codeNoBuffer,
-			Message: "The notebook's queries cannot be read as one buffer, so Queries in play shows the earlier one. Change the query the cause names."})
+			Message: "Queries in play shows the queries as they were: it needs every query of the notebook to be readable. Mend the query the cause names."})
 		if err == nil && sql != inst.inner.BufferSql() {
 			inst.inner.ReplaceSql(sql)
 		}
@@ -998,9 +998,9 @@ func (inst *App) renderStored(ctx app.FrameContextI) {
 	case err != nil:
 		c.Label("The lading store could not be read; the badge above says why. Refresh tries again.").Wrap().Send()
 	case l == nil || len(l.files) == 0:
-		c.Label("The lading store holds no markdown file. Collecting a notebook puts it there, and so does taking a folder of notebooks into the store.").Wrap().Send()
+		c.Label("The lading store holds no markdown file. Storing the results of a notebook puts it there, and so does taking a folder of notebooks into the store.").Wrap().Send()
 	default:
-		line := itoa(uint64(len(l.files))) + " markdown files, the newest snapshot of each mount; one that holds a record is a notebook, and a click opens it"
+		line := itoa(uint64(len(l.files))) + " markdown files, the newest snapshot of each mount; one that holds a query is a notebook, and a click opens it"
 		if l.truncated {
 			line = "the first " + line + " (the store holds more)"
 		}
