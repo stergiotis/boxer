@@ -19,7 +19,6 @@ package main
 
 import (
 	"context"
-	"path"
 
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
@@ -84,26 +83,7 @@ func prepare(ctx context.Context, base string) (id app.AppIdT, err error) {
 	if id, err = sqlapplet.LoadTabApplet(ctx, base); id != "" || err != nil {
 		return
 	}
-	return loadTabNotebook(ctx, base)
-}
-
-// maxNotebookFileBytes bounds the notebook file a tab reads, at what the
-// desktop's file dialog hands a window in one read.
-const maxNotebookFileBytes = 64 << 20
-
-// loadTabNotebook reads the file notebook.TabFile names from the bundle and
-// has the notebook window open it: a tab has no file dialog, so the file a
-// notebook is opened from is one the bundle holds.
-func loadTabNotebook(ctx context.Context, base string) (id app.AppIdT, err error) {
-	p := notebook.TabFile.Get()
-	if p == "" {
-		return
-	}
-	body, err := tabhost.ReadPageFile(ctx, base, p, maxNotebookFileBytes)
-	if err != nil {
-		return
-	}
-	return notebook.SeedFile(ctx, path.Base(p), body)
+	return notebook.LoadTabFile(ctx, base, tabhost.ReadPageFile)
 }
 
 func main() {

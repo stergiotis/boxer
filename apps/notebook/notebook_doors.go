@@ -615,6 +615,27 @@ func SeedFile(ctx context.Context, name string, body []byte) (id app.AppIdT, err
 	return AppId, nil
 }
 
+// maxTabFileBytes bounds the notebook file a tab reads, at what the
+// desktop's file dialog hands a window in one read.
+const maxTabFileBytes = 64 << 20
+
+// LoadTabFile is a tab binary's prepare step for a notebook: it reads the
+// file [TabFile] names beside the page, with the tab host's read (such as
+// tabhost.ReadPageFile), and has the window open it. A tab has no file
+// dialog, so the file a notebook is opened from is one the bundle holds. The
+// id is empty when [TabFile] is unset.
+func LoadTabFile(ctx context.Context, base string, read func(ctx context.Context, base string, filePath string, maxBytes int64) (body []byte, err error)) (id app.AppIdT, err error) {
+	p := TabFile.Get()
+	if p == "" {
+		return
+	}
+	body, err := read(ctx, base, p, maxTabFileBytes)
+	if err != nil {
+		return
+	}
+	return SeedFile(ctx, path.Base(p), body)
+}
+
 // exportable says whether the notebook can be written to a file, and why
 // not.
 func (inst *App) exportable() (reason string) {

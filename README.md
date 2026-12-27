@@ -63,10 +63,18 @@ Apps under [`apps/`](apps) run unchanged on desktop, headless, appliance, and (w
 | --- | --- |
 | [`apps/play`](apps/play) | Interactive SQL workbench: CTEs act as reactive query nodes watched by tables, plots, maps, graphs, and Kanban boards. |
 | [`apps/chat`](apps/chat) | Agentic chat host: runs LLM tool loops over shared app windows under scoped grants and a pre-execution journal. |
-| [`apps/notebook`](apps/notebook) · [`apps/sqlapplet`](apps/sqlapplet) | Viewer and runner for sealed Markdown notebooks (`mdnotebook`) and Markdown-defined SQL applets. |
+| [`apps/notebook`](apps/notebook) · [`apps/sqlapplet`](apps/sqlapplet) | Notebooks written, run and read in one window, by a person or an agent: Markdown with SQL cells whose results are stored beside the text, so a notebook opens without a server and exports as one HTML file; Markdown-defined SQL applets. |
 | [`apps/tally`](apps/tally) · [`apps/watchbill`](apps/watchbill) · [`apps/jackstay`](apps/jackstay) | Operational UIs for browsing `lading` snapshots, monitoring `watchbill` jobs, and managing `jackstay` table sync. |
 | [`apps/imztop`](apps/imztop) · [`apps/imzrt`](apps/imzrt) | Linux system-resource and Go-runtime monitors fed by boxer's own collectors. |
 | [`apps/mdedit`](apps/mdedit) · [`apps/imagescope`](apps/imagescope) · [`apps/terrainscope`](apps/terrainscope) | Markdown editor, 16-bit/float scientific image viewer, and terrain/map explorer; smaller demos and inspectors (`capinspector`, `agentconsole`, `workstatelets`, …) live alongside them. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/images/notebook-decisions-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="doc/images/notebook-decisions-fresh.png">
+  <img alt="a notebook window reading &quot;What boxer decided, and when&quot;: sentences with figures from queries, and a stacked bar chart of decision records by month" src="doc/images/notebook-decisions-fresh.png">
+</picture>
+
+*A notebook over boxer's own decision records, which `boxer markdown ingest` reads into the facts table. The window opens it with `BOXER_NOTEBOOK_SAMPLE=decisions`; [`decisions.md`](public/semistructured/markdown/mdnotebook/samples/decisions.md) is its text.*
 
 ### Standalone Go libraries
 

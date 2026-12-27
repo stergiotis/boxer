@@ -90,6 +90,13 @@ jobs:
           cp rust/imzero2/assets/fonts/phosphor/LICENSE demo/fonts/phosphor-LICENSE.txt
           mkdir -p demo/applets
           cp "$RUNNER_TEMP/repo-complexity.md" demo/applets/
+          # The sample notebook over boxer's decision records, with the
+          # results it was committed with: the demo has no database.
+          mkdir -p "$RUNNER_TEMP/notebook" demo/notebooks
+          cp -r public/semistructured/markdown/mdnotebook/samples/decisions.md \
+            public/semistructured/markdown/mdnotebook/samples/decisions.blobs "$RUNNER_TEMP/notebook/"
+          ./boxer.sh fs dump --out demo/notebooks/decisions.lading.arrow "$RUNNER_TEMP/notebook"
+          chmod 0644 demo/notebooks/decisions.lading.arrow
       - name: Assemble the site
         id: site
         run: |
