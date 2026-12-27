@@ -246,6 +246,8 @@ func (inst *WorldDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, emi
 		// Status on its own row — sharing the toolbar row clips it against the
 		// Detail split at common pane widths.
 		c.Label(inst.drawnStatus).Send()
+	} else {
+		renderPictureNote(inst.statusNotes())
 	}
 
 	if ev := inst.widget.RenderFill(worldFallbackW, worldFallbackH); ev.ClickedOk {
@@ -387,13 +389,21 @@ func (inst *WorldDriver) statusLine(numRows int64, valueCol int, schema *arrow.S
 	default:
 		b.WriteString(" · presence (no numeric column)")
 	}
+	b.WriteString(inst.statusNotes())
+	_ = numRows
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: the rows it has
+// no place for.
+func (inst *WorldDriver) statusNotes() string {
+	var b strings.Builder
 	if inst.unmatched > 0 {
 		fmt.Fprintf(&b, " · %s rows unmatched", humanize.Comma(int64(inst.unmatched)))
 	}
 	if inst.dupes > 0 {
 		fmt.Fprintf(&b, " · %s duplicate rows (last wins)", humanize.Comma(int64(inst.dupes)))
 	}
-	_ = numRows
 	return b.String()
 }
 

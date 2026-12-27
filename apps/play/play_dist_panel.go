@@ -184,7 +184,10 @@ type DistDriver struct {
 	// it is resolved through.
 	valueGloss amountGloss
 	glossRes   glossResolution
-	static     bool
+	// static draws the chips as labels, for a page nothing can be clicked
+	// on; bare leaves out the view buttons and the caption beside them.
+	static bool
+	bare   bool
 }
 
 func NewDistDriver(ids *c.WidgetIdStack) (inst *DistDriver) {
@@ -453,7 +456,7 @@ func (inst *DistDriver) plotHeight() (h float32) {
 // A click on one publishes the row selection (the baseline follows it).
 func (inst *DistDriver) renderSelectors(emit SignalEmitterI, k distClaim) {
 	drawn := inst.drawnView()
-	if !inst.static {
+	if !inst.bare {
 		for range c.Horizontal().KeepIter() {
 			view := drawn
 			views := selector.Segmented(inst.ids, "view", &view)

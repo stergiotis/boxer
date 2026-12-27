@@ -79,7 +79,7 @@ var notebookPanels = map[PanelID]func(ids *c.WidgetIdStack) PanelI{
 		return seriesPanel{driver: d}
 	},
 	"timeline": func(ids *c.WidgetIdStack) PanelI {
-		return timelinePanel{driver: NewTimelineDriver(ids, nil, nil, nil)}
+		return timelinePanel{driver: newTimelineDriver(ids, nil, nil, nil, false)}
 	},
 }
 
@@ -105,6 +105,7 @@ func noteNotebookExecuted(panel PanelI, executed time.Time) {
 	switch p := panel.(type) {
 	case chartPanel:
 		p.driver.noteExecuted(executed)
+		p.driver.refit = true
 	case distPanel:
 		p.driver.noteExecuted(executed)
 	case iciclePanel:
@@ -127,6 +128,7 @@ func noteNotebookExecuted(panel PanelI, executed time.Time) {
 		p.driver.noteExecuted(executed)
 	case seriesPanel:
 		p.driver.noteExecuted(executed)
+		p.driver.refitAxes()
 	}
 }
 
@@ -149,32 +151,36 @@ func (dropSignals) Emit(SignalID, any) {}
 // nothing is drawn; an optional channel that refused its member is drawn
 // without, and said so in a line above the panel.
 func renderNotebookCell(panel PanelI, res *mdnotebook.Result) (reason string) {
-	exporting := notebookview.Exporting()
+	exporting, bare := notebookview.Exporting(), notebookview.Bare()
 	switch p := panel.(type) {
 	case chartPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
+		p.driver.onOptions = nil
+		if pick := notebookview.Picks(); pick != nil {
+			p.driver.onOptions = func(in SetChartOptionsArgs) { writeChartOptions(in, pick) }
+		}
 	case kanbanPanel:
-		p.driver.static = exporting
+		p.driver.static, p.driver.bare = exporting, bare
 	case distPanel:
-		p.driver.static = exporting
+		p.driver.static, p.driver.bare = exporting, bare
 	case worldPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case graphviewPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case filesPanel:
-		p.driver.static = exporting
+		p.driver.static, p.driver.noFilter = bare, exporting
 	case sankeyPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case layeredGraphPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case iciclePanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case treemapPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case seriesPanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	case timelinePanel:
-		p.driver.static = exporting
+		p.driver.static = bare
 	}
 	inputs := make(map[ChannelID]channelInput, 2+len(res.Members))
 	offer := func(ch ChannelID, rec arrow.RecordBatch) {
@@ -190,4 +196,22 @@ func renderNotebookCell(panel PanelI, res *mdnotebook.Result) (reason string) {
 		offer(ChannelID(m.Name), m.Record)
 	}
 	return dispatchPanel(panel, inputs, dropSignals{})
+}
+
+// writeChartOptions hands a person's picks on as the columns of `chart_opts`
+// that mean them.
+func writeChartOptions(in SetChartOptionsArgs, pick func(member string, name string, value any)) {
+	if in.Mark != nil {
+		pick(string(chChartOpts), "mark", *in.Mark)
+	}
+	if in.Horizontal != nil {
+		way := "vertical"
+		if *in.Horizontal {
+			way = "horizontal"
+		}
+		pick(string(chChartOpts), "orientation", way)
+	}
+	if in.Log != nil {
+		pick(string(chChartOpts), "log", *in.Log)
+	}
 }

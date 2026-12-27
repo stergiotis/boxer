@@ -579,6 +579,8 @@ func (inst *GraphviewDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesC
 	if !inst.static {
 		inst.renderControls()
 		c.Label(inst.statusLine()).Send()
+	} else {
+		renderPictureNote(inst.statusNotes())
 	}
 
 	if inst.nodes.Len() == 0 {
@@ -1174,8 +1176,31 @@ func autoCheckbox(ids *c.WidgetIdStack, key, label string, ctl, sent, val, set *
 // to it, and how far the simulation has got — the settle state being the one
 // readout a live layout has and a static one does not.
 func (inst *GraphviewDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn, and how it is being laid out.
+func (inst *GraphviewDriver) statusCounts() string {
 	var b strings.Builder
 	b.WriteString(graphCounts(inst.nodes.Len(), inst.edges.Len()))
+	if len(inst.groups) > 0 {
+		fmt.Fprintf(&b, " · %d %s", len(inst.groups), plural(len(inst.groups), "group", "groups"))
+	}
+	b.WriteString(graphviewSettleStatus(inst.view, inst.paused, inst.frozen))
+	if inst.hosted() {
+		if basemap.DefaultOn() {
+			b.WriteString(" · located: over a basemap")
+		} else {
+			b.WriteString(" · located: over country outlines (no tile server configured)")
+		}
+	}
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *GraphviewDriver) statusNotes() string {
+	var b strings.Builder
 	if inst.capped {
 		fmt.Fprintf(&b, " · capped at %d nodes / %d edges (add a LIMIT or filter)",
 			graphviewMaxVertices, graphviewMaxEdges)
@@ -1199,10 +1224,6 @@ func (inst *GraphviewDriver) statusLine() string {
 	default:
 		fmt.Fprintf(&b, " · no room for %d of the labels (hover a node or an edge to read its label, or zoom in)", left)
 	}
-	if len(inst.groups) > 0 {
-		fmt.Fprintf(&b, " · %d %s", len(inst.groups), plural(len(inst.groups), "group", "groups"))
-	}
-	b.WriteString(graphviewSettleStatus(inst.view, inst.paused, inst.frozen))
 	if inst.view != nil {
 		b.WriteString(graphviewPaintNote(inst.view.PaintStats()))
 	}
@@ -1212,13 +1233,6 @@ func (inst *GraphviewDriver) statusLine() string {
 	}
 	for _, r := range inst.chanReasons {
 		fmt.Fprintf(&b, " · %s", r)
-	}
-	if inst.hosted() {
-		if basemap.DefaultOn() {
-			b.WriteString(" · located: over a basemap")
-		} else {
-			b.WriteString(" · located: over country outlines (no tile server configured)")
-		}
 	}
 	if inst.metrics != nil {
 		// A truncated metric is a valid result with a flag (ADR-0229 §SD4),

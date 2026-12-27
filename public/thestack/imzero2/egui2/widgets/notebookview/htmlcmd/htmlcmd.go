@@ -39,6 +39,7 @@ func NewCommand() *cli.Command {
 		ArgsUsage: "<notebook.md>",
 		Description: "The page holds the notebook's prose as HTML, each cell a renderer draws as an SVG\n" +
 			"picture, a table as an HTML table, and its images, recordings and fonts embedded.\n" +
+			"Each query stands folded where the notebook has it, and figures and pictures link to it.\n" +
 			"It is the notebook as stored: nothing is computed. The pictures are drawn by the\n" +
 			"GPU-less headless client (rust/imzero2/build_rust_headless_mesh.sh), in the theme of this\n" +
 			"process (IMZERO2_THEME), with the renderers this binary links.\n\n" +
@@ -48,6 +49,7 @@ func NewCommand() *cli.Command {
 			&cli.StringFlag{Name: "clientBinary", Usage: "the headless client; default is headless_mesh or headless-soft built in the checkout above the working directory"},
 			&cli.FloatFlag{Name: "width", Value: nbhtml.DefaultWidthPt, Usage: "the page's width, and the pictures', in points"},
 			&cli.IntFlag{Name: "tableRows", Value: notebookview.DefaultExportTableRows, Usage: "the rows a table is cut at"},
+			&cli.BoolFlag{Name: "noQueries", Usage: "leave the SQL out of the page; without it each figure and picture leads to its query"},
 			&cli.StringFlag{Name: "mainFontTTF", Usage: "the text face; default is the one `imzero2 fonts` prints"},
 			&cli.StringFlag{Name: "boldFontTTF", Usage: "the bold face; default as for the text face"},
 			&cli.StringFlag{Name: "monoFontTTF", Usage: "the monospace face; default as for the text face"},
@@ -117,7 +119,7 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 
 	job := &exportJob{
 		nb: nb, name: filepath.Base(in), files: os.DirFS(filepath.Dir(in)),
-		opts: notebookview.ExportOptions{WidthPt: width, TableRows: int(cmd.Int("tableRows"))},
+		opts: notebookview.ExportOptions{WidthPt: width, TableRows: int(cmd.Int("tableRows")), NoQueries: cmd.Bool("noQueries")},
 		ids:  c.NewWidgetIdStack(), stop: app.Shutdown,
 	}
 	app.RenderLoopHandler = job.frame

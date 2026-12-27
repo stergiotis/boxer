@@ -379,6 +379,44 @@ static export mode for `chart` and `kanban`). Remaining deferrals live in
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-27 — A page leads from a number to its query (SD9; SD1, SD8)
+
+The page left the queries out, and with them what a notebook has over a document
+with numbers typed into it: the statement and the time behind each one. SD1's
+*record cells draw nothing* and its page header are replaced by the following.
+
+- **A query stands folded where its record cell does**: name, row count, the
+  time its result was computed, what it reads, and its SQL as written.
+- **What was read from it links there**: a figure in a sentence, whose hover
+  names the column, the query and the time, and the line *From …* under each
+  picture and table.
+- **No script.** The fold is a `details` element and the link's target is
+  that element, so every browser scrolls to it; a browser that styles
+  details content opens it as well. The usual way, a target inside the fold,
+  is opened by some browsers, and in the others leads nowhere.
+- **The queries can be left out**: *With the queries* in the Page tab, on by
+  default, and `--noQueries` of the command. SQL names tables and columns,
+  which a page given away may not want to say. A figure's hover still names
+  its query.
+- **The head** says whether what the page shows is what its queries gave, and
+  when the results were computed where the notebook says so. The words are for a
+  reader who has no notebook window: *results match their queries*, *outdated*,
+  *incomplete*.
+- **The foot** names the notebook and the pin, and says that boxer's short
+  names and macros were expanded where the statement that was sent is not
+  the written one ([ADR-0425](./0425-notebook-records-sent-as-play-sends.md)).
+- **The time** is the entry's `at` (ADR-0371 §SD8). Collection from the
+  command line writes it as well, for which `mdnotebook.CollectWith` takes a
+  clock; a notebook collected before that has none, and its page says none.
+- **A cell's `caption`** stands under its picture. A screen reader is given the
+  caption as the picture's name, else the renderer and the queries it reads.
+
+SD8 deferred the report mode of the remaining panels. Every panel a notebook
+draws now leaves its toolbar and status line out on a page, and in the notebook
+window wherever nobody is editing the cell (`notebookview.Bare`).
+
 ## References
 
 - [ADR-0371](./0371-sealed-notebooks-a-report-as-a-markdown-document-of-typed-cells.md): sealed notebooks, cells, and renderers.

@@ -313,9 +313,13 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// the room left for the next widget, so anything drawn underneath would be
 	// pushed past the fold and hold a scrollbar open — which narrows the pane,
 	// which resizes the plot.
-	renderAreaReadout(inst.pointerLine(inst.hover), "Hover a frame for its value and shares. Click it to fit it to the width and pin it, "+
-		"click it again to see the whole tree. Drag scrolls the depth. Over the plot the wheel zooms, "+
-		"elsewhere it scrolls the pane.")
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		renderAreaReadout(inst.pointerLine(inst.hover), "Hover a frame for its value and shares. Click it to fit it to the width and pin it, "+
+			"click it again to see the whole tree. Drag scrolls the depth. Over the plot the wheel zooms, "+
+			"elsewhere it scrolls the pane.")
+	}
 
 	// Fill the pane. The height used to be a fixed 0.31 of the width, measured
 	// off a tour capture of one leaf, because the pane's own height was
@@ -326,7 +330,9 @@ func (inst *IcicleDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, cl
 	// tall it is and a taller one buys what this form spends height on: more
 	// depth rows above the fold, since the axis holds them at RowPx and scrolls
 	// the rest.
-	c.Separator().Horizontal().Send()
+	if !inst.static {
+		c.Separator().Horizontal().Send()
+	}
 	if availW, availH, ok := c.CapturePaneSize(icicleIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}
@@ -644,16 +650,28 @@ const icicleFramePathRunes = 96
 // statusLine reports the tree's shape and everything the build or the layout
 // noticed but could not decide.
 func (inst *IcicleDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *IcicleDriver) statusCounts() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s frames", humanize.Comma(int64(inst.stats.nodes)))
 	if lay := inst.layout; lay != nil {
 		fmt.Fprintf(&b, " · %d deep · %s total", lay.Report.Rows, inst.valueText(lay.Report.Total))
-		if lay.Report.Pruned > 0 {
-			fmt.Fprintf(&b, " · %s frame(s) pruned (%s)", humanize.Comma(int64(lay.Report.Pruned)),
-				inst.valueText(lay.Report.PrunedValue))
-		}
 	}
 	fmt.Fprintf(&b, " · %s input", inst.stats.mode)
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *IcicleDriver) statusNotes() string {
+	var b strings.Builder
+	if lay := inst.layout; lay != nil && lay.Report.Pruned > 0 {
+		fmt.Fprintf(&b, " · %s frame(s) pruned (%s)", humanize.Comma(int64(lay.Report.Pruned)),
+			inst.valueText(lay.Report.PrunedValue))
+	}
 	if inst.stats.droppedPath > 0 {
 		fmt.Fprintf(&b, " · %s row(s) without a path", humanize.Comma(int64(inst.stats.droppedPath)))
 	}

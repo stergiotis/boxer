@@ -115,9 +115,9 @@ Where the others are ahead:
 - **Readers without the tool.** Quarto, Evidence and Framework emit HTML
   any browser opens, and forges render a Jupyter notebook's saved outputs.
   A sealed notebook's prose and figures read as markdown anywhere; its
-  charts are drawn by boxer. An export to one HTML file (ADR-0417,
-  proposed) writes them as pictures of what the window draws, with the
-  panels' controls in the picture and nothing a reader can move.
+  charts are drawn by boxer. An export to one HTML file (ADR-0417)
+  writes them as pictures of what the window draws, each linked to
+  its query, with nothing a reader can move.
 
 The difference the clauses rest on is in the last row: presentation cannot
 compute, so a result is either stored and named by its statement or not
@@ -126,7 +126,7 @@ run.
 
 ## Boundary
 
-- **The live reading is not what is handed over** (ADR-0380, proposed).
+- **The live reading is not what is handed over** (ADR-0380).
   The same text can be read with its records computed, read-only, when it
   is read — in the notebook window, in a notebooklet listed in the
   launcher, or in a pane another app embeds. That reading is not sealed,
@@ -157,8 +157,7 @@ run.
   the samples in
   [`mdnotebook/samples`](../../../public/semistructured/markdown/mdnotebook/samples).
 - Decisions: [ADR-0371](../../adr/0371-sealed-notebooks-a-report-as-a-markdown-document-of-typed-cells.md),
-  [ADR-0380](../../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md)
-  (proposed),
+  [ADR-0380](../../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
   [ADR-0290](../../adr/0290-keelson-named-arguments-and-a-trivial-sql-endpoint.md),
   [ADR-0341](../../adr/0341-lading-publish-a-write-only-capability-with-the-placement-check-at-the-door.md).
 - The tools compared: [Quarto, managing execution](https://quarto.org/docs/projects/code-execution),

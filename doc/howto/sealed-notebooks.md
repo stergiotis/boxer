@@ -219,9 +219,12 @@ the next section shows.
 ## 8. Hand it to a reader without the tool
 
 The notebook window's **Export as HTML…** writes the stored reading as one
-HTML file ([ADR-0417](../adr/0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md),
-proposed): prose, each drawn cell as a picture, tables as tables, with the
-images, recordings and fonts inside. The same page is written with nobody
+HTML file ([ADR-0417](../adr/0417-a-notebook-exported-as-one-html-file-prose-as-html-each-cell-as-the-svg-its-renderer-draws.md)): prose, each drawn cell as a picture, tables as tables, with the
+images, recordings and fonts inside. Each query stands folded where the
+notebook has it, with its row count and the time it was computed, and every
+figure, picture and table links to its own. To give a page to someone who
+should not see what tables there are, switch off **With the queries** in the
+Page view, or pass `--noQueries`. The same page is written with nobody
 watching by the host binary, which draws on the GPU-less client
 (`rust/imzero2/build_rust_headless_mesh.sh`):
 
@@ -265,7 +268,10 @@ inst.view.Set(notebookview.PrepareFrom(nb, notebookview.Source{Records: records,
 - **A cell's height** is its own when its statement says so:
   `WITH cell_opts AS (SELECT 160 AS height) SELECT …`. A `table` cell's
   `cell_opts` may also name columns to tint by value: `'wind,blind' AS heat`,
-  with `heat_min` and `heat_max` to fix the scale.
+  with `heat_min` and `heat_max` to fix the scale. `caption` is a line under
+  the result, of any cell.
+- **A renderer's controls** are left out unless `Options.Controls` asks for
+  them for that cell, which a host does while a person is changing it.
 - **Three renderers are made for this**: `kv`, the view's own, draws a row
   as labelled values and a `gloss/url` column as a link the host may claim;
   `marks` and `points` are package `widgets/notebookcells`, which the host

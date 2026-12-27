@@ -150,6 +150,12 @@ type TimelineDriver struct {
 // value into the widget's Opts.NowLine each frame so the flip survives
 // data swaps without recreating the widget.
 func NewTimelineDriver(ids *c.WidgetIdStack, client *Client, bandsSQLPtr *string, nowLinePtr *bool) (inst *TimelineDriver) {
+	return newTimelineDriver(ids, client, bandsSQLPtr, nowLinePtr, true)
+}
+
+// newTimelineDriver takes brush, which gives the timeline the strip a range is
+// dragged on. A notebook cell has none: a range selects nothing there.
+func newTimelineDriver(ids *c.WidgetIdStack, client *Client, bandsSQLPtr *string, nowLinePtr *bool, brush bool) (inst *TimelineDriver) {
 	inst = &TimelineDriver{
 		ids:         ids,
 		client:      client,
@@ -160,7 +166,7 @@ func NewTimelineDriver(ids *c.WidgetIdStack, client *Client, bandsSQLPtr *string
 	}
 	inst.tl = timeline.New(ids, "play-timeline", nil, timeline.Options{
 		BackgroundBands: inst.bandsProducer,
-		Brush:           true,
+		Brush:           brush,
 	})
 	return
 }

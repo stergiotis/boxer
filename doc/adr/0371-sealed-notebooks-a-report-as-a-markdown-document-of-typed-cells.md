@@ -1057,6 +1057,23 @@ again changes its text. `mdnotebook.Collect` still writes none, which is
 what keeps the committed samples the same however often they are generated;
 `CollectWith` takes the clock.
 
+### 2026-12-27 — A page shows the picture alone, with a caption (Q5, Q6, Q7)
+
+- **Q5, a panel's controls.** The panels had learnt to draw without their
+  controls for the exported page (ADR-0417). A view now asks for the same
+  wherever a cell is read: `Options.Controls` names the cells whose renderer
+  shows them, and the notebook window names the one that is open for change.
+  A renderer asks `notebookview.Bare`. What a picture leaves out of its
+  result is said either way. This replaces SD4's "as play does, toolbar
+  included": a reader of a report met a row of mark buttons over every
+  chart, and pressing one changed nothing the notebook keeps.
+- **Q6, settings a reader chose.** The chart took a settings channel with
+  `chart_opts`, so a cell says "bars" in its text. Closed.
+- **Q7, a cell's settings.** `cell_opts` takes `caption`, a line under the
+  result. A width stays open; nothing has asked for one.
+- **A table's times and headers.** A column of UTC times is written to the
+  coarsest step that loses nothing, and a gloss's media type is in the
+  header's hover, no longer under the header.
 
 ## References
 

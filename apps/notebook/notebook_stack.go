@@ -117,7 +117,7 @@ func newCellStack(ids *c.WidgetIdStack) (inst *cellStack) {
 	inst = &cellStack{ids: ids, ask: func(...string) {}, say: func(string) {}, answer: func(string, bool) {}}
 	inst.desk = newDesk(ids, notebookview.Options{
 		Statements: notebookview.StatementsShown, StatusHidden: true, ProblemsHidden: true, Plain: true,
-		Cell: inst.renderCell, LinkHover: inst.figureHover,
+		Cell: inst.renderCell, LinkHover: inst.figureHover, Controls: inst.isOpen,
 	})
 	inst.desk.changed = inst.cellsChanged
 	inst.text = mdblocks.New(ids, "text", mdblocks.Opts{HintText: "Write text…", Flush: true})
@@ -134,6 +134,12 @@ func (inst *cellStack) reset() {
 	inst.unfolded = nil
 	inst.hadFocus = false
 	inst.place = placeKeeper{}
+}
+
+// isOpen says the person has cell i open, and so may want its chart's
+// controls.
+func (inst *cellStack) isOpen(i int) bool {
+	return i < len(inst.keys) && inst.open != 0 && inst.keys[i] == inst.open
 }
 
 // openKey is the cell the person types into, 0 for none.

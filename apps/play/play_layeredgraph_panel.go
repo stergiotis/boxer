@@ -268,7 +268,11 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 	inst.edgeCount = len(b.model.Edges)
 	inst.capped = b.capped
 	inst.model, inst.declaredSel = b.model, b.declaredSel
-	c.Label(inst.statusLine()).Send()
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		c.Label(inst.statusLine()).Send()
+	}
 
 	if len(b.model.Nodes) == 0 {
 		for rt := range c.RichTextLabel("The `edges` CTE produced no drawable edges, and there are no `vertices` rows.") {
@@ -318,8 +322,10 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 	// with the hint underneath, taking that room would push it past the fold
 	// and hold a scrollbar open — which narrows the pane, which resizes the
 	// canvas.
-	for rt := range c.RichTextLabel("click a node to select it; " + graphMoveHint) {
-		rt.Small().Weak()
+	if !inst.static {
+		for rt := range c.RichTextLabel("click a node to select it; " + graphMoveHint) {
+			rt.Small().Weak()
+		}
 	}
 
 	// Fill the pane, both ways: a full-width separator, then a seq-keyed probe
@@ -335,7 +341,9 @@ func (inst *NetworkDriver) render(edgesRec arrow.RecordBatch, ec networkEdgesCla
 	// bottom of the leaf empty. The pane's height is now a FLOOR on the box,
 	// which is what captureUiAvailableRect makes readable and the ui-rect probe
 	// this replaced did not.
-	c.Separator().Horizontal().Send()
+	if !inst.static {
+		c.Separator().Horizontal().Send()
+	}
 	if availW, availH, ok := c.CapturePaneSize(networkIDSalt ^ inst.idSeed ^ 0x1); ok {
 		inst.paneW, inst.paneH = availW, availH
 	}
@@ -510,8 +518,20 @@ func (inst *NetworkDriver) renderControls() {
 }
 
 func (inst *NetworkDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *NetworkDriver) statusCounts() string {
 	var b strings.Builder
 	b.WriteString(graphCounts(inst.nodeCount, inst.edgeCount))
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *NetworkDriver) statusNotes() string {
+	var b strings.Builder
 	if inst.capped {
 		fmt.Fprintf(&b, " · capped at %d nodes / %d edges (add a LIMIT or filter)", networkMaxVertices, networkMaxEdges)
 	}

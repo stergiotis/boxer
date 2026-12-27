@@ -9,10 +9,12 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/chrows"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/science/audio/peaks"
 	"github.com/stergiotis/boxer/public/science/audio/wavfile"
@@ -71,6 +73,16 @@ type Options struct {
 	// fills the box, not the rest of the window. A cell names its own
 	// ceiling in a `cell_opts` member: see [CellOptsMember].
 	ResultMaxHeight float32
+	// Controls says whether cell i's renderer offers its controls (a mark
+	// to pick, a layout, what is drawn), for a host in which a person is
+	// changing that cell. Nil, and false, draw the picture alone, which is
+	// what a reader is shown.
+	Controls func(i int) bool
+	// Picked takes what a person picked with cell i's controls, for a host
+	// that writes it into the cell: value is a string or a bool, for the
+	// column name of the cell's settings member. Nil leaves a pick with the
+	// renderer, which holds it until the notebook is closed.
+	Picked func(i int, member string, name string, value any)
 	// Recordings plays the notebook's recordings: with one, a recording's
 	// cell has a transport under its waveform and a playhead on it. Nil
 	// leaves a recording drawn and not heard; a click on it is still
@@ -149,6 +161,8 @@ const (
 	// CellOptHeight is the setting that bounds the cell's drawn result, in
 	// points, in place of [Options.ResultMaxHeight].
 	CellOptHeight = "height"
+	// CellOptCaption is a line of text under the cell's result.
+	CellOptCaption = "caption"
 )
 
 // preparedCell is what a cell needs that takes reading or computing.
@@ -161,6 +175,8 @@ type preparedCell struct {
 	fields []field
 	// maxHeight is the cell's own ceiling, 0 for the view's.
 	maxHeight float32
+	// caption is the line the cell's settings put under its result.
+	caption string
 
 	overview *peaks.Overview
 	// duration is a recording's length.
@@ -469,6 +485,7 @@ func (inst *preparedCell) answer(cell *mdnotebook.Cell, records map[string]arrow
 		}
 	}
 	inst.maxHeight = cellHeight(inst.result)
+	inst.caption = cellCaption(inst.result)
 }
 
 // answered is the earlier answer to cell's statement, where it stands over
@@ -658,7 +675,7 @@ func (inst *View) Result(i int) {
 		switch {
 		case cv.refusal != nil:
 		case cell.Kind == mdnotebook.CellKindPresentation:
-			inst.renderAnswer(cell, cv)
+			inst.renderAnswer(i, cell, cv)
 		case cell.Kind == mdnotebook.CellKindRecord && cv.cols != nil:
 			inst.renderGrid(cv, inst.loaded.Records[cell.Name])
 		case cell.Kind == mdnotebook.CellKindMedia && cv.mediaErr == "":
@@ -1004,15 +1021,31 @@ func cellHeight(res *mdnotebook.Result) (height float32) {
 	return
 }
 
+// cellCaption reads the caption of a cell's settings member, "" for none.
+func cellCaption(res *mdnotebook.Result) (caption string) {
+	for _, m := range res.Members {
+		if m.Name != CellOptsMember || m.Record.NumRows() == 0 {
+			continue
+		}
+		for _, i := range m.Record.Schema().FieldIndices(CellOptCaption) {
+			if text, ok := chrows.String(m.Record.Column(i), 0); ok {
+				caption = strings.TrimSpace(text)
+			}
+		}
+	}
+	return
+}
+
 // columnsOf is a record's columns for the grid: a column that declares a
 // gloss is headed by its label and shows its values through the gloss, in
-// the tone the gloss gives them.
+// the tone the gloss gives them. What it was declared with is in the
+// header's hover, not under the header: a reader is shown the value, and
+// that names its unit. A time is written as [timeText] has it.
 func columnsOf(rec arrow.RecordBatch, cat *gloss.Catalog) (cols []recordtable.Column) {
 	for i, f := range rec.Schema().Fields() {
 		col := recordtable.Column{Arrow: i}
 		if d, declared := cat.ParseColumn(f.Name); declared {
 			col.Header = d.Label
-			col.Sub = []string{d.MediaType}
 			if d.Instance != nil {
 				arr := rec.Column(i)
 				if ok, _ := d.Instance.Accepts(gloss.KindOfArrow(arr.DataType())); ok {
@@ -1024,6 +1057,14 @@ func columnsOf(rec arrow.RecordBatch, cat *gloss.Catalog) (cols []recordtable.Co
 						return
 					}
 				}
+			}
+		} else if text, utc, isTime := timeText(rec.Column(i)); isTime {
+			col.Cell = func(row int64) (cell recordtable.Cell) {
+				cell.Text = text(row)
+				return
+			}
+			if utc {
+				col.Sub = []string{"UTC"}
 			}
 		}
 		cols = append(cols, col)

@@ -139,8 +139,10 @@ never changed, nor is a file the notebook was opened from.
   notebook window. A file the notebook names that cannot be read is left out,
   and the notebook then reports it missing wherever it is opened.
 - **Export as HTML…** shows the **Page** view, the notebook as a browser will
-  show it to someone who has no notebook window: prose, pictures and tables,
-  without the queries. **Save…** takes a picture of each chart, for which the
+  show it to someone who has no notebook window. A number leads to the query
+  it was read from, which stands folded with the time it was computed;
+  switch **With the queries** off for a page that does not say which tables
+  were read. **Save…** takes a picture of each chart, for which the
   window shows them one at a time, and asks where to write. Controls in a
   picture do nothing, a table is cut at 1000 rows and says so, and the page
   cannot be opened as a notebook again.

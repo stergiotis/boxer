@@ -62,6 +62,9 @@ type notebookDemoState struct {
 	// their clicks.
 	modeClicked bool
 	edited      bool
+	// controls shows every renderer's controls, as a host does for a cell a
+	// person is changing.
+	controls bool
 	// applied is the edit state the view was last given.
 	applied bool
 	last    string
@@ -76,7 +79,8 @@ func newNotebookDemoState(ids *c.WidgetIdStack) (st *notebookDemoState) {
 	}
 	st.src = src
 	st.statements = notebookview.StatementsHidden
-	st.view = notebookview.New(ids, "notebook-demo", notebookview.Options{Statements: st.statements})
+	st.view = notebookview.New(ids, "notebook-demo", notebookview.Options{Statements: st.statements,
+		Controls: func(int) bool { return st.controls }})
 	st.load()
 	return
 }
@@ -112,6 +116,7 @@ func demoNotebook(ids *c.WidgetIdStack, st *notebookDemoState) {
 			}
 		}
 		c.Checkbox(ids.PrepareStr("edited"), st.edited, "edit a record's statement").SendRespVal(&st.edited)
+		c.Checkbox(ids.PrepareStr("controls"), st.controls, "renderer controls").SendRespVal(&st.controls)
 		if c.Button(ids.PrepareStr("foldAll"), c.Atoms().Text("Fold all").Keep()).SendResp().HasPrimaryClicked() {
 			st.view.FoldAll(true)
 		}

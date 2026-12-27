@@ -367,10 +367,18 @@ func (inst *treemapDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, c
 	// reports the room left for the next widget, so anything drawn underneath
 	// would be pushed past the fold and hold a scrollbar open — which narrows
 	// the pane, which resizes the picture.
-	renderAreaReadout(inst.pointerLine(), "Hover a cell for its size and share. Click a container to look inside, "+
-		"a name in the path above the picture to go back, a leaf to pin it and once more to unpin it.")
+	//
+	// On a page the cell's own tooltip is the readout.
+	if inst.static {
+		renderPictureNote(inst.statusNotes())
+	} else {
+		renderAreaReadout(inst.pointerLine(), "Hover a cell for its size and share. Click a container to look inside, "+
+			"a name in the path above the picture to go back, a leaf to pin it and once more to unpin it.")
+	}
 	inst.renderLegend()
-	c.Separator().Horizontal().Send()
+	if !inst.static {
+		c.Separator().Horizontal().Send()
+	}
 
 	// Fill the pane. The height used to be a fixed 0.56 of the width — a
 	// squarer aspect than the Icicle's, since that form spends its height on
@@ -1256,6 +1264,11 @@ func treemapColorDataLabel(k hierColorKindE) string {
 // statusLine reports the tree's shape and everything the build noticed but
 // could not decide.
 func (inst *treemapDriver) statusLine() string {
+	return inst.statusCounts() + inst.statusNotes()
+}
+
+// statusCounts is the shape that is drawn.
+func (inst *treemapDriver) statusCounts() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s cells", humanize.Comma(int64(inst.stats.nodes)))
 	if inst.root != nil {
@@ -1272,9 +1285,6 @@ func (inst *treemapDriver) statusLine() string {
 		if inst.color.declared {
 			b.WriteString(" (declared scale)")
 		}
-		if inst.stats.colorScale.rejected {
-			b.WriteString(" · declared scale ignored: `color_min` and `color_max` must be finite with min < max")
-		}
 	case hierColorCategorical:
 		fmt.Fprintf(&b, " · %d categor%s", len(inst.color.catOrder), plural(len(inst.color.catOrder), "y", "ies"))
 		if inst.color.wrapped > 0 {
@@ -1282,14 +1292,24 @@ func (inst *treemapDriver) statusLine() string {
 				inst.color.wrapped, styletokens.QualitativeCycleLen)
 		}
 	}
-	if inst.events.TooSmall > 0 {
-		fmt.Fprintf(&b, " · %s too small to draw here", humanize.Comma(int64(inst.events.TooSmall)))
-	}
 	if inst.inherited > 0 {
 		fmt.Fprintf(&b, " · %s coloured from below", humanize.Comma(int64(inst.inherited)))
 	}
 	if inst.mixed > 0 {
 		fmt.Fprintf(&b, " · %s mixed", humanize.Comma(int64(inst.mixed)))
+	}
+	return b.String()
+}
+
+// statusNotes is the half of the status line a picture keeps: what it leaves
+// out of the result, or could not follow.
+func (inst *treemapDriver) statusNotes() string {
+	var b strings.Builder
+	if inst.color.kind == hierColorNumeric && inst.stats.colorScale.rejected {
+		b.WriteString(" · declared scale ignored: `color_min` and `color_max` must be finite with min < max")
+	}
+	if inst.events.TooSmall > 0 {
+		fmt.Fprintf(&b, " · %s too small to draw here", humanize.Comma(int64(inst.events.TooSmall)))
 	}
 	if inst.stats.colorConflicts > 0 {
 		fmt.Fprintf(&b, " · %s cell(s) given two colours, first kept",
