@@ -40,6 +40,7 @@ func TestGatePeerTLS(t *testing.T) {
 		"client cert optional": {Certificates: []tls.Certificate{cert}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool},
 		"no CAs":               {Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert},
 		"no server cert":       {ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool},
+		"tls below 1.2":        {Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool, MinVersion: tls.VersionTLS11},
 	} {
 		require.Error(t, Gate{Name: "mtls", PeerTLS: c}.Check("0.0.0.0:443"), name)
 	}
