@@ -30,10 +30,10 @@ ones committed with the notebook, with a word where one is missing or a query
 was edited since. A notebook with stored results shows them while the first
 run is under way and when no server answers.
 
-What is on screen is replaced only when every query answered. A run that
-fails or is cancelled leaves the earlier results in place, and the row under
-the bar names the query and its error until a run answers; a click on it shows
-the error whole. **Run again** repeats a run; nothing runs on a timer. **Show
+Each result is replaced when its query answers. A query that fails keeps the
+result it had, dimmed, and the row under the bar names it and its error until
+a run answers; a click on it shows the error whole. So does a query a
+cancelled run did not get to. **Run again** repeats a run; nothing runs on a timer. **Show
 stored results** goes back to the committed ones.
 
 **Show queries** draws each query, and each chart's statement, where it
@@ -41,8 +41,8 @@ stands. It is off at first: the page is for reading.
 
 Only a notebook whose queries read is committed as a notebooklet: one whose
 queries reach outside the server or change it is kept out by a test. One
-result is bounded at 1,048,576 rows and 256 MiB; a query over either fails the
-run and is not cut short. The queries are separate requests, each over the
+result is bounded at 1,048,576 rows and 256 MiB; a query over either fails
+and is not cut short. The queries are separate requests, each over the
 tables as it finds them, so two charts over a table that is being written to
 can disagree.
 

@@ -82,7 +82,7 @@ the server, results stored whole, and charts that need boxer to draw.
 | unlike | a kernel session: an output depends on the order cells were run | ADR-0371 Context (the Wolfram notebook as the model followed, with outputs beside inputs), Alternatives (a kernel with session state) |
 | notebook | what shows only selects from what is stored; a filter or an order is a record | ADR-0371 §SD6, §SD7, §SD9 |
 | trade | SQL as the only language | ADR-0371 Decision (SQL is the expression language) |
-| trade | no parameters, no reader's filter, no cell reacting to another | ADR-0371 §SD9, Consequences, Open question Q3 |
+| trade | nothing for the reader to set or filter by; a value the queries share is a query of the text, set by whoever writes it | ADR-0371 §SD9, Consequences; ADR-0442 |
 | trade | a collection step against the server; a notebook in the store is collected as a new snapshot under a tier the person states | ADR-0371 §SD8, §SD10; [ADR-0341 §SD3](../../adr/0341-lading-publish-a-write-only-capability-with-the-placement-check-at-the-door.md) |
 | trade | results stored whole; a filtered view is one more stored result | ADR-0371 Consequences |
 | trade | boxer draws the pictures; elsewhere the prose and its figures read as markdown, and the charts are SQL | ADR-0371 §SD3, §SD4, §SD8 |
@@ -132,11 +132,11 @@ run.
   launcher, or in a pane another app embeds. That reading is not sealed,
   has no pin and is not stored, and it is how a reader sees data that has
   changed since collection.
-- **Without a query is not without the server.** The notebook window
-  opens a notebook from a lading snapshot, which is in ClickHouse. A
-  notebook that is a file and its folder is checked and printed by the
-  command line with no connection, and a notebooklet's book is compiled
-  into the binary.
+- **Where a server is still needed.** A notebook in the lading store is
+  read from ClickHouse, though no statement of its own runs. One exported as
+  a file opens in the notebook window with no server; the command line checks
+  and prints one that is a file and its folder without a connection; and a
+  notebooklet's book is compiled into the binary.
 - **The store is a sibling's.** Where a notebook is kept, for how long,
   and who reads it there are [lading](./lading.md)'s: a notebook in the
   store lasts as long as its snapshot is kept.

@@ -391,8 +391,8 @@ func StatementsKey(nb *Notebook) (key string) {
 // the blobs, then the text.
 //
 // Each result is stored as an Arrow stream of one batch, whatever the
-// server streamed it in. A frontmatter entry with no cell — a relation
-// stored by other means — is kept as it is.
+// server streamed it in. A frontmatter entry without an `of`, a relation
+// stored by other means, is kept as it is; one whose cell is gone goes.
 //
 // rewrite, when not nil, is applied to each record's statement before it
 // is sent, and a record whose sent statement is not the written one keeps

@@ -47,7 +47,7 @@ with the question begun for you; the others open what exists.
 - **Escape closes the cell** and keeps what you typed. Up and Down then move
   the selection.
 - **Add below**, beside a selected cell, puts a new one after it: text, a
-  query, a chart or a table. **Add a cell** at the end does the same there.
+  query, a table, a chart or another view. **Add a cell** at the end does the same there.
   An added cell left empty is dropped.
 - **Ctrl+Z** takes back your own last change, never an agent's. Inside an
   open cell it undoes typing.
@@ -74,7 +74,8 @@ page **Writing a notebook**.
 values, such as `SELECT 'emea' AS region, toDate('2026-11-01') AS since`. It is
 shown as a field for each. Change one and leave the field, and the query runs
 with the ones that read it, written as `WHERE region = (SELECT region FROM
-settings)`. Its name unfolds the statement, where a value is added or removed.
+settings)`. **Run** takes a value you are still typing. Its name unfolds the
+statement, where a value is added or removed.
 
 The **Source** view holds the whole text as markdown. What you change there
 becomes the notebook's with **Apply**, and **Discard** drops it. The
@@ -92,15 +93,16 @@ this**, beside a query, computes that one. **Ctrl+Enter** does so from inside
 it.
 
 - A query is computed together with the queries it reads and those that read
-  one of these, so two results that belong together are of the same run.
-- Each result appears when it is there. One query that fails leaves the
-  others' new results standing; the failure is said beside it, in the
-  server's words.
+  one of these, so results that belong together are of the same run.
+- Each result appears when it is there. A query that fails keeps the result it
+  had, and what reads it does too; the failure is said beside it, in the
+  server's words. The others show their new results.
 - A result that is no longer of its query stays on screen, dimmed, until the
   query runs again. The query says why: not run, edited, or reading one that
   was edited.
-- Queries that read outside the server (`url(…)`, `file(…)`, `remote(…)`) or
-  change it are refused, and the row says what forced it.
+- A query that does not parse, reads outside the server (`url(…)`, `file(…)`,
+  `remote(…)`) or changes it **cannot run**. It says why beside it, and the
+  others run without it.
 - One result is bounded at 1,048,576 rows and 256 MiB. A query over either
   fails; it is not cut short.
 

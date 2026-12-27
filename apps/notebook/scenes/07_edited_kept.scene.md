@@ -28,8 +28,8 @@ edited** brings it back with the change in it.
 
 ```jsonl trace
 {"do":"wait","value":"stored","role":"label","settleMs":600}
-{"do":"click","valueContains":"The first record stands in for a table","role":"label","pointer":true,"settleMs":500}
-{"do":"click","valueContains":"The first record stands in for a table","role":"label","pointer":true,"settleMs":500}
+{"do":"click","valueContains":"The first query stands in for a table","role":"label","pointer":true,"settleMs":500}
+{"do":"click","valueContains":"The first query stands in for a table","role":"label","pointer":true,"settleMs":500}
 {"do":"key","text":"End","modifiers":18,"settleMs":200}
 {"do":"type","role":"multiline_text_input","text":" Mine.","settleMs":300}
 {"do":"key","text":"Escape","settleMs":500}

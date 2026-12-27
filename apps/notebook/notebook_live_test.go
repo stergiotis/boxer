@@ -297,7 +297,7 @@ func TestAnEditedTextKeepsTheResultsOfItsQueries(t *testing.T) {
 	require.NoError(t, command(t, h, opRunLive, RunArgs{}))
 	ran(t, inst)
 
-	changed(t, inst, strings.Replace(string(text), "# A notebook in two records", "# A notebook, edited", 1))
+	changed(t, inst, strings.Replace(string(text), "# A notebook of two queries", "# A notebook, edited", 1))
 	read(t, inst)
 	st, err := query[Reading](t, h, opGetReading)
 	require.NoError(t, err)

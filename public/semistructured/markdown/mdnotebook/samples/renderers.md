@@ -18,9 +18,9 @@ records:
 
 # One cell per renderer
 
-Each section draws one renderer from the smallest record that satisfies it.
-A renderer reads columns by name, so the cell's aliases are how a record is
-fitted to it. Every record makes its own rows.
+Each section draws one renderer from the smallest result that satisfies it.
+A renderer reads columns by name, so the cell's aliases are how a result is
+fitted to it. Every query makes its own rows.
 
 ## Readings over time
 
@@ -35,7 +35,7 @@ FROM numbers(48)
 
 ### table
 
-Any record; the columns as the cell names them.
+Any result; the columns as the cell names them.
 
 ```sql table
 SELECT t AS hour, region, p99 AS "p99@gloss/duration;unit=ms" FROM readings LIMIT 4

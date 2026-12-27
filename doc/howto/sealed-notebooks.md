@@ -23,12 +23,12 @@ an order or an aggregate belongs in a record.
 ## Start from a sample
 
 [`mdnotebook/samples`](../../public/semistructured/markdown/mdnotebook/samples)
-holds three notebooks with their blobs: `minimal.md`, a notebook in two
-records; `report.md`, a report that leads with its figures and ends with how
-they were collected; and `renderers.md`, one cell per renderer over the
-smallest record that satisfies it. Every record there makes its own rows, so
-a copy collects against any ClickHouse, and the widget gallery's **notebook
-samples** demo draws all three.
+holds notebooks with their blobs: `minimal.md`, of two records; `report.md`, a
+report that leads with its figures and ends with how they were computed;
+`renderers.md`, one cell per renderer over the smallest record that satisfies
+it; and `decisions.md`, over a table of facts. The records of the first three
+make their own rows, so a copy collects against any ClickHouse. The widget
+gallery's **notebook samples** demo draws them.
 
 ## 1. Write the text
 
@@ -150,9 +150,8 @@ notebook window instead, which publishes a new snapshot; its help says
 how. Collecting again after an edit replaces what changed, and once the
 notebook is written removes every blob in `report.blobs/` that the
 frontmatter no longer lists; other files there, such as recordings, are
-left. A record taken out of the text keeps its frontmatter entry, because
-collection cannot tell it from a relation stored by other means: delete
-the entry by hand, and the next collection removes its blob.
+left. The entry of a record taken out of the text goes too, and its blob
+with it. An entry without `of`, a relation stored by other means, stays.
 
 ## 5. Check
 
@@ -189,13 +188,13 @@ with their times ([ADR-0433](../adr/0433-one-notebook-window.md) §SD5). Each
 query says how many rows it has and when they were computed; a result whose
 query has changed since is dimmed.
 
-- Only a notebook whose records classify *read* runs live. One whose
-  records reach outside the server or change it is refused with what
-  forced it, and is collected instead.
+- A record runs when it only reads. One that reaches outside the server,
+  changes it or does not parse is not sent, and says so; what reads it is
+  not computed, and the others run.
 - A record's result is bounded (`notebook.LiveMaxRows`, `LiveMaxBytes`).
-  A record over the bound fails the run; it is not cut short.
+  A record over the bound fails; it is not cut short.
 - A record that fails keeps the result that was on screen and says why; the
-  other groups of the run show their new results.
+  others show their new results.
 - The records are separate requests, so two cells over a table that is
   being written to can disagree.
 
@@ -283,8 +282,9 @@ The gallery's "notebook written by a programme" demo is this, end to end.
 ## A notebook written in the window
 
 The notebook window writes as well as reads
-([ADR-0433](../adr/0433-one-notebook-window.md)). A person edits a cell where
-it stands. An agent in the chat changes cells through the window's operations,
+([ADR-0433](../adr/0433-one-notebook-window.md)). The window calls a record a
+query, and collection storing the results. A person edits a cell where it
+stands. An agent in the chat changes cells through the window's operations,
 and each of its changes is marked on the cell until the person keeps or reverts
 it. Its help has a page for each: the overview, and *Writing a notebook*, the
 same rules as steps 1 and 2 above, which is what an agent is taught.
@@ -293,8 +293,8 @@ same rules as steps 1 and 2 above, which is what an agent is taught.
   publishes the results on screen as a new snapshot, without running anything
   again. It waits while a query has no current result. The frontmatter then
   keeps, beside each blob, `at`: the time that result was computed.
-- **The menu also exports** the notebook with its results as one file or one
-  HTML page, or its text alone.
+- **The menu also exports** the notebook with its results, as one file that
+  any notebook window opens or as one HTML page.
 - **What a closed window keeps** is the text and changes of every edited
   notebook it had, not the results. **Open edited** in the next window lists
   them.
