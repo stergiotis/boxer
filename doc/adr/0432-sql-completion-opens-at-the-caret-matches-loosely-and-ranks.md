@@ -329,6 +329,17 @@ without an interactive desktop session.
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
+## Updates
+
+### 2026-12-27 — The parts are one, and a second window holds it
+
+The engine, its probes of the server, the list and the findings are one part,
+`play.SqlAssist`, which another window's editor can hold: it is given the tables
+that window has beside the server's. The notebook's open query uses it
+([ADR-0433](./0433-one-notebook-window.md)). It stays in play's package because
+the vocabulary and the catalog it reads are there. What is offered, how it is
+ranked and which keys the list takes are unchanged.
+
 ## References
 
 - [ADR-0190](./0190-sqleditor-exact-completion-context.md): the caret model,

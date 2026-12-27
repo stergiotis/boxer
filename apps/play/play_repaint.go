@@ -114,16 +114,9 @@ func (inst *PlayApp) anyLaneLoading() bool {
 	if inst.tsCollisions != nil {
 		lanes = append(lanes, inst.tsCollisions.lane)
 	}
-	if inst.vocab != nil {
-		lanes = append(lanes, inst.vocab.lane)
-	}
-	if cat := inst.completion.catalog; cat != nil {
-		// A completion probe in flight: the frame after it lands is the one
-		// that banks the answer and opens the list waiting for it.
-		for _, l := range cat.lanes {
-			lanes = append(lanes, l)
-		}
-	}
+	// A completion probe in flight: the frame after it lands is the one that
+	// banks the answer and opens the list waiting for it.
+	lanes = append(lanes, inst.sqlAssist().probeLanes()...)
 	if inst.diag != nil {
 		lanes = append(lanes, inst.diag.lane, inst.diag.analyzeLane)
 	}
