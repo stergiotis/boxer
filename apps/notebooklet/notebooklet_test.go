@@ -52,7 +52,7 @@ func TestMintedManifestsHoldToThePanesCaps(t *testing.T) {
 	reg := app.NewRegistry()
 	report := bookOf(t, "samples", samples.FS()).Mint(reg, zerolog.Nop())
 	require.Empty(t, report.Errs)
-	require.Equal(t, 3, report.Total(), "the three samples")
+	require.Equal(t, len(samples.Names()), report.Total(), "every sample")
 	allowed := map[string]bool{windowopen.OpenSubject: true}
 	for _, cp := range notebook.EmbedCaps() {
 		allowed[cp.Pattern] = true

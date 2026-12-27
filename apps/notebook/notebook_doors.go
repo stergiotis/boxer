@@ -92,6 +92,7 @@ type fileOpened struct {
 var sampleTips = map[string]string{
 	"minimal":   "Two queries, their results and a sentence with a figure from them.",
 	"report":    "A report that leads with its figures.",
+	"decisions": "What boxer's own decision records say about its history, read from the facts table.",
 	"renderers": "Every way a result can be drawn.",
 }
 

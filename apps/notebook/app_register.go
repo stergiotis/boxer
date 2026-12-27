@@ -110,7 +110,7 @@ var manifest = app.Manifest{
 // variable): what a scene drives, with no store behind it.
 var SampleSeed = env.NewString(env.Spec{
 	Name:        "BOXER_NOTEBOOK_SAMPLE",
-	Description: "the sample notebook a new notebook window opens: minimal, report or renderers; for scenes and demos",
+	Description: "the sample notebook a new notebook window opens: minimal, report, decisions or renderers; for scenes and demos",
 	Category:    env.CategoryE("boxer-notebook"),
 })
 

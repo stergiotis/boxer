@@ -129,7 +129,7 @@ Every Sensitive variable `NAME` has a companion `NAME_FILE`, listed as a path: i
 
 | Name | Type | Default | CLI flag | Sensitive | Description |
 |------|------|---------|----------|-----------|-------------|
-| `BOXER_NOTEBOOK_SAMPLE` | string | — | — |  | the sample notebook a new notebook window opens: minimal, report or renderers; for scenes and demos |
+| `BOXER_NOTEBOOK_SAMPLE` | string | — | — |  | the sample notebook a new notebook window opens: minimal, report, decisions or renderers; for scenes and demos |
 | `BOXER_NOTEBOOK_SNAPSHOT` | string | — | — |  | the notebook a new notebook window opens from the lading store, as <mount id, hex>@<snapshot, unix nanoseconds>:<path in the snapshot> |
 | `BOXER_NOTEBOOK_TAB_FILE` | string | — | — |  | a browser tab reads this file from its bundle and mounts the notebook window on it: a file Export… wrote (.lading.arrow), which holds the notebook with its stored results, or a notebook's text alone; a path relative to the page, such as notebooks/x.lading.arrow, or absolute on its origin |
 

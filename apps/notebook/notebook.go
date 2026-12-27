@@ -444,7 +444,7 @@ func sampleFile(name string) (file string, found bool) {
 func (inst *App) openSample(name string) (err error) {
 	file, found := sampleFile(name)
 	if !found {
-		return eb.Build().Str("sample", name).Errorf("no sample of that name: the samples are minimal, report and renderers")
+		return eb.Build().Str("sample", name).Errorf("no sample of that name: the samples are minimal, report, decisions and renderers")
 	}
 	text, err := fs.ReadFile(samples.FS(), file)
 	if err != nil {

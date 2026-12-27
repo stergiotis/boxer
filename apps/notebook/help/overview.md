@@ -164,7 +164,8 @@ greyed and says why.
 - **Open edited** lists edited notebooks that another one took the place of,
   as they were left, without the results of their runs. They are gone when
   the window closes: store or export the ones to keep.
-- **Open sample** has `minimal`, `report` and `renderers`.
+- **Open sample** has `minimal`, `report`, `renderers` and `decisions`, a
+  report over boxer's own decision records.
 
 A window that is closed remembers its notebook and your edits, and the next
 one opens on it. It does not remember the results of your runs: store or
