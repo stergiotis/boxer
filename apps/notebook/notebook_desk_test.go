@@ -254,3 +254,14 @@ func TestDeskDetectsRecordReorder(t *testing.T) {
 	require.True(t, changed)
 	assert.Equal(t, "reads an edited query", d.states()["derived"], "reordering derived above base must invalidate derived")
 }
+
+// A query that is gone by the time its run starts is said to be.
+func TestARunOfAQueryThatWasTakenOutSaysSo(t *testing.T) {
+	inst, server := windowAsking(t, deskText)
+	d := inst.cells.desk
+	require.NoError(t, d.ask("alone"))
+	edited(t, d, "```sql\nSELECT 2 AS b FROM src\n```\n\n^alone\n\n", "")
+	ran(t, inst)
+	assert.Empty(t, server.asked)
+	assert.Equal(t, "the query was taken out of the notebook", d.runErr)
+}

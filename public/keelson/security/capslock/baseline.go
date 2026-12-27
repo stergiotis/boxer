@@ -81,7 +81,7 @@ var baselineReasons = map[string]string{
 		"helpers over embedded/in-memory fs.FS values; VTA links fs.FS interface " +
 		"dispatch to os.dirFS.Open across the analysed program.",
 	"github.com/stergiotis/boxer/apps/notebook :: CAPABILITY_NETWORK": "" +
-		"notebook (notebook_live.go, notebook_collect.go) reads io.ReadCloser streams " +
+		"notebook (notebook_send.go, notebook_collect.go) reads io.ReadCloser streams " +
 		"returned by the query engine; VTA links io.Reader/io.Closer dispatch to " +
 		"net/http response bodies in the analysed program.",
 	"github.com/stergiotis/boxer/apps/play :: CAPABILITY_FILES": "" +

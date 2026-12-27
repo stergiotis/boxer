@@ -7,7 +7,6 @@ apps/chat/chat_pixels.go: inst.disclose(context.WithoutCancel(ctx), o, d)
 apps/chat/chat_pixels.go: inst.disclose(ctx, o, d)
 apps/chat/chat_pixels.go: inst.disclose(ctx, o, d)
 apps/mdedit/mdedit_images.go: s.job.Demand(s.jobKey, func(ctx context.Context) (map[string]decodedImage, error) {
-apps/notebook/notebook_live.go: defer body.Close()
 apps/play/play_detail_timeline_test.go: b.Append(arrow.Timestamp(v))
 apps/play/play_map_live_test.go: defer f.Close()
 apps/play/play_notebook_buffer_test.go: defer src.Close()

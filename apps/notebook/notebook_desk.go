@@ -575,6 +575,9 @@ func (inst *desk) pollRun() (busy bool) {
 		} else {
 			// The text the run was asked over is parsed only now.
 			why := inst.whyNotRun(asked.names)
+			if why == "" {
+				why = "the query was taken out of the notebook"
+			}
 			inst.runDone, inst.runErr = inst.runSeq, why
 			inst.sayRun(problems.Problem{Code: codeRunRefused, Message: "Nothing was run: " + why + "."})
 		}

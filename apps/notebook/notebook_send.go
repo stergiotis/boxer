@@ -61,7 +61,8 @@ func serverSend(cfg chclient.Config, identity string, runId string, instanceKey 
 		if err != nil {
 			return nil, err
 		}
-		defer body.Close()
+		// Read to its end or given up: a failed close loses nothing.
+		defer func() { _ = body.Close() }()
 		return io.ReadAll(io.LimitReader(body, maxBytes+1))
 	}
 	return run, stageRewrite(client, settings)

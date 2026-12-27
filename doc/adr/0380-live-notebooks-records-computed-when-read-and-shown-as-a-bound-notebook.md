@@ -47,7 +47,7 @@ Each record result has row and byte limits (`LiveMaxRows`, `LiveMaxBytes`). A re
 
 ### SD4 — Whole-run replacement in Pane, and group runs in the notebook window ✓
 
-In `Pane` ([`apps/notebook/notebook_live.go`](../../apps/notebook/notebook_live.go)), a live run executes as a cancellable background task reporting progress per record. The pane replaces the displayed reading only when every record succeeds; a failed or cancelled run leaves the previous reading on screen.
+In `Pane` ([`apps/notebook/notebook_pane.go`](../../apps/notebook/notebook_pane.go)), a live run executes as a cancellable background task reporting progress per record. The pane replaces the displayed reading only when every record succeeds; a failed or cancelled run leaves the previous reading on screen.
 
 When a run fails, every record is diagnosed individually. Because each record inlines earlier records, one syntax error can cause later records to fail with the same error. Records depending on a failed record are reported as skipped due to that dependency; independent records are retried without the failed CTEs so each error reflects the record's own SQL. The pane displays full failure details and publishes a single grouped problem entry to the host's problem board.
 
@@ -59,7 +59,7 @@ The pane header identifies which reading is visible: stored (with its seal verif
 
 ### SD5 — One pane, two constructors, drawn by notebooklets and embedders ✓
 
-The live reading widget is `Pane` ([`apps/notebook/notebook_live.go`](../../apps/notebook/notebook_live.go)), exposed to hosts through `EmbeddedPane` ([`apps/notebook/notebook_embed.go`](../../apps/notebook/notebook_embed.go)). It bundles stage-one computation, the bound notebook view, and SD4's status header, analogous to `sqlapplet.NewEmbedded` and `chat.NewEmbedded`.
+The live reading widget is `Pane` ([`apps/notebook/notebook_pane.go`](../../apps/notebook/notebook_pane.go)), exposed to hosts through `EmbeddedPane` ([`apps/notebook/notebook_embed.go`](../../apps/notebook/notebook_embed.go)). It bundles stage-one computation, the bound notebook view, and SD4's status header, analogous to `sqlapplet.NewEmbedded` and `chat.NewEmbedded`.
 
 Two constructors build an `EmbeddedPane`:
 

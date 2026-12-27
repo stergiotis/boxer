@@ -16,7 +16,7 @@
 // it.
 //
 // Pane is the read-only notebook another app embeds by NewEmbedded
-// (notebook_embed.go, notebook_live.go): the document over its stored results
+// (notebook_embed.go, notebook_pane.go): the document over its stored results
 // or over one run of all its records (ADR-0380). It does not edit.
 //
 // The text can also be edited elsewhere and come back: in the editor app the

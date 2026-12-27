@@ -3,6 +3,7 @@ package mdnotebook
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"sort"
@@ -312,8 +313,8 @@ func BufferSent(ctx context.Context, nb *Notebook, rewrite RewriteFunc) (sql str
 
 // Why a record's name is none a statement can read.
 var (
-	errNoSQLName = eh.Errorf("its id does not make a SQL name: letters, digits and - or _, and no digit first")
-	errNameTaken = eh.Errorf("another one before it has this name")
+	errNoSQLName = errors.New("its id does not make a SQL name: letters, digits and - or _, and no digit first")
+	errNameTaken = errors.New("another one before it has this name")
 )
 
 func recordStatements(nb *Notebook) (sts []recordStatement, err error) {
