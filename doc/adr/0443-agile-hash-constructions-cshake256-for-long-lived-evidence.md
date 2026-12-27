@@ -18,16 +18,21 @@ deduplication.
 
 Several pressures prompt revisiting that choice:
 
-- **Narrower round margins under automated cryptanalysis.** BLAKE3 achieves its
+- **A narrower round margin by design.** BLAKE3 achieves its
   speed in part by reducing the ChaCha-derived compression function from
-  BLAKE2s's 10 rounds to 7 rounds. Recent automated collision search has
-  advanced rapidly on ARX/ADD-based hash functions — including practical 37-
-  and 38-step standard-IV collisions and a theoretical 39-step collision on
-  80-step SHA-512 (Yuan & Yu, IACR ePrint 2026/3595, December 2026), alongside
-  38-step practical and 39-step theoretical collision attacks on 64-step
-  SHA-256. While full-round BLAKE3 is not broken, long-lived audit records and
-  commitments are expected to hold for years and should not sit on an
-  aggressively round-reduced construction when a conservative standard-library
+  BLAKE2s's 10 rounds to 7 rounds. The published result that reaches all 7
+  rounds is a boomerang attack on the keyed permutation at about $2^{180}$
+  (IACR ePrint 2023/299): neither a collision attack nor a practical one, and
+  no collision attack on full BLAKE3 is known to us. Automated collision search
+  has meanwhile advanced on SHA-2: practical 37- and 38-step collisions and a
+  theoretical 39-step one on 80-step SHA-512 (Yuan & Yu, IACR ePrint
+  2026/3595, December 2026), and theoretical ones on 38 steps (about
+  $2^{104}$, IACR ePrint 2026/1120) and 39 steps (about $2^{109}$,
+  arXiv:2611.38903) of 64-step SHA-256. Those results do not transfer to
+  BLAKE3, a different design; they show how fast margins can shrink. The move
+  is a precaution, not a response to a weakness: long-lived audit records and
+  commitments are expected to hold for years and should not sit on a
+  small round margin when a conservative standard-library
   alternative is available.
 - **Hardcoded primitive and shared domain in `evidence.Scheme`.**
   [ADR-0201](./0201-leeway-canonical-record-form.md) §SD7 parameterised
@@ -107,8 +112,9 @@ each tier fit its threat model.
 We adopt a two-tier cryptographic hash standard, add a `cSHAKE256` digester to
 `canonform`, make `evidence.Scheme` algorithm-agile with per-operation domain
 separation and seal-lineage verification, migrate `boxer`'s long-lived evidence
-and MAC boundaries off BLAKE3 while retaining retired BLAKE3 verification, and
-close the four companion hardening gaps.
+and MAC boundaries off BLAKE3 in one step, and close the four companion
+hardening gaps. No journal, trail or seal written under BLAKE3 has to be kept,
+so no BLAKE3 verifier stays behind; the lineage is there for the next move.
 
 ### SD1 — Two-tier hash policy and codelint `CS009`
 
@@ -148,8 +154,8 @@ non-adversarial deduplication).
   the absorbing state.
 
 `Blake3Digester` (`"keyed-blake3-256/v1"`) and the default `Options.Digester`
-of `canonform.NewEncoder` stay unchanged so existing canonical-form goldens and
-retired evidence verifiers do not shift silently.
+of `canonform.NewEncoder` stay unchanged so existing canonical-form goldens do
+not shift silently.
 
 ### SD3 — Agile `evidence.Scheme` with per-operation `cSHAKE256` separation
 
@@ -167,9 +173,8 @@ scheme naming:
   - `Commit(opening, item)`: `S = "github.com/stergiotis/boxer evidence commit/cshake256/v1 " + name` over `uint64be(len(opening)) || opening || item`.
 - `NewScheme(name)` delegates to `NewCShake256Scheme(name)` so new stores default
   to the conservative construction.
-- `NewBlake3Scheme(name)` preserves the exact `"keyed-blake3-256/v1/" + name`
-  constructions (including `CommitConstructionBlake3 = "commit/blake3-keyed/v2"`)
-  exclusively for `evidence.Retired` entries verifying historical rows.
+- There is no BLAKE3 scheme: a `Scheme` has one construction, and its name says
+  which.
 - `CommitConstruction` names `"commit/cshake256/v1"`; `Scheme.Opens` checks the
   computed commitment against the stored commitment using
   `subtle.ConstantTimeCompare`.
@@ -202,22 +207,22 @@ scheme naming:
 
 - **`agentrun` (`agentrunstore`):** `ChainScheme` moves from
   `agentrun-chain/v4` (BLAKE3) to `agentrun-chain/v5` (`cSHAKE256`,
-  `"cshake256/v1/agentrun-chain/v5"`). `ChainSchemeV4`
-  (`evidence.NewBlake3Scheme("agentrun-chain/v4")`) is retained in
-  `ChainLineage` as `evidence.Retired`. `agentrun.VerifyRun` / `checkRunSeed`
-  accepts a run seed matching any scheme in `ChainLineage`, and
-  `Entry.BodiesMatch` resolves the commitment scheme from `Entry.KeyId` via
-  `ChainLineage`. Because `agentrun.ContentDigest` delegates to `ChainScheme`,
-  request/tool/endorsement digests move to `cSHAKE256` with the cut.
+  `"cshake256/v1/agentrun-chain/v5"`), the only scheme in `ChainLineage`. The
+  code that reads rows goes through the lineage all the same: `checkRunSeed`
+  accepts a seed under any of its schemes, and `Entry.BodiesMatch` and the
+  repair of a run row that lags its entries use the scheme `Entry.KeyId`
+  records. `agentrun.ContentDigest` and `ArgumentsDigest` delegate to
+  `ChainScheme`, so request, tool, export and endorsement digests move with the
+  cut, and with every later one, since the scheme's name is part of the
+  customization string. They are stored without a scheme and compared under the
+  current one: a later cut with journals to keep has to compare them across the
+  lineage.
 - **`agentrun/projection`:** `projection/batch.go` switches its internal
   `digester` from `canonform.NewBlake3Digester()` to
   `canonform.NewCShake256Digester()` for `Message.Digest` and `Batch.Digest`
   (law L4).
 - **`trail`:** `TrailSealScheme` moves from `trail-seal/v1` (BLAKE3) to
   `trail-seal/v2` (`cSHAKE256`, `"cshake256/v1/trail-seal/v2"`).
-  `TrailSealSchemeV1` (`evidence.NewBlake3Scheme("trail-seal/v1")`) is
-  registered in `TrailSealLineage` via `evidence.RegisterLineage`, so
-  historical `trail-seal/v1` runs and their anchored heads continue to verify.
   `trail.ContentDigest` (128-bit BLAKE3 correlation fingerprint over message
   text) stays on BLAKE3 under Tier 2 so correlation across historical
   `boxer.facts` rows is preserved.
@@ -237,6 +242,11 @@ scheme naming:
   pseudonymous reference cannot be confirmed by guessing `(username, hostname)`.
   When unset, the documentation states explicitly that the unkeyed hash is
   correlation-only and confirmable by dictionary lookup.
+  A person's reference changes with this move, and again when a deployment
+  sets, changes or removes the key: their marks before and after carry two
+  references, and the viewer shows them as two reviewers. Marks are not
+  rewritten. A deployment that wants the key sets it with the upgrade, so the
+  reference changes once.
 
 ### SD7 — Companion transport and AEAD guards
 
@@ -250,16 +260,29 @@ scheme naming:
   chunk-counter cap at $2^{32}$ chunks per key in `sealChunk`, bounding
   AES-256-GCM invocations within NIST SP 800-38D limits.
 
+### SD8 — Patch identity stays on BLAKE3
+
+`pushoutgraph/patch`'s `PatchHash` (keyed BLAKE3-256,
+[ADR-0209](./0209-pushout-cbor-identity-and-wire.md)) is adversarial content
+addressing, not Tier 2 use: a receiver detects a tampered patch by it. It is
+the exception to SD1. It rests on the collision resistance of full BLAKE3 at
+256-bit output, which no known attack touches, and a move would buy margin
+only. A patch names its dependencies by hash and its nodes by patch hash, so a
+move changes every patch identity and every stored reference at once. That costs
+little while there is no data to keep and is a flag day afterwards. A collision
+or second-preimage attack on full BLAKE3, or the next change of the identity
+form, reopens this.
+
 ## Surfaces — Tier 1
 
 | Surface | Change | Moves with it |
 | --- | --- | --- |
 | `CODINGSTANDARDS.md` § Packages to Use & codelint `CS009` | reshaped (two-tier hash policy) | `public/gov/codelint` rule `CS009` and its testdata |
 | `public/semistructured/leeway/canonform` (`DigesterI`) | added `CShake256Digester`, `NewCShake256Digester`, `CShake256DigestSize` | `canonform` golden and `hash.Hash` contract tests |
-| `public/storage/recordstore/evidence` (`Scheme`, `Seal`, `Lineage`, `VerifySealItems`) | reshaped `NewScheme` default to `cSHAKE256`; added `NewCShake256Scheme`, `NewBlake3Scheme`, `Seal.Scheme`, `SealBreakScheme`, `VerifySealItems`, `VerifySealItemsLineage`, `Lineage.Schemes`, `Lineage.ResolveScheme` | `evidence/anchor` (`HeadsOfLineage`), `evidence/audit/auditrec` (`VerifySeals`), `recordstore/gen` (`evidence_emit.go`) |
+| `public/storage/recordstore/evidence` (`Scheme`, `Seal`, `Lineage`, `VerifySealItems`) | reshaped `NewScheme` default to `cSHAKE256`; added `NewCShake256Scheme`, `Seal.Scheme`, `SealBreakScheme`, `VerifySealItems`, `VerifySealItemsLineage`, `Lineage.Schemes`, `Lineage.ResolveScheme` | `evidence/anchor` (`HeadsOfLineage`), `evidence/audit/auditrec` (`VerifySeals`), `recordstore/gen` (`evidence_emit.go`) |
 | `public/storage/recordstore/gen` (`Evidence.Seals`) | reshaped emitted `EvidenceSeal.Seal` to preserve `Scheme` | regenerated `evidenceseal_conv.out.go` in `trail` and `auditrec/testdata/example` |
-| `public/keelson/runtime/agentrun` & `agentrunstore` | reshaped `ChainScheme` to `agentrun-chain/v5` (`cSHAKE256`), retired `agentrun-chain/v4` (BLAKE3) in `ChainLineage` | `agentrun/projection` (`corpus.golden`), `apps/chat` (`compaction-recall.golden`) |
-| `public/keelson/runtime/trail` | reshaped `TrailSealScheme` to `trail-seal/v2` (`cSHAKE256`), registered `TrailSealLineage` with retired `trail-seal/v1` (BLAKE3) | `trail/evidenceseal_conv.out.go`, `trail/digest_golden_test.go` |
+| `public/keelson/runtime/agentrun` & `agentrunstore` | reshaped `ChainScheme` to `agentrun-chain/v5` (`cSHAKE256`); `agentrun-chain/v4` is not in `ChainLineage` | `agentrun/projection` (`corpus.golden`), `apps/chat` (`compaction-recall.golden`) |
+| `public/keelson/runtime/trail` | reshaped `TrailSealScheme` to `trail-seal/v2` (`cSHAKE256`) | `trail/evidenceseal_conv.out.go`, `trail/digest_golden_test.go` |
 | `public/keelson/runtime/applink` | reshaped `Mint` to `cSHAKE256` | ephemeral only; no stored format change |
 | `public/keelson/runtime/trailviewer` & env registry ([ADR-0009](./0009-environment-variable-registry.md)) | added `BOXER_TRAILVIEWER_PRINCIPAL_KEY`, switched `osPrincipal` to `cSHAKE256` | regenerated `doc/env-vars.md`, `doc/env-vars.json`, `public/config/env/known_names.out.go` |
 
@@ -272,9 +295,12 @@ scheme naming:
   that justifies software Keccak overhead.
 - **Keep `evidence.NewScheme` on BLAKE3 and require opt-in for `cSHAKE256`.**
   Rejected: leaving the shorter constructor on a round-reduced primitive would
-  cause future stores to adopt BLAKE3 by accident. Making `NewScheme` default
-  to `cSHAKE256` and naming the legacy constructor `NewBlake3Scheme` makes
-  retired BLAKE3 verification explicit while keeping new stores conservative.
+  cause future stores to adopt BLAKE3 by accident.
+- **Keep the BLAKE3 schemes as retired, verify-only lineage entries.** Built
+  first, then removed: there is no data to verify with them, and they cost a
+  second construction in every digest function, tests across the cut, and
+  lineage-aware comparison wherever a content digest is stored without its
+  scheme.
 - **Use `HMAC-SHA3-256` or `SHA-512/256` in `evidence.Scheme`.** Rejected:
   `cSHAKE256` provides standardized NIST SP 800-185 domain separation (`S`)
   natively across both unkeyed digests (`ChainDigest`, `RowDigest`,
@@ -292,9 +318,8 @@ scheme naming:
 - Long-lived evidence chains, vault commitments, seal streams, and per-process
   link handles rest on 24-round `Keccak-f[1600]` in Go's standard library with
   explicit per-operation and per-scheme domain separation.
-- Historical `agentrun-chain/v4` journals and `trail-seal/v1` audit runs remain
-  verifiable without rewriting stored tables, including chains and seal streams
-  that span the scheme transition.
+- `evidence.Scheme` has one construction, and chains and seal streams can cross
+  a later scheme change through the lineage.
 - Vault commitment verification is constant-time (`subtle.ConstantTimeCompare`).
 - `trailviewer` deployments can opt into non-reversible reviewer pseudonymization
   via `BOXER_TRAILVIEWER_PRINCIPAL_KEY` without breaking unkeyed local use.
@@ -308,43 +333,37 @@ scheme naming:
 - ClickHouse SQL cannot directly recompute `cSHAKE256` digests; verification
   of `cSHAKE256` chains and seals runs in Go (which was already true for keyed
   BLAKE3 in `evidence.Scheme`).
-- `evidence` retains verify-only BLAKE3 code (`NewBlake3Scheme` and
-  `evidence.Retired` entries) for as long as v4 journal rows or v1 trail seals
-  may exist.
+- A reviewer's marks before and after the upgrade carry two references (SD6).
+- Journals under `agentrun-chain/v4` and trail runs under `trail-seal/v1` no
+  longer verify: they break at their first row or seal, with the reason
+  `scheme`.
 
 ### Neutral
 
-- `Scheme.Name()` embeds the digester prefix (`cshake256/v1/…` vs
-  `keyed-blake3-256/v1/…`), so rows, seals, and anchors remain self-identifying
-  across all scheme versions.
+- `Scheme.Name()` embeds the digester prefix (`cshake256/v1/…`), so rows,
+  seals, and anchors remain self-identifying across scheme versions.
 - `trail.ContentDigest` and `recordstore.SQLDigest` remain 128-bit BLAKE3
   correlation digests under Tier 2.
 
 ## Migration — Tier 1
 
-- **Breaks.** Any caller passing a bare name to `evidence.NewScheme(name)`
-  without registering a retired `NewBlake3Scheme` entry switches from
-  `"keyed-blake3-256/v1/" + name` to `"cshake256/v1/" + name`. Existing stored
-  `agentrun-chain/v4` and `trail-seal/v1` rows do **not** break: both are
-  registered as `evidence.Retired` in `agentrunstore.ChainLineage` and
-  `trail.TrailSealLineage`.
-- **Path.** External stores using `evidence.NewScheme` should bump their store
-  scheme version (`vN` to `vN+1`), construct the new scheme with
-  `evidence.NewCShake256Scheme` (or `evidence.NewScheme`), and register a
-  `Lineage` containing `evidence.Retired{Scheme: evidence.NewBlake3Scheme(oldName)}`
-  via `evidence.RegisterLineage`. Sealed stores generated with
-  `recordstore/gen` should regenerate their `evidenceseal_conv.out.go` so
-  `EvidenceSeal.Seal` preserves `Scheme`.
+- **Breaks.** `evidence.NewScheme(name)` names `"cshake256/v1/" + name` where it
+  named `"keyed-blake3-256/v1/" + name`. Stored `agentrun-chain/v4` and
+  `trail-seal/v1` rows do not verify, and chat exports and endorsements
+  recorded before the move do not match.
+- **Path.** Reset the journal, vault, trail and anchor tables with the upgrade.
+  An external store on `evidence.NewScheme` bumps its scheme version (`vN` to
+  `vN+1`) and resets likewise; one that has rows to keep has to carry the BLAKE3
+  construction itself. Sealed stores generated with `recordstore/gen` regenerate
+  their `evidenceseal_conv.out.go` so `EvidenceSeal.Seal` preserves `Scheme`.
 - **Regeneration.** Re-run `TestGenerateTrailStore -update` in
   `public/keelson/runtime/trail`, `TestGenerateExampleStore` in
   `public/storage/recordstore/evidence/audit/auditrec/testdata/example`,
   `env gen-docs` for `BOXER_TRAILVIEWER_PRINCIPAL_KEY`, and update
   `public/keelson/runtime/agentrun/projection/testdata/corpus.golden` and
   `apps/chat/testdata/preserve/compaction-recall.golden`.
-- **Old shape.** `canonform.NewBlake3Digester`, `evidence.NewBlake3Scheme`,
-  `agentrunstore.ChainSchemeV4`, and `trail.TrailSealSchemeV1` are kept
-  indefinitely as verify-only code per `CODINGSTANDARDS.md` § Write the modern
-  language (tamper-evidence exception).
+- **Old shape.** Nothing is kept. `canonform.NewBlake3Digester` stays as the
+  canonical record form's default digester (SD2).
 
 ## Verification plan — Tier 1
 
@@ -356,20 +375,19 @@ scheme naming:
 - **What would fail.**
   - `canonform` unit and golden tests fail if `CShake256Digester` alters
     digests or violates `hash.Hash` non-destructive `Sum` / `Reset` semantics.
-  - `evidence` lineage and seal-lineage tests fail if retired BLAKE3 rows or
-    seals stop verifying alongside `cSHAKE256` rows/seals, if distinct
-    operations collide on domain separation, or if an unknown seal scheme fails
-    to report `SealBreakScheme`.
-  - `trail/digest_golden_test.go` fails if either the pinned `trail-seal/v1`
-    (BLAKE3) digests or the pinned `trail-seal/v2` (`cSHAKE256`) digests drift.
-  - `agentrun` cross-version lineage tests fail if a `v4` run seed, `v4` entry
-    commitments, or a `v4 → v5` chain fails `VerifyRun` or `BodiesMatch`.
+  - `evidence` lineage and seal-lineage tests fail if rows or seals of a retired
+    scheme stop verifying beside current ones, if distinct operations collide on
+    domain separation, or if an unknown seal scheme fails to report
+    `SealBreakScheme`.
+  - `trail/digest_golden_test.go` fails if the pinned `trail-seal/v2` digests
+    drift.
+  - `agentrun`'s scheme-cut test fails if a run seed, an entry's bodies or the
+    repair of a lagging run row stops following the scheme the lineage and the
+    entry name.
   - `gov codelint`, `gov doclint`, and `gov adrindex --check` fail on policy,
     link, or index drift.
-- **Gap.** ClickHouse-backed integration tests for multi-version `v4 → v5`
-  journal tables and `v1 → v2` trail tables are covered by in-memory and
-  clickhouse-local unit tests rather than a live remote server fixture; the
-  canonical wire bytes and SQL schema did not change.
+- **Gap.** No store retires a scheme today, so a table that crosses a cut is
+  covered by in-memory tests with a made-up retired scheme only.
 
 ## Status
 
@@ -393,3 +411,6 @@ See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-d
 - [CODINGSTANDARDS.md](../../CODINGSTANDARDS.md)
 - NIST FIPS 202 (SHA-3 Standard) and NIST SP 800-185 (SHA-3 Derived Functions: cSHAKE, KMAC, TupleHash, and ParallelHash)
 - Sitong Yuan and Hongbo Yu, *Practical Collision Attacks on 38-Step SHA-512*, IACR ePrint 2026/3595 (December 2026), https://eprint.iacr.org/2026/3595
+- IACR ePrint 2026/1120, first 38-step collision attack on SHA-256 and SHA-512 (theoretical), https://eprint.iacr.org/2026/1120
+- *Free State Words, Claws and Lists: A Collision Attack on 39-Step SHA-256 in One MiB*, arXiv:2611.38903, https://arxiv.org/abs/2611.38903
+- IACR ePrint 2023/299, boomerang attacks on the keyed permutations of the BLAKE family, https://eprint.iacr.org/2023/299
