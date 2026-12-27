@@ -56,9 +56,12 @@ type Style struct {
 	// over tiles, which do not follow the theme, give a colour that reads
 	// on them.
 	Ink color.Color
-	// Backing, when set, is painted under each name a little short of
-	// opaque: for a map whose tiles leave text no quiet ground.
+	// Backing, when set, is painted under each name nearly opaque so map
+	// lines and tiles behind the glyphs do not compete with the text.
 	Backing color.Color
+	// BackingBorder, when set alongside Backing, strokes the backing chip
+	// with a hairline border.
+	BackingBorder color.Color
 	// MarkRadius is the radius of the points' markers in pixels, which a
 	// name keeps clear of; 0 for points drawn without one.
 	MarkRadius float32
@@ -75,8 +78,14 @@ const (
 	aboveGap = 5
 	// leaderAlpha is the leader's opacity against the name's.
 	leaderAlpha = 0.7
-	// backingAlpha is the opacity of a name's backing.
-	backingAlpha = 0xC8
+	// backingAlpha is the opacity of a name's backing: high enough to
+	// mask dense coastlines and tiles behind the glyphs.
+	backingAlpha = 0xEB
+	// backingPadX and backingPadY are the extra pixels reserved around a
+	// backed label's text so the chip breathes without colliding with
+	// neighbouring labels or markers.
+	backingPadX = 3
+	backingPadY = 2
 	// zoomJump is the change in zoom between two frames past which the view
 	// is a new one — a fit, a jump — and no name's place is carried over.
 	zoomJump = 1.0
@@ -122,8 +131,12 @@ func (l *Layer) Paint(p portolan.Projector, at []portolan.LatLng, texts []string
 	if st.LeaderMax == 0 {
 		st.LeaderMax = defaultLeaderMax
 	}
+	hasBacking := st.Backing.Kind() != color.ColorKindNone
 	lh := st.FontSize + 2
-	place := l.solve(p, at[:n], texts[:n], st, lh)
+	if hasBacking {
+		lh = st.FontSize + 2*backingPadY
+	}
+	place := l.solve(p, at[:n], texts[:n], st, lh, hasBacking)
 
 	lead := st.Ink
 	if lead.Kind() == color.ColorKindLiteral {
@@ -136,10 +149,13 @@ func (l *Layer) Paint(p portolan.Projector, at []portolan.LatLng, texts []string
 	for i := range place {
 		pl := &place[i]
 		text := l.texts[pl.Index]
-		if st.Backing.Kind() != color.ColorKindNone {
-			w := pointlabel.TextWidth(text, st.FontSize)
+		if hasBacking {
+			w := pointlabel.TextWidth(text, st.FontSize) + 2*backingPadX
 			pl.PaintBox(w, lh, st.Backing, backingAlpha)
-			pl.PaintTextInBox(text, w, st.FontSize, st.Ink)
+			if st.BackingBorder.Kind() != color.ColorKindNone {
+				pl.PaintBoxBorder(w, lh, st.BackingBorder, styletokens.StrokeHair)
+			}
+			pl.PaintTextCentered(text, w, lh, st.FontSize, st.Ink)
 			continue
 		}
 		pl.PaintText(text, st.FontSize, st.Ink)
@@ -149,12 +165,16 @@ func (l *Layer) Paint(p portolan.Projector, at []portolan.LatLng, texts []string
 
 // solve returns the layout for the frame: the last one where neither the
 // names nor the view have changed, a new one otherwise.
-func (l *Layer) solve(p portolan.Projector, at []portolan.LatLng, texts []string, st Style, lh float32) []pointlabel.Placement {
+func (l *Layer) solve(p portolan.Projector, at []portolan.LatLng, texts []string, st Style, lh float32, hasBacking bool) []pointlabel.Placement {
 	v := p.View()
 	size := v.Size()
 	view := [5]float64{v.Center().Lat, v.Center().Lng, v.Zoom(), size.X, size.Y}
-	sig := mix(mix(mix(mix(sigSeed, uint64(math.Float32bits(st.FontSize))), uint64(math.Float32bits(st.MarkRadius))),
-		uint64(math.Float32bits(st.LeaderMax))), uint64(st.First))
+	var backingBit uint64
+	if hasBacking {
+		backingBit = 1
+	}
+	sig := mix(mix(mix(mix(mix(sigSeed, uint64(math.Float32bits(st.FontSize))), uint64(math.Float32bits(st.MarkRadius))),
+		uint64(math.Float32bits(st.LeaderMax))), uint64(st.First)), backingBit)
 	for i, ll := range at {
 		sig = mix(mix(sig, math.Float64bits(ll.Lat)), math.Float64bits(ll.Lng))
 		sig = mix(sig, hashText(texts[i]))
@@ -213,6 +233,9 @@ func (l *Layer) solve(p portolan.Projector, at []portolan.LatLng, texts []string
 		c := p.ToCanvas(ll)
 		px, py := float32(c.X), float32(c.Y)
 		w := pointlabel.TextWidth(text, st.FontSize)
+		if hasBacking {
+			w += 2 * backingPadX
+		}
 		if st.First == SideAbove {
 			lay.AddAt(uint32(i), px, py, st.MarkRadius, w, lh, px, py-st.MarkRadius-aboveGap-lh/2)
 		} else {

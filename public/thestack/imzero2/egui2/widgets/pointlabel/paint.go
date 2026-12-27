@@ -60,6 +60,14 @@ func (pl *Placement) PaintBox(w, h float32, col color.Color, alpha uint8) {
 	c.PaintRectFilled(x0-1, y0, x0+w+1, y0+h, 2, col).Send()
 }
 
+// PaintBoxBorder strokes the rectangle PaintBox fills, w by h as given to Add,
+// in col at width pixels.
+func (pl *Placement) PaintBoxBorder(w, h float32, col color.Color, width float32) {
+	x0 := pl.X - float32(pl.AnchorH)*w/2
+	y0 := pl.Y - float32(pl.AnchorV)*h/2
+	c.PaintRectStroke(x0-1, y0, x0+w+1, y0+h, 2, col, width).Send()
+}
+
 // PaintText draws the placement's text in the proportional face.
 func (pl *Placement) PaintText(text string, fontSize float32, col color.Color) {
 	c.PaintText(pl.X, pl.Y, pl.AnchorH, pl.AnchorV, text, fontSize, col).Send()
@@ -75,4 +83,12 @@ func (pl *Placement) PaintText(text string, fontSize float32, col color.Color) {
 func (pl *Placement) PaintTextInBox(text string, w, fontSize float32, col color.Color) {
 	x := pl.X + (1-float32(pl.AnchorH))*w/2
 	c.PaintText(x, pl.Y, 1, pl.AnchorV, text, fontSize, col).Send()
+}
+
+// PaintTextCentered draws the placement's text centred horizontally and
+// vertically in the rectangle PaintBox fills, w by h as given to Add.
+func (pl *Placement) PaintTextCentered(text string, w, h, fontSize float32, col color.Color) {
+	x := pl.X + (1-float32(pl.AnchorH))*w/2
+	y := pl.Y + (1-float32(pl.AnchorV))*h/2
+	c.PaintText(x, y, 1, 1, text, fontSize, col).Send()
 }

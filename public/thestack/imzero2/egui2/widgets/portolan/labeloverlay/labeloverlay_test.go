@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/pointlabel"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/portolan"
 )
@@ -189,6 +190,44 @@ func TestAMapAtRestIsLaidOutOnceAndAPanMovesNoName(t *testing.T) {
 	s.texts[3] = "renamed"
 	s.frame()
 	assert.Greater(t, s.layer.layout.Solves(), solves)
+}
+
+func TestBackedNamesKeepPaddedBoxesApart(t *testing.T) {
+	s := newScene(t, 9)
+	s.at = []portolan.LatLng{portolan.LL(47.37, 8.54), portolan.LL(46.95, 7.45), portolan.LL(46.955, 7.46)}
+	s.texts = []string{"Zurich", "Bern", "Bern Wankdorf"}
+	s.frame()
+	solves := s.layer.layout.Solves()
+
+	s.style.Backing = color.Hex(styletokens.NeutralBgSurface.AsHex())
+	s.style.BackingBorder = color.Hex(styletokens.NeutralBorderFaint.AsHex())
+	s.frame()
+	assert.Greater(t, s.layer.layout.Solves(), solves, "enabling Backing re-solves for the padded chip size")
+	require.Equal(t, Stats{Placed: 3}, s.stats)
+
+	size := float32(styletokens.CaptionPt)
+	h := size + 2*backingPadY
+	boxes := map[int32]box{}
+	for _, pl := range s.layer.layout.Placements() {
+		i := s.layer.index[pl.Index]
+		w := pointlabel.TextWidth(s.texts[i], size) + 2*backingPadX
+		x0 := pl.X - float32(pl.AnchorH)*w/2
+		y0 := pl.Y - float32(pl.AnchorV)*h/2
+		boxes[i] = box{x0, y0, x0 + w, y0 + h}
+	}
+	require.Len(t, boxes, 3)
+	for i, bi := range boxes {
+		for k, bk := range boxes {
+			if i < k {
+				assert.False(t, bi.overlaps(bk), "backed chips %d and %d overlap: %+v %+v", i, k, bi, bk)
+			}
+		}
+		for k, q := range s.px {
+			nx, ny := min(max(q[0], bi.x0), bi.x1), min(max(q[1], bi.y0), bi.y1)
+			d2 := (nx-q[0])*(nx-q[0]) + (ny-q[1])*(ny-q[1])
+			assert.GreaterOrEqual(t, d2, float32(testMarkR*testMarkR), "backed chip %d covers marker %d", i, k)
+		}
+	}
 }
 
 func abs(f float32) float32 {

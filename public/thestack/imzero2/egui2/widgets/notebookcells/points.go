@@ -118,13 +118,19 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 	}
 	accent := color.Hex(styletokens.AccentDefault.AsHex())
 	ink := color.Hex(styletokens.NeutralTextPrimary.AsHex())
+	backing := color.Hex(styletokens.NeutralBgSurface.AsHex())
+	backingBorder := color.Hex(styletokens.NeutralBorderFaint.AsHex()&^0xFF | 0x99)
+	landBorder := color.Hex(styletokens.NeutralBorderFaint.AsHex()&^0xFF | 0x80)
 	inst.m.RenderFill(480, 240, func(p portolan.Projector) {
 		if inst.atlas != nil {
 			// Outlines alone: the fill is the outline triangulated, and at
 			// some views it draws a sliver across open sea, which on a map
-			// of places reads as a line between two of them.
+			// of places reads as a line between two of them. Muted to a faint
+			// tint so the country outlines frame the places without competing
+			// with their labels.
 			land := landoverlay.DefaultStyle()
 			land.NoFill = true
+			land.Border = landBorder
 			inst.land.Paint(p, inst.atlas, land)
 		}
 		for range c.IdScope(inst.ids.PrepareStr("places")) {
@@ -146,7 +152,7 @@ func (inst *points) render(res *mdnotebook.Result) (reason string) {
 		// Names are placed, not drawn where the places are: near places
 		// would otherwise be named over each other.
 		inst.unnamed = inst.labels.Paint(p, inst.at, inst.names, labeloverlay.Style{
-			FontSize: labelSize, Ink: ink, MarkRadius: pointRadius,
+			FontSize: labelSize, Ink: ink, Backing: backing, BackingBorder: backingBorder, MarkRadius: pointRadius,
 		}).Left
 	})
 	if inst.unnamed > 0 {

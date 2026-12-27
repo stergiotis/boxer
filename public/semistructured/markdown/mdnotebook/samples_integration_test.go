@@ -55,8 +55,11 @@ func TestSamplesAreWhatCollectionWrites(t *testing.T) {
 	for _, file := range files {
 		stem := strings.TrimSuffix(filepath.Base(file), ".md")
 		t.Run(stem, func(t *testing.T) {
-			if filepath.Base(file) == samples.Decisions {
+			switch filepath.Base(file) {
+			case samples.Decisions:
 				t.Skip("reads boxer.facts; scripts/dev/notebook-decisions.sh collects it")
+			case samples.Wind:
+				t.Skip("reads gfs_wind; scripts/dev/notebook-wind.sh collects it")
 			}
 			src, rErr := os.ReadFile(file)
 			require.NoError(t, rErr)
@@ -134,8 +137,11 @@ func TestSamplesComputedLiveAreWhatTheyStore(t *testing.T) {
 	for _, file := range files {
 		stem := strings.TrimSuffix(filepath.Base(file), ".md")
 		t.Run(stem, func(t *testing.T) {
-			if filepath.Base(file) == samples.Decisions {
+			switch filepath.Base(file) {
+			case samples.Decisions:
 				t.Skip("reads boxer.facts; scripts/dev/notebook-decisions.sh collects it")
+			case samples.Wind:
+				t.Skip("reads gfs_wind; scripts/dev/notebook-wind.sh collects it")
 			}
 			src, rErr := os.ReadFile(file)
 			require.NoError(t, rErr)

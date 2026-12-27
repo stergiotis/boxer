@@ -40,15 +40,21 @@ var VaultComponentPaths = []string{"./body_dto.go", "./endorse_dto.go", "./grant
 const TableNameEntryVault = TableNameEntry + "vault"
 
 // ChainScheme is the hash constructions the journal's chain digests and
-// commitments are under; its name is recorded on every entry. The fourth
-// version of the form: the mark and the written-by component are in the
-// item, and the scheme is a parameter (ADR-0327 §SD9).
-var ChainScheme = evidence.NewScheme("agentrun-chain/v4")
+// commitments are under; its name is recorded on every entry. The fifth
+// version of the form moves the hash construction from keyed BLAKE3 to
+// NIST SP 800-185 cSHAKE256 with per-operation domain separation
+// (ADR-0443 §SD5, proposed).
+var ChainScheme = evidence.NewCShake256Scheme("agentrun-chain/v5")
+
+// ChainSchemeV4 is the retired fourth version of the journal's chain scheme
+// (keyed BLAKE3-256, ADR-0327 §SD9), kept as verify-only code so historical
+// v4 journals and v4→v5 chains keep verifying.
+var ChainSchemeV4 = evidence.NewBlake3Scheme("agentrun-chain/v4")
 
 // ChainLineage is the schemes a journal row may record and still verify:
-// v4, which it writes under, and no retired one. The verifiers dispatch on
-// the scheme each row records (evidence.Verify), so the next version adds
-// v4 here as evidence.Retired and older journals keep verifying.
+// v5, which it writes under, and retired v4. The verifiers dispatch on the
+// scheme each row records (evidence.Verify), so older v4 journals and chains
+// that cross the v4→v5 move verify as one chain.
 //
 // v1–v3 are not on it: they predate the evidence profile, their rows lived
 // in the ledger's pre-profile layout, their commitments were under a
@@ -56,7 +62,7 @@ var ChainScheme = evidence.NewScheme("agentrun-chain/v4")
 // layout's canonical wire — verifying them would mean carrying the whole
 // pre-profile codec as verify-only code. A journal written before v4
 // verifies as broken at its first row, with evidence.BreakScheme.
-var ChainLineage = evidence.NewLineage(ChainScheme)
+var ChainLineage = evidence.NewLineage(ChainScheme, evidence.Retired{Scheme: ChainSchemeV4})
 
 func init() {
 	evidence.RegisterLineage(ChainLineage)

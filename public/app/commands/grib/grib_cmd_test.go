@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v3"
 
 	gribpkg "github.com/stergiotis/boxer/public/science/geo/grib"
+	"github.com/stergiotis/boxer/public/science/geo/grib/gribtest"
 )
 
 func fixturePath(name string) string {
@@ -70,4 +72,30 @@ func TestNamesComeFromTheTables(t *testing.T) {
 	out = runCli(t, "dump", fixturePath("gfs_apcp6.grib2"))
 	require.Contains(t, out, "(NCEP")
 	require.Contains(t, out, `"Ground or water surface"`)
+}
+
+func TestVectorFieldStreamsTabSeparatedRows(t *testing.T) {
+	ref := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
+	mk := func(num uint8, vals []uint64) []byte {
+		return (gribtest.SynthField{
+			Ni: 2, Nj: 2, Lat1: 60, Lon1: 10, Lat2: 59, Lon2: 11,
+			Bits: 8, X: vals, Forecast: 0, TimeUnit: 1,
+			Discipline: 0, Category: 2, Number: num,
+			SurfaceType: 103, SurfaceValue: 10, RefTime: ref,
+		}).Encode()
+	}
+	var raw bytes.Buffer
+	raw.Write(mk(2, []uint64{1, 2, 3, 4}))
+	raw.Write(mk(3, []uint64{5, 6, 7, 8}))
+	p := filepath.Join(t.TempDir(), "wind.grib2")
+	require.NoError(t, os.WriteFile(p, raw.Bytes(), 0o644))
+
+	out := runCli(t, "vectorfield", p)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Equal(t, []string{
+		"2026-10-07 00:00:00.000\t60\t10\t1\t5",
+		"2026-10-07 00:00:00.000\t60\t11\t2\t6",
+		"2026-10-07 00:00:00.000\t59\t10\t3\t7",
+		"2026-10-07 00:00:00.000\t59\t11\t4\t8",
+	}, lines)
 }

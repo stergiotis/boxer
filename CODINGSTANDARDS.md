@@ -121,7 +121,8 @@ names it.
     because removing it turns every such row into a reported tamper.
 
 ## Packages to Use
-* Use `lukechampine.com/blake3` as cryptographic hash function.
+* Use `crypto/sha3` (`sha3.NewCSHAKE256` for domain-separated digests, keyed MACs, and commitments; `sha3.New256` / `sha3.New512` for plain digests) for long-lived cryptographic integrity, tamper-evidence, commitments, and MACs. Where ClickHouse SQL parity is required on a security-relevant digest, use `crypto/sha512` (`SHA-512/256`).
+* Use `lukechampine.com/blake3` for high-throughput non-adversarial deduplication, content addressing paired with ClickHouse `BLAKE3()`, and correlation fingerprints.
 * Use `encoding/json/v2` as json package.
 * Use `github.com/RoaringBitmap/roaring` for serializable uint32 and uint64 compressed bitsets.
 * Use `github.com/matoous/go-nanoid/v2` in place of uuids.

@@ -2248,7 +2248,7 @@
     {
       "name": "BOXER_NOTEBOOK_SAMPLE",
       "type": "string",
-      "description": "the sample notebook a new notebook window opens: minimal, report, decisions or renderers; for scenes and demos",
+      "description": "the sample notebook a new notebook window opens: minimal, report, decisions, wind or renderers; for scenes and demos",
       "category": "boxer-notebook",
       "sensitive": false,
       "origin": {
@@ -3122,6 +3122,28 @@
       "type": "duration",
       "default": "720h",
       "description": "how far before an audit event the trail viewer looks for the previous event of the same entity, which its previous-state diff compares against; an entity whose last change is older shows no before-state; at least 1m",
+      "category": "observability",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/trailviewer"
+      }
+    },
+    {
+      "name": "BOXER_TRAILVIEWER_PRINCIPAL_KEY",
+      "type": "string",
+      "description": "optional deployment secret key mixed into the trail viewer's pseudonymous reviewer principal hash; without it, the principal is unkeyed and confirmable by guessing the OS user and host name",
+      "category": "observability",
+      "sensitive": true,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/trailviewer"
+      }
+    },
+    {
+      "name": "BOXER_TRAILVIEWER_PRINCIPAL_KEY_FILE",
+      "type": "path",
+      "description": "path of a file whose contents are BOXER_TRAILVIEWER_PRINCIPAL_KEY's value (one trailing newline is dropped); read when BOXER_TRAILVIEWER_PRINCIPAL_KEY is unset, so the secret stays out of the environment children inherit",
       "category": "observability",
       "sensitive": false,
       "origin": {

@@ -22,9 +22,9 @@ import (
 // public/config/env) is already enforced by env/lint_test.go and is
 // not duplicated here.
 var cs009Bans = map[string]string{
-	"crypto/sha256":          "use lukechampine.com/blake3 (Packages to Use → cryptographic hash)",
-	"crypto/sha1":            "use lukechampine.com/blake3 (Packages to Use → cryptographic hash)",
-	"crypto/md5":             "use lukechampine.com/blake3 (Packages to Use → cryptographic hash)",
+	"crypto/sha256":          "use crypto/sha3 for long-lived security/integrity/MACs or lukechampine.com/blake3 for non-adversarial dedup (Packages to Use)",
+	"crypto/sha1":            "use crypto/sha3 for long-lived security/integrity/MACs or lukechampine.com/blake3 for non-adversarial dedup (Packages to Use)",
+	"crypto/md5":             "use crypto/sha3 for long-lived security/integrity/MACs or lukechampine.com/blake3 for non-adversarial dedup (Packages to Use)",
 	"encoding/json":          "use encoding/json/v2 (Packages to Use → JSON)",
 	"github.com/google/uuid": "use github.com/matoous/go-nanoid/v2 (Packages to Use → IDs)",
 	"log":                    "use github.com/rs/zerolog (Packages to Use → structured logging)",

@@ -197,9 +197,10 @@ func (inst *App) copyCited(what string, raw string, text string) {
 		payload := clipboardbroker.Payload{Text: text, Label: label, Source: string(ManifestId) + ":" + what}
 		// Journaled before it is made (ADR-0308 §SD2): the record names
 		// the copy by its source and label; the broker's handle, when it
-		// gives one, is in the broker's own record.
+		// gives one, is in the broker's own record. A closed run takes no
+		// entry; the broker records its copies on the audit trail.
 		if coord != nil {
-			if err = coord.copyEntry(ctx, clipboardbroker.CopyRecord{Digest: agentrun.ContentDigest(text), Label: label, Level: uint8(label.Level), Tier: uint8(label.Tier), Source: payload.Source}); err != nil {
+			if payload.ClosedRun, err = coord.copyEntry(ctx, clipboardbroker.CopyRecord{Digest: agentrun.ContentDigest(text), Label: label, Level: uint8(label.Level), Tier: uint8(label.Tier), Source: payload.Source}); err != nil {
 				err = eb.Build().Str("what", what).Errorf("copy: %w", err)
 				return
 			}

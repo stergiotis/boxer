@@ -166,6 +166,10 @@ func buildTLS(ctx context.Context, cmd *cli.Command) (enabled bool, cfg *tls.Con
 		return
 	}
 
+	if skipVerify {
+		log.Warn().Msg("TLS server certificate verification is disabled (--tls-skip-verify)")
+	}
+
 	cfg = &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: skipVerify,

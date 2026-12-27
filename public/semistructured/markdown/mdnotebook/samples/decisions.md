@@ -16,66 +16,65 @@ records:
 
 # What boxer decided, and when
 
-A design decision in boxer is written down as an architecture decision record
-(ADR), a markdown file under `doc/adr`. This page reads those files as data.
-There are [430](val:totals.records) of them, dated from
-[16 April 2026](val:totals.first) to [24 December 2026](val:totals.last), and
-[365](val:totals.accepted) are in force. [29](val:totals.dropped) were replaced,
-withdrawn or put off, and are kept: a reader who meets the old idea finds why
-it was left.
+Design decisions in boxer are recorded as Architecture Decision Records (ADRs),
+Markdown files under `doc/adr`. This notebook queries those files as data:
+[430](val:totals.records) records dated from
+[16 April 2026](val:totals.first) to [24 December 2026](val:totals.last), of
+which [365](val:totals.accepted) are accepted. Another
+[29](val:totals.dropped) were superseded, withdrawn, or deferred and remain in
+the tree so readers can see why an older design was retired.
 
 ## By month
 
-The date is the one in a record's header, about when it was written. The
-state is the one it had when the files were read, so a record of June that
-was replaced in October is among June's replaced ones. The last month is not
-over.
+Each record is grouped by the date in its front matter and coloured by its
+status when the repository was ingested, so a June record superseded in October
+counts as replaced under June. The final month is partial.
 
 ```sql chart
 WITH chart_opts AS (SELECT 'stacked' AS mark, 'records' AS y_title),
-     cell_opts AS (SELECT 'Decision records by the month they were written, and their state now.' AS caption)
+     cell_opts AS (SELECT 'Decision records by month written and status at collection time.' AS caption)
 SELECT month AS x, state AS series, records FROM by_month
 ```
 
-## What the others rest on
+## Most cited decisions
 
-A record links to the others it speaks of. The one most of them speak of is
-"[App runtime and capability subjects](val:leader.title)", which [72](val:leader.cited_by) others name.
+Records link to earlier ADRs they build on or replace. The most cited is
+"[App runtime and capability subjects](val:leader.title)", referenced by
+[72](val:leader.cited_by) other records.
 
 ```sql table
 SELECT number AS "ADR", title AS "decision", cited_by AS "cited by", status, date FROM most_cited LIMIT 12
 ```
 
-How the twelve cite each other:
+Citations among these twelve records:
 
 ```sql graphview
 WITH edges AS (SELECT source, target FROM core_links),
-     cell_opts AS (SELECT 'An arrow leads from a record to one it cites.' AS caption)
+     cell_opts AS (SELECT 'Arrows point from a citing record to the record it references.' AS caption)
 SELECT * FROM edges
 ```
 
-## How long they are
+## Record length
 
-Half of the records have fewer than [2883](val:totals.median_words) words.
+The median record is [2883](val:totals.median_words) words long.
 
 ```sql chart
 WITH chart_opts AS (SELECT 'words' AS y_title, 0 AS y_min, 'none' AS legend),
-     cell_opts AS (SELECT 'Words in a record, by month: the dot is the median, and half of the records lie on the bar.' AS caption, 260 AS height)
+     cell_opts AS (SELECT 'Word count per record by month: dot is the median, bar spans the 25th to 75th percentiles.' AS caption, 260 AS height)
 SELECT month AS x, words, lo, hi FROM lengths
 ```
 
 ## How this was made
 
-`boxer markdown ingest doc/adr` reads the files into `boxer.facts`, one
-ClickHouse table that holds every kind of fact boxer stores: here a row per
-document, heading, link, code block and header. The queries below ran once on
-that table. Their results are stored beside this text, so the page opens
-without a server, and each figure above leads to the query it came from.
+`boxer markdown ingest doc/adr` loads the ADR files into `boxer.facts`, a
+ClickHouse table holding rows for each document, heading, link, code block, and
+front-matter header. The queries below ran once against that table. Their
+results are bundled with this document so it opens offline, and every figure
+above links back to the query that produced it.
 
-`LW_COMPONENT('MdDoc')` stands for the columns of one kind of row, as a named
-tuple. It is expanded before the query is sent, which is why no column name
-of the table appears here. A file that was read more than once has several
-rows, and the newest is taken.
+`LW_COMPONENT('MdDoc')` expands before execution into the document columns as a
+named tuple, so raw storage column names do not appear here. Re-ingested files
+produce multiple rows; `LIMIT 1 BY number` keeps the newest.
 
 ```sql
 SELECT d.Id AS id, toUInt16(substring(d.FileName, 1, 4)) AS number,
@@ -88,8 +87,8 @@ ORDER BY number, d.Ts DESC LIMIT 1 BY number
 
 ^documents
 
-The header of a file keeps its shape: every value is stored under its path,
-and `LW_GET_LIST` reads one path.
+Front-matter fields are stored by YAML path, and `LW_GET_LIST` reads a single
+path.
 
 ```sql
 SELECT LW_GET('foreignKey', 'mdFrontmatterDoc', 'chan:low-card-ref') AS id,
@@ -102,7 +101,7 @@ ORDER BY id
 
 ^headers
 
-From here on a query reads the ones before it by name.
+The remaining queries reference earlier results by name.
 
 ```sql
 SELECT number, title, words, status, date
@@ -131,8 +130,8 @@ FROM decisions GROUP BY month, state ORDER BY month, state
 
 ^by-month
 
-A link to another record is one whose target is a numbered file. A record
-that names the same one five times cites it once.
+A citation is any local link targeting a numbered ADR file, deduplicated per
+source-target pair.
 
 ```sql
 SELECT DISTINCT documents.number AS source, toUInt16OrZero(extract(l.Target, '([0-9]{4})-[^/]*[.]md$')) AS target

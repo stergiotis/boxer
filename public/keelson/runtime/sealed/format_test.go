@@ -420,3 +420,15 @@ func TestReaderRejectsBadGeometry(t *testing.T) {
 		t.Fatal("header-only ciphertext accepted")
 	}
 }
+
+func TestWriterRefusesChunkCounterLimit(t *testing.T) {
+	var buf bytes.Buffer
+	w, err := newWriter(&buf, testKey(9), 16)
+	if err != nil {
+		t.Fatalf("newWriter: %v", err)
+	}
+	w.counter = maxChunks
+	if err = w.Close(); err == nil || !strings.Contains(err.Error(), "chunk counter limit") {
+		t.Fatalf("expected chunk counter limit error, got %v", err)
+	}
+}
