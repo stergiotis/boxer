@@ -3,10 +3,12 @@ package agentrun
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/agentrunstore"
 	"github.com/stergiotis/boxer/public/storage/recordstore/evidence"
 )
 
@@ -160,4 +162,49 @@ func TestAReplysReasoningIsAComponentOfItsOwn(t *testing.T) {
 	broken, err = VerifyRun(w.Run(), entries)
 	require.NoError(t, err)
 	assert.Zero(t, broken, "the chain stands")
+}
+
+// A run seeded and started under retired agentrun-chain/v4 (BLAKE3) continues
+// to verify after the move to agentrun-chain/v5 (cSHAKE256), including a chain
+// that crosses v4→v5 and entries carrying vaulted content committed under v4.
+func TestRetiredV4RunAndCrossVersionChainVerify(t *testing.T) {
+	fixedOpenings(t)
+	ctx := context.Background()
+	v4Ledger := agentrunstore.NewEntryStore(nil, nil, agentrunstore.EntryStoreConfig{Scheme: agentrunstore.ChainSchemeV4})
+	defer v4Ledger.Close()
+	v4Vault := agentrunstore.NewEntryVaultStore(nil, nil, agentrunstore.EntryVaultStoreConfig{})
+	defer v4Vault.Close()
+	v4Vaulted := agentrunstore.NewEntryVaulted(v4Ledger, v4Vault)
+
+	r := Run{Id: 42, Cell: "cell-a", Conversation: "conv-1", OwnerApp: "apps/chat", Coordinator: "coord", Created: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)}
+	seedItem, err := runSeedItem(r)
+	require.NoError(t, err)
+	r.Digest = agentrunstore.ChainSchemeV4.ChainDigest("", seedItem)
+
+	e1Raw := Entry{Run: r.Id, Kind: KindUser, Role: "user", Body: "written under v4"}
+	ent1, err := ledgerEntity(e1Raw)
+	require.NoError(t, err)
+	rows1, err := contentRows(e1Raw)
+	require.NoError(t, err)
+	_, err = v4Vaulted.Prepare(ctx, evidence.Head{Digest: r.Digest}, ent1, rows1)
+	require.NoError(t, err)
+	e1 := withPrepared(e1Raw, ent1, rows1)
+	assert.Equal(t, agentrunstore.ChainSchemeV4.Name(), e1.KeyId)
+	assert.True(t, e1.BodiesMatch(), "v4 entry openings verify through ChainLineage")
+
+	e2, err := Entry{Run: r.Id, Kind: KindReply, Role: "assistant", Body: "written under v5"}.prepared(ctx, evidence.Head{Ordinal: uint64(e1.Ordinal), Digest: e1.Digest})
+	require.NoError(t, err)
+	assert.Equal(t, ChainScheme.Name(), e2.KeyId)
+	assert.True(t, e2.BodiesMatch())
+
+	broken, err := VerifyRun(r, []Entry{e1, e2})
+	require.NoError(t, err)
+	assert.Zero(t, broken, "v4 run seed and v4→v5 chain verify as one chain")
+
+	tampered := e1
+	tampered.Body = "tampered v4 body"
+	assert.False(t, tampered.BodiesMatch())
+	broken, err = VerifyRun(r, []Entry{tampered, e2})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(1), broken)
 }

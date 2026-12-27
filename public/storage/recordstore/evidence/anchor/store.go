@@ -135,6 +135,19 @@ func HeadsOf(anchored []Anchored, scheme string) (heads []evidence.AnchoredHead)
 	return
 }
 
+// HeadsOfLineage is the anchored heads under any scheme known to lineage, so
+// heads shipped before a store moved to a new scheme still count.
+func HeadsOfLineage(anchored []Anchored, lineage evidence.Lineage) (heads []evidence.AnchoredHead) {
+	heads = make([]evidence.AnchoredHead, 0, len(anchored))
+	for _, a := range anchored {
+		if !lineage.Knows(a.Scheme) {
+			continue
+		}
+		heads = append(heads, evidence.AnchoredHead{Ordinal: a.Ordinal, Digest: a.Digest, ReceiptAt: a.Receipt.At, ReceiptId: a.Receipt.Id})
+	}
+	return
+}
+
 // Cadence is when heads are shipped (ADR-0314 §SD3): profile data,
 // recorded on each head row. Detection granularity against a rewrite
 // equals it.

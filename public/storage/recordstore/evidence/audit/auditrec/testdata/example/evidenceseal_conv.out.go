@@ -33,7 +33,7 @@ func SealOf(scheme evidence.Scheme, stream string, prev uint64, prevDigest strin
 
 // Seal is the component as evidence.VerifySeals reads it; id is the row's.
 func (inst EvidenceSeal) Seal(id uint64) (s evidence.Seal) {
-	s = evidence.Seal{Id: id, Prev: inst.Prev, Digest: inst.Digest, Rows: make([]evidence.SealedRow, 0, len(inst.RowIds))}
+	s = evidence.Seal{Id: id, Prev: inst.Prev, Digest: inst.Digest, Scheme: inst.Scheme, Rows: make([]evidence.SealedRow, 0, len(inst.RowIds))}
 	for i, rid := range inst.RowIds {
 		if i < len(inst.RowDigests) {
 			s.Rows = append(s.Rows, evidence.SealedRow{Id: rid, Digest: inst.RowDigests[i]})

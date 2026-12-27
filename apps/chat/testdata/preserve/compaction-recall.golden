@@ -140,17 +140,17 @@ history: 18 messages, omitTo 0, parentSet true
   16 user "and now?"
   17 assistant "Still here."
 # turn 4: "what was in it?"
-## request sha256=45856516316699f4226f4e60b97331f6cf811e0a569f7ac12aa2525b9b23f933 bytes=26835 model=m max_tokens=0 tool_choice=""
+## request sha256=58b79d3f710a99bfd2e3d7b21610b3926460e1beb77069517a609d57590c99ed bytes=26835 model=m max_tokens=0 tool_choice=""
 tools: =t1
 0 =m2
-1 m19: system "<recalled source=\"self\" run=\"755914244097\">\nEarlier in this conversation, compacted:\n\nThe person said:\nopen my note\n\nYou said:\nYou called: request_access\n\nThe result of call call-#1#0:\naccess granted.\nthe task may make 200 calls, 0 made; it ends in 30 min; destinations: none\nopen_window may now open: notes\n<<untrusted source=\"the host's window list\">>\n[]\n<<end untrusted>>\n\nYou said:\nYou called: open_window\n\nThe result of call call-#2#0:\n{\"window\":100,\"load\":\"ready\"}\n\nYou said:\nOpened.\n\nA note from the host:\nSince your last turn, others changed things in your windows:\n- person changed text in window 100\nRead again before you write there.\n\nThe person said:\nread it\n\nYou said:\nYou called: call_operation\n\n[the result of call call-#3#0 at ordinal 28 was elided: 48156 bytes, digest 69173f655b1c27a1; recall(28) brings it back]\n\nYou said:\nA long table.\n</recalled>"
+1 m19: system "<recalled source=\"self\" run=\"755914244097\">\nEarlier in this conversation, compacted:\n\nThe person said:\nopen my note\n\nYou said:\nYou called: request_access\n\nThe result of call call-#1#0:\naccess granted.\nthe task may make 200 calls, 0 made; it ends in 30 min; destinations: none\nopen_window may now open: notes\n<<untrusted source=\"the host's window list\">>\n[]\n<<end untrusted>>\n\nYou said:\nYou called: open_window\n\nThe result of call call-#2#0:\n{\"window\":100,\"load\":\"ready\"}\n\nYou said:\nOpened.\n\nA note from the host:\nSince your last turn, others changed things in your windows:\n- person changed text in window 100\nRead again before you write there.\n\nThe person said:\nread it\n\nYou said:\nYou called: call_operation\n\n[the result of call call-#3#0 at ordinal 28 was elided: 48156 bytes, digest b87f47c2a1d8fe8c; recall(28) brings it back]\n\nYou said:\nA long table.\n</recalled>"
 2 =m18
 3 m20: assistant "Still here."
 4 m21: user "what was in it?"
 5 =m3
 6 =m12
 7 =m5
-## request sha256=d53b8e024d77f4107e6864ae0ed754a0c65788e8d5a60c678cab071eba688480 bytes=75197 model=m max_tokens=0 tool_choice=""
+## request sha256=61a66695da549baeb74afa1bc471f3a3a8782f7b76c8cfa5f0ac5cf260ace589 bytes=75197 model=m max_tokens=0 tool_choice=""
 tools: =t1
 0 =m2
 1 =m19

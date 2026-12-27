@@ -25,8 +25,8 @@ func legacyItem(r RowI) ([]byte, error) {
 }
 
 var (
-	lineageOld = NewScheme("evidence-lineage-test/v1")
-	lineageNew = NewScheme("evidence-lineage-test/v2")
+	lineageOld = NewBlake3Scheme("evidence-lineage-test/v1")
+	lineageNew = NewCShake256Scheme("evidence-lineage-test/v2")
 )
 
 // crossChain is one chain that moved schemes half way: rows 1–2 written

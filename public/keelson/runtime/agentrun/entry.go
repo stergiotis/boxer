@@ -223,6 +223,10 @@ func (inst Entry) BodiesMatch() bool {
 	if len(rows) != len(inst.Commitments) {
 		return false
 	}
+	scheme, known := agentrunstore.ChainLineage.ResolveScheme(inst.KeyId)
+	if !known {
+		return false
+	}
 	for _, v := range rows {
 		component := v.Component
 		opening, ok := inst.Openings[component]
@@ -233,7 +237,7 @@ func (inst Entry) BodiesMatch() bool {
 		c := *v
 		c.EvidenceOpening = option.None[agentrunstore.EvidenceOpening]()
 		item, ierr := scratch.Vault.CanonicalItem(&c)
-		if ierr != nil || !ChainScheme.Opens(opening, item, commitment) {
+		if ierr != nil || !scheme.Opens(opening, item, commitment) {
 			return false
 		}
 	}
@@ -335,15 +339,20 @@ func VerifyRunRows(r Run, rows []evidence.RowI) (broken uint32, err error) {
 	return VerifyRows(r.Digest, rows)
 }
 
-// checkRunSeed is the run row's digest against its seed.
+// checkRunSeed checks the run row's digest against its seed under any scheme
+// in agentrunstore.ChainLineage, so runs created before a scheme cut keep
+// verifying alongside runs created under ChainScheme.
 func checkRunSeed(r Run) (err error) {
-	seed, err := RunDigestSeed(r)
+	item, err := runSeedItem(r)
 	if err != nil {
 		return
 	}
-	if r.Digest != seed {
-		err = eb.Build().Uint64("run", r.Id).Errorf("the run row's digest is not its seed")
+	for _, s := range agentrunstore.ChainLineage.Schemes() {
+		if r.Digest == s.ChainDigest("", item) {
+			return nil
+		}
 	}
+	err = eb.Build().Uint64("run", r.Id).Errorf("the run row's digest is not its seed")
 	return
 }
 
@@ -389,6 +398,14 @@ func ArgumentsDigest(args string) (digest string, err error) {
 // them (the owner is the sender the service saw; ADR-0325 §SD2) — chained
 // to nothing.
 func RunDigestSeed(r Run) (seed string, err error) {
+	item, err := runSeedItem(r)
+	if err != nil {
+		return "", err
+	}
+	return ChainScheme.ChainDigest("", item), nil
+}
+
+func runSeedItem(r Run) (item []byte, err error) {
 	ent := &agentrunstore.RunEntity{ID: r.Id}
 	ent.Run = option.Some(agentrunstore.Run{ID: r.Id, Cell: r.Cell, Conversation: r.Conversation, OwnerApp: r.OwnerApp,
 		Coordinator: r.Coordinator, Created: utc(r.Created)})
@@ -397,9 +414,9 @@ func RunDigestSeed(r Run) (seed string, err error) {
 		// one seeds as it did before the link existed.
 		ent.RunParent = option.Some(agentrunstore.RunParent{ParentRun: r.ParentRun, ParentKey: r.ParentKey})
 	}
-	item, err := scratch.Run.CanonicalItem(ent)
+	item, err = scratch.Run.CanonicalItem(ent)
 	if err != nil {
-		return "", eb.Build().Uint64("run", r.Id).Errorf("run seed: %w", err)
+		return nil, eb.Build().Uint64("run", r.Id).Errorf("run seed: %w", err)
 	}
-	return ChainScheme.ChainDigest("", item), nil
+	return item, nil
 }
