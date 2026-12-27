@@ -188,7 +188,7 @@ type AppLifecycleRow struct {
 	Ts        time.Time
 }
 
-// OpenerE is who opened a window (ADR-0443 §SD4).
+// OpenerE is who opened a window (ADR-0444 §SD4).
 type OpenerE string
 
 const (
@@ -521,7 +521,7 @@ type AppAuditRow struct {
 }
 
 // AppUseRow is one app's windows over the look-back and who used them
-// (ADR-0443, proposed): the person, by the use record a window leaves as it
+// (ADR-0444, proposed): the person, by the use record a window leaves as it
 // closes, and agents, by the action record. A window both used counts for
 // both. Windows and calls of test runs — a scene's or a benchmark's — are in
 // TestWindows alone, and calls under a test grant are nowhere.
@@ -555,7 +555,7 @@ type AppUseRow struct {
 }
 
 // AppCommandRow is one operation of one app and how often it was used by the
-// person and by agents over the look-back, test runs left out (ADR-0443,
+// person and by agents over the look-back, test runs left out (ADR-0444,
 // proposed). The person's side has commands only: a query is an agent's way
 // of reading what the person sees.
 type AppCommandRow struct {
@@ -577,7 +577,7 @@ type AppCommandRow struct {
 const WorkingsetCallerAppId app.AppIdT = "runtime.workingset"
 
 // AppLaunchRow counts the windows of one app opened on one day by one kind of
-// opener (ADR-0443 §SD4).
+// opener (ADR-0444 §SD4).
 type AppLaunchRow struct {
 	AppId app.AppIdT
 	// Day is the start of the day in UTC.
@@ -591,7 +591,7 @@ type AppLaunchRow struct {
 }
 
 // AppPairRow counts the sessions in which one kind of operator used two apps
-// (ADR-0443 §SD5). The person's session is a run of the host, from start to
+// (ADR-0444 §SD5). The person's session is a run of the host, from start to
 // exit; an agent's is a conversation, or a task that belongs to none. Test
 // runs are left out.
 type AppPairRow struct {
@@ -610,7 +610,7 @@ type AppPairRow struct {
 const OperationOpenWindow = "open_window"
 
 // AppUseReaderI is the optional capability behind the app center's account of
-// who uses an app (ADR-0443, proposed); consumers type-assert, as they do for
+// who uses an app (ADR-0444, proposed); consumers type-assert, as they do for
 // [AppTrailReaderI], and read absence as nothing recorded.
 type AppUseReaderI interface {
 	// AppUse returns one row per app with a window or an agent's call.

@@ -20,7 +20,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
-// The Used together tab (ADR-0443 §SD5): which apps the person, or an agent,
+// The Used together tab (ADR-0444 §SD5): which apps the person, or an agent,
 // used in one session, as a matrix of the apps against themselves.
 
 // pairCols is keelson('app_pairs'), each pair from both sides.

@@ -627,7 +627,7 @@ func (inst *Inst) writeLifecycle(ctx context.Context, s *service, key uint64, ph
 	}
 	row := factsstore.AppLifecycleRow{RunId: inst.cfg.RunId, AppId: s.manifest.Id, TileKey: key, Phase: phase, StopReason: reason, Ts: ts}
 	if phase == factsstore.AppLifecyclePhaseStarted {
-		// Windows leave the same row; this tells them apart (ADR-0443 §SD4).
+		// Windows leave the same row; this tells them apart (ADR-0444 §SD4).
 		row.Opener = factsstore.OpenerService
 	}
 	_, err := inst.cfg.Facts.WriteAppLifecycle(ctx, row)

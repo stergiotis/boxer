@@ -13,7 +13,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 )
 
-// What the person did with a window, for the app's use over time (ADR-0443).
+// What the person did with a window, for the app's use over time (ADR-0444).
 // The host keeps two totals per window and reports them once, as the window
 // leaves: how long the person was giving it input, and how often they ran
 // each of the app's commands. No key, position or argument is kept, and of
@@ -32,7 +32,7 @@ const (
 var UseEnv = env.NewBool(env.Spec{
 	Name:        "BOXER_WINDOW_USE",
 	Default:     "true",
-	Description: "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0443); totals and the time of the last input, with no keys, positions or content; false records nothing about the person's use",
+	Description: "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0444); totals and the time of the last input, with no keys, positions or content; false records nothing about the person's use",
 	Category:    env.CategoryObservability,
 })
 

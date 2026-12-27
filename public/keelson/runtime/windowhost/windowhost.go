@@ -82,7 +82,7 @@ type WindowKeyT uint64
 type window struct {
 	key      WindowKeyT
 	manifest app.Manifest
-	// use is what the person did with the window (ADR-0443).
+	// use is what the person did with the window (ADR-0444).
 	use      useMeter
 	appInst  app.AppI
 	mountCtx *app.StaticMountContext
@@ -421,7 +421,7 @@ type Inst struct {
 	// pauseAudit hears every pause and resume (ADR-0354 §SD5).
 	pauseAudit func(PauseEvent)
 	// useAudit hears what the person did with each window as it leaves
-	// (ADR-0443); lastUse is where their latest input went, render
+	// (ADR-0444); lastUse is where their latest input went, render
 	// goroutine only.
 	useAudit func(WindowUse)
 	lastUse  lastUse

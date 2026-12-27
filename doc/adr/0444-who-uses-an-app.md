@@ -6,7 +6,7 @@ date: 2026-12-27
 
 > **Status: proposed — pre-human-review.** Not yet accepted; do not treat as a decision in force.
 
-# ADR-0443: Who uses an app — the person's use beside the agents', who opens it, and what it is used with
+# ADR-0444: Who uses an app — the person's use beside the agents', who opens it, and what it is used with
 
 ## Context
 

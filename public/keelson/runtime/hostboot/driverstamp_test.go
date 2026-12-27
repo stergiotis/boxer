@@ -56,7 +56,7 @@ func TestBoot_ATakeTheRowCannotCarryRefusesTheBoot(t *testing.T) {
 	assert.ErrorContains(t, err, "driver stamp")
 }
 
-// A run a scene launched is told apart from a person's (ADR-0443 §SD2).
+// A run a scene launched is told apart from a person's (ADR-0444 §SD2).
 func TestStampDriver_AScene(t *testing.T) {
 	var row factsstore.RuntimeStartRow
 	stampDriver(&row, runinfo.BenchTake{}, "appcenter")

@@ -9,7 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
 
-// Who uses the app (ADR-0443, proposed): the person, agents, or a test run
+// Who uses the app (ADR-0444, proposed): the person, agents, or a test run
 // that drives its windows itself. The two sections say apart what an open
 // window alone does not.
 

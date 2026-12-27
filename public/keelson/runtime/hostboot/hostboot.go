@@ -1226,7 +1226,7 @@ func (rt *Runtime) bootWindowHost() (err error) {
 	}
 	rt.Host = host
 	if rec := rt.Trail; rec != nil && windowhost.UseEnv.Get() {
-		// What the person did with each window, as it leaves (ADR-0443).
+		// What the person did with each window, as it leaves (ADR-0444).
 		host.SetUseAudit(func(u windowhost.WindowUse) { recordWindowUse(rec, u, logger) })
 	}
 	// The model service orders its queue by window state (ADR-0300 §SD6).
@@ -2671,7 +2671,7 @@ func connectLading(ctx context.Context) (exec recordstore.ExecutorI, err error) 
 
 // stampDriver writes the driver stamp of a window host's run row (ADR-0344
 // §SD5): the host, the benchmark take the run was started for, or the scene
-// that launched it (ADR-0443 §SD2). A take a scene drives is the take's.
+// that launched it (ADR-0444 §SD2). A take a scene drives is the take's.
 func stampDriver(row *factsstore.RuntimeStartRow, take runinfo.BenchTake, scene string) {
 	if take.IsZero() {
 		row.Driver = factsstore.DriverHost

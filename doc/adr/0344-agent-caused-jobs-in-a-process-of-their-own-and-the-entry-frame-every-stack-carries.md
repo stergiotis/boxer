@@ -528,7 +528,7 @@ columns as it does for a job child.
 ## Update (2026-12-27) — a window host a scene launched stamps `scene`
 
 §SD5 named `scene` and left it to its own ADR, which is
-[ADR-0443](./0443-who-uses-an-app.md) §SD2: driver `scene`, the scene's name as
+[ADR-0444](./0444-who-uses-an-app.md) §SD2: driver `scene`, the scene's name as
 the job. A benchmark take that a scene drives keeps the stamp of the take.
 `driver = 'host'` no longer counts scenes; rows written before this do.
 

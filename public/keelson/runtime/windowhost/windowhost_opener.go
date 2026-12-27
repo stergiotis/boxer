@@ -5,7 +5,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 )
 
-// Opener is who opened a window, stamped on its started row (ADR-0443 §SD4).
+// Opener is who opened a window, stamped on its started row (ADR-0444 §SD4).
 type Opener struct {
 	By factsstore.OpenerE
 	// App is the app that asked, for [factsstore.OpenerApp].

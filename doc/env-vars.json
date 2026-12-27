@@ -3203,7 +3203,7 @@
       "name": "BOXER_WINDOW_USE",
       "type": "bool",
       "default": "true",
-      "description": "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0443); totals and the time of the last input, with no keys, positions or content; false records nothing about the person's use",
+      "description": "record on the trail, as a window closes, how long the person was giving it input and how often they ran each of its app's commands (ADR-0444); totals and the time of the last input, with no keys, positions or content; false records nothing about the person's use",
       "category": "observability",
       "sensitive": false,
       "origin": {

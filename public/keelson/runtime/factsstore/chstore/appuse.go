@@ -1,6 +1,6 @@
 package chstore
 
-// Who uses an app (ADR-0443, proposed): the person, from the use record the
+// Who uses an app (ADR-0444, proposed): the person, from the use record the
 // window host leaves as a window closes, and agents, from the action record.
 // Both reads are folded and bounded, for the reason apptrail.go gives.
 

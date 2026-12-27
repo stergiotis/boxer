@@ -12,7 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 )
 
-// Who uses each app, over the app trail's look-back (ADR-0443, proposed):
+// Who uses each app, over the app trail's look-back (ADR-0444, proposed):
 // folded per app, operation, day or pair in the store, so that a busy month of
 // test runs cannot push a person's sessions past a cap.
 
