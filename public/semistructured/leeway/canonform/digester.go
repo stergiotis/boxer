@@ -1,6 +1,7 @@
 package canonform
 
 import (
+	"crypto/sha3"
 	"hash"
 	"io"
 
@@ -29,19 +30,19 @@ type DigesterI interface {
 	Name() string
 }
 
-// The context strings the default digester derives its two keys from name the
+// The context strings the digesters separate their two levels with name the
 // form, the level and the version: a later form version changes every digest
 // without colliding with this one, and an attribute item can never be
-// mistaken for an entity item. The derived key bytes are pinned by a golden
-// in this package.
+// mistaken for an entity item. The BLAKE3 derived key bytes are pinned by a
+// golden in this package.
 const (
-	// ContextLeafV1 derives the attribute-level (leaf) key.
+	// ContextLeafV1 separates the attribute-level (leaf) domain.
 	ContextLeafV1 = "github.com/stergiotis/boxer leeway canonform v1 attribute"
-	// ContextRecordV1 derives the entity-level (record) key.
+	// ContextRecordV1 separates the entity-level (record) domain.
 	ContextRecordV1 = "github.com/stergiotis/boxer leeway canonform v1 record"
 )
 
-// Blake3DigestSize is the digest length of the default digester.
+// Blake3DigestSize is the digest length of Blake3Digester.
 const Blake3DigestSize = 32
 
 // Blake3Digester is the default digester: BLAKE3-256 in keyed mode, the keys
@@ -77,6 +78,63 @@ func (inst *Blake3Digester) Size() int { return Blake3DigestSize }
 // Name names keyed BLAKE3-256 under the v1 context strings
 // (ContextLeafV1 / ContextRecordV1), whose derived keys a golden pins.
 func (inst *Blake3Digester) Name() string { return "keyed-blake3-256/v1" }
+
+// CShake256DigestSize is the digest length of CShake256Digester.
+const CShake256DigestSize = 32
+
+// CShake256Digester is the NIST SP 800-185 cSHAKE256 digester: 24-round
+// Keccak-f[1600] with 256-bit output and native customization strings
+// ContextLeafV1 / ContextRecordV1 (ADR-0443 §SD2, proposed).
+type CShake256Digester struct{}
+
+var _ DigesterI = (*CShake256Digester)(nil)
+
+// NewCShake256Digester returns a cSHAKE256 digester.
+func NewCShake256Digester() (inst *CShake256Digester) { return &CShake256Digester{} }
+
+func (inst *CShake256Digester) NewLeaf() hash.Hash   { return newCShake256Hash(ContextLeafV1) }
+func (inst *CShake256Digester) NewRecord() hash.Hash { return newCShake256Hash(ContextRecordV1) }
+func (inst *CShake256Digester) Size() int            { return CShake256DigestSize }
+
+// Name names cSHAKE256 with 256-bit output under the v1 context strings.
+func (inst *CShake256Digester) Name() string { return "cshake256/v1" }
+
+// cshake256Hash adapts *sha3.SHAKE to a fixed-length 32-byte hash.Hash whose
+// Sum does not mutate the absorbing sponge state.
+type cshake256Hash struct {
+	s       *sha3.SHAKE
+	scratch *sha3.SHAKE
+}
+
+var _ hash.Hash = (*cshake256Hash)(nil)
+
+func newCShake256Hash(custom string) *cshake256Hash {
+	return &cshake256Hash{s: sha3.NewCSHAKE256(nil, []byte(custom))}
+}
+
+func (inst *cshake256Hash) Write(p []byte) (int, error) { return inst.s.Write(p) }
+func (inst *cshake256Hash) Reset()                      { inst.s.Reset() }
+func (inst *cshake256Hash) Size() int                   { return CShake256DigestSize }
+func (inst *cshake256Hash) BlockSize() int              { return inst.s.BlockSize() }
+
+func (inst *cshake256Hash) Sum(b []byte) []byte {
+	var buf [512]byte
+	state, err := inst.s.AppendBinary(buf[:0])
+	if err != nil {
+		panic("canonform: marshal cshake256 state: " + err.Error())
+	}
+	if inst.scratch == nil {
+		// UnmarshalBinary checks that the receiver is a cSHAKE256 instance
+		// (matching dsbyte and rate) before restoring the serialized state.
+		inst.scratch = sha3.NewCSHAKE256(nil, []byte{0})
+	}
+	if err = inst.scratch.UnmarshalBinary(state); err != nil {
+		panic("canonform: unmarshal cshake256 state: " + err.Error())
+	}
+	var out [CShake256DigestSize]byte
+	_, _ = inst.scratch.Read(out[:])
+	return append(b, out[:]...)
+}
 
 // NewRecordingDigester wraps a digester so that every byte written to a leaf
 // hasher is also copied to leaves and every byte written to a record hasher to
