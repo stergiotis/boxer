@@ -46,7 +46,7 @@ func TestGenerateTrailStore(t *testing.T) {
 			"./coveragebuild_dto.go", "./coveragefunc_dto.go", "./coveragesample_dto.go", "./coverageagentapply_dto.go",
 			// An inference server's logs on the trail (ADR-0421).
 			"./enginerun_dto.go", "./enginerequest_dto.go", "./engineexperts_dto.go",
-			// What the person did with a window (ADR-0444, proposed).
+			// What the person did with a window (ADR-0444).
 			"./windowuse_dto.go",
 			// The audit event is the audit package's (ADR-0327 §SD8); the
 			// store binds it through the alias in auditevent.go.

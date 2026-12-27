@@ -521,7 +521,7 @@ type AppAuditRow struct {
 }
 
 // AppUseRow is one app's windows over the look-back and who used them
-// (ADR-0444, proposed): the person, by the use record a window leaves as it
+// (ADR-0444): the person, by the use record a window leaves as it
 // closes, and agents, by the action record. A window both used counts for
 // both. Windows and calls of test runs — a scene's or a benchmark's — are in
 // TestWindows alone, and calls under a test grant are nowhere.
@@ -610,7 +610,7 @@ type AppPairRow struct {
 const OperationOpenWindow = "open_window"
 
 // AppUseReaderI is the optional capability behind the app center's account of
-// who uses an app (ADR-0444, proposed); consumers type-assert, as they do for
+// who uses an app (ADR-0444); consumers type-assert, as they do for
 // [AppTrailReaderI], and read absence as nothing recorded.
 type AppUseReaderI interface {
 	// AppUse returns one row per app with a window or an agent's call.

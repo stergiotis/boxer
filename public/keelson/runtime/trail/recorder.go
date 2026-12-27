@@ -562,7 +562,7 @@ func (inst *Recorder) LadingPublish(ctx context.Context, at time.Time, c Context
 	})
 }
 
-// WindowUse buffers what the person did with one window (ADR-0444, proposed).
+// WindowUse buffers what the person did with one window (ADR-0444).
 func (inst *Recorder) WindowUse(ctx context.Context, at time.Time, c Context, row WindowUse) (err error) {
 	key := "windowuse|" + inst.unique(at)
 	return inst.write(ctx, key, at, c, func(b *TrailEntityBuilder, id uint64) {

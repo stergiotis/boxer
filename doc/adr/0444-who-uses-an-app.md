@@ -1,10 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-12-27
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-27
 ---
-
-> **Status: proposed — pre-human-review.** Not yet accepted; do not treat as a decision in force.
 
 # ADR-0444: Who uses an app — the person's use beside the agents', who opens it, and what it is used with
 
@@ -147,7 +147,7 @@ windows' time and commands on the trail.
 
 ## Status
 
-Proposed 2026-12-27.
+Accepted 2026-12-27.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 
