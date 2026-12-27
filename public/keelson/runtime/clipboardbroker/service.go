@@ -116,6 +116,24 @@ func (inst Policy) decl() (d cell.Declaration) {
 	return d
 }
 
+// CopyAuditFunc records a copy no journal holds, durably where the host can,
+// before the copy is made; an error refuses the copy. rec says how the copy
+// is to leave, or that the policy refused it.
+type CopyAuditFunc func(ctx context.Context, rec CopyRecord) (err error)
+
+// copyAuditTimeout bounds one CopyAuditFunc call: the person's copy waits
+// for it.
+const copyAuditTimeout = 10 * time.Second
+
+// Option configures a Service.
+type Option func(inst *Service)
+
+// WithCopyAudit gives the service the audit of copies whose run is closed
+// (Payload.ClosedRun). Without one such a copy is refused.
+func WithCopyAudit(audit CopyAuditFunc) (opt Option) {
+	return func(inst *Service) { inst.copyAudit = audit }
+}
+
 // maxHandles bounds the handles the broker keeps; the oldest go first.
 const maxHandles = 256
 
@@ -154,6 +172,7 @@ type Service struct {
 	unsubRes    func()
 	unsubClosed func()
 	policy      Policy
+	copyAudit   CopyAuditFunc
 
 	mu      sync.Mutex
 	pending []string
@@ -180,7 +199,7 @@ func NewService(inst *inprocbus.Inst, log zerolog.Logger) (s *Service, err error
 
 // NewServiceWithPolicy is NewService under the deployment's clipboard
 // policy.
-func NewServiceWithPolicy(inst *inprocbus.Inst, log zerolog.Logger, policy Policy) (s *Service, err error) {
+func NewServiceWithPolicy(inst *inprocbus.Inst, log zerolog.Logger, policy Policy, opts ...Option) (s *Service, err error) {
 	if inst == nil {
 		err = eh.Errorf("clipboardbroker: nil inst")
 		return
@@ -190,6 +209,9 @@ func NewServiceWithPolicy(inst *inprocbus.Inst, log zerolog.Logger, policy Polic
 		log:     log.With().Str("app", string(ServiceAppId)).Logger(),
 		policy:  policy,
 		handles: make(map[string]storedHandle),
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 	s.busClient = inst.NewServiceClient(ServiceAppId, nil, SubjectWrite, SubjectResolve, app.SubjectInstanceClosed)
 	s.unsub, err = s.busClient.Subscribe(SubjectWrite, s.handleWrite)
@@ -412,6 +434,38 @@ func (inst *Service) decideRaw(text string, ownerApp app.AppIdT, ownerInstance u
 	return rec.Handle, rec
 }
 
+// auditClosedRun records a copy from a closed run before it is made. A copy
+// that cannot be recorded becomes a refusal, and the handle decide minted
+// for it is given up. A copy the policy refused stays refused whatever the
+// audit says. The caller does not hold the mutex: the audit may wait on the
+// host's store.
+func (inst *Service) auditClosedRun(text string, rec CopyRecord) (out string, res CopyRecord) {
+	var err error
+	if inst.copyAudit == nil {
+		err = eh.Errorf("this host has no audit trail for it")
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), copyAuditTimeout)
+		defer cancel()
+		err = inst.copyAudit(ctx, rec)
+	}
+	if err == nil {
+		return text, rec
+	}
+	inst.log.Warn().Err(err).Uint64("run", rec.ClosedRun).Msg("clipboardbroker: a copy from a closed run was not recorded")
+	if rec.Refused {
+		return "", rec
+	}
+	if id, ok := IsHandle(rec.Handle); ok {
+		inst.mu.Lock()
+		delete(inst.handles, id)
+		inst.handleOrder = slices.DeleteFunc(inst.handleOrder, func(h string) bool { return h == id })
+		inst.mu.Unlock()
+	}
+	rec.Handle, rec.Plaintext, rec.Recorded = "", false, false
+	rec.Refused, rec.Reason = true, "the conversation is closed and the copy could not be recorded: "+err.Error()
+	return "", rec
+}
+
 // DrainPending returns and clears the accumulated copy requests in arrival
 // order, then resets the queue. The host frame loop calls this once per frame;
 // each returned string becomes one CopyTextToClipboard egui opcode emitted
@@ -463,7 +517,12 @@ func (inst *Service) handleWrite(msg *app.Msg) {
 	} else {
 		text, rec = inst.decideRaw(p.Text, msg.Sender, msg.SenderInstance, exitDec, hasExit)
 	}
-	rec.At, rec.From, rec.FromInstance = time.Now(), msg.Sender, msg.SenderInstance
+	rec.At, rec.From, rec.FromInstance, rec.ClosedRun = time.Now(), msg.Sender, msg.SenderInstance, p.ClosedRun
+	if rec.ClosedRun != 0 {
+		inst.mu.Unlock()
+		text, rec = inst.auditClosedRun(text, rec)
+		inst.mu.Lock()
+	}
 	inst.note(rec)
 	if rec.Refused {
 		inst.mu.Unlock()

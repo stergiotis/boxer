@@ -741,16 +741,22 @@ func (inst *coordinator) awaitClosed(ctx context.Context) (closed bool) {
 // copyEntry journals a copy of labelled text before it is made (ADR-0317
 // §SD1, ADR-0308 §SD2): a copy the journal refuses is not made. Without an
 // open run there is nothing to journal it in, and nothing the copy could
-// carry from a conversation.
-func (inst *coordinator) copyEntry(ctx context.Context, rec clipboardbroker.CopyRecord) (err error) {
+// carry from a conversation. A closed or stranded run, which a read-only
+// conversation shows, takes no entry: closedRun then names it, for the
+// broker to record the copy on the audit trail (ADR-0317, update of
+// 2026-12-27). A deleted run's copy is refused by the append.
+func (inst *coordinator) copyEntry(ctx context.Context, rec clipboardbroker.CopyRecord) (closedRun uint64, err error) {
 	w := inst.journalNow()
 	if w == nil {
 		return
 	}
+	if run := w.Run(); run.State == agentrun.StateClosed || run.State == agentrun.StateStranded {
+		return run.Id, nil
+	}
 	cr := &agentrun.CopyRecord{Digest: rec.Digest, Level: rec.Level, Tier: rec.Tier, Source: rec.Source, Handle: rec.Handle, Plaintext: rec.Plaintext,
 		Recorded: rec.Recorded, Approval: rec.Approval, Raw: rec.Raw, Refused: rec.Refused, Reason: rec.Reason, Bytes: uint32(max(rec.Bytes, 0))}
 	if _, err = inst.append(ctx, w, agentrun.Entry{Kind: agentrun.KindCopy, Key: rec.Handle, Name: rec.Source, Copy: cr, Label: rec.Label}); err != nil {
-		return eb.Build().Errorf("the copy was not journaled: %w", err)
+		return 0, eb.Build().Errorf("the copy was not journaled: %w", err)
 	}
 	return
 }

@@ -32,6 +32,12 @@ type Payload struct {
 	Label agentrun.Label
 	// Source names the widget or app surface the text was copied from.
 	Source string
+	// ClosedRun is the run the text was copied from when its journal takes
+	// no more entries, so no `copy` entry stands for the copy; zero
+	// otherwise. The broker then records the copy through its CopyAuditFunc
+	// before it makes it, and refuses it where it cannot (ADR-0317, update
+	// of 2026-12-27).
+	ClosedRun uint64
 }
 
 // payloadMagic opens a labelled payload on the wire: a byte sequence no
@@ -47,12 +53,14 @@ type wirePayload struct {
 	Exposure []string `json:"exposure,omitempty"`
 	Origin   []string `json:"origin,omitempty"`
 	Source   string   `json:"source,omitempty"`
+	// ClosedRun is the payload's.
+	ClosedRun uint64 `json:"closed_run,omitempty"`
 }
 
 // Encode is the payload as the request's bytes.
 func (inst Payload) Encode() (b []byte, err error) {
 	body, err := buscodec.Encode(wirePayload{Text: inst.Text, Level: uint8(inst.Label.Level), Tier: uint8(inst.Label.Tier),
-		Exposure: inst.Label.Exposure, Origin: inst.Label.Origin, Source: inst.Source})
+		Exposure: inst.Label.Exposure, Origin: inst.Label.Origin, Source: inst.Source, ClosedRun: inst.ClosedRun})
 	if err != nil {
 		err = eh.Errorf("clipboardbroker: encode payload: %w", err)
 		return
@@ -72,7 +80,7 @@ func DecodePayload(b []byte) (p Payload, labelled bool, err error) {
 		err = eh.Errorf("clipboardbroker: decode payload: %w", err)
 		return
 	}
-	p = Payload{Text: w.Text, Label: agentrun.Label{Level: agentrun.LevelE(w.Level), Tier: agentrun.TierE(w.Tier), Exposure: w.Exposure, Origin: w.Origin}, Source: w.Source}
+	p = Payload{Text: w.Text, Label: agentrun.Label{Level: agentrun.LevelE(w.Level), Tier: agentrun.TierE(w.Tier), Exposure: w.Exposure, Origin: w.Origin}, Source: w.Source, ClosedRun: w.ClosedRun}
 	return p, true, nil
 }
 
@@ -115,6 +123,9 @@ type CopyRecord struct {
 	Refused bool   `json:"refused,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Bytes   int    `json:"bytes"`
+	// ClosedRun is the payload's: the run whose journal holds no entry of
+	// this copy. Never on the wire, as the caller named it.
+	ClosedRun uint64 `json:"-"`
 	// At, From and FromInstance are when and from which window the broker
 	// took the copy: the ring's, for keelson('clipboard_copies'), never on
 	// the wire.

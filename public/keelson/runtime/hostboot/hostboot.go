@@ -995,7 +995,7 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 		// clearance is the free tier, the approval mapping says what may go
 		// above it, and an organisation-managed host enforces where an
 		// administered one records.
-		clipSvc, clipErr := clipboardbroker.NewServiceWithPolicy(rt.Bus, logger, clipboardbroker.PolicyOf(*rt.Cell))
+		clipSvc, clipErr := clipboardbroker.NewServiceWithPolicy(rt.Bus, logger, clipboardbroker.PolicyOf(*rt.Cell), clipboardbroker.WithCopyAudit(copyAuditOf(rt.Trail)))
 		if clipErr != nil {
 			logger.Warn().Err(clipErr).Msg("clipboardbroker: service start failed; clipboard.* will be unbound")
 		} else {

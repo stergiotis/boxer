@@ -268,6 +268,35 @@ every copy is recorded and none is kept back as a handle. The record is
 the broker's ring, served as `keelson('clipboard_copies')` where the tab
 answers keelson SQL; a tab has no journal.
 
+### 2026-12-27 — a copy from a closed run is recorded on the audit trail
+
+SD1 journals a copy before the broker is asked, so a refused journal write
+refuses the copy. A conversation the chat shows read-only has a closed or
+stranded run, whose journal takes no entry by design: the rule refused every
+copy from it, though the text stayed on the screen.
+
+Such a copy is now recorded elsewhere, and still first. The payload names
+the closed run (`Payload.ClosedRun`), and the broker hands its record to the
+host's `CopyAuditFunc` before it queues the text. The host writes an audit
+event ([ADR-0296](./0296-audit-events-as-a-trail-component.md)), domain
+`clipboard`, action `copy`: the run and the window, and the digest, label,
+source and verdict. The handle id is left out, as it is from
+`keelson('clipboard_copies')`. The policy of SD3 and SD4 applies unchanged.
+
+What differs from a journaled copy:
+
+- The event is on the trail and not in the run's own chain, so verifying the
+  run does not show that its text was copied after it closed. Reopening the
+  run to add the entry was rejected: a stranded run does not resume, and the
+  read would change the record it reads.
+- Where the trail is not durable, `BOXER_TRAIL_REQUIRED` decides, as it does
+  for a model call: set, the copy is refused; unset, it is made with the
+  broker's ring and log as its only record.
+- A broker built without a `CopyAuditFunc` refuses such a copy.
+
+A copy from an open run is journaled as before, and a refused write still
+refuses it. A deleted run's copy is still refused.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md) — the `clipboard.write` capability.
