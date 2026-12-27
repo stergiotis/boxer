@@ -36,6 +36,7 @@ type pageTab struct {
 
 // sectionTitles names the sections; menus and pages use the same words.
 var sectionTitles = map[string]string{
+	secUse: "Who used it", secLaunches: "Who opened it", secCommands: "Operations used", secPartners: "Used together with",
 	secRuns: "Sessions", secLogs: "Log", secAudit: "Requests to the runtime", secRun: "Events in this process",
 	secCaps: "Held by its open windows", secDeclared: "Declared by the app",
 	secState: "Kept between sessions", secDatasets: "Published datasets", secJobs: "Background jobs",
@@ -67,6 +68,7 @@ func buildTabs(g *global, p *page, adrDir string) []pageTab {
 		return s
 	}
 	return []pageTab{
+		{"Use", []section{mk(useSection(p)), mk(launchesSection(p)), mk(commandsSection(p)), mk(partnersSection(p))}},
 		{"Activity", []section{mk(runsSection(p)), mk(logsSection(p)), mk(auditSection(p)), mk(eventsSection(p))}},
 		{"Permissions", []section{mk(capsSection(p)), mk(declaredSection(g, p))}},
 		{"Data", []section{mk(stateSection(p)), mk(datasetsSection(p)), mk(jobsSection(p))}},

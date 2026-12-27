@@ -86,7 +86,7 @@ func (inst *App) takeOutcomes() {
 func (inst *App) render() {
 	snap := inst.snapshot()
 	probes := dockfront.Probes{Scope: "appcenter-" + strconv.FormatUint(inst.selfKey, 10)}
-	if v, ok := inst.follow.Step(uint8(inst.view), probes.Drawn(viewTabBase, 2)); ok {
+	if v, ok := inst.follow.Step(uint8(inst.view), probes.Drawn(viewTabBase, int(viewCount))); ok {
 		inst.setViewGesture(viewE(v))
 	}
 	for range c.PanelBottomInside(inst.ids.PrepareStr("status")).Resizable(false).KeepIter() {
@@ -94,7 +94,7 @@ func (inst *App) render() {
 	}
 	for range c.PanelCentralInside().KeepIter() {
 		for dock := range c.DockArea(inst.ids.PrepareStr("views")) {
-			dock.InitRoot(viewTabBase+uint64(viewRunning), viewTabBase+uint64(viewApps))
+			dock.InitRoot(viewTabBase+uint64(viewRunning), viewTabBase+uint64(viewApps), viewTabBase+uint64(viewTogether))
 			if inst.follow.Raising() {
 				dock.ActivateTab(viewTabBase + uint64(inst.view))
 				c.RequestRepaint()
@@ -112,6 +112,14 @@ func (inst *App) render() {
 				probes.Mark(viewTabBase + uint64(viewApps))
 				if inst.view == viewApps {
 					inst.renderAppsTab(&snap)
+				} else {
+					c.RequestRepaint()
+				}
+			}
+			for range dock.TabNoScroll(viewTabBase+uint64(viewTogether), "Used together") {
+				probes.Mark(viewTabBase + uint64(viewTogether))
+				if inst.view == viewTogether {
+					inst.renderTogetherTab(&snap)
 				} else {
 					c.RequestRepaint()
 				}
@@ -188,6 +196,10 @@ func (inst *App) statusText(snap *snapshot, now time.Time) string {
 		return "Nothing read"
 	case inst.view == viewRunning:
 		return shownText(len(inst.running.windowsShown), len(snap.running.view.rows), "window", "windows", snap.running.read, now)
+	case inst.view == viewTogether && snap.pairs.read.IsZero():
+		return "Reading the apps used together…"
+	case inst.view == viewTogether:
+		return "The last 30 days, read " + humanfmt.Away(snap.pairs.read, now)
 	}
 	if snap.global.read.IsZero() {
 		return "Reading the apps…"

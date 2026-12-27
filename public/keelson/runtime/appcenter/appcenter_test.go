@@ -41,6 +41,11 @@ var statements = []struct{ table, sql string }{
 	{llm.TableCalls, llmSql},
 	{watchbill.TableJobs, jobsSql},
 	{adhocdata.CatalogTableName, datasetsSql},
+	{providers.TableAppUse, useSql},
+	{providers.TableAppCommands, commandsSql},
+	{providers.TableAppLaunches, launchesSql},
+	{providers.TableAppPairs, partnersSql},
+	{providers.TableAppPairs, pairsSql},
 	{providers.TableAppRuns, runsSql},
 	{providers.TableAppLogs, logsSql},
 	{providers.TableAppAudit, auditSql},
@@ -178,11 +183,16 @@ func TestEveryLensReadsOverTheBus(t *testing.T) {
 		"tasks": {p.tasks.state, p.tasks.note}, "events": {p.events.state, p.events.note},
 		"state": {p.state.state, p.state.note}, "llm": {p.llm.state, p.llm.note},
 		"jobs": {p.jobs.state, p.jobs.note}, "datasets": {p.datasets.state, p.datasets.note},
+		"use": {p.use.state, p.use.note}, "commands": {p.commands.state, p.commands.note},
+		"launches": {p.launches.state, p.launches.note}, "partners": {p.partners.state, p.partners.note},
 		"runs": {p.runs.state, p.runs.note}, "logs": {p.logs.state, p.logs.note}, "audit": {p.audit.state, p.audit.note},
 		"frames": {p.frames.state, p.frames.note},
 	} {
 		assert.Equal(t, lensStateOk, st.s, "%s: %s", name, st.note)
 	}
+
+	pr := readPairs(ctx, r, pairs{})
+	assert.Equal(t, lensStateOk, pr.pairs.state, pr.pairs.note)
 
 	rn := readRunning(ctx, r, running{})
 	for name, st := range map[string]struct {
@@ -415,6 +425,8 @@ func TestPlayQueriesRunOnTheEngine(t *testing.T) {
 			{Pattern: chlocalbroker.SubjectExecAll, Direction: app.CapDirectionBoth, Reason: "test"},
 		}),
 	}, logger)
+	require.NoError(t, err)
+	_, _, err = e.Query(context.Background(), pairsPlaySql(operatorAgent), "TabSeparated")
 	require.NoError(t, err)
 	for _, key := range playSections {
 		sql, ok := playQuery(key, "github.com/stergiotis/boxer/apps/appstate", "apps/appstate")

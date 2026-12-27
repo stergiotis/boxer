@@ -42,7 +42,8 @@ The services are not in it; `keelson('services')` lists them.
 
 ## Commands that change the view
 
-- `set_view` — shows `running` or `apps`.
+- `set_view` — shows `running`, `apps` or `together`, which apps were used in one session. Its rows are
+  `keelson('app_pairs')`.
 - `show_app` — opens an app's page. An id that is not registered is refused;
   `keelson('apps')` lists them.
 - `set_filter` and `set_running_filter` — set a filter: regular expressions

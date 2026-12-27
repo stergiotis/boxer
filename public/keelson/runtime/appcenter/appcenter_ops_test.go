@@ -109,7 +109,7 @@ func TestSetViewKeepsTheSelection(t *testing.T) {
 	require.NoError(t, command(t, inst, opSetView, SetViewArgs{View: viewAppsName}))
 	assert.Equal(t, viewApps, inst.view)
 	assert.False(t, inst.wantRunning)
-	assert.Equal(t, "view is running or apps", refusal(command(t, inst, opSetView, SetViewArgs{View: "windows"})).Reason)
+	assert.Equal(t, "view is running, apps or together", refusal(command(t, inst, opSetView, SetViewArgs{View: "windows"})).Reason)
 	require.NoError(t, command(t, inst, opSetView, SetViewArgs{View: viewRunningName}))
 	require.NoError(t, command(t, inst, opShowApp, ShowAppArgs{AppId: string(AppId)}))
 	assert.Equal(t, viewApps, inst.view, "show_app of the selected app still switches the tab")

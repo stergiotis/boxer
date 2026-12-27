@@ -15,8 +15,9 @@ what one app did, what it may do and what it keeps. Knows the apps by name;
 does not need to know how they are built. The window has not been tested
 with such a person.
 
-It has two tabs. **Running** lists what is open and at work now. **Apps**
-has a page for every app, open or not.
+It has three tabs. **Running** lists what is open and at work now. **Apps**
+has a page for every app, open or not. **Used together** shows which apps go
+into the same piece of work.
 
 ## Finding the window that slows everything down
 
@@ -60,9 +61,12 @@ window is never paused that way, and closes last.
 
 **Apps** lists the apps by name; its filter looks in the id, the name and the
 summary. The page begins with what the app is for and, in a line, whether it
-is open, when it was last used, whether it logged errors and how much it
-keeps. Its tabs answer one question each:
+is open, how a person and agents used it, whether it logged errors and how
+much it keeps. Its tabs answer one question each:
 
+- **Use**: who used it in the last 30 days, a person or agents, who opened its
+  windows, which of its operations each of them ran, and which other apps they
+  used in the same session.
 - **Activity**: what it did. Its sessions, its log, what it asked the runtime
   for, and the events of this process.
 - **Permissions**: what it may do. What the app declares, and what its open
@@ -77,8 +81,33 @@ A list that is empty says why: there is nothing, this host does not record
 it, or the runtime refused to show it. **Open in play** opens the whole table
 a list is taken from.
 
+## Seeing which apps go together
+
+**Used together** sets the apps against each other. The number where the row of
+one meets the column of another counts the sessions that used both, and its
+shade follows the count. A column carries the number of its app's
+row; point at a cell to read both names. On the diagonal is how many sessions
+used the app at all. **A person** counts runs of the desktop, from its start to
+its exit; **Agents** counts conversations. Double-click a row for the app's
+page. The 20 most used apps have room; **Open in play** has every pair.
+
 ## How far to trust it
 
+- A desktop that is left running for days is one session, so everything a person
+  used on it counts as used together.
+- Who opened a window is known since it is recorded. A button or a link in an
+  app's window counts for that app and not for whoever pressed it, and choosing
+  an app that is open already raises its window and opens none.
+- A person's time in an app is the time between inputs at most half a minute
+  apart. Reading without touching anything, and typing while the pointer
+  rests, are not in it.
+- A person's commands are those the app routes through its operations catalog.
+  Apps differ in how many of their controls do, so compare the two sides within
+  one app rather than two apps with each other.
+- A window's use is written as it closes. One that is still open, or whose
+  process was killed, is counted as not known.
+- Windows a scene or a benchmark drove are counted apart as test runs. Runs from
+  before the host marked its scenes count as windows not known.
 - The task counts are a lower bound: work a window starts without the task
   API is not seen.
 - No memory figure is given per window, since the program's memory is shared

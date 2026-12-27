@@ -130,7 +130,9 @@ func appStanding(p *page, now time.Time) string {
 			parts = append(parts, "No window open")
 		}
 	}
-	if p.runs.state == lensStateOk {
+	if p.use.state == lensStateOk {
+		parts = append(parts, useStanding(&p.use.cols, now)...)
+	} else if p.runs.state == lensStateOk {
 		s := summarizeRuns(&p.runs.cols)
 		switch {
 		case s.sessions == 0:

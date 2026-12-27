@@ -42,11 +42,16 @@ const (
 const (
 	viewRunningName = "running"
 	viewAppsName    = "apps"
+	// viewTogetherName is the Used together tab.
+	viewTogetherName = "together"
 )
 
 func viewName(v viewE) (s string) {
-	if v == viewApps {
+	switch v {
+	case viewApps:
 		return viewAppsName
+	case viewTogether:
+		return viewTogetherName
 	}
 	return viewRunningName
 }
@@ -57,8 +62,10 @@ func parseView(s string) (v viewE, err error) {
 		v = viewRunning
 	case viewAppsName:
 		v = viewApps
+	case viewTogetherName:
+		v = viewTogether
 	default:
-		err = app.RefuseOperation("view is " + viewRunningName + " or " + viewAppsName)
+		err = app.RefuseOperation("view is " + viewRunningName + ", " + viewAppsName + " or " + viewTogetherName)
 	}
 	return
 }
@@ -100,7 +107,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 
 // View is get_view's result.
 type View struct {
-	View          string    `desc:"the tab shown: running, every open window, or apps, the app list and an app's page"`
+	View          string    `desc:"the tab shown: running, every open window, apps, the app list and an app's page, or together, which apps one session used, whose rows are keelson('app_pairs')"`
 	Selected      string    `desc:"the app whose page the apps tab shows; empty shows the list alone"`
 	Filter        string    `desc:"the list's filter: regular expressions separated by spaces, each found in an app's id, name or summary, case ignored"`
 	Listed        int       `desc:"apps the list shows under the filter"`
@@ -117,7 +124,7 @@ type ShowAppArgs struct {
 
 // SetViewArgs switches the tab.
 type SetViewArgs struct {
-	View string `desc:"running or apps"`
+	View string `desc:"running, apps or together"`
 }
 
 // RunningWindow is one open window as the Running tab last read it.

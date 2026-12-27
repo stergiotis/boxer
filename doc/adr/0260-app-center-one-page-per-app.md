@@ -280,6 +280,19 @@ statement per read. The app list and the sections' tables are `recordtable`
 grids, and the app list's filter is the regex battery described in ADR-0348's
 update of the same day.
 
+### 2026-12-27 — §SD4, §SD5: who uses the app
+
+A sixth tab, Use, comes first. It shows who used the app in the look-back, a
+person, agents or a test run, and how often the person and agents ran each
+operation. Its two tables, `app_use` and `app_commands`, are described in
+[ADR-0443](./0443-who-uses-an-app.md) with what they can and cannot see. The
+line the page begins with says the same in short, where it had counted every
+opened window as a use.
+
+The tab also says who opened the windows and which apps were used in the same
+session. A third tab of the window, *Used together*, shows the latter for all apps
+as a matrix.
+
 ## References
 
 - [ADR-0026](./0026-app-runtime-and-capability-subjects.md): the subjects and grants every read goes through.
