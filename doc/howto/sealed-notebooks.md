@@ -181,8 +181,7 @@ the text. The widget gallery's notebook demo draws a fixture, and
 ## 7. Read it live
 
 A notebook can also be read over the data as it stands, without storing
-anything ([ADR-0380](../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
-proposed). **Run** above the notebook computes its records on the server the
+anything ([ADR-0380](../adr/0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md)). **Run** above the notebook computes its records on the server the
 `CLICKHOUSE_*` variables name — the statements collection sends, read-only —
 and shows the notebook over the results. **Run this** beside a query computes
 that query with what it reads and what reads it, and leaves the other results
@@ -296,7 +295,9 @@ same rules as steps 1 and 2 above, which is what an agent is taught.
   keeps, beside each blob, `at`: the time that result was computed.
 - **The menu also exports** the notebook with its results as one file or one
   HTML page, or its text alone.
-- **What a closed window keeps** is bounded at 48 KiB of text.
+- **What a closed window keeps** is the text and changes of every edited
+  notebook it had, not the results. **Open edited** in the next window lists
+  them.
 - **A value the queries share** is set in one place: a query of constants, such
   as `SELECT 'emea' AS region`, is shown as a field, and the others read it with
   `(SELECT region FROM settings)`.

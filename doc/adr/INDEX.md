@@ -452,4 +452,5 @@ withdrawn, deferred — is described in the
 | [0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) | Capability system unification — algebraic bus filters, monotonic authority lattice, and dual-lattice exits | accepted | 2026-12-24 |  |
 | [0439](./0439-public-analytics-orthogonality-and-semantic-hardening.md) | `public/analytics` orthogonality, concurrency boundaries, and semantic hardening | accepted | 2026-12-18 |  |
 | [0440](./0440-recordtable-activation-selection-footer-and-inline-cells.md) | recordtable activation, multi-row selection, sticky footer, and inline cell faces | proposed | 2026-12-26 |  |
+| [0441](./0441-notebook-drafts.md) | A closed notebook window leaves its unsaved notebooks as drafts | proposed | 2026-12-27 |  |
 | [0442](./0442-notebook-values-to-set.md) | A notebook's parameters are a query of constants, drawn as fields | proposed | 2026-12-27 |  |

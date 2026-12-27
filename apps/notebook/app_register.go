@@ -76,7 +76,9 @@ var manifest = app.Manifest{
 	// The open notebook is kept across a close (ADR-0148): by its snapshot,
 	// with its text when that was edited here.
 	Workingset: true,
-	Operations: ops.Catalog(),
+	// The notebooks with work in them that a closed window had (ADR-0441).
+	PersistedKeys: []string{draftIndexKey, draftKeyPrefix},
+	Operations:    ops.Catalog(),
 	// An agent opens the window to write a notebook and run its records on
 	// the environment's server, so the request that opens it asks for that
 	// server too.

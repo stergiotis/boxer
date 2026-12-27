@@ -102,7 +102,7 @@ func TestRestoreRefusesAHistoryItCannotRead(t *testing.T) {
 		"not base64":        historyPrefix + "!!!",
 		"not gzip":          historyPrefix + "AAAA",
 		"out of order":      `[{"n":2,"text":"a","atMs":1},{"n":1,"text":"b","atMs":2}]`,
-		"a text over bound": `[{"n":1,"text":"` + strings.Repeat("a", MaxBytes+1) + `","atMs":1}]`,
+		"a text over bound": `[{"n":1,"text":"` + strings.Repeat("a", RevisionMaxBytes+1) + `","atMs":1}]`,
 	} {
 		assert.Error(t, d.Restore("n", "x", h), name)
 	}

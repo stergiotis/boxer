@@ -6,12 +6,10 @@ package notebook
 // of no snapshot, book or file, would be lost with that: it is kept instead,
 // as it was left, and Open edited in the Notebook menu brings it back.
 //
-// What is kept is the text with its changes, marks and undo, and it lives as
-// long as the window; the results of its runs are let go. One whose text was
-// stored is no longer kept.
-//
-// deferred: a store for drafts that outlives the window; it is an ADR of its
-// own.
+// What is kept is the text with its changes, marks and undo; the results of
+// its runs are let go. One whose text was stored is no longer kept. When the
+// window closes, the text and its changes go on as a draft
+// (notebook_drafts.go).
 
 import (
 	"bytes"
@@ -25,7 +23,7 @@ import (
 const (
 	labelOpenEdited = "Open edited"
 	whyNoEdited     = "No edited notebook was left for another one."
-	tipEdited       = "As it was left, without the results of its runs. It is kept while this window is open."
+	tipEdited       = "As it was left, without the results of its runs."
 )
 
 // keptState is the documents set aside, oldest first.
@@ -65,7 +63,7 @@ func (inst *App) keepUnsaved(next *document) {
 	if !cur.edited {
 		what = "handed-over"
 	}
-	inst.setNote("The " + what + " " + cur.name + " is kept while this window is open. " + labelOpenEdited + ", in the Notebook menu, brings it back.")
+	inst.setNote("The " + what + " " + cur.name + " is kept. " + labelOpenEdited + ", in the Notebook menu, brings it back.")
 }
 
 // keep adds doc to the kept documents. One that is the same text from the
@@ -112,6 +110,9 @@ func (inst *App) openEdited(id uint64) (err error) {
 			return nil
 		}
 	}
+	if slices.ContainsFunc(inst.drafts.list(), func(e draftEntry) bool { return e.Id == id }) {
+		return inst.openDraft(id)
+	}
 	return app.RefuseOperation("no edited notebook of that id is kept; list_edited lists the ones there are")
 }
 
@@ -156,7 +157,8 @@ var atomsMenuEdited = c.Atoms().Text(labelOpenEdited).Keep()
 // renderEditedMenu draws the kept documents as a submenu of the Notebook
 // menu, or the greyed item that stands for it where there are none.
 func (inst *App) renderEditedMenu(ctx app.FrameContextI) {
-	if len(inst.kept.docs) == 0 {
+	drafts := inst.drafts.list()
+	if len(inst.kept.docs) == 0 && len(drafts) == 0 {
 		_ = inst.menuItem("editedNone", labelOpenEdited, "", whyNoEdited)
 		return
 	}
@@ -170,6 +172,7 @@ func (inst *App) renderEditedMenu(ctx app.FrameContextI) {
 					}
 				}
 			}
+			inst.renderDrafts(ctx, drafts)
 		}
 	}
 }

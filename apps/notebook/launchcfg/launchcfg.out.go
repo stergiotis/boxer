@@ -40,6 +40,7 @@ var (
 	kindNotebookLaunchPath     uint64
 	kindNotebookLaunchBook     uint64
 	kindNotebookLaunchHistory  uint64
+	kindNotebookLaunchDraft    uint64
 )
 
 func init() {
@@ -50,6 +51,7 @@ func init() {
 	kindNotebookLaunchPath = vdd.MembNotebookLaunchPath.GetId().Value()
 	kindNotebookLaunchBook = vdd.MembNotebookLaunchBook.GetId().Value()
 	kindNotebookLaunchHistory = vdd.MembNotebookLaunchHistory.GetId().Value()
+	kindNotebookLaunchDraft = vdd.MembNotebookLaunchDraft.GetId().Value()
 	buscodec.Register[NotebookLaunch](notebookLaunchBusCodec)
 }
 
@@ -120,6 +122,7 @@ type NotebookLaunchColumns struct {
 	Path      []string
 	Book      []string
 	History   []string
+	Draft     []uint64
 }
 
 // Len returns the number of rows currently in the batch.
@@ -142,6 +145,7 @@ func (c *NotebookLaunchColumns) Append(row NotebookLaunch) {
 	c.Path = append(c.Path, row.Path)
 	c.Book = append(c.Book, row.Book)
 	c.History = append(c.History, row.History)
+	c.Draft = append(c.Draft, row.Draft)
 }
 
 // Row reconstructs entity i as an AoS NotebookLaunch record. Inverse of
@@ -158,6 +162,7 @@ func (c *NotebookLaunchColumns) Row(i int) (row NotebookLaunch) {
 	row.Path = c.Path[i]
 	row.Book = c.Book[i]
 	row.History = c.History[i]
+	row.Draft = c.Draft[i]
 	return
 }
 
@@ -306,6 +311,9 @@ func NotebookLaunchBuildEntities[
 		u64ArraySecAttr_Mount := u64ArraySec.BeginAttributeSingle(c.Mount[i])
 		u64ArraySecAttr_Mount.AddMembershipLowCardRefP(kindNotebookLaunchMount)
 		u64ArraySecAttr_Mount.EndAttributeP()
+		u64ArraySecAttr_Draft := u64ArraySec.BeginAttributeSingle(c.Draft[i])
+		u64ArraySecAttr_Draft.AddMembershipLowCardRefP(kindNotebookLaunchDraft)
+		u64ArraySecAttr_Draft.EndAttributeP()
 		u64ArraySec.EndSection()
 		// --- i64Array. ---
 		i64ArraySec := dml.GetSectionI64Array()
@@ -364,6 +372,9 @@ func NotebookLaunchEmitSectionU64Array[
 	u64ArraySecAttr_Mount := u64ArraySec.BeginAttributeSingle(row.Mount)
 	u64ArraySecAttr_Mount.AddMembershipLowCardRefP(kindNotebookLaunchMount)
 	u64ArraySecAttr_Mount.EndAttributeP()
+	u64ArraySecAttr_Draft := u64ArraySec.BeginAttributeSingle(row.Draft)
+	u64ArraySecAttr_Draft.AddMembershipLowCardRefP(kindNotebookLaunchDraft)
+	u64ArraySecAttr_Draft.EndAttributeP()
 	return
 }
 
@@ -609,6 +620,9 @@ func NotebookLaunchFillFromArrow[
 		var u64ArrayMountVal uint64
 		var u64ArrayMountCount int
 		var u64ArrayMountLastAttr int64
+		var u64ArrayDraftVal uint64
+		var u64ArrayDraftCount int
+		var u64ArrayDraftLastAttr int64
 		nu64Array := u64ArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 		for attrJ := int64(0); attrJ < nu64Array; attrJ++ {
 			for membID := range u64ArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -624,6 +638,17 @@ func NotebookLaunchFillFromArrow[
 						return
 					}
 					u64ArrayMountVal = val
+				case kindNotebookLaunchDraft:
+					if u64ArrayDraftLastAttr != attrJ+1 {
+						u64ArrayDraftLastAttr = attrJ + 1
+						u64ArrayDraftCount++
+					}
+					val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+					if valErr != nil {
+						err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "notebookLaunchDraft").Str("field", "Draft").Errorf("slot u64Array@notebookLaunchDraft (field Draft) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+						return
+					}
+					u64ArrayDraftVal = val
 				}
 			}
 		}
@@ -632,6 +657,11 @@ func NotebookLaunchFillFromArrow[
 			return
 		}
 		c.Mount = append(c.Mount, u64ArrayMountVal)
+		if u64ArrayDraftCount != 1 {
+			err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "notebookLaunchDraft").Int("got", u64ArrayDraftCount).Errorf("slot u64Array@notebookLaunchDraft (field Draft) carries %d attributes but the DTO admits exactly 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayDraftCount)
+			return
+		}
+		c.Draft = append(c.Draft, u64ArrayDraftVal)
 		// --- i64Array. ---
 		var i64ArraySnapNanosVal int64
 		var i64ArraySnapNanosCount int
@@ -824,6 +854,9 @@ func NotebookLaunchReadRow[
 	var u64ArrayMountVal uint64
 	var u64ArrayMountCount int
 	var u64ArrayMountLastAttr int64
+	var u64ArrayDraftVal uint64
+	var u64ArrayDraftCount int
+	var u64ArrayDraftLastAttr int64
 	nu64Array := u64ArrayAttrs.GetNumberOfAttributes(raruntime.EntityIdx(i))
 	for attrJ := int64(0); attrJ < nu64Array; attrJ++ {
 		for membID := range u64ArrayMembs.GetMembValueLowCardRef(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ)) {
@@ -839,6 +872,17 @@ func NotebookLaunchReadRow[
 					return
 				}
 				u64ArrayMountVal = val
+			case kindNotebookLaunchDraft:
+				if u64ArrayDraftLastAttr != attrJ+1 {
+					u64ArrayDraftLastAttr = attrJ + 1
+					u64ArrayDraftCount++
+				}
+				val, valErr := u64ArrayAttrs.GetAttrValueSingle(raruntime.EntityIdx(i), raruntime.AttributeIdx(attrJ))
+				if valErr != nil {
+					err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "notebookLaunchDraft").Str("field", "Draft").Errorf("slot u64Array@notebookLaunchDraft (field Draft) has an attribute carrying other than one value, but the field's `,unit` shape admits exactly one: %w", valErr)
+					return
+				}
+				u64ArrayDraftVal = val
 			}
 		}
 	}
@@ -851,6 +895,16 @@ func NotebookLaunchReadRow[
 		present = true
 	} else {
 		absentSlots = append(absentSlots, "u64Array@notebookLaunchMount")
+	}
+	if u64ArrayDraftCount > 1 {
+		err = eb.Build().Int("row", i).Str("section", "u64Array").Str("membership", "notebookLaunchDraft").Int("got", u64ArrayDraftCount).Errorf("slot u64Array@notebookLaunchDraft (field Draft) carries %d attributes but the DTO admits at most 1 — several producers claim this slot, so the reader cannot tell which attribute is this kind's", u64ArrayDraftCount)
+		return
+	}
+	if u64ArrayDraftCount == 1 {
+		row.Draft = u64ArrayDraftVal
+		present = true
+	} else {
+		absentSlots = append(absentSlots, "u64Array@notebookLaunchDraft")
 	}
 	// --- i64Array. ---
 	var i64ArraySnapNanosVal int64

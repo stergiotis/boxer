@@ -181,8 +181,9 @@ greyed and says why.
   newest snapshot of each mount, at its root and one folder down.
 - **Open committed** lists the notebooks this build ships.
 - **Open edited** lists edited notebooks that another one took the place of,
-  as they were left, without the results of their runs. They are gone when
-  the window closes: store or export the ones to keep.
+  and the ones closed windows left, as they were, without the results of their
+  runs. The last thirty of closed windows are kept; store or export the ones
+  that matter.
 - **Open sample** has `minimal`, `report`, `renderers` and `decisions`, a
   report over boxer's own decision records.
 

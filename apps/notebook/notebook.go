@@ -181,6 +181,9 @@ type App struct {
 	// another document.
 	externalEdit externaledit.Editing
 
+	// drafts is the notebooks closed windows left (notebook_drafts.go).
+	drafts draftsState
+
 	// handed is a text a launch carried for the snapshot being opened: put
 	// in place of the snapshot's when it lands, as an edit of it.
 	handed     string
@@ -321,6 +324,7 @@ const (
 	codeMountFailed        = "mount_failed"
 	codeStoreUnreadable    = "store_unreadable"
 	codeBookUnreadable     = "book_unreadable"
+	codeDraftUnreadable    = "draft_unreadable"
 	codeTypingLost         = "typing_lost"
 	codeFileNotOpened      = "file_not_opened"
 	codeNotExported        = "not_exported"
@@ -371,6 +375,11 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.setCells(newCellStack(inst.ids, inst.newClient()))
 	inst.setBoard(problems.Attach(ctx))
 	inst.suggestedTo = suggestions.Attach(ctx)
+	if storage := ctx.Storage(); storage != nil {
+		if _, none := storage.(*app.NoopStorage); !none {
+			inst.drafts.storage = storage
+		}
+	}
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
@@ -406,6 +415,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 func (inst *App) Unmount(ctx app.MountContextI) (err error) {
 	inst.stopFollow()
 	inst.externalEdit.End()
+	inst.drafts.release()
 	if inst.player != nil {
 		inst.player.Stop()
 	}
@@ -731,6 +741,7 @@ func (inst *App) poll() (busy bool) {
 	working := func() bool { return inst.nb != nil && (inst.cells.runBusy() || inst.cells.next != nil) }
 	was := working()
 	busy = inst.cells.poll()
+	busy = inst.pollDrafts() || busy
 	if was || working() {
 		inst.agents.busyAt = inst.agents.polls
 	}

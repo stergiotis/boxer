@@ -50,4 +50,9 @@ type NotebookLaunch struct {
 	// History is the changes before Text, as the window kept them when it was
 	// closed; empty from another app.
 	History string `lw:"notebookLaunchHistory,textArray"`
+
+	// Draft names the draft the text is of in the notebook app's own store
+	// (ADR-0441), 0 for none. Text is empty where it is too long to come
+	// along, and is then the draft's.
+	Draft uint64 `lw:"notebookLaunchDraft,u64Array"`
 }

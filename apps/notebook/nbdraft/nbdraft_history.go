@@ -29,7 +29,9 @@ const (
 	MaxBytes     = 48 << 10
 	MaxRevisions = 200
 	KeptMaxBytes = 60 << 10
-	noteMaxRunes = 120
+	// RevisionMaxBytes bounds one revision of a kept history.
+	RevisionMaxBytes = 1 << 20
+	noteMaxRunes     = 120
 	// historyRawMaxBytes bounds what history compresses, and what restore
 	// decompresses.
 	historyRawMaxBytes = 2 << 20
@@ -82,8 +84,7 @@ type Draft struct {
 	Name string
 	// Revs are the revisions kept, oldest first; they are not changed in place.
 	Revs []Revision
-	// Limit bounds the text in bytes; 0 is MaxBytes. Only a text of MaxBytes
-	// is kept by a closed window.
+	// Limit bounds the text in bytes; 0 is MaxBytes.
 	Limit int
 	// lastN is the highest revision number handed out; a number is not
 	// handed out twice.
@@ -167,9 +168,9 @@ func (inst *Draft) History(budget int) (encoded string, err error) {
 	}
 	older := inst.Revs[:len(inst.Revs)-1]
 	from, raw := len(older), 0
-	// A revision over MaxBytes is not read back, and nothing before it is
+	// A revision over RevisionMaxBytes is not read back, and nothing before it is
 	// kept without it.
-	for from > 0 && len(older[from-1].Text) <= MaxBytes && raw+len(older[from-1].Text) <= historyRawMaxBytes {
+	for from > 0 && len(older[from-1].Text) <= RevisionMaxBytes && raw+len(older[from-1].Text) <= historyRawMaxBytes {
 		from--
 		raw += len(older[from].Text)
 	}
@@ -224,7 +225,7 @@ func decodeHistory(history string) (revs []Revision, err error) {
 		if zErr != nil {
 			return nil, eh.Errorf("decode the draft's history: %w", zErr)
 		}
-		defer zr.Close()
+		defer func() { _ = zr.Close() }()
 		// Twice the bound, since JSON escapes what the texts hold.
 		if raw, err = io.ReadAll(io.LimitReader(zr, 2*historyRawMaxBytes+1)); err != nil {
 			return nil, eh.Errorf("decode the draft's history: %w", err)
@@ -241,8 +242,8 @@ func decodeHistory(history string) (revs []Revision, err error) {
 		if r.N <= last {
 			return nil, eh.Errorf("decode the draft's history: revision %d follows %d", r.N, last)
 		}
-		if len(r.Text) > MaxBytes {
-			return nil, eh.Errorf("decode the draft's history: revision %d is over the %d bytes a draft holds", r.N, MaxBytes)
+		if len(r.Text) > RevisionMaxBytes {
+			return nil, eh.Errorf("decode the draft's history: revision %d is over the %d bytes a draft holds", r.N, RevisionMaxBytes)
 		}
 		last = r.N
 	}

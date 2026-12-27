@@ -39,7 +39,7 @@ edited** brings it back with the change in it.
 {"do":"click","name":"report","role":"button","settleMs":600}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"wait","value":"report.md","role":"label"}
-{"do":"wait","valueContains":"minimal.md is kept while this window is open","role":"label"}
+{"do":"wait","valueContains":"minimal.md is kept. Open edited","role":"label"}
 {"do":"click","name":"Notebook","role":"button","settleMs":400}
 {"do":"click","contains":"Open edited","role":"button","settleMs":400}
 {"do":"capture","text":"notebook-edited-kept","settleMs":300}
