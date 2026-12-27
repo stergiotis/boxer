@@ -124,20 +124,53 @@ func statementText(body string) (text string) {
 	if strings.HasSuffix(text, ";") {
 		return strings.TrimSpace(strings.TrimSuffix(text, ";"))
 	}
-	// Strip a trailing semicolon before a trailing line comment (`SELECT 1; -- note`).
-	if nl := strings.LastIndexByte(text, '\n'); true {
-		last := text[nl+1:]
-		if idx := strings.Index(last, "--"); idx >= 0 {
-			before := strings.TrimRight(last[:idx], " \t")
-			if strings.HasSuffix(before, ";") {
-				head := text[:nl+1] + strings.TrimSuffix(before, ";")
-				if strings.TrimSpace(head) != "" {
-					return strings.TrimSpace(head)
-				}
-			}
+	// A `;` with nothing but comments after it (`SELECT 1; -- note`).
+	if end := endingSemicolon(text); end >= 0 {
+		if head := strings.TrimSpace(text[:end]); head != "" {
+			return head
 		}
 	}
 	return text
+}
+
+// endingSemicolon is the offset of the last `;` of sql that stands outside
+// its literals, quoted names and comments when only comments follow it, -1
+// otherwise.
+func endingSemicolon(sql string) (at int) {
+	at = -1
+	for i := 0; i < len(sql); {
+		switch ch := sql[i]; {
+		case ch == '\'' || ch == '"' || ch == '`':
+			at = -1
+			for i++; i < len(sql) && sql[i] != ch; i++ {
+				if sql[i] == '\\' {
+					i++
+				}
+			}
+			i++
+		case ch == '-' && strings.HasPrefix(sql[i:], "--"):
+			n := strings.IndexByte(sql[i:], '\n')
+			if n < 0 {
+				return at
+			}
+			i += n + 1
+		case ch == '/' && strings.HasPrefix(sql[i:], "/*"):
+			n := strings.Index(sql[i+2:], "*/")
+			if n < 0 {
+				return at
+			}
+			i += n + 4
+		case ch == ';':
+			at = i
+			i++
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			i++
+		default:
+			at = -1
+			i++
+		}
+	}
+	return at
 }
 
 func readRecordStatement(c *Cell) (st recordStatement, err error) {
