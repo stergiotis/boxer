@@ -109,6 +109,11 @@ func stateLine(qs queryState, own bool) (text string, tone styletokens.RGBA8, wa
 			return "Failed." + before, styletokens.ErrorDefault, true
 		}
 		return qs.name + " failed." + before, styletokens.ErrorDefault, true
+	case queryRefused:
+		if own {
+			return "Cannot run." + before, styletokens.ErrorDefault, true
+		}
+		return qs.name + " cannot run." + before, styletokens.ErrorDefault, true
 	}
 	return
 }
@@ -390,15 +395,16 @@ func statementLine(body string) string {
 	return firstLine(strings.Join(strings.Fields(body), " "), statementPreview)
 }
 
-// renderFailure is what the server said of a query that failed.
+// renderFailure is what the server said of a query that failed, or why one is
+// not sent.
 func (inst *cellStack) renderFailure(i int, key uint64) {
-	if i >= len(inst.cells) || inst.cells[i].state != queryFailed {
+	if i >= len(inst.cells) || inst.cells[i].state != queryFailed && inst.cells[i].state != queryRefused {
 		return
 	}
 	text := inst.cells[i].failure.Error
-	c.Label(firstLine(text, 300)).Wrap().Send()
+	c.Label(capital(firstLine(text, 300))).Wrap().Send()
 	if strings.TrimSpace(text) != firstLine(text, 300) {
-		for range c.CollapsingHeader(inst.ids.PrepareStr("failure"), c.WidgetText().Text("What the server said").Keep()).KeepIter() {
+		for range c.CollapsingHeader(inst.ids.PrepareStr("failure"), c.WidgetText().Text("All of it").Keep()).KeepIter() {
 			c.LabelAtoms(c.Atoms().BeginRichText(text).Monospace().Small().End().Keep()).Wrap().Send()
 		}
 	}
@@ -575,6 +581,9 @@ func (inst *cellStack) ghost(id string, label string, tip string) (clicked bool)
 
 func (inst *cellStack) renderRunButton(key uint64) {
 	why := inst.whyNoRun()
+	if i := inst.indexOf(key); why == "" && i >= 0 && inst.nb.Cells[i].Kind == mdnotebook.CellKindRecord {
+		why = inst.whyNotRun([]string{inst.nb.Cells[i].Name})
+	}
 	if key == addedKey || key == inst.open {
 		// What is typed may be the first query there is, or a better one.
 		why = ""

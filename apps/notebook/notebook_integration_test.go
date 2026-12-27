@@ -272,7 +272,7 @@ func TestRunLiveAgainstAServer(t *testing.T) {
 	t.Cleanup(egui2test.Install())
 	inst := newApp()
 	h := inst.Operations()
-	inst.run = serverRun(chclient.Config{URL: url, User: "default"}, string(AppId), "run-live", 1, LiveMaxBytes)
+	inst.run, _ = serverSend(chclient.Config{URL: url, User: "default"}, string(AppId), "run-live", 1, LiveMaxBytes)
 	require.NoError(t, command(t, h, opOpenSample, OpenSampleArgs{Name: "report"}))
 	read(t, inst)
 	require.NoError(t, command(t, h, opRunLive, RunArgs{}))

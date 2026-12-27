@@ -660,7 +660,7 @@ func (inst *App) exportFile() {
 		return
 	}
 	doc := inst.doc
-	missing := len(inst.cells.needed)
+	missing := len(inst.cells.needed) + len(inst.cells.blocked)
 	s := inst.sealing()
 	stem := strings.TrimSuffix(doc.name, path.Ext(doc.name))
 	if !inst.startDoor(doorExporting, saveRun[*fileOpened](inst.ioCtx, inst.bus, stem+exportSuffix, "The notebook was not exported, and no file was written.",

@@ -23,12 +23,14 @@ const (
 	// queryEdited shows the result of its text before the edit.
 	queryEdited
 	// queryReadsEdited shows a result computed from another query's earlier
-	// text.
+	// text, or earlier result.
 	queryReadsEdited
 	// queryRunning is being computed.
 	queryRunning
 	// queryFailed did not answer, as it is written now.
 	queryFailed
+	// queryRefused is not sent as it is written now.
+	queryRefused
 )
 
 func (inst queryStateE) String() string {
@@ -47,6 +49,8 @@ func (inst queryStateE) String() string {
 		return "running"
 	case queryFailed:
 		return "failed"
+	case queryRefused:
+		return "cannot run"
 	}
 	return "?"
 }
@@ -66,8 +70,17 @@ type queryState struct {
 	took  time.Duration
 	run   uint64
 	rows  int64
-	// failure is why the query did not answer.
+	// failure is why the query did not answer, or is not sent.
 	failure RecordFailure
+}
+
+// wantsRun says a run would give the query the result it lacks.
+func (inst queryState) wantsRun() bool {
+	switch inst.state {
+	case queryNotRun, queryEdited, queryReadsEdited, queryFailed:
+		return true
+	}
+	return false
 }
 
 // heldResult is one query's result with what it rests on.
@@ -114,6 +127,9 @@ func (inst *resultSet) stateOf(name string, statements mdnotebook.Statements) (q
 		failed = !moved
 	}
 	edited, outdated := h.basis.OutdatedIn(name, statements)
+	if !outdated {
+		edited, outdated = inst.computedSince(h)
+	}
 	switch {
 	case inst.running[name]:
 		qs.state = queryRunning
@@ -129,6 +145,17 @@ func (inst *resultSet) stateOf(name string, statements mdnotebook.Statements) (q
 		qs.state, qs.edited = queryReadsEdited, edited
 	}
 	return
+}
+
+// computedSince names a query h was computed from whose result is of a later
+// run: one that answered in a run in which h's own query did not.
+func (inst *resultSet) computedSince(h heldResult) (over string, since bool) {
+	for _, over = range slices.Sorted(maps.Keys(h.basis.Over)) {
+		if o, held := inst.held[over]; held && o.run > h.run {
+			return over, true
+		}
+	}
+	return "", false
 }
 
 // recordsFor are the results nb is drawn over, by name and borrowed: those of

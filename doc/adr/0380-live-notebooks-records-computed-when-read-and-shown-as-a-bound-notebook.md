@@ -196,6 +196,28 @@ notebook window with a query of constants, and needs nothing of this ADR. The
 pane shows the committed values and does not edit them, so SD7's deferral stands
 for `Pane` and notebooklets. How a pane would take a reader's value is open.
 
+### 2026-12-27 — The pane runs on the notebook window's engine, and a query is judged by itself (SD3, SD4, SD5)
+
+`Pane` had its own load, classification, run and failure handling beside the
+notebook window's `desk`. Two engines meant two sets of rules for one gesture.
+The pane is now a `desk` without an editor, under the same `EmbeddedPane`.
+
+- **SD4, what a run replaces.** The pane follows the window
+  ([ADR-0433](./0433-one-notebook-window.md) §SD5 with its update of this day):
+  results are shown as they answer, and a query that fails keeps the result it
+  had, dimmed, with the reason under what reads it. Whole-run replacement goes.
+  It kept every result on screen of one run, and it also threw away what had
+  answered. The results of one screen can now be of two runs; what is of an
+  earlier one says so.
+- **SD3, which queries run.** The class is taken per query, and no longer of
+  the buffer they make. A query that does not read, does not parse or has
+  another's name is not sent, neither for itself nor inside another query's
+  statement, and what reads it is not computed. Its cell says why; the others
+  run. Before, one such query kept a whole notebook from running. An embedded
+  notebook is still refused as a whole, since a host shows a report or none.
+- **SD5.** `NewEmbedded` is the one constructor. `NewEmbeddedDraft`, which the
+  body names, went with the notebook creator (ADR-0433).
+
 ## References
 
 - [ADR-0371](./0371-sealed-notebooks-a-report-as-a-markdown-document-of-typed-cells.md): notebook text format, §SD6 bound rendering, collection, and §SD9 exclusions.

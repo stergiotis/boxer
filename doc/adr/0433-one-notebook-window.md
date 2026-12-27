@@ -429,6 +429,21 @@ queries only, since it reads nothing else.
   pane reads as a report, in one row above the page, and **Show queries** shows
   the statements.
 
+### 2026-12-27 — A failure stays with its query (SD5)
+
+A group landed whole or not at all, so a typing error in one query marked the
+query it read as failed as well, and threw away what had answered. Now each
+query of a group that answers is shown. The rule SD5 is there for holds
+otherwise: a result computed from a query's earlier result than the one on
+screen is no longer current and says so, and storing asks for current results
+only (SD8).
+
+A query that cannot run at all (it does not parse, does more than read, or has
+the name of another) says so on its cell as soon as it is written. It is left
+out of the run, with what reads it, and the rest runs
+([ADR-0380](./0380-live-notebooks-records-computed-when-read-and-shown-as-a-bound-notebook.md),
+update of this day).
+
 ## References
 
 - [The notebook window, a UX plan](../adr-background-work/notebook-window-ux-plan.md):

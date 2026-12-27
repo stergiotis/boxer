@@ -190,7 +190,7 @@ type CheckReport struct {
 // RecordState is where one record stands against its result.
 type RecordState struct {
 	Record     string    `desc:"the record's name"`
-	State      string    `desc:"current; not run; edited, when its statement was changed since its result was computed; reads an edited query; running; failed; or reading, while the stored results are read. A result that is not current stays on screen, dimmed"`
+	State      string    `desc:"current; not run; edited, when its statement was changed since its result was computed; reads an edited query; running; failed; cannot run, when it is not a statement that reads or reads one that is not; or reading, while the stored results are read. A result that is not current stays on screen, dimmed"`
 	ReadsStale string    `json:",omitzero" desc:"the record whose edit put the result out of date, where it is another one"`
 	ResultId   uint64    `json:",omitzero" desc:"the run that computed the result on screen: what a cited claim about the record rests on. 0 for a result the notebook was opened with"`
 	RunAt      time.Time `json:",omitzero" desc:"when it was computed, where that is known"`
@@ -386,7 +386,7 @@ func recordState(qs queryState) (out RecordState) {
 	if qs.state == queryReadsEdited {
 		out.ReadsStale = qs.edited
 	}
-	if qs.state == queryFailed {
+	if qs.state == queryFailed || qs.state == queryRefused {
 		out.Error = qs.failure.Error
 	}
 	return
@@ -400,8 +400,10 @@ func (inst *resultView) needsRun() (out []string) {
 			continue
 		case queryFailed.String():
 			out = append(out, r.Record+": failed: "+r.Error)
+		case queryRefused.String():
+			out = append(out, r.Record+": cannot run as it is written: "+r.Error)
 		case queryReadsEdited.String():
-			out = append(out, r.Record+": reads "+r.ReadsStale+", which was edited since")
+			out = append(out, r.Record+": reads "+r.ReadsStale+", which changed since")
 		default:
 			out = append(out, r.Record+": "+r.State)
 		}

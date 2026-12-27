@@ -215,7 +215,7 @@ func (inst *App) renderHostRead(e *paneEntry) {
 		row("runs attributed to", e.pane.Identity())
 		row("reading", st.Reading)
 		if !st.RunAt.IsZero() {
-			row("computed", st.RunAt.Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" queries in "+strconv.FormatInt(st.TookMs, 10)+" ms")
+			row("computed", st.RunAt.Local().Format(time.DateTime)+" · "+strconv.Itoa(st.Records)+" queries in "+strconv.FormatInt(st.TookMs, 10)+" ms")
 		}
 		if st.LastErr != "" {
 			// The verbatim error is the board's, in the row above.

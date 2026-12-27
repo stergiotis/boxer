@@ -237,7 +237,8 @@ func TestAFailedRunIsOnTheWindowsBoard(t *testing.T) {
 	e, ok := w.board().Snapshot().Source(w.pane.ProblemSource()).Worst()
 	require.True(t, ok)
 	assert.Equal(t, "run_failed", e.Code)
-	assert.Contains(t, e.CauseText, "the server is gone")
+	require.Len(t, e.Items, 5, "each query says why")
+	assert.Contains(t, e.Items[0], "the server is gone")
 	assert.Contains(t, w.pane.State().LastErr, "the server is gone")
 
 	fail = false

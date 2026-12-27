@@ -23,6 +23,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
+	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
 
@@ -308,41 +309,59 @@ func TestAnEditedTextKeepsTheResultsOfItsQueries(t *testing.T) {
 // The text of a notebook whose record reaches outside the server.
 const egressNotebook = "# Out\n\n```sql\nSELECT * FROM url('http://example.invalid/x.csv', CSVWithNames)\n```\n\n^outside\n"
 
-// Only a notebook whose records classify read runs live; another is
-// refused with what forced its class, and is not embedded.
-func TestOnlyANotebookThatReadsRunsLive(t *testing.T) {
-	nb, err := mdnotebook.Read([]byte(egressNotebook))
-	require.NoError(t, err)
-	refusal, class := classifyRecords(nb)
-	assert.Equal(t, "read-egress", class.String())
-	assert.Contains(t, refusal, "url")
-	assert.Contains(t, refusal, "collect it instead")
+// A query that reaches outside the server is not run, and is not embedded;
+// the queries beside it run, without its statement in theirs.
+func TestAQueryThatReachesOutsideStandsAlone(t *testing.T) {
+	inst, server := windowAsking(t, deskText+strings.TrimPrefix(egressNotebook, "# Out\n")+"\n```sql\nSELECT * FROM outside\n```\n\n^over\n")
+	reads := inst.cells.readsNow()
+	require.NotNil(t, reads)
+	assert.Equal(t, "read-egress", reads.class.String())
+	assert.Contains(t, reads.refusalOf("outside"), "from outside the server")
+	assert.Contains(t, reads.refusalOf("outside"), "url")
+	assert.Contains(t, reads.refusalOf("over"), "it reads outside")
+	require.ErrorContains(t, inst.cells.desk.ask("over"), "over cannot run")
+	assert.Equal(t, []string{"base", "derived", "alone"}, inst.cells.needed)
 
-	p := newPane(paneConfig{identity: "t"})
-	t.Cleanup(p.close)
-	p.setDocument(nb, nil, "egress")
-	// Until the records are classified, off the frame, nothing runs.
-	err = p.startRun()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), notClassifiedYet)
-	assert.Equal(t, classPending, p.State().Class)
-	deadline := time.Now().Add(10 * time.Second)
-	for p.pollClassification() {
-		require.True(t, time.Now().Before(deadline), "the records were not classified in time")
-		time.Sleep(2 * time.Millisecond)
+	require.NoError(t, inst.cells.desk.ask())
+	ran(t, inst)
+	require.Len(t, server.asked, 3)
+	for _, statement := range server.asked {
+		assert.NotContains(t, statement, "url(")
 	}
-	err = p.startRun()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read-egress")
-	assert.Equal(t, "read-egress", p.State().Class)
-	assert.Zero(t, p.runSeq, "nothing ran")
+	st := inst.cells.states()
+	assert.Equal(t, "current", st["derived"])
+	assert.Equal(t, "cannot run", st["outside"])
+	assert.Equal(t, "cannot run", st["over"])
+	assert.Empty(t, inst.cells.runFailed, "a query that was not sent did not fail")
+	assert.Equal(t, phaseNeedsRun, inst.observePhase())
+	assert.Contains(t, inst.storable(), "2 queries cannot run")
 
-	_, err = NewEmbedded([]byte(egressNotebook), EmbedConfig{Host: "demo.host", Key: "outside"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not embedded")
+	_, err := NewEmbedded([]byte(egressNotebook), EmbedConfig{Host: "demo.host", Key: "outside"})
+	require.ErrorContains(t, err, "not embedded: the query outside cannot run")
+}
 
-	refusal, _ = classifyRecords(mustRead(t, sampleText(t, "report")))
-	assert.Empty(t, refusal, "the samples read")
+// A query that does not parse, and one whose name another has, leave the
+// others to run, and each says what is wrong with it.
+func TestABrokenQueryLeavesTheOthersToRun(t *testing.T) {
+	inst, _ := windowAsking(t, deskText+"\n```sql\nSELECT FROM WHERE (\n```\n\n^broken\n\n```sql\nSELECT 5 AS a\n```\n\n^alone\n")
+	assert.Empty(t, inst.cells.whyNoRun())
+	require.NoError(t, inst.cells.desk.ask())
+	ran(t, inst)
+	st := inst.cells.states()
+	assert.Equal(t, "current", st["base"])
+	assert.Equal(t, "current", st["derived"])
+	assert.Equal(t, "cannot run", st["broken"])
+	assert.Equal(t, []string{"broken", "alone"}, inst.cells.blocked)
+	last := inst.cells.cells[len(inst.nb.Cells)-1]
+	assert.Equal(t, queryRefused, last.state)
+	assert.Equal(t, nameTakenRefusal, last.failure.Error)
+	i := cellOfRecord(inst.nb, "broken")
+	assert.Contains(t, inst.cells.cells[i].failure.Error, "line:column")
+	assert.Equal(t, queryCurrent, inst.cells.cells[cellOfRecord(inst.nb, "alone")].state, "the first of the name is the name's")
+
+	// With none that can run, Run says so and each cell says why.
+	inst, _ = windowAsking(t, "```sql\nSELECT FROM WHERE (\n```\n\n^broken\n")
+	assert.Equal(t, "no query can run; each says why", inst.cells.whyNoRun())
 }
 
 func mustRead(t *testing.T, text []byte) *mdnotebook.Notebook {
@@ -366,13 +385,11 @@ func TestAnEmbeddedPaneRunsUnderItsHostsName(t *testing.T) {
 	require.Error(t, err)
 
 	require.NoError(t, pane.Run())
-	deadline := time.Now().Add(10 * time.Second)
-	for pane.pane.runDone < pane.pane.runSeq || pane.State().Reading != readingNameLive {
-		require.True(t, time.Now().Before(deadline), "the run did not end in time: %s", pane.pane.lastErr())
-		pane.pane.poll()
-		time.Sleep(2 * time.Millisecond)
-	}
+	settledPane(t, pane)
+	assert.Equal(t, readingNameLive, pane.State().Reading, pane.State().LastErr)
 	assert.Equal(t, 2, pane.State().Records)
+	require.NoError(t, pane.ShowStored())
+	assert.Equal(t, readingNameStored, pane.State().Reading)
 
 	var dials, publishes int
 	for _, er := range EmbedExternalReads() {
@@ -405,7 +422,7 @@ func TestARunIsReadOnlyAndStamped(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	run := serverRun(chclient.Config{URL: srv.URL + "/", User: "default"}, "demo.host#minimal", "run-1", 7, int64(len(blob)))
+	run, _ := serverSend(chclient.Config{URL: srv.URL + "/", User: "default"}, "demo.host#minimal", "run-1", 7, int64(len(blob)))
 	stream, err := run(context.Background(), "SELECT 1 FORMAT ArrowStream")
 	require.NoError(t, err)
 	assert.Equal(t, blob, stream)
@@ -415,8 +432,51 @@ func TestARunIsReadOnlyAndStamped(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(got[1]), &st))
 	assert.Equal(t, logcomment.Stamp{RunId: "run-1", App: "demo.host#minimal", Instance: 7, Lane: liveLane}, st)
 
-	short := serverRun(chclient.Config{URL: srv.URL + "/", User: "default"}, "t", "", 0, 16)
+	short, _ := serverSend(chclient.Config{URL: srv.URL + "/", User: "default"}, "t", "", 0, 16)
 	stream, err = short(context.Background(), "SELECT 1 FORMAT ArrowStream")
 	require.NoError(t, err)
 	assert.Len(t, stream, 17, "one byte past the bound, so Compute fails the record")
+}
+
+// settledPane polls the pane until the run it started is on screen.
+func settledPane(t *testing.T, pane *EmbeddedPane) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		busy := pane.Poll()
+		if started, ended := pane.Runs(); !busy && ended == started {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "the run did not end in time: %s", pane.State().LastErr)
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// In a pane, as in the window, what answers is shown beside the result a
+// failed query had.
+func TestAPaneShowsWhatAnswered(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	text := sampleText(t, "minimal")
+	var asked []string
+	pane, err := NewEmbedded(text, EmbedConfig{Host: "demo.host", Key: "minimal", Files: samples.FS(), Run: storedServer(t, text, samples.FS(), "totals", &asked)})
+	require.NoError(t, err)
+	require.NoError(t, pane.Run(), "a run asked for before the stored results are read waits for them")
+	settledPane(t, pane)
+	st := pane.State()
+	assert.Equal(t, 1, st.Records)
+	require.Len(t, st.Failed, 1)
+	assert.Equal(t, "totals", st.Failed[0].Record)
+	assert.Contains(t, st.LastErr, "the server is gone")
+	assert.Len(t, pane.pane.desk.held, 2, "totals keeps its stored result")
+	e, ok := pane.pane.desk.board.Snapshot().Source(pane.ProblemSource()).Worst()
+	require.True(t, ok)
+	assert.Equal(t, codeRunFailed, e.Code)
+
+	// It is drawn as a report and with its queries, the cells of totals dimmed.
+	for _, queries := range []bool{false, true} {
+		pane.pane.queriesShown = queries
+		require.NoError(t, pane.Frame(nil))
+		c.CurrentApplicationState.StateManager.ScriptReset()
+	}
+	require.NoError(t, pane.Unmount(nil))
 }

@@ -37,9 +37,16 @@ type desk struct {
 	view  *notebookview.View
 	files fs.FS
 	tasks task.TaskApiI
-	board *problems.Board
-	// send makes what a run asks the server through.
-	send func() (run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc)
+	// board is where a run that did not end well is said, under source, and
+	// under anchor where a host shows several notebooks.
+	board  *problems.Board
+	source string
+	anchor string
+	// send makes what a run asks the server through, and maxRows and maxBytes
+	// bound one query's result.
+	send     func() (run mdnotebook.RunFunc, rewrite mdnotebook.RewriteFunc)
+	maxRows  int64
+	maxBytes int64
 
 	// loads reads what the notebook stores; loadSeq names the text it was
 	// opened with. stored is what that text and its files disagree on, and
@@ -82,10 +89,12 @@ type desk struct {
 	next    map[string]heldResult
 	drawSeq uint64
 
-	// cells are the states of the cells on screen, one per cell, needed the
-	// queries that have no current result; both are made by refresh.
-	cells  []queryState
-	needed []string
+	// cells are the states of the cells on screen, one per cell; needed are
+	// the queries a run would give a current result, and blocked the ones
+	// that have none and cannot run. All are made by refresh.
+	cells   []queryState
+	needed  []string
+	blocked []string
 	// statesGen counts refreshes.
 	statesGen uint64
 
@@ -104,7 +113,8 @@ type askedRun struct {
 	// names are the queries asked for; none is every one that needs it, or
 	// all of them where none does.
 	names []string
-	all   bool
+	// every asks for all of them whatever they need.
+	every bool
 }
 
 // storedCheck is what a notebook that was opened and its files disagree on.
@@ -120,15 +130,6 @@ type loadedNotebook struct {
 	text     string
 }
 
-// queryReads is what the queries' statements say, which takes parsing them.
-type queryReads struct {
-	reads *mdnotebook.Reads
-	// refusal is why they may not run, "" when they may; class is their
-	// security class.
-	refusal string
-	class   analysis.QuerySecurityClassE
-}
-
 type groupLanding struct {
 	run   uint64
 	res   mdnotebook.GroupResult
@@ -138,7 +139,8 @@ type groupLanding struct {
 }
 
 func newDesk(ids *c.WidgetIdStack, opts notebookview.Options) (inst *desk) {
-	inst = &desk{view: notebookview.New(ids, "cells", opts), tables: &mdnotebook.TableCache{}, board: problems.NewBoard(AppId, 0, zerolog.Nop())}
+	inst = &desk{view: notebookview.New(ids, "cells", opts), tables: &mdnotebook.TableCache{}, board: problems.NewBoard(AppId, 0, zerolog.Nop()),
+		source: sourceRun, maxRows: LiveMaxRows, maxBytes: LiveMaxBytes}
 	inst.loads.SetDispose(func(l *loadedNotebook) {
 		if l != nil {
 			releaseHeld(l.held)
@@ -151,6 +153,17 @@ func newDesk(ids *c.WidgetIdStack, opts notebookview.Options) (inst *desk) {
 		}
 	})
 	return inst
+}
+
+// setIds has the notebook drawn under ids, a host's, from here on.
+func (inst *desk) setIds(ids *c.WidgetIdStack) {
+	was := inst.view
+	inst.view = notebookview.New(ids, "cells", was.Opts)
+	if was.Notebook() != nil {
+		inst.view.Set(notebookview.PrepareFrom(inst.nb, notebookview.Source{Files: inst.files, Records: inst.recordsFor(inst.nb), Partial: true, Keep: was.Prepared()}))
+		inst.refresh()
+	}
+	was.Close()
 }
 
 // show puts a notebook on the desk, and reads what it stores off the frame.
@@ -181,10 +194,10 @@ func (inst *desk) letGo() {
 	inst.reads, inst.readsKey = nil, ""
 	inst.stored = storedCheck{}
 	inst.runErr, inst.runFailed = "", nil
-	inst.board.Clear(sourceRun)
+	inst.board.Clear(inst.source)
 	inst.view.Close()
 	inst.sheet = sheet{lastKey: inst.lastKey}
-	inst.cells, inst.needed = nil, nil
+	inst.cells, inst.needed, inst.blocked = nil, nil, nil
 }
 
 // close releases what the desk holds.
@@ -321,17 +334,20 @@ func (inst *desk) pollReads() (busy bool) {
 	}
 	nb, tables := inst.nb, inst.tables
 	r, done, err, running := inst.analyses.Demand(key, func(context.Context) (*queryReads, error) {
-		out := &queryReads{reads: mdnotebook.ReadsOf(nb, tables)}
-		out.refusal, out.class = classifyRecords(nb)
-		return out, nil
+		return readQueries(nb, tables), nil
 	})
 	if running || !done {
 		return true
 	}
 	if err != nil || r == nil {
-		r = &queryReads{reads: mdnotebook.ReadsOf(&mdnotebook.Notebook{}, nil), refusal: "the queries could not be read: " + errText(err), class: analysis.QuerySecurityMutating}
+		why := eh.Errorf("the queries could not be read: %s", errText(err)) //boxer:lint disable=CS013 reason="the refusal reaches the person as text"
+		r = &queryReads{reads: mdnotebook.ReadsOf(&mdnotebook.Notebook{}, nil), refused: make(map[string]*mdnotebook.RecordError), class: analysis.QuerySecurityMutating}
+		for _, name := range queriesOf(nb) {
+			r.refused[name] = &mdnotebook.RecordError{Record: name, Err: why}
+		}
 	}
 	inst.reads, inst.readsKey = r, key
+	inst.refresh()
 	return false
 }
 
@@ -356,19 +372,24 @@ func (inst *desk) redraw() {
 // refresh works out the cells' states. It hashes the statements once per
 // query and is called when a text or a result changed, not per frame.
 func (inst *desk) refresh() {
-	inst.cells, inst.needed = nil, nil
+	inst.cells, inst.needed, inst.blocked = nil, nil, nil
 	inst.statesGen++
 	if inst.nb == nil {
 		return
 	}
 	states := make(map[string]queryState)
+	reads := inst.readsNow()
 	for _, name := range queriesOf(inst.nb) {
 		qs := inst.stateOf(name, inst.stmts)
-		states[name] = qs
-		switch qs.state {
-		case queryNotRun, queryEdited, queryReadsEdited, queryFailed:
-			inst.needed = append(inst.needed, name)
+		if qs.wantsRun() {
+			if why := reads.refusalOf(name); why != "" {
+				qs.state, qs.failure = queryRefused, RecordFailure{Record: name, Error: why, Reads: reads.refused[name].Via}
+				inst.blocked = append(inst.blocked, name)
+			} else {
+				inst.needed = append(inst.needed, name)
+			}
 		}
+		states[name] = qs
 	}
 	inst.cells = make([]queryState, len(inst.nb.Cells))
 	if shown := inst.view.Notebook(); shown == nil || len(shown.Cells) != len(inst.nb.Cells) {
@@ -377,6 +398,10 @@ func (inst *desk) refresh() {
 	for i := range inst.nb.Cells {
 		if cell := &inst.nb.Cells[i]; cell.Kind == mdnotebook.CellKindRecord {
 			inst.cells[i] = states[cell.Name]
+			if cellOfRecord(inst.nb, cell.Name) != i {
+				inst.cells[i] = queryState{state: queryRefused, name: cell.Name, failure: RecordFailure{Record: cell.Name, Error: nameTakenRefusal}}
+				inst.blocked = append(inst.blocked, cell.Name)
+			}
 			continue
 		}
 		// A chart and a figure stand as the worst of what they read.
@@ -439,24 +464,41 @@ func (inst *desk) whyNoRun() (reason string) {
 		return "no notebook is open"
 	case len(queriesOf(inst.nb)) == 0:
 		return "the notebook has no query"
-	case inst.loading:
-		return "the stored results are still being read"
 	case inst.runBusy():
 		return "a run is under way; wait for it to end or cancel it"
 	}
-	if r := inst.readsNow(); r != nil {
-		return r.refusal
+	if r := inst.readsNow(); r != nil && !slices.ContainsFunc(queriesOf(inst.nb), func(n string) bool { return r.refused[n] == nil }) {
+		return "no query can run; each says why"
 	}
 	return ""
+}
+
+// whyNotRun is why none of the queries can be run now, "" when one can.
+func (inst *desk) whyNotRun(names []string) (reason string) {
+	if reason = inst.whyNoRun(); reason != "" {
+		return
+	}
+	reads := inst.readsNow()
+	for _, n := range names {
+		why := reads.refusalOf(n)
+		if why == "" {
+			return ""
+		}
+		if reason == "" {
+			reason = n + " cannot run: " + why
+		}
+	}
+	return
 }
 
 func (inst *desk) runBusy() bool { return inst.asked != nil || inst.job.Running() }
 
 // ask has the named queries run, each with the ones it is computed together
 // with; none is every one that has no current result, or all where every one
-// has. The run starts when the statements are parsed.
+// has. The run starts when the stored results are read and the statements
+// parsed, and passes over a query that cannot run.
 func (inst *desk) ask(names ...string) (err error) {
-	if reason := inst.whyNoRun(); reason != "" {
+	if reason := inst.whyNotRun(names); reason != "" {
 		return app.RefuseOperation(reason)
 	}
 	have := queriesOf(inst.nb)
@@ -466,8 +508,16 @@ func (inst *desk) ask(names ...string) (err error) {
 		}
 	}
 	inst.runSeq++
-	inst.asked = &askedRun{names: names, all: len(names) == 0 && len(inst.needed) == 0}
+	inst.asked = &askedRun{names: names}
 	return nil
+}
+
+// askAll has every query run.
+func (inst *desk) askAll() (err error) {
+	if err = inst.ask(); err == nil {
+		inst.asked.every = true
+	}
+	return
 }
 
 // endRun cancels the run under way, for reason.
@@ -481,23 +531,27 @@ func (inst *desk) endRun(reason string) {
 	inst.running = nil
 }
 
-// groupsOf are the groups a run computes.
-func (inst *desk) groupsOf(asked *askedRun, reads *mdnotebook.Reads) (groups [][]string) {
+// groupsOf are the groups a run computes, without the queries that cannot
+// run.
+func (inst *desk) groupsOf(asked *askedRun, reads *queryReads) (groups [][]string) {
 	names := asked.names
 	switch {
-	case asked.all:
+	case asked.every || len(names) == 0 && len(inst.needed) == 0:
 		names = queriesOf(inst.nb)
 	case len(names) == 0:
 		names = inst.needed
 	}
 	seen := make(map[string]bool)
 	for _, n := range names {
-		if seen[n] {
+		if seen[n] || reads.refused[n] != nil {
 			continue
 		}
-		g := reads.Group(n)
-		for _, m := range g {
+		var g []string
+		for _, m := range reads.reads.Group(n) {
 			seen[m] = true
+			if reads.refused[m] == nil {
+				g = append(g, m)
+			}
 		}
 		if len(g) > 0 {
 			groups = append(groups, g)
@@ -506,21 +560,31 @@ func (inst *desk) groupsOf(asked *askedRun, reads *mdnotebook.Reads) (groups [][
 	return
 }
 
+// sayRun puts how the last run ended on the board.
+func (inst *desk) sayRun(p problems.Problem) {
+	if inst.anchor != "" {
+		p.Anchor = inst.anchor
+	}
+	inst.board.Set(inst.source, p)
+}
+
 // pollRun starts a run that was asked for, takes in its groups and notes how
 // it ended.
 func (inst *desk) pollRun() (busy bool) {
 	if inst.asked != nil {
 		reads := inst.readsNow()
-		if reads == nil {
+		if reads == nil || inst.loading {
 			return true
 		}
 		asked := inst.asked
 		inst.asked = nil
-		if reads.refusal != "" {
-			inst.runDone, inst.runErr = inst.runSeq, reads.refusal
-			inst.board.Set(sourceRun, problems.Problem{Code: codeRunRefused, Message: "Nothing was run: " + reads.refusal + "."})
+		if groups := inst.groupsOf(asked, reads); len(groups) > 0 {
+			inst.start(groups, reads)
 		} else {
-			inst.start(inst.groupsOf(asked, reads.reads), reads.reads)
+			// The text the run was asked over is parsed only now.
+			why := inst.whyNotRun(asked.names)
+			inst.runDone, inst.runErr = inst.runSeq, why
+			inst.sayRun(problems.Problem{Code: codeRunRefused, Message: "Nothing was run: " + why + "."})
 		}
 	}
 	inst.takeLandings()
@@ -540,7 +604,7 @@ func (inst *desk) pollRun() (busy bool) {
 	return false
 }
 
-func (inst *desk) start(groups [][]string, reads *mdnotebook.Reads) {
+func (inst *desk) start(groups [][]string, reads *queryReads) {
 	nb, seq := inst.nb, inst.runSeq
 	inst.mu.Lock()
 	inst.activeRun = seq
@@ -550,12 +614,13 @@ func (inst *desk) start(groups [][]string, reads *mdnotebook.Reads) {
 	inst.running = make(map[string]bool)
 	for _, g := range groups {
 		for _, n := range g {
-			basis[n], inst.running[n] = reads.Basis(n), true
+			basis[n], inst.running[n] = reads.reads.Basis(n), true
 		}
 	}
+	opts := mdnotebook.ComputeOptions{Parallel: liveParallel, MaxRows: inst.maxRows, MaxBytes: inst.maxBytes, Rewrite: rewrite, Refused: reads.refusals()}
 	total := uint64(len(basis))
 	inst.runErr, inst.runFailed = "", nil
-	inst.board.Clear(sourceRun)
+	inst.board.Clear(inst.source)
 	inst.refresh()
 	title := "Run " + countOf(int(total), "query", "queries")
 	inst.job.StartReporting(inst.tasks, bgjob.Spec{Kind: "notebook.run", Title: title},
@@ -563,11 +628,11 @@ func (inst *desk) start(groups [][]string, reads *mdnotebook.Reads) {
 			began := time.Now()
 			answered := uint64(0)
 			report(0, total, "computing the queries")
-			mdnotebook.ComputeGroups(ctx, nb, groups, run, mdnotebook.ComputeOptions{Parallel: liveParallel, MaxRows: LiveMaxRows, MaxBytes: LiveMaxBytes, Rewrite: rewrite,
-				Done: func(record string) {
-					answered++
-					report(answered, total, record+" answered")
-				}}, func(res mdnotebook.GroupResult) {
+			opts.Done = func(record string) {
+				answered++
+				report(answered, total, record+" answered")
+			}
+			mdnotebook.ComputeGroups(ctx, nb, groups, run, opts, func(res mdnotebook.GroupResult) {
 				inst.mu.Lock()
 				defer inst.mu.Unlock()
 				if inst.closed || inst.activeRun != seq {
@@ -583,8 +648,8 @@ func (inst *desk) start(groups [][]string, reads *mdnotebook.Reads) {
 		})
 }
 
-// takeLandings takes the groups that ended: one that failed is said beside
-// its queries, one that answered goes to be prepared.
+// takeLandings takes the groups that ended: a query that failed is said
+// beside its cell, and one that answered goes to be prepared.
 func (inst *desk) takeLandings() {
 	inst.mu.Lock()
 	landed := inst.landed
@@ -595,15 +660,15 @@ func (inst *desk) takeLandings() {
 	}
 	fresh := make(map[string]heldResult)
 	for _, l := range landed {
-		switch {
-		case l.run != inst.runSeq || inst.running == nil:
+		if l.run != inst.runSeq || inst.running == nil {
 			releaseRecords(l.res.Records)
-		case l.res.Err != nil:
+			continue
+		}
+		if l.res.Err != nil {
 			inst.groupFailed(l)
-		default:
-			for name, rec := range l.res.Records {
-				fresh[name] = heldResult{record: rec, basis: l.basis[name], sent: l.res.Sent[name], at: l.at, took: l.took, run: l.run}
-			}
+		}
+		for name, rec := range l.res.Records {
+			fresh[name] = heldResult{record: rec, basis: l.basis[name], sent: l.res.Sent[name], at: l.at, took: l.took, run: l.run}
 		}
 	}
 	if len(fresh) > 0 {
@@ -623,32 +688,23 @@ func (inst *desk) takeLandings() {
 	inst.refresh()
 }
 
-// groupFailed notes why a group has no new results. The ones it had stay.
+// groupFailed notes why queries of a group have no new results. The ones they
+// had stay.
 func (inst *desk) groupFailed(l groupLanding) {
-	failed := failuresOf(l.res.Err)
-	if len(failed) == 0 {
-		// Cancelled: nothing is wrong with the queries.
-		for _, n := range l.res.Group {
+	for _, n := range l.res.Group {
+		if _, answered := l.res.Records[n]; !answered {
 			delete(inst.running, n)
 		}
-		return
 	}
+	// None is named where the run was cancelled: nothing is wrong with them.
+	failed := failuresOf(l.res.Err)
 	if inst.failed == nil {
 		inst.failed = make(map[string]failedQuery)
 	}
-	named := make(map[string]bool)
 	for _, f := range failed {
-		named[f.Record] = true
 		inst.failed[f.Record] = failedQuery{RecordFailure: f, basis: l.basis[f.Record]}
 	}
 	inst.runFailed = append(inst.runFailed, failed...)
-	for _, n := range l.res.Group {
-		delete(inst.running, n)
-		if !named[n] {
-			inst.failed[n] = failedQuery{basis: l.basis[n], RecordFailure: RecordFailure{Record: n, Reads: failed[0].Record,
-				Error: "it answered, and is not shown: it is computed together with " + failed[0].Record + ", which failed"}}
-		}
-	}
 }
 
 // pollDraw takes the results that were prepared.
@@ -706,9 +762,9 @@ func (inst *desk) runEnded(reason string) {
 	}
 	switch {
 	case len(inst.runFailed) > 0:
-		inst.board.Set(sourceRun, problemOfFailedQueries(inst.runFailed))
+		inst.sayRun(problemOfFailedQueries(inst.runFailed))
 	case reason != "":
-		inst.board.Set(sourceRun, problems.Problem{Code: codeRunCancelled, Severity: problems.SeverityWarning,
+		inst.sayRun(problems.Problem{Code: codeRunCancelled, Severity: problems.SeverityWarning,
 			Message: "The run was cancelled. The queries that had answered are shown; the others stand as before."})
 	}
 	inst.refresh()
@@ -772,6 +828,8 @@ func (inst *desk) sealable() (results map[string]mdnotebook.ComputedRecord, reas
 		return nil, "the stored results are still being read"
 	case inst.runBusy() || inst.next != nil:
 		return nil, "a run is under way"
+	case len(inst.blocked) > 0:
+		return nil, countOf(len(inst.blocked), "query", "queries") + " cannot run, and storing needs a result of each"
 	case len(inst.needed) > 0:
 		return nil, countOf(len(inst.needed), "query needs", "queries need") + " running first"
 	}
