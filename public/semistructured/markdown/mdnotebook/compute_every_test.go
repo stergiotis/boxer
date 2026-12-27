@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 )
 
@@ -70,12 +71,12 @@ func TestComputeEveryNamesEachRecordsOwnFailure(t *testing.T) {
 		}
 		assert.Equal(t, []string{"stats", "daily", "alone", "split", "after"}, order, "in document order")
 		assert.Contains(t, got["stats"], "`nope`")
-		assert.Contains(t, got["daily"], "reads the record stats")
+		assert.Contains(t, got["daily"], "it reads stats")
 		assert.Equal(t, "stats", failed[1].Via)
 		assert.Contains(t, got["alone"], "`alsonope`", "sent again without the records that failed, the server names this record's own fault")
 		assert.NotContains(t, got["alone"], "`nope`")
-		assert.Contains(t, got["split"], "does not parse, at line:column of the statement: 1:10", "a statement the reader cannot parse says where")
-		assert.Contains(t, got["after"], "reads the record split")
+		assert.Contains(t, got["split"], "does not parse, at line:column 1:10", "a statement the reader cannot parse says where")
+		assert.Contains(t, got["after"], "it reads split")
 		assert.NotContains(t, got, "fine")
 	}
 }
@@ -204,4 +205,54 @@ func TestComputeEveryDoesNotShadowBadRecordAgainstPhysicalTable(t *testing.T) {
 	assert.Equal(t, "split", failed[0].Record)
 	assert.Equal(t, "after", failed[1].Record)
 	assert.Equal(t, "split", failed[1].Via)
+}
+
+// In a group the records that answered land beside the ones that failed.
+func TestComputeGroupsLandsWhatAnsweredOfAGroupThatFailed(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("```sql\nSELECT a FROM src\n```\n\n^one\n\n```sql\nSELECT nope FROM one\n```\n\n^bad\n\n```sql\nSELECT * FROM bad\n```\n\n^over\n"))
+	require.NoError(t, err)
+	var got []mdnotebook.GroupResult
+	mdnotebook.ComputeGroups(context.Background(), nb, mdnotebook.ReadsOf(nb, nil).Groups(), everyServer(t, new([]string)), mdnotebook.ComputeOptions{Parallel: 2}, func(r mdnotebook.GroupResult) {
+		got = append(got, r)
+	})
+	require.Len(t, got, 1)
+	assert.Len(t, mdnotebook.Failures(got[0].Err), 2)
+	require.Len(t, got[0].Records, 1)
+	require.Contains(t, got[0].Records, "one")
+	got[0].Records["one"].Release()
+}
+
+// What is refused is told before anything is sent, with what reads it, and a
+// run that is told of it sends no statement that holds a refused one.
+func TestRefusalsAreOfTheRecordAndWhatReadsIt(t *testing.T) {
+	nb, err := mdnotebook.Read([]byte("```sql\nSELECT a FROM src\n```\n\n^fine\n\n```sql\nSELECT secret FROM src\n```\n\n^kept\n\n" +
+		"```sql\nSELECT * FROM kept\n```\n\n^over\n\n```sql\nSELECT 1; SELECT 2\n```\n\n^split\n\n```sql\nSELECT b FROM fine\n```\n\n^last\n\n```sql\nSELECT 9\n```\n\n^last\n"))
+	require.NoError(t, err)
+	refused := mdnotebook.Refusals(nb, func(statement *nanopass.ParseResult) error {
+		if strings.Contains(statement.Source, "secret") {
+			return errors.New("not here")
+		}
+		return nil
+	})
+	require.Len(t, refused, 3)
+	assert.Equal(t, "not here", refused["kept"].Reason())
+	assert.Equal(t, "kept", refused["over"].Via)
+	assert.Contains(t, refused["split"].Reason(), "does not parse")
+
+	why := make(map[string]error)
+	for name, r := range refused {
+		why[name] = r.Err
+	}
+	var asked []string
+	mdnotebook.ComputeGroups(context.Background(), nb, [][]string{{"fine", "last"}}, everyServer(t, &asked), mdnotebook.ComputeOptions{Refused: why}, func(r mdnotebook.GroupResult) {
+		require.NoError(t, r.Err)
+		assert.Len(t, r.Records, 2)
+		for _, rec := range r.Records {
+			rec.Release()
+		}
+	})
+	require.Len(t, asked, 2)
+	for _, statement := range asked {
+		assert.NotContains(t, statement, "secret")
+	}
 }

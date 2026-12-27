@@ -55,12 +55,15 @@ type recordStatement struct {
 	name string
 	// onlyKey is the record's SQL-style name (c.Name) even when name was
 	// replaced with c.Id for an invalid block id, so ComputeOptions.Only and
-	// ComputeGroups still match it.
+	// ComputeGroups still match it. It is "" for a record whose name another
+	// one has.
 	onlyKey string
 	text    string
 	// withEnd is the offset in text after the statement's own WITH keyword,
 	// -1 when it has no WITH list.
 	withEnd int
+	// parsed is the statement's tree.
+	parsed *nanopass.ParseResult
 	// tables are the tables the statement names without a database, the
 	// records it reads among them.
 	tables []string
@@ -177,7 +180,7 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	text := statementText(c.Body)
 	st = recordStatement{name: c.Name, onlyKey: c.Name, text: text, withEnd: -1}
 	fail := func(what string) (recordStatement, error) {
-		return st, eb.Build().Str("record", c.Name).Errorf("a record is one SELECT: %s", what) //boxer:lint disable=CS013 reason="the refusal reaches the person as text (the notebook app shows Buffer's and Collect's err.Error()); what is the whole reason"
+		return st, eb.Build().Str("record", c.Name).Errorf("it has to be one SELECT: %s", what) //boxer:lint disable=CS013 reason="the refusal reaches the person as text (the notebook app shows it beside the query); what is the whole reason"
 	}
 	if text == "" {
 		return fail("the fence is empty")
@@ -186,17 +189,18 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 	if pErr != nil {
 		if at := nanopass.SyntaxErrorDiagnostics(pErr); len(at) > 0 {
 			// The parser's line:column lines are what the author mends
-			// the statement from; the wrapped error's text leaves them out.
-			return st, eb.Build().Str("record", c.Name).Errorf("the record's statement does not parse, at line:column of the statement: %s: %w", strings.Join(at, "; "), pErr) //boxer:lint disable=CS013 reason="the refusal reaches the notebook's author as text (a run's failure, Buffer's and Collect's err.Error()); the positions are what the statement is mended from"
+			// the statement from; the parser's own error says only that there
+			// are some.
+			return st, eb.Build().Str("record", c.Name).Errorf("the statement does not parse, at line:column %s", strings.Join(at, "; ")) //boxer:lint disable=CS013 reason="the refusal reaches the notebook's author as text (a run's failure, Buffer's and Collect's err.Error()); the positions are what the statement is mended from"
 		}
-		return st, eb.Build().Str("record", c.Name).Errorf("the record's statement does not parse: %w", pErr)
+		return st, eb.Build().Str("record", c.Name).Errorf("the statement does not parse: %w", pErr)
 	}
 	qs, ok := pr.Tree.(*grammar1.QueryStmtContext)
 	if !ok || qs.Query() == nil {
 		return fail("it is another kind of statement")
 	}
 	if qs.FORMAT() != nil {
-		return fail("it names a FORMAT, which collection chooses")
+		return fail("it names a FORMAT, which the notebook chooses")
 	}
 	q := qs.Query().(*grammar1.QueryContext)
 	if len(q.AllSetStmt()) > 0 {
@@ -210,18 +214,18 @@ func readRecordStatement(c *Cell) (st recordStatement, err error) {
 		_, isSlot := ctx.(*grammar1.ParamSlotContext)
 		return isSlot
 	}); len(slots) > 0 {
-		return fail("it reads the parameter " + slots[0].GetText() + ", and a notebook holds no parameters")
+		return fail("it reads the parameter " + slots[0].GetText() + ", and a notebook has none; a query of one row of constants holds such values")
 	}
 	if c := su.Ctes(); c != nil {
 		cc := c.(*grammar1.CtesContext)
 		if cc.RECURSIVE() != nil {
-			return fail("WITH RECURSIVE cannot follow the records before it in one WITH list")
+			return fail("WITH RECURSIVE cannot follow the queries before it in one WITH list")
 		}
 		// Token offsets count runes.
 		stop := cc.WITH().GetSymbol().GetStop()
 		st.withEnd = len(string([]rune(text)[:stop+1]))
 	}
-	st.tables = tablesOfParse(pr)
+	st.parsed, st.tables = pr, tablesOfParse(pr)
 	return st, nil
 }
 
@@ -306,19 +310,25 @@ func BufferSent(ctx context.Context, nb *Notebook, rewrite RewriteFunc) (sql str
 	return compose(sts, len(sts)-1), nil
 }
 
+// Why a record's name is none a statement can read.
+var (
+	errNoSQLName = eh.Errorf("its id does not make a SQL name: letters, digits and - or _, and no digit first")
+	errNameTaken = eh.Errorf("another one before it has this name")
+)
+
 func recordStatements(nb *Notebook) (sts []recordStatement, err error) {
 	seen := make(map[string]struct{})
 	for _, c := range nb.recordCells() {
 		if !reIdent.MatchString(c.Name) {
-			return nil, eb.Build().Str("id", c.Id).Errorf("the record's id does not make a SQL name")
+			return nil, recordError(recordStatement{name: c.Id}, errNoSQLName)
 		}
 		if _, dup := seen[c.Name]; dup {
-			return nil, eb.Build().Str("record", c.Name).Errorf("two records of one name")
+			return nil, recordError(recordStatement{name: c.Name}, errNameTaken)
 		}
 		seen[c.Name] = struct{}{}
 		st, sErr := readRecordStatement(c)
 		if sErr != nil {
-			return nil, sErr
+			return nil, recordError(st, sErr)
 		}
 		sts = append(sts, st)
 	}
@@ -460,6 +470,10 @@ type ComputeOptions struct {
 	// is computed as in a run of all. A caller that puts the results beside
 	// earlier ones names a whole group ([Reads.Group]).
 	Only []string
+	// Refused, with Every set, are records that are not to be sent, each with
+	// why: such a record fails with it, its statement is in no other's, and
+	// what reads it is not computed ([Refusals]).
+	Refused map[string]error
 }
 
 // RecordError is a record [Compute] failed on, and why.
@@ -533,11 +547,15 @@ func Compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 // compute is [Compute], returning beside the results the statements as
 // they were sent.
 func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions) (records map[string]arrow.RecordBatch, sts []recordStatement, err error) {
+	if len(opts.Refused) > 0 && !opts.Every {
+		return nil, nil, eh.Errorf("a run that passes over records is a run with Every set")
+	}
 	if len(opts.Only) > 0 && !opts.Every {
 		return nil, nil, eh.Errorf("a run of some records is a run with Every set")
 	}
 	if opts.Every {
 		sts = recordStatementsEvery(nb)
+		refuse(sts, opts.Refused)
 	} else if sts, err = recordStatements(nb); err != nil {
 		return nil, nil, err
 	}
@@ -553,7 +571,12 @@ func compute(ctx context.Context, nb *Notebook, run RunFunc, opts ComputeOptions
 	}
 	send := makeRecordSend(run, opts)
 	if opts.Every {
-		records, err = computeEvery(ctx, sts, send, opts)
+		if records, err = computeEvery(ctx, sts, send, opts); err != nil {
+			for _, r := range records {
+				r.Release()
+			}
+			records = nil
+		}
 		return records, sts, err
 	}
 	one := func(ctx context.Context, i int) (arrow.RecordBatch, error) { return send(ctx, compose(sts, i)) }

@@ -11,14 +11,14 @@ import (
 // GroupResult is what one group of [ComputeGroups] came to.
 type GroupResult struct {
 	Group []string
-	// Records is the result of every record of the group, nil when Err is
-	// set. The receiver releases them.
+	// Records are the results of the group's records that answered: all of
+	// them, or beside [RecordErrors] the others. The receiver releases them.
 	Records map[string]arrow.RecordBatch
 	// Sent is, for a record whose statement was rewritten, the hash of what
 	// was sent ([RecordRef.Sent]).
 	Sent map[string]string
-	// Err is why the group has no results: [RecordErrors] where a record
-	// failed.
+	// Err is why a record of the group has no result: [RecordErrors] where
+	// one failed.
 	Err error
 }
 
@@ -33,6 +33,7 @@ type GroupResult struct {
 // composed grow with n²; each record's statement is rewritten once.
 func ComputeGroups(ctx context.Context, nb *Notebook, groups [][]string, run RunFunc, opts ComputeOptions, landed func(GroupResult)) {
 	sts := recordStatementsEvery(nb)
+	refuse(sts, opts.Refused)
 	if opts.Rewrite != nil {
 		_ = rewriteStatements(ctx, sts, opts.Rewrite, true)
 	}
