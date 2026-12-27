@@ -287,7 +287,7 @@ withdrawn, deferred — is described in the
 | [0271](./0271-jackstay-row-filters-and-packs.md) | jackstay — per-table row filters, and packs that carry a sync between hosts | accepted | 2026-10-02 |  |
 | [0272](./0272-limit-launchable-apps-with-a-sql-predicate.md) | Limit the launchable apps with a SQL predicate | accepted | 2026-10-02 |  |
 | [0273](./0273-imzero2-ids-button-kinds.md) | imzero2 — button kinds named by role, coloured from the IDS palette | accepted | 2026-10-02 |  |
-| [0274](./0274-sql-applets-as-agent-operable-windows.md) | SQL applets as windows an agent can operate | proposed | 2026-10-03 |  |
+| [0274](./0274-sql-applets-as-agent-operable-windows.md) | SQL applets as windows an agent can operate | accepted | 2026-10-03 |  |
 | [0275](./0275-imzero2-window-arrangement-rust-reports-go-decides.md) | Window arrangement — Rust reports geometry, Go decides placement | accepted | 2026-10-04 |  |
 | [0276](./0276-agents-read-and-arrange-windows.md) | Agents read windows from keelson and arrange them under a task grant | accepted | 2026-10-04 |  |
 | [0277](./0277-one-audit-trail-for-model-calls-and-agent-work.md) | One audit trail for model calls and agent work — shared components, always written | accepted | 2026-10-04 |  |

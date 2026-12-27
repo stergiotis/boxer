@@ -1,12 +1,10 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-10-03
-# reviewed-by: "@<handle>"     # fill in and uncomment when flipping to accepted
-# reviewed-date: YYYY-MM-DD    # fill in and uncomment when flipping to accepted
+reviewed-by: "p@stergiotis"
+reviewed-date: 2026-12-27
 ---
-
-> **Status: proposed — pre-human-review.** Decision under consideration; do not implement as if accepted.
 
 # ADR-0274: SQL applets as windows an agent can operate
 
@@ -354,9 +352,9 @@ documents the full catalog, trust boundary, and signal filtering rules.
 
 ## Status
 
-Proposed (implementation complete across M1 through M4; awaiting owner review
-to flip to accepted). All open questions are resolved: Q1 is deferred to SD6,
-and Q2 is implemented as filtered `set_signal`.
+Accepted 2026-12-27. Sub-decisions `SD1`–`SD5` and milestones `M1`–`M4` are
+implemented (with Q1 deferred to `SD6` and Q2 resolved as filtered
+`set_signal`). Remaining deferrals live in `SD6`.
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
