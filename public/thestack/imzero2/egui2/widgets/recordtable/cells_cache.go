@@ -22,6 +22,10 @@ type cellsKey struct {
 	rowLo         int64
 	rowHi         int64
 	selected      int64
+	selGen        uint64
+	multiPaint    bool
+	hasRowKey     bool
+	sticky        int
 	refit         bool
 	pad           float32
 	sortActive    bool
@@ -151,12 +155,12 @@ func (inst *cellsCache) note(id uint64) {
 }
 
 // foldColumns hashes the column layout a cells capture was made for: each
-// position's identity, Arrow index and alignment, for the positions the host
-// draws.
-func foldColumns(cols []colwidth.Column, colMeta func(pos int) (arrowIdx int, align AlignE), visible func(pos uint32) bool) uint64 {
+// position's identity, Arrow index, alignment and typography, for the
+// positions the host draws.
+func foldColumns(cols []colwidth.Column, colMeta func(pos int) (arrowIdx int, align AlignE, proportional bool), visible func(pos uint32) bool) uint64 {
 	h := fnv.New64a()
 	var b [8]byte
-	var sep [2]byte
+	var sep [3]byte
 	sep[0] = 1
 	put := func(v uint64) {
 		for i := range b {
@@ -168,12 +172,17 @@ func foldColumns(cols []colwidth.Column, colMeta func(pos int) (arrowIdx int, al
 		if !visible(uint32(pos)) {
 			continue
 		}
-		arrowIdx, align := colMeta(pos)
+		arrowIdx, align, proportional := colMeta(pos)
 		put(uint64(pos)<<32 | uint64(uint32(arrowIdx)))
 		_, _ = h.Write([]byte(col.Name))
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(col.Type))
 		sep[1] = byte(align)
+		if proportional {
+			sep[2] = 1
+		} else {
+			sep[2] = 0
+		}
 		_, _ = h.Write(sep[:])
 	}
 	return h.Sum64()

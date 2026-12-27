@@ -71,24 +71,36 @@ func numberLike(dt arrow.DataType) (ok bool) {
 	return chrows.IsNumeric(dt) || chrows.IsDecimal(dt)
 }
 
-func bodyMonoFont() textmetrics.Font {
-	return textmetrics.Monospace(styletokens.ScaledPt(styletokens.BodyPt, styletokens.ActiveDensity()))
+func bodyFont(proportional bool) textmetrics.Font {
+	pt := styletokens.ScaledPt(styletokens.BodyPt, styletokens.ActiveDensity())
+	if proportional {
+		return textmetrics.Proportional(pt)
+	}
+	return textmetrics.Monospace(pt)
 }
 
-// isCut reports whether a cell's text is wider than avail, the room between
-// its insets. Cells are drawn in the active density's body monospace face.
+// isCut reports whether a monospace cell's text is wider than avail, the room
+// between its insets.
 func isCut(text string, avail float32) (cut bool) {
-	const slack = 0.5
-	return text != "" && textmetrics.Width(text, bodyMonoFont()) > avail+slack
+	return isCutFace(text, avail, false)
 }
 
-// elide cuts a cell's text to avail at the end how names, whole characters
-// only. What even an ellipsis does not fit is left to the client.
+func isCutFace(text string, avail float32, proportional bool) (cut bool) {
+	const slack = 0.5
+	return text != "" && textmetrics.Width(text, bodyFont(proportional)) > avail+slack
+}
+
+// elide cuts a monospace cell's text to avail at the end how names, whole
+// characters only. What even an ellipsis does not fit is left to the client.
 func elide(text string, avail float32, how ElideE) string {
-	if how == ElideHost || !isCut(text, avail) {
+	return elideFace(text, avail, how, false)
+}
+
+func elideFace(text string, avail float32, how ElideE, proportional bool) string {
+	if how == ElideHost || !isCutFace(text, avail, proportional) {
 		return text
 	}
-	font := bodyMonoFont()
+	font := bodyFont(proportional)
 	if how == ElideEnd {
 		if cut := textmetrics.Elide(text, avail, font); cut != "" {
 			return cut

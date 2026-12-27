@@ -365,6 +365,36 @@ func (inst *Layout) Total(col int) (v AggValue, ok bool) {
 	return inst.Aggregate(0, col)
 }
 
+// walkOrderedLeaves visits every leaf record row in the layout's hierarchical
+// display order starting from group node (0 for the root), including leaves
+// beneath currently collapsed subgroups.
+func (inst *Layout) walkOrderedLeaves(node int32, fn func(row int64)) {
+	if node < 0 || int(node)+1 >= len(inst.itemStart) {
+		return
+	}
+	for _, it := range inst.items[inst.itemStart[node]:inst.itemStart[node+1]] {
+		if it.group < 0 {
+			fn(inst.leafRow[it.leaf])
+			continue
+		}
+		inst.walkOrderedLeaves(it.group, fn)
+	}
+}
+
+// drawnClosedAncestorOf returns the outermost closed ancestor group hiding
+// row that is currently drawn on a line, or -1 when row is visible or absent.
+func (inst *Layout) drawnClosedAncestorOf(row int64) int32 {
+	if row < 0 || row >= int64(len(inst.rowNode)) {
+		return -1
+	}
+	for g := inst.rowNode[row]; g > 0 && int(g) < len(inst.Groups); g = inst.Groups[g].Parent {
+		if inst.Groups[g].Line >= 0 && !inst.Groups[g].Open {
+			return g
+		}
+	}
+	return -1
+}
+
 func (inst *Layout) aggSlot(col int) int {
 	for k, c := range inst.aggCols {
 		if c == col {
@@ -613,18 +643,20 @@ func (inst *GroupState) LayoutFor(rec arrow.RecordBatch, order []int64, n int64,
 }
 
 // aggDecl is what the partition reads of a column: its source and its
-// aggregate. The identity the cache keeps covers both, so a column set that
-// keeps its aggregates but moves their sources is repartitioned.
+// aggregate (plus whether a FooterCell needs the root accumulator). The
+// identity the cache keeps covers all three, so a column set that keeps its
+// aggregates but moves their sources is repartitioned.
 type aggDecl struct {
-	arrow int
-	agg   AggE
+	arrow      int
+	agg        AggE
+	footerFold bool
 }
 
 func aggDeclOf(col *Column) aggDecl {
-	if col.Agg == AggNone {
+	if col.Agg == AggNone && col.FooterCell == nil {
 		return aggDecl{arrow: -1}
 	}
-	return aggDecl{arrow: col.Arrow, agg: col.Agg}
+	return aggDecl{arrow: col.Arrow, agg: col.Agg, footerFold: col.FooterCell != nil}
 }
 
 func (inst *GroupState) validate(rec arrow.RecordBatch, cols []Column) (err error) {
@@ -679,7 +711,7 @@ func (inst *GroupState) partition(rec arrow.RecordBatch, order []int64, n int64,
 	}
 	lay.aggCols = lay.aggCols[:0]
 	for i := range cols {
-		if cols[i].Agg != AggNone {
+		if cols[i].Agg != AggNone || cols[i].FooterCell != nil {
 			lay.aggCols = append(lay.aggCols, i)
 		}
 	}
@@ -728,7 +760,7 @@ func (inst *GroupState) partition(rec arrow.RecordBatch, order []int64, n int64,
 			for k, col := range lay.aggCols {
 				var v float64
 				ok := false
-				if a := cols[col].Arrow; a >= 0 && cols[col].Agg != AggCount {
+				if a := cols[col].Arrow; a >= 0 && a < int(rec.NumCols()) && (cols[col].Agg != AggCount || cols[col].FooterCell != nil) {
 					v, ok = chrows.Float64(rec.Column(a), int(row))
 				}
 				lay.aggs[base+k].addLeaf(v, ok)

@@ -285,13 +285,19 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		for range et.Cells(uint64(local), pos) {
 			for range c.IdScope(ids.PrepareStr(g.Path)) {
 				drawCell := func() {
-					chrome.Inset(uint64(pos)^CellFrameSalt, pad, cell.Fill, cell.Filled, func() {
-						rt := c.Atoms().BeginRichText(cell.Text).Monospace()
+					barW, barCol := cell.barSpec()
+					chrome.InsetBar(uint64(pos)^CellFrameSalt, pad, cell.Fill, cell.Filled, barW, barCol, func() {
+						var rt c.RichTextScope
+						if cell.Toned {
+							rt = c.Atoms().BeginRichTextColored(cell.Tone, color.Transparent, cell.Text)
+						} else {
+							rt = c.Atoms().BeginRichText(cell.Text)
+						}
+						if !cell.Proportional {
+							rt = rt.Monospace()
+						}
 						if cell.Weak {
 							rt = rt.Weak()
-						}
-						if cell.Toned {
-							rt = c.Atoms().BeginRichTextColored(cell.Tone, color.Transparent, cell.Text).Monospace()
 						}
 						emit := func() {
 							lb := c.LabelAtoms(rt.End().Keep()).Selectable(false)
@@ -335,13 +341,22 @@ func (in *Input) renderGroupCells(et c.EndETableFluid, chrome *Chrome, lay *Layo
 		} else if v, ok := lay.Aggregate(group, in.hostColumn(i)); ok {
 			cell = Cell{Text: FormatAgg(col.Agg, v)}
 		}
+		if col.Proportional {
+			cell.Proportional = true
+		}
+		if int(pos) < len(avail) {
+			cell.colWidth = avail[pos] + 2*pad
+		}
 		cell.Align = cell.resolvedAlign(in.State.align[i])
 		cell.Untruncated = in.State.fits[i]
 		if cell.Untruncated {
 			cell.Text = FitRunes(cell.Text, FitMaxRunes)
 		}
-		if !cell.Untruncated && cell.Hover == "" && int(pos) < len(avail) && isCut(cell.Text, avail[pos]) {
-			cell.Hover = FitRunes(cell.Text, hoverMaxRunes)
+		if !cell.Untruncated && int(pos) < len(avail) {
+			if cell.Hover == "" && isCutFace(cell.Text, avail[pos], cell.Proportional) {
+				cell.Hover = FitRunes(cell.Text, hoverMaxRunes)
+			}
+			cell.Text = elideFace(cell.Text, avail[pos], cell.Elide, cell.Proportional)
 		}
 		cellLabel(pos, cell)
 	}
