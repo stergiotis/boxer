@@ -451,3 +451,4 @@ withdrawn, deferred — is described in the
 | [0437](./0437-mdedit-tables-in-place-menus-and-one-row.md) | mdedit edits a table in place, and its commands are menus and one row | accepted | 2026-12-23 |  |
 | [0438](./0438-capability-system-unification-algebraic-bus-monotonic-authority-and-dual-lattice-exits.md) | Capability system unification — algebraic bus filters, monotonic authority lattice, and dual-lattice exits | accepted | 2026-12-24 |  |
 | [0439](./0439-public-analytics-orthogonality-and-semantic-hardening.md) | `public/analytics` orthogonality, concurrency boundaries, and semantic hardening | accepted | 2026-12-18 |  |
+| [0440](./0440-recordtable-activation-selection-footer-and-inline-cells.md) | recordtable activation, multi-row selection, sticky footer, and inline cell faces | proposed | 2026-12-26 |  |
