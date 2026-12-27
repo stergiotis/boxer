@@ -164,47 +164,54 @@ func TestAReplysReasoningIsAComponentOfItsOwn(t *testing.T) {
 	assert.Zero(t, broken, "the chain stands")
 }
 
-// A run seeded and started under retired agentrun-chain/v4 (BLAKE3) continues
-// to verify after the move to agentrun-chain/v5 (cSHAKE256), including a chain
-// that crosses v4→v5 and entries carrying vaulted content committed under v4.
-func TestRetiredV4RunAndCrossVersionChainVerify(t *testing.T) {
+// A run started under a scheme the journal has since retired: its seed is
+// accepted, its entries' bodies match, and a run row that lags the entries is
+// repaired from them, each entry chaining under the scheme it records.
+func TestAJournalIsReadAcrossASchemeCut(t *testing.T) {
 	fixedOpenings(t)
+	retired := evidence.NewScheme("agentrun-chain/retired-by-this-test")
+	lineage := agentrunstore.ChainLineage
+	agentrunstore.ChainLineage = evidence.NewLineage(ChainScheme, evidence.Retired{Scheme: retired})
+	t.Cleanup(func() { agentrunstore.ChainLineage = lineage })
 	ctx := context.Background()
-	v4Ledger := agentrunstore.NewEntryStore(nil, nil, agentrunstore.EntryStoreConfig{Scheme: agentrunstore.ChainSchemeV4})
-	defer v4Ledger.Close()
-	v4Vault := agentrunstore.NewEntryVaultStore(nil, nil, agentrunstore.EntryVaultStoreConfig{})
-	defer v4Vault.Close()
-	v4Vaulted := agentrunstore.NewEntryVaulted(v4Ledger, v4Vault)
+	ledger := agentrunstore.NewEntryStore(nil, nil, agentrunstore.EntryStoreConfig{Scheme: retired})
+	defer ledger.Close()
+	vault := agentrunstore.NewEntryVaultStore(nil, nil, agentrunstore.EntryVaultStoreConfig{})
+	defer vault.Close()
 
 	r := Run{Id: 42, Cell: "cell-a", Conversation: "conv-1", OwnerApp: "apps/chat", Coordinator: "coord", Created: time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)}
-	seedItem, err := runSeedItem(r)
+	item, err := runSeedItem(r)
 	require.NoError(t, err)
-	r.Digest = agentrunstore.ChainSchemeV4.ChainDigest("", seedItem)
+	r.Digest = retired.ChainDigest("", item)
+	r.Head = r.Digest
+	require.NoError(t, checkRunSeed(r))
 
-	e1Raw := Entry{Run: r.Id, Kind: KindUser, Role: "user", Body: "written under v4"}
-	ent1, err := ledgerEntity(e1Raw)
+	raw := Entry{Run: r.Id, Kind: KindUser, Role: "user", Body: "before the cut"}
+	ent, err := ledgerEntity(raw)
 	require.NoError(t, err)
-	rows1, err := contentRows(e1Raw)
+	rows, err := contentRows(raw)
 	require.NoError(t, err)
-	_, err = v4Vaulted.Prepare(ctx, evidence.Head{Digest: r.Digest}, ent1, rows1)
+	_, err = agentrunstore.NewEntryVaulted(ledger, vault).Prepare(ctx, evidence.Head{Digest: r.Head}, ent, rows)
 	require.NoError(t, err)
-	e1 := withPrepared(e1Raw, ent1, rows1)
-	assert.Equal(t, agentrunstore.ChainSchemeV4.Name(), e1.KeyId)
-	assert.True(t, e1.BodiesMatch(), "v4 entry openings verify through ChainLineage")
-
-	e2, err := Entry{Run: r.Id, Kind: KindReply, Role: "assistant", Body: "written under v5"}.prepared(ctx, evidence.Head{Ordinal: uint64(e1.Ordinal), Digest: e1.Digest})
+	e1 := withPrepared(raw, ent, rows)
+	require.Equal(t, retired.Name(), e1.KeyId)
+	assert.True(t, e1.BodiesMatch())
+	e2, err := Entry{Run: r.Id, Kind: KindReply, Role: "assistant", Body: "after it"}.prepared(ctx, evidence.Head{Ordinal: uint64(e1.Ordinal), Digest: e1.Digest})
 	require.NoError(t, err)
-	assert.Equal(t, ChainScheme.Name(), e2.KeyId)
-	assert.True(t, e2.BodiesMatch())
-
-	broken, err := VerifyRun(r, []Entry{e1, e2})
-	require.NoError(t, err)
-	assert.Zero(t, broken, "v4 run seed and v4→v5 chain verify as one chain")
+	assert.Len(t, chained(r, []Entry{e1, e2}), 2)
 
 	tampered := e1
-	tampered.Body = "tampered v4 body"
+	tampered.Body = "tampered"
 	assert.False(t, tampered.BodiesMatch())
-	broken, err = VerifyRun(r, []Entry{tampered, e2})
-	require.NoError(t, err)
-	assert.Equal(t, uint32(1), broken)
+	forged := e1
+	forged.Digest = e2.Digest
+	assert.Empty(t, chained(r, []Entry{forged, e2}), "an entry that does not chain ends the prefix")
+	relabelled := e1
+	relabelled.KeyId = ChainScheme.Name()
+	assert.Empty(t, chained(r, []Entry{relabelled}), "a digest does not chain under another scheme than its own")
+
+	agentrunstore.ChainLineage = lineage
+	assert.Error(t, checkRunSeed(r), "a scheme outside the lineage")
+	assert.False(t, e1.BodiesMatch())
+	assert.Empty(t, chained(r, []Entry{e1}))
 }
