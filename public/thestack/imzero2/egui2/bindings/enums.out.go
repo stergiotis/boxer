@@ -209,7 +209,7 @@ const (
 
 // IdlFingerprint is the IDL these bindings were generated from, as
 // ir.Fingerprint digests it; generated clients carry the same value.
-const IdlFingerprint uint64 = 0xa9094e7fe1f181fa
+const IdlFingerprint uint64 = 0xb3c18b10f8b827c1
 const (
 	AtomsMethodIdBuild AtomsMethodIdE = 0
 
@@ -425,6 +425,7 @@ const (
 	EndETableMethodIdMaxHeight       EndETableMethodIdE = 9
 	EndETableMethodIdFillPane        EndETableMethodIdE = 10
 	EndETableMethodIdApplyWidths     EndETableMethodIdE = 11
+	EndETableMethodIdFooterHeight    EndETableMethodIdE = 12
 )
 
 const (
@@ -456,15 +457,16 @@ const (
 	FrameMethodIdCaptureKeyEdges     FrameMethodIdE = 16
 	FrameMethodIdHoverCursorPointer  FrameMethodIdE = 17
 	FrameMethodIdEdgeBarLeft         FrameMethodIdE = 18
-	FrameMethodIdOnLine              FrameMethodIdE = 19
-	FrameMethodIdPresetGroup         FrameMethodIdE = 20
-	FrameMethodIdPresetWindow        FrameMethodIdE = 21
-	FrameMethodIdPresetPopup         FrameMethodIdE = 22
-	FrameMethodIdPresetMenu          FrameMethodIdE = 23
-	FrameMethodIdPresetCanvas        FrameMethodIdE = 24
-	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 25
-	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 26
-	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 27
+	FrameMethodIdFillBarLeft         FrameMethodIdE = 19
+	FrameMethodIdOnLine              FrameMethodIdE = 20
+	FrameMethodIdPresetGroup         FrameMethodIdE = 21
+	FrameMethodIdPresetWindow        FrameMethodIdE = 22
+	FrameMethodIdPresetPopup         FrameMethodIdE = 23
+	FrameMethodIdPresetMenu          FrameMethodIdE = 24
+	FrameMethodIdPresetCanvas        FrameMethodIdE = 25
+	FrameMethodIdPresetDarkCanvas    FrameMethodIdE = 26
+	FrameMethodIdPresetSideTopPanel  FrameMethodIdE = 27
+	FrameMethodIdPresetCentralPanel  FrameMethodIdE = 28
 )
 
 const (

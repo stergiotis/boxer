@@ -424,4 +424,120 @@ mod tests {
         assert!(last[0] > 50.0, "the wide table scrolled: {}", last[0]);
         assert_eq!(last[1], 0.0, "the narrow one did not");
     }
+
+    #[derive(Default)]
+    struct FooterProbe {
+        body_col_x: [f32; 3],
+        footer_rects: [Option<Rect>; 3],
+    }
+
+    impl egui_table::TableDelegate for FooterProbe {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            if ui.clip_rect().width() <= 0.0 {
+                return;
+            }
+            if cell.col_nr < 3 {
+                self.body_col_x[cell.col_nr] = ui.max_rect().left();
+            }
+        }
+        fn footer_cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::FooterCellInfo) {
+            if ui.clip_rect().width() <= 0.0 {
+                return;
+            }
+            if cell.col_nr < 3 {
+                self.footer_rects[cell.col_nr] = Some(ui.max_rect());
+            }
+        }
+    }
+
+    #[test]
+    fn footer_stays_pinned_vertically_and_scrolls_horizontally() {
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut step = |wheel: Vec2| -> (f32, FooterProbe) {
+            t += 1.0 / 60.0;
+            let mut events = vec![egui::Event::PointerMoved(Pos2::new(150.0, 80.0))];
+            if wheel != Vec2::ZERO {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: wheel,
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 400.0))),
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut probe = FooterProbe::default();
+            let mut top = 0.0;
+            ctx.run_ui(raw, |ui| {
+                top = ui.cursor().top();
+                let layout = *ui.layout();
+                ui.allocate_ui_with_layout(Vec2::new(300.0, 200.0), layout, |ui| {
+                    let col = egui_table::Column::new(150.0).range(150.0..=150.0).resizable(false);
+                    egui_table::Table::new()
+                        .id_salt("footer_tbl")
+                        .num_rows(30)
+                        .num_sticky_cols(1)
+                        .columns(vec![col; 3])
+                        .headers(vec![egui_table::HeaderRow::new(20.0)])
+                        .footer_height(18.0)
+                        .show(ui, &mut probe);
+                });
+            })
+            .textures_delta
+            .clear();
+            (top, probe)
+        };
+
+        // Sizing pass + initial layout pass.
+        step(Vec2::ZERO);
+        let (top0, p0) = step(Vec2::ZERO);
+        let f0 = p0.footer_rects[0].expect("sticky footer col 0 rendered");
+        let f1 = p0.footer_rects[1].expect("scrolling footer col 1 rendered");
+        assert_eq!(
+            f0.top() - top0,
+            182.0,
+            "footer sits at bottom 18 pt of 200 pt table"
+        );
+        assert_eq!(f0.height(), 18.0);
+        assert_eq!(f0.left(), p0.body_col_x[0]);
+        assert_eq!(f1.left(), p0.body_col_x[1]);
+
+        // Scroll both vertically and horizontally: footer stays at y=182..200,
+        // sticky col 0 stays pinned at x=f0.left(), and col 1 moves with body col 1.
+        for _ in 0..10 {
+            step(Vec2::new(-12.0, -15.0));
+        }
+        let mut last = step(Vec2::ZERO);
+        for _ in 0..20 {
+            last = step(Vec2::ZERO);
+        }
+        let (top1, p1) = last;
+        let f0_after = p1.footer_rects[0].expect("sticky footer col 0 rendered after scroll");
+        let f1_after = p1.footer_rects[1].expect("scrolling footer col 1 rendered after scroll");
+        assert_eq!(
+            f0_after.top() - top1,
+            182.0,
+            "footer vertical position stays pinned"
+        );
+        assert_eq!(
+            f0_after.left(),
+            f0.left(),
+            "sticky footer column stays pinned"
+        );
+        assert!(
+            f1_after.left() < f1.left(),
+            "scrolling footer column moved left"
+        );
+        assert_eq!(
+            f1_after.left(),
+            p1.body_col_x[1],
+            "scrolling footer column tracks body column horizontally"
+        );
+    }
 }

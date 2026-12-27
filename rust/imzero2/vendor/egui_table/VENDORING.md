@@ -47,6 +47,7 @@ Each site is marked `// boxer delta:` in the source.
 | `right_bottom_ui`, `right_top_ui` and `left_bottom_ui` take their offsets from `scroll_origin` instead of from the clip rect | the fix to the offset |
 | `Table::show` (`src/table.rs`) puts the table's `id_salt` on the `Ui` around its scroll area | the scroll offset is kept per table; without it, tables whose parent `Ui`s are nested alike share one offset, and one that fits its width keeps the others from scrolling sideways |
 | `TableDelegate::row_has_column_lines` and the `bare_rows` that `finish` leaves out of the column lines (`src/table.rs`) | the lines are painted over the rows, so they ran through the text of a row that spans columns, such as a group's band |
+| `Table::footer_height`, `FooterCellInfo`, `TableDelegate::footer_cell_ui` (`src/table.rs`, `src/lib.rs`) and `SplitScroll::footer_height` (`src/split_scroll.rs`) | pins an optional summary footer below the vertically scrolled body while keeping sticky and horizontally scrolled columns aligned |
 | `Cargo.toml.orig`, `Cargo.lock` and `.cargo_vcs_info.json` not copied | not needed by a path dependency |
 
 The column lines are held by

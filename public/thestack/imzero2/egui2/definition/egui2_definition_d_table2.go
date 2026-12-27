@@ -162,18 +162,25 @@ func definitionsEtBlock() []*ir.BuilderFactoryNode {
 			// a table that never opts in pays nothing.
 			BeginMethod("applyWidths").Arg("epoch", ctabb.U32).
 			CodeClientRust(rustClientCode("apply_widths_epoch = Some(epoch);\n")).EndMethod().
+			// footerHeight — ADR-0440 (proposed) §SD4. Overrides the height of
+			// the non-scrolling footer row when the footers block map is
+			// non-empty; defaults to defaultRowHeight when unset or <= 0.
+			BeginMethod("footerHeight").Arg("height", ctabb.F32).
+			CodeClientRust(rustClientCode("footer_height_override = Some(height);\n")).EndMethod().
 			Build()...).
 		// Deferred block maps: cells keyed by (row, col), headers keyed by
-		// (header_row, col), rows keyed by row.
+		// (header_row, col), rows keyed by row, footers keyed by col.
 		//
-		// The maps are spliced by the generated Send() in DECLARATION ORDER,
-		// so the apply code below must read — and the culled else-arm must
-		// skip — cells, then headers, then rows. Reordering these lines
-		// without reordering both Rust sites desynchronises the stream.
+		// The maps are spliced by the generated Send() (and SendWithRawCells in
+		// egui2_tables.go) in DECLARATION ORDER, so the apply code below must
+		// read — and the culled else-arm must skip — cells, then headers, then
+		// rows, then footers. Reordering these lines without reordering both
+		// Rust sites and SendWithRawCells desynchronises the stream.
 		WithReturnType(structEtDummy()).
 		WithDeferredBlockMap("cells", ctabb.U64, ctabb.U32).
 		WithDeferredBlockMap("headers", ctabb.U32, ctabb.U32).
 		WithDeferredBlockMap("rows", ctabb.U64).
+		WithDeferredBlockMap("footers", ctabb.U32).
 		WithSettingImmediate(true).
 		WithConstructionCodeClientRust(rustClientCode(`0u8;
 let mut scroll_to_row: Option<(u64, Option<egui::Align>)> = None;
@@ -185,6 +192,7 @@ let mut striped_flag = false;
 let mut selected_row_opt: Option<u64> = None;
 let mut bare_rows: std::collections::HashSet<u64> = std::collections::HashSet::new();
 let mut max_height_override: Option<f32> = None;
+let mut footer_height_override: Option<f32> = None;
 let mut fill_pane = false;
 let mut apply_widths_epoch: Option<u32> = None;
 fn decode_scroll_align(v: u8) -> Option<egui::Align> {
@@ -206,6 +214,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	// row block is optional (most tables emit none at all), so a slab of
 	// num_rows entries would cost more than it saves.
 	let row_blocks = self.io.read_deferred_block_map_u64()?;
+	let footer_blocks = self.io.read_deferred_block_map_u32()?;
 
 	let columns: Vec<egui_table::Column> = self.et_columns.drain(..).collect();
 	let header_texts: Vec<String> = self.et_header_texts.drain(..).collect();
@@ -248,17 +257,26 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			headers.push(egui_table::HeaderRow::new(default_row_height));
 		}
 	}
+	let footer_height = if !footer_blocks.is_empty() {
+		footer_height_override
+			.filter(|h| *h > 0.0)
+			.unwrap_or(default_row_height)
+	} else {
+		0.0
+	};
 
+	// Always pass headers (even when empty): egui_table::Table::default()
+	// pre-populates one 16 pt HeaderRow, which would leave a blank header
+	// band on headerless tables (ADR-0440 (proposed) §SD2).
 	let mut table = egui_table::Table::new()
 		.id_salt({{Id}})
 		.num_rows(num_rows)
 		.columns(columns)
 		.num_sticky_cols(num_sticky_cols as usize)
+		.headers(headers)
+		.footer_height(footer_height)
 		.auto_size_mode(auto_size_mode);
 
-	if !headers.is_empty() {
-		table = table.headers(headers);
-	}
 	if let Some((row, align)) = scroll_to_row {
 		table = table.scroll_to_row(row, align);
 	}
@@ -293,6 +311,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		// already replayed. The delegate is constructed fresh each frame, so
 		// the set needs no explicit reset.
 		rows: &'sd std::collections::HashMap<u64, Vec<u8>>,
+		footers: &'sd std::collections::HashMap<u32, Vec<u8>>,
 		replayed_rows: std::collections::HashSet<u64>,
 		bare_rows: std::collections::HashSet<u64>,
 	}
@@ -385,6 +404,19 @@ if {{EguiUiOptionalOuter}}.is_some() {
 			}
 			self.inner.cell_ui(ui, cell);
 		}
+		// Same region clip-width guard as header_cell_ui so sticky and
+		// scrolling footer cells each replay at most once per frame.
+		fn footer_cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::FooterCellInfo) {
+			if ui.clip_rect().width() <= 0.0 {
+				return;
+			}
+			if let Some(block) = self.footers.get(&(cell.col_nr as u32)) {
+				if !block.is_empty() {
+					let ctx = ui.ctx().clone();
+					let _ = self.inner.interpreter.replay_deferred_block(&ctx, ui, block);
+				}
+			}
+		}
 		fn row_has_column_lines(&self, row_nr: u64) -> bool {
 			!self.bare_rows.contains(&row_nr)
 		}
@@ -410,6 +442,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 		striped: striped_flag,
 		selected_row: selected_row_opt,
 		rows: &row_blocks,
+		footers: &footer_blocks,
 		replayed_rows: std::collections::HashSet::new(),
 		bare_rows,
 	};
@@ -427,7 +460,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	//   - fillPane: the room left in the parent, whatever the rows need.
 	//   - otherwise: natural, capped. natural = header rows + body rows
 	//     (from the row_offsets prefix sum when per-row heights are set,
-	//     else num_rows × default) + a scrollbar margin. The cap is
+	//     else num_rows × default) + footer + a scrollbar margin. The cap is
 	//     maxHeight when the caller set one, else ETABLE_AUTOFIT_CAP_PX.
 	//   - both: the room left, capped by maxHeight.
 	//
@@ -449,7 +482,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	} else {
 		num_rows as f32 * default_row_height
 	};
-	let natural_height = header_height + body_height + ETABLE_SCROLLBAR_MARGIN_PX;
+	let natural_height = header_height + body_height + footer_height + ETABLE_SCROLLBAR_MARGIN_PX;
 
 	// The pane, for fillPane: available_rect_before_wrap() is the room from
 	// the cursor to the parent's max_rect corner — the same rect the Go-side
@@ -463,9 +496,9 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	// (scroll_area.rs, content_max_size = inner_size), so a dock tab body
 	// measures its leaf rather than infinity.
 	//
-	// Floored at one header plus one row: a pane dragged shorter than that
-	// gets a clipped table instead of a header over nothing, which at least
-	// keeps a row and the scrollbar reachable.
+	// Floored at one header plus one row (plus footer when present): a pane
+	// dragged shorter than that gets a clipped table instead of a header over
+	// nothing, which at least keeps a row and the scrollbar reachable.
 	//
 	// The parent extends itself to fit our allocation — the behaviour
 	// ScrollArea / Window / CollapsingHeader / AllocateUiAtRect all share —
@@ -480,7 +513,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	};
 	let raw_pane_height = ui.available_rect_before_wrap().height();
 	let pane_height = if raw_pane_height.is_finite() {
-		raw_pane_height.max(header_height + default_row_height)
+		raw_pane_height.max(header_height + default_row_height + footer_height)
 	} else {
 		natural_height.min(ETABLE_AUTOFIT_CAP_PX)
 	};
@@ -568,6 +601,7 @@ if {{EguiUiOptionalOuter}}.is_some() {
 	self.io.skip_deferred_block_map_u64_u32()?;
 	self.io.skip_deferred_block_map_u32_u32()?;
 	self.io.skip_deferred_block_map_u64()?;
+	self.io.skip_deferred_block_map_u32()?;
 }
 `)).
 		Build())

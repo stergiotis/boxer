@@ -489,6 +489,7 @@ func EndETable(i WidgetIdCreatorI, numRows uint64, defaultRowHeight float32, num
 	inst.deferredCells = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Cells"))
 	inst.deferredHeaders = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Headers"))
 	inst.deferredRows = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Rows"))
+	inst.deferredFooters = runtime.NewDeferredBlockScopeHinted(typed.GetCurrentFffiCapture, binary.LittleEndian, runtime.RegisterScopeHint("Footers"))
 
 	return
 }
