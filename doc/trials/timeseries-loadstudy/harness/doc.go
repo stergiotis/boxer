@@ -27,7 +27,7 @@
 //
 // The live study is an integration test carrying `//go:build integration`
 // because it needs a live ClickHouse server; it skips when CLICKHOUSE_ENDPOINT
-// and CLICKHOUSE_URL are unset. Unit tests in this package verify SQL
+// is unset. Unit tests in this package verify SQL
 // generation, Unix-epoch bin alignment, channel validation, and error handling
 // offline.
 package loadstudy

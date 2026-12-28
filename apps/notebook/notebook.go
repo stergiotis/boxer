@@ -15,7 +15,6 @@ import (
 
 	"github.com/stergiotis/boxer/apps/play"
 	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appbook"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
@@ -633,11 +632,8 @@ func (inst *App) setRecords(w writer, sql string, sink string) (changed bool, er
 // newClient is a client of the window's server, its statements marked as the
 // window's.
 func (inst *App) newClient() (client *play.Client) {
-	client = play.NewClient(play.ClientConfig{
-		URL:      clickhouseenv.URL.Get(),
-		User:     clickhouseenv.User.Get(),
-		Password: clickhouseenv.Password.Get(),
-	}, nil)
+	c := chclient.ConfigFromEnv()
+	client = play.NewClient(play.ClientConfig{URL: c.URL, User: c.User, Password: c.Password}, nil)
 	client.SetStampIdentity(inst.runId, string(AppId), inst.instanceKey)
 	return
 }

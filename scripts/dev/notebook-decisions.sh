@@ -41,12 +41,12 @@ scripts/ci/clickhouse_server.sh start "$work/ch" "$http" "$tcp" >"$work/server.l
 	cat "$work/server.log" >&2
 	exit 1
 }
-export CLICKHOUSE_URL="http://127.0.0.1:$http/" CLICKHOUSE_ENDPOINT="http://127.0.0.1:$http/"
+export CLICKHOUSE_ENDPOINT="http://127.0.0.1:$http/"
 # What a host's first run leaves on a server: the facts table with its id
 # tables, and the functions the queries expand into.
 "$work/boxer" keelsonddl --with-id-tables |
 	"$work/ch/clickhouse" client --host 127.0.0.1 --port "$tcp" --user default --multiquery
-"$work/boxer" leeway sqlsurface install --url "$CLICKHOUSE_URL" --user default >"$work/surface.log" 2>&1 || {
+"$work/boxer" leeway sqlsurface install --url "$CLICKHOUSE_ENDPOINT" --user default >"$work/surface.log" 2>&1 || {
 	cat "$work/surface.log" >&2
 	exit 1
 }

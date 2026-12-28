@@ -39,7 +39,7 @@ func NewCliCommand() *cli.Command {
 			[]cli.Flag{
 				&cli.StringFlag{
 					Name:  flagURL,
-					Usage: "ClickHouse HTTP endpoint; when not given, CLICKHOUSE_ENDPOINT, then CLICKHOUSE_URL, then http://localhost:8123/",
+					Usage: "ClickHouse HTTP endpoint; when not given, CLICKHOUSE_ENDPOINT, then http://localhost:8123/",
 				},
 				&cli.StringFlag{
 					Name:    flagUser,

@@ -17,6 +17,10 @@ type Retired struct {
 	ReplacedBy string
 	// Since is the date the name left the registry, YYYY-MM-DD.
 	Since string
+	// Stops marks a name whose being ignored would do harm: it says where a
+	// process writes, and without it the process would write to its default.
+	// A process that finds it set, and its replacement not, does not start.
+	Stops bool
 }
 
 // retired is append-only: a name stays for as long as an environment might
@@ -33,11 +37,12 @@ var retired = []Retired{
 	{Name: "BOXER_PLAY_FOCUS_EXPERIMENTS", Since: "2026-10-07"},
 	{Name: "BOXER_PLAY_FOCUS_MODEL", Since: "2026-10-08"},
 	{Name: "BOXER_TAB_ORIGIN", ReplacedBy: "BOXER_TAB_BASE", Since: "2026-10-09"},
+	{Name: "CLICKHOUSE_URL", ReplacedBy: "CLICKHOUSE_ENDPOINT", Since: "2026-12-28", Stops: true},
 	{Name: "GODEPVIEW_ROOT", ReplacedBy: "BOXER_GODEP_ROOT", Since: "2026-08-01"},
 	{Name: "GODEPVIEW_TAGS", ReplacedBy: "BOXER_GODEP_TAGS", Since: "2026-08-01"},
 	{Name: "GOOGLE_API_KEY", ReplacedBy: "GEMINI_API_KEY", Since: "2026-06-23"},
 	{Name: "HN_EXPLORER_CLICKHOUSE_URL", Since: "2026-06-21"},
-	{Name: "IMZERO2_QUERYRUNS_CH_URL", ReplacedBy: "CLICKHOUSE_URL", Since: "2026-10-08"},
+	{Name: "IMZERO2_QUERYRUNS_CH_URL", ReplacedBy: "CLICKHOUSE_ENDPOINT", Since: "2026-10-08"},
 	{Name: "LLM_API_KEY", Since: "2026-12-17"},
 	{Name: "PEBBLE2_RUN_ID", ReplacedBy: "BOXER_RUN_ID", Since: "2026-11-09"},
 	{Name: "SPINNAKER_PLAY_AUTORUN", ReplacedBy: "BOXER_PLAY_AUTORUN", Since: "2026-07-12"},
@@ -102,6 +107,9 @@ type EnvFinding struct {
 	Name string
 	// Retired is the tombstone, for EnvFindingRetired.
 	Retired Retired
+	// Stops is set when the process must not start: the tombstone says so
+	// and the replacement is not set.
+	Stops bool
 }
 
 // CheckEnviron reports the variables of environ ("NAME=value" entries, as
@@ -114,13 +122,19 @@ func CheckEnviron(environ []string) (findings []EnvFinding) {
 	for _, r := range retired {
 		byName[r.Name] = r
 	}
+	isSet := make(map[string]bool, len(environ))
+	for _, kv := range environ {
+		if name, value, ok := strings.Cut(kv, "="); ok && value != "" {
+			isSet[name] = true
+		}
+	}
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
 		if !ok || value == "" {
 			continue
 		}
 		if r, isRetired := byName[name]; isRetired {
-			findings = append(findings, EnvFinding{Kind: EnvFindingRetired, Name: name, Retired: r})
+			findings = append(findings, EnvFinding{Kind: EnvFindingRetired, Name: name, Retired: r, Stops: r.Stops && !isSet[r.ReplacedBy]})
 			continue
 		}
 		if !watched(name) {

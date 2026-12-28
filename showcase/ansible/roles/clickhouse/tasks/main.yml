@@ -11,7 +11,7 @@
 #
 #   imzero2_install_clickhouse_server -> a clickhouse-server daemon bound to
 #       LOOPBACK ONLY (127.0.0.1 + ::1), default user, empty password. Serves the
-#       HTTP-endpoint path (CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL, default
+#       HTTP-endpoint path (CLICKHOUSE_ENDPOINT, default
 #       http://localhost:8123/). NOTHING in the stock demo dials it yet — enable
 #       it only once you wire an app to it.
 #

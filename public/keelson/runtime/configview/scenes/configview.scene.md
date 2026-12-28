@@ -5,7 +5,7 @@ status: draft
 scene:
   launch: configview
   stepSettleMs: 400
-  env: {BOXER_MAP_TILE_MAX_ZOOM: "far", BOXER_PLAY_AUTORUNN: "1", CLICKHOUSE_URL: "http://reader:secret@db.example:8123/"}
+  env: {BOXER_MAP_TILE_MAX_ZOOM: "far", BOXER_PLAY_AUTORUNN: "1", CLICKHOUSE_ENDPOINT: "http://reader:secret@db.example:8123/"}
   matrix:
     sizes: [1400x1000, 900x700]
   layoutExceptions:
@@ -26,7 +26,7 @@ variable's page hides it again, then searches for a variable nothing sets, takes
 the way to it from the empty list, and ends on the window's own help.
 
 ```jsonl trace
-{"do":"wait","value":"CLICKHOUSE_URL","role":"label"}
+{"do":"wait","value":"CLICKHOUSE_ENDPOINT","role":"label"}
 {"do":"wait","valueContains":"Select a variable to read","role":"label"}
 {"do":"wait","value":"http://reader:xxxxx@db.example:8123/","role":"label"}
 {"do":"capture","text":"configview","sidecars":["svg","tree"]}
@@ -39,14 +39,14 @@ the way to it from the empty list, and ends on the window's own help.
 {"do":"click","contains":"And 1 more","role":"button"}
 
 {"do":"note","text":"--- the page of an address, with its password shown ---"}
-{"do":"click","value":"CLICKHOUSE_URL","role":"label","pointer":true}
+{"do":"click","value":"CLICKHOUSE_ENDPOINT","role":"label","pointer":true}
 {"do":"wait","valueContains":"The environment the program was started in","role":"label"}
 {"do":"click","name":"Show what is hidden","role":"check_box"}
 {"do":"wait","valueContains":"reader:secret@db.example","role":"label"}
 {"do":"capture","text":"configview-page","sidecars":["svg","tree"]}
 {"do":"click","value":"BOXER_MAP_TILE_MAX_ZOOM","role":"label","pointer":true}
 {"do":"wait","valueContains":"The environment sets it to no effect","role":"label"}
-{"do":"click","value":"CLICKHOUSE_URL","role":"label","pointer":true}
+{"do":"click","value":"CLICKHOUSE_ENDPOINT","role":"label","pointer":true}
 {"do":"wait","valueContains":"In use  http://reader:xxxxx@","role":"label"}
 
 {"do":"note","text":"--- a search among all of them, from a list that has none set ---"}

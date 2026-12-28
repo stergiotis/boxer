@@ -12,7 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 )
 
-// A CLICKHOUSE_URL may carry userinfo. A failed request's error, rendered
+// A CLICKHOUSE_ENDPOINT may carry userinfo. A failed request's error, rendered
 // with its structured fields or logged, shows the user but not the
 // password.
 func TestErrorsDoNotCarryTheURLPassword(t *testing.T) {

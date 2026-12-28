@@ -84,10 +84,9 @@ func Defaults() (c Config) {
 }
 
 // ConfigFromEnv layers the CLICKHOUSE_* registry entries (ADR-0009) over
-// Defaults: the endpoint from CLICKHOUSE_ENDPOINT, falling back to
-// CLICKHOUSE_URL, and the credentials from CLICKHOUSE_USER /
+// Defaults: the endpoint from CLICKHOUSE_ENDPOINT, and the credentials from CLICKHOUSE_USER /
 // CLICKHOUSE_PASSWORD. The values come from chclient.ConfigFromEnv, which is
-// the one place that decides the endpoint precedence, so this store and every
+// the one place that decides the endpoint, so this store and every
 // other chclient consumer resolve the same server. An entry that is unset or
 // empty leaves the Defaults value in place, so the zero-configuration case
 // stays exactly what Defaults describes.

@@ -3258,7 +3258,7 @@
     {
       "name": "CLICKHOUSE_ENDPOINT",
       "type": "string",
-      "description": "ClickHouse HTTP endpoint (e.g. http://localhost:8123); tests skip when empty",
+      "description": "ClickHouse HTTP endpoint, with or without a trailing slash; when unset, clients use http://localhost:8123/ and live tests skip",
       "category": "database",
       "sensitive": false,
       "origin": {
@@ -3281,18 +3281,6 @@
       "name": "CLICKHOUSE_PASSWORD_FILE",
       "type": "path",
       "description": "path of a file whose contents are CLICKHOUSE_PASSWORD's value (one trailing newline is dropped); read when CLICKHOUSE_PASSWORD is unset, so the secret stays out of the environment children inherit",
-      "category": "database",
-      "sensitive": false,
-      "origin": {
-        "module": "github.com/stergiotis/boxer",
-        "package": "github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
-      }
-    },
-    {
-      "name": "CLICKHOUSE_URL",
-      "type": "string",
-      "default": "http://localhost:8123/",
-      "description": "ClickHouse HTTP URL used by the play HMI; defaults to localhost",
       "category": "database",
       "sensitive": false,
       "origin": {
@@ -4492,6 +4480,11 @@
       "since": "2026-10-09"
     },
     {
+      "name": "CLICKHOUSE_URL",
+      "replacedBy": "CLICKHOUSE_ENDPOINT",
+      "since": "2026-12-28"
+    },
+    {
       "name": "GODEPVIEW_ROOT",
       "replacedBy": "BOXER_GODEP_ROOT",
       "since": "2026-08-01"
@@ -4512,7 +4505,7 @@
     },
     {
       "name": "IMZERO2_QUERYRUNS_CH_URL",
-      "replacedBy": "CLICKHOUSE_URL",
+      "replacedBy": "CLICKHOUSE_ENDPOINT",
       "since": "2026-10-08"
     },
     {

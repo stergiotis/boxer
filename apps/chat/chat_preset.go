@@ -312,8 +312,8 @@ func (inst permissions) capped(limit permissions) permissions {
 }
 
 // serverDestination is how a grant names the server a play window opens on
-// — the endpoint chclient.ConfigFromEnv gives, CLICKHOUSE_ENDPOINT before
-// CLICKHOUSE_URL — empty when that is not a URL with a host.
+// — the endpoint chclient.ConfigFromEnv gives — empty when that is not a URL
+// with a host.
 func serverDestination() string { return destinationOfURL(chclient.ConfigFromEnv().URL) }
 
 // sessionDestination is how a grant names the right to keep session data

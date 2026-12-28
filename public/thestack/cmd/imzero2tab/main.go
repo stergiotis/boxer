@@ -47,7 +47,7 @@ import (
 var tab = newTab()
 
 // newTab answers the static keelson tables in process (ADR-0290 §SD4), so
-// play reads them with no ClickHouse when CLICKHOUSE_URL names
+// play reads them with no ClickHouse when CLICKHOUSE_ENDPOINT names
 // tabhost.KeelsonSQLURL; by default it still reaches a server through /ch/.
 func newTab() (inst *tabhost.Program) {
 	reg := introspect.NewRegistry()

@@ -57,16 +57,15 @@ func clickhouseQuery(sql string) (out string, err error) {
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, clickhouseenv.URL.Get(), bytes.NewBufferString(sql))
+	cfg := chclient.ConfigFromEnv()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewBufferString(sql))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "text/plain")
-	if user := clickhouseenv.User.Get(); user != "" {
-		req.Header.Set("X-ClickHouse-User", user)
-	}
-	if pass := clickhouseenv.Password.Get(); pass != "" {
-		req.Header.Set("X-ClickHouse-Key", pass)
+	req.Header.Set("X-ClickHouse-User", cfg.User)
+	if cfg.Password != "" {
+		req.Header.Set("X-ClickHouse-Key", cfg.Password)
 	}
 	if db := clickhouseenv.Database.Get(); db != "" {
 		req.Header.Set("X-ClickHouse-Database", db)
@@ -125,7 +124,7 @@ func CheckRequire(name string) (unmet string, err error) {
 	switch {
 	case name == RequireClickHouse:
 		if _, e := clickhouseQuery("SELECT 1"); e != nil {
-			return "no ClickHouse at " + env.RedactURL(clickhouseenv.URL.Get()), nil
+			return "no ClickHouse at " + env.RedactURL(chclient.ConfigFromEnv().URL), nil
 		}
 		return "", nil
 	case strings.HasPrefix(name, RequireTablePrefix):
@@ -149,7 +148,7 @@ func CheckRequire(name string) (unmet string, err error) {
 		}
 		out, e := clickhouseQuery("EXISTS TABLE " + table)
 		if e != nil {
-			return "no ClickHouse at " + env.RedactURL(clickhouseenv.URL.Get()), nil
+			return "no ClickHouse at " + env.RedactURL(chclient.ConfigFromEnv().URL), nil
 		}
 		if out != "1" {
 			return "table " + table + " does not exist", nil

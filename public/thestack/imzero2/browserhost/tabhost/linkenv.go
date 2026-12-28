@@ -14,7 +14,7 @@ import (
 
 // A tab's module environment is written by the worker from the page link's
 // `env=NAME=value` parameters, plus the two it adds itself (BOXER_TAB_BASE,
-// and CLICKHOUSE_URL when the link names none). Anyone can craft a link, so
+// and CLICKHOUSE_ENDPOINT when the link names none). Anyone can craft a link, so
 // the module admits only what a link may decide (ADR-0391): what to show and
 // how, never what may be written, with which credentials, or which server is
 // reached.
@@ -56,7 +56,7 @@ var linkEnvPrefixes = []string{
 const (
 	linkSQLName      = "BOXER_PLAY_SQL"
 	linkAutorunName  = "BOXER_PLAY_AUTORUN"
-	linkEndpointName = "CLICKHOUSE_URL"
+	linkEndpointName = "CLICKHOUSE_ENDPOINT"
 	linkBaseName     = "BOXER_TAB_BASE"
 )
 
@@ -72,7 +72,7 @@ type LinkEnvRefusal struct {
 // binary admits (Options.LinkEnv).
 //
 //   - A name on the reviewed list, or under one of its prefixes, is kept.
-//   - CLICKHOUSE_URL is kept when it cannot reach a server other than the
+//   - CLICKHOUSE_ENDPOINT is kept when it cannot reach a server other than the
 //     page's own: its host is under the reserved .invalid domain (the
 //     in-process endpoint, or nothing), or it has the page's origin
 //     (BOXER_TAB_BASE), where the deployment's /ch/ proxy sits.
@@ -125,7 +125,7 @@ func linkNameAdmitted(name string, extra []string) (ok bool) {
 	return false
 }
 
-// endpointRefusal says why a link's CLICKHOUSE_URL is refused, or "" when
+// endpointRefusal says why a link's CLICKHOUSE_ENDPOINT is refused, or "" when
 // it is kept.
 func endpointRefusal(value string, pageBase string) (reason string) {
 	u, err := url.Parse(value)

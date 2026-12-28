@@ -24,7 +24,7 @@
 //                       bundle, or refused
 //   env=NAME=value      the module's environment, repeatable; the module keeps
 //                       only what a link may set (ADR-0391, tabhost's
-//                       admitLinkEnv). CLICKHOUSE_URL defaults to <origin>/ch/,
+//                       admitLinkEnv). CLICKHOUSE_ENDPOINT defaults to <origin>/ch/,
 //                       which `imzero2tab serve` proxies, and to nothing for
 //                       a carried bundle; BOXER_TAB_BASE is always the
 //                       bundle's base, whatever the link says;
@@ -307,7 +307,7 @@ try {
   // Without a server there is no proxy, and the app's own default endpoint
   // stands.
   const env = q.getAll('env').filter((e) => !e.startsWith('BOXER_TAB_BASE='));
-  if (server && !env.some((e) => e.startsWith('CLICKHOUSE_URL='))) env.push(`CLICKHOUSE_URL=${server}/ch/`);
+  if (server && !env.some((e) => e.startsWith('CLICKHOUSE_ENDPOINT='))) env.push(`CLICKHOUSE_ENDPOINT=${server}/ch/`);
   // The bundle's base, which the module resolves paths against (ADR-0299):
   // an applet document named by BOXER_SQLAPPLET_TAB_DOC. In a served bundle
   // the worker sits beside the page.

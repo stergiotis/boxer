@@ -24,7 +24,7 @@
 #
 # Usage:
 #   scripts/ci/clickhouse_server.sh start DIR 18123 19009
-#   export CLICKHOUSE_URL=http://127.0.0.1:18123/
+#   export CLICKHOUSE_ENDPOINT=http://127.0.0.1:18123/
 #   scripts/dev/scene-data.sh                # everything
 #   scripts/dev/scene-data.sh planes anchor  # some of it
 #   scripts/dev/scene.sh apps/play/scenes
@@ -36,7 +36,7 @@ root=$(cd "$here/../.." && pwd)
 # shellcheck source=/dev/null
 source "$here/go-build-env.sh"
 out="${SCENEDATA_OUT:-$root/tmp/scene-data}"
-url="${CLICKHOUSE_ENDPOINT:-${CLICKHOUSE_URL:-}}"
+url="${CLICKHOUSE_ENDPOINT:-}"
 all=(planes anchor facts lading audio)
 marker=boxer_throwaway_server
 
@@ -44,9 +44,9 @@ log() { printf 'scene-data: %s\n' "$*" >&2; }
 die() { log "$*"; exit 1; }
 ch() { curl -sS --fail-with-body "$url/" --data-binary "$1"; }
 
-[ -n "$url" ] || die "set CLICKHOUSE_URL to the throwaway server's address; there is no default, since the tables are replaced"
+[ -n "$url" ] || die "set CLICKHOUSE_ENDPOINT to the throwaway server's address; there is no default, since the tables are replaced"
 url="${url%/}"
-export CLICKHOUSE_URL="$url/" CLICKHOUSE_ENDPOINT="$url/"
+export CLICKHOUSE_ENDPOINT="$url/"
 found=$(ch "SELECT count() FROM system.databases WHERE name = '$marker'") || die "no answer from $url: $found"
 [ "$found" = 1 ] || die "$url was not started by scripts/ci/clickhouse_server.sh (it has no database $marker), and this replaces tables; not touching it"
 

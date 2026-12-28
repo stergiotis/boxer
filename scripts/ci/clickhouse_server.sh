@@ -21,7 +21,7 @@
 # deployment's table, a host booted against it — look for it and skip on any
 # server without it, so they cannot run against a server that holds data.
 #
-# Tests reach the server through CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL as the
+# Tests reach the server through CLICKHOUSE_ENDPOINT as the
 # default user with no password, and read system.query_log and
 # system.text_log; `clickhouse local` covers the rest of the tree. The version is pinned at or above the README's
 # floor (26.8), and the download is pinned by its SHA-256 as well as its

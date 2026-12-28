@@ -18,8 +18,8 @@ import (
 
 func liveClient(t *testing.T) (client *chclient.Client, ctx context.Context) {
 	t.Helper()
-	if clickhouseenv.Endpoint.Get() == "" && clickhouseenv.URL.Get() == "" {
-		t.Skip("no ClickHouse endpoint configured (CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL); skipping")
+	if clickhouseenv.Endpoint.Get() == "" {
+		t.Skip("no ClickHouse endpoint configured (CLICKHOUSE_ENDPOINT); skipping")
 	}
 	client = chclient.New(chclient.ConfigFromEnv(), nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

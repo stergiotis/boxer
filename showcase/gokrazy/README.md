@@ -73,7 +73,7 @@ mean provisioning a filesystem first and mounting it exec.
 **`clickhouse-local` is not what `play` queries.** play talks HTTP to a
 ClickHouse *server*; `chlocalbroker` appears in it only as a capability grant
 for the timerangepicker's evaluator pool. So the image points play at an
-endpoint with `CLICKHOUSE_URL`, set to `http://10.0.2.2:8123/` — QEMU
+endpoint with `CLICKHOUSE_ENDPOINT`, set to `http://10.0.2.2:8123/` — QEMU
 user-mode networking's alias for the host, so the appliance queries whatever
 ClickHouse is already running there. A real deployment sets it to a real
 endpoint. `clickhouse-local` stays in the image because the ad-hoc dataset path

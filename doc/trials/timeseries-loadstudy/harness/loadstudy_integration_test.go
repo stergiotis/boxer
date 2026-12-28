@@ -38,7 +38,7 @@ var grids = []grid{
 
 func newClient(t *testing.T) (client *loadstudy.Client) {
 	t.Helper()
-	if clickhouseenv.Endpoint.Get() == "" && clickhouseenv.URL.Get() == "" {
+	if clickhouseenv.Endpoint.Get() == "" {
 		t.Skip("CLICKHOUSE_ENDPOINT unset; skipping the live load study")
 	}
 	client = loadstudy.NewClientFromEnv()

@@ -64,16 +64,14 @@ func Defaults() (c Config) {
 }
 
 // ConfigFromEnv layers the CLICKHOUSE_* registry entries (ADR-0009) over
-// Defaults. The endpoint is CLICKHOUSE_ENDPOINT, falling back to
-// CLICKHOUSE_URL and then to the Defaults URL; credentials come from
+// Defaults. The endpoint is CLICKHOUSE_ENDPOINT, credentials come from
 // CLICKHOUSE_USER / CLICKHOUSE_PASSWORD. An entry that is unset or empty
 // leaves the corresponding default in place, so the zero-configuration case
 // stays exactly what Defaults describes.
 //
-// The two endpoint spellings exist because CLICKHOUSE_URL predates
-// CLICKHOUSE_ENDPOINT and both remain declared; this is the one place that
-// decides which wins. Either may carry a trailing slash — Ping trims it and
-// the query paths tolerate its absence.
+// This is the one place that decides which server a process talks to. The
+// endpoint may carry a trailing slash — Ping trims it and the query paths
+// tolerate its absence.
 //
 // Not a live re-read: the registry resolves each entry once and caches it (a
 // CLI flag bound to the same Spec writes through that cache), so mutating the
@@ -86,8 +84,6 @@ func Defaults() (c Config) {
 func ConfigFromEnv() (c Config) {
 	c = Defaults()
 	if v := clickhouseenv.Endpoint.Get(); v != "" {
-		c.URL = v
-	} else if v := clickhouseenv.URL.Get(); v != "" {
 		c.URL = v
 	}
 	if v := clickhouseenv.User.Get(); v != "" {

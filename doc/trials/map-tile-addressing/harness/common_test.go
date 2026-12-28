@@ -5,7 +5,7 @@
 // template and projection are copied here from apps/play, pinned to the commit
 // the run's logbook entry names, so that a refactor of the pane cannot move a
 // run's numbers silently. Every query goes to the ClickHouse server at
-// CLICKHOUSE_URL (default the local one) and every result lands under
+// CLICKHOUSE_ENDPOINT (default the local one) and every result lands under
 // MTA_RUN_DIR; without MTA_RUN_DIR the tests skip.
 package maptiles
 
@@ -166,7 +166,7 @@ func tileBox(z, x, y int, size uint32) box {
 // ---- server access ---------------------------------------------------------
 
 func chURL() string {
-	if u := os.Getenv("CLICKHOUSE_URL"); u != "" {
+	if u := os.Getenv("CLICKHOUSE_ENDPOINT"); u != "" {
 		return u
 	}
 	return "http://127.0.0.1:8123/"

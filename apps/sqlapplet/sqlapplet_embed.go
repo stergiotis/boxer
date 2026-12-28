@@ -5,7 +5,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/stergiotis/boxer/apps/play"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/clickhouse/dsl/nanopass/analysis"
 	"github.com/stergiotis/boxer/public/hmi/gloss"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
@@ -131,11 +131,8 @@ func resolveClientConfig(def *AppletDef, endpointURL string) (cfg play.ClientCon
 			return
 		}
 	default:
-		cfg = play.ClientConfig{
-			URL:      clickhouseenv.URL.Get(),
-			User:     clickhouseenv.User.Get(),
-			Password: clickhouseenv.Password.Get(),
-		}
+		c := chclient.ConfigFromEnv()
+		cfg = play.ClientConfig{URL: c.URL, User: c.User, Password: c.Password}
 	}
 	return
 }

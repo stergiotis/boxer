@@ -64,7 +64,7 @@ type Services struct {
 	// KeelsonSQL, when set, is the registry the tab answers SQL over without
 	// ClickHouse: the introspection /query dialect at KeelsonSQLURL, served
 	// in process by the trivial evaluator (ADR-0290 §SD4). A tab points
-	// CLICKHOUSE_URL at KeelsonSQLURL to have play read from it; every other
+	// CLICKHOUSE_ENDPOINT at KeelsonSQLURL to have play read from it; every other
 	// request still leaves through the host.
 	KeelsonSQL *introspect.Registry
 	// NoEgress refuses every HTTP request the module makes to another site:

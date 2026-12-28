@@ -187,7 +187,7 @@ Tests go behind `//go:build integration` for one of two reasons:
 2. **Shared live server:** ClickHouse tests share one server and one
    `system.query_log`, so `-p 1` runs packages sequentially to prevent
    contention. Live-server tests must resolve their server via
-   `chclient.ConfigFromEnv` (`CLICKHOUSE_ENDPOINT` → `CLICKHOUSE_URL` →
+   `chclient.ConfigFromEnv` (`CLICKHOUSE_ENDPOINT`, else
    `http://localhost:8123/`) and bound any host-history scan (for example,
    `BackfillFrom: now`).
 

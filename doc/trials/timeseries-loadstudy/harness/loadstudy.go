@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/stergiotis/boxer/public/config/env"
-	"github.com/stergiotis/boxer/public/db/clickhouse/clickhouseenv"
+	"github.com/stergiotis/boxer/public/db/clickhouse/chclient"
 	"github.com/stergiotis/boxer/public/db/fairlead"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
 	"github.com/stergiotis/boxer/public/semistructured/leeway/factsschema"
@@ -28,19 +28,12 @@ type Client struct {
 }
 
 // NewClientFromEnv builds a client from the CLICKHOUSE_* registry entries.
-// The endpoint falls back to CLICKHOUSE_URL, then to localhost.
 func NewClientFromEnv() (inst *Client) {
-	endpoint := clickhouseenv.Endpoint.Get()
-	if endpoint == "" {
-		endpoint = clickhouseenv.URL.Get()
-	}
-	if endpoint == "" {
-		endpoint = "http://localhost:8123/"
-	}
+	cfg := chclient.ConfigFromEnv()
 	inst = &Client{
-		Endpoint: endpoint,
-		User:     clickhouseenv.User.Get(),
-		Password: clickhouseenv.Password.Get(),
+		Endpoint: cfg.URL,
+		User:     cfg.User,
+		Password: cfg.Password,
 		HTTP:     &http.Client{Timeout: 2 * time.Minute},
 	}
 	return

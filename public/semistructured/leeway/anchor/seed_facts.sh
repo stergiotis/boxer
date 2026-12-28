@@ -17,11 +17,15 @@
 # CLICKHOUSE_USER / CLICKHOUSE_PASSWORD are honoured too.
 set -euo pipefail
 
-# CLICKHOUSE_ENDPOINT wins over CLICKHOUSE_URL; both are optional. The trailing
-# slash is stripped because the paths below add their own. Exported so the
-# child `go test` sees one resolved endpoint rather than re-deriving it from a
-# precedence it may not implement the same way.
-CH_ENDPOINT="${CLICKHOUSE_ENDPOINT:-${CLICKHOUSE_URL:-http://localhost:8123}}"
+# The server's old variable alone would send this to the default server.
+if [ -n "${CLICKHOUSE_URL:-}" ] && [ -z "${CLICKHOUSE_ENDPOINT:-}" ]; then
+    echo "seed_facts: CLICKHOUSE_URL is no longer read; set CLICKHOUSE_ENDPOINT" >&2
+    exit 1
+fi
+
+# The trailing slash is stripped because the paths below add their own. Exported
+# so the child `go test`, which skips without an endpoint, gets the default too.
+CH_ENDPOINT="${CLICKHOUSE_ENDPOINT:-http://localhost:8123}"
 CH_ENDPOINT="${CH_ENDPOINT%/}"
 CH_USER="${CLICKHOUSE_USER:-default}"
 export CLICKHOUSE_ENDPOINT="$CH_ENDPOINT"

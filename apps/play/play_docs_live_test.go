@@ -119,7 +119,7 @@ func execRawSQL(t *testing.T, sql string) {
 // so the pane still answers something: the function's own create_query,
 // fenced as SQL. This proves that half end to end against a function this
 // test owns, rather than one of the pre-existing fixtures, so it does not
-// depend on what happens to be installed on whatever server CLICKHOUSE_URL
+// depend on what happens to be installed on whatever server CLICKHOUSE_ENDPOINT
 // points to.
 func TestLiveDocsLookupIncludesSQLUserDefinedFunctions(t *testing.T) {
 	const fn = "BOXER_PLAY_DOCS_TEST_PROBE"

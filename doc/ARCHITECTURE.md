@@ -273,7 +273,7 @@ serves H.264 video). A third image adds `clickhouse-local` to run `play`.
    └──────────────────────────────────┘     └──────────────────────────────────┘
 
    boxer-soft-play.img = boxer-soft-video + /usr/bin/clickhouse on A/B roots
-                         + CLICKHOUSE_URL pointing at an external server
+                         + CLICKHOUSE_ENDPOINT pointing at an external server
 ```
 
 Go compiles statically (`CGO_ENABLED=0`). The Rust renderer still links
@@ -284,7 +284,7 @@ is built from pinned source tarballs via
 ([ADR-0095](./adr/0095-airgapped-build-bundle.md)). Because a static binary
 cannot load hardware VAAPI drivers, it always encodes in software with
 `libopenh264`. In `boxer-soft-play`, `clickhouse-local` lives on the read-only
-A/B roots for local introspection and ad-hoc datasets, while `CLICKHOUSE_URL`
+A/B roots for local introspection and ad-hoc datasets, while `CLICKHOUSE_ENDPOINT`
 targets an external ClickHouse server (QEMU boot and query results are recorded
 in ADR-0206).
 
@@ -659,10 +659,10 @@ alongside it:
 
 | Capability | Desktop / headless on server OS | Appliance images (`showcase/gokrazy`) | Browser tab (WASM) |
 | --- | --- | --- | --- |
-| **ClickHouse server** | Deployment-provided `CLICKHOUSE_URL` | None in ffmpeg pair (`facts:mem`/`persist:mem`); external `CLICKHOUSE_URL` in `boxer-soft-play` | Optional same-origin `/ch/` proxy (absent in static demos) |
+| **ClickHouse server** | Deployment-provided `CLICKHOUSE_ENDPOINT` | None in ffmpeg pair (`facts:mem`/`persist:mem`); external `CLICKHOUSE_ENDPOINT` in `boxer-soft-play` | Optional same-origin `/ch/` proxy (absent in static demos) |
 | **`clickhouse local`** | `clickhouse` on `PATH` or `BOXER_CLICKHOUSE_LOCAL` | Absent in ffmpeg pair; bundled on A/B roots in `boxer-soft-play` | Unavailable (Go evaluates limited synthetic/in-process paths) |
 | **Ad-hoc datasets** | `BOXER_ADHOC_DIR` (default user cache dir) | `XDG_CACHE_HOME=/tmp/.cache` (tmpfs, no swap) | In-memory only (no `O_TMPFILE`) |
-| **`lading` & `rclone`** | Server tables + `rclone` via `extbin` | Server tables only if `CLICKHOUSE_URL` provides them; no `rclone` | Read-only SQL via `/ch/` proxy; no `rclone` |
+| **`lading` & `rclone`** | Server tables + `rclone` via `extbin` | Server tables only if `CLICKHOUSE_ENDPOINT` provides them; no `rclone` | Read-only SQL via `/ch/` proxy; no `rclone` |
 | **Bus** | In-process (`inprocbus`) + NATS bridge (`natsbus`) for sysmetrics | In-process | In-process (inside worker) |
 
 ## 5. Runtime services: background jobs and the agentic layer

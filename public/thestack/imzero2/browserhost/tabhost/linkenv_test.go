@@ -48,7 +48,7 @@ func TestAdmitLinkEnvEndpoint(t *testing.T) {
 		"javascript:alert(1)":                        false,
 		"http://something.invalid.attacker.example/": false,
 	} {
-		_, refused := admitLinkEnv([]string{"BOXER_TAB_BASE=" + testPageBase, "CLICKHOUSE_URL=" + value}, nil)
+		_, refused := admitLinkEnv([]string{"BOXER_TAB_BASE=" + testPageBase, "CLICKHOUSE_ENDPOINT=" + value}, nil)
 		assert.Equal(t, ok, len(refused) == 0, value)
 	}
 }
@@ -100,8 +100,8 @@ func TestPublishedDemoLinksPassThePolicy(t *testing.T) {
 			q, err := url.ParseQuery(rawQuery)
 			require.NoError(t, err, worker)
 			env := append([]string{"BOXER_TAB_BASE=" + testPageBase}, q["env"]...)
-			if !containsPrefix(env, "CLICKHOUSE_URL=") {
-				env = append(env, "CLICKHOUSE_URL=https://pages.example/ch/")
+			if !containsPrefix(env, "CLICKHOUSE_ENDPOINT=") {
+				env = append(env, "CLICKHOUSE_ENDPOINT=https://pages.example/ch/")
 			}
 			_, refused := admitLinkEnv(env, demoLinkEnv)
 			assert.Empty(t, refused, "%s: %s", rel, worker)

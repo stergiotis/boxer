@@ -161,6 +161,13 @@ above. The decision holds there by the same code:
 - The module filters its environment as before, and the query a file is
   written with passes through the same filter as a link's.
 
+### 2026-12-28 — the endpoint variable is CLICKHOUSE_ENDPOINT
+
+What this record says of `CLICKHOUSE_URL` holds for `CLICKHOUSE_ENDPOINT`,
+the one name left ([ADR-0009](./0009-environment-variable-registry.md) Update
+2026-12-28). A link that still sets the old name has it refused like any name
+off the list, and the tab opens on the page's `/ch/`.
+
 ## References
 
 - [ADR-0077 — keelson browser-wasm execution](./0077-keelson-browser-wasm-execution.md) — SD9, the same-origin data plane.

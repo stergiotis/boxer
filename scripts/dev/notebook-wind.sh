@@ -44,7 +44,7 @@ scripts/ci/clickhouse_server.sh start "$work/ch" "$http" "$tcp" >"$work/server.l
 	cat "$work/server.log" >&2
 	exit 1
 }
-export CLICKHOUSE_URL="http://127.0.0.1:$http/" CLICKHOUSE_ENDPOINT="http://127.0.0.1:$http/"
+export CLICKHOUSE_ENDPOINT="http://127.0.0.1:$http/"
 
 "$work/ch/clickhouse" client --host 127.0.0.1 --port "$tcp" --user default --query \
 	"CREATE TABLE gfs_wind (t DateTime64(3, 'UTC'), lat Float64, lon Float64, u Float32, v Float32) ENGINE = MergeTree ORDER BY (t, lat, lon)"

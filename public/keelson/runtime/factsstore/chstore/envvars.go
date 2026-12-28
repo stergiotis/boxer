@@ -24,7 +24,7 @@ var (
 	})
 
 	// LogFactsURL overrides the URL ConfigFromEnv resolved (so it wins
-	// over CLICKHOUSE_ENDPOINT / CLICKHOUSE_URL) when the upper layer is
+	// over CLICKHOUSE_ENDPOINT) when the upper layer is
 	// wiring chstore.New(). chstore.New itself takes the URL from
 	// Config.URL — this spec is purely the convention for the override
 	// env var. Credentials are not part of it: the user and password come

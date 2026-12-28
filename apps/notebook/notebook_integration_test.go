@@ -109,7 +109,7 @@ func scratchServer(t *testing.T) (url string) {
 	}
 	// The registry keeps the first value it resolved, so a variable set here
 	// is not seen when an earlier test asked for the server.
-	for v, value := range map[*env.StringVar]string{clickhouseenv.Endpoint: url, clickhouseenv.URL: url, clickhouseenv.User: "", clickhouseenv.Password: ""} {
+	for v, value := range map[*env.StringVar]string{clickhouseenv.Endpoint: url, clickhouseenv.User: "", clickhouseenv.Password: ""} {
 		v.Override(value)
 		t.Cleanup(v.ClearOverride)
 	}

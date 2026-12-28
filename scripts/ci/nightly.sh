@@ -33,8 +33,8 @@
 #   bench        gobench.sh smoke
 #   watermark    watermark_test.sh
 #
-# ClickHouse: from the start of the run CLICKHOUSE_ENDPOINT and CLICKHOUSE_URL
-# point at 127.0.0.1 on free ports from 18123 (HTTP) and 19000 (native)
+# ClickHouse: from the start of the run CLICKHOUSE_ENDPOINT
+# points at 127.0.0.1 on free ports from 18123 (HTTP) and 19000 (native)
 # (gate_lib.sh clickhouse_private), so no step reaches a server the run did
 # not start. The integration step starts the pinned build from
 # clickhouse_server.sh there (a ~240 MB download the first time; data beside

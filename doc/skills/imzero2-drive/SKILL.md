@@ -228,7 +228,7 @@ on a throwaway server, and only there:
 
 ```sh
 scripts/ci/clickhouse_server.sh start DIR 18123 19009
-export CLICKHOUSE_URL=http://127.0.0.1:18123/
+export CLICKHOUSE_ENDPOINT=http://127.0.0.1:18123/
 scripts/dev/scene-data.sh
 ```
 

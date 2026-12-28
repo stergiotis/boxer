@@ -76,34 +76,34 @@ third-party requests. The first app launch downloads the WebAssembly bundle once
 browser). Click a card to open it in dark mode, or choose <strong>light theme</strong> for the light palette. The two
 notebooks also link to script-free HTML exports that open immediately without WebAssembly.</p>
 <ul class="apps">
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%2520SELECT%2520%252A%2520FROM%2520vector_field%2520LIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1"><strong>Wind forecast in play</strong>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%2520SELECT%2520%252A%2520FROM%2520vector_field%2520LIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1"><strong>Wind forecast in play</strong>
     <span>NOAA GFS 10 m wind forecast (48 hours, 17 steps) queried with SQL in <code>play</code> and animated as
     particles. Queries run locally inside the tab against embedded data, with no database server. Data: NOAA GFS, a work
     of the US Government.</span></a>
-    <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%2520SELECT%2520%252A%2520FROM%2520vector_field%2520LIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fwind.lading.arrow"><strong>Notebook: forty-eight hours of global wind</strong>
+    <a class="theme" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fapps%2Fplay%26env%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_PLAY_SQL%3DWITH%2520vector_field%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind%2527%2529%2529%252C%2520vector_field_opts%2520AS%2520%2528SELECT%2520%252A%2520FROM%2520keelson%2528%2527gfs_wind_opts%2527%2529%2529%2520SELECT%2520%252A%2520FROM%2520vector_field%2520LIMIT%25201000%26env%3DBOXER_PLAY_AUTORUN%3D1%26env%3DBOXER_PLAY_FOCUS_VECTORFIELD%3D1%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fwind.lading.arrow"><strong>Notebook: forty-eight hours of global wind</strong>
     <span>Report on the same NOAA GFS forecast (1.1M vectors across 17 steps): peak curves, storm map, scatter plot,
     heat-shaded table, latitude quantiles, and storm windows. Includes stored query results for offline reading in the
     app or as static HTML. Data: NOAA GFS, a work of the US Government.</span></a>
     <div class="links">
       <a class="theme" href="demo/notebooks/wind.html">static HTML</a>
       <a class="theme" href="demo/notebooks/wind-fresh.html">HTML (light)</a>
-      <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fwind.lading.arrow%26env%3DIMZERO2_THEME%3Dfresh">WASM (light)</a>
+      <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fwind.lading.arrow%26env%3DIMZERO2_THEME%3Dfresh">WASM (light)</a>
     </div></li>
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fdecisions.lading.arrow"><strong>Notebook: what boxer decided, and when</strong>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fdecisions.lading.arrow"><strong>Notebook: what boxer decided, and when</strong>
     <span>Report on boxer's own architecture decision records, queried from ClickHouse. Prose, SQL, and stored query
     results are bundled in one file so it opens without a database, and every inline figure links back to the query that
     produced it.</span></a>
     <div class="links">
       <a class="theme" href="demo/notebooks/decisions.html">static HTML</a>
       <a class="theme" href="demo/notebooks/decisions-fresh.html">HTML (light)</a>
-      <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fdecisions.lading.arrow%26env%3DIMZERO2_THEME%3Dfresh">WASM (light)</a>
+      <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_NOTEBOOK_TAB_FILE%3Dnotebooks%252Fdecisions.lading.arrow%26env%3DIMZERO2_THEME%3Dfresh">WASM (light)</a>
     </div></li>
-  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_SQLAPPLET_TAB_DOC%3Dapplets%252Frepo-complexity.md"><strong>Repository complexity map</strong>
+  <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_SQLAPPLET_TAB_DOC%3Dapplets%252Frepo-complexity.md"><strong>Repository complexity map</strong>
     <span>Treemap of this repository by directory: tile area is lines of code, and colour is cyclomatic complexity per
     100 lines, measured by <code>scc</code> at build time. Data is stored as SQL literals in a Markdown applet and
     evaluated locally with no database.</span></a>
-    <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_URL%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_SQLAPPLET_TAB_DOC%3Dapplets%252Frepo-complexity.md%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
+    <a class="theme" href="demo/index.html?worker=worker.mjs%3Fenv%3DCLICKHOUSE_ENDPOINT%3Dhttp%253A%252F%252Fkeelson.invalid%252Fquery%26env%3DBOXER_SQLAPPLET_TAB_DOC%3Dapplets%252Frepo-complexity.md%26env%3DIMZERO2_THEME%3Dfresh">light theme</a></li>
   <li><a class="app" href="demo/index.html?worker=worker.mjs%3Fapp%3Dgithub.com%2Fstergiotis%2Fboxer%2Fpublic%2Fthestack%2Fimzero2%2Fegui2%2Fdemo%2Fapps%2Fwidgets"><strong>Widget gallery</strong>
     <span>Interactive UI widgets alongside their Go source code. Map-tile demos and desktop-only widgets are omitted so
     the page makes no third-party requests.</span></a>

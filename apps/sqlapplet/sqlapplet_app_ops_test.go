@@ -147,7 +147,7 @@ func mountTestApplet(t *testing.T, bookID string, name string, file *fstest.MapF
 		}
 	}))
 	t.Cleanup(srv.Close)
-	envtest.Set(t, clickhouseenv.URL, srv.URL)
+	envtest.Set(t, clickhouseenv.Endpoint, srv.URL)
 	prev := introspect.LocalQueryEndpoint()
 	introspect.SetLocalQueryEndpoint(srv.URL + "/query")
 	t.Cleanup(func() { introspect.SetLocalQueryEndpoint(prev) })
@@ -547,7 +547,7 @@ func TestAppletAgentServiceEndToEnd(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
-	envtest.Set(t, clickhouseenv.URL, srv.URL)
+	envtest.Set(t, clickhouseenv.Endpoint, srv.URL)
 	prev := introspect.LocalQueryEndpoint()
 	introspect.SetLocalQueryEndpoint(srv.URL + "/query")
 	t.Cleanup(func() { introspect.SetLocalQueryEndpoint(prev) })

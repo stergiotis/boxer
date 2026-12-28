@@ -47,7 +47,7 @@ func TestShownValue(t *testing.T) {
 
 func TestFilterVars(t *testing.T) {
 	rows := []varRow{
-		{spec: env.Spec{Name: "CLICKHOUSE_URL", Category: env.CategoryDatabase, Description: "CH HTTP URL"}, source: env.ValueSourceFlag},
+		{spec: env.Spec{Name: "CLICKHOUSE_ENDPOINT", Category: env.CategoryDatabase, Description: "CH HTTP URL"}, source: env.ValueSourceFlag},
 		{spec: env.Spec{Name: "BOXER_LOG_LEVEL", Category: env.CategoryObservability, Description: "zerolog level", CliFlagName: "logLevel"}},
 		{spec: env.Spec{Name: "BOXER_RUN_ID", Category: "runinfo", Description: "per-process run id"}, set: true, invalid: "x"},
 	}
@@ -57,14 +57,14 @@ func TestFilterVars(t *testing.T) {
 		category string
 		want     []string
 	}{
-		{"", false, "", []string{"CLICKHOUSE_URL", "BOXER_LOG_LEVEL", "BOXER_RUN_ID"}},
+		{"", false, "", []string{"CLICKHOUSE_ENDPOINT", "BOXER_LOG_LEVEL", "BOXER_RUN_ID"}},
 		{"log", false, "", []string{"BOXER_LOG_LEVEL"}},
 		{"run process", false, "", []string{"BOXER_RUN_ID"}}, // both words, in any order
 		{"^boxer_ id$", false, "", []string{"BOXER_RUN_ID"}},
 		{"LOGLEVEL", false, "", []string{"BOXER_LOG_LEVEL"}}, // the flag
 		{"xyzzy", false, "", nil},
-		{"", true, "", []string{"CLICKHOUSE_URL", "BOXER_RUN_ID"}}, // a flag's, and one set to no effect
-		{"", false, "database", []string{"CLICKHOUSE_URL"}},
+		{"", true, "", []string{"CLICKHOUSE_ENDPOINT", "BOXER_RUN_ID"}}, // a flag's, and one set to no effect
+		{"", false, "database", []string{"CLICKHOUSE_ENDPOINT"}},
 	} {
 		assert.Equal(t, tc.want, names(filterVars(rows, matcherOf(tc.query), tc.onlySet, tc.category)), "%q", tc.query)
 	}

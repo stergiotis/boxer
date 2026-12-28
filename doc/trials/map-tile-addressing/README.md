@@ -152,7 +152,7 @@ loader's actual contract has one arrival per request (finding F2).
 
 - **Run** `measure.sh <slug>`: it records the environment and runs the
   integration-tagged tests in [harness/](./harness/) against the server at
-  `CLICKHOUSE_URL` (default the local one). Every query carries a `query_id`
+  `CLICKHOUSE_ENDPOINT` (default the local one). Every query carries a `query_id`
   prefix per test, arm and repetition; server time, rows and bytes are read
   back from `system.query_log`.
 - **M1 server cost** (`TestServerCost` → `cost.tsv`): each arm's queries in
@@ -268,7 +268,7 @@ Nothing measured here pays for that.
 takes seconds: a remote or billion-row table, or several viewers on one
 server. There, fixed per-query cost stops mattering and reuse is worth its
 overfetch. A rerun of this protocol against such a source, with
-`CLICKHOUSE_URL` pointed at a server one may load, is the evidence an ADR
+`CLICKHOUSE_ENDPOINT` pointed at a server one may load, is the evidence an ADR
 would need.
 
 **If such an ADR is written, it must decide:**

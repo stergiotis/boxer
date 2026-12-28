@@ -65,47 +65,41 @@ func storeConfigWith(t *testing.T, args ...string) (cfg chclient.Config) {
 	return
 }
 
-// setStoreEnv sets the four connection variables for the test; an empty
-// value is unset. Setting all four keeps the developer's shell out of it.
-func setStoreEnv(t *testing.T, endpoint string, url string, user string, password string) {
+// setStoreEnv sets the connection variables for the test; an empty value is
+// unset. Setting all of them keeps the developer's shell out of it.
+func setStoreEnv(t *testing.T, endpoint string, user string, password string) {
 	t.Helper()
 	envtest.Set(t, clickhouseenv.Endpoint, endpoint)
-	envtest.Set(t, clickhouseenv.URL, url)
 	envtest.Set(t, clickhouseenv.User, user)
 	envtest.Set(t, clickhouseenv.Password, password)
 	envtest.Set(t, clickhouseenv.Password.FileVar(), "")
 }
 
 func TestStoreFlags_NothingSetIsTheDefaults(t *testing.T) {
-	setStoreEnv(t, "", "", "", "")
+	setStoreEnv(t, "", "", "")
 	assert.Equal(t, chclient.Defaults(), storeConfigWith(t))
 }
 
 // The environment describes one server and one account: a run without
 // connection flags takes all three values from it, not the password alone.
 func TestStoreFlags_EnvironmentAppliesAsASet(t *testing.T) {
-	setStoreEnv(t, "http://env-host:8123", "", "env-user", "env-pass")
+	setStoreEnv(t, "http://env-host:8123", "env-user", "env-pass")
 	assert.Equal(t,
 		chclient.Config{URL: "http://env-host:8123", User: "env-user", Password: "env-pass"},
 		storeConfigWith(t))
 }
 
 func TestStoreFlags_FlagsWinOverTheEnvironment(t *testing.T) {
-	setStoreEnv(t, "http://env-host:8123", "http://env-url:8123/", "env-user", "env-pass")
+	setStoreEnv(t, "http://env-host:8123", "env-user", "env-pass")
 	assert.Equal(t,
 		chclient.Config{URL: "http://flag-host:8123", User: "flag-user", Password: "flag-pass"},
 		storeConfigWith(t, "--clickhouse-url=http://flag-host:8123", "--user=flag-user", "--password=flag-pass"))
 }
 
-func TestStoreFlags_LegacyURLVariable(t *testing.T) {
-	setStoreEnv(t, "", "http://env-url:8123/", "", "")
-	assert.Equal(t, "http://env-url:8123/", storeConfigWith(t).URL)
-}
-
 func TestStoreFlags_PasswordFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "password")
 	require.NoError(t, os.WriteFile(path, []byte("from-file\n"), 0o600))
-	setStoreEnv(t, "", "", "", "")
+	setStoreEnv(t, "", "", "")
 	envtest.Set(t, clickhouseenv.Password.FileVar(), path)
 	assert.Equal(t, "from-file", storeConfigWith(t).Password)
 }

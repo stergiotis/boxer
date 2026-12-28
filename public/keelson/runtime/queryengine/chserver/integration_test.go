@@ -24,13 +24,13 @@ import (
 // The engine's three roles only mean anything against a real server: the
 // process list, the query log, and `KILL QUERY` are precisely the things a
 // fake cannot have. These run in the integration lane
-// (scripts/ci/gotest-integration.sh) and skip without CLICKHOUSE_URL.
+// (scripts/ci/gotest-integration.sh) and skip without CLICKHOUSE_ENDPOINT.
 
 func liveEndpoint(t *testing.T) (endpoint string) {
 	t.Helper()
-	raw, set := clickhouseenv.URL.Lookup()
+	raw, set := clickhouseenv.Endpoint.Lookup()
 	if !set {
-		t.Skip("CLICKHOUSE_URL unset; skipping live engine test")
+		t.Skip("CLICKHOUSE_ENDPOINT unset; skipping live engine test")
 	}
 	endpoint = raw
 	return

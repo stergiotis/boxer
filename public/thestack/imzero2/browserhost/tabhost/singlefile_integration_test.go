@@ -52,7 +52,7 @@ func TestSingleFileTabOpensFromDisk(t *testing.T) {
 	}))
 	page := filepath.Join(work, "tab.html")
 	// The in-process endpoint, so the tab reaches no server.
-	require.NoError(t, packSingleFile(bundleDir, page, "app="+boxerModule+"/apps/play&env=CLICKHOUSE_URL%3D"+KeelsonSQLURL))
+	require.NoError(t, packSingleFile(bundleDir, page, "app="+boxerModule+"/apps/play&env=CLICKHOUSE_ENDPOINT%3D"+KeelsonSQLURL))
 
 	devtools := startBrowser(t, browser, filepath.Join(work, "profile"))
 	var created struct{ TargetId string }
