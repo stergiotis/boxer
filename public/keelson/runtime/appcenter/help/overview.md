@@ -59,8 +59,11 @@ window is never paused that way, and closes last.
 
 ## Reading an app's page
 
-**Apps** lists the apps by name; its filter looks in the id, the name and the
-summary. The page begins with what the app is for and, in a line, whether it
+**Apps** lists the apps by name, each with its type: an ordinary *app*, a
+*service* without a window, a *demo*, or one made from a committed document,
+such as an *applet* or a *dashboardlet*. Point at a type to read what it means;
+click a column's header to sort by it. The filter looks in the id, the name,
+the summary and the type. The page begins with what the app is for and, in a line, whether it
 is open, how a person and agents used it, whether it logged errors and how
 much it keeps. Its tabs answer one question each:
 

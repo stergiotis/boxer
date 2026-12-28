@@ -109,7 +109,7 @@ func (inst *App) opsSnapshot() (sn opsSnap) {
 type View struct {
 	View          string    `desc:"the tab shown: running, every open window, apps, the app list and an app's page, or together, which apps one session used, whose rows are keelson('app_pairs')"`
 	Selected      string    `desc:"the app whose page the apps tab shows; empty shows the list alone"`
-	Filter        string    `desc:"the list's filter: regular expressions separated by spaces, each found in an app's id, name or summary, case ignored"`
+	Filter        string    `desc:"the list's filter: regular expressions separated by spaces, each found in an app's id, name, summary or type, case ignored"`
 	Listed        int       `desc:"apps the list shows under the filter"`
 	RunningFilter string    `desc:"the running tab's filter: regular expressions separated by spaces, each found in a window's app id, app name, title or task titles, case ignored"`
 	Registered    int       `desc:"apps the window read from keelson('apps'); 0 before the first read"`
@@ -189,7 +189,7 @@ type SetRunningFilterArgs struct {
 
 // SetFilterArgs sets the list's filter.
 type SetFilterArgs struct {
-	Text string `json:",omitzero" desc:"regular expressions separated by spaces, each found in an app's id, name or summary, case ignored; empty lists every app"`
+	Text string `json:",omitzero" desc:"regular expressions separated by spaces, each found in an app's id, name, summary or type, case ignored; empty lists every app"`
 }
 
 var ops = func() (s *appops.Set[*App, opsSnap]) {

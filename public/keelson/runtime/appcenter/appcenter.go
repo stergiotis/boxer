@@ -36,6 +36,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
 
@@ -231,6 +232,8 @@ func newApp() (inst *App) {
 	inst = &App{ids: c.NewWidgetIdStack(), density: styletokens.ActiveDensity(), dirty: make(chan struct{}, 1),
 		view: viewRunning, wantRunning: true, tables: make(map[string]*pageTable, len(playSections)+2),
 		problems: problems.NewBoard(AppId, 0, zerolog.Nop())}
+	// By name; a click on a header sorts by it, and there is no third order.
+	inst.memo.listSort = recordtable.SortState{Active: true, NoUnsorted: true}
 	return
 }
 

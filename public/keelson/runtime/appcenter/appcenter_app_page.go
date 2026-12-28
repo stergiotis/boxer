@@ -2,6 +2,7 @@ package appcenter
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
@@ -24,16 +26,20 @@ import (
 // draws is in appcenter_sections.go.
 
 const (
-	appListWidth   = 260
-	appFilterWidth = 230
-	pageTabBase    = 0x200
+	appListWidth = 340
+	// typeWidth holds the longest type; the type is left out of a list
+	// narrower than typeFrom, where the names need the room.
+	typeWidth   = 104
+	typeFrom    = 230
+	nameMin     = 120
+	pageTabBase = 0x200
 	// sectionHeight caps a section's table, so the next section's head
 	// shows under a long one; the table scrolls.
 	sectionHeight = 270
 )
 
 const (
-	tipAppFilter = "Patterns separated by spaces; an app is shown when each is found in its id, name or summary. Upper and lower case are the same."
+	tipAppFilter = "Patterns separated by spaces; an app is shown when each is found in its id, name, summary or type. Upper and lower case are the same."
 	tipOpenApp   = "Opens a new window of the app"
 	tipOpenPlay  = "Opens the whole table this list is read from, for this app, in play"
 	tipAppState  = "Opens the App state window, where what apps keep can be looked at and cleared"
@@ -56,14 +62,19 @@ type appsMemo struct {
 	namesAt time.Time
 	names   map[string]string
 
+	// listRec backs the list's grid, a row per registered app by name, and
+	// rows is the app at each of its rows. list is the rows the filter
+	// admits as the sort orders them.
+	listRec  arrow.RecordBatch
+	recAt    time.Time
+	rows     []int
 	listAt   time.Time
 	listText string
+	listCol  int
+	listDesc bool
 	list     []int64
+	listSort recordtable.SortState
 	listGrid recordtable.State
-	// listRec backs the list's grid, a row per registered app.
-	listRec arrow.RecordBatch
-	recAt   time.Time
-	rows    []int
 
 	dirAt  time.Time
 	dirFor string
@@ -123,23 +134,43 @@ func (inst *App) adrDir(g *global, appId string) string {
 	return m.dir
 }
 
-// listedApps is the apps the list shows, by name.
+// listRows builds the list's record, once per read. Its rows are the apps by
+// name, so the apps of one type stay by name when the type sorts them.
+func (inst *appsMemo) listRows(snap *snapshot) {
+	if inst.listRec != nil && inst.recAt.Equal(snap.global.read) {
+		return
+	}
+	inst.release()
+	cols := &snap.global.apps.cols
+	inst.rows = inst.rows[:0]
+	for i := range cols.Id {
+		inst.rows = append(inst.rows, i)
+	}
+	slices.SortStableFunc(inst.rows, func(x, y int) int { return cmp.Compare(nameKey(cols, x), nameKey(cols, y)) })
+	inst.listRec, inst.recAt = gridRecord(appListColumns(cols), inst.rows, &cellCtx{}), snap.global.read
+}
+
+// listedApps is the rows of the list's record the filter admits, in the order
+// they are drawn.
 func (inst *App) listedApps(snap *snapshot) []int64 {
 	m := &inst.memo
 	b := inst.filterB.of(inst.filter)
-	if m.list == nil || !m.listAt.Equal(snap.global.read) || m.listText != inst.filterB.text {
-		cols := &snap.global.apps.cols
-		idx := matchingApps(cols, b)
-		slices.SortStableFunc(idx, func(x, y int) int {
-			return cmp.Compare(strings.ToLower(displayOf(cols, x)), strings.ToLower(displayOf(cols, y)))
-		})
-		m.listAt, m.listText, m.list = snap.global.read, inst.filterB.text, make([]int64, 0, len(idx))
-		for _, i := range idx {
-			m.list = append(m.list, int64(i))
-		}
+	if m.list != nil && m.listAt.Equal(snap.global.read) && m.listText == inst.filterB.text &&
+		m.listCol == m.listSort.Col && m.listDesc == m.listSort.Desc {
+		return m.list
 	}
+	m.listRows(snap)
+	found := make([]bool, len(m.rows))
+	for _, i := range matchingApps(&snap.global.apps.cols, b) {
+		found[i] = true
+	}
+	m.list = shownOrder(m.listSort.Order(m.listRec), len(m.rows), func(row int64) bool { return found[m.rows[row]] }, m.list)
+	m.listAt, m.listText, m.listCol, m.listDesc = snap.global.read, inst.filterB.text, m.listSort.Col, m.listSort.Desc
 	return m.list
 }
+
+// nameKey is what the list sorts an app's name by.
+func nameKey(cols *appCols, i int) string { return strings.ToLower(displayOf(cols, i)) }
 
 // appName is the app as an outcome names it. It is called on an event, on
 // any goroutine; a frame reads appNames.
@@ -182,52 +213,67 @@ func (inst *App) renderList(snap *snapshot) {
 	for range c.Horizontal().KeepIter() {
 		c.UiSetMinHeight(rowHeight)
 		inst.filterH = widgethandle.Make(inst.ids.PrepareStr("filter").Derive())
-		inst.filterField("filter", "Filter the apps", tipAppFilter, &inst.filterHl, &inst.filter, appFilterWidth)
+		// As wide as the pane, like the list under it.
+		inst.filterField("filter", "Filter the apps", tipAppFilter, &inst.filterHl, &inst.filter, float32(math.Inf(1)))
 	}
 	apps := &snap.global.apps
-	idx := inst.listedApps(snap)
+	order := inst.listedApps(snap)
 	if inst.filterB.literal() {
 		line(noteLiteral)
 	}
-	if line(notReady(apps.state, apps.note, len(apps.cols.Id), "No app is registered.")) || line(noMatch(len(idx), "app")) {
+	if line(notReady(apps.state, apps.note, len(apps.cols.Id), "No app is registered.")) || line(noMatch(len(order), "app")) {
+		return
+	}
+	pane, _, ok := c.CapturePaneSize(inst.ids.ProbeSeq("app-list-pane"))
+	if !ok {
+		c.RequestRepaint()
 		return
 	}
 	m := &inst.memo
-	cx := &cellCtx{}
-	cols := appListColumns(&apps.cols)
-	if m.listRec == nil || !m.recAt.Equal(snap.global.read) {
-		m.release()
-		m.rows = m.rows[:0]
-		for i := range apps.cols.Id {
-			m.rows = append(m.rows, i)
-		}
-		m.listRec, m.recAt = gridRecord(cols, m.rows, cx), snap.global.read
-	}
-	drawn := gridColumns(cols, m.rows, cx)
-	drawn[0].NoSort = true
-	sel := appIndex(&apps.cols, inst.selected)
+	drawn := gridColumns(appListColumns(&apps.cols), m.rows, &cellCtx{})
+	name, typ := &drawn[0], &drawn[1]
+	name.Share, name.Width, name.Proportional, name.NoResize = 1, nameMin, true, true
+	typ.From, typ.Proportional, typ.NoResize = typeFrom, true, true
+	sel := slices.Index(m.rows, appIndex(&apps.cols, inst.selected))
 	res := recordtable.RenderGrid(recordtable.Input{
 		Ids: inst.ids, ScopeKey: "app-list", TableTag: "app-list",
-		Record: m.listRec, Columns: drawn, Widths: inst.running.widths, Order: idx,
+		// The pane's edge is what is dragged: the columns follow it, so no
+		// width of their own is kept.
+		Record: m.listRec, Columns: drawn, PaneWidth: pane, Sort: &m.listSort, Order: order,
 		Selected: int64(sel), HasSelection: sel >= 0,
 		NoRowNumbers: true, State: &m.listGrid,
 	})
 	inst.gridResult("apps", res)
-	if res.Clicked >= 0 && res.Clicked < int64(len(apps.cols.Id)) {
+	m.listSort.Apply(res)
+	if res.Clicked >= 0 && res.Clicked < int64(len(m.rows)) {
 		// The person's selection, through the catalog (ADR-0345 §SD3).
-		inst.selectGesture(apps.cols.Id[res.Clicked])
+		inst.selectGesture(apps.cols.Id[m.rows[res.Clicked]])
 	}
 }
 
-// appListColumns is the list's one column, the app by name.
+// appListColumns is the list's columns: the app by name, and what sort of app
+// it is. An ordinary app's type is weak, so the others stand out.
 func appListColumns(cols *appCols) []gridColumn[int] {
-	return []gridColumn[int]{{header: "app", width: 225, hover: "The registered apps by name",
-		str: func(i *int, _ *cellCtx) string { return displayOf(cols, *i) },
-		cell: func(i *int, _ *cellCtx) recordtable.Cell {
-			cl := textCell(iconOf(cols, *i) + " " + displayOf(cols, *i))
-			cl.Hover = displayOf(cols, *i) + "\n" + cols.Id[*i]
-			return cl
-		}}}
+	return []gridColumn[int]{
+		{header: "app", hover: "The registered apps by name",
+			str: func(i *int, _ *cellCtx) string { return nameKey(cols, *i) },
+			cell: func(i *int, _ *cellCtx) recordtable.Cell {
+				cl := textCell(iconOf(cols, *i) + " " + displayOf(cols, *i))
+				cl.Hover = displayOf(cols, *i) + "\n" + cols.Id[*i]
+				return cl
+			}},
+		{header: "type", width: typeWidth, hover: "What sort of app it is: an ordinary app, a service without a window, a demo, or one made from a committed document",
+			str: func(i *int, _ *cellCtx) string { return typeOf(cols, *i) },
+			cell: func(i *int, _ *cellCtx) recordtable.Cell {
+				typ := typeOf(cols, *i)
+				cl := textCell(typ)
+				cl.Weak = typ == app.KindApp.String()
+				if tip := typeTip(typ); tip != "" {
+					cl.Hover = typ + ": " + tip
+				}
+				return cl
+			}},
+	}
 }
 
 func (inst *App) renderPage(snap *snapshot) {
