@@ -99,11 +99,7 @@ func RenderThumbnail(in ThumbnailInput) (res ThumbnailResult) {
 				}
 				yTop := yc - float32(hi)/fullScale*hh
 				yBot := yc - float32(lo)/fullScale*hh
-				if yBot-yTop < 1 {
-					// A silent column still shows a hairline.
-					m := (yTop + yBot) / 2
-					yTop, yBot = m-0.5, m+0.5
-				}
+				yTop, yBot = atLeastHairline(yTop, yBot)
 				s := &thumbScratch
 				s.minXs[i], s.minYs[i] = float32(i)*colW, max(yTop, top)
 				s.maxXs[i], s.maxYs[i] = float32(i+1)*colW, min(yBot, top+bandH)

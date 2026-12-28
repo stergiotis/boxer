@@ -707,6 +707,23 @@ func (inst *Player) window(from, to int64) (raw []float32, ok bool) {
 	return raw, ok
 }
 
+// minColumnHeight is the least height of a column, in points.
+const minColumnHeight = 1.51
+
+// atLeastHairline is a column's top and bottom, moved apart where it is silent
+// or nearly so, for it to show at all. The client draws a rectangle this narrow
+// as a line, pulls each end in by a quarter of a pixel and rounds it to the
+// centre of a pixel; ends less than one and a half apart can meet, and then
+// nothing is drawn. Half a point above the middle and one below, the line takes
+// two pixels where the middle lies on a pixel's edge or its centre.
+func atLeastHairline(yTop, yBot float32) (top, bottom float32) {
+	if yBot-yTop >= minColumnHeight {
+		return yTop, yBot
+	}
+	top = (yTop+yBot)/2 - 0.5
+	return top, top + minColumnHeight
+}
+
 // emitColumns turns n min/max columns in fMin/fMax into one rect batch.
 func (inst *Player) emitColumns(n int, colW, barW, yc, hh, gain, top, bottom float32, pos int64) {
 	if n <= 0 {
@@ -720,11 +737,7 @@ func (inst *Player) emitColumns(n int, colW, barW, yc, hh, gain, top, bottom flo
 		x1 := x0 + barW
 		yTop := yc - inst.fMax[i]*hh*gain
 		yBot := yc - inst.fMin[i]*hh*gain
-		if yBot-yTop < 1 {
-			// A silent or near-silent column still shows a hairline.
-			m := (yTop + yBot) / 2
-			yTop, yBot = m-0.5, m+0.5
-		}
+		yTop, yBot = atLeastHairline(yTop, yBot)
 		yTop = max(yTop, top)
 		yBot = min(yBot, bottom)
 		inst.minXs[i], inst.minYs[i], inst.maxXs[i], inst.maxYs[i] = x0, yTop, x1, yBot
