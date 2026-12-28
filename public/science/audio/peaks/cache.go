@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
@@ -16,8 +17,8 @@ const (
 	// CacheMagic opens every peaks file.
 	CacheMagic = "BXPK"
 	// CacheVersion is the on-disk format version; a reader refuses anything
-	// else rather than guessing.
-	CacheVersion uint32 = 1
+	// else rather than guessing. Version 1 held one byte per value.
+	CacheVersion uint32 = 2
 	// headerBytes is the fixed header size. Fields are little-endian and
 	// laid out so every scalar is naturally aligned:
 	//
@@ -26,7 +27,7 @@ const (
 	//	56 sample rate u32 | 60 channels u16 | 62 reserved u16
 	//	64 frames i64 | 72 base bin i32 | 76 levels i32
 	headerBytes = 80
-	// ioChunkBytes is the staging size for the int8 <-> byte conversion of
+	// ioChunkBytes is the staging size for the int16 <-> byte conversion of
 	// the level arrays.
 	ioChunkBytes = 1 << 16
 )
@@ -66,14 +67,14 @@ func (inst *Pyramid) WriteTo(w io.Writer, id Identity) (err error) {
 	}
 
 	body := inst.backing
-	scratch := make([]byte, min(len(body), ioChunkBytes))
-	for off := 0; off < len(body); off += len(scratch) {
-		end := min(off+len(scratch), len(body))
+	scratch := make([]byte, min(len(body)*valueBytes, ioChunkBytes))
+	for off := 0; off < len(body); off += len(scratch) / valueBytes {
+		end := min(off+len(scratch)/valueBytes, len(body))
 		chunk := body[off:end]
 		for i, v := range chunk {
-			scratch[i] = byte(v)
+			binary.LittleEndian.PutUint16(scratch[i*valueBytes:], uint16(v))
 		}
-		_, err = w.Write(scratch[:len(chunk)])
+		_, err = w.Write(scratch[:len(chunk)*valueBytes])
 		if err != nil {
 			return eb.Build().Int("offset", off).Errorf("unable to write peaks body: %w", err)
 		}
@@ -151,33 +152,34 @@ func ReadFrom(r io.Reader, want Identity) (inst *Pyramid, err error) {
 	}
 
 	body := inst.backing
-	scratch := make([]byte, min(len(body), ioChunkBytes))
-	for off := 0; off < len(body); off += len(scratch) {
-		end := min(off+len(scratch), len(body))
-		_, err = io.ReadFull(r, scratch[:end-off])
+	scratch := make([]byte, min(len(body)*valueBytes, ioChunkBytes))
+	for off := 0; off < len(body); off += len(scratch) / valueBytes {
+		chunk := body[off:min(off+len(scratch)/valueBytes, len(body))]
+		_, err = io.ReadFull(r, scratch[:len(chunk)*valueBytes])
 		if err != nil {
 			return nil, eb.Build().
 				Int("offset", off).
-				Int("bodyBytes", len(body)).
+				Int("bodyBytes", len(body)*valueBytes).
 				Errorf("unable to read peaks body: %w", err)
 		}
-		for i, b := range scratch[:end-off] {
-			// -127 is full scale; -128 cannot come out of the quantiser and
-			// would break the containment guarantee downstream.
-			if b == 0x80 {
+		for i := range chunk {
+			v := int16(binary.LittleEndian.Uint16(scratch[i*valueBytes:]))
+			// It cannot come out of the quantiser, whose full scale is
+			// symmetric, and would break the containment guarantee downstream.
+			if v == math.MinInt16 {
 				return nil, eb.Build().Int("offset", off+i).Errorf("peak value out of range")
 			}
-			body[off+i] = int8(b)
+			chunk[i] = v
 		}
 	}
 
 	var extra [1]byte
 	_, err = io.ReadFull(r, extra[:])
 	if err == nil {
-		return nil, eb.Build().Int("bodyBytes", len(body)).Errorf("trailing bytes after peaks body")
+		return nil, eb.Build().Int("bodyBytes", len(body)*valueBytes).Errorf("trailing bytes after peaks body")
 	}
 	if !errors.Is(err, io.EOF) {
-		return nil, eb.Build().Int("bodyBytes", len(body)).Errorf("unable to verify end of peaks file: %w", err)
+		return nil, eb.Build().Int("bodyBytes", len(body)*valueBytes).Errorf("unable to verify end of peaks file: %w", err)
 	}
 
 	err = inst.validateBins()
@@ -210,8 +212,8 @@ func (inst *Pyramid) validateBins() (err error) {
 						Int32("level", level).
 						Int("channel", c).
 						Int64("bin", b).
-						Int8("min", mins[b]).
-						Int8("max", maxs[b]).
+						Int16("min", mins[b]).
+						Int16("max", maxs[b]).
 						Errorf("corrupt peaks bin: min exceeds max")
 				}
 			}
@@ -249,7 +251,7 @@ func (inst *Pyramid) validateBins() (err error) {
 
 // computePeak derives the global peak from the top level, whose bins
 // summarise the whole signal.
-func (inst *Pyramid) computePeak() (peak int8) {
+func (inst *Pyramid) computePeak() (peak int16) {
 	level := inst.levels - 1
 	channels := int(inst.format.Channels)
 	row := int(level) * channels

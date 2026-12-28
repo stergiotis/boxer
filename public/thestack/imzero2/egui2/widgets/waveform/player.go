@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	"github.com/stergiotis/boxer/public/math/numerical/timeticks"
+	"github.com/stergiotis/boxer/public/science/audio/peaks"
 	"github.com/stergiotis/boxer/public/science/audio/sink"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
@@ -136,7 +137,7 @@ type Player struct {
 	// Scratch, reused across frames (CODINGSTANDARDS § Memory).
 	minXs, minYs, maxXs, maxYs []float32
 	cols                       color.Colors
-	qMin, qMax                 []int8
+	qMin, qMax                 []int16
 	fMin, fMax                 []float32
 	xs, ys                     []float32
 	tickBuf                    []time.Duration
@@ -588,6 +589,20 @@ func (inst *Player) focusKeys() {
 
 // ---- painting ------------------------------------------------------------
 
+// fullScale is the peaks' full scale as a divisor.
+const fullScale = float32(peaks.QuantFullScale)
+
+// gain is what [Options.Normalize] multiplies the samples by.
+func (inst *Player) gain() (gain float32) {
+	p := inst.tr.Peaks()
+	if inst.opts.Normalize && p.IsComplete() {
+		if peak := p.GlobalPeak(); peak > 0 {
+			return fullScale / float32(peak)
+		}
+	}
+	return 1
+}
+
 func (inst *Player) paintWave(w, y0, waveH float32, pos int64) {
 	format := inst.tr.Format()
 	channels := int(format.Channels)
@@ -608,13 +623,8 @@ func (inst *Player) paintWave(w, y0, waveH float32, pos int64) {
 		c.PaintLine(0, y, w, y, inst.vis.ChannelDivider, styletokens.StrokeHair).Send()
 	}
 
-	gain := float32(1)
+	gain := inst.gain()
 	p := inst.tr.Peaks()
-	if inst.opts.Normalize && p.IsComplete() {
-		if peak := p.GlobalPeak(); peak > 0 {
-			gain = 127 / float32(peak)
-		}
-	}
 
 	colW := float32(1)
 	barW := float32(1)
@@ -677,8 +687,8 @@ func (inst *Player) emitPyramid(fromI, toI int64, ch, cols int, colW, barW, yc, 
 	p := inst.tr.Peaks()
 	n := p.Columns(fromI, toI, ch, inst.qMin[:cols], inst.qMax[:cols])
 	for i := range n {
-		inst.fMin[i] = float32(inst.qMin[i]) / 127
-		inst.fMax[i] = float32(inst.qMax[i]) / 127
+		inst.fMin[i] = float32(inst.qMin[i]) / fullScale
+		inst.fMax[i] = float32(inst.qMax[i]) / fullScale
 	}
 	inst.emitColumns(n, colW, barW, yc, hh, gain, top, bottom, pos)
 	if n < cols && !p.IsComplete() {
@@ -777,8 +787,8 @@ func (inst *Player) growScratch(cols int) {
 	inst.maxXs = make([]float32, cols)
 	inst.maxYs = make([]float32, cols)
 	inst.cols = color.NewColors(cols)
-	inst.qMin = make([]int8, cols)
-	inst.qMax = make([]int8, cols)
+	inst.qMin = make([]int16, cols)
+	inst.qMax = make([]int16, cols)
 	inst.fMin = make([]float32, cols)
 	inst.fMax = make([]float32, cols)
 }

@@ -28,8 +28,8 @@ func TestOverviewOfAKnownSignal(t *testing.T) {
 	for c := range 100 {
 		lo, hi := ov.Min[0][c], ov.Max[0][c]
 		if c < 45 {
-			assert.Greater(t, hi, int8(55), "column %d: the tone reaches its amplitude", c)
-			assert.Less(t, lo, int8(-55), "column %d", c)
+			assert.Greater(t, hi, int16(14000), "column %d: the tone reaches its amplitude", c)
+			assert.Less(t, lo, int16(-14000), "column %d", c)
 		}
 		if c > 55 {
 			assert.Zero(t, hi, "column %d: the gate is shut", c)
@@ -38,7 +38,7 @@ func TestOverviewOfAKnownSignal(t *testing.T) {
 		assert.Zero(t, ov.Min[1][c], "the right channel is silent")
 		assert.Zero(t, ov.Max[1][c])
 	}
-	assert.InDelta(t, 63, int(ov.Peak), 2, "half scale")
+	assert.InDelta(t, 16384, int(ov.Peak), 40, "half scale")
 }
 
 func TestOverviewEdges(t *testing.T) {
@@ -95,9 +95,9 @@ func TestOverviewShortRecordingIsPerFrame(t *testing.T) {
 	ov, err := ComputeOverview(context.Background(), src, 64)
 	require.NoError(t, err)
 	require.Equal(t, 5, ov.Columns())
-	require.Equal(t, []int8{-127, -64, 0, 63, 127}, ov.Min[0])
-	require.Equal(t, []int8{-127, -63, 0, 64, 127}, ov.Max[0])
-	require.Equal(t, int8(127), ov.Peak)
+	require.Equal(t, []int16{-32767, -16384, 0, 16383, 32767}, ov.Min[0])
+	require.Equal(t, []int16{-32767, -16383, 0, 16384, 32767}, ov.Max[0])
+	require.Equal(t, int16(32767), ov.Peak)
 }
 
 func TestOverviewHonoursCancellation(t *testing.T) {

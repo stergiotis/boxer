@@ -48,13 +48,13 @@ func TestConcurrentReadWhileBuilding(t *testing.T) {
 
 	r := rand.New(rand.NewPCG(0x51ce, 0xf00d))
 	const window = 64
-	liveMin := make([]int8, window)
-	liveMax := make([]int8, window)
-	refMin := make([]int8, window)
-	refMax := make([]int8, window)
+	liveMin := make([]int16, window)
+	liveMax := make([]int16, window)
+	refMin := make([]int16, window)
+	refMax := make([]int16, window)
 	partialObservations := 0
 	lastBuilt := int64(0)
-	lastPeak := int8(0)
+	lastPeak := int16(0)
 	reads := 0
 	for {
 		built := live.Built()

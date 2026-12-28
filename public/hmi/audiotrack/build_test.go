@@ -81,13 +81,13 @@ func cacheFiles(t *testing.T, dir string) (paths []string) {
 // peaksProfile reduces a pyramid to what a pane would draw from it — the
 // whole recording and a zoomed span, per channel — so two pyramids can be
 // compared by what they show rather than byte by byte.
-func peaksProfile(p *peaks.Pyramid, frames int64) (profile [][]int8) {
+func peaksProfile(p *peaks.Pyramid, frames int64) (profile [][]int16) {
 	const columns = 64
 	spans := [][2]int64{{0, frames}, {frames / 3, frames / 2}, {0, frames / 16}}
 	for _, span := range spans {
 		for ch := range int(p.Format().Channels) {
-			dstMin := make([]int8, columns)
-			dstMax := make([]int8, columns)
+			dstMin := make([]int16, columns)
+			dstMax := make([]int16, columns)
 			p.Columns(span[0], span[1], ch, dstMin, dstMax)
 			profile = append(profile, dstMin, dstMax)
 		}

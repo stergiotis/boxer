@@ -16,7 +16,10 @@ const (
 	// any frame count.
 	MaxBaseBin int32 = 1 << 24
 	// QuantFullScale is what a sample of magnitude 1 quantises to.
-	QuantFullScale int8 = 127
+	QuantFullScale int16 = math.MaxInt16
+	// valueBytes is what one minimum or maximum takes, in memory and in the
+	// cache file.
+	valueBytes = 2
 	// MaxPyramidBytes caps the level arrays of one pyramid. It is also what
 	// stops a corrupt cache header from asking for a petabyte.
 	MaxPyramidBytes int64 = 1 << 32
@@ -33,11 +36,11 @@ type Pyramid struct {
 	frames int64
 
 	// backing holds every level array of every channel in serialisation
-	// order, so the cache body is this slice verbatim.
-	backing []int8
+	// order, so the cache body is this slice, little-endian.
+	backing []int16
 	// mins and maxs index backing by level*channels+channel.
-	mins [][]int8
-	maxs [][]int8
+	mins [][]int16
+	maxs [][]int16
 	// binCounts and framesPerBin are per level; framesPerBin is
 	// baseBin<<level, precomputed so no call site shifts.
 	binCounts    []int64
@@ -49,7 +52,7 @@ type Pyramid struct {
 	readBuf    []float32
 	storedBins []int64
 	folded     int64
-	peak       int8
+	peak       int16
 	binFill    int32
 
 	baseBin int32
@@ -90,7 +93,7 @@ func NewPyramid(format pcm.Format, frames int64, baseBin int32) (inst *Pyramid, 
 	levels := levelsFor(frames, baseBin)
 	binCounts := make([]int64, levels)
 	framesPerBin := make([]int64, levels)
-	maxBins := MaxPyramidBytes / (2 * int64(channels))
+	maxBins := MaxPyramidBytes / (2 * valueBytes * int64(channels))
 	totalBins := int64(0)
 	fpb := int64(baseBin)
 	for l := range int(levels) {
@@ -116,14 +119,14 @@ func NewPyramid(format pcm.Format, frames int64, baseBin int32) (inst *Pyramid, 
 		binCounts[l] = bc
 		totalBins += bc
 	}
-	bytes := totalBins * 2 * int64(channels)
+	values := totalBins * 2 * int64(channels)
 
 	inst = &Pyramid{
 		format:       format,
 		frames:       frames,
-		backing:      make([]int8, bytes),
-		mins:         make([][]int8, int(levels)*channels),
-		maxs:         make([][]int8, int(levels)*channels),
+		backing:      make([]int16, values),
+		mins:         make([][]int16, int(levels)*channels),
+		maxs:         make([][]int16, int(levels)*channels),
 		binCounts:    binCounts,
 		framesPerBin: framesPerBin,
 		accMin:       make([]float32, channels),
@@ -215,7 +218,7 @@ func (inst *Pyramid) Bins(level int32) (bins int64) {
 // MemoryBytes returns the size of the level arrays, which is what a pyramid
 // costs beyond a few hundred bytes of bookkeeping.
 func (inst *Pyramid) MemoryBytes() (bytes int64) {
-	return int64(len(inst.backing))
+	return int64(len(inst.backing)) * valueBytes
 }
 
 func (inst *Pyramid) clampLevel(level int32) (idx int) {
@@ -243,6 +246,6 @@ func (inst *Pyramid) IsComplete() (complete bool) {
 // GlobalPeak returns max(|min|, |max|) over the bins built so far — the
 // gain input for normalisation, which ADR-0208 §SD4 applies only once
 // [Pyramid.IsComplete] holds. It grows monotonically during a build.
-func (inst *Pyramid) GlobalPeak() (peak int8) {
-	return int8(inst.globalPeak.Load())
+func (inst *Pyramid) GlobalPeak() (peak int16) {
+	return int16(inst.globalPeak.Load())
 }

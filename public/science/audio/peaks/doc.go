@@ -7,17 +7,17 @@
 //
 // A [Pyramid] summarises a [pcm.SourceI] of a known frame count. Level 0
 // holds, per channel and per bin of BaseBin frames, the minimum and the
-// maximum sample of that bin, quantised to int8 in [-127, 127]. Level k+1
+// maximum sample of that bin, quantised to int16 in [-32767, 32767]. Level k+1
 // bin i is the min/max of level-k bins 2i and 2i+1, so a bin at level k
 // spans BaseBin<<k frames; levels are added until the top one holds a
-// single bin. Storage is struct-of-arrays: one []int8 of minima and one of
+// single bin. Storage is struct-of-arrays: one []int16 of minima and one of
 // maxima per (level, channel), all carved out of a single allocation sized
 // at construction.
 //
 // # Containment
 //
 // Quantisation rounds outward, so a bin contains the samples it summarises
-// rather than approximating them: with q(s) = clamp(s, -1, 1) * 127, a
+// rather than approximating them: with q(s) = clamp(s, -1, 1) * 32767, a
 // bin's minimum is min(floor(q(s))) and its maximum is max(ceil(q(s))) over
 // its samples, and combining bins preserves that. For every sample s of
 // every frame of a bin,
@@ -26,7 +26,7 @@
 //
 // holds at every level. A drawn column is therefore never narrower than the
 // signal it stands for. NaN reads as zero; ±Inf clamps to full scale.
-// -128 is never produced, which leaves the negation in [Pyramid.GlobalPeak]
+// -32768 is never produced, which leaves the negation in [Pyramid.GlobalPeak]
 // safe.
 //
 // # Concurrency
@@ -49,8 +49,8 @@
 // 80-byte little-endian header (magic "BXPK", format version, the
 // caller-supplied [Identity], the pcm format, the frame count, the base bin
 // and the level count) followed by the level arrays in level-major then
-// channel-major order, minima before maxima, one byte per bin, no
-// compression. Identity is opaque here — the caller computes it from the
+// channel-major order, minima before maxima, two bytes per
+// value, no compression. Identity is opaque here — the caller computes it from the
 // source file and this package stores it verbatim and compares it on load,
 // so [ReadFrom] rejects a cache that belongs to a different file.
 // Derived products other than peaks get their own file (§SD12).

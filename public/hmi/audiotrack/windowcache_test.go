@@ -371,8 +371,8 @@ func TestWindowWhileTheBackgroundBuildRuns(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, tr.Close()) })
 
-	dstMin := make([]int8, 128)
-	dstMax := make([]int8, 128)
+	dstMin := make([]int16, 128)
+	dstMax := make([]int16, 128)
 	arrived := 0
 	built := int64(0)
 	deadline := time.Now().Add(20 * time.Second)

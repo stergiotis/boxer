@@ -18,9 +18,9 @@ const defaultChunkFrames = 1 << 14
 
 // quantise maps one sample to the outward-rounded pair the containment
 // guarantee needs: lo is floor(q(s)), hi is ceil(q(s)) with
-// q(s) = clamp(s, -1, 1) * 127. NaN reads as zero. The pair is int32 so the
+// q(s) = clamp(s, -1, 1) * [QuantFullScale]. NaN reads as zero. The pair is int32 so the
 // accumulators of a bin stay in registers; both values are inside
-// [-127, 127].
+// [-QuantFullScale, QuantFullScale].
 func quantise(sample float32) (lo int32, hi int32) {
 	if sample != sample {
 		return 0, 0
@@ -30,8 +30,8 @@ func quantise(sample float32) (lo int32, hi int32) {
 	} else if sample < -1 {
 		sample = -1
 	}
-	// float64 keeps the product exact — a float32 mantissa plus the seven
-	// bits of 127 is 31 bits — so the floor below is the true one and the
+	// float64 keeps the product exact — a float32 mantissa plus the 15
+	// bits of full scale is 39 bits — so the floor below is the true one and the
 	// containment guarantee is not a near miss.
 	v := float64(sample) * float64(QuantFullScale)
 	f := math.Floor(v)
@@ -40,8 +40,8 @@ func quantise(sample float32) (lo int32, hi int32) {
 	if v != f {
 		hi = lo + 1
 	}
-	// Both are inside [-127, 127] because v is clamped, so -128 is never
-	// produced.
+	// Both are inside full scale because v is clamped, so math.MinInt16 is
+	// never produced.
 	return lo, hi
 }
 
@@ -123,8 +123,8 @@ func (inst *Pyramid) flushBin() {
 	for c := range channels {
 		qLo, _ := quantise(inst.accMin[c])
 		_, qHi := quantise(inst.accMax[c])
-		lo := int8(qLo)
-		hi := int8(qHi)
+		lo := int16(qLo)
+		hi := int16(qHi)
 		inst.mins[c][idx] = lo
 		inst.maxs[c][idx] = hi
 		if p := absPeak(lo); p > inst.peak {
@@ -140,13 +140,13 @@ func (inst *Pyramid) flushBin() {
 	inst.cascade(0, idx)
 }
 
-// absPeak is |v| without the -128 overflow; the quantiser never emits -128
-// but a cache file could.
-func absPeak(v int8) (p int8) {
+// absPeak is |v| without the overflow at math.MinInt16; the quantiser never emits
+// that but a cache file could.
+func absPeak(v int16) (p int16) {
 	if v >= 0 {
 		return v
 	}
-	if v == -128 {
+	if v == math.MinInt16 {
 		return QuantFullScale
 	}
 	return -v

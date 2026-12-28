@@ -18,13 +18,13 @@ type Overview struct {
 	// Frames is the recording's length.
 	Frames int64
 	// Min and Max are indexed [channel][column], quantised like the
-	// pyramid's bins: -127..127 for full scale. Every channel has the same
+	// pyramid's bins: [QuantFullScale] is full scale. Every channel has the same
 	// number of columns, which is at most what was asked for — a recording
 	// shorter than that in frames has one column per frame.
-	Min, Max [][]int8
+	Min, Max [][]int16
 	// Peak is the largest magnitude over every channel, for a caller that
 	// normalises.
-	Peak int8
+	Peak int16
 }
 
 // Columns is the number of columns per channel.
@@ -57,8 +57,8 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 	inst = &Overview{
 		Format: format,
 		Frames: frames,
-		Min:    make([][]int8, channels),
-		Max:    make([][]int8, channels),
+		Min:    make([][]int16, channels),
+		Max:    make([][]int16, channels),
 	}
 	if frames == 0 {
 		return inst, nil
@@ -66,8 +66,8 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 
 	cols := int(min(int64(columns), frames))
 	for ch := range channels {
-		inst.Min[ch] = make([]int8, cols)
-		inst.Max[ch] = make([]int8, cols)
+		inst.Min[ch] = make([]int16, cols)
+		inst.Max[ch] = make([]int16, cols)
 	}
 	accMin := make([]float32, channels)
 	accMax := make([]float32, channels)
@@ -81,7 +81,7 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 	pos := int64(0)
 	col := 0
 	colEnd := int64(mulDivUint64(uint64(frames), uint64(col+1), uint64(cols)))
-	var peak int8
+	var peak int16
 
 	for pos < frames {
 		err = ctx.Err()
@@ -129,7 +129,7 @@ func ComputeOverview(ctx context.Context, src pcm.SourceI, columns int) (inst *O
 				for ch := range channels {
 					qLo, _ := quantise(accMin[ch])
 					_, qHi := quantise(accMax[ch])
-					lo, hi := int8(qLo), int8(qHi)
+					lo, hi := int16(qLo), int16(qHi)
 					inst.Min[ch][col] = lo
 					inst.Max[ch][col] = hi
 					if p := absPeak(lo); p > peak {

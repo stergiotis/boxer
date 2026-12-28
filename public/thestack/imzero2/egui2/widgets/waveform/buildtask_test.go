@@ -151,7 +151,7 @@ func TestSpawnBuildTaskCancelStopsTheBuild(t *testing.T) {
 	require.False(t, bp.Complete)
 	require.Less(t, bp.BuiltFrames, bp.TotalFrames)
 	// The partial pyramid is still drawable.
-	mins, maxs := make([]int8, 8), make([]int8, 8)
+	mins, maxs := make([]int16, 8), make([]int16, 8)
 	require.GreaterOrEqual(t, tr.Peaks().Columns(0, bp.BuiltFrames, 0, mins, maxs), 0)
 }
 
