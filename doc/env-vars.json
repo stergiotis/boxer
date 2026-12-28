@@ -1657,6 +1657,18 @@
       }
     },
     {
+      "name": "BOXER_LLM_FAR_SUMMARY_REASONING_TOKENS",
+      "type": "int64",
+      "default": "0",
+      "description": "how many tokens the far lane's model may reason when a chat asks it to summarise a conversation, as BOXER_LLM_SUMMARY_REASONING_TOKENS; 0 adds nothing and sends no member",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
       "name": "BOXER_LLM_FAR_TIMEOUT",
       "type": "duration",
       "default": "120s",
@@ -1822,6 +1834,18 @@
       "type": "int64",
       "default": "0",
       "description": "how many model calls the near lane carries at once; a call past it waits in the service's queue, inside its own time limit, and a chat starts no more sub-runs on the lane than it has streams; 0 sets no limit",
+      "category": "llm",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/keelson/runtime/llm"
+      }
+    },
+    {
+      "name": "BOXER_LLM_SUMMARY_REASONING_TOKENS",
+      "type": "int64",
+      "default": "0",
+      "description": "for a near-lane model that reasons before it answers: how many tokens it may reason when a chat asks it to summarise a conversation, added to the summary's own output ceiling and sent as the request member reasoning_budget_tokens, at which the server ends the reasoning and has the model answer; a chat takes at most an eighth of the lane's context, and less where a summary's request leaves less room; the longer call must still end within the lane's timeout; 0 adds nothing and sends no member, for a model that does not reason or a server that rejects the member",
       "category": "llm",
       "sensitive": false,
       "origin": {

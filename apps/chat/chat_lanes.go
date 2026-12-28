@@ -49,9 +49,11 @@ type laneInfo struct {
 	states       int32
 	statesSource string
 	header       string
-	reason       string
-	health       llm.LaneHealth
-	admits       llm.LaneAdmissions
+	// summaryReasoning is the lane's reasoning allowance for a summary.
+	summaryReasoning int32
+	reason           string
+	health           llm.LaneHealth
+	admits           llm.LaneAdmissions
 }
 
 // ValidLanePin says s is a pin: near, far, or empty for none.
@@ -164,7 +166,7 @@ func (inst *coordinator) setLanes(d llm.Description) {
 		inst.lanes = map[string]laneInfo{}
 	}
 	for _, l := range d.Lanes {
-		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, states: l.States, statesSource: l.StatesSource, header: l.SessionHeader, reason: l.Reason, health: l.Health, admits: l.Admits}
+		inst.lanes[l.Id] = laneInfo{configured: l.Configured, model: l.Model, host: l.EndpointHost, local: l.Local, trusted: l.Trusted, context: l.ContextTokens, streams: l.Streams, states: l.States, statesSource: l.StatesSource, header: l.SessionHeader, summaryReasoning: l.SummaryReasoningTokens, reason: l.Reason, health: l.Health, admits: l.Admits}
 	}
 	on := inst.lane
 	if on == "" {

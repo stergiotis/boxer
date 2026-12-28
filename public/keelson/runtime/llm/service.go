@@ -42,6 +42,9 @@ type Config struct {
 	// ReasoningEffort is sent as reasoning_effort on every call whose
 	// request does not set that member in its Extra; empty sends none.
 	ReasoningEffort string
+	// SummaryReasoningTokens is the near lane's reasoning allowance for a
+	// summary (LaneConfig.SummaryReasoningTokens).
+	SummaryReasoningTokens int32
 	// ContextTokens is the model's context size as the deployment states
 	// it; zero asks the endpoint's model list once (ProbeContextTokens),
 	// unless Client replaces the endpoint or Route declares one.
@@ -117,7 +120,7 @@ type Config struct {
 func ConfigFromEnv() (cfg Config) {
 	cfg = Config{
 		Endpoint: Endpoint.Get(), Model: Model.Get(), ApiKey: ApiKey.Get(),
-		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), ContextTokens: int32(ContextTokens.Get()), Route: openaichat.Route{ReasoningReplay: reasoningReplayOf(ReasoningReplay.Get())}, Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), States: streamsOf(States.Get()), SessionHeader: SessionHeader.Get(), SessionPrefix: SessionPrefix.Get(), Retain: RetainE(Retain.Get()),
+		MaxTokens: int32(MaxTokens.Get()), ReasoningEffort: ReasoningEffort.Get(), SummaryReasoningTokens: tokensOf(SummaryReasoning.Get()), ContextTokens: int32(ContextTokens.Get()), Route: openaichat.Route{ReasoningReplay: reasoningReplayOf(ReasoningReplay.Get())}, Timeout: Timeout.Get(), Streams: streamsOf(Streams.Get()), States: streamsOf(States.Get()), SessionHeader: SessionHeader.Get(), SessionPrefix: SessionPrefix.Get(), Retain: RetainE(Retain.Get()),
 		TrustedHosts: ParseTrustedHosts(TrustedHosts.Get()),
 		Moderators:   ParseTrustedHosts(Moderators.Get()), Unruled: UnruledE(Unruled.Get()),
 		Transcribe: TranscribeConfigFromEnv(), Far: FarConfigFromEnv(),

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,8 +28,10 @@ type sizedModel struct {
 	failSummary bool
 	// callSummary answers the summariser with a tool call and no text.
 	callSummary bool
-	seen        []openaichat.CompletionRequest
-	summaries   int
+	// cutSummary ends the summariser's answer at its output ceiling.
+	cutSummary bool
+	seen       []openaichat.CompletionRequest
+	summaries  int
 }
 
 var errSummariser = errors.New("provider: HTTP 503 upstream unavailable")
@@ -50,6 +53,10 @@ func (f *sizedModel) Complete(_ context.Context, req openaichat.CompletionReques
 		if f.callSummary {
 			return openaichat.CompletionResponse{FinishReason: "tool_calls", InputTokens: in, OutputTokens: 5,
 				ToolCalls: []openaichat.ToolCall{{Id: "x1", Name: "recall", Arguments: `{"ordinal":1}`}}}, nil
+		}
+		if f.cutSummary {
+			return openaichat.CompletionResponse{Content: "SUMMARY of the ear", FinishReason: "length", InputTokens: in, OutputTokens: req.MaxTokens},
+				fmt.Errorf("finish_reason length: %w", openaichat.ErrIncompleteCompletion)
 		}
 		return openaichat.CompletionResponse{Content: "SUMMARY of the earlier turns", FinishReason: "stop", InputTokens: in, OutputTokens: 5}, nil
 	}

@@ -96,6 +96,14 @@ falls between rounds, and your message stays as you wrote it. A step of
 the turn says what was done, or **refused** when no cut could bring the
 request under, in which case it went out as it was.
 
+A model that reasons before it answers needs room for that in a summary
+too. If the step says that the summary failed because its answer was cut
+off or held no text, set `BOXER_LLM_SUMMARY_REASONING_TOKENS`
+(`BOXER_LLM_FAR_SUMMARY_REASONING_TOKENS` for the far lane), if the model
+server accepts `reasoning_budget_tokens`. A model that does not reason and
+is cut off each time writes summaries longer than the chat allows; start a
+new conversation, or use another model, before the context is full.
+
 ## The views beside the transcript
 
 Until something earns room, the transcript and the composer have the

@@ -318,22 +318,29 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		// The tools stay as the turn has them (see the package's note on
 		// compaction); the choice is left to the model, since naming
 		// "none" is what some servers render by leaving the tools out.
-		sreq.Purpose, sreq.ToolChoice, sreq.MaxTokens = compactPurpose, "", int32(c.SummaryTokens)
+		sreq.Purpose, sreq.ToolChoice = compactPurpose, ""
 		lc, lerr := inst.turnLane(lanePurposeSummariser, rl, sreq.Sensitivity == queryengine.SensitivityConfined)
 		if lerr != nil {
 			inst.compactStep(s.round, "failed", lerr.Error(), false, true)
 			return inst.noteCompaction(jctx, w, req.Turn, compactNoteFailed, lerr.Error())
 		}
 		sreq.Route = lc.lane
+		size := inst.routeContext()
+		budget := summaryBudgetOf(c, inst.summaryReasoning(lc.lane), size)
 		instruction := summariserInstruction(plan.CutText, len(sreq.Tools) > 0)
 		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
 		var res llm.Response
 		var cerr error
-		if size := inst.routeContext(); summaryFits(plan, c, instruction, size) {
+		whole, fits := wholeBudget(plan, instruction, budget, size)
+		if fits {
+			budget = whole
+		}
+		sreq.MaxTokens, sreq.Extra = budget.ceiling(), budget.extra(sreq.Extra)
+		if fits {
 			sreq.Messages = append(slices.Clip(msgs), openaichat.Message{Role: openaichat.ChatRoleUser, Content: instruction})
 			res, cerr, err = inst.askSummary(s, sreq, plan, key, s.digest, rl, servedSummary)
 		} else {
-			res, cerr, err = inst.summariseInParts(s, plan, c, sreq, key, rl, size, step)
+			res, cerr, err = inst.summariseInParts(s, plan, c, budget, sreq, key, rl, size, step)
 		}
 		if err != nil {
 			inst.steps.finish(step, func(st *turnStep) {
@@ -407,10 +414,16 @@ func (inst *coordinator) askSummary(s *requestState, sreq llm.Request, plan proj
 		inst.served.note(who, name, sreq.Route, res)
 	}
 	outcome := agentrun.Entry{Kind: agentrun.KindOutcome, Key: key, Name: res.CallId, Turn: turn, Label: inst.replyLabel(rl), WriterRun: w.Run().Id, WriterTurn: turn}
-	if cerr == nil && strings.TrimSpace(res.Content) == "" {
-		cerr = errSummaryWithoutText
-		if len(res.ToolCalls) > 0 {
+	if cerr == nil {
+		switch {
+		case strings.TrimSpace(res.Content) == "" && len(res.ToolCalls) > 0:
 			cerr = errSummaryOfCalls
+		case strings.TrimSpace(res.Content) == "":
+			cerr = errSummaryWithoutText
+		case res.Incomplete:
+			// Its end is where the open work stands, and nothing in the
+			// text would say that it is missing.
+			cerr = errSummaryCut
 		}
 	}
 	if cerr != nil {
@@ -433,12 +446,13 @@ func (inst *coordinator) routeContext() int32 {
 	return inst.route.context
 }
 
-// The summariser's answers that are no summary. Neither is asked again:
+// The summariser's answers that are no summary. None is asked again:
 // like any failed summary it is recorded, and the request goes out over
 // the trigger this turn.
 var (
 	errSummaryWithoutText = errors.New("it answered without text")
 	errSummaryOfCalls     = errors.New("it called a tool instead of answering")
+	errSummaryCut         = errors.New("its answer was cut off before the summary was finished")
 )
 
 // summariserInstruction is the message the summariser request ends in: the

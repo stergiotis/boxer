@@ -42,6 +42,12 @@ func reasoningReplayOf(v string) openaichat.ReasoningReplayE {
 	return openaichat.ReasoningReplayNone
 }
 
+// ReasoningBudgetField is the request member that bounds a completion's reasoning in tokens: at the bound the
+// server ends the reasoning and the model answers. It is no member of
+// OpenAI's schema, so it is sent only to a lane whose deployment asked for
+// it (LaneDescription.SummaryReasoningTokens).
+const ReasoningBudgetField = "reasoning_budget_tokens"
+
 // Routes lists the lane ids, near first.
 var Routes = []string{RouteNear, RouteFar}
 
@@ -59,6 +65,10 @@ type LaneConfig struct {
 	// ReasoningEffort is sent as reasoning_effort on every call whose
 	// request does not set that member in its Extra; empty sends none.
 	ReasoningEffort string
+	// SummaryReasoningTokens is what a summary's request may spend
+	// reasoning beside its answer; zero is a lane that is asked for no
+	// reasoning budget (LaneDescription.SummaryReasoningTokens).
+	SummaryReasoningTokens int32
 	// ContextTokens is the model's context size as the deployment states
 	// it; zero asks the endpoint's model list once, unless Client replaces
 	// the endpoint or Route declares one.
@@ -99,13 +109,13 @@ func (inst LaneConfig) Configured() (yes bool) { return inst.Endpoint != "" && i
 // Near is the near lane: Config's top-level fields.
 func (inst Config) Near() (l LaneConfig) {
 	return LaneConfig{Endpoint: inst.Endpoint, Model: inst.Model, ApiKey: inst.ApiKey, MaxTokens: inst.MaxTokens,
-		ReasoningEffort: inst.ReasoningEffort, ContextTokens: inst.ContextTokens, Route: inst.Route, Timeout: inst.Timeout, Streams: inst.Streams, States: inst.States, SessionHeader: inst.SessionHeader, Client: inst.Client}
+		ReasoningEffort: inst.ReasoningEffort, SummaryReasoningTokens: inst.SummaryReasoningTokens, ContextTokens: inst.ContextTokens, Route: inst.Route, Timeout: inst.Timeout, Streams: inst.Streams, States: inst.States, SessionHeader: inst.SessionHeader, Client: inst.Client}
 }
 
 // FarConfigFromEnv resolves the far lane from the ADR-0009 registry.
 func FarConfigFromEnv() (l LaneConfig) {
 	return LaneConfig{Endpoint: FarEndpoint.Get(), Model: FarModel.Get(), ApiKey: FarApiKey.Get(), MaxTokens: int32(FarMaxTokens.Get()),
-		ReasoningEffort: FarReasoningEffort.Get(), ContextTokens: int32(FarContextTokens.Get()), Route: openaichat.Route{ReasoningReplay: reasoningReplayOf(FarReasoningReplay.Get())}, Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get()), States: streamsOf(FarStates.Get()), SessionHeader: FarSessionHeader.Get()}
+		ReasoningEffort: FarReasoningEffort.Get(), SummaryReasoningTokens: tokensOf(FarSummaryReasoning.Get()), ContextTokens: int32(FarContextTokens.Get()), Route: openaichat.Route{ReasoningReplay: reasoningReplayOf(FarReasoningReplay.Get())}, Timeout: FarTimeout.Get(), Streams: streamsOf(FarStreams.Get()), States: streamsOf(FarStates.Get()), SessionHeader: FarSessionHeader.Get()}
 }
 
 // LaneVariables names the variables that configure the lane, for a
@@ -126,6 +136,11 @@ type LaneDescription struct {
 	Local        bool
 	Trusted      bool
 	MaxTokens    int32
+	// SummaryReasoningTokens is how many tokens the lane's model may reason
+	// when it is asked for a summary. An app that asks for one adds it to
+	// the answer's ceiling and sends it as ReasoningBudgetField in the
+	// request's Extra; 0 is a lane whose server is sent no such member.
+	SummaryReasoningTokens int32
 	// ContextTokens is the lane's context size, 0 unknown, and
 	// ContextSource where it came from.
 	ContextTokens int32
@@ -229,6 +244,7 @@ func (inst *lane) describe() (d LaneDescription) {
 	}
 	d.Model, d.EndpointHost, d.Local, d.Trusted, d.MaxTokens = inst.cfg.Model, inst.exit.host, inst.exit.local, inst.exit.trusted, inst.cfg.MaxTokens
 	d.Streams = max(inst.cfg.Streams, 0)
+	d.SummaryReasoningTokens = max(inst.cfg.SummaryReasoningTokens, 0)
 	d.Health = inst.health.at(time.Now())
 	if inst.sendsNames() {
 		d.SessionHeader = inst.exit.sessionHeader
@@ -385,6 +401,10 @@ func streamsRuleReason(ruleId string) (reason string) {
 // streamsOf is a streams setting as a lane holds it: none below one, and
 // no wrap past what the field holds.
 func streamsOf(v int64) int32 { return int32(min(max(v, 0), math.MaxInt32)) }
+
+// tokensOf is a variable's token count as a lane holds it: a negative one
+// is none.
+func tokensOf(v int64) int32 { return int32(min(max(v, 0), math.MaxInt32)) }
 
 // isStreamsRule says id names a lane's streams rule.
 func isStreamsRule(id string) bool { return strings.HasPrefix(id, StreamsRulePrefix) }
