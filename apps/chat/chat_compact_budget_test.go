@@ -94,6 +94,7 @@ func TestOnlyTheSummariserCarriesAReasoningBudget(t *testing.T) {
 					assert.NotContains(t, r.Extra, llm.ReasoningBudgetField, "a turn's call")
 					continue
 				}
+				assert.Contains(t, last, summaryBudget{text: int64(text)}.lengthNote())
 				assert.Equal(t, text+allowed, r.MaxTokens)
 				if allowed == 0 {
 					assert.NotContains(t, r.Extra, llm.ReasoningBudgetField, "a server that was not said to take it is not sent it")
@@ -122,6 +123,7 @@ func TestPartsCarryTheReasoningBudget(t *testing.T) {
 	require.Greater(t, near.parts, 1)
 	for _, r := range near.taken[:near.parts] {
 		assert.EqualValues(t, compactContext/summaryReasoningShare, r.Extra[llm.ReasoningBudgetField])
+		assert.Contains(t, r.Messages[1].Content, summaryBudget{text: constantsOf(coord, 0).SummaryTokens}.lengthNote())
 	}
 	assert.NotContains(t, near.taken[near.parts].Extra, llm.ReasoningBudgetField, "the turn")
 	assert.Len(t, entriesOfKind(coord, agentrun.KindCompact), 1)
@@ -239,6 +241,16 @@ func TestAPartCutOffLeavesNoCompaction(t *testing.T) {
 	outcomes := summaryOutcomes(coord)
 	require.Len(t, outcomes, 2)
 	assert.Contains(t, outcomes[1].Body, errSummaryCut.Error())
+}
+
+// The length is a round number of words that fits the summary's own room,
+// whatever the model may reason beside it.
+func TestTheSummaryLengthNote(t *testing.T) {
+	for text, words := range map[int64]string{1024: "500", 256: "100", 60: "50"} {
+		for _, reasoning := range []int64{0, 2048} {
+			assert.Contains(t, summaryBudget{text: text, reasoning: reasoning}.lengthNote(), "at most "+words+" words")
+		}
+	}
 }
 
 // What is sent is the shortened budget: over histories of several sizes a

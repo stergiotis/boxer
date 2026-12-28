@@ -3,6 +3,7 @@ package chat
 import (
 	"maps"
 	"math"
+	"strconv"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
@@ -14,9 +15,10 @@ import (
 // much its model may reason beside a summary
 // (llm.LaneDescription.SummaryReasoningTokens): that much is added to the
 // ceiling, and the server is told to end the reasoning there. The plan still
-// counts the profile's SummaryTokens for the summary. Nothing holds the text
-// to that: a model that reasons less than it may can write a longer one, and
-// the next compaction then comes sooner.
+// counts the profile's SummaryTokens for the summary, and the summariser is
+// told a length under it (lengthNote). Nothing else holds the text to that: a
+// model that reasons less than it may can write a longer one, and the next
+// compaction then comes sooner.
 
 // summaryReasoningShare bounds the allowance: at most one part in this many
 // of the lane's context, so that a small context keeps room for the history
@@ -50,6 +52,15 @@ func summaryBudgetOf(c projection.Constants, reasoning int32, context int32) (b 
 
 // ceiling is the call's output ceiling: the reasoning and the summary.
 func (inst summaryBudget) ceiling() int32 { return int32(min(inst.text+inst.reasoning, math.MaxInt32)) }
+
+// lengthNote tells the summariser how long its summary may be, since one cut
+// at the ceiling is not kept (errSummaryCut). A word is counted at two
+// tokens, more than prose takes: a summary is dense in names, ids and
+// numbers. The reasoning is no room for the summary, so it is not counted.
+func (inst summaryBudget) lengthNote() string {
+	words := max(inst.text/2/50*50, 50)
+	return "Write at most " + strconv.FormatInt(words, 10) + " words: a longer summary is cut off, and then none of it is kept."
+}
 
 // extra is have with the reasoning budget in it; have itself for a lane
 // that allows none.

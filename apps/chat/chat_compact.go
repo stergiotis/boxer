@@ -327,7 +327,7 @@ func (inst *coordinator) compact(s *requestState, plan projection.Plan, c projec
 		sreq.Route = lc.lane
 		size := inst.routeContext()
 		budget := summaryBudgetOf(c, inst.summaryReasoning(lc.lane), size)
-		instruction := summariserInstruction(plan.CutText, len(sreq.Tools) > 0)
+		instruction := summariserInstruction(plan.CutText, len(sreq.Tools) > 0, budget)
 		step := inst.steps.begin(turnStep{kind: stepCompact, round: s.round, name: "summarising"})
 		var res llm.Response
 		var cerr error
@@ -457,11 +457,12 @@ var (
 
 // summariserInstruction is the message the summariser request ends in: the
 // book's note, where the span ends, and, for a request that carries the
-// turn's tools, that none is to be called. That last sentence is composed
-// here, beside the other per-call words, and not in the book: it is said
-// only to a request with tools.
-func summariserInstruction(cutText string, tools bool) (s string) {
-	s = summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(cutText, 120))
+// turn's tools, that none is to be called. The length and that last
+// sentence are composed here, beside the other per-call words, and not in the
+// book: the length is the call's, and the sentence is said only to a request
+// with tools.
+func summariserInstruction(cutText string, tools bool, budget summaryBudget) (s string) {
+	s = summariserNote + "\n\nSummarise everything before the person's message that begins: " + strconv.Quote(clip(cutText, 120)) + "\n\n" + budget.lengthNote()
 	if tools {
 		s += "\n\nThe tools above are listed for this request as for every other of the conversation, but none is run for it: call no tool, and answer in text."
 	}

@@ -255,7 +255,7 @@ func TestTheSummariserKeepsTheTurnsTools(t *testing.T) {
 	instruction := summariser.Messages[len(summariser.Messages)-1].Content
 	assert.True(t, strings.HasPrefix(instruction, summariserNote))
 	assert.Contains(t, instruction, "call no tool")
-	assert.NotContains(t, summariserInstruction("q", false), "call no tool", "said only to a request with tools")
+	assert.NotContains(t, summariserInstruction("q", false, summaryBudget{text: 1024}), "call no tool", "said only to a request with tools")
 	var compacts int
 	for _, e := range inst.coord.journalNow().Entries() {
 		if e.Kind == agentrun.KindCompact {

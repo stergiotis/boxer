@@ -55,12 +55,12 @@ func wholeBudget(plan projection.Plan, instruction string, budget summaryBudget,
 }
 
 // partMessages are part number n of about total, with the summary so far.
-func partMessages(run string, soFar string, part string, n int, total int) []openaichat.Message {
+func partMessages(run string, soFar string, part string, n int, total int, budget summaryBudget) []openaichat.Message {
 	text := ""
 	if soFar != "" {
 		text = "The summary so far:\n" + projection.RecalledCompaction(run, soFar) + "\n\n"
 	}
-	text += "Part " + strconv.Itoa(n) + " of " + strconv.Itoa(total) + ":\n" + projection.RecalledCompaction(run, part) + "\n\nWrite the summary of everything so far."
+	text += "Part " + strconv.Itoa(n) + " of " + strconv.Itoa(total) + ":\n" + projection.RecalledCompaction(run, part) + "\n\nWrite the summary of everything so far. " + budget.lengthNote()
 	return []openaichat.Message{{Role: openaichat.ChatRoleSystem, Content: summariserPartsNote}, {Role: openaichat.ChatRoleUser, Content: text}}
 }
 
@@ -69,7 +69,7 @@ func partMessages(run string, soFar string, part string, n int, total int) []ope
 // reasoning leave. The summary so far was an answer under the same ceiling,
 // and a model that reasoned little may have filled it with text.
 func partBytes(context int32, budget summaryBudget) (n int) {
-	frame := tokenmeter.Estimate(partMessages("18446744073709551615", "-", "", 999, 999))
+	frame := tokenmeter.Estimate(partMessages("18446744073709551615", "-", "", 999, 999, budget))
 	return int((int64(context) - frame - 2*int64(budget.ceiling())) * 4 * partFillPercent / 100)
 }
 
@@ -104,7 +104,7 @@ func (inst *coordinator) summariseInParts(s *requestState, plan projection.Plan,
 		part, rest := projection.NextPart(pieces, size)
 		total := n + projection.CountParts(rest, size)
 		inst.steps.rename(step, "summarising part "+strconv.Itoa(n)+" of "+strconv.Itoa(total))
-		ask.Messages = partMessages(run, soFar, part, n, total)
+		ask.Messages = partMessages(run, soFar, part, n, total, budget)
 		// A name of its own, used once: the part does not continue the
 		// conversation, and a server that keeps states by name must not give
 		// the conversation's to it.

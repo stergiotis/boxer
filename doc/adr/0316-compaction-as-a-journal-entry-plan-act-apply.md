@@ -607,6 +607,18 @@ profile's fingerprint is too, and existing runs resume.
 model server, so how many tokens a model reasons over a summary is not
 measured.
 
+### 2026-12-29 — §SD2: the summariser is told how long its summary may be
+
+The update of 2026-12-28 left this open. The summariser, whole or in parts,
+is now told a number of words, half of `SummaryTokens` rounded down to
+fifty, and that a longer summary is cut off and not kept. It is told on
+every lane, with or without a reasoning allowance.
+
+The sentence is composed per call, beside the span's end, and is not in the
+prompt book, so the profile's fingerprint stays and existing runs resume.
+A model that does not keep to the length still has its summary fail, as
+that update describes. How well models keep to it is not measured.
+
 ## References
 
 - [ADR-0265](./0265-chat-app-over-retained-model-calls.md) §SD5 — the deferred context window.
