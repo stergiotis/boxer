@@ -232,6 +232,25 @@ func (inst KindE) IsValid() (ok bool) {
 	return
 }
 
+// KindTip says what a kind means, for the hover of the place that shows it.
+func KindTip(k KindE) (tip string) {
+	switch k {
+	case KindApplet:
+		return "minted from a committed SQL-applet document"
+	case KindChatlet:
+		return "the chat, specialised by a committed document"
+	case KindWorkstatelet:
+		return "opens the windows a document lists, in the layout it names"
+	case KindDashboardlet:
+		return "one dashboard from a committed document, in the dashboard viewer"
+	case KindNotebooklet:
+		return "a committed notebook, its records computed on the server when it opens; nothing is stored"
+	case KindDemo:
+		return "demonstrates a widget or a runtime facility rather than doing a user's work"
+	}
+	return "an ordinary app, written in Go"
+}
+
 // TopicLabel is a topic as a person reads it, in the launcher and the help
 // center (ADR-0158 §SD10). It changes no vocabulary: the token stays the wire
 // value, the introspection column and what the `--launch` predicate sees. A
