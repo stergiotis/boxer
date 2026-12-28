@@ -728,6 +728,34 @@ speed read the sink's own values, so the row follows a change made elsewhere.
 What belongs to one host stays with it, such as where the recording comes from
 or the output device.
 
+### 2026-12-28 — peaks take two bytes, so that `Normalize` has something to scale
+
+SD2 kept one byte a value because more is invisible at the height of a pane.
+That holds at a gain of 1 only. SD4's `Normalize` multiplies the stored values,
+and speech recorded at a usual distance peaks between 1.5 and 6 % of full scale:
+two to eight steps a side, which scaled to full height is a row of blocks. A
+host that wanted a quiet recording drawn well had to hand the track a raised
+copy of the samples.
+
+- **The pyramid and `peaks.Overview` hold `int16`**, full scale 32767. The
+  rounding outward and everything built on it are unchanged. Linear and not
+  companded into one byte, which would coarsen the loud recordings that are fine
+  today.
+- **The cost is the pyramid's size, twice over**: 129.6 MB for twelve hours of
+  stereo, where the entry of 2026-08-28 has 64.8, and about 0.45 MB for five
+  minutes. It is still held in memory, without mmap. `float32` stays rejected,
+  now for twice the memory.
+- **The cache file is version 2.** A file of version 1 is refused like any other
+  stranger, which `audiotrack` treats as a miss: the peaks are built again and
+  the file replaced. Peaks of one byte are no longer interchangeable with
+  wavesurfer's as they are.
+- **The minimap follows `Normalize`** too. It drew at a gain of 1 whatever the
+  option said.
+- **A silent column is drawn wherever the canvas lies.** Its least height was a
+  point. The client draws so narrow a rectangle as a line and rounds its ends to
+  the centres of pixels, which made that nothing or two pixels: a silent
+  recording could be an empty box, and a quiet one had gaps. It is one and a half.
+
 ## References
 
 - [ADR-0003](./0003-h3-wasm-bridge.md) — the no-cgo stance and the wasm route for native libraries.
