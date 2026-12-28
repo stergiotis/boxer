@@ -123,6 +123,7 @@ impl IdsButton<'_> {
             visuals.widgets.hovered,
             visuals.widgets.active,
             visuals.override_text_color,
+            visuals.weak_text_color,
         );
         let rest = visuals.widgets.inactive;
         if let Some(states) = states {
@@ -132,6 +133,9 @@ impl IdsButton<'_> {
             paint(&mut visuals.widgets.inactive, states[0]);
             paint(&mut visuals.widgets.hovered, states[1]);
             paint(&mut visuals.widgets.active, states[2]);
+            if let Some(weak) = weak_text(&states) {
+                visuals.weak_text_color = Some(weak);
+            }
         }
         if reserve_rest {
             reserve_rest_frame(&mut visuals.widgets.inactive);
@@ -163,6 +167,7 @@ impl IdsButton<'_> {
         visuals.widgets.hovered = saved.1;
         visuals.widgets.active = saved.2;
         visuals.override_text_color = saved.3;
+        visuals.weak_text_color = saved.4;
         response
     }
 }
@@ -234,6 +239,18 @@ fn paint(v: &mut WidgetVisuals, pt: Paint) {
     }
     if let Some(c) = pt.text {
         v.fg_stroke.color = c;
+    }
+}
+
+/// The colour of weak text, a button's shortcut, on a kind with a fill of its
+/// own; `None` for the others, which keep the theme's. The theme's weak colour
+/// is made for its grounds and all but vanishes on a role fill, so there the
+/// shortcut takes the label's colour. The states share one text colour, which
+/// egui needs: it lays the shortcut out before it knows the state.
+fn weak_text(states: &[Paint; 3]) -> Option<Color32> {
+    match states[0].fill {
+        Some(fill) if fill != CLEAR => states[0].text,
+        _ => None,
     }
 }
 
@@ -406,6 +423,28 @@ pub(super) mod tests {
                         assert!(r >= 4.5, "{theme:?} kind {kind} state {si}: {r:.2}:1");
                     }
                 }
+            }
+        }
+    }
+
+    /// The shortcut on a filled kind is read against every state's fill.
+    #[test]
+    fn a_shortcut_is_readable_on_a_filled_kind() {
+        for theme in [Theme::Dark, Theme::Fresh] {
+            for kind in [KIND_PRIMARY, KIND_DANGER] {
+                let states = states(theme, kind).unwrap();
+                let weak = weak_text(&states).unwrap();
+                for (si, st) in states.iter().enumerate() {
+                    let r = contrast(weak, st.fill.unwrap());
+                    assert!(r >= 4.5, "{theme:?} kind {kind} state {si}: {r:.2}:1");
+                }
+            }
+            for kind in [KIND_TERTIARY, KIND_GHOST, KIND_DANGER_GHOST] {
+                assert_eq!(
+                    weak_text(&states(theme, kind).unwrap()),
+                    None,
+                    "kind {kind}"
+                );
             }
         }
     }
