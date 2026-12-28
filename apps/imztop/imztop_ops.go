@@ -343,6 +343,8 @@ type GPUState struct {
 	BusyPercent   uint8  `desc:"busy, 0 to 100"`
 	MemUsedBytes  uint64 `desc:"device memory in use"`
 	MemTotalBytes uint64 `desc:"device memory"`
+	FreqMHz       uint32 `desc:"graphics clock; 0 where not reported"`
+	ClockLimit    string `json:",omitzero" desc:"what held the clock down since the last sample: power or heat; absent when nothing did or the driver does not say"`
 }
 
 type Battery struct {
@@ -905,7 +907,8 @@ var ops = func() (s *appops.Set[*App, opsSnap]) {
 			if g := pub.LatestGPU; g != nil {
 				for _, d := range g.Devices {
 					out.GPUs = append(out.GPUs, GPUState{Name: d.Name, BusyPercent: d.BusyPercent,
-						MemUsedBytes: d.MemoryUsedBytes, MemTotalBytes: d.MemoryTotalBytes})
+						MemUsedBytes: d.MemoryUsedBytes, MemTotalBytes: d.MemoryTotalBytes,
+						FreqMHz: d.FreqMHz, ClockLimit: d.LimitedBy.String()})
 				}
 			}
 			if b := pub.LatestBattery; b != nil {

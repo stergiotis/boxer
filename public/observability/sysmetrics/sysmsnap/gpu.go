@@ -66,6 +66,31 @@ type GPUDevice struct {
 
 	// FreqMHz is the graphics-engine clock. 0 when not exposed.
 	FreqMHz uint32
+
+	// LimitedBy is what the driver says held the clocks down since the
+	// sample before. GPULimitNone also stands for a driver that does not
+	// say, and for a limit the driver does not count.
+	LimitedBy GPULimitE
+}
+
+// GPULimitE is a reason a GPU runs below the clock it could reach.
+type GPULimitE uint8
+
+const (
+	GPULimitNone GPULimitE = iota
+	GPULimitPower
+	GPULimitHeat
+)
+
+// String names the limit; empty for none.
+func (inst GPULimitE) String() string {
+	switch inst {
+	case GPULimitPower:
+		return "power"
+	case GPULimitHeat:
+		return "heat"
+	}
+	return ""
 }
 
 // GPUSnapshot is a single sample of every visible GPU across vendors.

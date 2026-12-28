@@ -27,6 +27,7 @@ func (s Snapshot) Generic() (out sysmsnap.GPUSnapshot) {
 			PowerWatts:       d.PowerWatts,
 			TempC:            d.TempC,
 			FreqMHz:          d.GraphicsClockMHz,
+			LimitedBy:        d.LimitedBy,
 		})
 	}
 	return

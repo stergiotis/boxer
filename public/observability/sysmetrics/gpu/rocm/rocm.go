@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/drm"
 	"github.com/stergiotis/boxer/public/observability/sysmetrics/internal/sysfs"
+	"github.com/stergiotis/boxer/public/observability/sysmetrics/sysmsnap"
 )
 
 const (
@@ -56,6 +58,11 @@ type Device struct {
 	// source is hwmon/freq1_input (Hz); fallback is the asterisk-marked
 	// row of pp_dpm_sclk.
 	GraphicsClockMHz uint32
+
+	// LimitedBy is what held the clocks down since the collector's previous
+	// sample of the card, from the limit counters of gpu_metrics. None on a
+	// first sample and for a card whose table has another format.
+	LimitedBy sysmsnap.GPULimitE
 }
 
 // Snapshot is a single sample of every detected AMD GPU.
@@ -81,6 +88,10 @@ type Options struct {
 type Collector struct {
 	sys   *sysfs.Reader
 	nowFn func() time.Time
+
+	mu sync.Mutex
+	// limits are the last limit counters read, by card.
+	limits map[string]limitReading
 }
 
 // New returns a Collector configured by opts. The returned error is
@@ -186,6 +197,32 @@ func (inst *Collector) readCard(card drm.Card) (d Device) {
 		}
 	}
 
+	d.LimitedBy = inst.limitedBy(card.Name, base)
+
+	return
+}
+
+// limitedBy reads the card's limit counters and compares them with the
+// reading before.
+func (inst *Collector) limitedBy(card string, base string) (limit sysmsnap.GPULimitE) {
+	table, err := inst.sys.ReadFile(filepath.Join(base, "gpu_metrics"))
+	if err != nil {
+		return
+	}
+	counters, ok := parseLimitCounters(table)
+	if !ok {
+		return
+	}
+	now := limitReading{at: inst.nowFn(), counters: counters}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if before, seen := inst.limits[card]; seen {
+		limit = limitBetween(before, now)
+	}
+	if inst.limits == nil {
+		inst.limits = make(map[string]limitReading, 1)
+	}
+	inst.limits[card] = now
 	return
 }
 

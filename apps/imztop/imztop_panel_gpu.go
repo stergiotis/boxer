@@ -31,7 +31,7 @@ func (inst *App) renderGPUPanel(snap *PublishedSnapshot) {
 				facts = append(facts, fmt.Sprintf("%.0f °C", d.TempC))
 			}
 			if d.FreqMHz > 0 {
-				facts = append(facts, fmt.Sprintf("%d MHz", d.FreqMHz))
+				facts = append(facts, gpuClock(d))
 			}
 			c.LabelAtoms(deviceAtoms(i, gpuName(int(d.Index)), d.Vendor+" "+d.Name)).Send()
 			c.Label(strings.Join(facts, " · ")).Send()
@@ -76,6 +76,16 @@ func (inst *App) renderGPUPanel(snap *PublishedSnapshot) {
 	p.SetNextColor(colorGridLine.Literal()).SetNextWeight(0.5)
 	p.InfLinesH("100%", []float64{100})
 	p.End()
+}
+
+// gpuClock is a device's clock, and what holds it down where the driver
+// says so.
+func gpuClock(d sysmsnap.GPUDevice) (s string) {
+	s = fmt.Sprintf("%d MHz", d.FreqMHz)
+	if d.LimitedBy != sysmsnap.GPULimitNone {
+		s += ", held down by " + d.LimitedBy.String()
+	}
+	return
 }
 
 // gpuName is one device's name in the list and in the plot.

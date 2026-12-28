@@ -1,8 +1,8 @@
 // Package rocm samples AMD GPU state via the kernel's amdgpu sysfs
 // surface. Each [Sample] reads the per-card scalars and emits one
-// [Device] per detected AMD GPU. The collector is stateless — every
-// call performs a fresh sysfs read; there is no prior-tick state and
-// [Close] is a no-op.
+// [Device] per detected AMD GPU. Every call performs a fresh sysfs read;
+// the only state kept between calls is each card's limit counters, whose
+// growth says what held the clocks down. [Close] is a no-op.
 //
 // # Build tag
 //
@@ -27,6 +27,7 @@
 //   - `/sys/class/drm/card*/device/hwmon/hwmon*/power1_average` — power (microwatts)
 //   - `/sys/class/drm/card*/device/hwmon/hwmon*/freq1_input` — graphics clock (Hz)
 //   - `/sys/class/drm/card*/device/pp_dpm_sclk` — graphics clock states (Mhz, marker)
+//   - `/sys/class/drm/card*/device/gpu_metrics` — limit counters (binary, format 3.0 only)
 //
 // Pure-sysfs avoids the v5/v6 ROCm-SMI ABI fork (btop_collect.cpp:253-254)
 // and the libstdc++ dependency. The ROCm-SMI fallback path is

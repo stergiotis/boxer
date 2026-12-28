@@ -88,6 +88,15 @@ Per device: name, busy percentage, memory used and total, power, temperature
 and clock where reported, with busy history
 as the `gpu_busy:` family.
 
+After the clock stands what holds it down, where the driver counts it: *held
+down by power* is the package's power limit, and *held down by heat* a
+temperature limit. More power or better cooling raises the clock
+accordingly. Only the driver of AMD's integrated GPUs of the Strix
+generation is read for this. No note means that the driver counted no limit
+since the last sample, which is not proof that there was none: a power
+profile that keeps the CPU low is not counted. A replay does not show it,
+since recorded samples do not hold it.
+
 ## Processes
 
 The table on the **Watching a host** page. Two of its columns are
