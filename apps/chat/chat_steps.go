@@ -72,9 +72,20 @@ type turnStep struct {
 	// continuing it, and with the request changed (llm.Response).
 	reread  option.Option[int64]
 	changed option.Option[int64]
-	started time.Time
-	took    time.Duration
-	done    bool
+	// pace is how the server's time for a model call compares with the
+	// conversation's other calls; circling says that what the call writes
+	// repeats itself, and watched how much was written at the last look.
+	pace     paceE
+	circling bool
+	watched  int
+	// call is a tool call as compared with others: its name and arguments,
+	// the title aside. sameCalls counts the turn's calls that were the same
+	// and got the same answer, this one included.
+	call      string
+	sameCalls int
+	started   time.Time
+	took      time.Duration
+	done      bool
 	// waitSince is when a tool call began waiting on the person — a
 	// widening to decide, a proposal to accept, a request for access —
 	// zero while it does not; waited is how long it waited in all.
@@ -170,6 +181,7 @@ func (inst *turnSteps) finish(i int, f func(s *turnStep)) {
 	}
 	f(s)
 	s.took, s.done = time.Since(s.started), true
+	s.sameCalls = inst.countSameLocked(s)
 	if !s.waitSince.IsZero() {
 		s.waited += time.Since(s.waitSince)
 		s.waitSince = time.Time{}
@@ -195,6 +207,7 @@ func (inst *turnSteps) grow(i int, d llm.Delta) {
 	s.content += d.Content
 	s.reasoning += d.Reasoning
 	s.asking = append(s.asking[:len(s.asking):len(s.asking)], d.Tools...)
+	s.watch()
 	inst.ver++
 }
 

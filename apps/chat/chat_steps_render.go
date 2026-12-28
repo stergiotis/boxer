@@ -124,6 +124,8 @@ func oneModelCall(steps []turnStep) bool {
 // line uses.
 func modelPhase(s *turnStep) string {
 	switch {
+	case s.circling:
+		return "repeating itself, may be going in circles"
 	case len(s.asking) > 0:
 		return "asking for " + strings.Join(s.asking, ", ")
 	case s.content != "":
@@ -140,11 +142,12 @@ const foldRun = 2
 const tipFolded = "Routine steps — model calls and reads — folded: open to see them. The levels come from the host's table."
 
 // routineRun is how many finished data-level steps start at i. The last
-// step never folds: it is what the turn is doing.
+// step never folds: it is what the turn is doing. Neither does a step whose
+// line says that something is off (standsOut).
 func (inst *App) routineRun(steps []turnStep, i int) (n int) {
 	for j := i; j < len(steps)-1; j++ {
 		s := &steps[j]
-		if !s.done || inst.stepLevel(s) != attention.LevelData {
+		if !s.done || s.standsOut() || inst.stepLevel(s) != attention.LevelData {
 			break
 		}
 		n++
@@ -333,6 +336,7 @@ func stepLine(s *turnStep) (line string) {
 			} else {
 				line += " · answered"
 			}
+			line += waitNote(s) + circledNote(s)
 		}
 	default:
 		name := s.name
@@ -349,6 +353,7 @@ func stepLine(s *turnStep) (line string) {
 		case s.refused:
 			line += " · refused"
 		}
+		line += repeatNote(s)
 		if s.waited >= waitShown {
 			line += " · waited " + duration(s.waited) + " for you"
 		}
@@ -388,7 +393,7 @@ func readerStepLine(s *turnStep) (line string) {
 		default:
 			line += " · answered"
 		}
-		return
+		return line + waitNote(s) + circledNote(s)
 	}
 	name := s.title
 	if name == "" {
@@ -404,6 +409,7 @@ func readerStepLine(s *turnStep) (line string) {
 	case s.refused:
 		line += " · refused"
 	}
+	line += repeatNote(s)
 	if s.waited >= waitShown {
 		line += " · waited " + duration(s.waited) + " for you"
 	}

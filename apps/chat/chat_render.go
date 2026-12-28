@@ -830,6 +830,11 @@ func (inst *App) renderActions(i int, e *entry) {
 				inst.later = append(inst.later, inst.regenerate)
 			}
 		}
+		if e.wait != "" {
+			for range c.HoverText(tipWait).KeepIter() {
+				weak(e.wait)
+			}
+		}
 		if e.speaker == speakerUser && i == last && e.failed && inst.pending == nil {
 			if to, ok := inst.failedOnDownLane(); ok && action("migrate", c.Atoms().Text(icons.PhArrowsLeftRight+" Migrate to "+to+"…").Keep(), tipNoticeMigrate) {
 				inst.later = append(inst.later, func() { inst.openMigrate(to) })

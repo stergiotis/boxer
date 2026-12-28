@@ -613,13 +613,22 @@ func (inst *coordinator) callTitle(name string, args map[string]any) (title stri
 	return cleanTitle(title)
 }
 
-// peekTitle is the title a call carries, for the waiting line.
-func (inst *coordinator) peekTitle(call openaichat.ToolCall) (title string) {
+// peekCall is what a call's step shows and compares before the call is
+// made: the person's title, and the signature.
+func (inst *coordinator) peekCall(call openaichat.ToolCall) (title string, sig string) {
 	var args map[string]any
 	if json.Unmarshal([]byte(call.Arguments), &args) != nil {
-		return
+		return "", call.Name + " " + call.Arguments
 	}
-	return inst.callTitle(call.Name, args)
+	title = inst.callTitle(call.Name, args)
+	return title, callSignature(call.Name, args)
+}
+
+// callSignature is a call as compared with others: its name and its
+// arguments in one order, after callTitle took the title out.
+func callSignature(name string, args map[string]any) string {
+	canon, _ := json.Marshal(args, json.Deterministic(true))
+	return name + " " + string(canon)
 }
 
 // offer sets what the conversation offers the model.
@@ -822,8 +831,7 @@ func (inst *coordinator) exec(ctx context.Context, o toolOrigin, call openaichat
 	// The title is the person's, not the call's: it is not dispatched, and
 	// two calls differing only in it are the same call.
 	title := inst.callTitle(call.Name, args)
-	canon, _ := json.Marshal(args, json.Deterministic(true))
-	sig := call.Name + " " + string(canon)
+	sig := callSignature(call.Name, args)
 	if o.call == nil {
 		// A call made outside a round: its refusal is still read below.
 		o.call = &callFrame{}

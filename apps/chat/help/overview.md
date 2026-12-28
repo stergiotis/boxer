@@ -193,6 +193,23 @@ it unless Settings hides it, and the answer as it streams. Once the turn
 calls a tool, its steps are listed under it; a conversation without tools has
 no steps to count.
 
+A model call that took ten seconds or longer says what for, on its step and
+under the answer: "took 41 s · mostly reading · slow for its size".
+
+- **Mostly** names the stage that took over half of the time: *waiting for
+  its turn*, while the server worked for someone else; *reading*, the
+  request; or *writing*, the answer. It comes from the server's own figures,
+  and is left out for a server that reports none.
+- **Normal** or **slow for its size** compares the call with this
+  conversation's other calls to the same server, by how much each read and
+  wrote. A long request takes long and is still normal. Slow means over 1.6
+  times what the others lead one to expect: something else may be using the
+  machine. It needs three other calls to compare with.
+- **May be going in circles** means that the model made one call three times
+  in a turn and got the same answer each time, or that what it writes repeats
+  one passage. **Cancel** ends the turn. It is a guess from the text: a poem
+  with a refrain can look like it.
+
 ## The turn, the journal, and Keep
 
 A **turn** is one message you send and all that answering it takes: with

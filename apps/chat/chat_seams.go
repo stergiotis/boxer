@@ -447,7 +447,8 @@ func (sequentialTools) run(s *roundState) {
 			return
 		}
 		if s.progress != nil {
-			s.progress(s.round, coord.peekTitle(tc))
+			title, _ := coord.peekCall(tc)
+			s.progress(s.round, title)
 		}
 		coord.setStage(stageTool)
 		o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: i, toolCall: tc.Id, call: &callFrame{}}
@@ -460,7 +461,8 @@ func (sequentialTools) run(s *roundState) {
 			return
 		}
 		o.journal = llm.JournalKey(s.w.Run().Id, written[len(written)-1].Ordinal)
-		step := coord.steps.begin(turnStep{kind: stepTool, round: s.round, name: tc.Name, title: coord.peekTitle(tc), args: indentArgs(tc.Arguments), effect: effect})
+		title, sig := coord.peekCall(tc)
+		step := coord.steps.begin(turnStep{kind: stepTool, round: s.round, name: tc.Name, title: title, call: sig, args: indentArgs(tc.Arguments), effect: effect})
 		content, activity := coord.exec(s.ctx, o, tc)
 		pending := o.call.pendingNow()
 		form := activity
@@ -709,11 +711,14 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		for lost := 0; ; lost++ {
 			step := coord.steps.begin(turnStep{kind: stepModel, round: round})
 			res, err = coord.complete(ctx, cli, w, rs.req, func(d llm.Delta) { coord.steps.grow(step, d) })
+			pace := coord.served.paceOf(rs.req.Route, res.Account)
 			coord.steps.finish(step, func(s *turnStep) {
 				s.content, s.reasoning, s.asking = clip(res.Content, stepContentMax), clipTail(res.Reasoning, stepReasoningMax), nil
 				s.tools, s.inTokens, s.outTokens, s.failed = len(res.ToolCalls), res.InputTokens, res.OutputTokens, err != nil
 				s.account = res.Account
 				s.reread, s.changed = res.RereadTokens, res.ChangedTokens
+				s.pace = pace
+				s.circling = circles(res.Content) || (res.Content == "" && circles(res.Reasoning))
 			})
 			if err == nil || !retryTransport(ctx, err, lost, coord.conversation) {
 				break
