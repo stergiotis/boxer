@@ -668,7 +668,7 @@ func (inst *SeriesDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k 
 	}
 	w := float32(seriesPlotMinW)
 	if inst.paneW > seriesPlotMinW {
-		w = inst.paneW - seriesPaneSlack
+		w = inst.paneW - inst.wheel.slack(seriesPaneSlack)
 	}
 	seriesH, scoreH := inst.plotHeights()
 	inst.renderPlot(w, seriesH, k, emit)

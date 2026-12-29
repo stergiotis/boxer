@@ -345,7 +345,7 @@ func (inst *DistDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k di
 	}
 	w := float32(distPlotMinW)
 	if inst.paneW > distPlotMinW {
-		w = inst.paneW - distPaneSlack
+		w = inst.paneW - inst.wheel.slack(distPaneSlack)
 	}
 	// One view is drawn at a time, so all four take the same box.
 	h := inst.plotHeight()

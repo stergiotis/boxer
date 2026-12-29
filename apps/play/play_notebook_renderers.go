@@ -30,14 +30,29 @@ import (
 
 // plotWheel is where a panel's plots leave the plain wheel. The zero value
 // zooms the plot, as in play's own tabs; scrollsPage leaves it to the page.
+// inert is a plot in a picture nobody can operate (a static export): it
+// takes no input, and its legend does not offer a click.
 type plotWheel struct {
 	scrollsPage bool
+	inert       bool
 }
 
 func (inst plotWheel) apply(p *implot.Plot) {
+	if inst.inert {
+		p.NoInputs()
+	}
 	if inst.scrollsPage {
 		p.WheelScrollsPane()
 	}
+}
+
+// slack is the room a plot leaves to its pane's right edge: want, and none
+// in a picture, which ends at its own edge.
+func (inst plotWheel) slack(want float32) float32 {
+	if inst.inert {
+		return 0
+	}
+	return want
 }
 
 // pageWheel is the wheel of a plot in a notebook cell.
@@ -111,6 +126,11 @@ func renderNotebookCell(panel PanelI, res *mdnotebook.Result) (reason string) {
 	switch p := panel.(type) {
 	case chartPanel:
 		p.driver.static = exporting
+		p.driver.wheel.inert = exporting
+	case distPanel:
+		p.driver.wheel.inert = exporting
+	case seriesPanel:
+		p.driver.wheel.inert = exporting
 	case kanbanPanel:
 		p.driver.static = exporting
 	}

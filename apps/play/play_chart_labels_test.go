@@ -125,9 +125,13 @@ func TestChartMarkRadiusFollowsTheMark(t *testing.T) {
 	// A label starts where its point's mark ends, so the radius has to be
 	// the one renderLanes draws: none under Line, where the points are not
 	// drawn as marks at all.
-	assert.Equal(t, chartScatterRadius, chartMarkRadius(chartMarkScatter))
-	assert.Equal(t, chartRangeRadius, chartMarkRadius(chartMarkRange))
-	assert.Zero(t, chartMarkRadius(chartMarkLine))
+	d := &ChartDriver{points: chartScatterRingMax}
+	assert.Equal(t, chartScatterRadius-chartScatterRing/2, d.markRadius(chartMarkScatter), "less the ring on it")
+	assert.Equal(t, chartRangeRadius, d.markRadius(chartMarkRange))
+	assert.Zero(t, d.markRadius(chartMarkLine))
+	d.points++
+	assert.Equal(t, chartScatterDenseRadius, d.markRadius(chartMarkScatter))
+	assert.False(t, d.scatterRinged())
 }
 
 func TestChartOptsLogIsTheDefaultUntilTheReaderPicks(t *testing.T) {

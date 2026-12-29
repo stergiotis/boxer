@@ -35,7 +35,7 @@ records and nothing else.
 | Renderer | Reads | Also reads |
 | --- | --- | --- |
 | `table` | any columns, as the cell names them | a gloss in an alias, `p99 AS "p99@gloss/duration;unit=ms"`; member `cell_opts` with `heat`, `heat_min`, `heat_max` |
-| `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `tip` to add text to each point's hover; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log`, `step`, `x_title` and `y_title` |
+| `chart` | `x`, and every number left as a lane; or `x`, `y` and `z` as a heatmap | `series` to split the rows into groups; `label` to name each point; `tip` to add text to each point's hover; `lo` and `hi` together for each point's range; member `chart_opts` with `mark`, `orientation`, `log`, `step`, `colors`, `x_title` and `y_title` |
 | `series` | the first time column as the axis and every numeric column as a lane, whatever they are called | members `scores` and `spans` |
 | `timeline` | `_tl_time` | `_tl_time_end`, `_tl_lane`, `_tl_label`; member `bands` |
 | `dist` | `series`, `n`, `ps` and `qs`, one row per distribution | |
@@ -132,6 +132,17 @@ SELECT * FROM edges
   ```sql chart
   WITH chart_opts AS (SELECT 'scatter' AS mark, 'best so far' AS step)
   SELECT released AS x, score, "best so far", model AS label FROM releases
+  ```
+- **`colors` fixes a series' color.** Series take the palette's seven
+  colors in the order they come, so one that means the same in two charts
+  can differ in color between them. `chart_opts.colors` names series and the
+  color each takes, counted from 1, separated by commas; two series may
+  share one, as a running best and the points on it do. The others take the
+  colors left:
+
+  ```sql chart
+  WITH chart_opts AS (SELECT 'scatter' AS mark, 'best so far' AS step, 'frontier=3, best so far=3, other=2' AS colors)
+  SELECT cost AS x, frontier, other, "best so far", model AS label FROM by_cost
   ```
 - **A table's text wraps.** A text value is broken into lines at its
   column's width, its own line breaks kept, and its row grows to show it,

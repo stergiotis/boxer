@@ -1330,7 +1330,8 @@ a category in first-seen order, never sorted. The mark chips choose bars, lines
 or points (bars by default for a categorical `x`), and **log** appears when
 every value is positive. A `chart_opts` row names the starting mark, the
 orientation and the log axis, and its `step` names series a line or scatter
-draws as step lines, each value held until the next. The pane reads 100,000
+draws as step lines, each value held until the next, and its `colors` fixes
+the palette color of a series. The pane reads 100,000
 rows and draws 24 lanes, counting the rest. Clicking writes `selection`. The
 **Snippets** section "Bars, lines and a heatmap" has examples of each.
 

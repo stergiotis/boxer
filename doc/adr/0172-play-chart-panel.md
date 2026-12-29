@@ -761,6 +761,26 @@ for either.
   their redundant legend, and multi-series horizontal bars default to
   `LegendBelow` so legends do not cover bar ends.
 
+### 2026-12-28 — ringed points, fixed series colors, inert pictures
+
+- **Points.** A scatter of up to 500 points draws them larger, each with a
+  ring in the background's color and over the chart's lines, so that points
+  that overlap or lie on a step line can be told apart. A denser one keeps
+  the small plain dot. The labels keep clear of the visible dot, not the ring.
+- **`chart_opts.colors`.** Palette colors go to series in declaration order,
+  so "best so far" had one color in one chart and another in the next.
+  `colors` names series and palette colors (`frontier=3, best so far=3`),
+  counted from 1; the others take the colors left. Colors by number and not
+  by name or hex value, so that a chart stays within the palette of
+  [ADR-0156](./0156-qualitative-palette-dark-surface.md). It takes precedence over the source of a
+  `step` entry.
+- **Static export.** The chart, series and dist plots take no input in an
+  export: their legend no longer offers a click that a file cannot follow.
+  They also use the page's full width.
+
+*Caveat.* A chart's plot is still at most 380 points high, whatever
+`cell_opts.height` asks for, which limits the room for labels.
+
 ## References
 
 ### Related ADRs

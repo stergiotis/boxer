@@ -2251,6 +2251,20 @@ FROM values('x Date, score Float64, label String',
             ('2026-08-26', 32, 'four'), ('2026-10-17', 56, 'five'), ('2026-12-02', 58, 'six'))
 ```
 
+### Fixed series colors (`colors`)
+
+`colors` gives series a color of the palette, counted from 1 to 7. Series
+without an entry take the colors left, in order. Here the points on the
+frontier and the line through them share one:
+
+```sql
+WITH chart_opts AS (SELECT 'scatter' AS mark, 'best' AS step, 'frontier=3, best=3, other=2' AS colors)
+SELECT x, if(best_here, y, NULL) AS frontier, if(best_here, NULL, y) AS other,
+       if(best_here, y, NULL) AS best
+FROM values('x Float64, y Float64, best_here Bool',
+            (1, 10, true), (2, 8, false), (3, 21, true), (5, 18, false), (8, 30, true))
+```
+
 ### Lines named where they end
 
 Under the Line mark a chart has no legend to look things up in: each line

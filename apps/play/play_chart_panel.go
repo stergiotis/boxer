@@ -408,6 +408,11 @@ type ChartDriver struct {
 	optsStep      []string
 	optsStepColor map[string]string
 	optsStepRaw   string
+	// optsColors are the palette colors `chart_opts.colors` gives to series,
+	// and optsColorNotes the entries of it that say no color.
+	optsColors     []chartColorPick
+	optsColorNotes []string
+	optsColorsRaw  string
 	// optsXTitle and optsYTitle are the axis titles `chart_opts.x_title` and
 	// `chart_opts.y_title` name in place of the ones taken from the columns;
 	// empty keeps those.
@@ -476,7 +481,7 @@ func (inst chartPanel) ID() PanelID { return "chart" }
 // with optional columns: `mark`, `orientation`, `log` (`true`/`y`/`x`/`xy`/`false`/`none`),
 // `step` (comma-separated series, optional `name=color_source`), `x_title`, `y_title`,
 // `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`, `legend` (`auto`/`inside`/`below`/`right`/`none`),
-// and `y_int`.
+// `y_int`, and `colors` (comma-separated `series=n`, n a palette color from 1).
 const chChartOpts ChannelID = "chart_opts"
 
 // chartOptsNodeID is the CTE the channel binds to in play's Chart tab.
@@ -499,13 +504,14 @@ type chartOptsClaim struct {
 	zMaxCol   int
 	legendCol int
 	yIntCol   int
+	colorsCol int
 }
 
 func noChartOptsClaim() chartOptsClaim {
 	return chartOptsClaim{
 		markCol: -1, orientCol: -1, logCol: -1, stepCol: -1, xTitleCol: -1, yTitleCol: -1,
 		xMinCol: -1, xMaxCol: -1, yMinCol: -1, yMaxCol: -1, zMinCol: -1, zMaxCol: -1,
-		legendCol: -1, yIntCol: -1,
+		legendCol: -1, yIntCol: -1, colorsCol: -1,
 	}
 }
 
@@ -544,6 +550,7 @@ func (inst chartPanel) AcceptForChannel(ch ChannelID, schema *arrow.Schema, sig 
 		oc.zMaxCol = optCol("z_max")
 		oc.legendCol = optCol("legend")
 		oc.yIntCol = optCol("y_int")
+		oc.colorsCol = optCol("colors")
 		return oc, ""
 	}
 	if schema == nil {
@@ -589,8 +596,18 @@ func (inst *ChartDriver) readOpts(rec arrow.RecordBatch, oc chartOptsClaim) {
 	if rec == nil || rec.NumRows() == 0 || oc.stepCol < 0 {
 		inst.optsStep, inst.optsStepColor, inst.optsStepRaw = nil, nil, ""
 	}
+	if rec == nil || rec.NumRows() == 0 || oc.colorsCol < 0 {
+		inst.optsColors, inst.optsColorNotes, inst.optsColorsRaw = nil, nil, ""
+	}
 	if rec == nil || rec.NumRows() == 0 {
 		return
+	}
+	if oc.colorsCol >= 0 {
+		if raw := chartKeyLabel(rec, oc.colorsCol, 0); raw != inst.optsColorsRaw {
+			inst.optsColorsRaw = raw
+			inst.optsColors, inst.optsColorNotes = parseChartColors(raw)
+		}
+		inst.optsNotes = append(inst.optsNotes, inst.optsColorNotes...)
 	}
 	if oc.xTitleCol >= 0 {
 		inst.optsXTitle = strings.TrimSpace(chartKeyLabel(rec, oc.xTitleCol, 0))
@@ -798,6 +815,55 @@ func (inst *ChartDriver) stepUnmatched() (names []string) {
 		}
 		if !found {
 			names = append(names, n)
+		}
+	}
+	return
+}
+
+// chartColorPick is one entry of `chart_opts.colors`: the series by its
+// column or its legend label, and its palette slot from 0.
+type chartColorPick struct {
+	name string
+	slot int
+}
+
+// parseChartColors reads `chart_opts.colors`: entries `series=n` separated by
+// commas, n counting the palette's colors from 1. The last `=` splits, so a
+// series may have one in its name. An entry of another shape is a note.
+func parseChartColors(raw string) (picks []chartColorPick, notes []string) {
+	n := implot.SeriesPaletteLen()
+	for e := range strings.SplitSeq(raw, ",") {
+		if e = strings.TrimSpace(e); e == "" {
+			continue
+		}
+		k := strings.LastIndexByte(e, '=')
+		if k > 0 {
+			name := strings.TrimSpace(e[:k])
+			if v, err := strconv.Atoi(strings.TrimSpace(e[k+1:])); err == nil && name != "" && v >= 1 && v <= n {
+				picks = append(picks, chartColorPick{name: name, slot: v - 1})
+				continue
+			}
+		}
+		notes = append(notes, fmt.Sprintf("`chart_opts.colors` %q is not a series and a color from 1 to %d, as in `cost=2`", e, n))
+	}
+	return
+}
+
+// colorOf is the palette slot `chart_opts.colors` gives a lane.
+func (inst *ChartDriver) colorOf(l *chartLane) (slot int, ok bool) {
+	for _, e := range inst.optsColors {
+		if e.name == l.name || e.name == l.label {
+			return e.slot, true
+		}
+	}
+	return 0, false
+}
+
+// colorsUnmatched is the names in `chart_opts.colors` that name no series.
+func (inst *ChartDriver) colorsUnmatched() (names []string) {
+	for _, e := range inst.optsColors {
+		if !slices.ContainsFunc(inst.lanes, func(l chartLane) bool { return e.name == l.name || e.name == l.label }) {
+			names = append(names, e.name)
 		}
 	}
 	return
@@ -1062,7 +1128,7 @@ func (inst *ChartDriver) render(rec arrow.RecordBatch, schema *arrow.Schema, k c
 	}
 	w := float32(chartPlotMinW)
 	if inst.paneW > chartPlotMinW {
-		w = inst.paneW - chartPaneSlack
+		w = inst.paneW - inst.wheel.slack(chartPaneSlack)
 	}
 	if inst.reading == chartReadingGrid {
 		inst.renderGrid(w, inst.plotHeight(), k, emit)
@@ -1473,6 +1539,12 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			p.SetupLegend(place)
 		}
 
+		for i := range inst.lanes {
+			if slot, ok := inst.colorOf(&inst.lanes[i]); ok {
+				p.SetupSeriesSlot(inst.lanes[i].label, slot)
+			}
+		}
+
 		if inst.namesLines(mark) {
 			// Lines are named where they end, in place of the legend: the
 			// reader does not carry a colour from a key to a curve. A
@@ -1504,7 +1576,9 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 			l := &inst.lanes[i]
 			if inst.laneStepped(i, mark) {
 				xs, ys := inst.stepLine(l)
-				if src, ok := inst.stepColorSource(l); ok {
+				if _, own := inst.colorOf(l); own {
+					// `colors` names the step line itself.
+				} else if src, ok := inst.stepColorSource(l); ok {
 					p.SetNextColor(p.SeriesColor(src))
 				}
 				p.Stairs(l.label, xs, ys)
@@ -1519,7 +1593,10 @@ func (inst *ChartDriver) renderLanes(w float32, h float32, k chartClaim, emit Si
 					p.Bars(l.label, l.barXs, l.ys, inst.barWidth())
 				}
 			case chartMarkScatter:
-				p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, chartScatterRadius)
+				if inst.scatterRinged() {
+					p.SetNextOutline(chartScatterRing)
+				}
+				p.Scatter(l.label, l.xs, l.ys, implot.MarkerCircle, inst.scatterRadius())
 			case chartMarkRange:
 				inst.drawRange(p, l, hz)
 			default:
@@ -1679,20 +1756,43 @@ const chartMaxLabelled = 2000
 // chartLabelRef is one labelled point: its lane and its index there.
 type chartLabelRef struct{ lane, point int32 }
 
-// chartScatterRadius and chartRangeRadius are the radii of the marks the
-// Scatter and Range marks draw a point with.
+// The radii of the marks the Scatter and Range marks draw a point with. A
+// scatter of few enough points to tell apart draws them larger, each with a
+// ring in the background's color (chartScatterRing, its width) that keeps
+// overlapping points and a line under them apart; one of more points draws
+// small plain dots.
 const (
-	chartScatterRadius = float32(2.5)
-	chartRangeRadius   = float32(4)
+	chartScatterRadius      = float32(3.5)
+	chartScatterDenseRadius = float32(2.5)
+	chartScatterRing        = float32(1)
+	chartRangeRadius        = float32(4)
+	// chartScatterRingMax is the most points a scatter draws ringed.
+	chartScatterRingMax = 500
 )
 
-// chartMarkRadius is the radius of the mark a labelled point is drawn with
-// under mark, 0 where the points are not drawn as marks: what a label keeps
+// scatterRinged is whether the Scatter mark draws its points large and
+// ringed.
+func (inst *ChartDriver) scatterRinged() bool { return inst.points <= chartScatterRingMax }
+
+// scatterRadius is the radius the Scatter mark draws its points with.
+func (inst *ChartDriver) scatterRadius() float32 {
+	if inst.scatterRinged() {
+		return chartScatterRadius
+	}
+	return chartScatterDenseRadius
+}
+
+// markRadius is the radius a labelled point is seen with under mark — a
+// ringed one's is short of its drawn radius by the half of the ring that
+// lies on it — and 0 where the points are not drawn as marks: what a label keeps
 // clear of at its own point.
-func chartMarkRadius(mark chartMarkE) float32 {
+func (inst *ChartDriver) markRadius(mark chartMarkE) float32 {
 	switch mark {
 	case chartMarkScatter:
-		return chartScatterRadius
+		if inst.scatterRinged() {
+			return chartScatterRadius - chartScatterRing/2
+		}
+		return chartScatterDenseRadius
 	case chartMarkRange:
 		return chartRangeRadius
 	}
@@ -1733,7 +1833,7 @@ func (inst *ChartDriver) paintPointLabels(p *implot.Plot, hz bool) {
 		inst.labelYs = append(inst.labelYs, y)
 		inst.labelTexts = append(inst.labelTexts, l.labels[r.point])
 	}
-	p.PointLabels(inst.labelXs, inst.labelYs, inst.labelTexts, chartMarkRadius(mark))
+	p.PointLabels(inst.labelXs, inst.labelYs, inst.labelTexts, inst.markRadius(mark))
 	p.Custom("", func(dc implot.DrawCtx) {
 		for _, r := range inst.labelOrder {
 			if hidden[r.lane] {
@@ -2550,6 +2650,11 @@ func (inst *ChartDriver) staticWarning() string {
 		parts = append(parts, fmt.Sprintf("%s more rows not read (cap %s)", humanize.Comma(inst.truncated), humanize.Comma(chartMaxRows)))
 	}
 	parts = append(parts, inst.optsNotes...)
+	if inst.reading == chartReadingLanes {
+		for _, n := range inst.colorsUnmatched() {
+			parts = append(parts, fmt.Sprintf("`chart_opts.colors` names no series %q", n))
+		}
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -2640,6 +2745,11 @@ func (inst *ChartDriver) statusLine() string {
 	}
 	if inst.optsLogX && !inst.logXActive() && inst.reading == chartReadingLanes {
 		b.WriteString(" · log x is off: x must be numeric and positive on a continuous mark")
+	}
+	if inst.reading == chartReadingLanes {
+		for _, n := range inst.colorsUnmatched() {
+			fmt.Fprintf(&b, " · `chart_opts.colors` names no series %q", n)
+		}
 	}
 	if len(inst.optsStep) > 0 && inst.reading == chartReadingLanes {
 		if !stepMark(inst.activeMark()) {
