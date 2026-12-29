@@ -917,3 +917,63 @@ func solveInto(l *Layout, s *calloutScene) {
 	}
 	l.Solve()
 }
+
+func TestCalloutALabelOnALineGetsAnotherTurn(t *testing.T) {
+	// Leaders off. The first label sits right of its point by habit, which
+	// leaves the second only places on a line; it could as well sit left.
+	solve := func(hold bool) (place []Placement, st Stats) {
+		l := &Layout{Opts: Options{LeaderMax: -1}, Hold: hold}
+		l.Begin(0, 0, 400, 100, 0, 0)
+		l.Block(0, 0, 400, 38)
+		l.Block(0, 62, 400, 100)
+		l.Mark(205, 50, ctMarkR)
+		l.Mark(290, 50, ctMarkR)
+		// Right of the second point a line runs through the text.
+		l.Segment(330, 30, 330, 70)
+		l.Add(0, 205, 50, ctMarkR, 60, 20)
+		l.Add(1, 290, 50, ctMarkR, 67, 20)
+		return l.Solve(), l.Stats()
+	}
+	place, st := solve(false)
+	require.Len(t, place, 2)
+	assert.Zero(t, st.Crossed, "both labels are off the line")
+	assert.EqualValues(t, 2, place[0].AnchorH, "the first gave way, to the left of its point")
+	assert.EqualValues(t, 2, place[1].AnchorH)
+
+	// While the picture moves of its own accord nobody gives way.
+	place, st = solve(true)
+	require.Len(t, place, 2)
+	assert.EqualValues(t, 1, st.Crossed)
+	assert.EqualValues(t, 0, place[0].AnchorH)
+}
+
+func TestCalloutClearingLinesCostsNoLabel(t *testing.T) {
+	// In crowds with lines through them, the step that takes labels off them
+	// never costs one, and is the same each time.
+	crossed, before := 0, 0
+	for seed := range uint64(60) {
+		s := crowdScene(seed, 40, 25, seed%2 == 1)
+		solve := func(hold bool) Stats {
+			l := &Layout{Hold: hold}
+			l.Begin(ctX0, ctY0, ctX0+ctW, ctY0+ctH, s.px[0], s.py[0])
+			for i := range s.px {
+				l.Mark(s.px[i], s.py[i], ctMarkR)
+			}
+			for i := 1; i < 6; i++ {
+				l.Segment(s.px[i-1], s.py[i-1], s.px[i], s.py[i])
+			}
+			for li, i := range s.lab {
+				l.Add(uint32(li), s.px[i], s.py[i], ctMarkR, s.w[li], ctLabelH)
+			}
+			l.Solve()
+			return l.Stats()
+		}
+		plain, st := solve(true), solve(false)
+		assert.GreaterOrEqual(t, st.Placed, plain.Placed, "seed %d", seed)
+		assert.LessOrEqual(t, st.Crossed, plain.Crossed, "seed %d", seed)
+		crossed, before = crossed+int(st.Crossed), before+int(plain.Crossed)
+		assert.Equal(t, st, solve(false), "seed %d", seed)
+	}
+	t.Logf("labels over a line: %d, %d without the last step", crossed, before)
+	assert.Less(t, crossed, before)
+}

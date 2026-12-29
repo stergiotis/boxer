@@ -581,7 +581,15 @@ func (l *Layout) Solve() []Placement {
 		}
 	}
 	if left := len(l.elig) - bestPlaced; left > 0 && left <= calloutFew && hand != HandOn {
-		bestPlaced += l.repair()
+		bestPlaced += l.repair(false)
+	}
+	// Then the same for the few labels placed over a line, with nobody
+	// moving the view and the picture at rest: labels change places for it.
+	// Where many are, there are lines all over and no room off them.
+	if l.softUsed && hand == HandOff && !l.Hold {
+		if n := l.countCrossed(); n > 0 && n <= calloutFew {
+			l.repair(true)
+		}
 	}
 	l.stats.Left = int32(len(l.elig) - bestPlaced)
 	for _, i32 := range l.elig {
@@ -610,18 +618,39 @@ func (l *Layout) Solve() []Placement {
 	return l.place
 }
 
+// crossedAt reports whether label i at slot has a declared Segment under
+// its text.
+func (l *Layout) crossedAt(i int, slot int) bool {
+	l.candidate(i, slot)
+	return l.textCrossed()
+}
+
+// countCrossed is the number of labels l.best places over a Segment.
+func (l *Layout) countCrossed() (n int) {
+	for _, i := range l.elig {
+		if s := int(l.best[i]); s >= 0 && l.crossedAt(int(i), s) {
+			n++
+		}
+	}
+	return
+}
+
 // repair is the last step of a solve that leaves a few labels out: for each
 // of them, in priority order, the placed labels nearest it are taken out
 // one at a time, the left-out label placed in the room that makes, and the
 // one taken out placed again elsewhere. Where both find a slot the change
-// stays. It works on l.best and returns the number of labels it added.
+// stays. With crossed set it is the labels placed over a Segment that get
+// the turn instead, and a change stays where it takes the label off the
+// line and puts its neighbour on none it was not on before, so it costs
+// neither a label nor another label's clear place. It works on l.best and
+// returns the number of labels it added.
 //
 // The tries before it re-run the whole greedy order; this is the local move
 // they cannot make — one neighbour stepping aside. Each attempt redraws the
 // rows of the bitmaps either label can reach, so the attempts are few:
 // calloutRepairNear neighbours within a leader's reach, and none once the
 // budget is spent.
-func (l *Layout) repair() (added int) {
+func (l *Layout) repair(crossed bool) (added int) {
 	copy(l.slot, l.best)
 	l.restore(0, l.h)
 	var wMax, hMax, rMax float32
@@ -630,7 +659,8 @@ func (l *Layout) repair() (added int) {
 	}
 	for _, i32 := range l.elig {
 		li := int(i32)
-		if l.slot[li] >= 0 {
+		liWas := l.slot[li]
+		if crossed != (liWas >= 0) || crossed && !l.crossedAt(li, int(liWas)) {
 			continue
 		}
 		reach := l.o.LeaderMax + l.lw[li] + l.lh[li]
@@ -642,7 +672,7 @@ func (l *Layout) repair() (added int) {
 		yb := min(l.ry(l.ay[li]+band)+1, l.h)
 		l.todo = l.todo[:0]
 		for _, j32 := range l.elig {
-			if j := int(j32); l.slot[j] >= 0 && l.dist2(li, j) <= reach*reach {
+			if j := int(j32); j != li && l.slot[j] >= 0 && l.dist2(li, j) <= reach*reach {
 				l.todo = append(l.todo, j32)
 			}
 		}
@@ -655,18 +685,20 @@ func (l *Layout) repair() (added int) {
 			}
 			bj := int(j32)
 			was := l.slot[bj]
-			l.slot[bj] = -1
+			wasCrossed := crossed && l.crossedAt(bj, int(was))
+			l.slot[bj], l.slot[li] = -1, -1
 			l.restore(ya, yb)
-			if s := l.fresh(li); s >= 0 {
+			if s := l.fresh(li); s >= 0 && !(crossed && l.crossedAt(li, s)) {
 				l.seat(li, s)
-				if b := l.fresh(bj); b >= 0 {
+				if b := l.fresh(bj); b >= 0 && !(crossed && !wasCrossed && l.crossedAt(bj, b)) {
 					l.seat(bj, b)
-					added++
+					if !crossed {
+						added++
+					}
 					break
 				}
-				l.slot[li] = -1
 			}
-			l.slot[bj] = was
+			l.slot[bj], l.slot[li] = was, liWas
 			l.restore(ya, yb)
 		}
 	}
