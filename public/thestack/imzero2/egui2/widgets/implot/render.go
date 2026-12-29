@@ -97,7 +97,8 @@ func (p *Plot) End() {
 		if s.colOk {
 			colHex = s.colHex
 		}
-		it := legend.Item{Label: s.label, Color: color.Hex(colHex)}
+		glyph, marker := legendGlyph(p.series, s.label)
+		it := legend.Item{Label: s.label, Color: color.Hex(colHex), Glyph: glyph, Marker: uint8(marker)}
 		if table {
 			it.Cells = p.cellsOf(s.label)
 		}
@@ -213,10 +214,9 @@ func (p *Plot) End() {
 	// arms the declaration guard for the span in which Custom closures run.
 	c.PaintClipPush(areaX, areaY, areaX+areaW, areaY+areaH).Send()
 	p.emitting = true
-	for si := range p.series {
-		s := &p.series[si]
+	drawSeries := func(s *seriesFrame) {
 		if st.hidden[s.label] {
-			continue
+			return
 		}
 		colHex := seriesColor(s.slot)
 		if s.colOk {
@@ -230,6 +230,21 @@ func (p *Plot) End() {
 			weight *= 2
 		}
 		p.emitSeries(s, tr, areaX, areaY, areaW, areaH, colHex, weight)
+	}
+	// Outlined markers go over the other series: the ring is there to set
+	// them off from what they lie on.
+	ringed := false
+	for si := range p.series {
+		if p.series[si].outline > 0 {
+			ringed = true
+			continue
+		}
+		drawSeries(&p.series[si])
+	}
+	for si := range p.series {
+		if ringed && p.series[si].outline > 0 {
+			drawSeries(&p.series[si])
+		}
 	}
 	p.emitting = false
 	p.emitPointLabels(tr, areaX, areaY, areaW, areaH)
@@ -633,7 +648,11 @@ func (p *Plot) emitSeries(s *seriesFrame, tr transform, areaX, areaY, areaW, are
 		if ra <= 0 {
 			ra = 3.5
 		}
-		c.PaintMarkers(st.scratchX, st.scratchY, uint8(s.marker), ra, color.Hex(colHex), weight).Send()
+		m := c.PaintMarkers(st.scratchX, st.scratchY, uint8(s.marker), ra, color.Hex(colHex), weight)
+		if s.outline > 0 {
+			m = m.Outline(color.Hex(colAreaBg), s.outline)
+		}
+		m.Send()
 	case kindBars, kindBarsH:
 		minXs, minYs, maxXs, maxYs, cols := barRects(s, tr, colHex)
 		c.PaintRectsFilled(minXs, minYs, maxXs, maxYs, color.ColorsFromU32(cols)).Send()

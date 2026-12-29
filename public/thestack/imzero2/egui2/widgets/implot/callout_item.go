@@ -204,6 +204,8 @@ func (p *Plot) layoutPointLabels(tr transform, areaX, areaY, areaW, areaH float3
 			if ra <= 0 {
 				ra = 2.5
 			}
+			// Half the ring lies on the marker, in the background's color.
+			ra = max(ra-s.outline/2, 0)
 			for i := range n {
 				if !tr.validPoint(s.xs[i], s.ys[i]) {
 					continue
@@ -333,7 +335,7 @@ func (p *Plot) pointLabelSig() (sig uint64) {
 		sig = mix64(sig, uint64(p.st.legendCorner))
 	}
 	for s, n := range labelObstacles(p) {
-		sig = mix64(mix64(sig, uint64(s.kind)<<32|uint64(uint32(n))), uint64(math.Float32bits(s.radius)))
+		sig = mix64(mix64(sig, uint64(s.kind)<<32|uint64(uint32(n))), uint64(math.Float32bits(s.radius))<<32|uint64(math.Float32bits(s.outline)))
 		sig = mixFloats(mixFloats(sig, s.xs[:n]), s.ys[:n])
 		if s.kind == kindErrV || s.kind == kindErrH {
 			sig = mixFloats(mixFloats(sig, s.neg[:n]), s.pos[:n])

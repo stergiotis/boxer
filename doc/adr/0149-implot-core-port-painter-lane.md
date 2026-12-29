@@ -1619,3 +1619,24 @@ scenes of the package's tests, clumped plots place 1 to 17 % fewer labels,
 by the scene. Sparse ones place as many as before, and the benchmark notebook's
 charts as many or more. A point boxed in by marks closer together than a
 leader can pass is no longer labelled. Leaders still cross lines, as before.
+
+## Update 2026-12-28 — labels leave lines, keys look like marks, slots can be fixed
+
+A label that found no place off a drawn line was put over it for good, even
+where one neighbour stepping aside would have made room. The local move that
+helps a label left out now also serves the labels placed over a line, as a
+last step and with the picture at rest. A change stays only where it takes
+the label off the line and puts its neighbour on none, so it costs no label.
+In the crowds of `TestCalloutClearingLinesCostsNoLabel` 13 labels lie over a
+line, against 21 without the step.
+
+A legend key has the shape of the mark it stands for: a marker for a
+scatter, a stroke for a line, a swatch for filled marks. Every key was a
+swatch, so points and the line through them differed by color alone.
+
+`SetupSeriesSlot` gives a series a palette slot of the caller's choosing,
+and `SetNextOutline` rings the markers of a scatter, which is then drawn
+over the other series.
+
+*Caveat.* The step moves one neighbour at a time. A label boxed in by two or
+more stays on the line, on its backing.

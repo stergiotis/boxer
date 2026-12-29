@@ -40,10 +40,30 @@ type Item struct {
 	Label  string
 	Color  color.Color
 	Hidden bool
+	// Glyph is the shape of the row's key, so that a reader finds the marks
+	// it stands for by shape as well as by colour. The zero value is a
+	// filled swatch.
+	Glyph GlyphE
+	// Marker is the marker drawn under GlyphMarker, in PaintMarkers'
+	// numbering.
+	Marker uint8
 	// Cells are the row's values in a table legend, one per Style.Columns
 	// entry; a list legend ignores them.
 	Cells []Cell
 }
+
+// GlyphE is the shape of a legend row's key.
+type GlyphE uint8
+
+const (
+	// GlyphSwatch is a filled, rounded square: for filled marks — bars,
+	// areas, regions.
+	GlyphSwatch GlyphE = iota
+	// GlyphMarker is one marker, as a scatter draws its points.
+	GlyphMarker
+	// GlyphLine is a short stroke, as a line or a step line draws.
+	GlyphLine
+)
 
 func (inst Item) key() string {
 	if inst.Key != "" {
@@ -216,7 +236,7 @@ func Paint(items []Item, x, y float32, st Style) (w, h float32) {
 		if it.Hidden {
 			sw, txt = dimmed(it.Color), st.TextHidden
 		}
-		c.PaintRectFilled(rx+st.Padding, ry+(st.RowHeight-st.Swatch)/2, rx+st.Padding+st.Swatch, ry+(st.RowHeight+st.Swatch)/2, min(st.Rounding, st.Swatch/2), sw).Send()
+		paintGlyph(it, rx+st.Padding, ry+st.RowHeight/2, sw, st)
 		t := c.PaintText(rx+st.Padding*2+st.Swatch, ry+st.RowHeight/2, 0, 1, it.Label, st.FontSize, txt)
 		if st.Monospace {
 			t = t.Monospace()
@@ -224,6 +244,23 @@ func Paint(items []Item, x, y float32, st Style) (w, h float32) {
 		t.Send()
 	})
 	return
+}
+
+// glyphLineWeight is the stroke of a GlyphLine key: a little heavier than a
+// plot's own line, since so short a stroke shows less of its colour.
+const glyphLineWeight = float32(2.5)
+
+// paintGlyph draws the item's key in a box of st.Swatch a side, its left
+// edge at x and its middle at cy.
+func paintGlyph(it *Item, x, cy float32, col color.Color, st Style) {
+	switch it.Glyph {
+	case GlyphMarker:
+		c.PaintMarkers([]float32{x + st.Swatch/2}, []float32{cy}, it.Marker, st.Swatch*0.4, col, 1.5).Send()
+	case GlyphLine:
+		c.PaintLine(x, cy, x+st.Swatch, cy, col, glyphLineWeight).Send()
+	default:
+		c.PaintRectFilled(x, cy-st.Swatch/2, x+st.Swatch, cy+st.Swatch/2, min(st.Rounding, st.Swatch/2), col).Send()
+	}
 }
 
 // EmitSense stamps one sense region per item, keyed prefix+Key under ids,

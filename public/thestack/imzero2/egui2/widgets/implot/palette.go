@@ -56,6 +56,10 @@ func SetSeriesPalette(palette PaletteE) {
 	}
 }
 
+// SeriesPaletteLen is the number of colors the active data-series palette
+// holds before it repeats: the slots SetupSeriesSlot can tell apart.
+func SeriesPaletteLen() (n int) { return len(seriesPalette) }
+
 // seriesColor resolves a series' palette slot to its color, cycling once
 // the slots outrun the palette.
 func seriesColor(slot int) (hex uint32) {

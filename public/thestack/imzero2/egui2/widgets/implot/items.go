@@ -278,6 +278,7 @@ func (p *Plot) addSeries(s seriesFrame, fitXs bool, fitYs bool) {
 	}
 	p.setupLocked = true
 	s.slot = p.assignSlot(s.label)
+	s.outline = p.nextOutline
 	s.colHex, s.colOk, s.weight = p.takeNextStyle()
 	if !p.st.hidden[s.label] {
 		n := max(len(s.xs), len(s.ys))

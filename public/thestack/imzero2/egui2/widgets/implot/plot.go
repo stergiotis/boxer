@@ -3,6 +3,7 @@ package implot
 import (
 	"iter"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -241,17 +242,20 @@ type seriesFrame struct {
 	yref     float64
 	// refs, when set, is a per-bar base replacing yref: a stacked layer
 	// (BarGroups) starts each bar where the layer below ended.
-	refs   []float64
-	slot   int
-	colHex uint32
-	colOk  bool
-	weight float32
-	heat   *heatFrame
-	dens   *densityFrame
-	pie    *pieFrame
-	img    *imageFrame
-	boxes  *boxFrame
-	txt    *textFrame
+	refs []float64
+	// outline is the width of the ring in the plot area's color around each
+	// marker of a scatter; 0 draws none.
+	outline float32
+	slot    int
+	colHex  uint32
+	colOk   bool
+	weight  float32
+	heat    *heatFrame
+	dens    *densityFrame
+	pie     *pieFrame
+	img     *imageFrame
+	boxes   *boxFrame
+	txt     *textFrame
 	// custom is the kindCustom draw closure (custom.go); unclipped lifts
 	// the plot-area clip around its call.
 	custom    func(DrawCtx)
@@ -282,6 +286,8 @@ type Plot struct {
 	dataXOk        bool
 	dataYOk        bool
 	slotByLabel    map[string]int
+	fixedSlots     []int // the slots SetupSeriesSlot gave out
+	nextOutline    float32
 	nextSlot       int
 	digitalOffset  float32
 	nextColHex     uint32
@@ -1186,12 +1192,54 @@ func (p *Plot) SetNextWeight(weight float32) *Plot {
 	return p
 }
 
+// SetNextOutline draws a ring of the given width, in the plot area's color,
+// around each marker of the next declared Scatter, so that markers that
+// overlap each other or a line stay apart to the eye. An outlined scatter is
+// drawn after the frame's other series. The ring is drawn around
+// MarkerCircle; other markers have none.
+func (p *Plot) SetNextOutline(width float32) *Plot {
+	p.nextOutline = width
+	return p
+}
+
+// SetupSeriesSlot gives the series under label a palette slot of the
+// caller's choosing, counted from 0, in place of the next free one in
+// declaration order: a series that means the same in several plots then has
+// the same color in each, whatever is drawn beside it. Labels may share a
+// slot. The series without one take the slots no label was given, for as
+// long as there are any. A Setup call: it goes before the first item. An
+// empty label or a negative slot is ignored.
+func (p *Plot) SetupSeriesSlot(label string, slot int) *Plot {
+	if label == "" || slot < 0 || p.warnIfLocked("SetupSeriesSlot") {
+		return p
+	}
+	if p.slotByLabel == nil {
+		p.slotByLabel = make(map[string]int, 8)
+	}
+	p.slotByLabel[label] = slot
+	p.fixedSlots = append(p.fixedSlots, slot)
+	p.nextSlot = p.freeSlot(p.nextSlot)
+	return p
+}
+
+// freeSlot is the first slot from s on whose color no SetupSeriesSlot label
+// has; s itself where every color of the palette is given out.
+func (p *Plot) freeSlot(s int) int {
+	n := len(seriesPalette)
+	for k := range n {
+		if !slices.ContainsFunc(p.fixedSlots, func(f int) bool { return f%n == (s+k)%n }) {
+			return s + k
+		}
+	}
+	return s
+}
+
 // takeNextStyle consumes the pending SetNext* overrides. Declarators that
 // cannot use them (heatmap, pie, image) still consume, so a pending
 // override never leaks onto a later item.
 func (p *Plot) takeNextStyle() (colHex uint32, colOk bool, weight float32) {
 	colHex, colOk, weight = p.nextColHex, p.nextColOk, p.nextWeight
-	p.nextColHex, p.nextColOk, p.nextWeight = 0, false, 0
+	p.nextColHex, p.nextColOk, p.nextWeight, p.nextOutline = 0, false, 0, 0
 	return
 }
 
@@ -1206,7 +1254,7 @@ func (p *Plot) assignSlot(label string) int {
 		}
 	}
 	s := p.nextSlot
-	p.nextSlot++
+	p.nextSlot = p.freeSlot(s + 1)
 	if label != "" {
 		if p.slotByLabel == nil {
 			p.slotByLabel = make(map[string]int, 8)
@@ -1230,6 +1278,28 @@ func legendIndices(series []seriesFrame) []int {
 		idxs = append(idxs, si)
 	}
 	return idxs
+}
+
+// legendGlyph is the shape of the legend key for label: that of the first
+// item declared under it, error bars aside, which decorate the item that
+// draws the points.
+func legendGlyph(series []seriesFrame, label string) (glyph legend.GlyphE, marker MarkerE) {
+	for i := range series {
+		if series[i].label != label {
+			continue
+		}
+		switch series[i].kind {
+		case kindErrV, kindErrH:
+			glyph = legend.GlyphLine
+		case kindLine, kindStairs, kindInfV, kindInfH:
+			return legend.GlyphLine, 0
+		case kindScatter:
+			return legend.GlyphMarker, series[i].marker
+		default:
+			return legend.GlyphSwatch, 0
+		}
+	}
+	return
 }
 
 func isNaN32(v float32) bool { return v != v }

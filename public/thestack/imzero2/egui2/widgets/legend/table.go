@@ -145,7 +145,7 @@ func paintTable(items []Item, x, y float32, st Style) (w, h float32) {
 		if it.Hidden {
 			sw, txt = dimmed(it.Color), st.TextHidden
 		}
-		c.PaintRectFilled(x+st.Padding, ry+(st.RowHeight-st.Swatch)/2, x+st.Padding+st.Swatch, ry+(st.RowHeight+st.Swatch)/2, min(st.Rounding, st.Swatch/2), sw).Send()
+		paintGlyph(it, x+st.Padding, ry+st.RowHeight/2, sw, st)
 		text(x+st.Padding*2+st.Swatch, ry+st.RowHeight/2, anchorLeft, shorten(it.Label, g.labelW, st), txt)
 		for k := range min(len(it.Cells), len(g.colX)) {
 			text(x+g.colX[k], ry+st.RowHeight/2, anchorRight, it.Cells[k].Text, txt)
