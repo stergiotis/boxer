@@ -27,6 +27,19 @@ func TestParseThemeAcceptsFreshOnly(t *testing.T) {
 	}
 }
 
+// TestThemeProblemNamesAWordThatIsNoTheme: what a window takes for the
+// default, a command can refuse.
+func TestThemeProblemNamesAWordThatIsNoTheme(t *testing.T) {
+	for _, ok := range []string{"", " ", "dark", "Fresh "} {
+		if p := themeProblem(ok); p != "" {
+			t.Errorf("themeProblem(%q) = %q, want none", ok, p)
+		}
+	}
+	if themeProblem("light") == "" {
+		t.Error("themeProblem(\"light\") says nothing")
+	}
+}
+
 // TestFreshPaletteIsLight is the property the theme exists for: after the
 // apply-function runs, the spine reads as paper under ink. Restores the
 // values it found afterwards so the other tests keep the palette they expect.

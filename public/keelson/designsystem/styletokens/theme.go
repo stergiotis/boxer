@@ -3,6 +3,7 @@
 package styletokens
 
 import (
+	"fmt"
 	"strings"
 )
 
@@ -33,6 +34,20 @@ func (inst ThemeE) String() (s string) {
 // light theme; anything else, including unset, is the IDS dark palette.
 func ThemeFromEnv() (th ThemeE) {
 	return parseTheme(ThemeEnv.Get())
+}
+
+// ThemeEnvProblem says what is wrong with IMZERO2_THEME, or "" where it is
+// unset or names a theme. A window falls back to the dark palette on a word
+// it does not know; a command that writes a file in the theme can refuse it
+// instead.
+func ThemeEnvProblem() (problem string) { return themeProblem(ThemeEnv.Get()) }
+
+func themeProblem(v string) (problem string) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", ThemeDark.String(), ThemeFresh.String():
+		return ""
+	}
+	return fmt.Sprintf("IMZERO2_THEME is %q, which is no theme: it is %s, or %s for the light one", v, ThemeDark, ThemeFresh)
 }
 
 func parseTheme(v string) (th ThemeE) {

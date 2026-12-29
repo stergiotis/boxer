@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	cli "github.com/urfave/cli/v3"
 
+	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
 	"github.com/stergiotis/boxer/public/keelson/runtime/capture"
 	"github.com/stergiotis/boxer/public/observability/eh"
@@ -41,7 +42,7 @@ func NewCommand() *cli.Command {
 			"picture, a table as an HTML table, and its images, recordings and fonts embedded.\n" +
 			"It is the notebook as stored: nothing is computed. The pictures are drawn by the\n" +
 			"GPU-less headless client (rust/imzero2/build_rust_headless_mesh.sh), in the theme of this\n" +
-			"process (IMZERO2_THEME), with the renderers this binary links.\n\n" +
+			"process (IMZERO2_THEME: dark, or fresh for a light page), with the renderers this binary links.\n\n" +
 			"   imzero2 notebookhtml --out report.html report.md",
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "out", Usage: "the file to write; default is the notebook's name with .html"},
@@ -85,6 +86,9 @@ func run(ctx context.Context, cmd *cli.Command) (err error) {
 	width := float32(cmd.Float("width"))
 	if !(width >= 200 && width <= 4000) {
 		return eh.Errorf("the page's width is 200 to 4000 points")
+	}
+	if problem := styletokens.ThemeEnvProblem(); problem != "" {
+		return eb.Build().Str("problem", problem).Errorf("the page's theme is not one")
 	}
 
 	cfg := &application.Config{
