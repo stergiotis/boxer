@@ -21,9 +21,16 @@ until you switch **Control** on, and then you can operate the host through it.
 2. Press **Connect**, or Enter in the port's field.
 
 **Disconnect** ends it. The last picture stays, dimmed, with the time it is
-from. **Actual size** shows the screen at the size the host lays it out in and
-lets you scroll; otherwise a screen larger than the window is made smaller to
-fit.
+from. A new window is set to the host you connected to last, and waits for you to
+connect.
+
+**Size** says how the host's screen and this window come to match:
+
+| Setting | Meaning |
+| --- | --- |
+| Scaled to fit | A screen larger than the window is made smaller. It is never made larger. |
+| Actual size | The size the host lays it out in, with scroll bars. |
+| Resize the host | While you have control, the host lays its screen out for this window and follows it, for everyone who watches. Choosing another setting while in control gives the host its earlier size back. When control ends otherwise, the host keeps the size it has. |
 
 Pausing the window ends the connection, and resuming opens it again, without
 control.
@@ -36,7 +43,7 @@ the host, this takes it over; that viewer keeps watching. The state's line says
 
 Then click on the picture. That click already goes to the host, and so do your
 keys, the wheel and what you paste, until you click somewhere else. The size of
-the host's screen does not change.
+the host's screen changes only with **Size** set to *Resize the host*.
 
 These keys stay with this window and cannot be sent: F1, F2, F8, Ctrl+Enter, and
 the Alt shortcuts of the desktop. Text composed with an input method, as for

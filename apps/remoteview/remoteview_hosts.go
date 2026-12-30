@@ -3,9 +3,13 @@ package remoteview
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
@@ -13,6 +17,8 @@ import (
 	"github.com/stergiotis/boxer/public/net/loopback"
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierclient"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
 )
@@ -59,6 +65,74 @@ func (inst target) parsePort() (port uint16, err error) {
 		return 0, eh.Errorf("the port is not a number from 1 to 65535")
 	}
 	return uint16(n), nil
+}
+
+// hostKey is the persisted key of the host the window connected to last.
+const hostKey = "host"
+
+// String is the target as it is stored, in the form of the seed variable.
+func (inst target) String() (s string) {
+	if inst.local() {
+		return net.JoinHostPort("127.0.0.1", strings.TrimSpace(inst.port))
+	}
+	return inst.endpoint
+}
+
+// recallHost sets the window to the host it connected to last, without
+// connecting. One that is no longer configured leaves it at this machine.
+func (inst *App) recallHost() {
+	if inst.storage == nil {
+		return
+	}
+	raw, found, err := inst.storage.Get(inst.ioCtx, hostKey)
+	if err == nil && found {
+		var t target
+		if t, err = parseSeed(string(raw), inst.hosts); err == nil {
+			inst.target = t
+		}
+	}
+	if err != nil {
+		inst.log.Info().Err(err).Msg("remoteview: the last host is not offered again")
+	}
+}
+
+func (inst *App) rememberHost() {
+	if inst.storage == nil {
+		return
+	}
+	if err := inst.storage.Set(inst.ioCtx, hostKey, []byte(inst.target.String())); err != nil {
+		inst.log.Warn().Err(err).Msg("remoteview: the host was not stored")
+	}
+}
+
+// reason says in a sentence, without its full stop, why there is no
+// connection.
+func reason(err error) (s string) {
+	var refused *streamegress.RefusedError
+	var ssh *streamegress.SSHError
+	var timeout net.Error
+	switch {
+	case errors.As(err, &ssh):
+		s = ssh.Error()
+	case errors.As(err, &refused):
+		s = refused.Error()
+	case errors.Is(err, syscall.ECONNREFUSED):
+		s = "nothing listens at this port"
+	case errors.Is(err, carrierclient.ErrSilent):
+		s = "the host has gone silent"
+	case errors.Is(err, carrierwatch.ErrBehind):
+		s = "the host does not take the input fast enough"
+	case errors.Is(err, carrierwatch.ErrGap):
+		s = "part of the video did not arrive"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		s = "the host did not answer in time"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		s = "the host ended the connection"
+	default:
+		s = "there is no connection to the host"
+	}
+	first, size := utf8.DecodeRuneInString(s)
+	return strings.TrimSuffix(string(unicode.ToUpper(first))+s[size:], ".")
 }
 
 // parseSeed reads the seed variable: the name of an endpoint, or the address

@@ -117,7 +117,8 @@ request that an agent caused.
 
 The address field becomes a choice of the configured hosts and *This machine*,
 which takes a port. The state's line names the host. `BOXER_REMOTEVIEW_ADDRESS`
-stays, and also takes an endpoint's name. Reconnecting opens a new connection
+stays, and also takes an endpoint's name. The host connected to last is kept for
+the next window, which does not connect by itself. Reconnecting opens a new connection
 through the service and so leaves a new record.
 
 A refusal, an unknown or changed host key, a failed login and a forward the

@@ -111,6 +111,7 @@ func TestWatchingSendsNothing(t *testing.T) {
 	assert.False(t, w.Status().InControl)
 	assert.False(t, w.Send(typed("a")))
 	assert.False(t, w.Paste("b"))
+	assert.False(t, w.Resize(10, 20, 1))
 	p.clipboard("not asked for")
 	p.roster(carrierclient.Role_ROLE_ACTIVE, 2) // read after the copy
 	eventually(t, "the second viewer", func() bool { return w.Status().Viewers == 2 })
@@ -120,6 +121,9 @@ func TestWatchingSendsNothing(t *testing.T) {
 	require.True(t, w.Status().InControl, "the host has said so already")
 	require.True(t, w.Send(typed("c")))
 	assert.Equal(t, "c", next(t, got).input.GetText().GetText())
+	require.True(t, w.Resize(640, 480, 1.5))
+	size := next(t, got).control.GetViewportResize()
+	assert.Equal(t, []float32{640, 480, 1.5}, []float32{size.GetLogicalWidth(), size.GetLogicalHeight(), size.GetPixelScale()})
 	p.clipboard("asked for")
 	assert.Equal(t, "asked for", <-copied)
 }

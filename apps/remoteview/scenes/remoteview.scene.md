@@ -17,8 +17,8 @@ scene:
 
 The window opens on a second headless host the runner starts, which shows the
 hello app. It reaches *watching* and says the size and codec of what it shows,
-operates the host after **Control** is switched on, keeps the last picture after
-**Disconnect**, and connects again. Then a configured host is chosen, at which
+operates the host after **Control** is switched on, has it resize its screen,
+keeps the last picture after **Disconnect**, and connects again. Then a configured host is chosen, at which
 nothing answers. The scene ends on the window's own help.
 
 ```jsonl trace
@@ -34,6 +34,14 @@ nothing answers. The scene ends on the window's own help.
 {"do":"key","text":"Tab"}
 {"do":"key","text":"Tab","settleMs":500}
 {"do":"capture","text":"remoteview-control"}
+
+{"do":"note","text":"--- the host lays its screen out for this window ---"}
+{"do":"click","value":"Scaled to fit","role":"combo_box"}
+{"do":"wait","name":"Resize the host","role":"button","settleMs":300}
+{"do":"capture","text":"remoteview-sizes"}
+{"do":"click","name":"Resize the host","role":"button","settleMs":1500}
+{"do":"wait","valueContains":"in control","role":"label"}
+{"do":"capture","text":"remoteview-resized"}
 
 {"do":"note","text":"--- the last picture stays after Disconnect ---"}
 {"do":"click","name":"Disconnect","role":"button"}
@@ -54,7 +62,7 @@ nothing answers. The scene ends on the window's own help.
 {"do":"click","name":"bench","role":"button"}
 {"do":"wait","value":"bench","role":"combo_box"}
 {"do":"click","name":"Connect","role":"button"}
-{"do":"wait","value":"connection lost","role":"label","settleMs":300}
+{"do":"wait","valueContains":"Nothing listens at this port","role":"label","settleMs":300}
 {"do":"capture","text":"remoteview-lost"}
 
 {"do":"note","text":"--- F1 opens the window's help ---"}

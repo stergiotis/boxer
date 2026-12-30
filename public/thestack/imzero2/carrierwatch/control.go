@@ -183,6 +183,18 @@ func (inst *Watcher) Paste(text string) (sent bool) {
 	}})
 }
 
+// Resize asks the host to lay its screen out in width by height points at scale
+// pixels per point, for every viewer. Without control it does nothing and
+// returns false. The host bounds what it is asked for, and answers a change
+// with a new stream, whose size the status then has.
+func (inst *Watcher) Resize(width, height, scale float32) (sent bool) {
+	return inst.queue(outgoing{control: &carrierclient.SessionControl{
+		Control: &carrierclient.SessionControl_ViewportResize{ViewportResize: &carrierclient.ViewportResize{
+			LogicalWidth: width, LogicalHeight: height, PixelScale: scale,
+		}},
+	}})
+}
+
 func (inst *Watcher) queue(msgs ...outgoing) (sent bool) {
 	inst.mu.Lock()
 	defer inst.mu.Unlock()

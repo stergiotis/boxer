@@ -3,6 +3,7 @@ package remoteview
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -34,8 +35,6 @@ const (
 	// tintStale lets the window show through a picture that is not live, which
 	// dims it in the dark theme and the light one alike.
 	tintStale = c.TintNoneRgba&^0xff | 0x70
-
-	tipActualSize = "Show the screen at the size the host lays it out in, and scroll. Off, a screen larger than the window is made smaller to fit; it is never made larger."
 )
 
 // session is one watcher and the scope it runs in, a child of the window's;
@@ -58,7 +57,8 @@ type App struct {
 	// hosts are the endpoints a person can choose, this machine first.
 	hosts   []streamegress.EndpointRecord
 	target  target
-	actual  bool
+	size    sizeE
+	fit     fitter
 	session *session
 	// resume says that a pause ended the session, so the end of the pause
 	// opens it again.
@@ -119,6 +119,7 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 			inst.clipboard.Store(uint32(decodeClipboard(raw)))
 		}
 	}
+	inst.recallHost()
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
@@ -193,6 +194,7 @@ func (inst *App) connect() {
 	if started { // else the window is leaving
 		next.scope.Go(func(work context.Context) { inst.writeCopies(work, queue) })
 		inst.session = next
+		inst.rememberHost()
 	}
 }
 
@@ -219,6 +221,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 	inst.renderControls()
 	inst.renderStatus()
 	inst.renderScreen()
+	inst.fitHost(time.Now())
 	return nil
 }
 
@@ -241,6 +244,11 @@ func (inst *App) observe() {
 		inst.note.set("Another viewer took control")
 	}
 	cur, obs := inst.machine.Current(), observePhase(inst.session != nil, inst.status)
+	if obs == phaseLost && inst.status.Err != nil {
+		// Restated while it lasts: the next attempt may fail for another reason.
+		inst.problems.Set(sourceSession, problems.Problem{Code: "connection_lost", Severity: problems.SeverityWarning, Cause: inst.status.Err,
+			Message: reason(inst.status.Err) + ". It is tried again until you disconnect."})
+	}
 	if cur == obs {
 		return
 	}
@@ -252,15 +260,12 @@ func (inst *App) observe() {
 		ev.Stringer("from", cur).Stringer("to", obs).Msg("remoteview: the phase moved along an undeclared edge")
 	}
 	switch obs {
-	case phaseLost:
-		inst.problems.Set(sourceSession, problems.Problem{Code: "connection_lost", Severity: problems.SeverityWarning, Cause: inst.status.Err,
-			Message: "There is no connection to the host. It is tried again until you disconnect."})
 	case phaseFailed:
 		inst.problems.Set(sourceSession, problems.Problem{Code: "cannot_decode", Cause: inst.status.Err,
 			Message: "The ffmpeg on this machine cannot decode the host's video. Point IMZERO2_FFMPEG_BIN at one that can, then restart this application."})
 	case phaseRefused:
 		inst.problems.Set(sourceSession, problems.Problem{Code: "connection_refused", Cause: inst.status.Err,
-			Message: "The connection was refused, and is not tried again by itself."})
+			Message: reason(inst.status.Err) + ". It is not tried again by itself."})
 	case phaseWatching, phaseNoVideo:
 		inst.problems.Clear(sourceSession)
 	}
@@ -282,9 +287,7 @@ func (inst *App) renderControls() {
 		case !live && (clicked || entered):
 			inst.connect()
 		}
-		for range c.HoverText(tipActualSize).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr("actual"), inst.actual, "Actual size").SendRespVal(&inst.actual)
-		}
+		inst.renderSize()
 		inst.renderControl()
 	}
 }
@@ -347,11 +350,11 @@ func (inst *App) emptyText() (headline string, body string) {
 	case phaseNoVideo:
 		return "This host sends no video", "It sends drawing commands instead, which this window cannot show. Choose a video codec in the host's video output window, or open its page in a browser."
 	case phaseLost:
-		return "No connection", "Nothing usable answers there. It is tried again until you disconnect."
+		return "No connection", "The row above says why."
 	case phaseRefused:
-		return "The connection was refused", "The problem in the row above says why. Press Connect to try again."
+		return "The connection was refused", "The row above says why. Press Connect to try again."
 	case phaseFailed:
-		return "The host's video cannot be decoded", "The problem in the row above says what is missing."
+		return "The host's video cannot be decoded", "The row above says what is missing."
 	}
 	return "Watch a headless host", "Choose a host and press Connect. The window shows its screen, and sends it input once you switch Control on."
 }
@@ -371,6 +374,10 @@ func screenSize(w, h int, perPoint float32, paneW, paneH float32, actual bool) (
 	return max(1, dw*scale), max(1, dh*scale)
 }
 
+func roundsTo(points uint32, scale float32, px int) (yes bool) {
+	return int(math.Round(float64(points)*float64(scale))) == px
+}
+
 func (inst *App) renderScreen() {
 	if w, h, ok := c.CapturePaneSize(inst.ids.ProbeSeq("pane")); ok {
 		inst.paneW, inst.paneH = w, h
@@ -385,27 +392,32 @@ func (inst *App) renderScreen() {
 		}
 		return
 	}
-	if inst.actual {
+	if inst.size == sizeActual {
 		for range c.ScrollArea().Hscroll(true).Vscroll(true).AutoShrink(false, false).KeepIter() {
 			inst.renderPicture(ph)
 		}
 		return
 	}
-	inst.renderPicture(ph)
+	// The picture is sized from the pane of the frame before. A window does
+	// not get narrower than what is in it, so without the scroll area a
+	// picture as wide as the pane would hold it at its width.
+	for range c.ScrollArea().Hscroll(true).AutoShrink(false, true).KeepIter() {
+		inst.renderPicture(ph)
+	}
 }
 
 func (inst *App) renderPicture(ph phaseE) {
 	pic := inst.picture
-	dw, dh := screenSize(pic.W, pic.H, inst.perPoint, inst.paneW, inst.paneH, inst.actual)
+	dw, dh := screenSize(pic.W, pic.H, inst.perPoint, inst.paneW, inst.paneH, inst.size == sizeActual)
 	filter, tint := c.FilterLinearE, c.TintNoneRgba
-	if inst.actual {
-		filter = c.FilterNearestE
-	}
 	if ph != phaseWatching {
 		tint = tintStale // what the screen was, not what it is
 	}
 	// What is drawn is whole points.
 	w, h := uint32(dw), uint32(dh)
+	if s := inst.localScale(); inst.size == sizeActual || (roundsTo(w, s, pic.W) && roundsTo(h, s, pic.H)) {
+		filter = c.FilterNearestE // pixel for pixel
+	}
 	perPoint := inst.perPoint
 	if perPoint <= 0 {
 		perPoint = 1

@@ -51,6 +51,10 @@ itself served on. The carrier has no role for a client that only watches: the
 first to connect is the active one, and a person who comes later takes the
 session over in the browser.
 
+Input came with [ADR-0446](./0446-operating-a-headless-host-from-a-window.md),
+and other machines, over SSH, with
+[ADR-0447](./0447-connections-to-named-endpoints-as-a-capability.md).
+
 ## Surfaces
 
 | Surface | Change | Moves with it |
@@ -90,8 +94,8 @@ The wire is unchanged.
 - Other machines:
   [ADR-0447](./0447-connections-to-named-endpoints-as-a-capability.md), which
   also moves the connection out of the window.
-- An operations catalog, a launch configuration and a remembered address, until
-  something besides a person opens the window on a host.
+- An operations catalog and a launch configuration, until something besides a
+  person opens the window on a host.
 
 ## Verification
 

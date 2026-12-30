@@ -3,6 +3,7 @@
 package remoteview
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -151,4 +152,109 @@ func TestOperatesAHostOverSSH(t *testing.T) {
 	srv.RefuseLogin()
 	srv.DropConnections()
 	node(t, here, "the refusal", func(n *carrierclient.TreeNode) bool { return n.Value == "refused" })
+}
+
+// choose picks an entry of one of the window's choices with the pointer; an
+// accessibility click on an entry leaves the list open.
+func choose(t *testing.T, cl *carrierclient.Client, current string, entry string) {
+	t.Helper()
+	click := func(role string, what string, match func(n *carrierclient.TreeNode) bool) {
+		// A list that opens is laid out over a few frames.
+		var x, y float32
+		for range 100 {
+			n := node(t, cl, what, func(n *carrierclient.TreeNode) bool { return n.Role == role && match(n) })
+			lastX, lastY := x, y
+			if x, y = n.X+n.W/2, n.Y+n.H/2; x == lastX && y == lastY {
+				break
+			}
+			require.NoError(t, cl.Idle(100*time.Millisecond))
+		}
+		require.NoError(t, cl.ClickAt(x, y))
+	}
+	click("combo_box", "the choice at "+current, valued(current))
+	click("button", entry, named(entry))
+}
+
+// The host lays its screen out for the window that operates it, pixel for
+// pixel, stays at that size, follows the window, and gets its own size back.
+func TestResizesTheHost(t *testing.T) {
+	t.Parallel()
+	for _, scale := range []float32{1, 1.25} {
+		t.Run(fmt.Sprintf("at %v pixels per point", scale), func(t *testing.T) {
+			t.Parallel()
+			resizesTheHost(t, scale)
+		})
+	}
+}
+
+func resizesTheHost(t *testing.T, scale float32) {
+	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "800x500", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"}})
+	_ = remote.Client.Close()
+	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1300x900", Env: map[string]string{
+		"BOXER_REMOTEVIEW_ADDRESS": carrier(remote), "IMZERO2_HEADLESS_PIXELS_PER_POINT": fmt.Sprint(scale)}}).Client
+	node(t, here, "the picture", valued("800×500 · VP9"))
+	choose(t, here, "Scaled to fit", "Resize the host")
+	require.NoError(t, here.Idle(2*settleTime))
+	node(t, here, "the size before control", valued("800×500 · VP9"))
+	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
+
+	// fitted waits for a size other than the last one that then stays.
+	fitted := func(last string) (line string, screen *carrierclient.TreeNode) {
+		t.Helper()
+		match := func(n *carrierclient.TreeNode) bool {
+			return strings.HasSuffix(n.Value, "· VP9 · in control") && n.Value != last
+		}
+		line = node(t, here, "another size than "+last, match).Value
+		for range 20 {
+			require.NoError(t, here.Idle(3*settleTime))
+			again := node(t, here, "the size at rest", match).Value
+			if again == line {
+				screen = node(t, here, "the remote screen", named("Remote screen"))
+				require.Equal(t, line, fmt.Sprintf("%.0f×%.0f · VP9 · in control", screen.W*scale, screen.H*scale))
+				return line, screen
+			}
+			line = again
+		}
+		require.FailNow(t, "the pane and the host chase each other")
+		return "", nil
+	}
+	large, before := fitted("800×500 · VP9 · in control")
+
+	shrink(t, here, 120, 100)
+	_, after := fitted(large)
+	require.InDelta(t, before.W-120, after.W, 25)
+	require.InDelta(t, before.H-100, after.H, 25)
+
+	choose(t, here, "Resize the host", "Scaled to fit")
+	node(t, here, "the earlier size", valued("800×500 · VP9 · in control"))
+}
+
+// shrink drags the window's corner dx points in and dy up.
+func shrink(t *testing.T, cl *carrierclient.Client, dx, dy float32) {
+	t.Helper()
+	win := node(t, cl, "the window", func(n *carrierclient.TreeNode) bool {
+		return n.Role == "window" && strings.Contains(n.Name, "Remote viewer")
+	})
+	x, y := win.X+win.W-3, win.Y+win.H-3
+	// The corner takes a press only once it has seen the pointer.
+	require.NoError(t, cl.MoveMouse(x, y))
+	require.NoError(t, cl.Idle(200*time.Millisecond))
+	require.NoError(t, cl.Drag(x, y, x-dx, y-dy, 10, 500*time.Millisecond))
+	require.NoError(t, cl.Idle(500*time.Millisecond))
+}
+
+// A picture as wide as the pane does not hold the window at its width.
+func TestScalesWithTheWindow(t *testing.T) {
+	t.Parallel()
+	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "2000x800", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"}})
+	_ = remote.Client.Close()
+	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1300x900",
+		Env: map[string]string{"BOXER_REMOTEVIEW_ADDRESS": carrier(remote)}}).Client
+	node(t, here, "the picture", valued("2000×800 · VP9"))
+	require.NoError(t, here.Idle(500*time.Millisecond))
+	before := node(t, here, "the remote screen", named("Remote screen"))
+	shrink(t, here, 120, 0)
+	after := node(t, here, "the remote screen", named("Remote screen"))
+	require.InDelta(t, before.W-120, after.W, 25)
+	require.InDelta(t, after.W*800/2000, after.H, 2, "the proportions stay")
 }

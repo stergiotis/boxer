@@ -44,8 +44,8 @@ var manifest = app.Manifest{
 	Keywords: []string{"remote", "headless", "screen", "video", "carrier", "watch", "control", "ssh"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturityIncubating,
-	// Which way copied text may travel.
-	PersistedKeys: []string{clipboardKey},
+	// Which way copied text may travel, and the host connected to last.
+	PersistedKeys: []string{clipboardKey, hostKey},
 	Caps: append(streamegress.ProtocolCaps(Protocol, "Connect to the headless host the person chose, to show its screen and send it input (ADR-0447)"),
 		clipboardbroker.WriteCap("Put the text copied on the remote host on the clipboard here, while the person has control and the window's Clipboard setting allows it (ADR-0446 §SD6)"),
 	),

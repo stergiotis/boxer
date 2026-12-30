@@ -116,10 +116,18 @@ the next window. A stored value that a build does not know reads as *Off*.
 Copy and cut are sent as Ctrl+C and Ctrl+X; the host makes a copy or a cut of
 them again.
 
-### SD7 — The remote screen keeps its size
+### SD7 — The remote screen keeps its size unless asked
 
-An active viewer may resize the host's screen. This one does not: the picture is
-scaled, as when watching. A **Fit remote to window** action is deferred.
+An active viewer may resize the host's screen, for everyone who watches it. This
+one scales the picture instead, as when watching, until the person chooses
+**Resize the host**. Then, while in control, it asks for a screen of its pane's
+size and its own pixels per point, so that the picture is drawn pixel for pixel.
+It asks once the pane has kept its size for 0.3 seconds, because each change
+starts a new stream, and once per size, because the host may give another one.
+
+Choosing otherwise while in control gives the host the size it had before. If
+control ends another way, the size stays: it is the next viewer's to set. The
+choice is not kept for the next window.
 
 ## Surfaces
 
@@ -130,7 +138,7 @@ scaled, as when watching. A **Fit remote to window** action is deferred.
 | `carrierclient` | two senders that may run beside a reader | |
 | `carrierwatch` | control, sending, role changes, the cursor, the host's copies | |
 | `wscarrier.rs` | the encoder starts again for a viewer that came after its only key frame | |
-| `apps/remoteview` | the Control switch, the area over the picture, the clipboard setting as a persisted key, the capability to write the clipboard | help, its scene |
+| `apps/remoteview` | the Control switch, the Size choice, the area over the picture, the clipboard setting as a persisted key, the capability to write the clipboard | help, its scene |
 
 The wire is unchanged.
 
@@ -157,8 +165,9 @@ The wire is unchanged.
   copied on the host arrives as plain text. *To the host* and *Off* prevent it.
 - Every application gets a widget that can take all keyboard input inside its
   own window. It can take none of another window's.
-- Loopback only remains (ADR-0445 SD4). What is typed crosses the connection
-  unencrypted, so opening this to other machines needs TLS and a login first.
+- What is typed crosses the connection as it is. For other machines the
+  encryption and the login are SSH's
+  ([ADR-0447](./0447-connections-to-named-endpoints-as-a-capability.md)).
 
 ## Verification
 
@@ -170,6 +179,9 @@ The wire is unchanged.
 - An integration test with two hosts: over the picture the viewer types, pastes,
   copies back and clicks **Greet**; a second connection takes the session, which
   ends the viewer's control, and reads the result from the host's widget tree.
+- An integration test of SD7 at 1 and 1.25 pixels per point: no resize without
+  control, a size that stays, one that follows a dragged window, and the way
+  back.
 - The delay from a button's edge to the changed picture, measured on 2026-12-30
   between two processes of one machine at 30 frames a second, 40 edges each,
   while the machine was busy with other work: a median of 53 ms for VP9, 56 ms
