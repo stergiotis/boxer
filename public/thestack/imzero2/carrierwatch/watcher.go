@@ -86,6 +86,16 @@ type Status struct {
 	// Active says that this viewer holds the session, which is what the first
 	// one to connect gets, whether or not it sends input.
 	Active bool
+	// Control says that this viewer wants to operate the host and InControl
+	// that it does: what is sent now reaches the host. Between the two the
+	// session is being asked for.
+	Control, InControl bool
+	// TakenAt is when another viewer last took the session while this one had
+	// control, which ended it; zero after control was asked for again.
+	TakenAt time.Time
+	// Cursor is the pointer shape the host asks for, a code of the carrier's
+	// CursorShape. The host says it only to its active viewer.
+	Cursor uint32
 	// Viewers is how many are connected to the host, this one included.
 	Viewers int
 	// Connects counts established connections, Units the access units and
@@ -110,6 +120,10 @@ type Config struct {
 	// OnChange is called after the status or the picture changed, from
 	// goroutines of the watcher. It must not block.
 	OnChange func()
+	// OnClipboard gets the text an application on the host copied while this
+	// viewer was in control. It is called from the goroutine that reads the
+	// connection and must not block.
+	OnClipboard func(text string)
 	// DialTimeout bounds connecting and Silence how long a connection may
 	// carry nothing at all; zero takes 5 s and 15 s.
 	DialTimeout time.Duration
@@ -127,6 +141,8 @@ type Watcher struct {
 
 	mu     sync.Mutex
 	status Status
+	// out is the queue of the current connection, nil between two.
+	out *outbox
 	// dec is the decoder of the current stream; last is the final picture of
 	// the one before it, shown until the new one has any.
 	dec  *videodecode.Decoder
@@ -216,7 +232,10 @@ func (inst *Watcher) Picture() (pic *videodecode.Picture, version uint64, ok boo
 // this machine is unable to decode, makes it return an error.
 func (inst *Watcher) Run(ctx context.Context) (err error) {
 	defer func() {
-		inst.update(func(st *Status) { st.State, st.Err = StateStopped, err })
+		inst.update(func(st *Status) {
+			st.State, st.Err = StateStopped, err
+			st.Control, st.InControl = false, false
+		})
 	}()
 	wait := firstRetry
 	for {
@@ -236,6 +255,7 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 		inst.update(func(st *Status) {
 			st.State, st.Err, st.RetryAt = StateLost, err, time.Now().Add(wait)
 			st.Active, st.Viewers = false, 0
+			st.Control, st.InControl, st.Cursor = false, false, 0
 		})
 		select {
 		case <-ctx.Done():
@@ -275,6 +295,8 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 		}
 	}()
 	defer inst.closeDecoder()
+	endSending := inst.startSending(client)
+	defer func() { err = endSending(err) }()
 	inst.update(func(st *Status) { st.Connects++ })
 	if err = inst.startStream(ctx, client.Hello()); err != nil {
 		return err
@@ -299,6 +321,12 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 				}
 			case *carrierclient.SessionControl_Roster:
 				inst.foldRoster(ctl.Roster)
+			case *carrierclient.SessionControl_CursorShape:
+				inst.update(func(st *Status) { st.Cursor = ctl.CursorShape.GetShape() })
+			case *carrierclient.SessionControl_Clipboard:
+				if inst.cfg.OnClipboard != nil && inst.Status().InControl {
+					inst.cfg.OnClipboard(ctl.Clipboard.GetText())
+				}
 			}
 		case msg.Video != nil:
 			v := msg.Video
@@ -329,10 +357,11 @@ func (inst *Watcher) foldRoster(r *carrierclient.Roster) {
 	if r == nil {
 		return
 	}
-	inst.update(func(st *Status) {
-		st.Active = r.GetYouRole() == carrierclient.Role_ROLE_ACTIVE
-		st.Viewers = int(r.GetCount())
-	})
+	inst.mu.Lock()
+	inst.setRole(r.GetYouRole() == carrierclient.Role_ROLE_ACTIVE)
+	inst.status.Viewers = int(r.GetCount())
+	inst.mu.Unlock()
+	inst.changed()
 }
 
 // startStream replaces the decoder by one for the stream a hello announces.

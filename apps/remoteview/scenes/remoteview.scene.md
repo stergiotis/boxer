@@ -15,7 +15,7 @@ scene:
 
 The window opens on a second headless host the runner starts, which shows the
 hello app. It reaches *watching* and says the size and codec of what it shows,
-keeps the last picture after **Disconnect**, connects again, and refuses an
+operates the host after **Control** is switched on, keeps the last picture after **Disconnect**, connects again, and refuses an
 address on another machine. The scene ends on the window's own help.
 
 ```jsonl trace
@@ -23,6 +23,14 @@ address on another machine. The scene ends on the window's own help.
 {"do":"wait","value":"watching","role":"label","settleMs":500}
 {"do":"wait","value":"800×500 · VP9","role":"label"}
 {"do":"capture","text":"remoteview-watching"}
+
+{"do":"note","text":"--- Control: a click on the picture takes the keyboard, F1 stays here ---"}
+{"do":"click","name":"Control"}
+{"do":"wait","valueContains":"in control","role":"label"}
+{"do":"click","name":"Remote screen"}
+{"do":"key","text":"Tab"}
+{"do":"key","text":"Tab","settleMs":500}
+{"do":"capture","text":"remoteview-control"}
 
 {"do":"note","text":"--- the last picture stays after Disconnect ---"}
 {"do":"click","name":"Disconnect","role":"button"}

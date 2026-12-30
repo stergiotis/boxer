@@ -216,6 +216,14 @@ func (inst *Client) SendInput(ev *InputEvent) (err error) {
 	return inst.send(prefixInput, ev)
 }
 
+// PostInput sends one input event without reading the connection and without
+// looking at the role, so it may be called while another goroutine is in
+// [Client.Next]. The host ignores input from a client that is not active.
+func (inst *Client) PostInput(ev *InputEvent) (err error) { return inst.send(prefixInput, ev) }
+
+// PostControl sends one session control under the rules of [Client.PostInput].
+func (inst *Client) PostControl(ctl *SessionControl) (err error) { return inst.sendControl(ctl) }
+
 func (inst *Client) send(prefix byte, msg proto.Message) (err error) {
 	body, err := proto.Marshal(msg)
 	if err != nil {

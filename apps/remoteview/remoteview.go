@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -30,6 +31,7 @@ import (
 const (
 	defaultAddress = "127.0.0.1:8089"
 	screenKey      = "screen"
+	screenName     = "Remote screen"
 	addressWidth   = 260
 
 	sourceAddress = "address"
@@ -66,6 +68,18 @@ type App struct {
 	// opens it again.
 	resume bool
 
+	// control is the switch as drawn; the session has the say.
+	control bool
+	// clipboard holds a clipboardE, read by the session's goroutines too.
+	clipboard atomic.Uint32
+	storage   app.StorageI
+	ioCtx     context.Context
+	bus       app.BusI
+	note      note
+	// perAreaX and perAreaY are the host's points per point of the picture as
+	// it was drawn last.
+	perAreaX, perAreaY float32
+
 	status carrierwatch.Status
 	// picture outlives its session, so a window that lost its host still
 	// shows what it saw last. version counts the pictures this window drew.
@@ -97,6 +111,17 @@ func (inst *App) Mount(ctx app.MountContextI) (err error) {
 	inst.ids = ctx.Ids()
 	inst.log = ctx.Log()
 	inst.problems = problems.Attach(ctx)
+	inst.bus, inst.ioCtx = ctx.Bus(), app.ContextOf(ctx)
+	if inst.storage = ctx.Storage(); inst.storage != nil {
+		raw, found, gErr := inst.storage.Get(inst.ioCtx, clipboardKey)
+		switch {
+		case gErr != nil:
+			inst.clipboard.Store(uint32(clipboardOff))
+			inst.log.Warn().Err(gErr).Msg("remoteview: the clipboard setting was not read and is off")
+		case found:
+			inst.clipboard.Store(uint32(decodeClipboard(raw)))
+		}
+	}
 	if inst.scope = ctx.Lifetime(); inst.scope == nil {
 		// A host without a lifetime scope (a bare test context).
 		inst.scope, inst.ownScope = lifetime.New(nil), true
@@ -165,9 +190,11 @@ func (inst *App) connect() {
 	inst.disconnect()
 	err := ownScreen(inst.address, imzero2env.HeadlessListen.Get())
 	var w *carrierwatch.Watcher
+	queue := make(copies, 1)
 	if err == nil {
 		w, err = carrierwatch.New(carrierwatch.Config{
 			Address: inst.address, Label: "remote viewer", OnChange: hostwake.Wake, Logger: inst.log,
+			OnClipboard: func(text string) { inst.fromHost(queue, text) },
 		})
 	}
 	inst.problems.Check(sourceAddress, err, problems.Problem{Code: "address_refused", Anchor: sourceAddress,
@@ -184,6 +211,7 @@ func (inst *App) connect() {
 		}
 	})
 	if started { // else the window is leaving
+		next.scope.Go(func(work context.Context) { inst.writeCopies(work, queue) })
 		inst.session = next
 	}
 }
@@ -200,6 +228,7 @@ func (inst *App) disconnect() {
 }
 
 func (inst *App) Frame(ctx app.FrameContextI) (err error) {
+	inst.forwardInput()
 	inst.observe()
 	inst.renderControls()
 	inst.renderStatus()
@@ -210,6 +239,7 @@ func (inst *App) Frame(ctx app.FrameContextI) (err error) {
 // observe takes what the watcher has this frame, so that the rest of the
 // frame draws one consistent state.
 func (inst *App) observe() {
+	taken := inst.status.TakenAt
 	inst.status = carrierwatch.Status{}
 	if inst.session != nil {
 		inst.status = inst.session.watcher.Status()
@@ -220,6 +250,9 @@ func (inst *App) observe() {
 			inst.picture = pic
 			inst.version++
 		}
+	}
+	if t := inst.status.TakenAt; !t.IsZero() && !t.Equal(taken) {
+		inst.note.set("Another viewer took control")
 	}
 	cur, obs := inst.machine.Current(), observePhase(inst.session != nil, inst.status)
 	if cur == obs {
@@ -272,6 +305,7 @@ func (inst *App) renderControls() {
 		for range c.HoverText(tipActualSize).KeepIter() {
 			c.Checkbox(inst.ids.PrepareStr("actual"), inst.actual, "Actual size").SendRespVal(&inst.actual)
 		}
+		inst.renderControl()
 	}
 }
 
@@ -284,8 +318,9 @@ func (inst *App) renderStatus() {
 			}
 		}
 		inst.phaseChip.Render()
+		text, at := inst.note.get()
 		r := problemview.RenderChip(problemview.Input{Ids: inst.ids, ScopeKey: "problems",
-			Problems: inst.problems.Snapshot(), State: &inst.chip})
+			Problems: inst.problems.Snapshot(), State: &inst.chip, Note: text, NoteAt: at})
 		if r.Dismiss != 0 {
 			inst.problems.Dismiss(r.Dismiss)
 		}
@@ -304,6 +339,12 @@ func (inst *App) summary() (s string) {
 		s = fmt.Sprintf("%d×%d · %s", inst.status.WidthPx, inst.status.HeightPx, inst.status.Codec)
 		if inst.status.Viewers > 1 {
 			s += fmt.Sprintf(" · %d viewers", inst.status.Viewers)
+		}
+		switch {
+		case inst.status.InControl:
+			s += " · in control"
+		case inst.status.Control:
+			s += " · asking for control"
 		}
 	case phaseLost, phaseIdle, phaseConnecting, phaseWaiting, phaseFailed, phaseNoVideo:
 		if inst.picture != nil {
@@ -327,7 +368,7 @@ func (inst *App) emptyText() (headline string, body string) {
 	case phaseFailed:
 		return "The host's video cannot be decoded", "The problem in the row above says what is missing."
 	}
-	return "Watch a headless host", "Enter the address of a host on this machine and press Connect. The window shows its screen and sends it no input."
+	return "Watch a headless host", "Enter the address of a host on this machine and press Connect. The window shows its screen, and sends it input once you switch Control on."
 }
 
 // screenSize is how large to draw a picture of w×h pixels, in points, in a
@@ -378,9 +419,28 @@ func (inst *App) renderPicture(ph phaseE) {
 	if ph != phaseWatching {
 		tint = tintStale // what the screen was, not what it is
 	}
-	pixels := inst.images.PixelsToSendFor(screenKey, inst.ids.PrepareStr(screenKey).Derive(), inst.version, pic.Pixels)
-	for range c.AccessibleRegion("Remote screen").KeepIter() {
-		c.Image(inst.ids.PrepareStr(screenKey), uint32(pic.W), uint32(pic.H), inst.version,
-			uint8(c.FitFixedE), uint32(dw), uint32(dh), uint8(filter), tint, pixels).Send()
+	// What is drawn is whole points.
+	w, h := uint32(dw), uint32(dh)
+	perPoint := inst.perPoint
+	if perPoint <= 0 {
+		perPoint = 1
+	}
+	inst.perAreaX, inst.perAreaY = float32(pic.W)/perPoint/float32(w), float32(pic.H)/perPoint/float32(h)
+	// One id with and without the input area around it, whose block would
+	// otherwise change it and with it the texture.
+	id := c.MakeAbsoluteIdHighEntropy(inst.ids.PrepareStr(screenKey).Derive())
+	draw := func() {
+		pixels := inst.images.PixelsToSendFor(screenKey, id.Derive(), inst.version, pic.Pixels)
+		c.Image(id, uint32(pic.W), uint32(pic.H), inst.version,
+			uint8(c.FitFixedE), w, h, uint8(filter), tint, pixels).Send()
+	}
+	if inst.operating() {
+		for range c.InputArea(inst.ids.PrepareStr(areaKey), screenName, inst.status.Cursor).KeepIter() {
+			draw()
+		}
+		return
+	}
+	for range c.AccessibleRegion(screenName).KeepIter() {
+		draw()
 	}
 }

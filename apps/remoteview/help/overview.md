@@ -10,8 +10,8 @@ title: Remote viewer
 # Remote viewer
 
 This window shows the screen of another application of this toolkit that runs
-headless: without a display, serving its screen over the network. It only
-watches. It sends the host no keys, no pointer and no window size.
+headless: without a display, serving its screen over the network. It watches
+until you switch **Control** on, and then you can operate the host through it.
 
 ## Watching a host
 
@@ -24,7 +24,37 @@ from. **Actual size** shows the screen at the size the host lays it out in and
 lets you scroll; otherwise a screen larger than the window is made smaller to
 fit.
 
-Pausing the window ends the connection, and resuming opens it again.
+Pausing the window ends the connection, and resuming opens it again, without
+control.
+
+## Operating a host
+
+Switch **Control** on while the state is *watching*. If another viewer operates
+the host, this takes it over; that viewer keeps watching. The state's line says
+*in control* once the host has agreed.
+
+Then click on the picture. That click already goes to the host, and so do your
+keys, the wheel and what you paste, until you click somewhere else. The size of
+the host's screen does not change.
+
+These keys stay with this window and cannot be sent: F1, F2, F8, Ctrl+Enter, and
+the Alt shortcuts of the desktop. Text composed with an input method, as for
+Chinese or Japanese, does not reach the host.
+
+Control ends when you switch it off, when the connection ends, when the window
+is paused, and when another viewer takes the host over. It does not come back by
+itself. Keys and buttons you still hold at that moment are released on the host.
+
+**Clipboard** says which way copied text may travel while you have control:
+
+| Setting | Meaning |
+| --- | --- |
+| Both ways | Both of the following. |
+| To the host | Pasting over the picture, with Ctrl+V, pastes your text there. |
+| From the host | What is copied on the host replaces what you copied here. |
+| Off | Neither. |
+
+The setting is kept for the next window.
 
 ## Which hosts can be watched
 
@@ -56,6 +86,7 @@ cannot decode what the host sends, the window says so and stops trying.
 
 - The first viewer a host has is its *active* one, also when it only watches.
   Somebody who then opens the host's page in a browser takes the session over
-  there before they can operate it.
+  there before they can operate it. This window then says *Another viewer took
+  control* if it had it.
 - Video is a lossy copy. Colours and small text differ slightly from the
   host's own screen.

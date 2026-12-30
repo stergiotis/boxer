@@ -74,6 +74,7 @@ func (inst *StateManager) ScriptReset() {
 	clear(inst.r24CanvasPointers)
 	clear(inst.r28TextRects)
 	clear(inst.r29Console)
+	clear(inst.r33InputAreas)
 	clear(inst.r23CanvasWheel)
 	clear(inst.r26KeyCaptures)
 	inst.r20Pointer = PointerValue{}

@@ -17,6 +17,7 @@ func Definitions() []ir.NodeI {
 		slices2.CopySliceInterfaceCastable[*ir.ProceduralNode, ir.NodeI](definitionsKeys(), nil),
 		definitionsKeysFetchers(),
 		definitionsConsole(),
+		definitionsInputArea(),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsEvaluated(), nil),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsTableRegistered(), nil),
 		slices2.CopySliceInterfaceCastable[*ir.BuilderFactoryNode, ir.NodeI](definitionsEtBlock(), nil),

@@ -238,6 +238,12 @@ type IndentFluid struct {
 	idGen WidgetIdCreatorI
 }
 
+type InputAreaFluid struct {
+	r     *typed.RetainedFffiBuilder
+	id    uint64
+	idGen WidgetIdCreatorI
+}
+
 type LabelFluid struct {
 	r *typed.RetainedFffiBuilder
 }

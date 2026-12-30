@@ -887,6 +887,9 @@ pub struct ImZeroFffi<'a, R: std::io::BufRead, W: std::io::Write> {
     // Console widgets (ADR-0359): the VT core and its screen per widget id,
     // kept across frames, evicted when long undrawn. Module: console.
     pub consoles: ConsoleCache,
+    // Input areas (ADR-0446): what each reported and holds pressed, and the
+    // rows FetchR33InputAreas drains. Module: input_area.
+    pub input_areas: crate::imzero2::input_area::InputAreas,
 
     // image — RGBA pixel widget; texture cache keyed by widget id, upload
     // gated by Go-supplied content_version. Module: image.
@@ -1121,6 +1124,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
             video_stream_info: Vec::new(),
             scrolling_texture: ScrollingTextureCache::new(),
             consoles: ConsoleCache::default(),
+            input_areas: Default::default(),
             image_cache: ImageCache::new(),
             paint_image_cache: ImageCache::new(),
             announcer: Default::default(),
@@ -1306,6 +1310,7 @@ impl<R: std::io::BufRead, W: std::io::Write> ImZeroFffi<'_, R, W> {
         // because it is re-entered from `replay_deferred_block`.
         self.scrolling_texture.tick();
         self.consoles.tick();
+        self.input_areas.tick();
         self.image_cache.tick();
         self.paint_image_cache.tick();
         self.evict_retained_maps();
@@ -5342,6 +5347,27 @@ self.apply_widget(w,u,f,Some(i));
                     self.io.flush()?;
                 }
             }
+            FuncProcId::FetchR33InputAreas => {
+                #[cfg(feature = "puffin")]
+                puffin::profile_scope!("match FuncProcId::FetchR33InputAreas");
+                if d == 0 {
+                    self.end_consume_message()?;
+                }
+                // apply
+                if !self.capture_replay {
+                    // generating location: egui2_definition_d_inputarea.go:54 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsInputArea(...)
+
+                    let rows = self.input_areas.take_rows();
+                    let len = rows.len();
+                    let data: Vec<u8> =
+                        rows.iter().flat_map(|r| r.payload.iter().copied()).collect();
+                    self.io.write_plain_u64h(len, rows.iter().map(|r| r.id))?;
+                    self.io.write_plain_u8h(len, rows.iter().map(|r| r.kind))?;
+                    self.io.write_plain_u32h(len, rows.iter().map(|r| r.payload.len() as u32))?;
+                    self.io.write_plain_u8_slice(&data)?;
+                    self.io.flush()?;
+                }
+            }
             FuncProcId::FetchR7 => {
                 #[cfg(feature = "puffin")]
                 puffin::profile_scope!("match FuncProcId::FetchR7");
@@ -6390,6 +6416,33 @@ egui::Grid::new(i);
                     u.as_mut().unwrap().indent(i, |ui| {
                         let _ = self.interpret_outer_logged(c, &mut Some(ui));
                     });
+                } else {
+                    self.interpret_outer(c, &mut None)?;
+                }
+            }
+            FuncProcId::InputArea => {
+                #[cfg(feature = "puffin")]
+                puffin::profile_scope!("match FuncProcId::InputArea");
+                // arguments
+                let i = self.read_id()?;
+                let mut name = self.io.read_plain_s()?;
+                let mut cursor = self.io.read_plain_u32()?;
+                // construct
+                if d == 0 {
+                    self.end_consume_message()?;
+                }
+                // apply
+                // generating location: egui2_definition_d_inputarea.go:37 github.com/stergiotis/boxer/public/thestack/imzero2/egui2/definition.definitionsInputArea(...)
+
+                if u.is_some() {
+                    let ui = u.as_mut().unwrap();
+                    let rect = ui
+                        .scope(|ui| {
+                            let _ = self.interpret_outer_logged(c, &mut Some(ui));
+                        })
+                        .response
+                        .rect;
+                    self.input_areas.show(ui, i.value(), &name, rect, cursor);
                 } else {
                     self.interpret_outer(c, &mut None)?;
                 }

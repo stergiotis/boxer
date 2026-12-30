@@ -86,7 +86,7 @@ The wire is unchanged.
 
 ## Deferred
 
-- Input, until a widget reports typed text and key releases to Go.
+- Input: [ADR-0446](./0446-operating-a-headless-host-from-a-window.md).
 - Other machines, until a runtime service opens the connection under a
   capability and with TLS. Until then an SSH tunnel brings a port here.
 - An operations catalog, a launch configuration and a remembered address, until
