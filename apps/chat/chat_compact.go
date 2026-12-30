@@ -405,7 +405,7 @@ func (inst *coordinator) askSummary(s *requestState, sreq llm.Request, plan proj
 		agentrun.Entry{Kind: agentrun.KindIntent, Key: key, Name: "summarise", Effect: agentrun.EffectNone, Compact: intent, Turn: turn, Label: rl}); err != nil {
 		return
 	}
-	res, cerr = s.cli.Complete(s.ctx, sreq)
+	res, cerr = inst.pacedCall(s.ctx, func() (llm.Response, error) { return s.cli.Complete(s.ctx, sreq) })
 	if cerr == nil {
 		name := inst.conversation
 		if sreq.SideCall != "" {

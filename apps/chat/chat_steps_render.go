@@ -124,6 +124,8 @@ func oneModelCall(steps []turnStep) bool {
 // line uses.
 func modelPhase(s *turnStep) string {
 	switch {
+	case s.held != "":
+		return holdPhase(s)
 	case s.circling:
 		return "repeating itself, may be going in circles"
 	case len(s.asking) > 0:
@@ -134,6 +136,21 @@ func modelPhase(s *turnStep) string {
 		return "reasoning"
 	}
 	return "waiting for the answer"
+}
+
+// holdPhase is what a step the host holds back waits for.
+func holdPhase(s *turnStep) string {
+	left := max(time.Until(s.resumeAt), 0)
+	return s.held + ", resuming in " + strconv.Itoa(int((left+time.Second-1)/time.Second)) + " s"
+}
+
+// heldNote is what a finished step's line says of the time the host's
+// metering rules held it back.
+func heldNote(s *turnStep) string {
+	if !s.done || s.heldFor < waitShown {
+		return ""
+	}
+	return " · held back by the host for " + duration(s.heldFor)
 }
 
 // foldRun is the least run of routine steps the trail folds.
@@ -321,7 +338,11 @@ func stepLine(s *turnStep) (line string) {
 		line = icons.PhScissors + " compaction · " + s.name
 		if !s.done {
 			line += " · " + duration(took)
+			if s.held != "" {
+				line += " · " + holdPhase(s)
+			}
 		}
+		line += heldNote(s)
 	case stepModel:
 		line = icons.PhRobot + " model, round " + strconv.Itoa(s.round+1) + " · " + duration(took)
 		switch {
@@ -338,6 +359,7 @@ func stepLine(s *turnStep) (line string) {
 			}
 			line += waitNote(s) + circledNote(s)
 		}
+		line += heldNote(s)
 	default:
 		name := s.name
 		if s.title != "" {
@@ -393,7 +415,7 @@ func readerStepLine(s *turnStep) (line string) {
 		default:
 			line += " · answered"
 		}
-		return line + waitNote(s) + circledNote(s)
+		return line + waitNote(s) + circledNote(s) + heldNote(s)
 	}
 	name := s.title
 	if name == "" {

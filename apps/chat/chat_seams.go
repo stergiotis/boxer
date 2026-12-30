@@ -977,7 +977,9 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 		// round where retries are set for it (chat_transport.go).
 		for lost := 0; ; lost++ {
 			step := coord.steps.begin(turnStep{kind: stepModel, round: round})
-			res, err = coord.complete(ctx, cli, w, rs.req, func(d llm.Delta) { coord.steps.grow(step, d) })
+			res, err = coord.pacedCall(ctx, func() (llm.Response, error) {
+				return coord.complete(ctx, cli, w, rs.req, func(d llm.Delta) { coord.steps.grow(step, d) })
+			})
 			pace := coord.served.paceOf(rs.req.Route, res.Account)
 			coord.steps.finish(step, func(s *turnStep) {
 				s.content, s.reasoning, s.asking = clip(res.Content, stepContentMax), clipTail(res.Reasoning, stepReasoningMax), nil

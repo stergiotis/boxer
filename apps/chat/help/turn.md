@@ -37,6 +37,15 @@ without Apps, Questions or an Artefact never leaves `model` while a turn
 runs; with them, the tool loop reports which of the model, a tool and you
 it waits on.
 
+While the host's metering rules hold a model call back for a rate — the
+moderator slows a window whose model seems to loop — the turn stays in
+`model`: the running step says who holds it and counts down to the resend, and
+**Cancel** ends the wait. The resend uses no round. The limit is on the window,
+so a new conversation in it is held as well. A wait over three minutes, or a
+sixth in a row for one call, ends the turn instead, and so does a rule that
+stops the calls; the message then says who refused, why and, where the host
+gives a time, when the next call may go out.
+
 ## What moves each edge
 
 - `idle → model`: **Send**.

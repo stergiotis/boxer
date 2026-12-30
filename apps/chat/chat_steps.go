@@ -91,6 +91,13 @@ type turnStep struct {
 	// zero while it does not; waited is how long it waited in all.
 	waitSince time.Time
 	waited    time.Duration
+	// held is why the host's metering rules hold the running model call
+	// back, and resumeAt when it is sent again; empty while none does.
+	// heldFor is how long calls of the step were held in all.
+	held      string
+	heldSince time.Time
+	resumeAt  time.Time
+	heldFor   time.Duration
 	// refused marks a tool call the host or the coordinator refused, and
 	// failed a model call that did not answer.
 	refused bool
@@ -234,6 +241,39 @@ func (inst *turnSteps) personWait(on bool) {
 		inst.ver++
 		inst.acts++
 		return
+	}
+}
+
+// hold marks the running step as held back by the host until resumeAt.
+func (inst *turnSteps) hold(why string, resumeAt time.Time) {
+	inst.running(func(s *turnStep) {
+		s.held, s.heldSince, s.resumeAt = why, time.Now(), resumeAt
+	})
+}
+
+// resume ends hold, adding the wait to what the step was held.
+func (inst *turnSteps) resume() {
+	inst.running(func(s *turnStep) {
+		if s.held != "" {
+			s.heldFor += time.Since(s.heldSince)
+			s.held, s.heldSince, s.resumeAt = "", time.Time{}, time.Time{}
+		}
+	})
+}
+
+// running changes the latest step that still runs through f.
+func (inst *turnSteps) running(f func(s *turnStep)) {
+	if inst == nil {
+		return
+	}
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	for i := len(inst.steps) - 1; i >= 0; i-- {
+		if s := &inst.steps[i]; !s.done {
+			f(s)
+			inst.ver++
+			return
+		}
 	}
 }
 

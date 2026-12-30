@@ -499,7 +499,7 @@ func failureReason(err error) (s string) {
 		// The client told the host to stop the call (runtime.llm.cancel, ADR-0254).
 		return "cancelled"
 	case errors.As(err, &refused):
-		return refused.Reason
+		return refusalWords(refused, time.Now())
 	case errors.Is(err, context.DeadlineExceeded):
 		return "no answer before the timeout"
 	case errors.Is(err, openaichat.ErrIncompleteCompletion):
