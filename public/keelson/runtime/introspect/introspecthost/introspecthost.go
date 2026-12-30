@@ -43,6 +43,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/queryendpoint"
 	"github.com/stergiotis/boxer/public/keelson/runtime/schemacheck"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmetricsbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/task/supervisor"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill"
@@ -187,6 +188,10 @@ type Deps struct {
 	// keelson.http_calls and keelson.http_destinations (ADR-0262 §SD5).
 	// Same typed-nil trap: assign only a service that started.
 	HTTPCalls httpegress.CallsI
+	// Streams is the host's connection service as a read side, backing
+	// keelson.streams and keelson.stream_endpoints (ADR-0447 §SD4). Same
+	// typed-nil trap: assign only a service that started.
+	Streams streamegress.StreamsI
 	// Agent is the app operations service as a read side, backing
 	// keelson.agent_grants and keelson.agent_actions (ADR-0269 §SD9). Same
 	// typed-nil trap: assign only a service that started.
@@ -344,6 +349,11 @@ func Start(ctx context.Context, deps Deps) (stop func(context.Context) error, er
 	// destination any app could name. Registered unconditionally.
 	if e := httpegress.RegisterIntrospect(reg, deps.HTTPCalls); e != nil {
 		deps.Log.Warn().Err(e).Msg("introspecthost: http_calls provider registration failed")
+	}
+	// ADR-0447 §SD4: the connections this process was asked for, and every
+	// endpoint any app could name. Registered unconditionally.
+	if e := streamegress.RegisterIntrospect(reg, deps.Streams); e != nil {
+		deps.Log.Warn().Err(e).Msg("introspecthost: streams provider registration failed")
 	}
 	// ADR-0308 §SD10: the run journal's runs and entries. Registered
 	// unconditionally.

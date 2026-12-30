@@ -87,6 +87,8 @@ var AllowedSpecialIds = map[string]bool{
 	"runtime.llm": true,
 	// runtime.http — the HTTP egress service (ADR-0262). Same class.
 	"runtime.http": true,
+	// runtime.stream — the connection service (ADR-0447). Same class.
+	"runtime.stream": true,
 	// runtime.agent — the app operations service (ADR-0269). Same class.
 	"runtime.agent": true,
 	// runtime.windowhost.ops — the window host's side of the operation

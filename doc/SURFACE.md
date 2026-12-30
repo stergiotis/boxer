@@ -23,7 +23,7 @@ itself; ADR-0389 states its tier.
 | Section | Packages |
 | --- | ---: |
 | [Stable](#stable) | 78 |
-| [Experimental](#experimental) | 322 |
+| [Experimental](#experimental) | 324 |
 | [Internal](#internal) | 12 |
 | [Test support](#test-support) | 18 |
 | [Tools](#tools) | 90 |
@@ -336,6 +336,8 @@ Public and usable, but may change in any MINOR version without a deprecation win
 - `public/keelson/runtime/sealed` — Package sealed holds bytes that must not outlive the process that wrote them (ADR-0240 §SD1).
 - `public/keelson/runtime/servicehost` — Package servicehost mounts headless apps — services — at boot and stops them at shutdown (ADR-0352).
 - `public/keelson/runtime/sessiondata` — Package sessiondata is the session data capability (ADR-0406): named, task-scoped intermediate SQL results cached in a ClickHouse HTTP session owned by the capability.
+- `public/keelson/runtime/streamegress` — Package streamegress is connections to named endpoints as a keelson capability (ADR-0447): the `runtime.net.stream.open.<protocol>.<endpoint>` request family a hosted app asks for a connection through, the host-wide registry of sources the endpoints come from, and the host-side service that dials.
+- `public/keelson/runtime/streamegress/sshfixture` — Package sshfixture is a small SSH server on loopback and an ssh command that knows only it, for tests of what [streamegress] does over SSH.
 - `public/keelson/runtime/sysmetricsbus` — Package sysmetricsbus carries system-metrics snapshots over a bus as a unidirectional publish/subscribe data plane (ADR-0090).
 - `public/keelson/runtime/sysmfacts` — Package sysmfacts holds the component DTOs that model a system-metrics sample as `boxer.facts` rows, and (from ADR-0184 M3) the record store generated over them.
 - `public/keelson/runtime/sysmreplay` — Package sysmreplay reads stored system-metrics history back out of `boxer.facts` as [sysmsnap.BundleSnapshot] values — the inverse of github.com/stergiotis/boxer/public/keelson/runtime/sysmtee.

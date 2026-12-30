@@ -2907,7 +2907,7 @@
     {
       "name": "BOXER_REMOTEVIEW_ADDRESS",
       "type": "string",
-      "description": "the carrier address (host:port on this machine) a new remote viewer window connects to at once; for scenes and demos",
+      "description": "the host a new remote viewer window connects to at once: a name from BOXER_SCREEN_HOSTS, or host:port on this machine; for scenes and demos",
       "category": "boxer-remoteview",
       "sensitive": false,
       "origin": {
@@ -2968,6 +2968,17 @@
       "origin": {
         "module": "github.com/stergiotis/boxer",
         "package": "github.com/stergiotis/boxer/public/keelson/runtime/schemacheck"
+      }
+    },
+    {
+      "name": "BOXER_SCREEN_HOSTS",
+      "type": "string",
+      "description": "the headless hosts the remote viewer offers, as name=url entries separated by spaces; a url is ssh://[user@]host[:port]/127.0.0.1:8089, the address as the SSH host sees it, or tcp://127.0.0.1:8089 for one on this machine",
+      "category": "boxer-remoteview",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/apps/remoteview"
       }
     },
     {
@@ -3102,6 +3113,17 @@
       "origin": {
         "module": "github.com/stergiotis/boxer",
         "package": "github.com/stergiotis/boxer/apps/sqlapplet"
+      }
+    },
+    {
+      "name": "BOXER_SSH_BIN",
+      "type": "path",
+      "description": "explicit path to the ssh client the host opens connections to other machines with; empty uses the PATH lookup",
+      "category": "system",
+      "sensitive": false,
+      "origin": {
+        "module": "github.com/stergiotis/boxer",
+        "package": "github.com/stergiotis/boxer/public/extbin"
       }
     },
     {

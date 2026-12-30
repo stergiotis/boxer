@@ -40,6 +40,11 @@ var (
 		Description: "explicit path to the rclone binary the lading store's SFTP seam spawns; empty uses the PATH lookup",
 		Category:    env.CategorySystem,
 	})
+	SshBin = env.NewPath(env.Spec{
+		Name:        "BOXER_SSH_BIN",
+		Description: "explicit path to the ssh client the host opens connections to other machines with; empty uses the PATH lookup",
+		Category:    env.CategorySystem,
+	})
 	TinyGoBin = env.NewPath(env.Spec{
 		Name:        "BOXER_TINYGO",
 		Description: "explicit path to the tinygo binary the WASM survey probes are compiled with; the airgap bundle points it at its pinned distribution; empty uses the PATH lookup",
@@ -155,6 +160,19 @@ var (
 		Kind:        Host,
 		OverrideEnv: RcloneBin.Spec().Name,
 		InstallHint: "https://rclone.org/install/",
+	})
+)
+
+// Network.
+var (
+	// Ssh carries one connection per process to an address another machine can
+	// reach (ADR-0447 §SD3). It is the installed client and not a library, so
+	// that the person's SSH configuration, agent and jump hosts apply.
+	Ssh = Declare(Program{
+		Name:        "ssh",
+		Kind:        Host,
+		OverrideEnv: SshBin.Spec().Name,
+		InstallHint: "install the OpenSSH client",
 	})
 )
 

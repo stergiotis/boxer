@@ -19,6 +19,6 @@
 // the session or the connection is lost, and has to be asked for again: a window
 // left open does not type into a host by itself.
 //
-// Only addresses of this machine are accepted: the carrier has neither
-// encryption nor a login.
+// It opens no connection itself: Config.Open does, which is where a window asks
+// the runtime for one.
 package carrierwatch

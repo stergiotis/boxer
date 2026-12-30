@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/demo/apps/registry"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/videodecode"
@@ -36,8 +37,9 @@ func tourInit(ids *c.WidgetIdStack) (state any) {
 	mc := app.NewStaticMountContext(AppId, zerolog.Nop(), nil, nil, nil)
 	mc.SetIds(ids)
 	_ = inst.Mount(mc)
-	inst.disconnect() // whatever the seed variable asked for
-	inst.address = defaultAddress
+	inst.disconnect()                                 // whatever the seed variable asked for
+	inst.hosts = inst.hosts[:min(1, len(inst.hosts))] // nor what the environment names
+	inst.target = target{endpoint: streamegress.EndpointLocal, port: defaultPort}
 	inst.picture, inst.version = tourPicture(), 1
 	return inst
 }

@@ -69,6 +69,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/servicehost"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sessiondata"
 	"github.com/stergiotis/boxer/public/keelson/runtime/statestore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/suggestions"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmetricsbus"
 	"github.com/stergiotis/boxer/public/keelson/runtime/sysmscrape"
@@ -194,6 +195,10 @@ type Services struct {
 	// (ADR-0262). A destination that failed to resolve is refused with the
 	// reason.
 	HTTP bool
+	// Streams is runtime.net.stream.open.*: connections to the endpoints the
+	// deployment names, on this machine or over SSH (ADR-0447). An endpoint
+	// that cannot be used is refused with the reason.
+	Streams bool
 	// Agent is runtime.agent.*: the services through which a caller
 	// discovers and calls the operations apps declare (ADR-0269).
 	Agent bool
@@ -210,7 +215,7 @@ func AllServices() Services {
 	return Services{
 		Fs: true, Persist: true, Watchbill: true, ChLocal: true, AdhocData: true, SessionData: true, LadingPublish: true,
 		Clipboard: true, AudioOut: true, Coverage: true, Sysmetrics: true, Introspect: true,
-		AppState: true, LLM: true, HTTP: true, Agent: true, SQLSurface: true,
+		AppState: true, LLM: true, HTTP: true, Streams: true, Agent: true, SQLSurface: true,
 	}
 }
 
@@ -388,6 +393,9 @@ type Runtime struct {
 	// HTTP is the egress service (ADR-0262); nil when off or failed to
 	// start.
 	HTTP *httpegress.Service
+	// Streams is the connection service (ADR-0447); nil when off or failed
+	// to start.
+	Streams *streamegress.Service
 	// SessionData is the session data capability (ADR-0406, proposed); nil
 	// when off or failed to start.
 	SessionData *sessiondata.Service
@@ -837,11 +845,15 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 	if rt.opts.Cell != nil {
 		decl = *rt.opts.Cell
 		decl.Egress = slices.Clone(decl.Egress)
+		decl.Streams = slices.Clone(decl.Streams)
 	} else {
 		decl = cell.FromEnvLogged(llm.ParseTrustedHosts(llm.TrustedHosts.Get()), logger)
 	}
 	for _, d := range httpegress.DeclaredDestinations() {
 		decl.Egress = append(decl.Egress, cell.EgressDestination{Name: d.Name, Local: d.Local})
+	}
+	for _, e := range streamegress.DeclaredEndpoints() {
+		decl.Streams = append(decl.Streams, cell.StreamEndpoint{Name: e.Protocol + "." + e.Name, Local: e.Local})
 	}
 	decl.ModelHost, decl.ModelLocal = llm.EndpointHost(llm.Endpoint.Get()), false
 	if ep := llm.TranscribeEndpoint.Get(); ep != "" {
@@ -920,6 +932,22 @@ func (rt *Runtime) bootServices(ctx context.Context, factsCfg chstore.Config) {
 					ev = logger.Warn()
 				}
 				ev.Str("destination", d.Name).Strs("prefixes", d.Prefixes).Bool("local", d.Local).Str("error", d.Error).Msg("httpegress: destination")
+			}
+		}
+	}
+	if svc.Streams {
+		streamSvc, sErr := streamegress.NewService(rt.ctx, rt.Bus, logger, streamegress.Config{})
+		if sErr != nil {
+			logger.Warn().Err(sErr).Msg("streamegress: service start failed; runtime.net.stream.open.* will be unbound")
+		} else {
+			rt.Streams = streamSvc
+			rt.onClose(streamSvc.Close)
+			for _, e := range streamSvc.Endpoints() {
+				ev := logger.Info()
+				if e.Error != "" {
+					ev = logger.Warn()
+				}
+				ev.Str("protocol", e.Protocol).Str("endpoint", e.Name).Str("address", e.Address).Bool("local", e.Local).Str("error", e.Error).Msg("streamegress: endpoint")
 			}
 		}
 	}
@@ -1783,6 +1811,9 @@ func (rt *Runtime) bootIntrospect() {
 	}
 	if rt.HTTP != nil {
 		deps.HTTPCalls = rt.HTTP
+	}
+	if rt.Streams != nil {
+		deps.Streams = rt.Streams
 	}
 	if rt.Agent != nil {
 		deps.Agent = rt.Agent

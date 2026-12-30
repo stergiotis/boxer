@@ -92,11 +92,12 @@ func next(t *testing.T, got <-chan outgoing) (m outgoing) {
 func controlled(t *testing.T, cfg Config) (w *Watcher, peers <-chan peer, got <-chan outgoing) {
 	t.Helper()
 	ps, msgs := make(chan peer, 4), make(chan outgoing, 64)
-	cfg.Address, _ = fakeHost(t, func(_ int, p peer) {
+	address, _ := fakeHost(t, func(_ int, p peer) {
 		p.hello("mesh", 64, 64)
 		ps <- p
 		p.receive(msgs)
 	})
+	cfg.Open = dial(address)
 	return start(t, cfg), ps, msgs
 }
 

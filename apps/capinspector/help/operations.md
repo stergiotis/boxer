@@ -20,7 +20,7 @@ play. All three operations are offered to agents.
 ## The capability ids
 
 Every operation names a capability by its id, one of `persist`, `adhoc`,
-`facts`, `keelsonquery`, `appstate`, `fs`, `task`, `watchbill`, `llm`, `http`,
+`facts`, `keelsonquery`, `appstate`, `fs`, `task`, `watchbill`, `llm`, `http`, `stream`,
 `bus`, `agent`, `run`, in the order of the list. `get_view` lists them with
 their names. An id outside that list is refused with the list: *cap is one of
 persist, adhoc, …*.

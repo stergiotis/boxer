@@ -106,5 +106,6 @@ func seedTourBackends() {
 	SetActiveBackend(CapAdhoc, "adhocdata")
 	SetActiveBackend(CapLLM, "llm")
 	SetActiveBackend(CapHTTP, "httpegress")
+	SetActiveBackend(CapStream, "streamegress")
 	SetActiveBackend(CapAgent, "agent")
 }

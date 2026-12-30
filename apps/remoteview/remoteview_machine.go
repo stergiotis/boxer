@@ -1,6 +1,8 @@
 package remoteview
 
 import (
+	"errors"
+
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
@@ -19,9 +21,10 @@ const (
 	phaseNoVideo                  // connected to a host that sends no video
 	phaseLost                     // the connection ended and is tried again
 	phaseFailed                   // this machine cannot decode what the host sends
+	phaseRefused                  // no connection, and trying again would not help
 )
 
-var allPhases = []phaseE{phaseIdle, phaseConnecting, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed}
+var allPhases = []phaseE{phaseIdle, phaseConnecting, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseRefused}
 
 func (inst phaseE) String() (s string) {
 	switch inst {
@@ -39,6 +42,8 @@ func (inst phaseE) String() (s string) {
 		return "connection lost"
 	case phaseFailed:
 		return "cannot decode"
+	case phaseRefused:
+		return "refused"
 	}
 	return "?"
 }
@@ -66,10 +71,13 @@ func observePhase(watching bool, st carrierwatch.Status) (ph phaseE) {
 	case carrierwatch.StateLost:
 		return phaseLost
 	}
-	if st.Err != nil {
+	switch {
+	case st.Err == nil:
+		return phaseIdle
+	case errors.Is(st.Err, carrierwatch.ErrNoDecoder):
 		return phaseFailed
 	}
-	return phaseIdle
+	return phaseRefused
 }
 
 func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
@@ -79,12 +87,13 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		StateColor: phaseColor,
 	})
 	m.AddRule(phaseIdle, phaseConnecting).
-		AddRule(phaseConnecting, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
+		AddRule(phaseConnecting, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseRefused, phaseIdle).
 		AddRule(phaseWaiting, phaseWatching, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
 		AddRule(phaseWatching, phaseWaiting, phaseNoVideo, phaseLost, phaseFailed, phaseIdle).
 		AddRule(phaseNoVideo, phaseWaiting, phaseLost, phaseFailed, phaseIdle).
-		AddRule(phaseLost, phaseWaiting, phaseNoVideo, phaseFailed, phaseIdle).
+		AddRule(phaseLost, phaseWaiting, phaseNoVideo, phaseFailed, phaseRefused, phaseIdle).
 		AddRule(phaseFailed, phaseConnecting).
+		AddRule(phaseRefused, phaseConnecting).
 		EdgeLabel(phaseIdle, phaseConnecting, "Connect").
 		EdgeLabel(phaseConnecting, phaseWaiting, "host answered").
 		EdgeLabel(phaseWaiting, phaseWatching, "first picture").
@@ -92,7 +101,9 @@ func newPhaseMachine() (m *fsmview.Machine[phaseE]) {
 		EdgeLabel(phaseWatching, phaseLost, "connection ended").
 		EdgeLabel(phaseLost, phaseWaiting, "connected again").
 		EdgeLabel(phaseNoVideo, phaseWaiting, "host switched to video").
-		EdgeLabel(phaseFailed, phaseConnecting, "Connect")
+		EdgeLabel(phaseConnecting, phaseRefused, "trying again does not help").
+		EdgeLabel(phaseFailed, phaseConnecting, "Connect").
+		EdgeLabel(phaseRefused, phaseConnecting, "Connect")
 	for _, ph := range []phaseE{phaseConnecting, phaseWaiting, phaseWatching, phaseNoVideo, phaseLost} {
 		m.EdgeLabel(ph, phaseIdle, "Disconnect")
 	}
@@ -107,7 +118,7 @@ func phaseColor(ph phaseE, _ bool) styletokens.RGBA8 {
 		return styletokens.SuccessDefault
 	case phaseNoVideo, phaseLost:
 		return styletokens.WarningDefault
-	case phaseFailed:
+	case phaseFailed, phaseRefused:
 		return styletokens.ErrorDefault
 	}
 	return styletokens.NeutralSubtle
@@ -121,7 +132,7 @@ func phaseTone(ph phaseE) badge.ToneE {
 		return badge.ToneSuccess
 	case phaseNoVideo, phaseLost:
 		return badge.ToneWarning
-	case phaseFailed:
+	case phaseFailed, phaseRefused:
 		return badge.ToneError
 	}
 	return badge.ToneNeutral

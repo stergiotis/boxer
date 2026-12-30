@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/httpegress"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/llm"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 )
 
 // Counters is the audit-sink-shaped per-capability counter the
@@ -163,6 +164,8 @@ func classify(subject string) (capId CapId) {
 		capId = CapLLM
 	case strings.HasPrefix(subject, httpegress.SubjectPrefix):
 		capId = CapHTTP
+	case strings.HasPrefix(subject, streamegress.SubjectPrefix):
+		capId = CapStream
 	case strings.HasPrefix(subject, agent.SubjectPrefix):
 		capId = CapAgent
 	case isOperationSubject(subject):

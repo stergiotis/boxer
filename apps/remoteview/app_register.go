@@ -6,15 +6,13 @@
 // the input over its screen. The connection, the decoding, the rules of the
 // stream and who has control are
 // [github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch]'s; what is
-// here is the window: an address, a state, a picture and the input over it.
+// here is the window: a host, a state, a picture and the input over it.
 //
-// Only a host on this machine is accepted, because the carrier has no
-// encryption and no login. The app opens the connection itself rather than
-// through a capability of the runtime.
+// The runtime opens the connection
+// ([github.com/stergiotis/boxer/public/keelson/runtime/streamegress]): to a
+// port on this machine, or to a host the deployment names, also over SSH.
 //
 // deferred: composed input (IME), until the carrier has a message for it.
-// deferred: other machines, until a runtime service opens the connection under
-// a capability and with TLS.
 // deferred: an operations catalog and a launch configuration, until something
 // besides a person opens the window on a host.
 package remoteview
@@ -27,6 +25,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/clipboardbroker"
 	"github.com/stergiotis/boxer/public/keelson/runtime/help"
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
+	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
 )
 
 //go:embed help/*.md
@@ -39,17 +38,17 @@ var manifest = app.Manifest{
 	Id:       AppId,
 	Version:  "0.1.0",
 	Display:  "Remote viewer",
-	Summary:  "Watch and operate a headless host on this machine",
+	Summary:  "Watch and operate a headless host, here or over SSH",
 	Icon:     icons.PhMonitorPlay,
 	Topics:   []app.TopicT{app.TopicRuntime, app.TopicUi},
-	Keywords: []string{"remote", "headless", "screen", "video", "carrier", "watch", "control"},
+	Keywords: []string{"remote", "headless", "screen", "video", "carrier", "watch", "control", "ssh"},
 	Surface:  app.SurfaceWindowed,
 	Maturity: app.MaturityIncubating,
 	// Which way copied text may travel.
 	PersistedKeys: []string{clipboardKey},
-	Caps: []app.SubjectFilter{
+	Caps: append(streamegress.ProtocolCaps(Protocol, "Connect to the headless host the person chose, to show its screen and send it input (ADR-0447)"),
 		clipboardbroker.WriteCap("Put the text copied on the remote host on the clipboard here, while the person has control and the window's Clipboard setting allows it (ADR-0446 §SD6)"),
-	},
+	),
 	Help: help.MustSub(helpFS, "help"),
 	SurfaceHints: app.SurfaceHints{
 		PreferredWidth:  1320,
@@ -63,7 +62,7 @@ const addressSeedName = "BOXER_REMOTEVIEW_ADDRESS"
 // AddressSeed connects a new window at once.
 var AddressSeed = env.NewString(env.Spec{
 	Name:        addressSeedName,
-	Description: "the carrier address (host:port on this machine) a new remote viewer window connects to at once; for scenes and demos",
+	Description: "the host a new remote viewer window connects to at once: a name from BOXER_SCREEN_HOSTS, or host:port on this machine; for scenes and demos",
 	Category:    env.CategoryE("boxer-remoteview"),
 })
 
