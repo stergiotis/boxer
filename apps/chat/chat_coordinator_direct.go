@@ -49,6 +49,7 @@ type directOp struct {
 	app     string
 	display string
 	op      string
+	class   string
 	effect  string
 	// titled, reasoned and windowed say the tool's schema added title,
 	// reason and window beside the operation's arguments: false when the
@@ -107,6 +108,25 @@ func (inst *coordinator) directOps(ctx context.Context) (ops []directOp) {
 	return
 }
 
+// maxDirectToolsNow returns the direct-tool cap of the conversation's profile.
+func (inst *coordinator) maxDirectToolsNow() int {
+	inst.mu.Lock()
+	p, reg, preset := inst.profile, inst.profiles, inst.preset
+	inst.mu.Unlock()
+	if p.Id != "" {
+		return p.maxDirectTools()
+	}
+	if t := profileForTest.Load(); t != nil {
+		return t.maxDirectTools()
+	}
+	if reg != nil {
+		if rp, ok := reg.Lookup(selectedProfileId(preset)); ok {
+			return rp.maxDirectTools()
+		}
+	}
+	return maxDirectTools
+}
+
 // buildDirectOps reads the direct operations from the apps' catalogs, with
 // their schemas; complete is false when an answer did not come.
 func (inst *coordinator) buildDirectOps(ctx context.Context) (ops []directOp, complete bool) {
@@ -115,7 +135,9 @@ func (inst *coordinator) buildDirectOps(ctx context.Context) (ops []directOp, co
 		return nil, false
 	}
 	complete = true
-	taken := make(map[string]bool, maxDirectTools)
+	limit := inst.maxDirectToolsNow()
+	taken := make(map[string]bool, limit)
+outer:
 	for _, a := range apps {
 		for _, o := range a.Operations {
 			if !o.Direct {
@@ -126,9 +148,9 @@ func (inst *coordinator) buildDirectOps(ctx context.Context) (ops []directOp, co
 				log.Warn().Str("app", a.App).Str("operation", o.Name).Msg("chat: a direct operation's tool name is taken; it is not offered")
 				continue
 			}
-			if len(ops) == maxDirectTools {
-				log.Warn().Str("app", a.App).Str("operation", o.Name).Int("max", maxDirectTools).Msg("chat: more direct operations than the chat offers; the rest are reached through call_operation")
-				return
+			if len(ops) == limit {
+				log.Warn().Str("app", a.App).Str("operation", o.Name).Int("max", limit).Msg("chat: more direct operations than the chat offers; the rest are reached through call_operation")
+				break outer
 			}
 			full, ferr := inst.cli.Describe(ctx, agent.DescribeRequest{App: a.App, Operation: o.Name})
 			if ferr != nil || len(full) == 0 || len(full[0].Operations) == 0 {
@@ -146,7 +168,7 @@ func (inst *coordinator) buildDirectOps(ctx context.Context) (ops []directOp, co
 
 // directOpOf is the direct tool of one operation, fo with its schema.
 func directOpOf(name string, a agent.AppOperations, fo agent.Operation) (d directOp) {
-	d = directOp{name: name, app: a.App, display: a.Display, op: fo.Name, effect: fo.Effect}
+	d = directOp{name: name, app: a.App, display: a.Display, op: fo.Name, class: fo.Class, effect: fo.Effect}
 	params, added := withPropertiesAdded(fo.ArgsSchema, map[string]any{
 		"reason": map[string]any{"type": "string", "description": "one line, shown to the person; when the call has to ask for access to the app, the plan the person decides on"},
 		"title":  titleProperty,

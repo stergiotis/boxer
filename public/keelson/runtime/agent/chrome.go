@@ -819,8 +819,8 @@ func destinationText(d string) string {
 		return "publish bundles whose names start with " + rest + ", without a confirmation each"
 	case "expose":
 		return "let programs on this machine read the ad-hoc datasets whose names start with " + rest + ", over this host's loopback port, by a token that lapses"
-	case "git":
-		return "read the git repository " + rest
+	case app.ConsentClassGit:
+		return "work in the git repository " + rest
 	case "http":
 		return "fetch over HTTP from " + rest
 	case "llm":

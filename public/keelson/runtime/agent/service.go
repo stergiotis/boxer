@@ -26,6 +26,29 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 )
 
+// Policy holds host-configured adjustments to the dispatcher's default
+// confirmation and unattended-approval rules. The zero value enforces the
+// strict defaults: taint disables standing consent and unattended
+// auto-approval, and test grants refuse consequential commands.
+type Policy struct {
+	// StandingConsentWhenTainted lists consent classes (for example,
+	// app.ConsentClassGit) whose standing grant destinations continue to
+	// waive per-call confirmation for consequential operations after the
+	// conversation reads untrusted content, provided the call itself does
+	// not pass an unread untrusted result reference. The destination must
+	// still have been granted explicitly and stay within the task's ceiling.
+	StandingConsentWhenTainted []string
+	// UnattendedWhenTainted allows unattended mode (when compiled and
+	// enabled) to continue deciding requests and widenings within the
+	// ceiling after the conversation has read untrusted content.
+	UnattendedWhenTainted bool
+	// TestGrantsAllowConsented lets headless test grants run consequential
+	// operations that are covered by a granted standing-consent
+	// destination rather than refusing every consequential call under
+	// TestGrants.
+	TestGrantsAllowConsented bool
+}
+
 // Config is the service's configuration.
 type Config struct {
 	// Registry is the app registry whose catalogs are served; nil is
@@ -48,6 +71,9 @@ type Config struct {
 	// consequential command still wait for the person. It takes effect only
 	// in a binary built with the boxer_unattended tag (Unattended).
 	Unattended bool
+	// Policy holds optional host-level overrides to the default taint and
+	// test-grant confirmation rules. The zero value enforces strict defaults.
+	Policy Policy
 	// ModelLocal reports whether the coordinators' model endpoint is local
 	// (ADR-0254 §SD3); confined content reaches only a local one. nil
 	// treats it as remote.
@@ -161,6 +187,7 @@ func NewService(ctx context.Context, bus *inprocbus.Inst, log zerolog.Logger, cf
 	if cfg.Registry == nil {
 		cfg.Registry = app.DefaultRegistry
 	}
+	cfg.Policy.StandingConsentWhenTainted = slices.Clone(cfg.Policy.StandingConsentWhenTainted)
 	s = &Service{ctx: ctx, cfg: cfg, log: log.With().Str("app", string(ServiceAppId)).Logger(), tasks: make(map[string]*task),
 		requests: make(map[string]*request), convLabels: make(map[string]agentrun.Label), leftBy: make(map[uint64]string),
 		helpCache: make(map[app.AppIdT]help.BookI)}

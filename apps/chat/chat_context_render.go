@@ -72,7 +72,7 @@ func (inst *coordinator) contextSource(fallbackLimit int32) (entries []agentrun.
 	}
 	inst.mu.Unlock()
 	if spec.profile.Id == "" {
-		spec.profile = profileNow()
+		spec.profile = inst.activeProfile()
 	}
 	return
 }

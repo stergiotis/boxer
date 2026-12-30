@@ -2,7 +2,7 @@ package chat
 
 import (
 	"encoding/hex"
-	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,9 +15,11 @@ import (
 	"github.com/stergiotis/boxer/public/config/env"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun/projection"
+	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/headstore"
 	"github.com/stergiotis/boxer/public/observability/eh/eb"
+	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor"
 )
 
 // The harness profile (ADR-0310 §SD7 and §SD11): what the harness made
@@ -147,6 +149,19 @@ type ProfileT struct {
 	// anchor store (ADR-0314 §SD3). It shapes the record, not what the
 	// model reads, so it is outside the fingerprint.
 	AnchorCadence anchor.Cadence
+	// MaxDirectTools bounds how many app-declared direct operations a
+	// conversation exposes as top-level tools. Zero defaults to
+	// maxDirectTools (8) and does not alter the default profile's fingerprint.
+	MaxDirectTools int
+}
+
+// maxDirectTools returns the profile's direct-tool cap, defaulting to
+// maxDirectTools when unset.
+func (inst ProfileT) maxDirectTools() int {
+	if inst.MaxDirectTools > 0 {
+		return inst.MaxDirectTools
+	}
+	return maxDirectTools
 }
 
 // Validate checks the profile against what this build registers: every
@@ -181,8 +196,8 @@ func (inst ProfileT) Validate() (err error) {
 			return eb.Build().Str("seam", seam.name).Str("profile", strings.Join(seam.named, ",")).Str("built", strings.Join(seam.built, ",")).Errorf("the seam's elements are not the build's")
 		}
 	}
-	if mode, _ := s.toolMode.Get(); inst.ToolMode != mode {
-		return eb.Build().Str("profile", inst.ToolMode).Str("built", mode).Errorf("the tool mode is not the build's")
+	if _, ok := toolModeByName(inst.ToolMode); !ok {
+		return eb.Build().Str("profile", inst.ToolMode).Str("built", strings.Join(toolModeNames(), ",")).Errorf("the tool mode is not the build's")
 	}
 	if inst.RoundsMin < 2 || inst.RoundsMax < inst.RoundsMin {
 		return eb.Build().Int("min", inst.RoundsMin).Int("max", inst.RoundsMax).Errorf("the rounds are not a range")
@@ -206,6 +221,9 @@ func (inst ProfileT) Validate() (err error) {
 	}
 	if inst.CutRetries < 0 {
 		return eb.Build().Int("cut_retries", inst.CutRetries).Errorf("the cut retries are zero or more")
+	}
+	if inst.MaxDirectTools < 0 {
+		return eb.Build().Int("max_direct_tools", inst.MaxDirectTools).Errorf("max_direct_tools is zero or more")
 	}
 	if inst.SubrunDepth != 1 || inst.SubrunsMax < 1 || inst.SubrunsTotalMax < inst.SubrunsMax || inst.SubrunRoundsMax < 2 || inst.SubrunTokensMax <= 0 || inst.SubrunBriefBytes <= 0 || inst.SubrunResultBytes <= 0 {
 		return eb.Build().Int("depth", inst.SubrunDepth).Int("max", inst.SubrunsMax).Errorf("the sub-run limits are out of range; the depth is one until a record takes another")
@@ -333,11 +351,76 @@ func (inst ProfileT) Fingerprint() string {
 	if n := inst.CutRetries; n > 0 {
 		w("cut_retries", strconv.Itoa(n))
 	}
+	if n := inst.MaxDirectTools; n > 0 && n != maxDirectTools {
+		w("max_direct_tools", strconv.Itoa(n))
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// defaultProfileId names the one registered profile.
+// defaultProfileId names the built-in default profile.
 const defaultProfileId = "default"
+
+// ToolModeSequential and ToolModeParallelReads are the tool execution modes
+// selectable by ProfileT.ToolMode.
+const (
+	ToolModeSequential    = "sequential"
+	ToolModeParallelReads = "parallel-reads"
+)
+
+// NewProfileRegistry builds a validated [*harness.Registry] of [ProfileT]
+// entries containing ps in order. Each profile must pass [ProfileT.Validate]
+// and carry a distinct Id.
+func NewProfileRegistry(ps ...ProfileT) (reg *harness.Registry[ProfileT], err error) {
+	if len(ps) == 0 {
+		return nil, eb.Build().Errorf("chat: NewProfileRegistry requires at least one profile")
+	}
+	reg = &harness.Registry[ProfileT]{}
+	for _, p := range ps {
+		if err = p.Validate(); err != nil {
+			return nil, err
+		}
+		if err = reg.Add(p.Id, p); err != nil {
+			return nil, err
+		}
+	}
+	return reg, nil
+}
+
+// ProfilesMountKey is the mount-value key under which a host hands a custom
+// *harness.Registry[ProfileT] to mounted chat windows (ADR-0335 §SD1).
+type ProfilesMountKey struct{}
+
+// ProfilesOf returns the profile registry handed to ctx under
+// ProfilesMountKey, or the compiled default registry when none was handed.
+func ProfilesOf(ctx app.MountContextI) (reg *harness.Registry[ProfileT]) {
+	reg, _ = mountedProfiles(ctx)
+	return
+}
+
+// mountedProfiles is ProfilesOf also reporting whether ctx carried an explicit
+// registry from the host.
+func mountedProfiles(ctx app.MountContextI) (reg *harness.Registry[ProfileT], handed bool) {
+	if ctx != nil {
+		if r, ok := ctx.MountValue(ProfilesMountKey{}).(*harness.Registry[ProfileT]); ok && r != nil {
+			return r, true
+		}
+	}
+	return profiles(), false
+}
+
+// DefaultProfile returns a fresh copy of the compiled default harness profile
+// so an integrating host can derive custom profiles without hand-populating
+// every built-in field.
+func DefaultProfile() (p ProfileT) {
+	p = defaultProfile()
+	p.Tools = slices.Clone(p.Tools)
+	p.Inject = slices.Clone(p.Inject)
+	p.Configure = slices.Clone(p.Configure)
+	p.Recover = slices.Clone(p.Recover)
+	p.Stop = slices.Clone(p.Stop)
+	p.SupersededReads = slices.Clone(p.SupersededReads)
+	return
+}
 
 // defaultProfile is the compile-date constants as one value, with the
 // limits the BOXER_CHAT_* variables resolve to.
@@ -430,17 +513,17 @@ func laneRuleOf(s string) string {
 	return s
 }
 
-// ProfileEnv selects the harness profile a chat runs under (ADR-0009: a
-// variable selects, it does not toggle); one profile is registered.
-var ProfileEnv = env.NewCategorialString(env.Spec{
+// ProfileEnv selects the harness profile a chat runs under from the registry
+// in force (ADR-0310, ADR-0335 §SD2).
+var ProfileEnv = env.NewString(env.Spec{
 	Name:        "BOXER_CHAT_PROFILE",
 	Default:     defaultProfileId,
-	Description: "the harness profile a chat runs under — the tool set, prompt book, seam elements, route and constants as one named, fingerprinted value (ADR-0310); default is the only profile registered",
+	Description: "the harness profile id a chat runs under from the registry in force (ADR-0310, ADR-0335); default is the compiled profile, and an integrating host may supply additional profiles through ProfilesMountKey",
 	Category:    env.CategoryE("boxer-chat"),
-}, []string{defaultProfileId})
+})
 
-// profiles is the registry: built once, every profile validated; a
-// profile that does not validate is a programming error.
+// profiles is the compiled default registry: built once, every profile
+// validated; a profile that does not validate is a programming error.
 var profiles = sync.OnceValue(func() (r *harness.Registry[ProfileT]) {
 	// A lane rule registers before the profile that may select it is
 	// built, never during a run (ADR-0410 §SD7).
@@ -457,6 +540,71 @@ var profiles = sync.OnceValue(func() (r *harness.Registry[ProfileT]) {
 	}
 	return
 })
+
+// validateAndPublishProfiles checks every profile in reg and publishes each
+// to keelson('harness_profiles') (ADR-0335 §SD1, §SD3).
+func validateAndPublishProfiles(reg *harness.Registry[ProfileT]) (err error) {
+	if reg == nil {
+		return eb.Build().Errorf("chat: nil harness profile registry")
+	}
+	ids := reg.Ids()
+	if len(ids) == 0 {
+		return eb.Build().Errorf("chat: the mounted harness profile registry holds no profiles")
+	}
+	for _, id := range ids {
+		p, _ := reg.Lookup(id)
+		if p.Id != id {
+			return eb.Build().Str("key", id).Str("profile_id", p.Id).Errorf("chat: harness profile id does not match its registry key")
+		}
+		if err = p.Validate(); err != nil {
+			return eb.Build().Str("profile", id).Errorf("chat: harness profile does not validate: %w", err)
+		}
+	}
+	for _, id := range ids {
+		p, _ := reg.Lookup(id)
+		harness.PublishProfile(harness.ProfileRow{App: string(ManifestId), Id: p.Id, Fingerprint: p.Fingerprint(), Fields: p.fields()})
+	}
+	return nil
+}
+
+// selectedProfileId chooses the profile id for a window: an explicit
+// BOXER_CHAT_PROFILE takes precedence over a preset's Profile, which in turn
+// overrides the default profile id.
+func selectedProfileId(preset *Preset) string {
+	if raw, set := ProfileEnv.Lookup(); set {
+		if id := strings.TrimSpace(raw); id != "" {
+			return id
+		}
+	}
+	if v := strings.TrimSpace(ProfileEnv.Get()); v != "" && v != defaultProfileId {
+		return v
+	}
+	if preset != nil && preset.Profile != "" {
+		return preset.Profile
+	}
+	return defaultProfileId
+}
+
+// resolveProfileIn looks up id in reg (or the compiled registry when reg is
+// nil), returning a clear error naming the registered ids when id is absent
+// (ADR-0335 §SD2).
+func resolveProfileIn(reg *harness.Registry[ProfileT], id string) (p ProfileT, err error) {
+	compiled := profiles()
+	if reg == nil {
+		reg = compiled
+	}
+	if t := profileForTest.Load(); t != nil && reg == compiled {
+		return *t, nil
+	}
+	if id == "" {
+		id = defaultProfileId
+	}
+	var ok bool
+	if p, ok = reg.Lookup(id); ok {
+		return p, nil
+	}
+	return p, eb.Build().Str("profile", id).Strs("available", reg.Ids()).Errorf("no harness profile %q is registered (available: %s)", id, strings.Join(reg.Ids(), ", ")) //boxer:lint disable=CS013 reason="operator-facing startup error shown directly in chat UI must name the requested and registered profile ids"
+}
 
 // profileRef is what the run's profile is recorded as on a call's row: the
 // id with the fingerprint's first twelve hex digits, and the route the
@@ -488,8 +636,9 @@ func (inst ProfileT) fields() map[string]string {
 		"anchor_cadence": inst.AnchorCadence.String(),
 		"call_wait":      inst.CallWait.String(), "pending_max": inst.PendingMax.String(), "wakes_max": strconv.Itoa(inst.WakesMax),
 		"elapsed_step": inst.ElapsedStep.String(), "clock": strconv.FormatBool(inst.Clock), "turn_budget": inst.TurnBudget.String(), "rounds_step": strconv.Itoa(inst.RoundsStep),
-		"cut_retries": strconv.Itoa(inst.CutRetries),
-		"subruns_max": strconv.Itoa(inst.SubrunsMax), "subruns_total_max": strconv.Itoa(inst.SubrunsTotalMax), "subrun_rounds_max": strconv.Itoa(inst.SubrunRoundsMax), "subrun_tokens_max": strconv.FormatInt(inst.SubrunTokensMax, 10),
+		"cut_retries":      strconv.Itoa(inst.CutRetries),
+		"max_direct_tools": strconv.Itoa(inst.maxDirectTools()),
+		"subruns_max":      strconv.Itoa(inst.SubrunsMax), "subruns_total_max": strconv.Itoa(inst.SubrunsTotalMax), "subrun_rounds_max": strconv.Itoa(inst.SubrunRoundsMax), "subrun_tokens_max": strconv.FormatInt(inst.SubrunTokensMax, 10),
 		"subrun_brief_bytes": strconv.Itoa(inst.SubrunBriefBytes), "subrun_result_bytes": strconv.Itoa(inst.SubrunResultBytes), "subrun_depth": strconv.Itoa(inst.SubrunDepth),
 	}
 }
@@ -498,8 +647,8 @@ func (inst ProfileT) fields() map[string]string {
 // (setProfileForTest).
 var profileForTest atomic.Pointer[ProfileT]
 
-// profileNow is the profile the selector names, the default when the name
-// is not registered.
+// profileNow is the profile the selector names in the compiled registry,
+// falling back to default when the name is not in the compiled registry.
 func profileNow() (p ProfileT) {
 	if t := profileForTest.Load(); t != nil {
 		return *t

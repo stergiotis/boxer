@@ -148,9 +148,12 @@ func (inst *coordinator) openJournal(ctx context.Context, keep bool) (w *agentru
 		err = eb.Build().Str("conversation", inst.conversation).Errorf("the conversation has no journal store")
 		return
 	}
-	p := profileNow()
+	p, err := inst.resolveProfile()
+	if err != nil {
+		return nil, err
+	}
 	settings, _ := json.Marshal(journalSettings{Keep: keep, Apps: apps, Questions: questions, Artefact: art, Ceiling: ceiling.Level().String(), CeilingSpec: &ceiling,
-		Rounds: clampRounds(rounds), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, BoundLane: boundLane, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
+		Rounds: clampRoundsFor(rounds, p), Pixels: pixelsNameOf(pix.chosen), PixelsLocal: pix.localOnly, OperationTools: opTools, Pane: inst.pane, Lane: lanePin, BoundLane: boundLane, Subruns: subrunsOn, Texts: texts, FarDown: farDown.Recorded(),
 		ProseDigest: p.ProseDigest()})
 	fingerprint := runFingerprint(p.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	if texts {
@@ -608,6 +611,30 @@ func (inst *coordinator) operationEffect(ctx context.Context, window uint64, op 
 		return effect
 	}
 	return agentrun.EffectConsequential
+}
+
+// operationClass is an operation's declared class ("query", "command",
+// "external_read") from the window's app catalog, cached per app; empty when
+// unknown.
+func (inst *coordinator) operationClass(ctx context.Context, window uint64, op string) (class string) {
+	inst.mu.Lock()
+	appId, known := inst.windowApps[window]
+	classes, described := inst.opClasses[appId]
+	class, declared := classes[op]
+	inst.mu.Unlock()
+	if !known {
+		return ""
+	}
+	if !described {
+		inst.operationsOf(ctx, appId)
+		inst.mu.Lock()
+		class, declared = inst.opClasses[appId][op]
+		inst.mu.Unlock()
+	}
+	if declared {
+		return class
+	}
+	return ""
 }
 
 // noteWindowApp records which app a window runs, from a listing or an

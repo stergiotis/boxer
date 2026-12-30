@@ -332,12 +332,18 @@ type OperationConsent struct {
 // carries (ADR-0288 §SD4 and its update of 2026-10-09).
 const ConsentClassPublish = "publish"
 
+// ConsentClassGit covers repository-scoped consequential operations — such
+// as running builds, tests, or git commands — inside a repository under
+// the granted path prefix.
+const ConsentClassGit = "git"
+
 // ConsentClasses are the consent classes a catalog may declare, each with
 // the one meaning a grant destination of that class consents to. A class
 // is a platform decision: an app that could name its own would let one
 // approved destination cover whatever any app called by that name.
 var ConsentClasses = map[string]string{
 	ConsentClassPublish: "publish ad-hoc data — a bundle or datasets — under a name starting with the prefix",
+	ConsentClassGit:     "run commands and work within a git repository under the granted path prefix",
 }
 
 // Pattern is the destination as a person or a model writes it in a
@@ -362,7 +368,7 @@ type OperationsCatalog struct {
 
 // MaxDirectOperations bounds the direct operations of one catalog: each is
 // a tool in every request a model is sent, whether the app is used or not.
-const MaxDirectOperations = 2
+const MaxDirectOperations = 6
 
 var operationNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 

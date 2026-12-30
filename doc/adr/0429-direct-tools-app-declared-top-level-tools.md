@@ -99,6 +99,18 @@ and [`apps/chat`](../../apps/chat).
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers.
 
+## Updates
+
+### 2026-12-29 — Raised per-catalog direct cap and added profile-level total bound
+
+- Raised `app.MaxDirectOperations` from `2` to `6` so multi-verb workspace and
+  development catalogs can expose their core read/search/edit/run entry points
+  directly without extra `call_operation` indirection.
+- Added optional `ProfileT.MaxDirectTools` (default `8` when zero, preserving
+  the default profile fingerprint) so host-supplied harness profiles
+  ([ADR-0335](./0335-profiles-are-handed-to-the-host-a-mount-value-seam-and-a-selector-over-the-registry-in-force.md))
+  can raise the per-conversation direct-tool budget above `8` when needed.
+
 ## References
 
 - [ADR-0269](./0269-app-operations-a-command-query-contract-agents-drive-under-a-task-grant.md): app operations catalog and task grants.

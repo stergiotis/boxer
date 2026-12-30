@@ -768,7 +768,7 @@ func (inst *Service) route(ctx context.Context, t *task, rec *callRec, req wireC
 		postWhy = "the ceiling or window mode was lowered before the call ran"
 	case spec.Effect != app.OperationEffectNone && rec.proposal == nil && !rec.autoAccepted && t.modeOf(eNow) < ModeAct:
 		postWhy = "the ceiling or window mode was lowered below act before the call ran"
-	case spec.Effect == app.OperationEffectConsequential && rec.proposal == nil && inst.tainted(t):
+	case spec.Effect == app.OperationEffectConsequential && rec.proposal == nil && inst.tainted(t) && !(rec.consent != "" && inst.standingConsentClassAllowed(spec.Consent.Class)):
 		postWhy = "the conversation read untrusted content before this consequential call ran; confirm explicitly"
 	}
 	if postWhy != "" {
@@ -798,6 +798,31 @@ func (inst *Service) route(ctx context.Context, t *task, rec *callRec, req wireC
 	inst.record(t, rec, "dispatch", creply.Outcome)
 }
 
+// standingConsentClassAllowed reports whether host policy permits standing
+// consent of class to remain effective after the conversation reads untrusted
+// content.
+func (inst *Service) standingConsentClassAllowed(class string) (allowed bool) {
+	if class == "" || len(inst.cfg.Policy.StandingConsentWhenTainted) == 0 {
+		return false
+	}
+	return slices.Contains(inst.cfg.Policy.StandingConsentWhenTainted, class)
+}
+
+// standingConsentAllowed reports whether t may rely on a granted standing
+// consent destination for spec and rawArgs. Passing an unread untrusted ref
+// always disables standing consent; otherwise taint disables standing consent
+// unless spec's consent class is listed in Policy.StandingConsentWhenTainted.
+// The caller holds mu.
+func (inst *Service) standingConsentAllowed(t *task, spec app.OperationSpec, rawArgs string) (allowed bool) {
+	if refsUntrusted(t, spec, rawArgs) {
+		return false
+	}
+	if !inst.tainted(t) {
+		return true
+	}
+	return inst.standingConsentClassAllowed(spec.Consent.Class)
+}
+
 // check decides a call at the dispatcher, or returns the zero outcome when
 // it may be routed. For an input_required outcome, need says what a
 // widening would add and mode the mode it would take; consent is the grant
@@ -820,7 +845,7 @@ func (inst *Service) check(t *task, req wireCall) (out opwire.Outcome, spec app.
 		return
 	}
 	spec, ok = m.Operations.Lookup(req.Operation)
-	if ok && spec.Effect == app.OperationEffectConsequential && !inst.tainted(t) && !refsUntrusted(t, spec, req.Args) {
+	if ok && spec.Effect == app.OperationEffectConsequential && inst.standingConsentAllowed(t, spec, req.Args) {
 		consent = consentFor(t, spec.Consent, req.Args)
 	}
 	mode = ModeObserve
@@ -864,8 +889,9 @@ func (inst *Service) check(t *task, req wireCall) (out opwire.Outcome, spec app.
 		out = phaseOutcome(opwire.PhaseRefused, pausedReason(ch, t))
 	case t.callsUsed >= t.callsBudget:
 		out, need, mode = phaseOutcome(opwire.PhaseInputRequired, "the task's call budget is spent; the person is asked"), needBudget, e.mode
-	case spec.Effect == app.OperationEffectConsequential && t.test:
-		// A test grant has no person to consent, standing or not.
+	case spec.Effect == app.OperationEffectConsequential && t.test && !(inst.cfg.Policy.TestGrantsAllowConsented && consent != ""):
+		// A test grant has no person to consent, standing or not, unless host
+		// policy explicitly admits calls covered by a granted consent destination.
 		out = phaseOutcome(opwire.PhaseInputRequired, "a consequential command needs the person's confirmation")
 	case spec.Effect == app.OperationEffectConsequential && consent == "":
 		out = inst.unconsented(t, spec, req.Args)
@@ -887,9 +913,10 @@ func (inst *Service) check(t *task, req wireCall) (out opwire.Outcome, spec app.
 // confirm, and the host decides a request for the destination within the
 // ceiling as it decides any other. Without a ceiling, or for a destination
 // the ceiling refuses, or once the conversation has read untrusted content
-// (ADR-0307 law L15), the call stays the person's to confirm.
+// (ADR-0307 law L15, unless permitted by Policy.StandingConsentWhenTainted),
+// the call stays the person's to confirm.
 func (inst *Service) unconsented(t *task, spec app.OperationSpec, args string) (out opwire.Outcome) {
-	if inst.tainted(t) {
+	if inst.tainted(t) && !inst.standingConsentClassAllowed(spec.Consent.Class) {
 		return phaseOutcome(opwire.PhaseProposed, "the conversation read untrusted content; a consequential command needs the person's confirmation")
 	}
 	reason := "a consequential command: the person confirms it"

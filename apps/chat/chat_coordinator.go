@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops/opwire"
+	"github.com/stergiotis/boxer/public/keelson/runtime/harness"
 	"github.com/stergiotis/boxer/public/keelson/runtime/headstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/keelsonquery"
 	"github.com/stergiotis/boxer/public/keelson/runtime/lifetime"
@@ -71,13 +72,17 @@ func roundRange() (lo int, hi int) {
 	return p.RoundsMin, p.RoundsMax
 }
 
-// clampRounds is n within roundRange; zero is RoundsEnv.
-func clampRounds(n int) int {
+// clampRoundsFor clamps n to p's round range; zero is RoundsEnv.
+func clampRoundsFor(n int, p ProfileT) int {
 	if n == 0 {
 		n = int(RoundsEnv.Get())
 	}
-	lo, hi := roundRange()
-	return min(max(n, lo), hi)
+	return min(max(n, p.RoundsMin), p.RoundsMax)
+}
+
+// clampRounds is n within roundRange; zero is RoundsEnv.
+func clampRounds(n int) int {
+	return clampRoundsFor(n, profileNow())
 }
 
 // grantRounds adds rounds the person approved to the running turn's limit,
@@ -96,7 +101,7 @@ func (inst *coordinator) extendRounds(limit int) (extended int) {
 	more := inst.moreRounds
 	inst.moreRounds = 0
 	inst.mu.Unlock()
-	_, hi := roundRange()
+	hi := inst.activeProfile().RoundsMax
 	return min(limit+more, max(limit, hi))
 }
 
@@ -202,8 +207,13 @@ type coordinator struct {
 	// (chat_artefact_export.go); the journal holds it too.
 	lastExportMount uint64
 	// sealedWarned are the windows the model was told hold sealed data, so a
-	// repeated read goes through (chat_confine.go).
-	sealedWarned map[uint64]bool
+	// repeated read goes through (chat_confine.go). readBatchActive and
+	// sealedHeldBatch ensure concurrent reads in the same parallel batch all
+	// observe the first-read hold rather than racing past it.
+	sealedWarned    map[uint64]bool
+	sealedHeldBatch map[uint64]uint64
+	readBatchSeq    uint64
+	readBatchActive uint64
 	// confinedTier is the tier confined content is labelled with: the
 	// host's declaration's, fixed at construction.
 	confinedTier agentrun.TierE
@@ -229,10 +239,14 @@ type coordinator struct {
 	// resultIds are the result ids the windows' queries named, by call
 	// key, for the citations that rest on them (chat_cite.go).
 	resultIds map[string]uint64
-	// opEffects holds each app's operations' declared effect classes, from
-	// every describe_app answer and from opCache, for the effect of a call
-	// before it is made (chat_journal.go effectOf).
+	// opEffects and opClasses hold each app's operations' declared effect and
+	// class, from every describe_app answer and from opCache, for effectOf
+	// and parallel-read detection.
 	opEffects map[string]map[string]string
+	opClasses map[string]map[string]string
+	// profiles is the host-mounted profile registry in force for this
+	// coordinator (ADR-0335); nil falls back to the compiled registry.
+	profiles *harness.Registry[ProfileT]
 	// trees are the window trees read in this conversation, by the
 	// reference read_window_tree gave the model (ADR-0301), oldest first;
 	// at most maxTrees.
@@ -368,11 +382,83 @@ func newCoordinatorIn(parent *lifetime.Scope, cli *agent.Client, kq *keelsonquer
 	inst = &coordinator{cli: cli, kq: kq, conversation: conversation, opTools: OperationToolsSeed.Get(), ask: &asker{}, steps: &turnSteps{}, served: &servedLog{},
 		ceiling: defaultPermissions().ceiling(true), store: agentrun.NewMemStore(),
 		pendingCalls: make(map[string]pendingCall), refused: make(map[string]string), typed: make(map[string]typedOp), opCache: make(map[string][]agent.Operation), windowApps: make(map[uint64]string),
-		opEffects: make(map[string]map[string]string), resultIds: make(map[string]uint64), scope: lifetime.New(parent), confinedTier: fallbackConfinedTier(),
+		opEffects: make(map[string]map[string]string), opClasses: make(map[string]map[string]string), resultIds: make(map[string]uint64), scope: lifetime.New(parent), confinedTier: fallbackConfinedTier(),
 		direct: DirectToolsEnv.Get(), directWindows: make(map[string]uint64), directLast: make(map[string]uint64)}
 	inst.scope.OnDrained(inst.closeJournal)
 	inst.ask.clock = &inst.stops.clock
 	return
+}
+
+// resolveProfile resolves the selected profile from this coordinator's mounted
+// registry (or the compiled registry when none was mounted).
+func (inst *coordinator) resolveProfile() (p ProfileT, err error) {
+	inst.mu.Lock()
+	reg, preset := inst.profiles, inst.preset
+	inst.mu.Unlock()
+	return resolveProfileIn(reg, selectedProfileId(preset))
+}
+
+// activeProfile returns the run's pinned profile when opened, else the
+// resolved profile, else profileNow().
+func (inst *coordinator) activeProfile() (p ProfileT) {
+	inst.mu.Lock()
+	p = inst.profile
+	inst.mu.Unlock()
+	if p.Id != "" {
+		return p
+	}
+	if rp, err := inst.resolveProfile(); err == nil {
+		return rp
+	}
+	return profileNow()
+}
+
+// hasWindowOfApp reports whether this coordinator already tracks an open window
+// belonging to appId, so parallel direct-read calls will not race on initial
+// access acquisition or window opening.
+func (inst *coordinator) hasWindowOfApp(appId string) bool {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	if inst.grant.Handle == "" {
+		return false
+	}
+	for _, a := range inst.windowApps {
+		if a == appId {
+			return true
+		}
+	}
+	return false
+}
+
+// isParallelSafeCall reports whether tc is a side-effect-free read call safe
+// to execute concurrently beside other parallel-safe reads in the same round.
+func (inst *coordinator) isParallelSafeCall(ctx context.Context, tc openaichat.ToolCall) bool {
+	if spec := lookupTool(tc.Name); spec != nil {
+		if spec.parallelSafe {
+			return true
+		}
+		if tc.Name == "call_operation" {
+			var args struct {
+				Window    float64 `json:"window"`
+				Operation string  `json:"operation"`
+			}
+			if json.Unmarshal([]byte(tc.Arguments), &args) == nil && args.Operation != "" && args.Window >= 1 {
+				w := uint64(args.Window)
+				return inst.operationClass(ctx, w, args.Operation) == wireClassQuery && inst.operationEffect(ctx, w, args.Operation) == agentrun.EffectNone
+			}
+		}
+		return false
+	}
+	if d, direct := inst.directOf(tc.Name); direct {
+		return d.class == wireClassQuery && directEffect(d) == agentrun.EffectNone && inst.hasWindowOfApp(d.app)
+	}
+	inst.mu.Lock()
+	t, typed := inst.typed[tc.Name]
+	inst.mu.Unlock()
+	if typed {
+		return inst.operationClass(ctx, t.window, t.op) == wireClassQuery && inst.operationEffect(ctx, t.window, t.op) == agentrun.EffectNone
+	}
+	return false
 }
 
 // setOptions takes the window's settings: the ceiling and whether each
@@ -435,7 +521,7 @@ func (inst *coordinator) roundLimit() (n int) {
 		// the range the person's slider offers a conversation.
 		return max(n, subrunRoundsLeast)
 	}
-	return clampRounds(n)
+	return clampRoundsFor(n, inst.activeProfile())
 }
 
 func (inst *coordinator) ceilingNow() (c agent.Ceiling) {
@@ -958,7 +1044,25 @@ func (inst *coordinator) dropGrant() (dropped bool) {
 	inst.grant = agent.Grant{}
 	clear(inst.typed)
 	clear(inst.directLast)
+	clear(inst.windowApps)
 	return
+}
+
+// enterReadBatch marks the start of a concurrent read-only tool batch so
+// sealedReadHold holds every sibling call in the batch on the first read of a
+// sealed window.
+func (inst *coordinator) enterReadBatch() {
+	inst.mu.Lock()
+	inst.readBatchSeq++
+	inst.readBatchActive = inst.readBatchSeq
+	inst.mu.Unlock()
+}
+
+// leaveReadBatch clears the active concurrent read-only tool batch marker.
+func (inst *coordinator) leaveReadBatch() {
+	inst.mu.Lock()
+	inst.readBatchActive = 0
+	inst.mu.Unlock()
 }
 
 // forgetRefusals clears the refused calls at a turn's start: the person's

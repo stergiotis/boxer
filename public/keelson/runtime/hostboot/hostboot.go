@@ -316,6 +316,15 @@ type Options struct {
 	// Boot copies it and adds what the binary registers (the egress
 	// destinations, the model host), so the caller's value is not changed.
 	Cell *cell.Declaration
+	// MountValues are app-owned values the host hands every window and
+	// service it mounts (ADR-0335 §SD1). Built-in runtime keys (cell,
+	// problems, suggestions) are populated by Boot and take precedence if
+	// repeated.
+	MountValues map[any]any
+	// AgentPolicy holds optional host-level policy overrides for the agent
+	// operations service (agent.Config.Policy). The zero value enforces
+	// strict defaults.
+	AgentPolicy agent.Policy
 	// ScreenshotDir, when non-empty, selects screenshot mode with that
 	// destination; empty reads IMZERO2_SCREENSHOT_DIR. Env values are cached
 	// process-wide on first read, so tests set this rather than the variable.
@@ -1085,6 +1094,9 @@ func (rt *Runtime) bootWindowHost() (err error) {
 		// switches it afterwards.
 		_ = host.SetLayout(l)
 	}
+	for k, v := range rt.opts.MountValues {
+		host.SetMountValue(k, v)
+	}
 	if rt.Cell != nil {
 		// The apps label by the host's declaration (cell.OfMount).
 		host.SetMountValue(cell.MountKey{}, rt.Cell)
@@ -1502,7 +1514,8 @@ func (rt *Runtime) bootAgent(att *attention.Service) {
 	// Durable where the trail is (ADR-0269 §SD9), as for llm_calls.
 	scene := sceneLaunched()
 	cfg := agent.Config{TestGrants: testLaneOnly(agent.TestGrantsEnv.Get(), scene),
-		Trail: rt.Trail, Coordinators: rt.coordinators, Deadline: agent.DeadlineEnv.Get(),
+		Policy: rt.opts.AgentPolicy,
+		Trail:  rt.Trail, Coordinators: rt.coordinators, Deadline: agent.DeadlineEnv.Get(),
 		RequestTimeout: agent.RequestTimeoutEnv.Get(),
 		Pace:           agent.PaceEnv.Get(), CallsMin: int(agent.CallsMinEnv.Get()), CallsMax: int(agent.CallsMaxEnv.Get()),
 		Attention: att}
@@ -2316,7 +2329,11 @@ func (rt *Runtime) bootServiceHost(ctx context.Context, reg *app.Registry, alloc
 		rec := rt.Trail
 		cfg.Audit = func(ev servicehost.Event) { recordServiceEvent(rec, ev, logger) }
 	}
-	cfg.MountValues = map[any]any{problems.MountKey{}: rt.Problems}
+	cfg.MountValues = make(map[any]any, len(rt.opts.MountValues)+2)
+	for k, v := range rt.opts.MountValues {
+		cfg.MountValues[k] = v
+	}
+	cfg.MountValues[problems.MountKey{}] = rt.Problems
 	if rt.Cell != nil {
 		cfg.MountValues[cell.MountKey{}] = rt.Cell
 	}

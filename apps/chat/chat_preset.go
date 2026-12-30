@@ -60,6 +60,12 @@ type Preset struct {
 	Reach   string
 	Launch  bool
 	Desktop bool
+	// Unpaced starts the window unpaced when true, letting edits and tool
+	// calls land without the host's per-step pacing pause.
+	Unpaced bool
+	// Profile names a harness profile id from the registry in force
+	// (ADR-0335) when BOXER_CHAT_PROFILE is not explicitly overridden.
+	Profile string
 	// Greeting is what the empty transcript says; Starters the ready-made
 	// first messages it offers. A starter fills the composer and the person
 	// sends it. Neither is the model's to read.
@@ -210,8 +216,22 @@ func (inst Preset) Validate() (err error) {
 	if err = inst.Manifest.Validate(); err != nil {
 		return eb.Build().Str("id", string(inst.Manifest.Id)).Errorf("the preset's manifest: %w", err)
 	}
-	// The section joins the head compaction has to leave room for.
-	if err = profileNow().validateHead(len(inst.System)); err != nil {
+	// When the preset names a host-supplied profile, head and sub-run upper
+	// bounds are checked against that profile at Mount / send time.
+	if inst.Profile == "" {
+		if err = profileNow().validateHead(len(inst.System)); err != nil {
+			return eb.Build().Str("id", string(inst.Manifest.Id)).Errorf("the preset's system prompt: %w", err)
+		}
+	}
+	return
+}
+
+// validateForProfile checks the preset's profile-bounded fields against p.
+func (inst Preset) validateForProfile(p ProfileT) (err error) {
+	if err = inst.validateSubrunsFor(p); err != nil {
+		return
+	}
+	if err = p.validateHead(len(inst.System)); err != nil {
 		return eb.Build().Str("id", string(inst.Manifest.Id)).Errorf("the preset's system prompt: %w", err)
 	}
 	return
@@ -259,7 +279,7 @@ func (inst Preset) limit() (p permissions, err error) {
 	if !ok {
 		return p, eb.Build().Str("id", string(inst.Manifest.Id)).Str("reach", inst.Reach).Errorf("no such reach")
 	}
-	p.launch, p.desktop = inst.Launch, inst.Desktop
+	p.launch, p.desktop, p.unpaced = inst.Launch, inst.Desktop, inst.Unpaced
 	p.pixels = agent.PixelsNone
 	return
 }

@@ -546,7 +546,8 @@ func (inst *App) renderHarnessSection() {
 			}
 		}
 		c.Checkbox(inst.ids.PrepareStr("advanced"), inst.advanced, "Show Analytics (flow, surface, token statistics)").SendRespVal(&inst.advanced)
-		lo, hi := roundRange()
+		p := inst.activeProfile()
+		lo, hi := p.RoundsMin, p.RoundsMax
 		for range c.HorizontalTop().KeepIter() {
 			for range c.HoverText(tipRounds).KeepIter() {
 				c.SliderF64(inst.ids.PrepareStr("rounds"), inst.rounds, float64(lo), float64(hi)).

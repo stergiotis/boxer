@@ -88,7 +88,7 @@ func ParseDestination(raw string) (cap DestinationCap, err error) {
 		if strings.TrimSpace(val) == "" {
 			return cap, eh.New(raw + " names no target")
 		}
-	case "git":
+	case app.ConsentClassGit:
 		cap.Kind = DestKindConsent
 		if strings.TrimSpace(val) == "" {
 			return cap, eh.New(raw + " names no target")
@@ -130,7 +130,7 @@ func ParseDestination(raw string) (cap DestinationCap, err error) {
 // default conservatively to ReachNetwork.
 func (inst DestinationCap) Reach() (r ReachE) {
 	switch inst.Class {
-	case "keelson", "keelson-bundle", app.ConsentClassPublish, "git", "notify":
+	case "keelson", "keelson-bundle", app.ConsentClassPublish, app.ConsentClassGit, "notify":
 		return ReachHost
 	case "clickhouse", "clickhouse-session", "expose":
 		return ReachData
@@ -166,13 +166,18 @@ func (inst DestinationCap) Matches(target string) (ok bool) {
 		if !strings.HasPrefix(target, prefix) {
 			return false
 		}
-		return consentPrefixMatches(target[len(prefix):], inst.Value)
+		val := target[len(prefix):]
+		if inst.Class == app.ConsentClassGit {
+			return gitPathMatches(val, inst.Value)
+		}
+		return consentPrefixMatches(val, inst.Value)
 	}
 	return inst.String() == target
 }
 
 // MatchesConsentValue reports whether this destination covers an operation
-// consent of class for argument value using symmetric delimiter boundaries.
+// consent of class for argument value using symmetric delimiter boundaries
+// (strict directory boundaries for git: paths).
 func (inst DestinationCap) MatchesConsentValue(class string, value string) (ok bool) {
 	if inst.Kind != DestKindConsent || class == "" || value == "" || strings.Contains(value, "..") {
 		return false
@@ -180,7 +185,38 @@ func (inst DestinationCap) MatchesConsentValue(class string, value string) (ok b
 	if inst.Class != class || inst.Value == "" {
 		return false
 	}
+	if inst.Class == app.ConsentClassGit {
+		return gitPathMatches(value, inst.Value)
+	}
 	return consentPrefixMatches(value, inst.Value)
+}
+
+// gitPathMatches reports whether value equals prefix or lies strictly beneath
+// prefix on a '/' directory boundary, preventing sibling-directory confusion
+// such as "/srv/app" matching "/srv/app-prod" or "/srv/app_secrets".
+func gitPathMatches(value string, prefix string) bool {
+	if value == "" || prefix == "" || strings.Contains(value, "..") || strings.Contains(prefix, "..") {
+		return false
+	}
+	if strings.ContainsRune(value, '\\') || strings.ContainsRune(prefix, '\\') {
+		return false
+	}
+	norm := func(p string) string {
+		if p == "/" {
+			return "/"
+		}
+		t := strings.TrimRight(p, "/")
+		if t == "" {
+			return "/"
+		}
+		return t
+	}
+	v := norm(value)
+	p := norm(prefix)
+	if p == "/" {
+		return strings.HasPrefix(v, "/")
+	}
+	return v == p || strings.HasPrefix(v, p+"/")
 }
 
 // consentPrefixMatches reports whether value equals prefix or extends it across

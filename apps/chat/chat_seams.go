@@ -3,11 +3,13 @@ package chat
 import (
 	"context"
 	"errors"
-	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/stergiotis/boxer/public/storage/recordstore/evidence/anchor"
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/agentrun"
@@ -504,6 +506,225 @@ func (sequentialTools) run(s *roundState) {
 	flush()
 }
 
+// maxParallelReads bounds concurrent read-only tool calls within one batch of
+// parallelReadsTools.
+const maxParallelReads = 8
+
+// parallelReadsTools executes contiguous batches of parallel-safe read-only
+// tool calls concurrently while keeping mutations and non-parallel-safe calls
+// strictly sequential. Every intent in a batch is recorded in the journal
+// before any call in that batch runs, and outcomes, steps, and activity lines
+// are recorded in exact reply order.
+type parallelReadsTools struct{}
+
+var _ toolModeI = parallelReadsTools{}
+
+func (parallelReadsTools) run(s *roundState) {
+	coord := s.coord
+	var carry []agentrun.Entry
+	var follows []pendingCall
+	flush := func(more ...agentrun.Entry) (written []agentrun.Entry) {
+		entries := append(carry, more...)
+		if len(entries) == 0 {
+			return
+		}
+		if written, s.err = coord.append(s.jctx, s.w, entries...); s.err != nil {
+			return nil
+		}
+		carry = nil
+		for _, f := range follows {
+			coord.watch(s.w, f)
+		}
+		follows = nil
+		return
+	}
+
+	calls := s.reply.ToolCalls
+	for i := 0; i < len(calls); {
+		if cerr := s.ctx.Err(); cerr != nil {
+			if flush(); s.err == nil {
+				s.err = cerr
+			}
+			return
+		}
+		// Find contiguous run of parallel-safe read calls starting at i.
+		end := i
+		for end < len(calls) && coord.isParallelSafeCall(s.ctx, calls[end]) {
+			end++
+		}
+		if end-i < 2 {
+			// Single call (read or non-read): execute sequentially.
+			tc := calls[i]
+			if s.progress != nil {
+				title, _ := coord.peekCall(tc)
+				s.progress(s.round, title)
+			}
+			coord.setStage(stageTool)
+			o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: i, toolCall: tc.Id, call: &callFrame{}}
+			effect := coord.effectOf(s.ctx, tc.Name, tc.Arguments)
+			written := flush(agentrun.Entry{Kind: agentrun.KindIntent, Key: o.key(), Name: tc.Name, Arguments: tc.Arguments,
+				Effect: effect, Form: coord.handle(), Turn: s.turn, Label: harnessLabel()})
+			if s.err != nil {
+				return
+			}
+			o.journal = llm.JournalKey(s.w.Run().Id, written[len(written)-1].Ordinal)
+			title, sig := coord.peekCall(tc)
+			step := coord.steps.begin(turnStep{kind: stepTool, round: s.round, name: tc.Name, title: title, call: sig, args: indentArgs(tc.Arguments), effect: effect})
+			content, activity := coord.exec(s.ctx, o, tc)
+			pending := o.call.pendingNow()
+			form := activity
+			if pending != nil {
+				form = agentrun.FormPending
+			}
+			coord.steps.finish(step, func(st *turnStep) {
+				st.result, st.activity, st.refused = clip(content, stepResultMax), activity, strings.HasPrefix(content, "error:") || callRefused(content)
+			})
+			s.out.activity = append(s.out.activity, activity)
+			pendingKey := ""
+			if pending != nil {
+				pendingKey = pending.key
+			}
+			s.out.pending = append(s.out.pending, pendingKey)
+			untrusted, confined := o.call.untrustedNow(), coord.confinedNow()
+			writer, decided := o.call.writerNow()
+			if effect == agentrun.EffectConsequential && decided == endorsedByPerson && callCompleted(content) {
+				var en agentrun.Entry
+				if en, s.err = endorseEntry(o.key(), s.turn, tc.Arguments, effect); s.err != nil {
+					return
+				}
+				carry = append(carry, en)
+			}
+			carry = append(carry, agentrun.Entry{Kind: agentrun.KindOutcome, Key: o.key(), Name: tc.Id, Role: projection.RoleTool, Body: content,
+				Form: form, Turn: s.turn, Label: outcomeLabel(untrusted, confined, coord.confinedTier).Join(writer.label), WriterRun: writer.run, WriterTurn: writer.turn, WriterOrdinal: writer.ordinal})
+			if pending != nil {
+				follows = append(follows, *pending)
+			}
+			i++
+			continue
+		}
+
+		// Batch of >= 2 parallel-safe read calls [i, end).
+		n := end - i
+		if s.progress != nil {
+			title, _ := coord.peekCall(calls[i])
+			if title == "" {
+				title = "Running " + strconv.Itoa(n) + " reads in parallel"
+			} else {
+				title += " (+" + strconv.Itoa(n-1) + " parallel)"
+			}
+			s.progress(s.round, title)
+		}
+		coord.setStage(stageTool)
+		origins := make([]toolOrigin, n)
+		intents := make([]agentrun.Entry, n)
+		effects := make([]string, n)
+		steps := make([]int, n)
+		handle := coord.handle()
+		for k := 0; k < n; k++ {
+			idx := i + k
+			tc := calls[idx]
+			o := toolOrigin{turn: s.turn, modelCall: s.reply.CallId, index: idx, toolCall: tc.Id, call: &callFrame{}}
+			eff := coord.effectOf(s.ctx, tc.Name, tc.Arguments)
+			origins[k] = o
+			effects[k] = eff
+			intents[k] = agentrun.Entry{Kind: agentrun.KindIntent, Key: o.key(), Name: tc.Name, Arguments: tc.Arguments,
+				Effect: eff, Form: handle, Turn: s.turn, Label: harnessLabel()}
+		}
+		carryLen := len(carry)
+		written := flush(intents...)
+		if s.err != nil {
+			return
+		}
+		for k := 0; k < n; k++ {
+			tc := calls[i+k]
+			origins[k].journal = llm.JournalKey(s.w.Run().Id, written[carryLen+k].Ordinal)
+			title, sig := coord.peekCall(tc)
+			steps[k] = coord.steps.begin(turnStep{kind: stepTool, round: s.round, name: tc.Name, title: title, call: sig, args: indentArgs(tc.Arguments), effect: effects[k]})
+		}
+		type batchResult struct {
+			content  string
+			activity string
+		}
+		results := make([]batchResult, n)
+		sem := make(chan struct{}, min(n, maxParallelReads))
+		coord.enterReadBatch()
+		var wg sync.WaitGroup
+		for k := 0; k < n; k++ {
+			wg.Add(1)
+			go func(k int) { //boxer:lint disable=CS017 reason="bounded read-only tool fan-out joined synchronously by wg.Wait before returning"
+				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						results[k] = batchResult{content: fmt.Sprintf("error: tool panicked: %v", r), activity: "tool panic"}
+					}
+				}()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-s.ctx.Done():
+					results[k] = batchResult{content: "error: cancelled", activity: "cancelled"}
+					return
+				}
+				if s.ctx.Err() != nil {
+					results[k] = batchResult{content: "error: cancelled", activity: "cancelled"}
+					return
+				}
+				c, a := coord.exec(s.ctx, origins[k], calls[i+k])
+				results[k] = batchResult{content: c, activity: a}
+			}(k)
+		}
+		wg.Wait()
+		coord.leaveReadBatch()
+		for k := 0; k < n; k++ {
+			tc := calls[i+k]
+			o := origins[k]
+			content, activity := results[k].content, results[k].activity
+			pending := o.call.pendingNow()
+			form := activity
+			if pending != nil {
+				form = agentrun.FormPending
+			}
+			coord.steps.finish(steps[k], func(st *turnStep) {
+				st.result, st.activity, st.refused = clip(content, stepResultMax), activity, strings.HasPrefix(content, "error:") || callRefused(content)
+			})
+			s.out.activity = append(s.out.activity, activity)
+			pendingKey := ""
+			if pending != nil {
+				pendingKey = pending.key
+			}
+			s.out.pending = append(s.out.pending, pendingKey)
+			untrusted, confined := o.call.untrustedNow(), coord.confinedNow()
+			writer, _ := o.call.writerNow()
+			carry = append(carry, agentrun.Entry{Kind: agentrun.KindOutcome, Key: o.key(), Name: tc.Id, Role: projection.RoleTool, Body: content,
+				Form: form, Turn: s.turn, Label: outcomeLabel(untrusted, confined, coord.confinedTier).Join(writer.label), WriterRun: writer.run, WriterTurn: writer.turn, WriterOrdinal: writer.ordinal})
+			if pending != nil {
+				follows = append(follows, *pending)
+			}
+		}
+		i = end
+	}
+	if e, ok := coord.takeShownEntry(s.turn); ok {
+		carry = append(carry, e)
+	}
+	flush()
+}
+
+// toolModeByName resolves a ProfileT.ToolMode name to its toolModeI runner.
+func toolModeByName(name string) (m toolModeI, ok bool) {
+	switch name {
+	case ToolModeSequential:
+		return sequentialTools{}, true
+	case ToolModeParallelReads:
+		return parallelReadsTools{}, true
+	}
+	return nil, false
+}
+
+// toolModeNames lists the tool modes supported by this build.
+func toolModeNames() []string {
+	return []string{ToolModeSequential, ToolModeParallelReads}
+}
+
 // turnSeams are the driver's seams with their elements.
 type turnSeams struct {
 	inject    harness.Chain[injectState]
@@ -531,7 +752,7 @@ var turnSeamsNow = sync.OnceValue(func() (s turnSeams) {
 	if s.recover, err = harness.NewFirstClaim(harness.Element[func(recoverState) (recovery, bool)]{Name: "stop-after-activity", Order: 10, Fn: stopAfterActivity}); err != nil {
 		panic(err)
 	}
-	s.toolMode = harness.NewSlot[toolModeI]("sequential", sequentialTools{})
+	s.toolMode = harness.NewSlot[toolModeI](ToolModeSequential, sequentialTools{})
 	if s.stop, err = harness.NewGuards(stopVerdictStopped,
 		harness.Element[func(stopState) (stopVerdictE, error)]{Name: "answered", Fn: stopWhenAnswered},
 		harness.Element[func(stopState) (stopVerdictE, error)]{Name: "last-round-calls", Fn: stopOnLastRoundCalls}); err != nil {
@@ -655,6 +876,9 @@ func runTurn(ctx context.Context, cli completerI, coord *coordinator, req llm.Re
 	parent := req.ParentCallId
 	limit := coord.roundLimit()
 	_, mode := seams.toolMode.Get()
+	if m, ok := toolModeByName(coord.activeProfile().ToolMode); ok {
+		mode = m
+	}
 	// cuts counts the calls in a row that gave the turn nothing to keep: cut
 	// at their ceiling, or empty.
 	cuts := 0

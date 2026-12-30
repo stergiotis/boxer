@@ -99,7 +99,7 @@ func (inst *App) resumeRun(id string) {
 		inst.report(sourceResume, "being_deleted", "This conversation is being deleted, so it is not resumed.", nil)
 		return
 	}
-	prof := profileNow()
+	prof := inst.activeProfile()
 	fingerprint := runFingerprint(prof.Fingerprint(), inst.confinedTier, inst.preset.digest())
 	currentProse := prof.ProseDigest()
 	storage := inst.storage
@@ -493,10 +493,11 @@ func (inst *App) adopt(r *resumed) {
 	// The conversation's, not the window's: newConversation gave it this
 	// window's.
 	conv.boundLane = settings.BoundLane
+	prof := inst.activeProfile()
 	if settings.Rounds > 0 {
 		// The Settings the run was started under, within the profile's
 		// limits; syncAuthority hands them to the coordinator.
-		inst.rounds, inst.opTools = float64(clampRounds(settings.Rounds)), settings.OperationTools
+		inst.rounds, inst.opTools = float64(clampRoundsFor(settings.Rounds, prof)), settings.OperationTools
 		inst.perms = inst.perms.withPixels(pixelsOf(settings.Pixels), settings.PixelsLocal)
 	}
 	// The person's pin as the run left it (ADR-0410 §SD8): the latest
@@ -523,7 +524,7 @@ func (inst *App) adopt(r *resumed) {
 	coord.mu.Lock()
 	// The coordinator's fingerprint is the profile's, which the call rows
 	// name; the run row's folds in the confined tier (runFingerprint).
-	coord.journal, coord.profile, coord.fingerprint = r.writer, profileNow(), profileNow().Fingerprint()
+	coord.journal, coord.profile, coord.fingerprint = r.writer, prof, prof.Fingerprint()
 	// The fold's level is the model's own after the first reply; what the
 	// mark means is that a read brought outside content.
 	coord.tainted = readUntrusted(r.entries)

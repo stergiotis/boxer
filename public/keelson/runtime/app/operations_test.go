@@ -182,11 +182,16 @@ func TestADirectOperationIsAnAgentOperationAndFew(t *testing.T) {
 
 	c.Operations[0].Agents = true
 	require.NoError(t, c.Validate(), "two direct operations are within the bound")
+	for i := 2; i < MaxDirectOperations; i++ {
+		c.Operations = append(c.Operations, OperationSpec{Name: "get_doc_" + string(rune('a'+i)), Version: 1, Summary: "read it again", Class: OperationClassQuery,
+			Effect: OperationEffectNone, Reads: []string{"doc"}, Agents: true, Direct: true})
+	}
+	require.NoError(t, c.Validate(), "MaxDirectOperations direct operations are within the bound")
 	c.Operations = append(c.Operations, OperationSpec{Name: "get_doc_too", Version: 1, Summary: "read it again", Class: OperationClassQuery,
 		Effect: OperationEffectNone, Reads: []string{"doc"}, Agents: true, Direct: true})
 	err = c.Validate()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "operation get_doc_too: a catalog declares at most 2 direct operations")
+	assert.Contains(t, err.Error(), "operation get_doc_too: a catalog declares at most 6 direct operations")
 }
 
 // A refusal never asks for a destination that names nothing after its

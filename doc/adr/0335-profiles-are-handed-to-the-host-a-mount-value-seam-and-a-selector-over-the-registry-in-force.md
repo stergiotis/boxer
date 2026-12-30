@@ -200,19 +200,29 @@ values runs as before.
 
 ## Status
 
-Accepted 2026-10-25. Nothing built: the design follows the cell's seam,
-and the first integrator with a second profile is the trigger to build it.
+Accepted 2026-10-25. Implemented 2026-12-29 (see `## Updates`).
 
 Status lifecycle: `Proposed → Accepted → (Deferred | Deprecated | Superseded by ADR-XXXX)`.
 See [DOCUMENTATION_STANDARD §1 ADR](../DOCUMENTATION_STANDARD.md#architecture-decision-records-why-it-is-this-way) for the edit-policy tiers (Tier 1 in-place / Tier 2 dated `## Updates` entry / Tier 3 new superseding ADR).
 
-<!--
 ## Updates
 
-Tier-2 dated entries land here when implementation reveals a refinement, an aspirational
-claim turns out false, or a milestone records what shipped. Single H2; add H3s dated
-YYYY-MM-DD. Remove this HTML comment when the section first gains a real entry.
--->
+### 2026-12-29 — Implemented mount-value seam and selector
+
+Implemented SD1–SD3 across [`public/keelson/runtime/hostboot`](../../public/keelson/runtime/hostboot)
+and [`apps/chat`](../../apps/chat):
+
+- `hostboot.Options.MountValues` propagates caller-supplied values to both the
+  window host (`SetMountValue`) and the service host (`servicehost.Config.MountValues`),
+  with built-in runtime keys (`cell`, `problems`, `suggestions`) taking precedence.
+- `apps/chat` exports `ProfilesMountKey`, `ProfilesOf`, and `DefaultProfile`.
+  When a host supplies a `*harness.Registry[ProfileT]` under `ProfilesMountKey`,
+  `App.Mount` validates every entry (refusing the mount on any failure) and
+  publishes all entries to `keelson('harness_profiles')`.
+- `BOXER_CHAT_PROFILE` is now an unrestricted string variable resolved against
+  the registry in force; an unknown id refuses the first send naming the
+  registered ids. A chatlet `Preset` may also declare a default `Profile` id
+  used when `BOXER_CHAT_PROFILE` is not explicitly overridden.
 
 ## References
 
