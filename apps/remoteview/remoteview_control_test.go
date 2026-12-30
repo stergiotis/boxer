@@ -37,7 +37,7 @@ func (inst *recorder) event(t *testing.T, i int) (ev *carrierclient.InputEvent) 
 
 func TestForwardKeepsTheOrderAndScalesPositions(t *testing.T) {
 	to := &recorder{}
-	require.True(t, forward(to, []c.InputAreaRow{
+	require.Empty(t, forward(to, []c.InputAreaRow{
 		{Kind: c.InputAreaKindFocus, Pressed: true},
 		{Kind: c.InputAreaKindMove, X: 10, Y: 20},
 		{Kind: c.InputAreaKindButton, X: -5, Y: 20, Button: 1, Pressed: true, Modifiers: 4},
@@ -85,10 +85,10 @@ func TestAPasteStaysWhenItMust(t *testing.T) {
 		return []c.InputAreaRow{{Kind: c.InputAreaKindText, Text: "a"}, {Kind: c.InputAreaKindPaste, Text: text}, {Kind: c.InputAreaKindText, Text: "b"}}
 	}
 	to := &recorder{}
-	assert.True(t, forward(to, rows("p"), 1, 1, false), "turned off is no failure")
+	assert.Equal(t, noteKept, forward(to, rows("p"), 1, 1, false))
 	assert.Len(t, to.got, 2)
 	to = &recorder{}
-	assert.False(t, forward(to, rows(strings.Repeat("p", carrierwatch.MaxPaste+1)), 1, 1, true))
+	assert.Equal(t, noteTooLong, forward(to, rows(strings.Repeat("p", carrierwatch.MaxPaste+1)), 1, 1, true))
 	assert.Len(t, to.got, 2, "what was typed still goes")
 }
 

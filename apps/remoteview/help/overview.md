@@ -62,6 +62,10 @@ itself. Keys and buttons you still hold at that moment are released on the host.
 | From the host | What is copied on the host replaces what you copied here. |
 | Off | Neither. |
 
+The host has no clipboard of its own: a paste there always takes the text from
+here. Copying something on the host and pasting it there again therefore needs
+*Both ways*. A text over 1 MiB is not pasted.
+
 The setting is kept for the next window.
 
 ## Which hosts can be watched

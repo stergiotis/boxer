@@ -2,6 +2,7 @@ package remoteview
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"syscall"
@@ -118,13 +119,14 @@ func TestTheLastHostIsOfferedAgain(t *testing.T) {
 
 func TestReason(t *testing.T) {
 	for want, err := range map[string]error{
-		"Nothing listens at this port":       syscall.ECONNREFUSED,
-		"The host has gone silent":           carrierclient.ErrSilent,
-		"The host did not answer in time":    context.DeadlineExceeded,
-		"The host ended the connection":      io.EOF,
-		"No such endpoint":                   &streamegress.RefusedError{Reason: "no such endpoint."},
-		"Ssh ended: gone":                    &streamegress.SSHError{Detail: "gone"},
-		"There is no connection to the host": io.ErrClosedPipe,
+		"Nothing listens at this port":          syscall.ECONNREFUSED,
+		"The host has gone silent":              carrierclient.ErrSilent,
+		"The host did not answer in time":       context.DeadlineExceeded,
+		"The host ended the connection":         io.EOF,
+		"No such endpoint":                      &streamegress.RefusedError{Reason: "no such endpoint."},
+		"Ssh ended: gone":                       &streamegress.SSHError{Detail: "gone"},
+		"There is no connection to the host":    io.ErrClosedPipe,
+		"This application opens no connections": errors.Join(streamegress.ErrUnavailable, context.DeadlineExceeded),
 	} {
 		assert.Equal(t, want, reason(eh.Errorf("reading: %w", err)))
 	}

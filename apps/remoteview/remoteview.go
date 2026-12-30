@@ -173,7 +173,7 @@ func (inst *App) connect() {
 	queue := make(copies, 1)
 	if err == nil {
 		w, err = carrierwatch.New(carrierwatch.Config{
-			Open: open, Final: final, DialTimeout: streamegress.ConnectBudget,
+			Open: open, Final: streamegress.Final, DialTimeout: streamegress.ConnectBudget,
 			Label: "remote viewer", OnChange: hostwake.Wake, Logger: inst.log,
 			OnClipboard: func(text string) { inst.fromHost(queue, text) },
 		})

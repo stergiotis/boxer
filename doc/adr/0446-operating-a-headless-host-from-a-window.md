@@ -81,6 +81,9 @@ input. These rules prevent it:
   lost the keyboard and the pointer. The client reports that in the next frame,
   so Go reads the rows also in a frame that leaves the area out.
 - Giving up control sends the loss of focus first.
+- The host starts its stream anew when a viewer comes or goes and when its size
+  changes. The area stays over the last picture until the new stream has one,
+  so that this is not a loss of the keyboard.
 
 A connection that ends is handled by the host in the same way.
 
@@ -112,6 +115,10 @@ the next window. A stored value that a build does not know reads as *Off*.
   through the clipboard broker
   ([ADR-0317](./0317-clipboard-and-export-copy-by-reference-and-one-choke-point.md)),
   which records it with the remote screen as its source.
+
+The host has no clipboard of its own, so a paste there always takes the local
+text. Copying and pasting on the host itself therefore needs *Both ways*. A
+paste that the setting stops is said in the status row.
 
 Copy and cut are sent as Ctrl+C and Ctrl+X; the host makes a copy or a cut of
 them again.
@@ -182,6 +189,7 @@ The wire is unchanged.
 - An integration test of SD7 at 1 and 1.25 pixels per point: no resize without
   control, a size that stays, one that follows a dragged window, and the way
   back.
+- An integration test that types on while another viewer comes.
 - The delay from a button's edge to the changed picture, measured on 2026-12-30
   between two processes of one machine at 30 frames a second, 40 edges each,
   while the machine was busy with other work: a median of 53 ms for VP9, 56 ms

@@ -12,9 +12,10 @@ import (
 const (
 	// maxQueued bounds what waits for a connection that does not take it.
 	maxQueued = 4096
-	// MaxPaste is the most text [Watcher.Paste] takes. The host's WebSocket
-	// ends a connection over a message of 16 MiB.
-	MaxPaste = 8 << 20
+	// MaxPaste is the most text [Watcher.Paste] takes. Nothing else gets
+	// through while it is sent, and the host leaves a viewer that does not
+	// answer a ping within five seconds.
+	MaxPaste = 1 << 20
 )
 
 // ErrBehind ends a connection that does not take the input as fast as it is

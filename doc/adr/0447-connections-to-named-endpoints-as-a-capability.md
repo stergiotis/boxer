@@ -92,6 +92,10 @@ configuration cannot change:
 | `ConnectTimeout`, `ServerAliveInterval`, `ServerAliveCountMax` | a dead network is noticed within the viewer's own 15 seconds |
 | `LogLevel=INFO` | the reason of a failure is printed, whatever the configuration says |
 
+A jump host is reached by a second `ssh`, which the first starts without these
+options. `ssh` therefore runs in a session without a terminal and with
+`SSH_ASKPASS_REQUIRE=never`, so that neither can stop at a prompt.
+
 When `ssh` ends, the last lines it printed become the error of the connection.
 The host key and login failures get a sentence of their own that says what to do.
 Host names that begin with a dash are refused, and `--` precedes the host.
@@ -121,9 +125,11 @@ stays, and also takes an endpoint's name. The host connected to last is kept for
 the next window, which does not connect by itself. Reconnecting opens a new connection
 through the service and so leaves a new record.
 
-A refusal, an unknown or changed host key, a failed login and a forward the
-server forbids are not tried again by themselves: a person has to act, and
-servers lock out who repeats a login. Everything else is, as before.
+A refusal, an unknown or changed host key, a failed login, a forward the
+server forbids and a runtime that opens no connections are not tried again by
+themselves: a person has to act, and servers lock out who repeats a login.
+Everything else is, after a wait that doubles up to ten seconds. It starts over
+only after a connection that showed pictures for as long as that.
 
 ## Surfaces
 

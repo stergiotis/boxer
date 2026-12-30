@@ -2,10 +2,8 @@ package decode
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"io"
-	"strings"
 	"testing"
 	"time"
 
@@ -67,22 +65,6 @@ func TestReadBufferStaysWithinItsBounds(t *testing.T) {
 		})
 	}
 	require.Equal(t, 48000*2*4*int(readAheadMillis)/1000, readBufferBytes(testFormat))
-}
-
-func TestStderrTailKeepsTheLastBytes(t *testing.T) {
-	tail := newStderrTail(16)
-	_, err := tail.Write([]byte("abcdefgh"))
-	require.NoError(t, err)
-	require.Equal(t, "abcdefgh", tail.String())
-
-	_, err = tail.Write([]byte("0123456789"))
-	require.NoError(t, err)
-	require.Equal(t, "cdefgh0123456789", tail.String())
-
-	// One write larger than the whole tail keeps only its end.
-	_, err = tail.Write(bytes.Repeat([]byte("z"), 40))
-	require.NoError(t, err)
-	require.Equal(t, strings.Repeat("z", 16), tail.String())
 }
 
 func TestOpenFfmpegNilCtxDoesNotPanic(t *testing.T) {

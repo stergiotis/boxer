@@ -10,7 +10,6 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/streamegress"
-	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/carrierwatch"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
@@ -89,19 +88,24 @@ func TestPort(t *testing.T) {
 	}
 }
 
-// A refusal, a host key and a login are not tried again by themselves; a
-// network that is away or a host that has not started yet is.
-func TestFinal(t *testing.T) {
-	wrap := func(err error) error { return eh.Errorf("reading: %w", err) }
-	assert.True(t, final(wrap(&streamegress.RefusedError{Reason: "no"})))
-	for kind, want := range map[streamegress.SSHFailureE]bool{
-		streamegress.SSHFailureOther: false, streamegress.SSHFailureTarget: false,
-		streamegress.SSHFailureHostKeyUnknown: true, streamegress.SSHFailureHostKeyChanged: true,
-		streamegress.SSHFailureLogin: true, streamegress.SSHFailureForwardRefused: true,
-	} {
-		assert.Equal(t, want, final(wrap(&streamegress.SSHError{Kind: kind})), kind)
-	}
-	assert.False(t, final(errors.New("gone")))
+// A host that is offered but not usable is refused with its reason.
+func TestAnUnusableEndpointIsRefused(t *testing.T) {
+	inst := newApp()
+	inst.hosts = []streamegress.EndpointRecord{{Name: "local"}, {Name: "Lab", Error: "the name has capitals"}}
+	_, err := inst.opener(target{endpoint: "Lab"}, "")
+	assert.ErrorContains(t, err, "the name has capitals")
+}
+
+// The host starts its stream anew while it is operated, and the input stays.
+func TestInputStaysWhileAStreamStarts(t *testing.T) {
+	inst := newApp()
+	inst.session, inst.status.InControl = &session{}, true
+	inst.machine.Mirror(phaseWaiting)
+	assert.False(t, inst.operating(), "nothing to point at yet")
+	inst.picture = &videodecode.Picture{W: 2, H: 2}
+	assert.True(t, inst.operating())
+	inst.machine.Mirror(phaseLost)
+	assert.False(t, inst.operating())
 }
 
 func TestScreenSize(t *testing.T) {

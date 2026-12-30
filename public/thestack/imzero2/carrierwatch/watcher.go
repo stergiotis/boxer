@@ -40,7 +40,7 @@ const (
 	// StateNoVideo: connected to a host that sends drawing commands instead
 	// of video. It turns into StateWaiting if the host switches.
 	StateNoVideo
-	// StateLost: the connection ended and is opened again at Status.RetryAt.
+	// StateLost: the connection ended and is opened again after a while.
 	StateLost
 	// StateStopped: Run has returned.
 	StateStopped
@@ -72,6 +72,10 @@ var ErrNoDecoder = errors.New("no ffmpeg here decodes the host's video")
 // ErrGap ends a connection whose stream skipped an access unit.
 var ErrGap = errors.New("the video stream has a gap")
 
+// ErrNoPicture ends a connection whose stream started and never gave a
+// picture.
+var ErrNoPicture = errors.New("the video stream gives no picture")
+
 // Status is what a watcher knows about its session.
 type Status struct {
 	State StateE
@@ -96,15 +100,12 @@ type Status struct {
 	Cursor uint32
 	// Viewers is how many are connected to the host, this one included.
 	Viewers int
-	// Connects counts established connections, Units the access units and
-	// Bytes their size, over all of them.
+	// Connects counts established connections and Units the access units over
+	// all of them.
 	Connects uint64
 	Units    uint64
-	Bytes    uint64
 	// Err is why the last connection ended, until a picture arrives.
 	Err error
-	// RetryAt is when StateLost ends.
-	RetryAt time.Time
 }
 
 // Config says what to watch and how.
@@ -129,8 +130,8 @@ type Config struct {
 	// connection and must not block.
 	OnClipboard func(text string)
 	// DialTimeout bounds opening a connection, and then the handshake over
-	// it, and Silence how long a connection may
-	// carry nothing at all; zero takes 5 s and 15 s.
+	// it. Silence is how long a connection may carry nothing at all, and how
+	// long a stream may go without its first picture. Zero takes 5 s and 15 s.
 	DialTimeout time.Duration
 	Silence     time.Duration
 	Logger      zerolog.Logger
@@ -154,6 +155,11 @@ type Watcher struct {
 	// shown counts the pictures of earlier decoders, so that a picture's
 	// Version never repeats.
 	shown uint64
+	// since is when the current connection gave its first picture, or zero.
+	since time.Time
+
+	// stall ends a stream without a picture; only Run touches it.
+	stall *time.Timer
 }
 
 // New checks the configuration; [Watcher.Run] connects.
@@ -207,7 +213,6 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 	}()
 	wait := firstRetry
 	for {
-		before := inst.Status().Units
 		inst.update(func(st *Status) { st.State = StateConnecting })
 		err = inst.session(ctx)
 		if ctx.Err() != nil {
@@ -216,12 +221,12 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 		if errors.Is(err, ErrNoDecoder) || (inst.cfg.Final != nil && inst.cfg.Final(err)) {
 			return err
 		}
-		if inst.Status().Units > before {
+		if inst.lasted() {
 			wait = firstRetry
 		}
 		inst.cfg.Logger.Debug().Err(err).Dur("wait", wait).Msg("carrierwatch: connection ended")
 		inst.update(func(st *Status) {
-			st.State, st.Err, st.RetryAt = StateLost, err, time.Now().Add(wait)
+			st.State, st.Err = StateLost, err
 			st.Active, st.Viewers = false, 0
 			st.Control, st.InControl, st.Cursor = false, false, 0
 		})
@@ -232,6 +237,16 @@ func (inst *Watcher) Run(ctx context.Context) (err error) {
 		}
 		wait = min(wait*2, lastRetry)
 	}
+}
+
+// lasted says that the connection which just ended was a good one, so that the
+// next failure is a new one. A picture is not enough: a stream that breaks
+// right after its first would otherwise be opened twice a second for good, with
+// a login each time over SSH.
+func (inst *Watcher) lasted() (yes bool) {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return !inst.since.IsZero() && time.Since(inst.since) >= lastRetry
 }
 
 func (inst *Watcher) update(f func(st *Status)) {
@@ -249,6 +264,9 @@ func (inst *Watcher) changed() {
 
 // session is one connection, from dialling to its end.
 func (inst *Watcher) session(ctx context.Context) (err error) {
+	inst.mu.Lock()
+	inst.since = time.Time{}
+	inst.mu.Unlock()
 	dialCtx, cancel := context.WithTimeout(ctx, inst.cfg.DialTimeout)
 	conn, err := inst.cfg.Open(dialCtx)
 	cancel()
@@ -314,10 +332,12 @@ func (inst *Watcher) session(ctx context.Context) (err error) {
 			case v.GetFrameIndex() != next:
 				return eb.Build().Uint64("expected", next).Uint64("got", v.GetFrameIndex()).Errorf("unable to go on: %w", ErrGap)
 			}
+			if !started {
+				inst.expectPicture(client)
+			}
 			started, next = true, v.GetFrameIndex()+1
 			inst.mu.Lock()
 			inst.status.Units++
-			inst.status.Bytes += uint64(len(v.GetData()))
 			inst.mu.Unlock()
 			if err = inst.dec.Decode(v.GetData()); err != nil {
 				return err
@@ -348,7 +368,7 @@ func (inst *Watcher) startStream(ctx context.Context, hello *carrierclient.Sessi
 		if noVideo {
 			st.State, st.Err = StateNoVideo, nil
 		}
-		st.Codec, st.WidthPx, st.HeightPx, st.PixelsPerPoint = codec, w, h, hello.GetPixelsPerPoint()
+		st.Codec, st.WidthPx, st.HeightPx, st.PixelsPerPoint = codec, w, h, saneScale(hello.GetPixelsPerPoint())
 	})
 	if noVideo {
 		return nil
@@ -375,9 +395,35 @@ func (inst *Watcher) startStream(ctx context.Context, hello *carrierclient.Sessi
 	return nil
 }
 
+// saneScale is a host's pixels per point within the range a host lays its
+// screen out in, and 1 for none.
+func saneScale(v float32) (scale float32) {
+	if !(v > 0) { // also NaN
+		return 1
+	}
+	return min(max(v, 0.25), 4)
+}
+
+// expectPicture ends the connection if the stream that just started gives no
+// picture in time. A decoder may take what it cannot use without a word.
+func (inst *Watcher) expectPicture(client *carrierclient.Client) {
+	inst.mu.Lock()
+	out := inst.out
+	inst.mu.Unlock()
+	inst.stall = time.AfterFunc(inst.cfg.Silence, func() {
+		if inst.Status().State == StateWaiting {
+			out.fail(eh.Errorf("unable to go on: %w", ErrNoPicture))
+			_ = client.Close() // ends the reading side
+		}
+	})
+}
+
 // pictureArrived runs on the decoder's goroutine.
 func (inst *Watcher) pictureArrived() {
 	inst.mu.Lock()
+	if inst.since.IsZero() {
+		inst.since = time.Now()
+	}
 	inst.status.State, inst.status.Err = StateWatching, nil
 	inst.mu.Unlock()
 	inst.changed()
@@ -386,6 +432,10 @@ func (inst *Watcher) pictureArrived() {
 // closeDecoder ends the current decoder and keeps its last picture. It waits
 // for the decoder without holding the lock, which pictureArrived takes.
 func (inst *Watcher) closeDecoder() {
+	if inst.stall != nil {
+		inst.stall.Stop()
+		inst.stall = nil
+	}
 	inst.mu.Lock()
 	dec := inst.dec
 	inst.mu.Unlock()

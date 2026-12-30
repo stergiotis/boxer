@@ -22,7 +22,11 @@ const (
 	sourceClipboard = "clipboard"
 
 	tipControl   = "Send the host your keys, pointer and pastes while they are over its screen. If another viewer operates the host, this takes it over. F1, F2, F8, Ctrl+Enter and the desktop's Alt shortcuts stay here."
-	tipClipboard = "Which way copied text travels while you have control. To the host: only when you paste there. From the host: whenever something is copied there, which replaces what you copied here."
+	tipClipboard = "Which way copied text travels while you have control. To the host: only when you paste there. From the host: whenever something is copied there, which replaces what you copied here. A paste there always takes the text from here, so copying and pasting on the host itself needs both ways."
+	tipNoControl = "Available once the window is watching a host."
+
+	noteTooLong = "The text is too long to paste on the host"
+	noteKept    = "Nothing was pasted: the Clipboard setting keeps your text here"
 )
 
 // clipboardE says which way copied text may travel.
@@ -162,16 +166,21 @@ func (inst *App) writeCopies(work context.Context, queue copies) {
 }
 
 // host is the part of the watcher that takes input.
-type host interface {
+type hostI interface {
 	Send(events ...*carrierclient.InputEvent) (sent bool)
 	Paste(text string) (sent bool)
 }
 
-var _ host = (*carrierwatch.Watcher)(nil)
+var _ hostI = (*carrierwatch.Watcher)(nil)
 
-// operating says whether the remote screen takes input this frame.
+// operating says whether the remote screen takes input this frame. The host
+// starts a new stream when a viewer comes or goes and when its size changes;
+// until that has a picture the last one takes the input, since an area that is
+// not drawn loses the keyboard.
 func (inst *App) operating() (yes bool) {
-	return inst.session != nil && inst.status.InControl && inst.machine.Current() == phaseWatching
+	ph := inst.machine.Current()
+	return inst.session != nil && inst.status.InControl &&
+		(ph == phaseWatching || (ph == phaseWaiting && inst.picture != nil))
 }
 
 // forwardInput sends last frame's events over the remote screen. It runs in
@@ -183,8 +192,8 @@ func (inst *App) forwardInput() {
 	if len(rows) == 0 || inst.session == nil || inst.perAreaX <= 0 || inst.perAreaY <= 0 {
 		return
 	}
-	if !forward(inst.session.watcher, rows, inst.perAreaX, inst.perAreaY, inst.clipboardSetting().toHost()) {
-		inst.note.set("The text is too long to paste on the host")
+	if left := forward(inst.session.watcher, rows, inst.perAreaX, inst.perAreaY, inst.clipboardSetting().toHost()); left != "" && inst.status.InControl {
+		inst.note.set(left)
 	}
 }
 
@@ -192,10 +201,9 @@ func (inst *App) forwardInput() {
 const modCommand = 2 | 16 // ctrl and the platform's command key
 
 // forward translates events over the area into the host's input. perX and perY
-// are the host's points per point of the area. It returns false when a paste
-// was too long; what else is refused, for want of control, is meant to be.
-func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok bool) {
-	ok = true
+// are the host's points per point of the area. left is why a paste was left out,
+// for the person; what else is refused, for want of control, is meant to be.
+func forward(to hostI, rows []c.InputAreaRow, perX, perY float32, paste bool) (left string) {
 	events := make([]*carrierclient.InputEvent, 0, len(rows))
 	key := func(name string, row c.InputAreaRow, mods uint32) {
 		events = append(events, &carrierclient.InputEvent{Event: &carrierclient.InputEvent_Key{Key: &carrierclient.KeyEvent{
@@ -225,10 +233,11 @@ func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok
 			continue
 		case c.InputAreaKindPaste:
 			if !paste {
+				left = noteKept
 				continue
 			}
 			if len(row.Text) > carrierwatch.MaxPaste {
-				ok = false
+				left = noteTooLong
 				continue
 			}
 			to.Send(events...)
@@ -261,19 +270,21 @@ func forward(to host, rows []c.InputAreaRow, perX, perY float32, paste bool) (ok
 	if len(events) > 0 {
 		to.Send(events...)
 	}
-	return ok
+	return left
 }
 
 // renderControl draws the switch and the clipboard setting.
 func (inst *App) renderControl() {
-	ready := inst.machine.Current() == phaseWatching
-	for range c.HoverText(tipControl).KeepIter() {
+	// Control can be given up in any state that has it.
+	ready, tip := inst.machine.Current() == phaseWatching || inst.status.Control, tipControl
+	if !ready {
+		tip = tipNoControl
+	}
+	for range c.HoverText(tip).KeepIter() {
 		for range c.EnabledUi(ready).KeepIter() {
 			changed := c.Checkbox(inst.ids.PrepareStr("control"), inst.control, "Control").SendRespVal(&inst.control).HasChanged()
 			switch {
-			case inst.session == nil:
-				inst.control = false
-			case changed:
+			case changed && inst.session != nil:
 				inst.session.watcher.SetControl(inst.control)
 			case inst.control != inst.status.Control:
 				// It ended without a click here.

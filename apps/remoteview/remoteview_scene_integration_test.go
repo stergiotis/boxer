@@ -258,3 +258,37 @@ func TestScalesWithTheWindow(t *testing.T) {
 	require.InDelta(t, before.W-120, after.W, 25)
 	require.InDelta(t, after.W*800/2000, after.H, 2, "the proportions stay")
 }
+
+// Another viewer makes the host start its stream anew. What is typed after it
+// came still arrives, without a click on the picture.
+func TestTypingSurvivesAnotherViewer(t *testing.T) {
+	t.Parallel()
+	remote := scenetest.Launch(t, scene.Spec{Launch: "hello", Size: "800x500", Env: map[string]string{"IMZERO2_HEADLESS_CODEC": "vp9"}})
+	input := func(n *carrierclient.TreeNode) bool { return n.Role == "text_input" }
+	field := node(t, remote.Client, "the name field", input)
+	_ = remote.Client.Close()
+	here := scenetest.Launch(t, scene.Spec{Launch: "remoteview", Size: "1100x760",
+		Env: map[string]string{"BOXER_REMOTEVIEW_ADDRESS": carrier(remote)}}).Client
+	node(t, here, "the picture", valued("800×500"))
+	require.NoError(t, here.ClickNode(node(t, here, "the switch", named("Control")).Id))
+	node(t, here, "control", valued("in control"))
+	screen := node(t, here, "the remote screen", named("Remote screen"))
+	require.NoError(t, here.ClickAt(screen.X+(field.X+field.W/2)*screen.W/800, screen.Y+(field.Y+field.H/2)*screen.H/500))
+	require.NoError(t, here.Idle(150*time.Millisecond))
+	require.NoError(t, here.PressKey("a", 2|16)) // ctrl and command
+	require.NoError(t, here.TypeText("before"))
+	require.NoError(t, here.Idle(300*time.Millisecond))
+
+	there, err := carrierclient.Connect(carrierclient.Config{URL: remote.URL, Label: "a watcher", DecodesVideo: true})
+	require.NoError(t, err)
+	defer func() { _ = there.Close() }()
+	node(t, here, "both viewers", valued("2 viewers"))
+	require.NoError(t, there.Idle(500*time.Millisecond))
+	require.NoError(t, here.TypeText("AFTER"))
+	require.NoError(t, here.Idle(500*time.Millisecond))
+
+	// Only the active viewer is told what the host shows.
+	require.NoError(t, there.PostControl(&carrierclient.SessionControl{Control: &carrierclient.SessionControl_TakeSession{TakeSession: &carrierclient.TakeSession{}}}))
+	require.NoError(t, there.Idle(200*time.Millisecond))
+	require.Equal(t, "beforeAFTER", node(t, there, "the name field", input).Value)
+}

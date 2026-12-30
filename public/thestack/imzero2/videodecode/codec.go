@@ -23,9 +23,6 @@ const (
 	CodecAV1Hi444
 )
 
-// AllCodecs lists the codecs a host may send.
-var AllCodecs = []CodecE{CodecH264, CodecVP9, CodecAV1, CodecAV1Hi444}
-
 func (inst CodecE) String() (s string) {
 	switch inst {
 	case CodecH264:

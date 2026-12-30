@@ -112,6 +112,8 @@ func reason(err error) (s string) {
 	var ssh *streamegress.SSHError
 	var timeout net.Error
 	switch {
+	case errors.Is(err, streamegress.ErrUnavailable):
+		s = streamegress.ErrUnavailable.Error()
 	case errors.As(err, &ssh):
 		s = ssh.Error()
 	case errors.As(err, &refused):
@@ -124,6 +126,8 @@ func reason(err error) (s string) {
 		s = "the host does not take the input fast enough"
 	case errors.Is(err, carrierwatch.ErrGap):
 		s = "part of the video did not arrive"
+	case errors.Is(err, carrierwatch.ErrNoPicture):
+		s = "the host's video gives no picture here"
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
 		s = "the host did not answer in time"
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
@@ -192,6 +196,9 @@ func (inst *App) opener(t target, listen string) (open func(ctx context.Context)
 	} else {
 		for _, h := range inst.hosts {
 			if h.Name == t.endpoint {
+				if h.Error != "" {
+					return nil, eb.Build().Str("endpoint", h.Name).Errorf("this host is not configured in a usable way: %w", errors.New(h.Error))
+				}
 				address = h.Address
 				break
 			}
@@ -204,23 +211,6 @@ func (inst *App) opener(t target, listen string) (open func(ctx context.Context)
 	return func(ctx context.Context) (net.Conn, error) {
 		return streamegress.Open(ctx, bus, Protocol, t.endpoint, req)
 	}, nil
-}
-
-// final says that opening the connection again would fail the same way. A
-// login is not repeated because servers lock out who does.
-func final(err error) (yes bool) {
-	if refused := (*streamegress.RefusedError)(nil); errors.As(err, &refused) {
-		return true
-	}
-	if ssh := (*streamegress.SSHError)(nil); errors.As(err, &ssh) {
-		switch ssh.Kind {
-		case streamegress.SSHFailureHostKeyUnknown, streamegress.SSHFailureHostKeyChanged,
-			streamegress.SSHFailureLogin, streamegress.SSHFailureForwardRefused:
-			return true
-		case streamegress.SSHFailureTarget, streamegress.SSHFailureOther:
-		}
-	}
-	return false
 }
 
 func hostText(name string) (s string) {

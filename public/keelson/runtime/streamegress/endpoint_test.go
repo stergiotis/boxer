@@ -103,13 +103,3 @@ func TestClassify(t *testing.T) {
 	}
 	assert.LessOrEqual(t, len([]rune(classify(a, string(long)).Detail)), detailMax+1)
 }
-
-func TestTailKeepsTheEnd(t *testing.T) {
-	tl := &tail{max: 4}
-	for _, s := range []string{"ab", "cdef", "g"} {
-		n, err := tl.Write([]byte(s))
-		require.NoError(t, err)
-		assert.Equal(t, len(s), n)
-	}
-	assert.Equal(t, "defg", tl.String())
-}
