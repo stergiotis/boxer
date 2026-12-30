@@ -45,6 +45,8 @@ const (
 	// PrepareGo(src) and serve the whole file where a (clamped, empty) window
 	// was asked for.
 	langGoLines
+	langRust
+	langRustLines
 	langMarkdown
 	langRegex
 	// langRegexList is distinct from langRegex for the same reason: both

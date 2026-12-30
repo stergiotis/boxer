@@ -27,6 +27,8 @@ type LanguageHighlighterF func(src string) []ColourSpan
 var builtinLanguages = map[string]func(src string) typed.RetainedFffiHolderTyped[c.CodeViewJobS]{
 	"go":       PrepareGo,
 	"golang":   PrepareGo,
+	"rust":     PrepareRust,
+	"rs":       PrepareRust,
 	"sql":      PrepareSql,
 	"json":     PrepareJson,
 	"markdown": PrepareMarkdown,
