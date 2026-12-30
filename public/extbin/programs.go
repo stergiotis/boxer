@@ -27,7 +27,7 @@ var (
 	// probe, so one airgap setting points every ffmpeg spawn at one build.
 	FfmpegBin = env.NewPath(env.Spec{
 		Name:        "IMZERO2_FFMPEG_BIN",
-		Description: "explicit path to the ffmpeg binary the headless encoder, the lane probe and the audio decoder spawn; empty uses the PATH lookup",
+		Description: "explicit path to the ffmpeg binary the headless encoder, the lane probe, the audio decoder and the remote viewer spawn; empty uses the PATH lookup",
 		Category:    env.CategorySystem,
 	})
 	FfprobeBin = env.NewPath(env.Spec{
@@ -120,6 +120,8 @@ var (
 	// f32le frames out of it. It reuses IMZERO2_FFMPEG_BIN — the variable the
 	// Rust client's headless encoder already honours — so one airgap setting
 	// points every ffmpeg spawn in the toolkit at the same bundled build.
+	// The viewer of a remote host decodes its video with it too, which needs
+	// the ivf demuxer, the rawvideo encoder and a decoder for the lane's codec.
 	Ffmpeg = Declare(Program{
 		Name:        "ffmpeg",
 		Kind:        Host,

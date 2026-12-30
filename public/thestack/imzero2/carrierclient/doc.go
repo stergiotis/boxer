@@ -3,7 +3,7 @@
 // actuation and capture-on-demand added by [ADR-0154].
 //
 // It is the non-browser counterpart to the shipped viewer. Where the browser
-// decodes the video stream and shows it to a person, this client ignores the
+// decodes the video stream and shows it to a person, a driver ignores the
 // pixels on the wire entirely and asks the host to write PNGs at moments it
 // chooses — so a scripted run needs no compositor, no browser, no GPU
 // compositing path and no `egui_inspection` port. That last part is the reason
@@ -29,6 +29,10 @@
 // (ADR-0086); the first connection to a host is admitted active, so a driver
 // pointed at a host someone is already watching will be passive and silently
 // ineffective.
+//
+// A viewer uses the same client the other way round: it sets
+// Config.DecodesVideo, reads every message with [Client.Next] and decodes the
+// video itself, as package carrierwatch does.
 //
 // [ADR-0024]: https://github.com/stergiotis/boxer/blob/main/doc/adr/0024-imzero2-remote-access-browser-viewer.md
 // [ADR-0154]: https://github.com/stergiotis/boxer/blob/main/doc/adr/0154-headless-carrier-tree-and-driver.md

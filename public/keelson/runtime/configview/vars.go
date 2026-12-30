@@ -158,6 +158,7 @@ var sectionTitles = map[string]string{
 	"boxer-agentconsole":                "Agent console",
 	"boxer-imagescope":                  "Image viewer",
 	"boxer-mdedit":                      "Markdown editor",
+	"boxer-remoteview":                  "Remote viewer",
 	"boxer-sqlappletcreator":            "SQL applet creator",
 	"boxer-lading":                      "File snapshots",
 	"runinfo":                           "Run identity",

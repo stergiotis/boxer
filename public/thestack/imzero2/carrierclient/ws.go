@@ -69,6 +69,9 @@ type wsConn struct {
 	conn    net.Conn
 	br      *bufio.Reader
 	writeMu sync.Mutex
+	// lastFrame is when the latest frame of any kind started to arrive. Only
+	// the reading goroutine touches it.
+	lastFrame time.Time
 }
 
 // wsDial performs the opening handshake against a ws:// URL.
@@ -283,6 +286,7 @@ func (inst *wsConn) readBinary(deadline time.Time) (payload []byte, err error) {
 		if _, err = io.ReadFull(inst.br, b[:]); err != nil {
 			return nil, err // a timeout here is mid-frame: the stream is unusable
 		}
+		inst.lastFrame = time.Now()
 		fin := b[0]&0x80 != 0
 		opcode := b[0] & 0x0F
 		masked := b[1]&0x80 != 0
