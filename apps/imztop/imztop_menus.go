@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
@@ -32,40 +33,30 @@ const (
 // RenderMenus is the window's menus, in the menu bar the host draws. A
 // command that does not apply is greyed with its reason in the hover.
 func (inst *App) RenderMenus(app.FrameContextI) {
-	item := func(key, label, tip, why string, on bool) (chosen bool) {
-		if why != "" {
-			tip = why
-		}
-		for range c.EnabledUi(why == "").KeepIter() {
-			chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Selected(on).HoverText(tip).
-				SendResp().HasPrimaryClicked() && why == ""
-		}
-		return
-	}
 	for range c.MenuButton(atomsMenuView).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
-			if item("tree", "Show processes under their parents", tipTree, "", inst.procView.Tree) {
+			if cmdwidget.Check(inst.ids.PrepareStr("tree"), "Show processes under their parents", inst.procView.Tree).Tip(tipTree).SendResp() {
 				inst.toggleProcTree()
 			}
 			noFilter := ""
 			if inst.procView.Filter == "" {
 				noFilter = whyNoFilter
 			}
-			if item("clear", "Clear the process filter", "List every process again", noFilter, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("clear"), "Clear the process filter").Tip("List every process again").Why(noFilter).SendResp() {
 				inst.clearProcFilter()
 			}
 			c.Separator().Send()
-			if item("smooth", "Smooth the history plots", tipSmooth, "", inst.smooth.On) {
+			if cmdwidget.Check(inst.ids.PrepareStr("smooth"), "Smooth the history plots", inst.smooth.On).Tip(tipSmooth).SendResp() {
 				inst.smooth.On = !inst.smooth.On
 			}
 			off := ""
 			if !inst.smooth.On {
 				off = whyNotSmoothing
 			}
-			if item("smooth-more", "Smooth more", smoothTip(inst.smooth, smoothStep), off, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("smooth-more"), "Smooth more").Tip(smoothTip(inst.smooth, smoothStep)).Why(off).SendResp() {
 				inst.smooth.SetHalfWidth(inst.smooth.HalfWidth() + smoothStep)
 			}
-			if item("smooth-less", "Smooth less", smoothTip(inst.smooth, -smoothStep), off, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("smooth-less"), "Smooth less").Tip(smoothTip(inst.smooth, -smoothStep)).Why(off).SendResp() {
 				inst.smooth.SetHalfWidth(inst.smooth.HalfWidth() - smoothStep)
 			}
 		}
@@ -82,7 +73,7 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 			default:
 				frozen = s.IsPaused()
 			}
-			if item("freeze", labelFreeze, tipFreeze, noFreeze, frozen) {
+			if cmdwidget.Check(inst.ids.PrepareStr("freeze"), labelFreeze, frozen).Tip(tipFreeze).Why(noFreeze).SendResp() {
 				inst.freezeGesture(s, !frozen)
 			}
 			c.Separator().Send()
@@ -90,10 +81,10 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 			if inst.frameReplay.State != ReplayOff {
 				noOpen, noLeave = whyReplayOpen, ""
 			}
-			if item("replay", "Replay the last ten minutes", tipReplay, noOpen, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("replay"), "Replay the last ten minutes").Tip(tipReplay).Why(noOpen).SendResp() {
 				inst.enterReplayGesture()
 			}
-			if item("leave", "Leave the replay", tipLeaveReplay, noLeave, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("leave"), "Leave the replay").Tip(tipLeaveReplay).Why(noLeave).SendResp() {
 				gestureOrShared(inst, opLeaveReplay, appops.None{}, func() { _ = LeaveReplay() })
 			}
 		}

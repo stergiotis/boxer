@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdline"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/markdown"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
@@ -53,40 +54,6 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 	}
 }
 
-// menuItem draws one command, greyed with why in its hover when why is not
-// ""; it says whether the command was chosen.
-func (inst *App) menuItem(key, label, tip, shortcut, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		b := c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep())
-		if shortcut != "" {
-			b = b.ShortcutText(shortcut)
-		}
-		if tip != "" {
-			b = b.HoverText(tip)
-		}
-		chosen = b.SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
-// menuCheck draws a setting as a checked item; it says whether it was
-// clicked.
-func (inst *App) menuCheck(key, label, tip string, on bool, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	box := on
-	for range c.EnabledUi(why == "").KeepIter() {
-		for range c.HoverText(tip).KeepIter() {
-			clicked = c.Checkbox(inst.ids.PrepareStr(key), on, label).SendRespVal(&box).HasPrimaryClicked() && why == ""
-		}
-	}
-	return
-}
-
 const (
 	whyFileBusy   = "A file is being chosen, read or written."
 	whySending    = "The document is on its way to boxer.facts."
@@ -101,13 +68,13 @@ func (inst *App) renderFileMenu() {
 	if inst.fileUnsettled() {
 		why = whyFileBusy
 	}
-	if inst.menuItem("open", icons.PhFolderOpen+" Open…", tipOpen, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("open"), icons.PhFolderOpen+" Open…").Tip(tipOpen).Why(why).SendResp() {
 		inst.openFile()
 	}
-	if inst.menuItem("save", icons.PhFloppyDisk+" Save", tipSave, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("save"), icons.PhFloppyDisk+" Save").Tip(tipSave).Why(why).SendResp() {
 		inst.saveFile(false)
 	}
-	if inst.menuItem("saveas", "Save as…", tipSaveAs, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("saveas"), "Save as…").Tip(tipSaveAs).Why(why).SendResp() {
 		inst.saveFile(true)
 	}
 	c.Separator().Send()
@@ -115,14 +82,14 @@ func (inst *App) renderFileMenu() {
 	if inst.exportInFlight() {
 		copying = whyCopying
 	}
-	if inst.menuItem("copy", "Copy the document", tipCopy, "", copying) {
+	if cmdwidget.Item(inst.ids.PrepareStr("copy"), "Copy the document").Tip(tipCopy).Why(copying).SendResp() {
 		inst.exportClipboard()
 	}
 	why = copying
 	if _, ok := inst.linkHere(); !ok {
 		why = whyNoLink
 	}
-	if inst.menuItem("copylink", "Copy a link to this place", tipCopyLink, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("copylink"), "Copy a link to this place").Tip(tipCopyLink).Why(why).SendResp() {
 		if link, ok := inst.linkHere(); ok {
 			// Composed by the app from the caret's place: the system's label.
 			inst.copyToClipboard("the link", link, agentrun.Label{Level: agentrun.LevelSystem}, false)
@@ -132,7 +99,7 @@ func (inst *App) renderFileMenu() {
 	if inst.snapRef == nil {
 		why = whyNoSnapshot
 	}
-	if inst.menuItem("mountcmd", "Copy the rclone mount command", tipMountCommand, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("mountcmd"), "Copy the rclone mount command").Tip(tipMountCommand).Why(why).SendResp() {
 		inst.copyMountCommand()
 	}
 	c.Separator().Send()
@@ -140,10 +107,10 @@ func (inst *App) renderFileMenu() {
 	if inst.sendInFlight() {
 		why = whySending
 	}
-	if inst.menuItem("upload", "Upload to boxer.facts", tipUpload, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("upload"), "Upload to boxer.facts").Tip(tipUpload).Why(why).SendResp() {
 		inst.sendDoc(false)
 	}
-	if inst.menuItem("sendplay", "Send to play", tipSendPlay, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("sendplay"), "Send to play").Tip(tipSendPlay).Why(why).SendResp() {
 		inst.sendDoc(true)
 	}
 	why = ""
@@ -153,7 +120,7 @@ func (inst *App) renderFileMenu() {
 	case inst.notebookBusy():
 		why = "The notebook window is being opened."
 	}
-	if inst.menuItem("opennotebook", "Open in notebook", tipOpenNotebook, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("opennotebook"), "Open in notebook").Tip(tipOpenNotebook).Why(why).SendResp() {
 		inst.openInNotebook()
 	}
 }
@@ -186,10 +153,10 @@ func (inst *App) renderEditMenu() {
 			redo = whyNothingRedo
 		}
 	}
-	if inst.menuItem("undo", "Undo", "", "Ctrl+Z", undo) {
+	if cmdwidget.Item(inst.ids.PrepareStr("undo"), "Undo").Shortcut("Ctrl+Z").Why(undo).SendResp() {
 		inst.inBlocks(func() { inst.blocks.Undo() })
 	}
-	if inst.menuItem("redo", "Redo", "", "Ctrl+Y", redo) {
+	if cmdwidget.Item(inst.ids.PrepareStr("redo"), "Redo").Shortcut("Ctrl+Y").Why(redo).SendResp() {
 		inst.inBlocks(func() { inst.blocks.Redo() })
 	}
 	c.Separator().Send()
@@ -206,13 +173,13 @@ func (inst *App) renderEditMenu() {
 	case len(inst.find.matches) == 0:
 		step = whyNoMatch
 	}
-	if inst.menuItem("find-next", "Find next", tipFindNext, "Enter", step) {
+	if cmdwidget.Item(inst.ids.PrepareStr("find-next"), "Find next").Shortcut("Enter").Tip(tipFindNext).Why(step).SendResp() {
 		inst.gotoMatch(stepIndex(inst.find.idx, len(inst.find.matches), 1), true)
 	}
-	if inst.menuItem("find-prev", "Find previous", tipFindPrev, "Shift+Enter", step) {
+	if cmdwidget.Item(inst.ids.PrepareStr("find-prev"), "Find previous").Shortcut("Shift+Enter").Tip(tipFindPrev).Why(step).SendResp() {
 		inst.gotoMatch(stepIndex(inst.find.idx, len(inst.find.matches), -1), true)
 	}
-	if inst.menuCheck("replace", "Replace", tipReplaceField, inst.find.showReplace, inst.whyNoReplace()) {
+	if cmdwidget.Check(inst.ids.PrepareStr("replace"), "Replace", inst.find.showReplace).Tip(tipReplaceField).Why(inst.whyNoReplace()).SendResp() {
 		inst.find.showReplace = !inst.find.showReplace
 	}
 	c.Separator().Send()
@@ -223,10 +190,10 @@ func (inst *App) renderEditMenu() {
 	case inst.doc == nil || len(inst.doc.Headings()) == 0:
 		why = whyNoHeadings
 	}
-	if inst.menuItem("renumber", "Number the headings", tipOutlineRenumber, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("renumber"), "Number the headings").Tip(tipOutlineRenumber).Why(why).SendResp() {
 		inst.numberAction = numberActRenumber
 	}
-	if inst.menuItem("unnumber", "Remove the heading numbers", tipOutlineStripNumbers, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("unnumber"), "Remove the heading numbers").Tip(tipOutlineStripNumbers).Why(why).SendResp() {
 		inst.numberAction = numberActStrip
 	}
 }
@@ -250,7 +217,7 @@ var headingItems = []struct {
 func (inst *App) renderFormatMenu() {
 	why := inst.whyNoFormat()
 	for _, act := range formatActions {
-		if inst.menuItem(act.key, act.name, act.tip, act.shortcut, why) {
+		if cmdwidget.Item(inst.ids.PrepareStr(act.key), act.name).Shortcut(act.shortcut).Tip(act.tip).Why(why).SendResp() {
 			inst.format(act)
 		}
 	}
@@ -259,7 +226,7 @@ func (inst *App) renderFormatMenu() {
 		why = "A table's cell is no heading."
 	}
 	for _, h := range headingItems {
-		if inst.menuItem(h.key, h.label, "Make the line the caret is in one.", h.shortcut, why) {
+		if cmdwidget.Item(inst.ids.PrepareStr(h.key), h.label).Shortcut(h.shortcut).Tip("Make the line the caret is in one.").Why(why).SendResp() {
 			inst.setHeading(h.level)
 		}
 	}
@@ -274,7 +241,7 @@ func (inst *App) renderInsertMenu() {
 		if i == 3 || i == 6 || i == 9 {
 			c.Separator().Send()
 		}
-		if inst.menuItem(t.Name, t.Name, "Put one below the block the caret is in.", "", why) {
+		if cmdwidget.Item(inst.ids.PrepareStr(t.Name), t.Name).Tip("Put one below the block the caret is in.").Why(why).SendResp() {
 			inst.insertBlock(t)
 		}
 	}
@@ -286,7 +253,7 @@ func (inst *App) renderViewMenu() {
 	}
 	c.Separator().Send()
 	for _, v := range sideViews {
-		if open := inst.sideOpen(v.tab); inst.menuCheck(v.key, v.title, v.tip, *open, "") {
+		if open := inst.sideOpen(v.tab); cmdwidget.Check(inst.ids.PrepareStr(v.key), v.title, *open).Tip(v.tip).SendResp() {
 			*open = !*open
 		}
 	}

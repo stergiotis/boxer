@@ -9,6 +9,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
@@ -78,7 +79,7 @@ func (inst *App) renderJob(snap snapshot, job watchbillstore.Job, found bool) {
 		return
 	case !found:
 		c.Label("The selected job, " + inst.selectedID + ", is not among the jobs read. The state filter may leave it out, or it has been removed since.").Wrap().Send()
-		if inst.whyNoClearing() == "" && inst.button("clear-lost", "Clear filters", tipClear, c.ButtonKindSecondary, "") {
+		if inst.whyNoClearing() == "" && cmdwidget.Button(inst.ids.PrepareStr("clear-lost"), "Clear filters").Tip(tipClear).SendResp() {
 			inst.clear()
 		}
 		return
@@ -97,10 +98,10 @@ func (inst *App) renderJob(snap snapshot, job watchbillstore.Job, found bool) {
 		if whyRetry == "" {
 			kind = c.ButtonKindPrimary
 		}
-		if inst.button("retry", "Retry job", tipRetry, kind, whyRetry) {
+		if cmdwidget.Button(inst.ids.PrepareStr("retry"), "Retry job").Kind(kind).Tip(tipRetry).Why(whyRetry).SendResp() {
 			inst.askRetry(job.ID)
 		}
-		if inst.button("cancel", "Cancel job", tipCancel, c.ButtonKindDangerGhost, whyCancel) {
+		if cmdwidget.Button(inst.ids.PrepareStr("cancel"), "Cancel job").Kind(c.ButtonKindDangerGhost).Tip(tipCancel).Why(whyCancel).SendResp() {
 			inst.askCancel(job.ID)
 		}
 	}

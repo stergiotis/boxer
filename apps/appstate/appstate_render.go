@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 )
@@ -169,29 +170,17 @@ func (inst *App) renderApp(snap snapshot, l *listing) {
 func (inst *App) renderCommands(snap snapshot, l *listing, s appSummary) {
 	for range c.Horizontal().KeepIter() {
 		whyClear := inst.whyNoClear(l, snap.inflight)
-		if inst.button("clear", labelClear, tipClear, whyClear) {
+		if cmdwidget.Button(inst.ids.PrepareStr("clear"), labelClear).Kind(c.ButtonKindDangerGhost).Tip(tipClear).Why(whyClear).SendResp() {
 			inst.armClear(l.entries[l.entry(inst.picked)])
 		}
-		if inst.button("forget", labelForget, tipForget, inst.whyNoForget(l, snap.inflight)) {
+		if cmdwidget.Button(inst.ids.PrepareStr("forget"), labelForget).Kind(c.ButtonKindDangerGhost).
+			Tip(tipForget).Why(inst.whyNoForget(l, snap.inflight)).SendResp() {
 			inst.armForget(s)
 		}
 		if whyClear != "" {
 			c.LabelAtoms(c.Atoms().BeginRichText(whyClear).Weak().End().Keep()).Selectable(false).Send()
 		}
 	}
-}
-
-// button draws a clearing command, greyed with its reason in the hover where
-// why says it does not apply.
-func (inst *App) button(key, label, tip, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(c.ButtonKindDangerGhost).ReserveFrame().
-			HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
 }
 
 func (inst *App) whyNoClear(l *listing, inflight int) string {

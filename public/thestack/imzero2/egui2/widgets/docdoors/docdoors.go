@@ -22,6 +22,7 @@ import (
 	"strconv"
 
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
 )
 
@@ -297,26 +298,26 @@ func RenderMenu(in MenuInput) (res MenuResult) {
 		if in.FileBusy {
 			label, why = LabelOpenFileBusy, WhyFileBusy
 		}
-		res.File = menuItem(in.Ids.PrepareStr("file"), label, tip, why)
+		res.File = cmdwidget.Item(in.Ids.PrepareStr("file"), label).Tip(tip).Why(why).SendResp()
 		if in.FileList {
 			res.FileList, res.FileRow = renderFileMenu(in)
 		}
 		if in.Stored {
-			res.Stored = menuItem(in.Ids.PrepareStr("stored"), LabelOpenStored, in.StoredTip, "")
+			res.Stored = cmdwidget.Item(in.Ids.PrepareStr("stored"), LabelOpenStored).Tip(in.StoredTip).SendResp()
 		}
 		if len(in.Committed) == 0 {
 			why = in.CommittedEmpty
 			if why == "" {
 				why = "This build ships no document."
 			}
-			_ = menuItem(in.Ids.PrepareStr("committedNone"), LabelOpenCommitted, "", why)
+			_ = cmdwidget.Item(in.Ids.PrepareStr("committedNone"), LabelOpenCommitted).Why(why).SendResp()
 			return
 		}
 		for range c.MenuButton(c.Atoms().Text(LabelOpenCommitted).Keep()).KeepIter() {
 			for range c.IdScope(in.Ids.PrepareStr("committed")) {
 				for i, row := range in.Committed {
 					for range c.IdScope(in.Ids.PrepareSeq(uint64(i))) {
-						if menuItem(in.Ids.PrepareStr("row"), row.Title, row.Detail, "") {
+						if cmdwidget.Item(in.Ids.PrepareStr("row"), row.Title).Tip(row.Detail).SendResp() {
 							res.Committed, res.Row = true, i
 						}
 					}
@@ -335,7 +336,7 @@ func renderFileMenu(in MenuInput) (picked bool, row int) {
 		if why == "" {
 			why = "No file that holds several documents was opened."
 		}
-		_ = menuItem(in.Ids.PrepareStr("fileList"), LabelOpenFromFile, in.FileListTip, why)
+		_ = cmdwidget.Item(in.Ids.PrepareStr("fileList"), LabelOpenFromFile).Tip(in.FileListTip).Why(why).SendResp()
 		return
 	}
 	for range c.MenuButton(c.Atoms().Text(LabelOpenFromFile).Keep()).KeepIter() {
@@ -357,22 +358,6 @@ func renderFileMenu(in MenuInput) (picked bool, row int) {
 				}
 			}
 		}
-	}
-	return
-}
-
-// menuItem draws one command of a menu, greyed with why in its hover when
-// why is not ""; it says whether the command was chosen.
-func menuItem(id c.WidgetIdCreatorI, label string, tip string, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		b := c.Button(id, c.Atoms().Text(label).Keep())
-		if tip != "" {
-			b = b.HoverText(tip)
-		}
-		chosen = b.SendResp().HasPrimaryClicked() && why == ""
 	}
 	return
 }

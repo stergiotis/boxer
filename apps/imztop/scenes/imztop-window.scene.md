@@ -44,6 +44,6 @@ narrow boxes of the process map.
 {"do":"click","name":"Go live","role":"button"}
 {"do":"wait","name":"Freeze","role":"button"}
 {"do":"click","name":"View","role":"button","settleMs":500}
-{"do":"wait","name":"Smooth the history plots","role":"button"}
+{"do":"wait","name":"Smooth the history plots","role":"check_box"}
 {"do":"capture","text":"imztop-view-menu","sidecars":["tree"]}
 ```

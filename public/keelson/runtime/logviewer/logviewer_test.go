@@ -12,6 +12,7 @@ import (
 	runtimeapp "github.com/stergiotis/boxer/public/keelson/runtime/app"
 	"github.com/stergiotis/boxer/public/keelson/runtime/apptest"
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
@@ -440,4 +441,26 @@ func TestASelectedLineDraws(t *testing.T) {
 		tourRenderStateful(ids, state)
 	}
 	assert.Empty(t, violations)
+}
+
+// The menu's item for warnings and errors is a checked item: a click sets the
+// level, and a second one takes it back to every line.
+func TestTheTroubleItemTicksAndUnticks(t *testing.T) {
+	opsFixture(t)
+	t.Cleanup(egui2test.Install())
+	ids := c.NewWidgetIdStack()
+	inst := tourInit(ids).(*LogViewerApp)
+	inst.applyFilter(noFilter)
+	sm := c.CurrentApplicationState.StateManager
+	click := func() {
+		sm.ScriptReset()
+		for range c.IdScope(ids.PrepareStr("menu-list")) {
+			sm.ScriptResponse(widgethandle.Make(ids.PrepareStr("trouble").Derive()), c.PrimaryClickedResponseFlags)
+		}
+		inst.RenderMenus(nil)
+	}
+	click()
+	assert.Equal(t, zerolog.WarnLevel, inst.filterLevel)
+	click()
+	assert.Equal(t, noFilter.Level, inst.filterLevel)
 }

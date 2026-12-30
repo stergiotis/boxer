@@ -5,6 +5,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 var _ app.MenuBarAppI = (*App)(nil)
@@ -20,22 +21,13 @@ var (
 func (inst *App) RenderMenus(app.FrameContextI) {
 	snap := inst.snapshot()
 	job, found := findJob(snap.jobs, inst.selectedID)
-	item := func(key, label, tip, why string, on bool) (chosen bool) {
-		if why != "" {
-			tip = why
-		}
-		for range c.EnabledUi(why == "").KeepIter() {
-			chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Selected(on).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-		}
-		return
-	}
 	for range c.MenuButton(atomsMenuJob).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-job")) {
 			whyRetry, whyCancel, _ := verbsFor(job.State, found, snap.inflight)
-			if item("retry", "Retry job", tipRetry, whyRetry, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("retry"), "Retry job").Tip(tipRetry).Why(whyRetry).SendResp() {
 				inst.askRetry(job.ID)
 			}
-			if item("cancel", "Cancel job", tipCancel, whyCancel, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("cancel"), "Cancel job").Tip(tipCancel).Why(whyCancel).SendResp() {
 				inst.askCancel(job.ID)
 			}
 		}
@@ -45,17 +37,23 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 			states := inst.filters.stateList()
 			trouble := slices.Clone(troubleStates)
 			slices.Sort(trouble)
-			if item("trouble", "Show only what went wrong", "The jobs that are failed, discarded or abandoned", "", slices.Equal(states, trouble)) {
-				inst.setStates(slices.Clone(troubleStates))
+			wrong := slices.Equal(states, trouble)
+			if cmdwidget.Check(inst.ids.PrepareStr("trouble"), "Show only what went wrong", wrong).
+				Tip("The jobs that are failed, discarded or abandoned").SendResp() {
+				if wrong {
+					inst.setStates(nil)
+				} else {
+					inst.setStates(slices.Clone(troubleStates))
+				}
 			}
-			if item("clear", "Clear filters", tipClear, inst.whyNoClearing(), false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("clear"), "Clear filters").Tip(tipClear).Why(inst.whyNoClearing()).SendResp() {
 				inst.clear()
 			}
 			c.Separator().Send()
-			if item("refresh", "Refresh", tipRefresh, "", false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("refresh"), "Refresh").Tip(tipRefresh).SendResp() {
 				inst.markDirty()
 			}
-			if item("auto", "Auto-refresh", tipAuto, "", inst.autoDraft) {
+			if cmdwidget.Check(inst.ids.PrepareStr("auto"), "Auto-refresh", inst.autoDraft).Tip(tipAuto).SendResp() {
 				inst.autoDraft = !inst.autoDraft
 				c.CurrentApplicationState.StateManager.OverrideDatabindingBPtr(&inst.autoDraft)
 			}

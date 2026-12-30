@@ -15,6 +15,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	"github.com/stergiotis/boxer/public/keelson/runtime/introspect/providers"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
@@ -218,7 +219,8 @@ func (inst *App) renderTogetherTab(snap *snapshot) {
 			SendResp() {
 			st.operator = who
 		}
-		if inst.button("pairs-play", "Open in play", tipOpenPairsPlay, c.ButtonKindGhost, playReason(hasPlayground(&snap.global.apps.cols))) {
+		if cmdwidget.Button(inst.ids.PrepareStr("pairs-play"), "Open in play").Kind(c.ButtonKindGhost).
+			Tip(tipOpenPairsPlay).Why(playReason(hasPlayground(&snap.global.apps.cols))).SendResp() {
 			inst.openInPlay("Used together", pairsPlaySql(operator), "")
 		}
 	}

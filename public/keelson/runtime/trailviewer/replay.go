@@ -8,6 +8,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/keycodes"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 // Replay steps the selection through the rows the table holds, in time
@@ -140,14 +141,14 @@ func (inst *App) renderReplay(now time.Time) {
 	kf := c.Frame(inst.ids.PrepareStr("replay-keys")).CaptureKeys(uint64(replayKeys))
 	frameID := kf.Id()
 	for range kf.KeepIter() {
-		if inst.rowButton("replay-prev", prev.label, prev.tip, prev.why) {
+		if cmdwidget.Button(inst.ids.PrepareStr("replay-prev"), prev.label).Kind(c.ButtonKindGhost).Tip(prev.tip).Why(prev.why).SendResp() {
 			inst.stepRow(-1)
 		}
-		if inst.rowButton("replay-play", play.label, play.tip, play.why) {
+		if cmdwidget.Button(inst.ids.PrepareStr("replay-play"), play.label).Kind(c.ButtonKindGhost).Tip(play.tip).Why(play.why).SendResp() {
 			inst.toggleReplay(now)
 			c.RequestFocus(frameID)
 		}
-		if inst.rowButton("replay-next", next.label, next.tip, next.why) {
+		if cmdwidget.Button(inst.ids.PrepareStr("replay-next"), next.label).Kind(c.ButtonKindGhost).Tip(next.tip).Why(next.why).SendResp() {
 			inst.stepRow(1)
 		}
 		place, of := rowPlace(inst.cache.rows, inst.selectionId(), inst.hasSelected)

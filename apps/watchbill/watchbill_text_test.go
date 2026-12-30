@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/hmi/humanfmt"
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
+	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/egui2test"
 )
@@ -144,4 +145,25 @@ func TestTroubleStatesAreStates(t *testing.T) {
 	for _, s := range troubleStates {
 		assert.Contains(t, watchbillstore.AllStates, s)
 	}
+}
+
+// The menu's item for what went wrong is a checked item: a click sets the
+// filter, and a second one takes it off.
+func TestTheTroubleItemTicksAndUnticks(t *testing.T) {
+	t.Cleanup(egui2test.Install())
+	ids := c.NewWidgetIdStack()
+	inst := tourInit(ids).(*App)
+	inst.setFilters(nil, "")
+	sm := c.CurrentApplicationState.StateManager
+	click := func() {
+		sm.ScriptReset()
+		for range c.IdScope(ids.PrepareStr("menu-list")) {
+			sm.ScriptResponse(widgethandle.Make(ids.PrepareStr("trouble").Derive()), c.PrimaryClickedResponseFlags)
+		}
+		inst.RenderMenus(nil)
+	}
+	click()
+	assert.ElementsMatch(t, troubleStates, inst.filters.stateList())
+	click()
+	assert.Empty(t, inst.filters.stateList())
 }

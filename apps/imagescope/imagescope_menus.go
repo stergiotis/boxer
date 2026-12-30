@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/appops"
 	"github.com/stergiotis/boxer/public/science/imaging/regions"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 // The window's menus hold every command it has, listed in every state and
@@ -56,61 +57,17 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 	inst.frameCtx = nil
 }
 
-// menuItem draws one command, greyed with why in its hover when why is not
-// ""; it says whether the command was chosen.
-func (inst *App) menuItem(key, label, tip, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
-// menuCheck draws a setting as a checked item; it says whether it was
-// clicked.
-func (inst *App) menuCheck(key, label, tip string, on bool, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	box := on
-	for range c.EnabledUi(why == "").KeepIter() {
-		for range c.HoverText(tip).KeepIter() {
-			clicked = c.Checkbox(inst.ids.PrepareStr(key), on, label).SendRespVal(&box).HasPrimaryClicked() && why == ""
-		}
-	}
-	return
-}
-
-// firstWhy is the first reason that holds.
-func firstWhy(whys ...string) string {
-	for _, w := range whys {
-		if w != "" {
-			return w
-		}
-	}
-	return ""
-}
-
-func whyUnless(ok bool, why string) string {
-	if ok {
-		return ""
-	}
-	return why
-}
-
 func (inst *App) renderFileMenu() {
-	opening := whyUnless(!inst.open.Running(), whyOpening)
-	noBus := whyUnless(inst.bus != nil, whyNoBus)
-	noImage := whyUnless(inst.pic != nil, whyNoImage)
-	if inst.menuItem("open", "Open…", tipOpen, firstWhy(noBus, opening)) {
+	opening := cmdwidget.WhyUnless(!inst.open.Running(), whyOpening)
+	noBus := cmdwidget.WhyUnless(inst.bus != nil, whyNoBus)
+	noImage := cmdwidget.WhyUnless(inst.pic != nil, whyNoImage)
+	if cmdwidget.Item(inst.ids.PrepareStr("open"), "Open…").Tip(tipOpen).Why(noBus, opening).SendResp() {
 		inst.openFile()
 	}
 	for range c.MenuButton(atomsMenuSample).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("samples")) {
 			for _, name := range sampleNames() {
-				if inst.menuItem(name, sampleLabel(name), tipSample, opening) {
+				if cmdwidget.Item(inst.ids.PrepareStr(name), sampleLabel(name)).Tip(tipSample).Why(opening).SendResp() {
 					inst.openSampleGesture(name)
 				}
 			}
@@ -118,88 +75,93 @@ func (inst *App) renderFileMenu() {
 	}
 	c.Separator().Send()
 	busy, _, _ := inst.handoverState()
-	if inst.menuItem("send", "Send to play", tipHandover, firstWhy(noBus, noImage, whyUnless(!busy, whySending))) {
+	if cmdwidget.Item(inst.ids.PrepareStr("send"), "Send to play").Tip(tipHandover).Why(noBus, noImage, cmdwidget.WhyUnless(!busy, whySending)).SendResp() {
 		inst.sendToPlayGesture()
 	}
 	c.Separator().Send()
 	e, ok := entryOf(inst.images, inst.shownId)
-	if inst.menuItem("save-record", "Save the record…", tipSaveRecord, firstWhy(noBus, noImage, whyUnless(ok && e.record != nil, whyNoRecord))) {
+	if cmdwidget.Item(inst.ids.PrepareStr("save-record"), "Save the record…").
+		Tip(tipSaveRecord).Why(noBus, noImage, cmdwidget.WhyUnless(ok && e.record != nil, whyNoRecord)).SendResp() {
 		inst.saveRecord(e)
 	}
-	if inst.menuItem("drop", "Drop the result", tipDropImage, firstWhy(noImage, whyUnless(ok && e.isResult(), whyOpened))) {
+	if cmdwidget.Item(inst.ids.PrepareStr("drop"), "Drop the result").
+		Tip(tipDropImage).Why(noImage, cmdwidget.WhyUnless(ok && e.isResult(), whyOpened)).SendResp() {
 		inst.dropGesture(e.id)
 	}
 }
 
 func (inst *App) renderRegionsMenu() {
-	noBus := whyUnless(inst.bus != nil, whyNoBus)
-	noImage := whyUnless(inst.pic != nil, whyNoImage)
+	noBus := cmdwidget.WhyUnless(inst.bus != nil, whyNoBus)
+	noImage := cmdwidget.WhyUnless(inst.pic != nil, whyNoImage)
 	for range c.IdScope(inst.ids.PrepareStr("tools")) {
 		for _, t := range allTools {
-			if inst.menuCheck(t.String(), t.label(), toolTips[t], inst.tool == t, noImage) {
+			if cmdwidget.Check(inst.ids.PrepareStr(t.String()), t.label(), inst.tool == t).Tip(toolTips[t]).Why(noImage).SendResp() {
 				inst.setTool(t)
 			}
 		}
 	}
 	c.Separator().Send()
 	_, marked := inst.viewer.Region()
-	noMark := firstWhy(noImage, whyUnless(marked, whyNoMark))
-	if inst.menuItem("keep", "Keep the mark as a region", tipKeepRegion, noMark) {
+	noMark := cmdwidget.FirstWhy(noImage, cmdwidget.WhyUnless(marked, whyNoMark))
+	if cmdwidget.Item(inst.ids.PrepareStr("keep"), "Keep the mark as a region").Tip(tipKeepRegion).Why(noMark).SendResp() {
 		inst.keepMarkGesture()
 	}
-	if inst.menuItem("clear", "Clear the mark", tipClearRegion, noMark) {
+	if cmdwidget.Item(inst.ids.PrepareStr("clear"), "Clear the mark").Tip(tipClearRegion).Why(noMark).SendResp() {
 		inst.clearMarkGesture()
 	}
 	c.Separator().Send()
 	i := regionIndex(inst.regs, inst.selRegion)
-	noRegions := firstWhy(noImage, whyUnless(len(inst.regs) > 0, whyNoRegions))
-	noRegion := firstWhy(noRegions, whyUnless(i >= 0, whyNoRegion))
-	measuring := whyUnless(!inst.regionJob.Running(), whyMeasuring)
-	if inst.menuItem("measure", "Measure the selected region", tipRegionFigures, firstWhy(noRegion, measuring)) {
+	noRegions := cmdwidget.FirstWhy(noImage, cmdwidget.WhyUnless(len(inst.regs) > 0, whyNoRegions))
+	noRegion := cmdwidget.FirstWhy(noRegions, cmdwidget.WhyUnless(i >= 0, whyNoRegion))
+	measuring := cmdwidget.WhyUnless(!inst.regionJob.Running(), whyMeasuring)
+	if cmdwidget.Item(inst.ids.PrepareStr("measure"), "Measure the selected region").Tip(tipRegionFigures).Why(noRegion, measuring).SendResp() {
 		inst.measureGesture(inst.selRegion)
 	}
-	if inst.menuItem("measure-all", "Measure all regions", tipRegionFigures, firstWhy(noRegions, measuring)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("measure-all"), "Measure all regions").Tip(tipRegionFigures).Why(noRegions, measuring).SendResp() {
 		inst.measureGesture("")
 	}
 	isLine := i >= 0 && inst.regs[i].r.Shape.Kind() == regions.ShapeKindLine
-	if inst.menuItem("profile", "Profile the selected line", tipProfile, firstWhy(noRegions, whyUnless(isLine, whyNoLine))) {
+	if cmdwidget.Item(inst.ids.PrepareStr("profile"), "Profile the selected line").
+		Tip(tipProfile).Why(noRegions, cmdwidget.WhyUnless(isLine, whyNoLine)).SendResp() {
 		inst.profileGesture(inst.selRegion)
 	}
-	if inst.menuItem("remove", "Remove the selected region", tipRemoveRegion, noRegion) {
+	if cmdwidget.Item(inst.ids.PrepareStr("remove"), "Remove the selected region").Tip(tipRemoveRegion).Why(noRegion).SendResp() {
 		inst.removeGesture(inst.selRegion)
 	}
 	c.Separator().Send()
-	if inst.menuItem("send", "Send the figures to play", tipRegionsHandover, firstWhy(noBus, noRegions)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("send"), "Send the figures to play").Tip(tipRegionsHandover).Why(noBus, noRegions).SendResp() {
 		inst.sendRegionsGesture()
 	}
-	if inst.menuItem("send-profile", "Send the profile to play", tipProfileHandover, firstWhy(noBus, noRegions, whyUnless(isLine, whyNoLine))) {
+	if cmdwidget.Item(inst.ids.PrepareStr("send-profile"), "Send the profile to play").
+		Tip(tipProfileHandover).Why(noBus, noRegions, cmdwidget.WhyUnless(isLine, whyNoLine)).SendResp() {
 		inst.sendProfileGesture(inst.selRegion)
 	}
 	c.Separator().Send()
-	if inst.menuItem("load", "Load regions…", tipLoadRegions, firstWhy(noBus, noImage)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("load"), "Load regions…").Tip(tipLoadRegions).Why(noBus, noImage).SendResp() {
 		inst.regionNote = refusalText(inst.loadRegionsDocument())
 	}
-	if inst.menuItem("save", "Save regions…", tipSaveRegions, firstWhy(noBus, noRegions)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("save"), "Save regions…").Tip(tipSaveRegions).Why(noBus, noRegions).SendResp() {
 		inst.saveRegions()
 	}
 }
 
 func (inst *App) renderViewMenu() {
-	noImage := whyUnless(inst.pic != nil, whyNoImage)
-	if inst.menuItem("fit", "Fit the image", tipFit, noImage) {
+	noImage := cmdwidget.WhyUnless(inst.pic != nil, whyNoImage)
+	if cmdwidget.Item(inst.ids.PrepareStr("fit"), "Fit the image").Tip(tipFit).Why(noImage).SendResp() {
 		inst.zoomGesture(zoomFit)
 	}
-	if inst.menuItem("actual", "Actual size (1:1)", tipActual, noImage) {
+	if cmdwidget.Item(inst.ids.PrepareStr("actual"), "Actual size (1:1)").Tip(tipActual).Why(noImage).SendResp() {
 		inst.zoomGesture(zoomActual)
 	}
 	c.Separator().Send()
 	for t := range sideTabCount {
-		if inst.menuItem("side-"+t.String(), t.String(), sideTips[t], noImage) {
+		if cmdwidget.Item(inst.ids.PrepareStr("side-"+t.String()), t.String()).Tip(sideTips[t]).Why(noImage).SendResp() {
 			inst.layout.show(t)
 		}
 	}
 	c.Separator().Send()
-	if inst.menuCheck("side", "Side pane", "Show the four tabs beside the image, or give the image their room.", !inst.layout.closed, noImage) {
+	if cmdwidget.Check(inst.ids.PrepareStr("side"), "Side pane", !inst.layout.closed).
+		Tip("Show the four tabs beside the image, or give the image their room.").Why(noImage).SendResp() {
 		inst.layout.closed = !inst.layout.closed
 	}
 }

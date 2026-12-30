@@ -3,6 +3,7 @@ package tally
 import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsbrowser"
 )
 
@@ -45,110 +46,71 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 	}
 }
 
-// menuItem draws one command, greyed with why in its hover when why is not
-// ""; it says whether the command was chosen.
-func (inst *App) menuItem(key, label, tip, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
-// menuCheck draws a setting as a checked item; it says whether it was
-// clicked.
-func (inst *App) menuCheck(key, label, tip string, on bool, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	box := on
-	for range c.EnabledUi(why == "").KeepIter() {
-		for range c.HoverText(tip).KeepIter() {
-			clicked = c.Checkbox(inst.ids.PrepareStr(key), on, label).SendRespVal(&box).HasPrimaryClicked() && why == ""
-		}
-	}
-	return
-}
-
-// firstWhy is the first reason that holds.
-func firstWhy(whys ...string) string {
-	for _, w := range whys {
-		if w != "" {
-			return w
-		}
-	}
-	return ""
-}
-
-func whyUnless(ok bool, why string) string {
-	if ok {
-		return ""
-	}
-	return why
-}
-
 // whyNoOpenInPlay is why Open in play is off, "" when it is not.
 func (inst *App) whyNoOpenInPlay(p *pane) string {
 	openBusy, _ := inst.gestures.busy()
 	_, placed := inst.locationOf(p)
-	return firstWhy(whyUnless(inst.bus != nil, whyNoBus), whyUnless(inst.connected() != nil, whyNoStore),
-		whyUnless(placed, whyNoPlace), whyUnless(!openBusy, whySending))
+	return cmdwidget.FirstWhy(cmdwidget.WhyUnless(inst.bus != nil, whyNoBus), cmdwidget.WhyUnless(inst.connected() != nil, whyNoStore),
+		cmdwidget.WhyUnless(placed, whyNoPlace), cmdwidget.WhyUnless(!openBusy, whySending))
 }
 
 func (inst *App) renderLocationMenu() {
 	p := inst.activePane()
 	loc, placed := inst.locationOf(p)
 	_, copyBusy := inst.gestures.busy()
-	noCopy := firstWhy(whyUnless(inst.bus != nil, whyNoBus), whyUnless(placed, whyNoPlace), whyUnless(!copyBusy, whySending))
-	if inst.menuItem("open-play", "Open in play", tipOpenPlay, inst.whyNoOpenInPlay(p)) {
+	noCopy := cmdwidget.FirstWhy(cmdwidget.WhyUnless(inst.bus != nil, whyNoBus), cmdwidget.WhyUnless(placed, whyNoPlace), cmdwidget.WhyUnless(!copyBusy, whySending))
+	if cmdwidget.Item(inst.ids.PrepareStr("open-play"), "Open in play").Tip(tipOpenPlay).Why(inst.whyNoOpenInPlay(p)).SendResp() {
 		inst.openInPlay(inst.connected(), p)
 	}
-	if inst.menuItem("copy-path", "Copy the SFTP path", tipCopySftp, noCopy) {
+	if cmdwidget.Item(inst.ids.PrepareStr("copy-path"), "Copy the SFTP path").Tip(tipCopySftp).Why(noCopy).SendResp() {
 		inst.copyToClipboard("the SFTP path", inst.sftpPath(p))
 	}
-	if inst.menuItem("copy-rclone", "Copy the rclone mount command", tipCopyMount, noCopy) {
+	if cmdwidget.Item(inst.ids.PrepareStr("copy-rclone"), "Copy the rclone mount command").Tip(tipCopyMount).Why(noCopy).SendResp() {
 		inst.copyToClipboard("the rclone mount command", rcloneMountCommand(loc, p.followLatest))
 	}
 	c.Separator().Send()
-	if inst.menuItem("refresh", "Refresh the mounts", tipRefresh, whyUnless(inst.connected() != nil, whyNoStore)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("refresh"), "Refresh the mounts").
+		Tip(tipRefresh).Why(cmdwidget.WhyUnless(inst.connected() != nil, whyNoStore)).SendResp() {
 		inst.mounts.Invalidate()
 	}
 }
 
 func (inst *App) renderViewMenu() {
-	offline := whyUnless(inst.connected() != nil, whyNoStore)
-	if inst.menuCheck("mounts", "Mounts", "Show the list of mounts and snapshots, or give the files its room", !inst.mountsClosed, offline) {
+	offline := cmdwidget.WhyUnless(inst.connected() != nil, whyNoStore)
+	if cmdwidget.Check(inst.ids.PrepareStr("mounts"), "Mounts", !inst.mountsClosed).
+		Tip("Show the list of mounts and snapshots, or give the files its room").Why(offline).SendResp() {
 		inst.mountsClosed = !inst.mountsClosed
 	}
-	if inst.menuCheck("second", "Second pane", "Browse another snapshot or mount under the first", inst.paneBOpen, offline) {
+	if cmdwidget.Check(inst.ids.PrepareStr("second"), "Second pane", inst.paneBOpen).
+		Tip("Browse another snapshot or mount under the first").Why(offline).SendResp() {
 		if inst.paneBOpen {
 			inst.closePaneB()
 		} else {
 			inst.showTabGesture(dockTabBrowseB)
 		}
 	}
-	if inst.menuCheck("sync", "Browse both panes together", tipSync, inst.syncBrowse, firstWhy(offline, whyUnless(inst.paneBOpen, whyOnePane))) {
+	if cmdwidget.Check(inst.ids.PrepareStr("sync"), "Browse both panes together", inst.syncBrowse).
+		Tip(tipSync).Why(offline, cmdwidget.WhyUnless(inst.paneBOpen, whyOnePane)).SendResp() {
 		if inst.syncBrowse = !inst.syncBrowse; inst.syncBrowse {
 			inst.panes[paneIDB].st.SetDir(inst.panes[paneIDA].st.Dir())
 		}
 	}
 	c.Separator().Send()
 	p := inst.activePane()
-	if inst.menuCheck("list", "As a list", "One folder at a time, with sizes and times", p.mode == fsbrowser.ModeList, "") {
+	if cmdwidget.Check(inst.ids.PrepareStr("list"), "As a list", p.mode == fsbrowser.ModeList).
+		Tip("One folder at a time, with sizes and times").SendResp() {
 		p.mode = fsbrowser.ModeList
 	}
-	if inst.menuCheck("outline", "As an outline", "The tree below the folder", p.mode == fsbrowser.ModeOutline, "") {
+	if cmdwidget.Check(inst.ids.PrepareStr("outline"), "As an outline", p.mode == fsbrowser.ModeOutline).Tip("The tree below the folder").SendResp() {
 		p.mode = fsbrowser.ModeOutline
 	}
-	if inst.menuCheck("hidden", "Hidden files", "List names that start with a dot too", p.showHidden, "") {
+	if cmdwidget.Check(inst.ids.PrepareStr("hidden"), "Hidden files", p.showHidden).Tip("List names that start with a dot too").SendResp() {
 		on := !p.showHidden
 		inst.panes[paneIDA].showHidden, inst.panes[paneIDB].showHidden = on, on
 	}
 	c.Separator().Send()
 	for _, id := range []uint64{dockTabDiff, dockTabFind, dockTabDu, dockTabProblems, dockTabPreview, dockTabInfo, dockTabHistory} {
-		if inst.menuItem("tab-"+tabSlug(id), tabTitle(id), tabTips[id], offline) {
+		if cmdwidget.Item(inst.ids.PrepareStr("tab-"+tabSlug(id)), tabTitle(id)).Tip(tabTips[id]).Why(offline).SendResp() {
 			inst.showTabGesture(id)
 		}
 	}

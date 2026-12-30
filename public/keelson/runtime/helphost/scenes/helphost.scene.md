@@ -59,11 +59,11 @@ source of a page, and brings the contents back.
 
 {"do":"note","text":"--- the source of the page, and back ---"}
 {"do":"click","name":"View","role":"button"}
-{"do":"click","name":"Show the markdown source","role":"button","pointer":true}
+{"do":"click","name":"Show the markdown source","role":"check_box","pointer":true}
 {"do":"wait","value":"Config inspector · background · markdown source","role":"label"}
 {"do":"capture","text":"helphost-source"}
 {"do":"click","name":"View","role":"button"}
-{"do":"click","name":"Show the markdown source","role":"button","pointer":true}
+{"do":"click","name":"Show the markdown source","role":"check_box","pointer":true}
 {"do":"click","name":"Clear","role":"button"}
 {"do":"wait","valueContains":"  Config inspector","role":"label"}
 {"do":"click","name":"View","role":"button"}

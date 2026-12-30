@@ -7,6 +7,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/agent"
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 var _ app.MenuBarAppI = (*App)(nil)
@@ -19,45 +20,36 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 	inst.mu.Lock()
 	v := inst.viewLocked()
 	inst.mu.Unlock()
-	noBus := whyUnless(inst.bus != nil, whyNoBus)
+	noBus := cmdwidget.WhyUnless(inst.bus != nil, whyNoBus)
 	noCall := inst.whyNoCall(&v)
-	noTask := whyUnless(v.grant.Handle != "", whyNoGrant)
-	item := func(key, label, tip, why string) (chosen bool) {
-		if why != "" {
-			tip = why
-		}
-		for range c.EnabledUi(why == "").KeepIter() {
-			chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-		}
-		return
-	}
+	noTask := cmdwidget.WhyUnless(v.grant.Handle != "", whyNoGrant)
 	for range c.MenuButton(atomsMenuTask).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-task")) {
-			if item("demo", "Open the operations demo", tipDemo, noBus) {
+			if cmdwidget.Item(inst.ids.PrepareStr("demo"), "Open the operations demo").Tip(tipDemo).Why(noBus).SendResp() {
 				inst.openWindow(opsdemo.AppId)
 			}
 			c.Separator().Send()
-			if item("grant", "Request a grant over the window", tipGrant, inst.whyNoRequest(&v)) {
+			if cmdwidget.Item(inst.ids.PrepareStr("grant"), "Request a grant over the window").Tip(tipGrant).Why(inst.whyNoRequest(&v)).SendResp() {
 				inst.requestGrant()
 			}
-			if item("stop", "Stop the task", tipStop, noTask) {
+			if cmdwidget.Item(inst.ids.PrepareStr("stop"), "Stop the task").Tip(tipStop).Why(noTask).SendResp() {
 				inst.stop()
 			}
 			c.Separator().Send()
-			if item("call", "Call the operation", tipCall, noCall) {
+			if cmdwidget.Item(inst.ids.PrepareStr("call"), "Call the operation").Tip(tipCall).Why(noCall).SendResp() {
 				inst.call()
 			}
-			if item("turn", "Start a turn", tipTurn, noTask) {
+			if cmdwidget.Item(inst.ids.PrepareStr("turn"), "Start a turn").Tip(tipTurn).Why(noTask).SendResp() {
 				inst.turn()
 			}
-			if item("catalog", "Read the operations again", tipCatalog, noTask) {
+			if cmdwidget.Item(inst.ids.PrepareStr("catalog"), "Read the operations again").Tip(tipCatalog).Why(noTask).SendResp() {
 				inst.spawn(func(ctx context.Context) { inst.readCatalog(ctx, v.grant.Handle, v.granted) })
 			}
 			c.Separator().Send()
-			if item("svg", "Capture the window as SVG", tipSvg, noCall) {
+			if cmdwidget.Item(inst.ids.PrepareStr("svg"), "Capture the window as SVG").Tip(tipSvg).Why(noCall).SendResp() {
 				inst.capture(agent.CaptureFormatSvg)
 			}
-			if item("png", "Capture the window as PNG", tipPng, noCall) {
+			if cmdwidget.Item(inst.ids.PrepareStr("png"), "Capture the window as PNG").Tip(tipPng).Why(noCall).SendResp() {
 				inst.capture(agent.CaptureFormatPng)
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 // The window under the time controls is one dock (ADR-0350 §SD4): the lists
@@ -344,22 +345,9 @@ func (inst *App) renderTimeRow() {
 		if a.menu {
 			continue
 		}
-		if inst.rowButton(a.key, a.label, a.tip, a.why) {
+		if cmdwidget.Button(inst.ids.PrepareStr(a.key), a.label).Kind(c.ButtonKindGhost).Tip(a.tip).Why(a.why).SendResp() {
 			inst.navigate(a)
 		}
 	}
 	c.AddSpace(styletokens.GapPanels(inst.density))
-}
-
-// rowButton is one control of the time row, greyed with why in its tooltip
-// when why is not "".
-func (inst *App) rowButton(key, label, tip, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(c.ButtonKindGhost).ReserveFrame().
-			HoverText(tip).SendResp().HasPrimaryClicked()
-	}
-	return clicked && why == ""
 }

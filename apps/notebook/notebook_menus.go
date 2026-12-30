@@ -6,6 +6,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 )
 
@@ -38,33 +39,6 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 	}
 }
 
-// menuItem draws one command of a menu, greyed with why in its hover when
-// why is not ""; it says whether the command was chosen.
-func (inst *App) menuItem(key string, label string, tip string, why string) (chosen bool) {
-	return menuItem(inst.ids, key, label, tip, why)
-}
-
-func menuItem(ids *c.WidgetIdStack, key string, label string, tip string, why string) (chosen bool) {
-	return menuItemKeyed(ids, key, label, tip, "", why)
-}
-
-func menuItemKeyed(ids *c.WidgetIdStack, key string, label string, tip string, shortcut string, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		b := c.Button(ids.PrepareStr(key), c.Atoms().Text(label).Keep())
-		if shortcut != "" {
-			b = b.ShortcutText(shortcut)
-		}
-		if tip != "" {
-			b = b.HoverText(tip)
-		}
-		chosen = b.SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
 const whyNoNotebook = "No notebook is open."
 
 const (
@@ -73,7 +47,7 @@ const (
 )
 
 func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
-	if inst.menuItem("new", labelNew, tipNew, "") {
+	if cmdwidget.Item(inst.ids.PrepareStr("new"), labelNew).Tip(tipNew).SendResp() {
 		inst.beginNotebook()
 	}
 	inst.renderOpenMenu(ctx)
@@ -85,7 +59,7 @@ func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
 	if inst.bus == nil {
 		why = "A chat needs a host."
 	}
-	if inst.menuItem("ask", labelAskChat, tip, why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("ask"), labelAskChat).Tip(tip).Why(why).SendResp() {
 		inst.askChat()
 	}
 	c.Separator().Send()
@@ -95,7 +69,7 @@ func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
 	case inst.collect.armed:
 		why = "Above the notebook the window asks how confidential the results are."
 	}
-	if inst.menuItem("collect", labelCollect, tipCollect, why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("collect"), labelCollect).Tip(tipCollect).Why(why).SendResp() {
 		inst.collect.armed = true
 	}
 	// The other way to keep a notebook: one file, with what it names.
@@ -111,14 +85,14 @@ func (inst *App) renderNotebookMenu(ctx app.FrameContextI) {
 	case inst.doorBusy() != "":
 		why = whyDoorOpens
 	}
-	if inst.menuItem("export", label, tipExport, why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("export"), label).Tip(tipExport).Why(why).SendResp() {
 		inst.exportFile()
 	}
 	why = ""
 	if inst.nb == nil {
 		why = whyNoNotebook
 	}
-	if inst.menuItem("export-html", labelExportHTML, tipExportHTML, why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("export-html"), labelExportHTML).Tip(tipExportHTML).Why(why).SendResp() {
 		inst.showPage()
 	}
 }
@@ -158,7 +132,7 @@ func (inst *App) renderEditMenu() {
 		}
 	}
 	item := func(key string, label string, tip string, shortcut string, why string, do func()) {
-		if menuItemKeyed(inst.ids, key, label, tip, shortcut, why) {
+		if cmdwidget.Item(inst.ids.PrepareStr(key), label).Shortcut(shortcut).Tip(tip).Why(why).SendResp() {
 			inst.views.show(viewNotebook)
 			do()
 		}
@@ -177,7 +151,7 @@ func (inst *App) renderEditMenu() {
 	item("redo", labelRedo, tipRedo, "Ctrl+Shift+Z", nothing(len(st.redone), "Nothing was undone."), func() { st.step(true) })
 	c.Separator().Send()
 	if none != "" {
-		_ = inst.menuItem("addNone", "Add a cell", "", none)
+		_ = cmdwidget.Item(inst.ids.PrepareStr("addNone"), "Add a cell").Why(none).SendResp()
 	} else {
 		for range c.MenuButton(c.Atoms().Text("Add a cell").Keep()).KeepIter() {
 			for range c.IdScope(inst.ids.PrepareStr("add")) {
@@ -213,7 +187,7 @@ func (inst *App) renderEditMenuItem() {
 	case inst.bus == nil:
 		why = "Another editor needs a host."
 	}
-	if inst.menuItem("editInMdedit", labelEditInMdedit, tipEditInMdedit, why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("editInMdedit"), labelEditInMdedit).Tip(tipEditInMdedit).Why(why).SendResp() {
 		inst.editInMdedit()
 	}
 }
@@ -235,7 +209,7 @@ func (inst *App) renderViewMenu() {
 			c.Separator().Send()
 		}
 		on := inst.views.shown[v]
-		if inst.menuCheck("view-"+v.String(), v.label(), v.tip(), on, why) {
+		if cmdwidget.Check(inst.ids.PrepareStr("view-"+v.String()), v.label(), on).Tip(v.tip()).Why(why).SendResp() {
 			inst.toggleView(v, !on)
 		}
 	}
@@ -243,7 +217,7 @@ func (inst *App) renderViewMenu() {
 	if inst.nb == nil && why == "" {
 		why = "The text is not a notebook."
 	}
-	if inst.menuCheck("showQueries", labelShowQueries, tipShowQueries, inst.cells.queriesUnfolded, why) {
+	if cmdwidget.Check(inst.ids.PrepareStr("showQueries"), labelShowQueries, inst.cells.queriesUnfolded).Tip(tipShowQueries).Why(why).SendResp() {
 		inst.cells.queriesUnfolded = !inst.cells.queriesUnfolded
 	}
 	if why == "" {
@@ -254,22 +228,7 @@ func (inst *App) renderViewMenu() {
 			why = "What is on screen is what the notebook stores."
 		}
 	}
-	if inst.menuItem("showStored", labelStoredShown, tipStoredShown, why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("showStored"), labelStoredShown).Tip(tipStoredShown).Why(why).SendResp() {
 		gesture(inst.frame, opShowStored, appops.None{}, func() { _ = inst.cells.showStoredResults() })
 	}
-}
-
-// menuCheck draws a setting as a checked item; it says whether it was
-// clicked.
-func (inst *App) menuCheck(key string, label string, tip string, on bool, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	box := on
-	for range c.EnabledUi(why == "").KeepIter() {
-		for range c.HoverText(tip).KeepIter() {
-			clicked = c.Checkbox(inst.ids.PrepareStr(key), on, label).SendRespVal(&box).HasPrimaryClicked() && why == ""
-		}
-	}
-	return
 }

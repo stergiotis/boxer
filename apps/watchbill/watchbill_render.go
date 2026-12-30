@@ -11,6 +11,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 )
@@ -85,23 +86,6 @@ func (inst *App) render() {
 	}
 }
 
-// button draws a command, greyed with its reason in the hover where why says
-// it does not apply. One that applies stands in the row itself: a row that
-// wraps moves a button to the next line, but not a scope around one, whose
-// label would be broken to the room left.
-func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) bool {
-	draw := func(tip string) bool {
-		return c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).ReserveFrame().Extend().HoverText(tip).SendResp().HasPrimaryClicked()
-	}
-	if why == "" {
-		return draw(tip)
-	}
-	for range c.EnabledUi(false).KeepIter() {
-		draw(why)
-	}
-	return false
-}
-
 // whyNoClearing is why the filters cannot be cleared, "" when they can.
 func (inst *App) whyNoClearing() (why string) {
 	if len(inst.filters.stateList()) == 0 && inst.filters.kind == "" {
@@ -173,11 +157,11 @@ func (inst *App) renderKindAndReading() {
 			inst.filters.kind = inst.kindDraft
 		}
 	}
-	if inst.button("clear", "Clear filters", tipClear, c.ButtonKindGhost, inst.whyNoClearing()) {
+	if cmdwidget.Button(inst.ids.PrepareStr("clear"), "Clear filters").Kind(c.ButtonKindGhost).Tip(tipClear).Why(inst.whyNoClearing()).SendResp() {
 		inst.clear()
 	}
 	c.AddSpace(styletokens.PaddingInner(inst.density))
-	if inst.button("refresh", "Refresh", tipRefresh, c.ButtonKindGhost, "") {
+	if cmdwidget.Button(inst.ids.PrepareStr("refresh"), "Refresh").Kind(c.ButtonKindGhost).Tip(tipRefresh).SendResp() {
 		inst.markDirty()
 	}
 	for range c.HoverText(tipAuto).KeepIter() {

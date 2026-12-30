@@ -51,7 +51,7 @@ above under the scene runner, so the table has no quieter lines.
 {"do":"expect","of":"app","is":"/logdemo$"}
 {"do":"click","name":"Close Selected line","role":"button"}
 {"do":"click","name":"List","role":"button"}
-{"do":"wait","name":"Show only warnings and errors","role":"button"}
+{"do":"wait","name":"Show only warnings and errors","role":"check_box"}
 {"do":"capture","text":"logviewer-menu","sidecars":["svg","tree"]}
 {"do":"key","text":"Escape"}
 

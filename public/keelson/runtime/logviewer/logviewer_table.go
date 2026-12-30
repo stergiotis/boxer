@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
@@ -308,7 +309,7 @@ func (inst *LogViewerApp) renderNoLines() {
 		c.Label("Reading the log…").Send()
 	case why == "":
 		c.Label("No line matches the filters.").Send()
-		if inst.button("clear-empty", "Clear filters", tipClear, c.ButtonKindSecondary, "") {
+		if cmdwidget.Button(inst.ids.PrepareStr("clear-empty"), "Clear filters").Tip(tipClear).SendResp() {
 			inst.setFilterGesture(noFilter)
 		}
 	default:

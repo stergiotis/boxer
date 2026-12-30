@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/factsstore"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/errorview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fieldview"
@@ -96,7 +97,7 @@ func (inst *LogViewerApp) renderNarrow(r *factsstore.LogRow) {
 	case f.AppId == only:
 		why = whyOnlyApp
 	}
-	if inst.button("d-only-app", "Only this app", tipOnlyApp, c.ButtonKindGhost, why) {
+	if cmdwidget.Button(inst.ids.PrepareStr("d-only-app"), "Only this app").Kind(c.ButtonKindGhost).Tip(tipOnlyApp).Why(why).SendResp() {
 		f.AppId = only
 		inst.setFilterGesture(f)
 	}
@@ -106,7 +107,7 @@ func (inst *LogViewerApp) renderNarrow(r *factsstore.LogRow) {
 	case f.Instance == r.InstanceKey:
 		why = whyOnlyWindow
 	}
-	if inst.button("d-only-window", "Only this window", tipOnlyWindow, c.ButtonKindGhost, why) {
+	if cmdwidget.Button(inst.ids.PrepareStr("d-only-window"), "Only this window").Kind(c.ButtonKindGhost).Tip(tipOnlyWindow).Why(why).SendResp() {
 		f.Instance = r.InstanceKey
 		inst.setFilterGesture(f)
 	}

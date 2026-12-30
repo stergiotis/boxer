@@ -10,6 +10,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/icons"
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/problemview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/regexedit"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/selector"
@@ -119,19 +120,6 @@ func (inst *LogViewerApp) renderNotStored(src *Source) {
 		Text(" and a ClickHouse server it can reach.").Keep()).Wrap().Send()
 }
 
-// button draws a command, greyed with its reason in the hover where why says
-// it does not apply.
-func (inst *LogViewerApp) button(key, label, tip string, kind c.ButtonKindE, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		clicked = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).ReserveFrame().HoverText(tip).
-			SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
 // whyNoClearing is why the filter cannot be cleared, "" when it can.
 func (inst *LogViewerApp) whyNoClearing() string {
 	if inst.filterValue() == noFilter {
@@ -207,12 +195,12 @@ func (inst *LogViewerApp) renderScope() {
 		}
 	}
 	if inst.filterInstance != 0 &&
-		inst.button("window", fmt.Sprintf("Only window %d %s", inst.filterInstance, icons.PhX), tipWindow, c.ButtonKindSecondary, "") {
+		cmdwidget.Button(inst.ids.PrepareStr("window"), fmt.Sprintf("Only window %d %s", inst.filterInstance, icons.PhX)).Tip(tipWindow).SendResp() {
 		f := inst.filterValue()
 		f.Instance = 0
 		inst.setFilterGesture(f)
 	}
-	if inst.button("clear", "Clear filters", tipClear, c.ButtonKindGhost, inst.whyNoClearing()) {
+	if cmdwidget.Button(inst.ids.PrepareStr("clear"), "Clear filters").Kind(c.ButtonKindGhost).Tip(tipClear).Why(inst.whyNoClearing()).SendResp() {
 		inst.setFilterGesture(noFilter)
 	}
 	for range c.HoverText(tipFollow).KeepIter() {

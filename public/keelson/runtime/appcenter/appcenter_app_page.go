@@ -16,6 +16,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/widgethandle"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
 )
@@ -323,7 +324,7 @@ func (inst *App) renderHead(apps *appCols, i int, p *page, ready bool) {
 		if i >= 0 {
 			badge.New(inst.ids.PrepareStr("kind"), apps.Kind[i]).Tone(badge.ToneNeutral).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
 			badge.New(inst.ids.PrepareStr("surface"), apps.Surface[i]).Tone(badge.ToneNeutral).Variant(badge.VariantSoft).Size(badge.SizeSm).Send()
-			if inst.button("open", "Open app", tipOpenApp, c.ButtonKindPrimary, inst.whyNoOpen(apps, i)) {
+			if cmdwidget.Button(inst.ids.PrepareStr("open"), "Open app").Kind(c.ButtonKindPrimary).Tip(tipOpenApp).Why(inst.whyNoOpen(apps, i)).SendResp() {
 				inst.openApp(id)
 			}
 		}
@@ -387,10 +388,12 @@ func (inst *App) renderSection(s *section, p *page, play bool, now time.Time) {
 			if s.summary != "" {
 				c.Label(s.summary).Send()
 			}
-			if s.sql != "" && inst.button("play", "Open in play", tipOpenPlay, c.ButtonKindGhost, playReason(play)) {
+			if s.sql != "" && cmdwidget.Button(inst.ids.PrepareStr("play"), "Open in play").Kind(c.ButtonKindGhost).
+				Tip(tipOpenPlay).Why(playReason(play)).SendResp() {
 				inst.openInPlay(s.title, s.sql, playTab(s.key))
 			}
-			if s.key == secState && inst.button("keeper", "Manage in App state", tipAppState, c.ButtonKindGhost, inst.whyNoKeeperNow()) {
+			if s.key == secState && cmdwidget.Button(inst.ids.PrepareStr("keeper"), "Manage in App state").Kind(c.ButtonKindGhost).
+				Tip(tipAppState).Why(inst.whyNoKeeperNow()).SendResp() {
 				inst.openApp(appStateManagerId)
 			}
 		}

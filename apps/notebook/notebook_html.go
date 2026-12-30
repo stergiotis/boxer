@@ -14,6 +14,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/nbhtml"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/notebookview"
 )
 
@@ -174,7 +175,7 @@ func (inst *pageState) render(ctx app.FrameContextI, h pageHost) {
 		why = "The page's pictures are being taken."
 	}
 	for range c.Horizontal().KeepIter() {
-		if menuItem(h.ids, "save", labelSavePage, tipSavePage, why) {
+		if cmdwidget.Item(h.ids.PrepareStr("save"), labelSavePage).Tip(tipSavePage).Why(why).SendResp() {
 			pg.take()
 		}
 		switch {

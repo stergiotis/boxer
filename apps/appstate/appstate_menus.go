@@ -3,6 +3,7 @@ package appstate
 import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 var _ app.MenuBarAppI = (*App)(nil)
@@ -15,27 +16,17 @@ var atomsMenuState = c.Atoms().Text("State").Keep()
 func (inst *App) RenderMenus(app.FrameContextI) {
 	snap := inst.snapshot()
 	l := inst.listingOf(&snap)
-	item := func(key, label, tip, why string) (chosen bool) {
-		if why != "" {
-			tip = why
-		}
-		for range c.EnabledUi(why == "").KeepIter() {
-			chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).
-				SendResp().HasPrimaryClicked() && why == ""
-		}
-		return
-	}
 	for range c.MenuButton(atomsMenuState).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-state")) {
-			if item("clear", labelClear, tipClear, inst.whyNoClear(l, snap.inflight)) {
+			if cmdwidget.Item(inst.ids.PrepareStr("clear"), labelClear).Tip(tipClear).Why(inst.whyNoClear(l, snap.inflight)).SendResp() {
 				inst.armClear(l.entries[l.entry(inst.picked)])
 			}
-			if item("forget", labelForget, tipForget, inst.whyNoForget(l, snap.inflight)) {
+			if cmdwidget.Item(inst.ids.PrepareStr("forget"), labelForget).Tip(tipForget).Why(inst.whyNoForget(l, snap.inflight)).SendResp() {
 				s, _ := l.app(inst.selected)
 				inst.armForget(s)
 			}
 			c.Separator().Send()
-			if item("refresh", "Refresh", tipRefresh, "") {
+			if cmdwidget.Item(inst.ids.PrepareStr("refresh"), "Refresh").Tip(tipRefresh).SendResp() {
 				inst.refreshGesture()
 			}
 		}

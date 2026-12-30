@@ -35,7 +35,7 @@ window's own help.
 
 {"do":"note","text":"--- one gesture filters to the jobs that failed, one clears ---"}
 {"do":"click","name":"List","role":"button","pointer":true,"settleMs":400}
-{"do":"click","name":"Show only what went wrong","role":"button","pointer":true,"settleMs":1500}
+{"do":"click","name":"Show only what went wrong","role":"check_box","pointer":true,"settleMs":1500}
 {"do":"key","text":"Escape","settleMs":300}
 {"do":"read","valueContains":"shown, read","role":"label","pattern":"(?P<wrong>\\d+) of (?P<read>\\d+) jobs? shown"}
 {"do":"expect","of":"held","minus":"wrong","min":0}

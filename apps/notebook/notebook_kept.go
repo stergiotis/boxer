@@ -18,6 +18,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 const (
@@ -159,7 +160,7 @@ var atomsMenuEdited = c.Atoms().Text(labelOpenEdited).Keep()
 func (inst *App) renderEditedMenu(ctx app.FrameContextI) {
 	drafts := inst.drafts.list()
 	if len(inst.kept.docs) == 0 && len(drafts) == 0 {
-		_ = inst.menuItem("editedNone", labelOpenEdited, "", whyNoEdited)
+		_ = cmdwidget.Item(inst.ids.PrepareStr("editedNone"), labelOpenEdited).Why(whyNoEdited).SendResp()
 		return
 	}
 	for range c.MenuButton(atomsMenuEdited).KeepIter() {
@@ -167,7 +168,7 @@ func (inst *App) renderEditedMenu(ctx app.FrameContextI) {
 			// A click changes the list, so it is walked as it stood.
 			for _, d := range slices.Clone(inst.kept.docs) {
 				for range c.IdScope(inst.ids.PrepareSeq(d.keptId)) {
-					if inst.menuItem("row", d.keptTitle(), tipEdited+" From: "+d.origin, "") {
+					if cmdwidget.Item(inst.ids.PrepareStr("row"), d.keptTitle()).Tip(tipEdited + " From: " + d.origin).SendResp() {
 						gesture(ctx, opOpenEdited, OpenEditedArgs{Id: d.keptId}, func() { _ = inst.openEdited(d.keptId) })
 					}
 				}

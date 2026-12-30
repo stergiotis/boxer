@@ -8,6 +8,7 @@ import (
 	tallylaunch "github.com/stergiotis/boxer/apps/tally/launchcfg"
 	"github.com/stergiotis/boxer/public/keelson/runtime/externaledit"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/editexternally"
 )
@@ -37,9 +38,8 @@ const (
 )
 
 func (inst *PlayApp) renderMenus() {
-	// Pushed every frame rather than on an observed change: SendRespVal does
-	// not write the field synchronously, so comparing it against a value
-	// read moments earlier never sees the flip. The store is an atomic.
+	// Pushed every frame rather than where the field changes: the menu and an
+	// operation both write it. The store is an atomic.
 	if inst.client != nil && inst.client.conditionsPass.Apply != nil {
 		inst.client.SetExposeConditions(inst.exposeConditions)
 	}
@@ -55,47 +55,21 @@ func (inst *PlayApp) renderMenus() {
 	}
 }
 
-// menuItem draws one command of a menu, greyed with why in its hover when
-// why is not ""; it says whether the command was chosen.
-func (inst *PlayApp) menuItem(key string, label string, tip string, shortcut string, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		b := c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip)
-		if shortcut != "" {
-			b = b.ShortcutText(shortcut)
-		}
-		chosen = b.SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
-// menuCheck draws a setting bound to val as a checked item.
-func (inst *PlayApp) menuCheck(key string, label string, tip string, val *bool, why string) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		for range c.HoverText(tip).KeepIter() {
-			c.Checkbox(inst.ids.PrepareStr(key), *val, label).SendRespVal(val)
-		}
-	}
-}
-
 func (inst *PlayApp) renderQueryMenu() {
 	running := ""
 	if inst.graph.MainLoading() {
 		running = whyRunning
 	}
-	if inst.menuItem("run", "Run", tipRun, "Ctrl+Enter", running) {
+	if cmdwidget.Item(inst.ids.PrepareStr("run"), "Run").Shortcut("Ctrl+Enter").Tip(tipRun).Why(running).SendResp() {
 		inst.personRun(false)
 	}
-	if inst.menuItem("runSubquery", "Run subquery", tipRunSubquery, "Ctrl+Shift+Enter", running) {
+	if cmdwidget.Item(inst.ids.PrepareStr("runSubquery"), "Run subquery").Shortcut("Ctrl+Shift+Enter").Tip(tipRunSubquery).Why(running).SendResp() {
 		inst.personRun(true)
 	}
 	if inst.client != nil && inst.client.conditionsPass.Apply != nil {
-		inst.menuCheck("conditions", "Show conditions as columns", tipConditions, &inst.exposeConditions, "")
+		if cmdwidget.Check(inst.ids.PrepareStr("conditions"), "Show conditions as columns", inst.exposeConditions).Tip(tipConditions).SendResp() {
+			inst.exposeConditions = !inst.exposeConditions
+		}
 	}
 	c.Separator().Send()
 	noHost := ""
@@ -103,7 +77,7 @@ func (inst *PlayApp) renderQueryMenu() {
 		noHost = "This needs a host."
 	}
 	if !inst.bufferHosted {
-		if inst.menuItem("open", docdoors.LabelOpen, tipOpenBuffer, "", "") {
+		if cmdwidget.Item(inst.ids.PrepareStr("open"), docdoors.LabelOpen).Tip(tipOpenBuffer).SendResp() {
 			inst.showDoors(true)
 			inst.publish.shown = false
 		}
@@ -121,10 +95,10 @@ func (inst *PlayApp) renderQueryMenu() {
 		if busy {
 			why = "The applet creator is opening."
 		}
-		if inst.menuItem("saveApplet", "Save as applet…", tipSaveApplet, "", why) {
+		if cmdwidget.Item(inst.ids.PrepareStr("saveApplet"), "Save as applet…").Tip(tipSaveApplet).Why(why).SendResp() {
 			inst.saveAsApplet()
 		}
-		if inst.menuItem("copyNotebook", "Copy as notebook", tipCopyNotebook, "", noHost) {
+		if cmdwidget.Item(inst.ids.PrepareStr("copyNotebook"), "Copy as notebook").Tip(tipCopyNotebook).Why(noHost).SendResp() {
 			inst.personCopyNotebook()
 		}
 	}
@@ -132,7 +106,7 @@ func (inst *PlayApp) renderQueryMenu() {
 	if inst.publish.last == nil {
 		why = whyNoPublish
 	}
-	if inst.menuItem("publish", "Publish the result…", tipPublish, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("publish"), "Publish the result…").Tip(tipPublish).Why(why).SendResp() {
 		inst.publish.shown = true
 		inst.doors.shown = false
 	}
@@ -143,7 +117,7 @@ func (inst *PlayApp) renderQueryMenu() {
 	case why == "" && !inst.offerOpenInTally(inst.sql):
 		why = "Tally browses files, and this query reads no stored file tree."
 	}
-	if inst.menuItem("openTally", labelOpenTally, tipOpenTally, "", why) {
+	if cmdwidget.Item(inst.ids.PrepareStr("openTally"), labelOpenTally).Tip(tipOpenTally).Why(why).SendResp() {
 		inst.openInTally()
 	}
 }
@@ -158,8 +132,7 @@ func (inst *PlayApp) renderViewMenu() {
 			continue
 		}
 		open := inst.openViews[spec.ID]
-		box := open
-		if c.Checkbox(inst.ids.PrepareStr("tool-"+spec.ID), open, spec.Title).SendRespVal(&box).HasPrimaryClicked() {
+		if cmdwidget.Check(inst.ids.PrepareStr("tool-"+spec.ID), spec.Title, open).SendResp() {
 			if open {
 				inst.closeView(spec)
 			} else {
@@ -169,13 +142,17 @@ func (inst *PlayApp) renderViewMenu() {
 	}
 	c.Separator().Send()
 	if inst.editorTabPresent() {
-		inst.menuCheck("subqueryMode", "Mark the subquery at the caret", tipSubquery, &inst.subqueryMode, "")
+		if cmdwidget.Check(inst.ids.PrepareStr("subqueryMode"), "Mark the subquery at the caret", inst.subqueryMode).Tip(tipSubquery).SendResp() {
+			inst.subqueryMode = !inst.subqueryMode
+		}
 	}
 	why := ""
 	if len(inst.paramSlots) == 0 {
 		why = "The query has no parameters."
 	}
-	inst.menuCheck("hidePrelude", "Hide the SET lines", tipHidePrelude, &inst.paramHidePrelude, why)
+	if cmdwidget.Check(inst.ids.PrepareStr("hidePrelude"), "Hide the SET lines", inst.paramHidePrelude).Tip(tipHidePrelude).Why(why).SendResp() {
+		inst.paramHidePrelude = !inst.paramHidePrelude
+	}
 }
 
 // renderEditExternally draws the gesture that hands the buffer to the host's

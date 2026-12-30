@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/trendsmooth"
 )
 
@@ -34,19 +35,9 @@ var intervalChoices = []time.Duration{100 * time.Millisecond, 500 * time.Millise
 // RenderMenus is the window's menus, in the menu bar the host draws. A
 // command that does not apply is greyed with its reason in the hover.
 func (inst *App) RenderMenus(app.FrameContextI) {
-	item := func(key, label, tip, why string, on bool) (chosen bool) {
-		if why != "" {
-			tip = why
-		}
-		for range c.EnabledUi(why == "").KeepIter() {
-			chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Selected(on).HoverText(tip).
-				SendResp().HasPrimaryClicked() && why == ""
-		}
-		return
-	}
 	for range c.MenuButton(atomsMenuView).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
-			if item("smooth", "Smooth the plots", tipSmooth, "", inst.smooth.On) {
+			if cmdwidget.Check(inst.ids.PrepareStr("smooth"), "Smooth the plots", inst.smooth.On).Tip(tipSmooth).SendResp() {
 				inst.smooth.On = !inst.smooth.On
 				inst.smoothingGesture()
 			}
@@ -58,7 +49,7 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 				key, label string
 				by         int32
 			}{{"smooth-more", "Smooth more", smoothStep}, {"smooth-less", "Smooth less", -smoothStep}} {
-				if item(step.key, step.label, smoothTip(inst.smooth, step.by), off, false) {
+				if cmdwidget.Item(inst.ids.PrepareStr(step.key), step.label).Tip(smoothTip(inst.smooth, step.by)).Why(off).SendResp() {
 					inst.smooth.SetHalfWidth(inst.smooth.HalfWidth() + step.by)
 					inst.smoothingGesture()
 				}
@@ -74,12 +65,12 @@ func (inst *App) RenderMenus(app.FrameContextI) {
 			} else {
 				frozen, interval = s.IsPaused(), s.Interval()
 			}
-			if item("freeze", labelFreeze, tipFreeze, why, frozen) {
+			if cmdwidget.Check(inst.ids.PrepareStr("freeze"), labelFreeze, frozen).Tip(tipFreeze).Why(why).SendResp() {
 				inst.freezeGesture(s, !frozen)
 			}
 			c.Separator().Send()
 			for _, d := range intervalChoices {
-				if item("every-"+d.String(), "Measure every "+intervalText(d), tipInterval, why, d == interval) {
+				if cmdwidget.Check(inst.ids.PrepareStr("every-"+d.String()), "Measure every "+intervalText(d), d == interval).Tip(tipInterval).Why(why).SendResp() {
 					inst.intervalGesture(s, d)
 				}
 			}

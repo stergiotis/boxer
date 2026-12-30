@@ -47,6 +47,7 @@ import (
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/dockfront"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fieldview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
@@ -1025,7 +1026,7 @@ func (inst *gridState) build(rows []Row, gen uint64, excVer uint64, excText func
 // its outcome.
 func (inst *App) renderTableBar() {
 	for range c.Horizontal().KeepIter() {
-		if inst.menuCheck("group", "Group by parent", tipGroup, inst.grouped, "") {
+		if cmdwidget.Check(inst.ids.PrepareStr("group"), "Group by parent", inst.grouped).Tip(tipGroup).SendResp() {
 			inst.setGroupedGesture(!inst.grouped)
 		}
 		if c.Button(inst.ids.PrepareStr("send-play"), c.Atoms().Text("Send to play").Keep()).Kind(c.ButtonKindGhost).ReserveFrame().

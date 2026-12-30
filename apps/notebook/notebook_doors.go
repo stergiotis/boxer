@@ -38,6 +38,7 @@ import (
 	"github.com/stergiotis/boxer/public/semistructured/markdown/mdnotebook/samples"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/docdoors"
 )
 
@@ -245,7 +246,7 @@ func (inst *App) renderOpenMenu(ctx app.FrameContextI) {
 					tip = "A sample notebook, which ships with this build."
 				}
 				for range c.IdScope(inst.ids.PrepareSeq(uint64(i))) {
-					if inst.menuItem("sample", name, tip, "") {
+					if cmdwidget.Item(inst.ids.PrepareStr("sample"), name).Tip(tip).SendResp() {
 						inst.openSampleGesture(ctx, name)
 					}
 				}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 // The window's menus hold every command it has, listed in every state and
@@ -58,92 +59,49 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 	}
 }
 
-// menuItem draws one command, greyed with why in its hover when why is not
-// ""; it says whether the command was chosen.
-func (inst *App) menuItem(key, label, tip, why string) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
-
-// menuCheck draws a setting as a checked item; it says whether it was
-// clicked.
-func (inst *App) menuCheck(key, label, tip string, on bool, why string) (clicked bool) {
-	if why != "" {
-		tip = why
-	}
-	box := on
-	for range c.EnabledUi(why == "").KeepIter() {
-		for range c.HoverText(tip).KeepIter() {
-			clicked = c.Checkbox(inst.ids.PrepareStr(key), on, label).SendRespVal(&box).HasPrimaryClicked() && why == ""
-		}
-	}
-	return
-}
-
-// firstWhy is the first reason that holds.
-func firstWhy(whys ...string) string {
-	for _, w := range whys {
-		if w != "" {
-			return w
-		}
-	}
-	return ""
-}
-
-func whyUnless(ok bool, why string) string {
-	if ok {
-		return ""
-	}
-	return why
-}
-
 func (inst *App) renderTimeMenu(off string) {
 	for _, a := range inst.navActions(time.Now()) {
-		if inst.menuItem(a.key, a.label, a.tip, firstWhy(off, a.why)) {
+		if cmdwidget.Item(inst.ids.PrepareStr(a.key), a.label).Tip(a.tip).Why(off, a.why).SendResp() {
 			inst.navigate(a)
 		}
 	}
 	c.Separator().Send()
-	if inst.menuItem("refresh", "Refresh", tipRefresh, off) {
+	if cmdwidget.Item(inst.ids.PrepareStr("refresh"), "Refresh").Tip(tipRefresh).Why(off).SendResp() {
 		inst.refreshGesture()
 	}
 }
 
 func (inst *App) renderRowsMenu(off string) {
 	now := time.Now()
-	noRows := firstWhy(off, whyUnless(len(inst.cache.rows) > 0, whyNoRows))
-	noRow := firstWhy(off, whyUnless(inst.hasSelected, whyNoRow))
+	noRows := cmdwidget.FirstWhy(off, cmdwidget.WhyUnless(len(inst.cache.rows) > 0, whyNoRows))
+	noRow := cmdwidget.FirstWhy(off, cmdwidget.WhyUnless(inst.hasSelected, whyNoRow))
 	prev, play, next := inst.replayControls()
-	if inst.menuItem("prev", "Previous row", prev.tip, firstWhy(off, prev.why)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("prev"), "Previous row").Tip(prev.tip).Why(off, prev.why).SendResp() {
 		inst.stepRow(-1)
 	}
-	if inst.menuItem("next", "Next row", next.tip, firstWhy(off, next.why)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("next"), "Next row").Tip(next.tip).Why(off, next.why).SendResp() {
 		inst.stepRow(1)
 	}
 	label := "Play the rows"
 	if inst.replay.playing {
 		label = "Pause"
 	}
-	if inst.menuItem("play", label, play.tip, firstWhy(off, play.why)) {
+	if cmdwidget.Item(inst.ids.PrepareStr("play"), label).Tip(play.tip).Why(off, play.why).SendResp() {
 		inst.toggleReplay(now)
 	}
 	c.Separator().Send()
-	if inst.menuItem("compare", "Compare with…", tipCompare, noRow) {
+	if cmdwidget.Item(inst.ids.PrepareStr("compare"), "Compare with…").Tip(tipCompare).Why(noRow).SendResp() {
 		inst.startPicking()
 	}
-	if inst.menuItem("compare-clear", "Clear comparison", "Forget the second row", firstWhy(off, whyUnless(inst.hasCompare, whyNoCompare))) {
+	if cmdwidget.Item(inst.ids.PrepareStr("compare-clear"), "Clear comparison").
+		Tip("Forget the second row").Why(off, cmdwidget.WhyUnless(inst.hasCompare, whyNoCompare)).SendResp() {
 		inst.setCompareGesture(0)
 	}
-	if inst.menuItem("clear", "Clear selection", "Close the selected row's pane", noRow) {
+	if cmdwidget.Item(inst.ids.PrepareStr("clear"), "Clear selection").Tip("Close the selected row's pane").Why(noRow).SendResp() {
 		inst.selectGesture(0)
 	}
 	c.Separator().Send()
-	if inst.menuItem("send-play", "Send to play", tipSendToPlay, noRows) {
+	if cmdwidget.Item(inst.ids.PrepareStr("send-play"), "Send to play").Tip(tipSendToPlay).Why(noRows).SendResp() {
 		inst.sendToPlayGesture()
 	}
 }
@@ -154,22 +112,23 @@ func (inst *App) renderViewMenu(off string) {
 		if !t.availableFor(inst.caseValue.Kind) {
 			tip = whyTreeCase
 		}
-		if inst.menuCheck("view-"+t.String(), t.Label(), tip, inst.tabs.View == t, off) {
+		if cmdwidget.Check(inst.ids.PrepareStr("view-"+t.String()), t.Label(), inst.tabs.View == t).Tip(tip).Why(off).SendResp() {
 			inst.setTabGesture(t)
 		}
 	}
 	c.Separator().Send()
 	for i := range sideNames {
 		side := sideE(i)
-		if inst.menuCheck("list-"+side.String(), side.title(len(inst.exc.open)), "Show this list at the left", inst.side == side, off) {
+		if cmdwidget.Check(inst.ids.PrepareStr("list-"+side.String()), side.title(len(inst.exc.open)), inst.side == side).
+			Tip("Show this list at the left").Why(off).SendResp() {
 			inst.setSideGesture(side)
 		}
 	}
 	c.Separator().Send()
-	if inst.menuCheck("group", "Group by parent", tipGroup, inst.grouped, off) {
+	if cmdwidget.Check(inst.ids.PrepareStr("group"), "Group by parent", inst.grouped).Tip(tipGroup).Why(off).SendResp() {
 		inst.setGroupedGesture(!inst.grouped)
 	}
-	if inst.menuCheck("colour-status", "Colour by status", tipColourStatus, inst.strip == StripByStatus, off) {
+	if cmdwidget.Check(inst.ids.PrepareStr("colour-status"), "Colour by status", inst.strip == StripByStatus).Tip(tipColourStatus).Why(off).SendResp() {
 		inst.toggleColour()
 	}
 }
@@ -201,9 +160,9 @@ func (inst *App) replayControls() (prev, play, next replayControl) {
 	rows := inst.cache.rows
 	_, canPrev := neighbourRow(rows, inst.selectionId(), inst.hasSelected, -1)
 	_, canNext := neighbourRow(rows, inst.selectionId(), inst.hasSelected, 1)
-	none := whyUnless(len(rows) > 0, whyNoRows)
-	prev = replayControl{labelPrevRow, "The row before the selected one, in time · Left", firstWhy(none, whyUnless(canPrev, whyNoEarlier))}
-	next = replayControl{labelNextRow, "The row after the selected one, in time · Right", firstWhy(none, whyUnless(canNext, whyNoNewer))}
+	none := cmdwidget.WhyUnless(len(rows) > 0, whyNoRows)
+	prev = replayControl{labelPrevRow, "The row before the selected one, in time · Left", cmdwidget.FirstWhy(none, cmdwidget.WhyUnless(canPrev, whyNoEarlier))}
+	next = replayControl{labelNextRow, "The row after the selected one, in time · Right", cmdwidget.FirstWhy(none, cmdwidget.WhyUnless(canNext, whyNoNewer))}
 	play = replayControl{labelPlay, fmt.Sprintf("Replay the window's rows in time order, one every %.1f s, stopping at the newest · Space", replayDwell.Seconds()), none}
 	if inst.replay.playing {
 		play.label, play.tip = labelPause, "Pause the replay · Space"

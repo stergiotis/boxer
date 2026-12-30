@@ -128,24 +128,6 @@ func (inst *App) render() {
 	}
 }
 
-// button draws a command, greyed with its reason in the hover where why says
-// it does not apply. One that applies stands in the row itself: a row that
-// wraps moves a button to the next line, but not a scope around one, whose
-// label would be broken to the room left.
-func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) bool {
-	draw := func(tip string) bool {
-		return c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).ReserveFrame().Extend().HoverText(tip).
-			SendResp().HasPrimaryClicked()
-	}
-	if why == "" {
-		return draw(tip)
-	}
-	for range c.EnabledUi(false).KeepIter() {
-		draw(why)
-	}
-	return false
-}
-
 // filterField draws one of the two filters. Typing commits per keystroke
 // inside the frame (ADR-0345 §SD3).
 func (inst *App) filterField(key string, name string, tip string, hl *regexedit.Cache, text *string, width float32) {

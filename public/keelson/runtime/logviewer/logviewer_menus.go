@@ -5,6 +5,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 var _ app.MenuBarAppI = (*LogViewerApp)(nil)
@@ -19,33 +20,24 @@ func (inst *LogViewerApp) RenderMenus(app.FrameContextI) {
 	if !inst.source().persisted() {
 		stored = "The log is not stored, so there is nothing to list."
 	}
-	item := func(key, label, tip, why string, on bool) (chosen bool) {
-		if stored != "" {
-			why = stored
-		}
-		if why != "" {
-			tip = why
-		}
-		for range c.EnabledUi(why == "").KeepIter() {
-			chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Selected(on).HoverText(tip).
-				SendResp().HasPrimaryClicked() && why == ""
-		}
-		return
-	}
 	for range c.MenuButton(atomsMenuList).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-list")) {
 			trouble := inst.filterLevel == zerolog.WarnLevel
-			if item("trouble", "Show only warnings and errors", tipTrouble, "", trouble) && !trouble {
-				inst.setLevelGesture(zerolog.WarnLevel)
+			if cmdwidget.Check(inst.ids.PrepareStr("trouble"), "Show only warnings and errors", trouble).Tip(tipTrouble).Why(stored).SendResp() {
+				level := zerolog.WarnLevel
+				if trouble {
+					level = noFilter.Level
+				}
+				inst.setLevelGesture(level)
 			}
-			if item("clear", "Clear filters", tipClear, inst.whyNoClearing(), false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("clear"), "Clear filters").Tip(tipClear).Why(stored, inst.whyNoClearing()).SendResp() {
 				inst.setFilterGesture(noFilter)
 			}
 			c.Separator().Send()
-			if item("follow", "Follow the newest line", tipFollow, "", inst.follow) {
+			if cmdwidget.Check(inst.ids.PrepareStr("follow"), "Follow the newest line", inst.follow).Tip(tipFollow).Why(stored).SendResp() {
 				inst.setFollowGesture(!inst.follow)
 			}
-			if item("refresh", "Refresh", tipRefresh, "", false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("refresh"), "Refresh").Tip(tipRefresh).Why(stored).SendResp() {
 				inst.cache.refreshNow = true
 			}
 		}

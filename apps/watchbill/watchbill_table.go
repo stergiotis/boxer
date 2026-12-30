@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/designsystem/styletokens"
 	"github.com/stergiotis/boxer/public/keelson/runtime/watchbill/watchbillstore"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 )
@@ -322,7 +323,7 @@ func (inst *App) renderNoJobs(snap snapshot) {
 		c.Label("Reading the jobs…").Send()
 	case inst.whyNoClearing() == "":
 		c.Label("No job matches the filters.").Wrap().Send()
-		if inst.button("clear-empty", "Show every job", tipClear, c.ButtonKindSecondary, "") {
+		if cmdwidget.Button(inst.ids.PrepareStr("clear-empty"), "Show every job").Tip(tipClear).SendResp() {
 			inst.clear()
 		}
 	default:

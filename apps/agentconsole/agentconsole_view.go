@@ -17,6 +17,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/problems"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/badge"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/color"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/fsmview"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/inspector"
@@ -140,23 +141,6 @@ func counted(n int, one, many string) string {
 
 func caption(text string) { c.Label(text).Selectable(false).Send() }
 
-// button draws a command, greyed with its reason in the hover where why says
-// it does not apply. One that applies stands in the row itself: a row that
-// wraps moves a button to the next line, but not a scope around one, whose
-// label would be broken to the room left.
-func (inst *App) button(key, label, tip string, kind c.ButtonKindE, why string) bool {
-	draw := func(tip string) bool {
-		return c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Kind(kind).Extend().HoverText(tip).SendResp().HasPrimaryClicked()
-	}
-	if why == "" {
-		return draw(tip)
-	}
-	for range c.EnabledUi(false).KeepIter() {
-		draw(why)
-	}
-	return false
-}
-
 // whyNoRequest is why a grant cannot be asked for, "" when it can.
 func (inst *App) whyNoRequest(v *view) string {
 	_, ok := inst.instance()
@@ -212,7 +196,7 @@ func (inst *App) renderSetup(v *view) {
 		c.UiSetMinHeight(setupRowHeight)
 		caption("App")
 		inst.renderAppChoice()
-		if inst.button("open", "Open a window", tipOpen, c.ButtonKindSecondary, whyUnless(inst.bus != nil, whyNoBus)) {
+		if cmdwidget.Button(inst.ids.PrepareStr("open"), "Open a window").Tip(tipOpen).Why(cmdwidget.WhyUnless(inst.bus != nil, whyNoBus)).SendResp() {
 			inst.openWindow(app.AppIdT(inst.openApp))
 		}
 		c.Separator().Vertical().Send()
@@ -230,7 +214,7 @@ func (inst *App) renderSetup(v *view) {
 				HintText("keelson:apps, clickhouse:localhost:8123").AccessibleName("Destinations").SendRespVal(&inst.destinations)
 		}
 		if v.phase == phaseGranted {
-			if inst.button("stop", "Stop the task", tipStop, c.ButtonKindSecondary, "") {
+			if cmdwidget.Button(inst.ids.PrepareStr("stop"), "Stop the task").Tip(tipStop).SendResp() {
 				inst.stop()
 			}
 			c.Label("grant " + v.grant.Task).Truncate().Send()
@@ -241,7 +225,7 @@ func (inst *App) renderSetup(v *view) {
 		if why == "" {
 			kind = c.ButtonKindPrimary
 		}
-		if inst.button("grant", "Request grant", tipGrant, kind, why) {
+		if cmdwidget.Button(inst.ids.PrepareStr("grant"), "Request grant").Kind(kind).Tip(tipGrant).Why(why).SendResp() {
 			inst.requestGrant()
 		}
 		if why != "" {
@@ -307,18 +291,12 @@ func (inst *App) renderIntro(v *view) {
 		return
 	}
 	for range c.Horizontal().KeepIter() {
-		if inst.button("open-demo", "Open operations demo", tipDemo, c.ButtonKindPrimary, whyUnless(inst.bus != nil, whyNoBus)) {
+		if cmdwidget.Button(inst.ids.PrepareStr("open-demo"), "Open operations demo").Kind(c.ButtonKindPrimary).
+			Tip(tipDemo).Why(cmdwidget.WhyUnless(inst.bus != nil, whyNoBus)).SendResp() {
 			inst.openWindow(opsdemo.AppId)
 		}
 		c.Label("A small window made for trying this").Selectable(false).Send()
 	}
-}
-
-func whyUnless(ok bool, why string) string {
-	if ok {
-		return ""
-	}
-	return why
 }
 
 func (inst *App) renderDock(v *view) {
@@ -454,10 +432,10 @@ func (inst *App) renderCall(v *view) {
 	why := inst.whyNoCall(v)
 	for range c.HorizontalWrapped().KeepIter() {
 		c.UiSetMinHeight(setupRowHeight)
-		if inst.button("call", "Call", tipCall, c.ButtonKindPrimary, why) {
+		if cmdwidget.Button(inst.ids.PrepareStr("call"), "Call").Kind(c.ButtonKindPrimary).Tip(tipCall).Why(why).SendResp() {
 			inst.call()
 		}
-		if inst.button("turn", "Start a turn", tipTurn, c.ButtonKindSecondary, whyUnless(v.grant.Handle != "", whyNoGrant)) {
+		if cmdwidget.Button(inst.ids.PrepareStr("turn"), "Start a turn").Tip(tipTurn).Why(cmdwidget.WhyUnless(v.grant.Handle != "", whyNoGrant)).SendResp() {
 			inst.turn()
 		}
 	}

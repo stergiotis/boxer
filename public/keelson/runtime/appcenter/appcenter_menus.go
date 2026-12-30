@@ -5,6 +5,7 @@ import (
 
 	"github.com/stergiotis/boxer/public/keelson/runtime/app"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 var _ app.MenuBarAppI = (*App)(nil)
@@ -20,18 +21,6 @@ const (
 	whyNotRunningTab = "The Running tab is not shown; what runs is read only while it is."
 	whyNoneShown     = "The filter shows none it applies to."
 )
-
-// menuItem draws one command of a menu, greyed with its reason in the hover
-// where why says it does not apply.
-func (inst *App) menuItem(key, label, tip, why string, on bool) (chosen bool) {
-	if why != "" {
-		tip = why
-	}
-	for range c.EnabledUi(why == "").KeepIter() {
-		chosen = c.Button(inst.ids.PrepareStr(key), c.Atoms().Text(label).Keep()).Selected(on).HoverText(tip).SendResp().HasPrimaryClicked() && why == ""
-	}
-	return
-}
 
 // RenderMenus is the window's menus, in the menu bar the host draws: what
 // can be done to what runs — the selected row, then every one the filter
@@ -52,13 +41,14 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 	}
 	for range c.MenuButton(atomsMenuView).KeepIter() {
 		for range c.IdScope(inst.ids.PrepareStr("menu-view")) {
-			if inst.menuItem("running", "Running", "Every open window, service and task", "", inst.view == viewRunning) {
+			if cmdwidget.Check(inst.ids.PrepareStr("running"), "Running", inst.view == viewRunning).Tip("Every open window, service and task").SendResp() {
 				inst.setViewGesture(viewRunning)
 			}
-			if inst.menuItem("apps", "Apps", "The apps, and a page for each", "", inst.view == viewApps) {
+			if cmdwidget.Check(inst.ids.PrepareStr("apps"), "Apps", inst.view == viewApps).Tip("The apps, and a page for each").SendResp() {
 				inst.setViewGesture(viewApps)
 			}
-			if inst.menuItem("together", "Used together", "Which apps a person or an agent used in one session", "", inst.view == viewTogether) {
+			if cmdwidget.Check(inst.ids.PrepareStr("together"), "Used together", inst.view == viewTogether).
+				Tip("Which apps a person or an agent used in one session").SendResp() {
 				inst.setViewGesture(viewTogether)
 			}
 			c.Separator().Send()
@@ -69,10 +59,11 @@ func (inst *App) RenderMenus(ctx app.FrameContextI) {
 			if inst.view == viewTogether {
 				why = "This tab has no filter."
 			}
-			if inst.menuItem("clear", "Clear filter", "Shows everything the tab lists", why, false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("clear"), "Clear filter").Tip("Shows everything the tab lists").Why(why).SendResp() {
 				inst.clearFilter()
 			}
-			if inst.menuItem("refresh", "Refresh", "Reads everything again now; what is shown is read every few seconds anyway", "", false) {
+			if cmdwidget.Item(inst.ids.PrepareStr("refresh"), "Refresh").
+				Tip("Reads everything again now; what is shown is read every few seconds anyway").SendResp() {
 				inst.refreshAll()
 			}
 		}
@@ -97,27 +88,27 @@ func (inst *App) renderRunningMenu(snap *snapshot) {
 	win, whyPause := inst.whyNoWindowVerb(v, true)
 	_, whyClose := inst.whyNoWindowVerb(v, false)
 	if win != nil && inst.rowPaused(win) {
-		if inst.menuItem("pause", "Resume window", tipResume, reason(whyPause), false) {
+		if cmdwidget.Item(inst.ids.PrepareStr("pause"), "Resume window").Tip(tipResume).Why(reason(whyPause)).SendResp() {
 			inst.pauseSelected(win, false)
 		}
-	} else if inst.menuItem("pause", "Pause window", tipPause, reason(whyPause), false) {
+	} else if cmdwidget.Item(inst.ids.PrepareStr("pause"), "Pause window").Tip(tipPause).Why(reason(whyPause)).SendResp() {
 		inst.pauseSelected(win, true)
 	}
-	if inst.menuItem("close", "Close window…", tipClose, reason(whyClose), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("close"), "Close window…").Tip(tipClose).Why(reason(whyClose)).SendResp() {
 		inst.armCloseAll([]uint64{win.key})
 	}
 	c.Separator().Send()
 	svc, why := inst.serviceVerbsFor(v)
-	if inst.menuItem("start", "Start service", tipStart, reason(why.start), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("start"), "Start service").Tip(tipStart).Why(reason(why.start)).SendResp() {
 		inst.serviceGesture(opStartService, svc.id)
 	}
-	if inst.menuItem("svc-pause", "Pause service", tipPauseService, reason(why.pause), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("svc-pause"), "Pause service").Tip(tipPauseService).Why(reason(why.pause)).SendResp() {
 		inst.serviceGesture(opPauseService, svc.id)
 	}
-	if inst.menuItem("svc-resume", "Resume service", tipResumeSvc, reason(why.resume), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("svc-resume"), "Resume service").Tip(tipResumeSvc).Why(reason(why.resume)).SendResp() {
 		inst.serviceGesture(opResumeService, svc.id)
 	}
-	if inst.menuItem("stop", "Stop service…", tipStop, reason(why.stop), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("stop"), "Stop service…").Tip(tipStop).Why(reason(why.stop)).SendResp() {
 		inst.armStop([]string{svc.id})
 	}
 
@@ -143,13 +134,16 @@ func (inst *App) renderRunningMenu(snap *snapshot) {
 	}
 	windows := func(n int) string { return forAll(n, hostOf() != nil, whyNoHost) }
 	services := func(n int) string { return forAll(n, servicesOf() != nil, whyNoServiceHost) }
-	if inst.menuItem("pause-all", "Pause "+shownCount(len(pause), "window", "windows"), "Every window the filter shows but this one", windows(len(pause)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("pause-all"), "Pause "+shownCount(len(pause), "window", "windows")).
+		Tip("Every window the filter shows but this one").Why(windows(len(pause))).SendResp() {
 		inst.pauseShown(pause, true)
 	}
-	if inst.menuItem("resume-all", "Resume "+shownCount(len(resume), "window", "windows"), "Every paused window the filter shows", windows(len(resume)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("resume-all"), "Resume "+shownCount(len(resume), "window", "windows")).
+		Tip("Every paused window the filter shows").Why(windows(len(resume))).SendResp() {
 		inst.pauseShown(resume, false)
 	}
-	if inst.menuItem("close-all", "Close "+shownCount(len(closing), "window", "windows")+"…", "Every window the filter shows, after asking; this one closes last", windows(len(closing)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("close-all"), "Close "+shownCount(len(closing), "window", "windows")+"…").
+		Tip("Every window the filter shows, after asking; this one closes last").Why(windows(len(closing))).SendResp() {
 		inst.armCloseAll(closing)
 	}
 	each := func(op string, ids []string) {
@@ -157,24 +151,28 @@ func (inst *App) renderRunningMenu(snap *snapshot) {
 			inst.serviceGesture(op, id)
 		}
 	}
-	if inst.menuItem("start-all", "Start "+shownCount(len(start), "service", "services"), "Every service the filter shows that does not run", services(len(start)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("start-all"), "Start "+shownCount(len(start), "service", "services")).
+		Tip("Every service the filter shows that does not run").Why(services(len(start))).SendResp() {
 		each(opStartService, start)
 	}
-	if inst.menuItem("svc-pause-all", "Pause "+shownCount(len(svcPause), "service", "services"), "Every running service the filter shows that can be paused", services(len(svcPause)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("svc-pause-all"), "Pause "+shownCount(len(svcPause), "service", "services")).
+		Tip("Every running service the filter shows that can be paused").Why(services(len(svcPause))).SendResp() {
 		each(opPauseService, svcPause)
 	}
-	if inst.menuItem("svc-resume-all", "Resume "+shownCount(len(svcResume), "service", "services"), "Every paused service the filter shows", services(len(svcResume)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("svc-resume-all"), "Resume "+shownCount(len(svcResume), "service", "services")).
+		Tip("Every paused service the filter shows").Why(services(len(svcResume))).SendResp() {
 		each(opResumeService, svcResume)
 	}
-	if inst.menuItem("stop-all", "Stop "+shownCount(len(stop), "service", "services")+"…", "Every service with a run that the filter shows, after asking", services(len(stop)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("stop-all"), "Stop "+shownCount(len(stop), "service", "services")+"…").
+		Tip("Every service with a run that the filter shows, after asking").Why(services(len(stop))).SendResp() {
 		inst.armStop(stop)
 	}
 
 	c.Separator().Send()
-	if inst.menuItem("cpu", "Measure CPU", tipMeasure, reason(inst.whyNoMeasure()), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("cpu"), "Measure CPU").Tip(tipMeasure).Why(reason(inst.whyNoMeasure())).SendResp() {
 		inst.measureCpuGesture()
 	}
-	if inst.menuItem("cpu-profile", "Open CPU profile in play", tipProfile, reason(inst.whyNoProfile()), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("cpu-profile"), "Open CPU profile in play").Tip(tipProfile).Why(reason(inst.whyNoProfile())).SendResp() {
 		inst.openProfile(v)
 	}
 }
@@ -197,11 +195,11 @@ func (inst *App) renderAppMenu(snap *snapshot) {
 		}
 		return why
 	}
-	if inst.menuItem("open", "Open app", tipOpenApp, reason(inst.whyNoOpen(apps, i)), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("open"), "Open app").Tip(tipOpenApp).Why(reason(inst.whyNoOpen(apps, i))).SendResp() {
 		inst.openApp(inst.selected)
 	}
 	inst.appNames(snap)
-	if inst.menuItem("keeper", "Manage in App state", tipAppState, reason(inst.whyNoKeeperNow()), false) {
+	if cmdwidget.Item(inst.ids.PrepareStr("keeper"), "Manage in App state").Tip(tipAppState).Why(reason(inst.whyNoKeeperNow())).SendResp() {
 		inst.openApp(appStateManagerId)
 	}
 	for range c.MenuButton(atomsMenuPlay).KeepIter() {
@@ -214,7 +212,7 @@ func (inst *App) renderAppMenu(snap *snapshot) {
 				if why == "" && !ok {
 					why = "Its source is not in the checkout this process was started in."
 				}
-				if inst.menuItem("play-"+key, sectionTitles[key], tipOpenPlay, reason(why), false) {
+				if cmdwidget.Item(inst.ids.PrepareStr("play-"+key), sectionTitles[key]).Tip(tipOpenPlay).Why(reason(why)).SendResp() {
 					inst.openInPlay(sectionTitles[key], sql, playTab(key))
 				}
 			}

@@ -12,6 +12,7 @@ import (
 	"github.com/stergiotis/boxer/public/keelson/runtime/windowhost"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/bgjobrow"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/decision"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/recordtable"
 	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/sectionhead"
@@ -135,11 +136,12 @@ func (inst *App) renderRunningControls(v *runningView) {
 		// typing.
 		inst.runFilterH = widgethandle.Make(inst.ids.PrepareStr("run-filter").Derive())
 		inst.filterField("run-filter", "Filter what is running", tipRunFilter, &inst.runFilterHl, &inst.runFilter, runFilterWidth)
-		if inst.button("cpu-measure", "Measure CPU", tipMeasure, c.ButtonKindGhost, inst.whyNoMeasure()) {
+		if cmdwidget.Button(inst.ids.PrepareStr("cpu-measure"), "Measure CPU").Kind(c.ButtonKindGhost).Tip(tipMeasure).Why(inst.whyNoMeasure()).SendResp() {
 			inst.measureCpuGesture()
 		}
 		if inst.cpu.last != nil {
-			if inst.button("cpu-profile", "Open CPU profile in play", tipProfile, c.ButtonKindGhost, inst.whyNoProfile()) {
+			if cmdwidget.Button(inst.ids.PrepareStr("cpu-profile"), "Open CPU profile in play").Kind(c.ButtonKindGhost).
+				Tip(tipProfile).Why(inst.whyNoProfile()).SendResp() {
 				inst.openProfile(v)
 			}
 		}
@@ -313,10 +315,10 @@ func (inst *App) renderWindowDetail(v *runningView, cx *cellCtx) {
 	for range c.HorizontalWrapped().KeepIter() {
 		c.UiSetMinHeight(rowHeight)
 		inst.pauseButton(v, "detail-pause", c.ButtonKindSecondary)
-		if inst.button("detail-close", "Close window…", tipClose, c.ButtonKindDangerGhost, why) {
+		if cmdwidget.Button(inst.ids.PrepareStr("detail-close"), "Close window…").Kind(c.ButtonKindDangerGhost).Tip(tipClose).Why(why).SendResp() {
 			inst.armCloseAll([]uint64{row.key})
 		}
-		if inst.button("detail-page", "Show app page", tipAppPage, c.ButtonKindGhost, "") {
+		if cmdwidget.Button(inst.ids.PrepareStr("detail-page"), "Show app page").Kind(c.ButtonKindGhost).Tip(tipAppPage).SendResp() {
 			inst.selectGesture(row.appId)
 		}
 	}
@@ -353,12 +355,12 @@ func (inst *App) renderWindowDetail(v *runningView, cx *cellCtx) {
 func (inst *App) pauseButton(v *runningView, key string, kind c.ButtonKindE) {
 	row, why := inst.whyNoWindowVerb(v, true)
 	if row != nil && inst.rowPaused(row) {
-		if inst.button(key, "Resume window", tipResume, c.ButtonKindPrimary, why) {
+		if cmdwidget.Button(inst.ids.PrepareStr(key), "Resume window").Kind(c.ButtonKindPrimary).Tip(tipResume).Why(why).SendResp() {
 			inst.pauseSelected(row, false)
 		}
 		return
 	}
-	if inst.button(key, "Pause window", tipPause, kind, why) {
+	if cmdwidget.Button(inst.ids.PrepareStr(key), "Pause window").Kind(kind).Tip(tipPause).Why(why).SendResp() {
 		inst.pauseSelected(row, true)
 	}
 }
@@ -384,22 +386,23 @@ func (inst *App) renderServiceDetail(v *runningView, cx *cellCtx) {
 		c.UiSetMinHeight(rowHeight)
 		switch {
 		case !row.live():
-			if inst.button("detail-start", "Start service", tipStart, c.ButtonKindPrimary, why.start) {
+			if cmdwidget.Button(inst.ids.PrepareStr("detail-start"), "Start service").Kind(c.ButtonKindPrimary).Tip(tipStart).Why(why.start).SendResp() {
 				inst.serviceGesture(opStartService, row.id)
 			}
 		case row.state == svcPaused:
-			if inst.button("detail-resume", "Resume service", tipResumeSvc, c.ButtonKindPrimary, why.resume) {
+			if cmdwidget.Button(inst.ids.PrepareStr("detail-resume"), "Resume service").Kind(c.ButtonKindPrimary).Tip(tipResumeSvc).Why(why.resume).SendResp() {
 				inst.serviceGesture(opResumeService, row.id)
 			}
 		default:
-			if inst.button("detail-svc-pause", "Pause service", tipPauseService, c.ButtonKindSecondary, why.pause) {
+			if cmdwidget.Button(inst.ids.PrepareStr("detail-svc-pause"), "Pause service").Tip(tipPauseService).Why(why.pause).SendResp() {
 				inst.serviceGesture(opPauseService, row.id)
 			}
 		}
-		if row.live() && inst.button("detail-stop", "Stop service…", tipStop, c.ButtonKindDangerGhost, why.stop) {
+		if row.live() && cmdwidget.Button(inst.ids.PrepareStr("detail-stop"), "Stop service…").Kind(c.ButtonKindDangerGhost).
+			Tip(tipStop).Why(why.stop).SendResp() {
 			inst.armStop([]string{row.id})
 		}
-		if inst.button("detail-svc-page", "Show app page", tipAppPage, c.ButtonKindGhost, "") {
+		if cmdwidget.Button(inst.ids.PrepareStr("detail-svc-page"), "Show app page").Kind(c.ButtonKindGhost).Tip(tipAppPage).SendResp() {
 			inst.selectGesture(row.id)
 		}
 	}

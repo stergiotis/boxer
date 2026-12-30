@@ -24,6 +24,7 @@ import (
 	"github.com/stergiotis/boxer/public/observability/eh"
 	"github.com/stergiotis/boxer/public/semistructured/cbor/buscodec"
 	c "github.com/stergiotis/boxer/public/thestack/imzero2/egui2/bindings"
+	"github.com/stergiotis/boxer/public/thestack/imzero2/egui2/widgets/cmdwidget"
 )
 
 const (
@@ -343,7 +344,7 @@ func (inst *App) takeDraft(id uint64, raw []byte) (err error) {
 func (inst *App) renderDrafts(ctx app.FrameContextI, entries []draftEntry) {
 	for _, e := range entries {
 		for range c.IdScope(inst.ids.PrepareSeq(e.Id)) {
-			if inst.menuItem("row", e.title(), tipDraft+" From: "+e.Origin, "") {
+			if cmdwidget.Item(inst.ids.PrepareStr("row"), e.title()).Tip(tipDraft + " From: " + e.Origin).SendResp() {
 				gesture(ctx, opOpenEdited, OpenEditedArgs{Id: e.Id}, func() { _ = inst.openEdited(e.Id) })
 			}
 		}
