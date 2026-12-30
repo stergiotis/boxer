@@ -118,8 +118,8 @@ trap 'rm -rf "$work"' EXIT
 # name | encoder args | bsf ("" = none)
 lanes=(
     "h264|-c:v libopenh264 -rc_mode off -bf 0 -g 120 -pix_fmt yuv420p|dump_extra=freq=keyframe"
-    "vp9|-c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 6M -g 120 -pix_fmt yuv420p|"
-    "av1|-c:v libsvtav1 -preset 8 -g 120 -pix_fmt yuv420p|"
+    "vp9|-c:v libvpx-vp9 -deadline realtime -cpu-used 8 -lag-in-frames 0 -b:v 6M -g 120 -pix_fmt yuv420p|"
+    "av1|-c:v libsvtav1 -preset 8 -svtav1-params pred-struct=1 -g 120 -pix_fmt yuv420p|"
     "av1-444|-c:v libaom-av1 -usage realtime -cpu-used 8 -g 120 -pix_fmt yuv444p|"
 )
 

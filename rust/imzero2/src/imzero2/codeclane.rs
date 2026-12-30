@@ -206,10 +206,12 @@ impl CodecLane {
     }
 
     /// Default software lane for a codec, muxed through NUT (ADR-0088 SD4).
-    /// Latency-tuned (`-bf 0`); the baked `-g` is a periodic-IDR default that
-    /// the carrier overrides per viewer mix via [`CodecLane::with_gop`]
-    /// (ADR-0086 SD10) — periodic while a passive viewer is present, otherwise
-    /// effectively-infinite and pulse-free.
+    /// Every lane answers each picture at once: `-bf 0`, `-lag-in-frames 0` and
+    /// `pred-struct=1` turn the look-ahead off, which would hold pictures back
+    /// until later ones arrive, and a screen at rest sends none. The baked `-g`
+    /// is a periodic-IDR default that the carrier overrides per viewer mix via
+    /// [`CodecLane::with_gop`] (ADR-0086 SD10) — periodic while a passive viewer
+    /// is present, otherwise effectively-infinite and pulse-free.
     pub fn software(codec: VideoCodec) -> Self {
         // `-pix_fmt yuv420p` is load-bearing: the render readback is BGRA, and
         // left to choose, ffmpeg converts it to a 4:4:4(+alpha) format the
@@ -237,6 +239,8 @@ impl CodecLane {
                 "realtime",
                 "-cpu-used",
                 "8",
+                "-lag-in-frames",
+                "0",
                 "-b:v",
                 "6M",
                 "-g",
@@ -249,6 +253,8 @@ impl CodecLane {
                 "libsvtav1",
                 "-preset",
                 "8",
+                "-svtav1-params",
+                "pred-struct=1",
                 "-g",
                 PERIODIC_IDR_GOP,
                 "-pix_fmt",
